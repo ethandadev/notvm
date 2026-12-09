@@ -86,6 +86,12 @@ impl Drop for Vcpu {
 }
 
 impl Vcpu {
+    pub fn get_sys_reg(&self, reg: u16) -> Result<u64, HvError> {
+        let mut v = 0u64;
+        check(unsafe { hv_vcpu_get_sys_reg(self.id, reg, &mut v) }, "hv_vcpu_get_sys_reg")?;
+        Ok(v)
+    }
+
     pub fn set_sys_reg(&self, reg: u16, val: u64) -> Result<(), HvError> {
         check(unsafe { hv_vcpu_set_sys_reg(self.id, reg, val) }, "hv_vcpu_set_sys_reg")
     }

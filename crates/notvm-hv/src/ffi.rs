@@ -56,6 +56,13 @@ extern "C" {
 }
 
 pub const HV_SYS_REG_MPIDR_EL1: u16 = 0xc005;
+pub const HV_SYS_REG_ESR_EL1: u16 = 0xc290;
+pub const HV_SYS_REG_FAR_EL1: u16 = 0xc300;
+pub const HV_SYS_REG_ELR_EL1: u16 = 0xc201;
+pub const HV_SYS_REG_SPSR_EL1: u16 = 0xc200;
+pub const HV_SYS_REG_SCTLR_EL1: u16 = 0xc080;
+pub const HV_SYS_REG_TTBR0_EL1: u16 = 0xc100;
+pub const HV_SYS_REG_TCR_EL1: u16 = 0xc102;
 
 #[link(name = "Hypervisor", kind = "framework")]
 extern "C" {

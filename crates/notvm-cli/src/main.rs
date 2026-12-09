@@ -130,7 +130,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let flash = mem::GuestRam::new(boot::FLASH_BASE, boot::FLASH_SIZE as usize);
         flash.write(boot::FLASH_BASE, &img);
         unsafe { vm.map(flash.host_ptr(), flash.base, flash.size, HV_MEMORY_READ | HV_MEMORY_EXEC)? };
-        std::mem::forget(flash);
         boot::load_firmware(&ram, &bootcfg)
     } else {
         boot::load(&ram, &bootcfg)?
@@ -144,8 +143,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut host = PciHost::default();
     if let Some(path) = &args.disk {
         let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
-        let nvme =
-            Nvme::new(ram.clone(), file, 32 + boot::PCIE_NVME_SPI, "Samsung SSD 980 PRO 1TB", "S5GXNX0T123456A")?;
+        let nvme = Nvme::new(
+            ram.clone(),
+            file,
+            32 + boot::PCIE_NVME_SPI,
+            "Samsung SSD 970 EVO Plus 500GB",
+            "S4EVNM0R603821J",
+            500_107_862_016,
+        )?;
         host.add(boot::PCIE_NVME_DEV as u8, Box::new(nvme));
     }
     if args.net {

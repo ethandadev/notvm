@@ -27,13 +27,20 @@ pub struct Machine {
     pub bus: Bus,
     /// VM exit counters by exception class (index 63 = non-exception exits).
     exits: Vec<AtomicU64>,
+    trace_mmio: bool,
     starters: Mutex<Vec<CpuStarter>>,
     on_exit: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Machine {
     pub fn new(bus: Bus, on_exit: Box<dyn Fn() + Send + Sync>) -> Machine {
-        Machine { bus, exits: (0..64).map(|_| AtomicU64::new(0)).collect(), starters: Mutex::new(Vec::new()), on_exit }
+        Machine {
+            trace_mmio: std::env::var("NOTVM_TRACE_MMIO").is_ok(),
+            bus,
+            exits: (0..64).map(|_| AtomicU64::new(0)).collect(),
+            starters: Mutex::new(Vec::new()),
+            on_exit,
+        }
     }
 
     /// Create all vCPU threads (in order, so GIC redistributors line up) and boot CPU 0.
@@ -172,6 +179,39 @@ impl Machine {
             eprintln!("cpu{idx}: MMIO abort without syndrome at 0x{addr:x} pc=0x{pc:x}");
             (self.on_exit)();
             std::process::exit(1);
+        }
+        if self.trace_mmio && write && addr == crate::boot::UART_BASE {
+            // Dump EL1 fault state when the guest prints an exception banner (firmware debugging aid).
+            static TAIL: Mutex<String> = Mutex::new(String::new());
+            let mut t = TAIL.lock().unwrap();
+            t.push(vcpu.get_reg(HV_REG_X0 + srt).unwrap_or(0) as u8 as char);
+            if t.len() > 64 {
+                let cut = t.len() - 32;
+                t.drain(..cut);
+            }
+            if t.ends_with("Exception at 0x") {
+                let g = |r| vcpu.get_sys_reg(r).unwrap_or(0);
+                eprintln!(
+                    "\n[dump] ESR_EL1={:#x} FAR_EL1={:#x} ELR_EL1={:#x} SPSR_EL1={:#x}",
+                    g(notvm_hv::ffi::HV_SYS_REG_ESR_EL1),
+                    g(notvm_hv::ffi::HV_SYS_REG_FAR_EL1),
+                    g(notvm_hv::ffi::HV_SYS_REG_ELR_EL1),
+                    g(notvm_hv::ffi::HV_SYS_REG_SPSR_EL1)
+                );
+                eprintln!(
+                    "[dump] SCTLR_EL1={:#x} TCR_EL1={:#x} TTBR0_EL1={:#x}",
+                    g(notvm_hv::ffi::HV_SYS_REG_SCTLR_EL1),
+                    g(notvm_hv::ffi::HV_SYS_REG_TCR_EL1),
+                    g(notvm_hv::ffi::HV_SYS_REG_TTBR0_EL1)
+                );
+            }
+        }
+        if self.trace_mmio && addr != crate::boot::UART_BASE {
+            eprintln!(
+                "[mmio] cpu{idx} {} 0x{addr:x} size {size} pc=0x{:x}",
+                if write { "W" } else { "R" },
+                vcpu.get_reg(HV_REG_PC).unwrap_or(0)
+            );
         }
         let mask = if size == 8 { u64::MAX } else { (1u64 << (size * 8)) - 1 };
         if write {

@@ -63,8 +63,34 @@ pub struct Nvme {
 }
 
 impl Nvme {
-    pub fn new(ram: Arc<GuestRam>, disk: File, intid: u32, model: &str, serial: &str) -> std::io::Result<Nvme> {
-        let blocks = disk.metadata()?.len() / LBA;
+    /// Read from the backing file; anything past its end reads as zeros.
+    fn read_sparse(&self, buf: &mut [u8], off: u64) -> bool {
+        let mut done = 0;
+        while done < buf.len() {
+            match self.disk.read_at(&mut buf[done..], off + done as u64) {
+                Ok(0) => {
+                    buf[done..].fill(0);
+                    return true;
+                }
+                Ok(n) => done += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+
+    /// `nominal_bytes` is the capacity reported to the guest. It may exceed the backing file: the file stays sparse,
+    /// unwritten blocks read as zeros and writes extend it.
+    pub fn new(
+        ram: Arc<GuestRam>,
+        disk: File,
+        intid: u32,
+        model: &str,
+        serial: &str,
+        nominal_bytes: u64,
+    ) -> std::io::Result<Nvme> {
+        let blocks = disk.metadata()?.len().max(nominal_bytes) / LBA;
         let mut cfg = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
         cfg.add_bar64(0, 0x4000);
         Ok(Nvme {
@@ -336,7 +362,7 @@ impl Nvme {
                 let (prp1, prp2) = (Self::qw(cmd, 6), Self::qw(cmd, 8));
                 if op == 0x02 {
                     let mut buf = vec![0u8; len];
-                    if self.disk.read_exact_at(&mut buf, slba * LBA).is_err() || !self.copy_to_guest(prp1, prp2, &buf) {
+                    if !self.read_sparse(&mut buf, slba * LBA) || !self.copy_to_guest(prp1, prp2, &buf) {
                         return (0, 0x04, 0); // data transfer error
                     }
                 } else {
