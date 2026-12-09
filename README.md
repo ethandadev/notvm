@@ -26,7 +26,7 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 | Stage | Goal | State |
 |-------|------|-------|
 | A | Boot a Linux kernel | **done** - Alpine boots to a shell, 4 vCPUs, PSCI, GICv3 |
-| B | Arch Linux ARM with real devices + UEFI | **in progress** - Arch boots from a PCIe NVMe disk with an Intel e1000 NIC and built-in NAT (DHCP, ping, HTTPS work); USB and UEFI/ACPI next |
+| B | Arch Linux ARM with real devices + UEFI | **in progress** - Arch boots from a PCIe NVMe disk with an Intel e1000 NIC and built-in NAT (DHCP, ping, HTTPS work); an xHCI USB controller with a keyboard and mouse; UEFI/ACPI next |
 | C | Arch + KDE Plasma with GPU acceleration | planned |
 | D | Windows 11 ARM | planned |
 

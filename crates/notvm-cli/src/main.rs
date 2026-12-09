@@ -203,7 +203,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// Type `text` on the virtual USB keyboard after the guest has had time to boot.
 fn usb_type(input: notvm_devices::xhci::XhciInput, text: &str) {
     let delay: u64 = std::env::var("NOTVM_USB_DELAY").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+    // NOTVM_USB_REPEAT=<secs> repeats the text periodically (handy for tests that can't time a single press).
+    let repeat: Option<u64> = std::env::var("NOTVM_USB_REPEAT").ok().and_then(|v| v.parse().ok());
     std::thread::sleep(std::time::Duration::from_secs(delay));
+    loop {
+        type_once(&input, text);
+        match repeat {
+            Some(r) => std::thread::sleep(std::time::Duration::from_secs(r)),
+            None => return,
+        }
+    }
+}
+
+fn type_once(input: &notvm_devices::xhci::XhciInput, text: &str) {
     for c in text.chars() {
         let (shift, usage) = match c {
             'a'..='z' => (false, 4 + (c as u8 - b'a')),
