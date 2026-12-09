@@ -20,9 +20,11 @@ const PSCI_NOT_SUPPORTED: u64 = -1i64 as u64;
 const PSCI_INVALID_PARAMS: u64 = -2i64 as u64;
 const PSCI_ALREADY_ON: u64 = -4i64 as u64;
 
+type CpuStarter = Option<Sender<(u64, u64)>>;
+
 pub struct Machine {
     pub bus: Bus,
-    starters: Mutex<Vec<Option<Sender<(u64, u64)>>>>,
+    starters: Mutex<Vec<CpuStarter>>,
     on_exit: Box<dyn Fn() + Send + Sync>,
 }
 

@@ -1,5 +1,6 @@
 //! Minimal flattened device tree (FDT) writer.
 
+#[derive(Default)]
 pub struct Fdt {
     structs: Vec<u8>,
     strings: Vec<u8>,
@@ -12,7 +13,7 @@ const FDT_END: u32 = 9;
 
 impl Fdt {
     pub fn new() -> Fdt {
-        Fdt { structs: Vec::new(), strings: Vec::new() }
+        Fdt::default()
     }
 
     fn tok(&mut self, v: u32) {
@@ -20,7 +21,7 @@ impl Fdt {
     }
 
     fn pad(&mut self) {
-        while self.structs.len() % 4 != 0 {
+        while !self.structs.len().is_multiple_of(4) {
             self.structs.push(0);
         }
     }

@@ -6,17 +6,19 @@ pub trait Device: Send {
     fn write(&mut self, offset: u64, size: usize, value: u64);
 }
 
+pub type SharedDevice = Arc<Mutex<dyn Device>>;
+
 #[derive(Default)]
 pub struct Bus {
-    devices: Vec<(u64, u64, Arc<Mutex<dyn Device>>)>,
+    devices: Vec<(u64, u64, SharedDevice)>,
 }
 
 impl Bus {
-    pub fn add(&mut self, base: u64, size: u64, dev: Arc<Mutex<dyn Device>>) {
+    pub fn add(&mut self, base: u64, size: u64, dev: SharedDevice) {
         self.devices.push((base, size, dev));
     }
 
-    fn find(&self, addr: u64) -> Option<(u64, &Arc<Mutex<dyn Device>>)> {
+    fn find(&self, addr: u64) -> Option<(u64, &SharedDevice)> {
         self.devices.iter().find(|(b, s, _)| addr >= *b && addr < b + s).map(|(b, _, d)| (addr - b, d))
     }
 

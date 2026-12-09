@@ -99,14 +99,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rx_uart = uart.clone();
     std::thread::spawn(move || {
         let mut prev = 0u8;
-        for b in std::io::stdin().bytes().flatten() {
-            if prev == 0x01 && b == b'x' {
-                restore_terminal();
-                println!("\r\nnotvm: quit");
-                std::process::exit(0);
+        let mut stdin = std::io::stdin().lock();
+        let mut buf = [0u8; 256];
+        while let Ok(n) = stdin.read(&mut buf) {
+            if n == 0 {
+                break;
             }
-            prev = b;
-            rx_uart.lock().unwrap().push_rx(b);
+            for &b in &buf[..n] {
+                if prev == 0x01 && b == b'x' {
+                    restore_terminal();
+                    println!("\r\nnotvm: quit");
+                    std::process::exit(0);
+                }
+                prev = b;
+                rx_uart.lock().unwrap().push_rx(b);
+            }
         }
     });
 
