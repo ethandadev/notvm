@@ -1,0 +1,68 @@
+/* notvm DSDT: platform devices for the fixed memory map in boot.rs. */
+DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
+{
+    Scope (\_SB)
+    {
+        Device (COM0)
+        {
+            Name (_HID, "ARMH0011")
+            Name (_UID, Zero)
+            Name (_CRS, ResourceTemplate ()
+            {
+                QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
+                    0x0000000000000000, 0x0000000201000000, 0x0000000201000FFF, 0x0000000000000000, 0x0000000000001000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 33 }
+            })
+        }
+
+        Device (PCI0)
+        {
+            Name (_HID, EisaId ("PNP0A08"))
+            Name (_CID, EisaId ("PNP0A03"))
+            Name (_SEG, Zero)
+            Name (_BBN, Zero)
+            Name (_UID, Zero)
+            Name (_CCA, One)
+            Name (_PRT, Package ()
+            {
+                Package () { 0x0001FFFF, Zero, Zero, 35 },
+                Package () { 0x0002FFFF, Zero, Zero, 36 },
+                Package () { 0x0003FFFF, Zero, Zero, 37 }
+            })
+            Method (_CRS, 0, Serialized)
+            {
+                Name (RBUF, ResourceTemplate ()
+                {
+                    WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0x0000, 0x0000, 0x000F, 0x0000, 0x0010)
+                    DWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
+                        0x00000000, 0xA0000000, 0xDFFFFFFF, 0x00000000, 0x40000000)
+                    QWordIO (ResourceProducer, MinFixed, MaxFixed, PosDecode, EntireRange,
+                        0x0000000000000000, 0x0000000000000000, 0x000000000000FFFF, 0x0000000202000000, 0x0000000000010000,,, , TypeTranslation, DenseTranslation)
+                })
+                Return (RBUF)
+            }
+            Method (_OSC, 4, NotSerialized)
+            {
+                CreateDWordField (Arg3, Zero, CDW1)
+                If (Arg0 == ToUUID ("33DB4D5B-1FF7-401C-9657-7441C03DD766"))
+                {
+                    CreateDWordField (Arg3, 4, CDW2)
+                    CreateDWordField (Arg3, 8, CDW3)
+                    CDW3 &= 0x0000001D
+                    Return (Arg3)
+                }
+                CDW1 |= 4
+                Return (Arg3)
+            }
+            Device (RES0)
+            {
+                Name (_HID, "PNP0C02")
+                Name (_CRS, ResourceTemplate ()
+                {
+                    QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
+                        0x0000000000000000, 0x0000000280000000, 0x0000000280FFFFFF, 0x0000000000000000, 0x0000000001000000)
+                })
+            }
+        }
+    }
+}
