@@ -27,6 +27,9 @@ pub const PCIE_XHCI_SPI: u32 = 5; // GIC INTID 37
 
 const INITRD_OFFSET: u64 = 0x0400_0000; // 64 MiB into RAM
 const DTB_OFFSET: u64 = 0x0800_0000; // 128 MiB into RAM
+/// Where the firmware table pack (ACPI + SMBIOS) lives, 144 MiB into RAM. At most `TABLES_MAX` bytes.
+pub const TABLES_OFFSET: u64 = 0x0900_0000;
+pub const TABLES_MAX: usize = 0x10_0000;
 
 pub struct BootInfo {
     pub entry: u64,
@@ -42,9 +45,10 @@ pub struct BootConfig<'a> {
     pub pcie_irqs: Vec<(u32, u32)>,
     pub dist_size: u64,
     pub redist_size: u64,
+    /// Firmware table pack (see `tablepack`); advertised in the device tree when present.
+    pub tables: Option<&'a [u8]>,
 }
 
-/// Firmware boot: the device tree goes at the start of RAM (where EDK2 looks for it) and the vCPU starts at 0.
 /// Load a position-independent, device-tree-driven UEFI image (EDK2 `ArmVirtKvmTool`) at the
 /// start of RAM and hand it the DTB in x0, the way a bootloader would.
 pub fn load_firmware(ram: &GuestRam, image: &[u8], cfg: &BootConfig) -> Result<BootInfo, String> {
@@ -52,6 +56,12 @@ pub fn load_firmware(ram: &GuestRam, image: &[u8], cfg: &BootConfig) -> Result<B
         return Err("firmware image too large for fixed layout".into());
     }
     ram.write(RAM_BASE, image);
+    if let Some(t) = cfg.tables {
+        if t.len() > TABLES_MAX {
+            return Err("table pack too large".into());
+        }
+        ram.write(RAM_BASE + TABLES_OFFSET, t);
+    }
     let dtb = build_dtb(ram, cfg, None);
     let dtb_addr = RAM_BASE + DTB_OFFSET;
     ram.write(dtb_addr, &dtb);
@@ -182,6 +192,15 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
     f.prop_cells("clocks", &[CLK_PHANDLE]);
     f.prop_strs("clock-names", &["apb_pclk"]);
     f.end_node();
+
+    if let Some(t) = cfg.tables {
+        // Read by the firmware's NotvmTablesDxe driver; Linux ignores it.
+        let base = RAM_BASE + TABLES_OFFSET;
+        f.begin_node(&format!("notvm-tables@{base:x}"));
+        f.prop_strs("compatible", &["notvm,tables"]);
+        f.prop_cells("reg", &[(base >> 32) as u32, base as u32, 0, t.len() as u32]);
+        f.end_node();
+    }
 
     if !cfg.pcie_irqs.is_empty() {
         f.begin_node(&format!("pcie@{:x}", PCIE_ECAM_BASE));

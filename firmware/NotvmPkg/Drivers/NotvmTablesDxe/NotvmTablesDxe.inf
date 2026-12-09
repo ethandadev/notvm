@@ -1,0 +1,38 @@
+## @file
+#  Installs the ACPI tables and SMBIOS 3 entry point that the notvm VMM provides.
+#
+#  SPDX-License-Identifier: Apache-2.0 OR MIT
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = NotvmTablesDxe
+  FILE_GUID                      = 6d1f0b8a-4c27-4e93-a5d8-9b3e72c1f045
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = NotvmTablesDxeEntryPoint
+
+[Sources]
+  NotvmTablesDxe.c
+
+[Packages]
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gFdtClientProtocolGuid                                ## CONSUMES
+  gEfiAcpiTableProtocolGuid                             ## CONSUMES
+
+[Guids]
+  gEfiSmbios3TableGuid                                  ## PRODUCES
+
+[Depex]
+  gFdtClientProtocolGuid AND
+  gEfiAcpiTableProtocolGuid

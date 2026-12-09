@@ -188,12 +188,8 @@ READ_LOCK_STATUS   = TRUE
   # ACPI Support
   #
   INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
-  #
-  # Dynamic Table fdf
-  #
-  !include DynamicTablesPkg/DynamicTables.fdf.inc
-
-  INF ArmVirtPkg/KvmtoolCfgMgrDxe/ConfigurationManagerDxe.inf
+  # ACPI tables and SMBIOS come from the VMM (see NotvmTablesDxe), not from EDK2 DynamicTables.
+  INF NotvmPkg/Drivers/NotvmTablesDxe/NotvmTablesDxe.inf
 
   #
   # TianoCore logo (splash screen)

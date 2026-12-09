@@ -151,6 +151,12 @@ fn align8(v: &mut Vec<u8>) {
     }
 }
 
+/// The individual tables (FADT, MADT, GTDT, MCFG, SPCR, DSDT) without RSDP/XSDT, for firmware that installs them
+/// through the ACPI table protocol (which rebuilds the XSDT and patches the FADT's DSDT pointer itself).
+pub fn tables(cpus: u32) -> Vec<Vec<u8>> {
+    vec![fadt(0), madt(cpus), gtdt(), mcfg(), spcr(), dsdt()]
+}
+
 /// Build the complete table set. Returns the blob and the guest-physical address of the RSDP inside it
 /// (always `cfg.base`).
 pub fn build(cfg: &AcpiConfig) -> Vec<u8> {

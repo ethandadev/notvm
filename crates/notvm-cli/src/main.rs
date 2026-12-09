@@ -127,6 +127,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pcie_irqs.push((boot::PCIE_XHCI_DEV, boot::PCIE_XHCI_SPI));
     }
     notvm_core::timing::mark("RAM mapped");
+    // Firmware boots get our ACPI tables and SMBIOS data through a table pack in RAM (see `tablepack`).
+    let pack = args.firmware.as_ref().map(|_| {
+        let base = boot::RAM_BASE + boot::TABLES_OFFSET;
+        notvm_core::tablepack::build(&notvm_core::acpi::tables(args.cpus), &args.profile, base)
+    });
     let bootcfg = boot::BootConfig {
         kernel: &kernel,
         initrd: initrd.as_deref(),
@@ -135,6 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pcie_irqs: pcie_irqs.clone(),
         dist_size: gic.dist_size as u64,
         redist_size: gic.redist_size as u64,
+        tables: pack.as_deref(),
     };
     let info = if let Some(fw) = &args.firmware {
         let img = std::fs::read(fw)?;

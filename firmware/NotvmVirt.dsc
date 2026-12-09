@@ -97,9 +97,16 @@
   # Use MMIO for accessing RTC controller registers.
 
 [PcdsFixedAtBuild.common]
-  gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x8000000F
+  gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x8000004F
 
   gEfiMdeModulePkgTokenSpaceGuid.PcdMaxVariableSize|0x2000
+
+  # OEM identity stamped into the RSDP/XSDT that the ACPI table driver builds (matches acpi.rs).
+  gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemId|"LENOVO"
+  gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemTableId|0x202048334e2d5054
+  gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemRevision|0x00000001
+  gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultCreatorId|0x4C544E49
+  gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultCreatorRevision|0x00000001
   gEfiMdeModulePkgTokenSpaceGuid.PcdMaxAuthVariableSize|0x2800
 
   #
@@ -202,9 +209,9 @@
   SecurityPkg/RandomNumberGenerator/RngDxe/RngDxe.inf
 
   #
-  # ACPI Support
+  # ACPI and SMBIOS come from the VMM (table pack), not from EDK2 DynamicTables.
   #
-  ArmVirtPkg/KvmtoolCfgMgrDxe/ConfigurationManagerDxe.inf
+  NotvmPkg/Drivers/NotvmTablesDxe/NotvmTablesDxe.inf
 
   #
   # IoMMU support for Arm CCA
