@@ -1,0 +1,140 @@
+//! Direct Linux boot (arm64 Image + FDT).
+use crate::fdt::Fdt;
+use crate::mem::GuestRam;
+
+pub const RAM_BASE: u64 = 0x4000_0000;
+pub const GIC_DIST_BASE: u64 = 0x0800_0000;
+pub const GIC_REDIST_BASE: u64 = 0x080a_0000;
+pub const UART_BASE: u64 = 0x0900_0000;
+pub const UART_SPI: u32 = 1; // GIC INTID 33
+
+const INITRD_OFFSET: u64 = 0x0400_0000; // 64 MiB into RAM
+const DTB_OFFSET: u64 = 0x0800_0000; // 128 MiB into RAM
+
+pub struct BootInfo {
+    pub entry: u64,
+    pub dtb: u64,
+}
+
+pub struct BootConfig<'a> {
+    pub kernel: &'a [u8],
+    pub initrd: Option<&'a [u8]>,
+    pub cmdline: &'a str,
+    pub cpus: u32,
+    pub dist_size: u64,
+    pub redist_size: u64,
+}
+
+pub fn load(ram: &GuestRam, cfg: &BootConfig) -> Result<BootInfo, String> {
+    if cfg.kernel.len() < 64 || &cfg.kernel[0x38..0x3c] != b"ARM\x64" {
+        return Err("kernel is not an arm64 Image (missing ARM\\x64 magic)".into());
+    }
+    let text_offset = u64::from_le_bytes(cfg.kernel[8..16].try_into().unwrap());
+    let image_size = u64::from_le_bytes(cfg.kernel[16..24].try_into().unwrap());
+    let entry = RAM_BASE + text_offset;
+    ram.write(entry, cfg.kernel);
+    let image_end = entry + image_size.max(cfg.kernel.len() as u64);
+    if image_end > RAM_BASE + INITRD_OFFSET {
+        return Err("kernel too large for fixed layout".into());
+    }
+
+    let mut initrd_range = None;
+    if let Some(rd) = cfg.initrd {
+        let start = RAM_BASE + INITRD_OFFSET;
+        if INITRD_OFFSET + rd.len() as u64 > DTB_OFFSET {
+            return Err("initrd too large for fixed layout".into());
+        }
+        ram.write(start, rd);
+        initrd_range = Some((start, start + rd.len() as u64));
+    }
+
+    let dtb = build_dtb(ram, cfg, initrd_range);
+    let dtb_addr = RAM_BASE + DTB_OFFSET;
+    ram.write(dtb_addr, &dtb);
+    Ok(BootInfo { entry, dtb: dtb_addr })
+}
+
+fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Vec<u8> {
+    const GIC_PHANDLE: u32 = 1;
+    const CLK_PHANDLE: u32 = 2;
+    let mut f = Fdt::new();
+    f.begin_node("");
+    f.prop_u32("#address-cells", 2);
+    f.prop_u32("#size-cells", 2);
+    f.prop_strs("compatible", &["notvm,arm64"]);
+    f.prop_u32("interrupt-parent", GIC_PHANDLE);
+
+    f.begin_node("chosen");
+    f.prop_strs("bootargs", &[cfg.cmdline]);
+    if let Some((s, e)) = initrd {
+        f.prop_u64("linux,initrd-start", s);
+        f.prop_u64("linux,initrd-end", e);
+    }
+    f.end_node();
+
+    f.begin_node(&format!("memory@{:x}", RAM_BASE));
+    f.prop_strs("device_type", &["memory"]);
+    f.prop_cells("reg", &[(RAM_BASE >> 32) as u32, RAM_BASE as u32, (ram.size >> 32) as u32, ram.size as u32]);
+    f.end_node();
+
+    f.begin_node("cpus");
+    f.prop_u32("#address-cells", 1);
+    f.prop_u32("#size-cells", 0);
+    for i in 0..cfg.cpus {
+        f.begin_node(&format!("cpu@{i}"));
+        f.prop_strs("device_type", &["cpu"]);
+        f.prop_strs("compatible", &["arm,arm-v8"]);
+        f.prop_u32("reg", i);
+        f.prop_strs("enable-method", &["psci"]);
+        f.end_node();
+    }
+    f.end_node();
+
+    f.begin_node("psci");
+    f.prop_strs("compatible", &["arm,psci-1.0", "arm,psci-0.2"]);
+    f.prop_strs("method", &["hvc"]);
+    f.end_node();
+
+    f.begin_node("timer");
+    f.prop_strs("compatible", &["arm,armv8-timer"]);
+    // PPIs: secure phys (13), non-secure phys (14), virtual (11), hyp (10); level-low.
+    f.prop_cells("interrupts", &[1, 13, 4, 1, 14, 4, 1, 11, 4, 1, 10, 4]);
+    f.prop_empty("always-on");
+    f.end_node();
+
+    f.begin_node(&format!("intc@{:x}", GIC_DIST_BASE));
+    f.prop_strs("compatible", &["arm,gic-v3"]);
+    f.prop_u32("#interrupt-cells", 3);
+    f.prop_empty("interrupt-controller");
+    f.prop_u32("#address-cells", 2);
+    f.prop_u32("#size-cells", 2);
+    let redist_total = cfg.redist_size * cfg.cpus as u64;
+    f.prop_cells(
+        "reg",
+        &[
+            (GIC_DIST_BASE >> 32) as u32, GIC_DIST_BASE as u32, (cfg.dist_size >> 32) as u32, cfg.dist_size as u32,
+            (GIC_REDIST_BASE >> 32) as u32, GIC_REDIST_BASE as u32, (redist_total >> 32) as u32, redist_total as u32,
+        ],
+    );
+    f.prop_u32("phandle", GIC_PHANDLE);
+    f.end_node();
+
+    f.begin_node("apb-pclk");
+    f.prop_strs("compatible", &["fixed-clock"]);
+    f.prop_u32("#clock-cells", 0);
+    f.prop_u32("clock-frequency", 24_000_000);
+    f.prop_strs("clock-output-names", &["clk24mhz"]);
+    f.prop_u32("phandle", CLK_PHANDLE);
+    f.end_node();
+
+    f.begin_node(&format!("serial@{:x}", UART_BASE));
+    f.prop_strs("compatible", &["arm,pl011", "arm,primecell"]);
+    f.prop_cells("reg", &[0, UART_BASE as u32, 0, 0x1000]);
+    f.prop_cells("interrupts", &[0, UART_SPI, 4]);
+    f.prop_cells("clocks", &[CLK_PHANDLE, CLK_PHANDLE]);
+    f.prop_strs("clock-names", &["uartclk", "apb_pclk"]);
+    f.end_node();
+
+    f.end_node();
+    f.finish()
+}
