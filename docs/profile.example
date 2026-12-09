@@ -1,0 +1,10 @@
+# notvm hardware profile: overrides for the identity the guest sees. Pass with --profile <file>.
+# Every key is optional; unknown keys are rejected.
+manufacturer = LENOVO
+product_name = 21BYS0A200
+product_version = ThinkPad X13s Gen 1
+serial_number = PF3K7RQ2
+disk_model = Samsung SSD 970 EVO Plus 500GB
+disk_serial = S4EVNM0R603821J
+disk_bytes = 500107862016
+mac = 00:1b:21:3a:5c:7e

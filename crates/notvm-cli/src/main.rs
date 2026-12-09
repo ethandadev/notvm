@@ -21,11 +21,11 @@ struct Args {
     net: bool,
     usb: bool,
     timings: bool,
-    mac: [u8; 6],
+    profile: notvm_core::smbios::HardwareProfile,
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--no-usb] [--timings] [--mac aa:bb:cc:dd:ee:ff]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--no-usb] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     std::process::exit(2);
 }
 
@@ -41,7 +41,7 @@ fn parse_args() -> Args {
         net: true,
         usb: true,
         timings: false,
-        mac: [0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e],
+        profile: notvm_core::smbios::HardwareProfile::default(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -58,7 +58,18 @@ fn parse_args() -> Args {
             "--timings" => a.timings = true,
             "--mac" => {
                 let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
-                a.mac = parts.try_into().unwrap_or_else(|_| usage());
+                a.profile.nic_mac = parts.try_into().unwrap_or_else(|_| usage());
+            }
+            "--profile" => {
+                let path = val();
+                let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                    eprintln!("cannot read {path}: {e}");
+                    std::process::exit(2)
+                });
+                if let Err(e) = a.profile.apply_overrides(&text) {
+                    eprintln!("{path}: {e}");
+                    std::process::exit(2);
+                }
             }
             "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| usage()),
             _ => usage(),
@@ -148,14 +159,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ram.clone(),
             file,
             32 + boot::PCIE_NVME_SPI,
-            "Samsung SSD 970 EVO Plus 500GB",
-            "S4EVNM0R603821J",
-            500_107_862_016,
+            &args.profile.disk_model,
+            &args.profile.disk_serial,
+            args.profile.disk_bytes,
         )?;
         host.add(boot::PCIE_NVME_DEV as u8, Box::new(nvme));
     }
     if args.net {
-        let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.mac);
+        let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
         host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
     }
     if args.usb {

@@ -28,6 +28,10 @@ pub struct HardwareProfile {
     pub dimm_manufacturer: String,
     pub dimm_part: String,
     pub dimm_serial: String,
+    pub disk_model: String,
+    pub disk_serial: String,
+    pub disk_bytes: u64,
+    pub nic_mac: [u8; 6],
 }
 
 impl Default for HardwareProfile {
@@ -55,7 +59,65 @@ impl Default for HardwareProfile {
             dimm_manufacturer: "Samsung".into(),
             dimm_part: "K3KL8L80QM-MGCT".into(),
             dimm_serial: "4A1C9E07".into(),
+            disk_model: "Samsung SSD 970 EVO Plus 500GB".into(),
+            disk_serial: "S4EVNM0R603821J".into(),
+            disk_bytes: 500_107_862_016,
+            nic_mac: [0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e],
         }
+    }
+}
+
+impl HardwareProfile {
+    /// Apply overrides from a simple `key = value` text file (`#` starts a comment). Unknown keys are errors
+    /// so typos do not silently leave the default identity in place.
+    pub fn apply_overrides(&mut self, text: &str) -> Result<(), String> {
+        for (n, line) in text.lines().enumerate() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            let (k, v) = line.split_once('=').ok_or(format!("line {}: expected key = value", n + 1))?;
+            let (k, v) = (k.trim(), v.trim().trim_matches('"').to_string());
+            let num = |v: &str| v.parse::<u64>().map_err(|_| format!("line {}: bad number {v:?}", n + 1));
+            match k {
+                "bios_vendor" => self.bios_vendor = v,
+                "bios_version" => self.bios_version = v,
+                "bios_date" => self.bios_date = v,
+                "manufacturer" => self.system_manufacturer = v,
+                "product_name" => self.product_name = v,
+                "product_version" => self.product_version = v,
+                "serial_number" => self.serial_number = v,
+                "sku" => self.sku = v,
+                "family" => self.family = v,
+                "board_product" => self.board_product = v,
+                "board_serial" => self.board_serial = v,
+                "chassis_serial" => self.chassis_serial = v,
+                "cpu_version" => self.cpu_version = v,
+                "cpu_max_mhz" => self.cpu_max_mhz = num(&v)? as u16,
+                "dimm_manufacturer" => self.dimm_manufacturer = v,
+                "dimm_part" => self.dimm_part = v,
+                "dimm_serial" => self.dimm_serial = v,
+                "disk_model" => self.disk_model = v,
+                "disk_serial" => self.disk_serial = v,
+                "disk_bytes" => self.disk_bytes = num(&v)?,
+                "mac" => {
+                    let p: Vec<u8> = v.split(':').filter_map(|x| u8::from_str_radix(x, 16).ok()).collect();
+                    self.nic_mac = p.try_into().map_err(|_| format!("line {}: bad MAC {v:?}", n + 1))?;
+                }
+                "uuid" => {
+                    let hex: String = v.chars().filter(|c| *c != '-').collect();
+                    if hex.len() != 32 || !hex.is_ascii() {
+                        return Err(format!("line {}: bad UUID {v:?}", n + 1));
+                    }
+                    for i in 0..16 {
+                        self.uuid[i] = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)
+                            .map_err(|_| format!("line {}: bad UUID {v:?}", n + 1))?;
+                    }
+                }
+                _ => return Err(format!("line {}: unknown key {k:?}", n + 1)),
+            }
+        }
+        Ok(())
     }
 }
 
@@ -281,6 +343,18 @@ mod tests {
         assert_eq!(types, vec![0, 1, 2, 3, 4, 16, 17, 19, 127]);
         assert_eq!(s[1].1[0], p.system_manufacturer);
         assert_eq!(s[1].1[1], p.product_name);
+    }
+
+    #[test]
+    fn overrides_apply_and_unknown_keys_fail() {
+        let mut p = HardwareProfile::default();
+        p.apply_overrides("# comment\nmanufacturer = \"ACME\"\nmac = 02:11:22:33:44:55\nuuid = 00112233-4455-6677-8899-aabbccddeeff\ndisk_bytes = 1000").unwrap();
+        assert_eq!(p.system_manufacturer, "ACME");
+        assert_eq!(p.nic_mac, [2, 0x11, 0x22, 0x33, 0x44, 0x55]);
+        assert_eq!(p.uuid[15], 0xff);
+        assert_eq!(p.disk_bytes, 1000);
+        assert!(p.apply_overrides("bogus = 1").is_err());
+        assert!(p.apply_overrides("mac = zz").is_err());
     }
 
     #[test]
