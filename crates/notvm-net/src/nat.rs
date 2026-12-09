@@ -1,0 +1,472 @@
+//! User-mode NAT: answers ARP/DHCP locally and proxies ICMP/UDP/TCP through host sockets.
+//!
+//! Guest network: 10.0.2.0/24, guest 10.0.2.15, gateway 10.0.2.2 (also reaches the host's loopback),
+//! DNS 10.0.2.3 (forwarded to the host's resolver).
+use crate::pkt::*;
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+pub const GUEST_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
+pub const GW_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
+pub const DNS_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 3);
+pub const GW_MAC: [u8; 6] = [0x52, 0x55, 0x0a, 0x00, 0x02, 0x02];
+const MSS: usize = 1460;
+
+type TcpKey = (u16, Ipv4Addr, u16); // guest port, remote ip, remote port
+type UdpKey = (u16, Ipv4Addr, u16);
+
+fn seq_lt(a: u32, b: u32) -> bool {
+    (a.wrapping_sub(b) as i32) < 0
+}
+
+struct TcpState {
+    g_next: u32,
+    our_seq: u32,
+    acked: u32,
+    win: u32,
+    connected: bool,
+    fin_sent: bool,
+    fin_rcvd: bool,
+    closed: bool,
+}
+
+struct Flow {
+    st: Mutex<TcpState>,
+    cv: Condvar,
+    writer: Mutex<Option<TcpStream>>,
+}
+
+struct Inner {
+    tx: SyncSender<Vec<u8>>,
+    guest_mac: Mutex<[u8; 6]>,
+    tcp: Mutex<HashMap<TcpKey, Arc<Flow>>>,
+    udp: Mutex<HashMap<UdpKey, Arc<UdpSocket>>>,
+}
+
+#[derive(Clone)]
+pub struct Nat(Arc<Inner>);
+
+fn host_resolver() -> Ipv4Addr {
+    std::fs::read_to_string("/etc/resolv.conf")
+        .ok()
+        .and_then(|s| {
+            s.lines().find_map(|l| {
+                let mut it = l.split_whitespace();
+                (it.next() == Some("nameserver")).then(|| it.next()?.parse::<Ipv4Addr>().ok()).flatten()
+            })
+        })
+        .unwrap_or(Ipv4Addr::new(1, 1, 1, 1))
+}
+
+/// Map a guest-visible address to the real host address to connect to.
+fn real_dst(ip: Ipv4Addr) -> Ipv4Addr {
+    if ip == GW_IP {
+        Ipv4Addr::LOCALHOST
+    } else if ip == DNS_IP {
+        host_resolver()
+    } else {
+        ip
+    }
+}
+
+impl Nat {
+    /// `tx` receives Ethernet frames destined for the guest.
+    pub fn new(tx: SyncSender<Vec<u8>>) -> Nat {
+        Nat(Arc::new(Inner {
+            tx,
+            guest_mac: Mutex::new([0xff; 6]),
+            tcp: Mutex::new(HashMap::new()),
+            udp: Mutex::new(HashMap::new()),
+        }))
+    }
+
+    fn send_frame(&self, ethertype: u16, payload: &[u8]) {
+        let mac = *self.0.guest_mac.lock().unwrap();
+        let _ = self.0.tx.send(eth_frame(mac, GW_MAC, ethertype, payload));
+    }
+
+    fn send_ip(&self, src: Ipv4Addr, proto: u8, l4: &[u8]) {
+        self.send_frame(ETH_IPV4, &ipv4_packet(src, GUEST_IP, proto, l4));
+    }
+
+    /// Handle one Ethernet frame transmitted by the guest.
+    pub fn from_guest(&self, frame: &[u8]) {
+        if frame.len() < 14 {
+            return;
+        }
+        let mut src_mac = [0u8; 6];
+        src_mac.copy_from_slice(&frame[6..12]);
+        *self.0.guest_mac.lock().unwrap() = src_mac;
+        match u16::from_be_bytes([frame[12], frame[13]]) {
+            ETH_ARP => self.arp(frame),
+            ETH_IPV4 => {
+                if let Some(ip) = parse_ipv4(frame) {
+                    match ip.proto {
+                        PROTO_UDP => self.udp(&ip),
+                        PROTO_ICMP => self.icmp(&ip),
+                        PROTO_TCP => self.tcp(&ip),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ---- ARP ----
+
+    fn arp(&self, f: &[u8]) {
+        if f.len() < 42 || u16::from_be_bytes([f[20], f[21]]) != 1 {
+            return;
+        }
+        let target = Ipv4Addr::new(f[38], f[39], f[40], f[41]);
+        let o = target.octets();
+        if o[..3] != [10, 0, 2] || target == GUEST_IP {
+            return;
+        }
+        let mut a = Vec::with_capacity(28);
+        a.extend_from_slice(&[0, 1, 8, 0, 6, 4, 0, 2]);
+        a.extend_from_slice(&GW_MAC);
+        a.extend_from_slice(&o);
+        a.extend_from_slice(&f[22..28]); // target = requester
+        a.extend_from_slice(&f[28..32]);
+        self.send_frame(ETH_ARP, &a);
+    }
+
+    // ---- ICMP ----
+
+    fn icmp(&self, ip: &Ipv4<'_>) {
+        let p = ip.payload;
+        if p.len() < 8 || p[0] != 8 {
+            return;
+        }
+        let (dst, req) = (ip.dst, p.to_vec());
+        let me = self.clone();
+        if dst == GW_IP || dst == DNS_IP {
+            me.icmp_reply(dst, &req);
+            return;
+        }
+        std::thread::spawn(move || {
+            if host_ping(real_dst(dst), &req) {
+                me.icmp_reply(dst, &req);
+            }
+        });
+    }
+
+    fn icmp_reply(&self, from: Ipv4Addr, req: &[u8]) {
+        let mut r = req.to_vec();
+        r[0] = 0;
+        r[2] = 0;
+        r[3] = 0;
+        let c = checksum(&r, 0);
+        r[2..4].copy_from_slice(&c.to_be_bytes());
+        self.send_ip(from, PROTO_ICMP, &r);
+    }
+
+    // ---- UDP ----
+
+    fn udp(&self, ip: &Ipv4<'_>) {
+        let p = ip.payload;
+        if p.len() < 8 {
+            return;
+        }
+        let (sport, dport) = (u16::from_be_bytes([p[0], p[1]]), u16::from_be_bytes([p[2], p[3]]));
+        let data = &p[8..];
+        if dport == 67 {
+            return self.dhcp(data);
+        }
+        if ip.dst.is_broadcast() || ip.dst.is_multicast() {
+            return;
+        }
+        let key = (sport, ip.dst, dport);
+        let sock = {
+            let mut map = self.0.udp.lock().unwrap();
+            match map.get(&key) {
+                Some(s) => s.clone(),
+                None => {
+                    let Ok(s) = UdpSocket::bind("0.0.0.0:0") else { return };
+                    let _ = s.set_read_timeout(Some(Duration::from_secs(60)));
+                    let s = Arc::new(s);
+                    map.insert(key, s.clone());
+                    let (me, rs, dst) = (self.clone(), s.clone(), ip.dst);
+                    std::thread::spawn(move || {
+                        let mut buf = vec![0u8; 65536];
+                        while let Ok((n, _)) = rs.recv_from(&mut buf) {
+                            let d = udp_datagram(dst, GUEST_IP, dport, sport, &buf[..n]);
+                            me.send_ip(dst, PROTO_UDP, &d);
+                        }
+                        me.0.udp.lock().unwrap().remove(&key);
+                    });
+                    s
+                }
+            }
+        };
+        let _ = sock.send_to(data, SocketAddr::V4(SocketAddrV4::new(real_dst(ip.dst), dport)));
+    }
+
+    // ---- DHCP ----
+
+    fn dhcp(&self, d: &[u8]) {
+        if d.len() < 241 || d[0] != 1 || d[236..240] != [0x63, 0x82, 0x53, 0x63] {
+            return;
+        }
+        let mut msg_type = 0;
+        let mut i = 240;
+        while i + 1 < d.len() && d[i] != 255 {
+            if d[i] == 0 {
+                i += 1;
+                continue;
+            }
+            let (code, len) = (d[i], d[i + 1] as usize);
+            if code == 53 && len >= 1 && i + 2 < d.len() {
+                msg_type = d[i + 2];
+            }
+            i += 2 + len;
+        }
+        let reply_type = match msg_type {
+            1 => 2, // DISCOVER -> OFFER
+            3 => 5, // REQUEST -> ACK
+            _ => return,
+        };
+        let mut r = vec![0u8; 240];
+        r[0] = 2;
+        r[1] = 1;
+        r[2] = 6;
+        r[4..8].copy_from_slice(&d[4..8]); // xid
+        r[10..12].copy_from_slice(&d[10..12]); // flags
+        r[16..20].copy_from_slice(&GUEST_IP.octets()); // yiaddr
+        r[20..24].copy_from_slice(&GW_IP.octets()); // siaddr
+        r[28..44].copy_from_slice(&d[28..44]); // chaddr
+        r[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
+        let opt = |r: &mut Vec<u8>, code: u8, val: &[u8]| {
+            r.push(code);
+            r.push(val.len() as u8);
+            r.extend_from_slice(val);
+        };
+        opt(&mut r, 53, &[reply_type]);
+        opt(&mut r, 54, &GW_IP.octets());
+        opt(&mut r, 51, &86400u32.to_be_bytes());
+        opt(&mut r, 1, &[255, 255, 255, 0]);
+        opt(&mut r, 3, &GW_IP.octets());
+        opt(&mut r, 6, &DNS_IP.octets());
+        opt(&mut r, 28, &[10, 0, 2, 255]);
+        r.push(255);
+        let udp = udp_datagram(GW_IP, Ipv4Addr::BROADCAST, 67, 68, &r);
+        self.send_frame(ETH_IPV4, &ipv4_packet(GW_IP, Ipv4Addr::BROADCAST, PROTO_UDP, &udp));
+    }
+
+    // ---- TCP ----
+
+    fn emit_tcp(&self, key: &TcpKey, seq: u32, ack: u32, flags: u8, opts: &[u8], payload: &[u8]) {
+        let seg = tcp_segment(key.1, GUEST_IP, key.2, key.0, seq, ack, flags, 65535, opts, payload);
+        self.send_ip(key.1, PROTO_TCP, &seg);
+    }
+
+    fn tcp(&self, ip: &Ipv4<'_>) {
+        let p = ip.payload;
+        if p.len() < 20 {
+            return;
+        }
+        let (sport, dport) = (u16::from_be_bytes([p[0], p[1]]), u16::from_be_bytes([p[2], p[3]]));
+        let seq = u32::from_be_bytes(p[4..8].try_into().unwrap());
+        let ack = u32::from_be_bytes(p[8..12].try_into().unwrap());
+        let doff = (p[12] >> 4) as usize * 4;
+        let flags = p[13];
+        let win = u16::from_be_bytes([p[14], p[15]]) as u32;
+        if doff < 20 || p.len() < doff {
+            return;
+        }
+        let payload = &p[doff..];
+        let key: TcpKey = (sport, ip.dst, dport);
+        let flow = self.0.tcp.lock().unwrap().get(&key).cloned();
+
+        let Some(flow) = flow else {
+            if flags & TCP_SYN != 0 && flags & TCP_ACK == 0 {
+                self.tcp_connect(key, seq);
+            } else if flags & TCP_RST == 0 {
+                let adv = payload.len() as u32 + (flags & (TCP_SYN | TCP_FIN) != 0) as u32;
+                self.emit_tcp(&key, if flags & TCP_ACK != 0 { ack } else { 0 }, seq.wrapping_add(adv), TCP_RST | TCP_ACK, &[], &[]);
+            }
+            return;
+        };
+
+        let mut st = flow.st.lock().unwrap();
+        if !st.connected {
+            return; // SYN retransmit while connecting
+        }
+        if flags & TCP_RST != 0 {
+            st.closed = true;
+            flow.cv.notify_all();
+            drop(st);
+            if let Some(w) = flow.writer.lock().unwrap().take() {
+                let _ = w.shutdown(Shutdown::Both);
+            }
+            self.0.tcp.lock().unwrap().remove(&key);
+            return;
+        }
+        if flags & TCP_ACK != 0 && !seq_lt(ack, st.acked) && !seq_lt(st.our_seq, ack) {
+            st.acked = ack;
+        }
+        st.win = win;
+        flow.cv.notify_all();
+
+        // New in-order payload (trim any already-received prefix).
+        let mut data: &[u8] = &[];
+        let mut in_order = seq == st.g_next;
+        if !payload.is_empty() {
+            let skip = st.g_next.wrapping_sub(seq) as usize;
+            if (seq_lt(seq, st.g_next) || seq == st.g_next) && skip < payload.len() {
+                data = &payload[skip..];
+                in_order = true;
+            } else if seq_lt(st.g_next, seq) {
+                in_order = false;
+            }
+        }
+        let mut need_ack = !payload.is_empty();
+        if in_order && !data.is_empty() {
+            st.g_next = st.g_next.wrapping_add(data.len() as u32);
+        }
+        let fin_in_order = flags & TCP_FIN != 0 && seq.wrapping_add(payload.len() as u32) == st.g_next;
+        if fin_in_order && !st.fin_rcvd {
+            st.g_next = st.g_next.wrapping_add(1);
+            st.fin_rcvd = true;
+            need_ack = true;
+        } else if flags & TCP_FIN != 0 {
+            need_ack = true;
+        }
+        let (our_seq, g_next) = (st.our_seq, st.g_next);
+        let done = st.fin_sent && st.fin_rcvd && st.acked == st.our_seq;
+        let fin_rcvd_now = fin_in_order;
+        drop(st);
+
+        if !data.is_empty() {
+            if let Some(w) = flow.writer.lock().unwrap().as_mut() {
+                let _ = w.write_all(data);
+            }
+        }
+        if fin_rcvd_now {
+            if let Some(w) = flow.writer.lock().unwrap().as_ref() {
+                let _ = w.shutdown(Shutdown::Write);
+            }
+        }
+        if need_ack {
+            self.emit_tcp(&key, our_seq, g_next, TCP_ACK, &[], &[]);
+        }
+        if done {
+            self.0.tcp.lock().unwrap().remove(&key);
+        }
+    }
+
+    fn tcp_connect(&self, key: TcpKey, guest_isn: u32) {
+        let flow = Arc::new(Flow {
+            st: Mutex::new(TcpState {
+                g_next: guest_isn.wrapping_add(1),
+                our_seq: 0,
+                acked: 0,
+                win: 65535,
+                connected: false,
+                fin_sent: false,
+                fin_rcvd: false,
+                closed: false,
+            }),
+            cv: Condvar::new(),
+            writer: Mutex::new(None),
+        });
+        self.0.tcp.lock().unwrap().insert(key, flow.clone());
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let addr = SocketAddr::V4(SocketAddrV4::new(real_dst(key.1), key.2));
+            let stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(8)) {
+                Ok(s) => s,
+                Err(_) => {
+                    let g_next = flow.st.lock().unwrap().g_next;
+                    me.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);
+                    me.0.tcp.lock().unwrap().remove(&key);
+                    return;
+                }
+            };
+            let _ = stream.set_nodelay(true);
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+            *flow.writer.lock().unwrap() = stream.try_clone().ok();
+            let isn = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+            {
+                let mut st = flow.st.lock().unwrap();
+                st.our_seq = isn.wrapping_add(1);
+                st.acked = st.our_seq;
+                st.connected = true;
+                me.emit_tcp(&key, isn, st.g_next, TCP_SYN | TCP_ACK, &[2, 4, (MSS >> 8) as u8, MSS as u8], &[]);
+            }
+            me.tcp_reader(key, flow, stream);
+        });
+    }
+
+    /// Host -> guest direction: read from the host socket and segment into the guest's window.
+    fn tcp_reader(&self, key: TcpKey, flow: Arc<Flow>, mut stream: TcpStream) {
+        let mut buf = vec![0u8; MSS];
+        loop {
+            let n = match stream.read(&mut buf) {
+                Ok(0) | Err(_) => 0,
+                Ok(n) => n,
+            };
+            let mut st = flow.st.lock().unwrap();
+            if n > 0 {
+                loop {
+                    let in_flight = st.our_seq.wrapping_sub(st.acked);
+                    if st.closed || in_flight == 0 || in_flight + n as u32 <= st.win.max(MSS as u32) {
+                        break;
+                    }
+                    let (g, to) = flow.cv.wait_timeout(st, Duration::from_secs(5)).unwrap();
+                    st = g;
+                    if to.timed_out() {
+                        break;
+                    }
+                }
+                if st.closed {
+                    return;
+                }
+                self.emit_tcp(&key, st.our_seq, st.g_next, TCP_PSH | TCP_ACK, &[], &buf[..n]);
+                st.our_seq = st.our_seq.wrapping_add(n as u32);
+            } else {
+                if !st.closed {
+                    self.emit_tcp(&key, st.our_seq, st.g_next, TCP_FIN | TCP_ACK, &[], &[]);
+                    st.our_seq = st.our_seq.wrapping_add(1);
+                    st.fin_sent = true;
+                }
+                return;
+            }
+        }
+    }
+}
+
+/// Send one ICMP echo through an unprivileged datagram socket; true if a reply arrived.
+fn host_ping(dst: Ipv4Addr, req: &[u8]) -> bool {
+    unsafe {
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, libc::IPPROTO_ICMP);
+        if fd < 0 {
+            return false;
+        }
+        let tv = libc::timeval { tv_sec: 3, tv_usec: 0 };
+        libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVTIMEO, &tv as *const _ as *const _, std::mem::size_of::<libc::timeval>() as u32);
+        let mut addr: libc::sockaddr_in = std::mem::zeroed();
+        addr.sin_len = std::mem::size_of::<libc::sockaddr_in>() as u8;
+        addr.sin_family = libc::AF_INET as u8;
+        addr.sin_addr.s_addr = u32::from_ne_bytes(dst.octets());
+        let sent = libc::sendto(fd, req.as_ptr() as *const _, req.len(), 0, &addr as *const _ as *const _, std::mem::size_of::<libc::sockaddr_in>() as u32);
+        let mut ok = false;
+        if sent >= 0 {
+            let mut buf = [0u8; 2048];
+            let n = libc::recv(fd, buf.as_mut_ptr() as *mut _, buf.len(), 0);
+            if n > 0 {
+                let m = &buf[..n as usize];
+                let off = if m[0] >> 4 == 4 { (m[0] & 0xf) as usize * 4 } else { 0 };
+                ok = m.len() > off && m[off] == 0;
+            }
+        }
+        libc::close(fd);
+        ok
+    }
+}
