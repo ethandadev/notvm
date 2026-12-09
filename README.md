@@ -26,7 +26,7 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 | Stage | Goal | State |
 |-------|------|-------|
 | A | Boot a Linux kernel | **done** - Alpine boots to a shell, 4 vCPUs, PSCI, GICv3 |
-| B | Arch Linux ARM with real devices + UEFI | planned |
+| B | Arch Linux ARM with real devices + UEFI | **in progress** - Arch boots from a PCIe NVMe disk; NIC, USB, UEFI/ACPI next |
 | C | Arch + KDE Plasma with GPU acceleration | planned |
 | D | Windows 11 ARM | planned |
 
@@ -39,6 +39,13 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 ```
 
 Press `Ctrl-A x` to quit.
+
+Arch Linux ARM from an NVMe disk:
+
+```sh
+./scripts/fetch-arch.sh && ./scripts/make-arch-disk.sh   # one time, ~45 s
+./scripts/run-arch.sh                                    # login: root / root
+```
 
 Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
 
