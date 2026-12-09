@@ -554,7 +554,7 @@ impl Inner {
             o if o == OP + 0x38 => self.config,
             o if (PORT0..PORT0 + 0x10 * NPORTS as u64).contains(&o) => {
                 let n = ((o - PORT0) / 0x10) as usize;
-                if (o - PORT0) % 0x10 == 0 {
+                if (o - PORT0).is_multiple_of(0x10) {
                     self.ports[n].portsc()
                 } else {
                     0
@@ -607,7 +607,7 @@ impl Inner {
             o if o == OP + 0x34 => self.dcbaap = (self.dcbaap & 0xffff_ffff) | (v as u64) << 32,
             o if o == OP + 0x38 => self.config = v,
             o if (PORT0..PORT0 + 0x10 * NPORTS as u64).contains(&o) => {
-                if (o - PORT0) % 0x10 == 0 {
+                if (o - PORT0).is_multiple_of(0x10) {
                     self.port_write(((o - PORT0) / 0x10) as usize, v);
                 }
             }

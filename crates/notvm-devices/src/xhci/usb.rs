@@ -86,6 +86,7 @@ impl HidDevice {
     }
 
     /// Handle a control request; `Err` means STALL.
+    #[allow(clippy::result_unit_err)]
     pub fn control(&mut self, setup: &[u8; 8], _data: &[u8]) -> Result<Vec<u8>, ()> {
         let (rt, req) = (setup[0], setup[1]);
         let (value, length) =
@@ -110,7 +111,7 @@ impl HidDevice {
             (0x00, _) | (0x01, _) | (0x02, _) => vec![], // SET_ADDRESS/CONFIGURATION/FEATURE...
             (0xa1, 0x01) => vec![0; if self.kind == Kind::Keyboard { 8 } else { 4 }], // GET_REPORT
             (0xa1, 0x03) => vec![1],                     // GET_PROTOCOL
-            (0x21, 0x09 | 0x0a | 0x0b) => vec![],        // SET_REPORT/IDLE/PROTOCOL
+            (0x21, 0x09..=0x0b) => vec![],               // SET_REPORT/IDLE/PROTOCOL
             _ => return Err(()),
         };
         out.truncate(length);
