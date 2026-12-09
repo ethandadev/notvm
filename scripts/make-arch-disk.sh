@@ -8,7 +8,7 @@ TAR=artifacts/archlinuxarm.tar.gz
 tar -xzOf "$TAR" ./boot/Image > artifacts/arch-Image
 rm -f artifacts/arch.img
 truncate -s "$SIZE" artifacts/arch.img
-mke2fs -q -t ext4 -L archroot -O ^has_journal artifacts/arch.img
+mke2fs -q -t ext4 -L archroot -O ^has_journal,^dir_index artifacts/arch.img
 python3 scripts/tar2ext4.py "$TAR" artifacts/arch.img
-e2fsck -fn artifacts/arch.img | tail -3 || true
+/opt/homebrew/opt/e2fsprogs/sbin/e2fsck -fn artifacts/arch.img | tail -3 || true
 ls -lsh artifacts/arch.img artifacts/arch-Image

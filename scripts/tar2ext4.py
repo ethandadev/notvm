@@ -33,7 +33,7 @@ with tarfile.open(tar_path, "r|*") as tf:
             with open(dst, "wb") as out:
                 shutil.copyfileobj(tf.extractfile(m), out)
             files.append((dst, p, meta))
-            hard[p] = p
+            hard[p] = dst
         elif m.issym():
             links.append((p, m.linkname, meta))
         elif m.islnk():
@@ -61,7 +61,13 @@ for src, p, meta in files:
     cmds += setmeta(p, 0o100000, meta)
 for p, target, meta in links:
     if target.startswith("HARD:"):
-        cmds.append(f"ln {target[5:]} {p}")
+        # debugfs's `ln` can't grow a full directory, so materialise hard links as copies.
+        src = hard.get(target[5:])
+        if src:
+            cmds.append(f"write {src} {p}")
+            cmds += setmeta(p, 0o100000, meta)
+        else:
+            skipped += 1
     else:
         cmds.append(f"symlink {p} {target}")
         cmds += [f"sif {p} uid {meta[0]}", f"sif {p} gid {meta[1]}"]
