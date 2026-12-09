@@ -112,8 +112,14 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
     f.prop_cells(
         "reg",
         &[
-            (GIC_DIST_BASE >> 32) as u32, GIC_DIST_BASE as u32, (cfg.dist_size >> 32) as u32, cfg.dist_size as u32,
-            (GIC_REDIST_BASE >> 32) as u32, GIC_REDIST_BASE as u32, (redist_total >> 32) as u32, redist_total as u32,
+            (GIC_DIST_BASE >> 32) as u32,
+            GIC_DIST_BASE as u32,
+            (cfg.dist_size >> 32) as u32,
+            cfg.dist_size as u32,
+            (GIC_REDIST_BASE >> 32) as u32,
+            GIC_REDIST_BASE as u32,
+            (redist_total >> 32) as u32,
+            redist_total as u32,
         ],
     );
     f.prop_u32("phandle", GIC_PHANDLE);

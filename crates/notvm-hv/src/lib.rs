@@ -15,7 +15,11 @@ impl fmt::Display for HvError {
 impl std::error::Error for HvError {}
 
 fn check(r: hv_return_t, what: &'static str) -> Result<(), HvError> {
-    if r == HV_SUCCESS { Ok(()) } else { Err(HvError(r, what)) }
+    if r == HV_SUCCESS {
+        Ok(())
+    } else {
+        Err(HvError(r, what))
+    }
 }
 
 /// One VM per process (a Hypervisor.framework limitation).

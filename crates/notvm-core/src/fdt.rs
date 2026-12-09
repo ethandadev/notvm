@@ -89,7 +89,18 @@ impl Fdt {
         let strings_off = struct_off + self.structs.len() as u32;
         let total = (strings_off + self.strings.len() as u32 + 3) & !3; // pad blob to 4 bytes
         let mut out = Vec::with_capacity(total as usize);
-        for v in [0xd00d_feedu32, total, struct_off, strings_off, rsvmap_off, 17, 16, 0, self.strings.len() as u32, self.structs.len() as u32] {
+        for v in [
+            0xd00d_feedu32,
+            total,
+            struct_off,
+            strings_off,
+            rsvmap_off,
+            17,
+            16,
+            0,
+            self.strings.len() as u32,
+            self.structs.len() as u32,
+        ] {
             out.extend_from_slice(&v.to_be_bytes());
         }
         out.extend_from_slice(&[0u8; 16]);

@@ -115,7 +115,10 @@ impl Machine {
                 0x24 => self.mmio(vcpu, idx, &exit.exception),
                 ec => {
                     let pc = vcpu.get_reg(HV_REG_PC).unwrap_or(0);
-                    eprintln!("cpu{idx}: unhandled exception class 0x{ec:x} esr=0x{esr:x} pc=0x{pc:x} far=0x{:x}", exit.exception.virtual_address);
+                    eprintln!(
+                        "cpu{idx}: unhandled exception class 0x{ec:x} esr=0x{esr:x} pc=0x{pc:x} far=0x{:x}",
+                        exit.exception.virtual_address
+                    );
                     (self.on_exit)();
                     std::process::exit(1);
                 }
@@ -169,7 +172,9 @@ impl Machine {
             PSCI_AFFINITY_INFO_64 => 0, // report ON; the guest only polls this on teardown paths
             PSCI_MIGRATE_INFO_TYPE => 2, // no migration needed
             PSCI_FEATURES => match get(1) & 0xffff_ffff {
-                PSCI_VERSION | PSCI_CPU_ON_32 | PSCI_CPU_ON_64 | PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET | PSCI_CPU_OFF => 0,
+                PSCI_VERSION | PSCI_CPU_ON_32 | PSCI_CPU_ON_64 | PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET | PSCI_CPU_OFF => {
+                    0
+                }
                 _ => PSCI_NOT_SUPPORTED,
             },
             PSCI_CPU_OFF => return true,
