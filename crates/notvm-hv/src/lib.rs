@@ -82,12 +82,11 @@ impl Vcpu {
 impl Vcpu {
     /// Opaque HVF vCPU id (for `request_exit` from another thread).
     pub fn id(&self) -> u64 {
-        self.id as u64
+        self.id
     }
 
     /// Force the given vCPU out of `run` with a `CANCELED` exit. Safe to call from any thread.
     pub fn request_exit(id: u64) {
-        let id = id as hv_vcpu_t;
         unsafe { hv_vcpus_exit(&id, 1) };
     }
 }
