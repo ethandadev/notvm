@@ -8,6 +8,8 @@ pub const RAM_BASE: u64 = 0x8_0000_0000;
 pub const GIC_DIST_BASE: u64 = 0x2_0000_0000;
 pub const GIC_REDIST_BASE: u64 = 0x2_0010_0000;
 pub const UART_BASE: u64 = 0x2_0100_0000;
+pub const RTC_BASE: u64 = 0x2_0101_0000;
+pub const RTC_SPI: u32 = 2; // GIC INTID 34
 pub const UART_SPI: u32 = 1; // GIC INTID 33
 pub const PCIE_ECAM_BASE: u64 = 0x2_8000_0000;
 pub const PCIE_ECAM_SIZE: u64 = 0x0100_0000;
@@ -163,6 +165,14 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
     f.prop_cells("interrupts", &[0, UART_SPI, 4]);
     f.prop_cells("clocks", &[CLK_PHANDLE, CLK_PHANDLE]);
     f.prop_strs("clock-names", &["uartclk", "apb_pclk"]);
+    f.end_node();
+
+    f.begin_node(&format!("rtc@{:x}", RTC_BASE));
+    f.prop_strs("compatible", &["arm,pl031", "arm,primecell"]);
+    f.prop_cells("reg", &[(RTC_BASE >> 32) as u32, RTC_BASE as u32, 0, 0x1000]);
+    f.prop_cells("interrupts", &[0, RTC_SPI, 4]);
+    f.prop_cells("clocks", &[CLK_PHANDLE]);
+    f.prop_strs("clock-names", &["apb_pclk"]);
     f.end_node();
 
     if !cfg.pcie_irqs.is_empty() {
