@@ -87,7 +87,7 @@ impl Fdt {
         let rsvmap_off = 40u32;
         let struct_off = rsvmap_off + 16; // one empty reservation entry
         let strings_off = struct_off + self.structs.len() as u32;
-        let total = strings_off + self.strings.len() as u32;
+        let total = (strings_off + self.strings.len() as u32 + 3) & !3; // pad blob to 4 bytes
         let mut out = Vec::with_capacity(total as usize);
         for v in [0xd00d_feedu32, total, struct_off, strings_off, rsvmap_off, 17, 16, 0, self.strings.len() as u32, self.structs.len() as u32] {
             out.extend_from_slice(&v.to_be_bytes());
@@ -95,6 +95,7 @@ impl Fdt {
         out.extend_from_slice(&[0u8; 16]);
         out.extend_from_slice(&self.structs);
         out.extend_from_slice(&self.strings);
+        out.resize(total as usize, 0);
         out
     }
 }

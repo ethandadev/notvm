@@ -1,6 +1,6 @@
 //! ARM PrimeCell PL011 UART (console).
-use crate::bus::Device;
-use crate::hv::Gic;
+use notvm_core::bus::Device;
+use notvm_hv::Gic;
 use std::collections::VecDeque;
 use std::io::Write;
 

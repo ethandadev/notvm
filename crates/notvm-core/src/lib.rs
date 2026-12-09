@@ -1,0 +1,6 @@
+//! Core VMM building blocks: guest memory, MMIO bus, device tree, boot loader and vCPU runner.
+pub mod boot;
+pub mod bus;
+pub mod fdt;
+pub mod machine;
+pub mod mem;

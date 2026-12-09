@@ -1,12 +1,18 @@
-[package]
-name = "notvm"
+[workspace]
+resolver = "2"
+members = ["crates/notvm-hv", "crates/notvm-core", "crates/notvm-devices", "crates/notvm-cli"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
-description = "Fast from-scratch ARM64 VMM for Apple Silicon"
 license = "MIT"
+repository = "https://github.com/ethandadev/notvm"
 
-[dependencies]
+[workspace.dependencies]
 libc = "0.2"
+notvm-hv = { path = "crates/notvm-hv" }
+notvm-core = { path = "crates/notvm-core" }
+notvm-devices = { path = "crates/notvm-devices" }
 
 [profile.release]
 opt-level = 3

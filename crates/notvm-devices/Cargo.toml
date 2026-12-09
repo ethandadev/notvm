@@ -1,0 +1,11 @@
+[package]
+name = "notvm-devices"
+description = "notvm device models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+notvm-hv.workspace = true
+notvm-core.workspace = true

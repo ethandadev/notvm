@@ -1,15 +1,8 @@
-mod boot;
-mod bus;
-mod dev;
-mod fdt;
-mod hv;
-mod machine;
-mod mem;
-
-use bus::Bus;
-use dev::pl011::Pl011;
-use hv::{ffi::*, Gic, Vm};
-use machine::Machine;
+use notvm_core::bus::Bus;
+use notvm_core::machine::Machine;
+use notvm_core::{boot, mem};
+use notvm_devices::pl011::Pl011;
+use notvm_hv::{ffi::*, Gic, Vm};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 

@@ -1,7 +1,7 @@
 //! vCPU threads, exit handling and PSCI.
 use crate::bus::Bus;
-use crate::hv::ffi::*;
-use crate::hv::Vcpu;
+use notvm_hv::ffi::*;
+use notvm_hv::Vcpu;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
