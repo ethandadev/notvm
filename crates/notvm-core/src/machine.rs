@@ -34,6 +34,7 @@ pub struct Machine {
     /// VM exit counters by exception class (index 63 = non-exception exits).
     exits: Vec<AtomicU64>,
     trace_mmio: bool,
+    watchdog: std::sync::atomic::AtomicBool,
     starters: Mutex<Vec<CpuStarter>>,
     on_exit: Box<dyn Fn() + Send + Sync>,
 }
@@ -41,6 +42,7 @@ pub struct Machine {
 impl Machine {
     pub fn new(bus: Bus, on_exit: Box<dyn Fn() + Send + Sync>) -> Machine {
         Machine {
+            watchdog: std::sync::atomic::AtomicBool::new(false),
             trace_mmio: std::env::var("NOTVM_TRACE_MMIO").is_ok(),
             bus,
             exits: (0..64).map(|_| AtomicU64::new(0)).collect(),
@@ -103,6 +105,17 @@ impl Machine {
         // Present a real Apple core identity (implementer 0x61, part 0x039 = M2 Max "Avalanche") instead of part 0.
         let _ = vcpu.set_sys_reg(HV_SYS_REG_MIDR_EL1, 0x610f_0390);
         ready.send(()).unwrap();
+        // NOTVM_WATCHDOG=<secs>: debugging aid. Stops vCPU 0 after N seconds and dumps its registers.
+        if idx == 0 {
+            if let Some(secs) = std::env::var("NOTVM_WATCHDOG").ok().and_then(|v| v.parse::<u64>().ok()) {
+                let id = vcpu.id();
+                self.watchdog.store(true, Ordering::Relaxed);
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(secs));
+                    Vcpu::request_exit(id);
+                });
+            }
+        }
         let (pc, ctx) = match start.recv() {
             Ok(v) => v,
             Err(_) => return,
@@ -120,6 +133,33 @@ impl Machine {
             let exit = vcpu.run().expect("hv_vcpu_run");
             match exit.reason {
                 HV_EXIT_REASON_EXCEPTION => {}
+                HV_EXIT_REASON_CANCELED if idx == 0 && self.watchdog.swap(false, Ordering::Relaxed) => {
+                    let g = |r| vcpu.get_sys_reg(r).unwrap_or(0);
+                    let x = |n| vcpu.get_reg(HV_REG_X0 + n).unwrap_or(0);
+                    eprintln!(
+                        "[watchdog] pc={:#x} x0={:#x} x1={:#x} x2={:#x} x3={:#x}",
+                        vcpu.get_reg(HV_REG_PC).unwrap_or(0),
+                        x(0),
+                        x(1),
+                        x(2),
+                        x(3)
+                    );
+                    eprintln!(
+                        "[watchdog] fp={:#x} lr={:#x} sp={:#x}",
+                        x(29),
+                        x(30),
+                        g(notvm_hv::ffi::HV_SYS_REG_SP_EL1)
+                    );
+                    eprintln!(
+                        "[watchdog] ESR_EL1={:#x} FAR_EL1={:#x} ELR_EL1={:#x} SCTLR_EL1={:#x}",
+                        g(notvm_hv::ffi::HV_SYS_REG_ESR_EL1),
+                        g(notvm_hv::ffi::HV_SYS_REG_FAR_EL1),
+                        g(notvm_hv::ffi::HV_SYS_REG_ELR_EL1),
+                        g(notvm_hv::ffi::HV_SYS_REG_SCTLR_EL1)
+                    );
+                    (self.on_exit)();
+                    std::process::exit(2);
+                }
                 HV_EXIT_REASON_VTIMER_ACTIVATED | HV_EXIT_REASON_CANCELED => continue,
                 r => panic!("cpu{idx}: unexpected exit reason {r}"),
             }

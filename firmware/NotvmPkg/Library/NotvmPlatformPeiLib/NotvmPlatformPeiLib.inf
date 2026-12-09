@@ -1,0 +1,48 @@
+## @file
+#  notvm platform PEI library: publishes the FDT, the PL011 console and the FV as HOBs.
+#
+#  SPDX-License-Identifier: Apache-2.0 OR MIT
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = NotvmPlatformPeiLib
+  FILE_GUID                      = c4b1d7e0-5a93-4e2f-8f61-72d0a9b3c518
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = PlatformPeiLib
+
+[Sources]
+  NotvmPlatformPeiLib.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  ArmVirtPkg/ArmVirtPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  OvmfPkg/OvmfPkg.dec
+
+[LibraryClasses]
+  ArmCcaInitPeiLib
+  BaseMemoryLib
+  DebugLib
+  HobLib
+  FdtLib
+  FdtSerialPortAddressLib
+  PcdLib
+  PeiServicesLib
+
+[FixedPcd]
+  gArmTokenSpaceGuid.PcdFvSize
+  gUefiOvmfPkgTokenSpaceGuid.PcdDeviceTreeAllocationPadding
+
+[Pcd]
+  gArmTokenSpaceGuid.PcdFvBaseAddress
+  gUefiOvmfPkgTokenSpaceGuid.PcdDeviceTreeInitialBaseAddress
+
+[Guids]
+  gFdtHobGuid
+  gEarlyPL011BaseAddressGuid
+
+[Depex]
+  gEfiPeiMemoryDiscoveredPpiGuid

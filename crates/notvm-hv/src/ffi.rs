@@ -60,6 +60,7 @@ pub const HV_SYS_REG_MPIDR_EL1: u16 = 0xc005;
 pub const HV_SYS_REG_ESR_EL1: u16 = 0xc290;
 pub const HV_SYS_REG_FAR_EL1: u16 = 0xc300;
 pub const HV_SYS_REG_ELR_EL1: u16 = 0xc201;
+pub const HV_SYS_REG_SP_EL1: u16 = 0xe208;
 pub const HV_SYS_REG_SPSR_EL1: u16 = 0xc200;
 pub const HV_SYS_REG_SCTLR_EL1: u16 = 0xc080;
 pub const HV_SYS_REG_TTBR0_EL1: u16 = 0xc100;
@@ -68,6 +69,7 @@ pub const HV_SYS_REG_TCR_EL1: u16 = 0xc102;
 #[link(name = "Hypervisor", kind = "framework")]
 extern "C" {
     pub fn hv_vcpu_set_sys_reg(vcpu: hv_vcpu_t, reg: u16, value: u64) -> hv_return_t;
+    pub fn hv_vcpus_exit(vcpus: *const hv_vcpu_t, count: u32) -> hv_return_t;
     pub fn hv_vcpu_get_sys_reg(vcpu: hv_vcpu_t, reg: u16, value: *mut u64) -> hv_return_t;
 
     // GICv3 (macOS 15+)

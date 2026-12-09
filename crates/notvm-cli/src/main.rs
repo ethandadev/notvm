@@ -138,10 +138,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let info = if let Some(fw) = &args.firmware {
         let img = std::fs::read(fw)?;
-        let flash = mem::GuestRam::new(boot::FLASH_BASE, boot::FLASH_SIZE as usize);
-        flash.write(boot::FLASH_BASE, &img);
-        unsafe { vm.map(flash.host_ptr(), flash.base, flash.size, HV_MEMORY_READ | HV_MEMORY_EXEC)? };
-        boot::load_firmware(&ram, &bootcfg)
+        boot::load_firmware(&ram, &img, &bootcfg)?
     } else {
         boot::load(&ram, &bootcfg)?
     };
@@ -214,11 +211,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let exit_uart = uart.clone();
+    // NOTVM_DUMP_RAM=<file>: debugging aid. On exit, write the last 16 MiB of guest RAM (firmware debugging).
+    let dump_ram = std::env::var("NOTVM_DUMP_RAM").ok().map(|f| (f, ram.clone()));
     let machine = Arc::new(Machine::new(
         bus,
         Box::new(move || {
             exit_uart.lock().unwrap().flush();
             restore_terminal();
+            if let Some((f, ram)) = &dump_ram {
+                let len = (16usize << 20).min(ram.size);
+                let mut buf = vec![0u8; len];
+                ram.read(ram.base + (ram.size - len) as u64, &mut buf);
+                let _ = std::fs::write(f, buf);
+            }
         }),
     ));
     machine.run(args.cpus, info.entry, info.dtb);

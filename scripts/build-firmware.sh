@@ -1,0 +1,25 @@
+#!/bin/sh
+# Build the notvm UEFI firmware (EDK2 platform in firmware/NotvmVirt.dsc).
+#
+#   scripts/build-firmware.sh [DEBUG|RELEASE]
+#
+# Requires an EDK2 checkout with submodules and BaseTools built (see docs/firmware.md).
+# Default checkout: artifacts/edk2-src (override with EDK2_DIR). Output: artifacts/notvm-efi.fd
+set -e
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+TARGET=${1:-DEBUG}
+EDK2_DIR=${EDK2_DIR:-$ROOT/artifacts/edk2-src}
+[ -f "$EDK2_DIR/edksetup.sh" ] || { echo "EDK2 not found at $EDK2_DIR (set EDK2_DIR)"; exit 1; }
+export PATH=/opt/homebrew/opt/llvm/bin:$PATH
+export WORKSPACE=$EDK2_DIR
+export PACKAGES_PATH=$EDK2_DIR:$ROOT/firmware
+cd "$EDK2_DIR"
+# edksetup.sh must be sourced with an explicit path (a bare name is searched in PATH).
+set --
+. ./edksetup.sh >/dev/null
+[ -x BaseTools/Source/C/bin/GenFw ] || make -C BaseTools -j8
+build -a AARCH64 -t CLANGDWARF -p NotvmVirt.dsc -b "$TARGET"
+cp "Build/NotvmVirt-AARCH64/${TARGET}_CLANGDWARF/FV/KVMTOOL_EFI.fd" "$ROOT/artifacts/notvm-efi.fd" 2>/dev/null ||
+  cp Build/NotvmVirt-AARCH64/${TARGET}_CLANGDWARF/FV/*.fd "$ROOT/artifacts/notvm-efi.fd"
+echo "firmware: $ROOT/artifacts/notvm-efi.fd"

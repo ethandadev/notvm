@@ -23,7 +23,7 @@ Fixed memory map (see `crates/notvm-core/src/boot.rs`), deliberately unlike QEMU
 | Region | Address |
 |--------|---------|
 | GICv3 distributor / redistributors | `0x2_0000_0000` / `0x2_0010_0000` |
-| PL011 UART / PL031 RTC | `0x2_0100_0000` / `0x2_0101_0000` |
+| PL011 UART / PL031 RTC | `0x2_0100_0000` / `0x9000_0000` |
 | PCIe I/O window | `0x2_0200_0000` |
 | PCIe ECAM | `0x2_8000_0000` |
 | PCI memory window | `0xa000_0000` (1 GiB) |

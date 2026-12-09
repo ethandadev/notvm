@@ -8,7 +8,8 @@ pub const RAM_BASE: u64 = 0x8_0000_0000;
 pub const GIC_DIST_BASE: u64 = 0x2_0000_0000;
 pub const GIC_REDIST_BASE: u64 = 0x2_0010_0000;
 pub const UART_BASE: u64 = 0x2_0100_0000;
-pub const RTC_BASE: u64 = 0x2_0101_0000;
+// Below 4 GiB: EDK2's PL031 driver keeps the base in a 32-bit PCD.
+pub const RTC_BASE: u64 = 0x9000_0000;
 pub const RTC_SPI: u32 = 2; // GIC INTID 34
 pub const UART_SPI: u32 = 1; // GIC INTID 33
 pub const PCIE_ECAM_BASE: u64 = 0x2_8000_0000;
@@ -44,10 +45,17 @@ pub struct BootConfig<'a> {
 }
 
 /// Firmware boot: the device tree goes at the start of RAM (where EDK2 looks for it) and the vCPU starts at 0.
-pub fn load_firmware(ram: &GuestRam, cfg: &BootConfig) -> BootInfo {
+/// Load a position-independent, device-tree-driven UEFI image (EDK2 `ArmVirtKvmTool`) at the
+/// start of RAM and hand it the DTB in x0, the way a bootloader would.
+pub fn load_firmware(ram: &GuestRam, image: &[u8], cfg: &BootConfig) -> Result<BootInfo, String> {
+    if image.len() as u64 > DTB_OFFSET {
+        return Err("firmware image too large for fixed layout".into());
+    }
+    ram.write(RAM_BASE, image);
     let dtb = build_dtb(ram, cfg, None);
-    ram.write(RAM_BASE, &dtb);
-    BootInfo { entry: FLASH_BASE, dtb: RAM_BASE }
+    let dtb_addr = RAM_BASE + DTB_OFFSET;
+    ram.write(dtb_addr, &dtb);
+    Ok(BootInfo { entry: RAM_BASE, dtb: dtb_addr })
 }
 
 pub fn load(ram: &GuestRam, cfg: &BootConfig) -> Result<BootInfo, String> {

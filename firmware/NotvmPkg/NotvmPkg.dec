@@ -1,0 +1,11 @@
+## @file
+#  notvm platform package: machine-specific libraries for the notvm hypervisor.
+#
+#  SPDX-License-Identifier: Apache-2.0 OR MIT
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x0001001B
+  PACKAGE_NAME                   = NotvmPkg
+  PACKAGE_GUID                   = 8a0e2d4c-3b51-4f7e-b6a9-1c5d7e9f2a43
+  PACKAGE_VERSION                = 0.1
