@@ -1,0 +1,7 @@
+/target
+*.img
+*.qcow2
+*.iso
+*.raw
+/artifacts/
+.DS_Store
