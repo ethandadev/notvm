@@ -80,3 +80,35 @@ impl Drop for Vcpu {
         unsafe { hv_vcpu_destroy(self.id) };
     }
 }
+
+impl Vcpu {
+    pub fn set_sys_reg(&self, reg: u16, val: u64) -> Result<(), HvError> {
+        check(unsafe { hv_vcpu_set_sys_reg(self.id, reg, val) }, "hv_vcpu_set_sys_reg")
+    }
+}
+
+/// In-kernel GICv3. Must be created after the VM and before any vCPU.
+pub struct Gic {
+    pub dist_size: usize,
+    pub redist_size: usize,
+}
+
+impl Gic {
+    pub fn new(dist_base: u64, redist_base: u64) -> Result<Gic, HvError> {
+        unsafe {
+            let cfg = hv_gic_config_create();
+            check(hv_gic_config_set_distributor_base(cfg, dist_base), "hv_gic_config_set_distributor_base")?;
+            check(hv_gic_config_set_redistributor_base(cfg, redist_base), "hv_gic_config_set_redistributor_base")?;
+            check(hv_gic_create(cfg), "hv_gic_create")?;
+            let (mut d, mut r) = (0usize, 0usize);
+            check(hv_gic_get_distributor_size(&mut d), "hv_gic_get_distributor_size")?;
+            check(hv_gic_get_redistributor_size(&mut r), "hv_gic_get_redistributor_size")?;
+            Ok(Gic { dist_size: d, redist_size: r })
+        }
+    }
+
+    /// Drive a shared peripheral interrupt line (`intid` is the GIC INTID, i.e. 32 + SPI number).
+    pub fn set_spi(intid: u32, level: bool) {
+        unsafe { hv_gic_set_spi(intid, level) };
+    }
+}

@@ -50,3 +50,20 @@ extern "C" {
     pub fn hv_vcpu_get_reg(vcpu: hv_vcpu_t, reg: u32, value: *mut u64) -> hv_return_t;
     pub fn hv_vcpu_set_reg(vcpu: hv_vcpu_t, reg: u32, value: u64) -> hv_return_t;
 }
+
+pub const HV_SYS_REG_MPIDR_EL1: u16 = 0xc005;
+
+#[link(name = "Hypervisor", kind = "framework")]
+extern "C" {
+    pub fn hv_vcpu_set_sys_reg(vcpu: hv_vcpu_t, reg: u16, value: u64) -> hv_return_t;
+    pub fn hv_vcpu_get_sys_reg(vcpu: hv_vcpu_t, reg: u16, value: *mut u64) -> hv_return_t;
+
+    // GICv3 (macOS 15+)
+    pub fn hv_gic_config_create() -> *mut core::ffi::c_void;
+    pub fn hv_gic_config_set_distributor_base(config: *mut core::ffi::c_void, base: hv_ipa_t) -> hv_return_t;
+    pub fn hv_gic_config_set_redistributor_base(config: *mut core::ffi::c_void, base: hv_ipa_t) -> hv_return_t;
+    pub fn hv_gic_create(config: *mut core::ffi::c_void) -> hv_return_t;
+    pub fn hv_gic_set_spi(intid: u32, level: bool) -> hv_return_t;
+    pub fn hv_gic_get_distributor_size(size: *mut usize) -> hv_return_t;
+    pub fn hv_gic_get_redistributor_size(size: *mut usize) -> hv_return_t;
+}
