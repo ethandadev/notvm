@@ -81,6 +81,7 @@ impl Machine {
 
     fn run_loop(&self, vcpu: &Vcpu, idx: u32) {
         loop {
+            crate::timing::mark_first_run();
             let exit = vcpu.run().expect("hv_vcpu_run");
             match exit.reason {
                 HV_EXIT_REASON_EXCEPTION => {}

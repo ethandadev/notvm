@@ -17,11 +17,12 @@ struct Args {
     cpus: u32,
     disk: Option<String>,
     net: bool,
+    timings: bool,
     mac: [u8; 6],
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--no-net] [--mac aa:bb:cc:dd:ee:ff]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--no-net] [--timings] [--mac aa:bb:cc:dd:ee:ff]");
     std::process::exit(2);
 }
 
@@ -34,6 +35,7 @@ fn parse_args() -> Args {
         cpus: 1,
         disk: None,
         net: true,
+        timings: false,
         mac: [0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e],
     };
     let mut it = std::env::args().skip(1);
@@ -46,6 +48,7 @@ fn parse_args() -> Args {
             "--mem" => a.mem_mb = val().parse().unwrap_or_else(|_| usage()),
             "--disk" => a.disk = Some(val()),
             "--no-net" => a.net = false,
+            "--timings" => a.timings = true,
             "--mac" => {
                 let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
                 a.mac = parts.try_into().unwrap_or_else(|_| usage());
@@ -84,10 +87,12 @@ fn restore_terminal() {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = parse_args();
+    notvm_core::timing::init(args.timings);
     let kernel = std::fs::read(&args.kernel)?;
     let initrd = args.initrd.as_ref().map(std::fs::read).transpose()?;
 
     let vm = Vm::new()?;
+    notvm_core::timing::mark("VM created");
     let gic = Gic::new(boot::GIC_DIST_BASE, boot::GIC_REDIST_BASE)?;
 
     let ram = Arc::new(mem::GuestRam::new(boot::RAM_BASE, args.mem_mb << 20));
@@ -100,6 +105,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.net {
         pcie_irqs.push((boot::PCIE_NIC_DEV, boot::PCIE_NIC_SPI));
     }
+    notvm_core::timing::mark("RAM mapped");
     let info = boot::load(
         &ram,
         &boot::BootConfig {
@@ -113,6 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     )?;
 
+    notvm_core::timing::mark("kernel + DTB loaded");
     let uart = Arc::new(Mutex::new(Pl011::new(32 + boot::UART_SPI)));
     let mut bus = Bus::default();
     bus.add(boot::UART_BASE, 0x1000, uart.clone());
@@ -134,6 +141,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         bus.add(MMIO_BASE, MMIO_SIZE, Arc::new(Mutex::new(MmioWindow::memory(host.clone()))));
         bus.add(IO_BASE, IO_SIZE, Arc::new(Mutex::new(MmioWindow::io(host))));
     }
+
+    let flush_uart = uart.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        flush_uart.lock().unwrap().flush();
+    });
 
     // Host stdin -> guest UART. Ctrl-A x quits.
     raw_mode();
@@ -158,7 +171,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let machine = Arc::new(Machine::new(bus, Box::new(restore_terminal)));
+    let exit_uart = uart.clone();
+    let machine = Arc::new(Machine::new(
+        bus,
+        Box::new(move || {
+            exit_uart.lock().unwrap().flush();
+            restore_terminal();
+        }),
+    ));
     machine.run(args.cpus, info.entry, info.dtb);
     restore_terminal();
     drop(vm);

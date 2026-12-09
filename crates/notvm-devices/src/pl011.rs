@@ -20,11 +20,12 @@ pub struct Pl011 {
     imsc: u32,
     tx_ris: bool,
     regs: [u32; 0x400 / 4],
+    out: Vec<u8>,
 }
 
 impl Pl011 {
     pub fn new(intid: u32) -> Pl011 {
-        Pl011 { intid, rx: VecDeque::new(), imsc: 0, tx_ris: true, regs: [0; 0x400 / 4] }
+        Pl011 { intid, rx: VecDeque::new(), imsc: 0, tx_ris: true, regs: [0; 0x400 / 4], out: Vec::with_capacity(4096) }
     }
 
     fn ris(&self) -> u32 {
@@ -33,6 +34,16 @@ impl Pl011 {
 
     fn update_irq(&self) {
         Gic::set_spi(self.intid, self.ris() & self.imsc != 0);
+    }
+
+    /// Write buffered guest output to the host terminal.
+    pub fn flush(&mut self) {
+        if !self.out.is_empty() {
+            let mut o = std::io::stdout().lock();
+            let _ = o.write_all(&self.out);
+            let _ = o.flush();
+            self.out.clear();
+        }
     }
 
     /// Feed a byte from the host terminal into the receive FIFO.
@@ -71,9 +82,12 @@ impl Device for Pl011 {
     fn write(&mut self, off: u64, _size: usize, val: u64) {
         match off {
             DR => {
-                let mut out = std::io::stdout().lock();
-                let _ = out.write_all(&[val as u8]);
-                let _ = out.flush();
+                notvm_core::timing::mark_first_output();
+                self.out.push(val as u8);
+                // Flush on newline or a full buffer; a background thread flushes partial lines (prompts).
+                if val as u8 == b'\n' || self.out.len() >= 4096 {
+                    self.flush();
+                }
                 self.tx_ris = true;
                 self.update_irq();
             }
