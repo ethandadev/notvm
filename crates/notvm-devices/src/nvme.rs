@@ -247,7 +247,7 @@ impl Nvme {
                 if cqid == 0 || cqid >= MAX_QUEUES || !self.cqs[cqid].active {
                     return (1, 0x00, 0); // completion queue invalid
                 }
-                if qsize < 2 || qsize > 1024 {
+                if !(2..=1024).contains(&qsize) {
                     return (SC_INVALID_QSIZE.0, SC_INVALID_QSIZE.1, 0);
                 }
                 self.sqs[q] = Sq { base: prp1, size: qsize, head: 0, tail: 0, cqid: cqid as u16, active: true };
@@ -404,7 +404,7 @@ impl PciFunction for Nvme {
         let (reg, base): (u64, u64) = match off {
             0x00..=0x07 => (cap, 0x00),
             0x08..=0x0b => (0x0001_0400, 0x08),
-            0x0c..=0x0f | 0x10..=0x13 => (self.intms as u64, off & !3),
+            0x0c..=0x13 => (self.intms as u64, off & !3),
             0x14..=0x17 => (self.cc as u64, 0x14),
             0x1c..=0x1f => (self.csts as u64, 0x1c),
             0x24..=0x27 => (self.aqa as u64, 0x24),
