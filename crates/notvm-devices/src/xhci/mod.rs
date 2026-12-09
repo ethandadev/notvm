@@ -1,0 +1,814 @@
+//! xHCI host controller (Intel Panther Point identity) with a virtual HID keyboard and mouse on
+//! its USB 2.0 root-hub ports. Linux and Windows both ship inbox drivers for this.
+pub mod usb;
+
+use crate::pci::{PciConfig, PciFunction};
+use notvm_core::mem::GuestRam;
+use notvm_hv::Gic;
+use std::sync::{Arc, Mutex};
+use usb::{HidDevice, Kind};
+
+const OP: u64 = 0x20;
+const DB: u64 = 0x1000;
+const RT: u64 = 0x2000;
+const XCAP: u64 = 0x3000;
+const PORT0: u64 = OP + 0x400;
+pub const NPORTS: usize = 4;
+const NSLOTS: usize = 16;
+
+const TRB_NORMAL: u32 = 1;
+const TRB_SETUP: u32 = 2;
+const TRB_DATA: u32 = 3;
+const TRB_STATUS: u32 = 4;
+const TRB_LINK: u32 = 6;
+const TRB_EVDATA: u32 = 7;
+const EV_TRANSFER: u32 = 32;
+const EV_CMD: u32 = 33;
+const EV_PORT: u32 = 34;
+
+const CC_SUCCESS: u32 = 1;
+const CC_TRB_ERROR: u32 = 5;
+const CC_STALL: u32 = 6;
+const CC_SHORT: u32 = 13;
+const CC_NO_SLOTS: u32 = 9;
+const CC_SLOT_NOT_ENABLED: u32 = 11;
+const CC_USB_TRANSACTION: u32 = 4;
+
+#[derive(Clone, Copy, Default)]
+struct Ring {
+    deq: u64,
+    cycle: bool,
+    valid: bool,
+}
+
+#[derive(Clone, Default)]
+struct Slot {
+    enabled: bool,
+    port: usize,
+    eps: [Ring; 32],
+    res: Option<Result<Vec<u8>, ()>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Port {
+    ccs: bool,
+    ped: bool,
+    pls: u32,
+    pp: bool,
+    csc: bool,
+    prc: bool,
+}
+
+impl Port {
+    fn portsc(&self) -> u32 {
+        (self.ccs as u32)
+            | (self.ped as u32) << 1
+            | self.pls << 5
+            | (self.pp as u32) << 9
+            | if self.ccs { 3 << 10 } else { 0 } // high speed
+            | (self.csc as u32) << 17
+            | (self.prc as u32) << 21
+    }
+}
+
+struct Inner {
+    ram: Arc<GuestRam>,
+    irq: Box<dyn Fn(bool) + Send>,
+    line: bool,
+    usbcmd: u32,
+    usbsts: u32,
+    dnctrl: u32,
+    config: u32,
+    cmd_deq: u64,
+    cmd_cycle: bool,
+    dcbaap: u64,
+    iman: u32,
+    imod: u32,
+    erstsz: u32,
+    erstba: u64,
+    erdp: u64,
+    er_dirty: bool,
+    er_segs: Vec<(u64, u32)>,
+    er_seg: usize,
+    er_idx: u32,
+    er_pcs: bool,
+    ports: [Port; NPORTS],
+    devs: [Option<HidDevice>; NPORTS],
+    slots: Vec<Slot>,
+}
+
+impl Inner {
+    fn new(ram: Arc<GuestRam>, irq: Box<dyn Fn(bool) + Send>) -> Inner {
+        let mut s = Inner {
+            ram,
+            irq,
+            line: false,
+            usbcmd: 0,
+            usbsts: 0,
+            dnctrl: 0,
+            config: 0,
+            cmd_deq: 0,
+            cmd_cycle: true,
+            dcbaap: 0,
+            iman: 0,
+            imod: 0,
+            erstsz: 0,
+            erstba: 0,
+            erdp: 0,
+            er_dirty: false,
+            er_segs: Vec::new(),
+            er_seg: 0,
+            er_idx: 0,
+            er_pcs: true,
+            ports: [Port::default(); NPORTS],
+            devs: [Some(HidDevice::new(Kind::Keyboard)), Some(HidDevice::new(Kind::Mouse)), None, None],
+            slots: vec![Slot::default(); NSLOTS + 1],
+        };
+        s.reset();
+        s
+    }
+
+    fn reset(&mut self) {
+        self.usbcmd = 0;
+        self.usbsts = 0;
+        self.dnctrl = 0;
+        self.config = 0;
+        self.cmd_deq = 0;
+        self.cmd_cycle = true;
+        self.dcbaap = 0;
+        self.iman = 0;
+        self.imod = 0x1f4;
+        self.erstsz = 0;
+        self.erstba = 0;
+        self.erdp = 0;
+        self.er_dirty = false;
+        self.er_segs.clear();
+        self.slots = vec![Slot::default(); NSLOTS + 1];
+        for (p, d) in self.ports.iter_mut().zip(self.devs.iter()) {
+            let c = d.is_some();
+            *p = Port { ccs: c, ped: false, pls: if c { 7 } else { 5 }, pp: true, csc: c, prc: false };
+        }
+        self.update_irq();
+    }
+
+    // --- guest memory helpers (bounds-checked: the guest controls every address) ---
+    fn mread(&self, a: u64, out: &mut [u8]) -> bool {
+        if self.ram.contains(a, out.len()) {
+            self.ram.read(a, out);
+            true
+        } else {
+            false
+        }
+    }
+    fn mwrite(&self, a: u64, d: &[u8]) {
+        if self.ram.contains(a, d.len()) {
+            self.ram.write(a, d);
+        }
+    }
+    fn mread32(&self, a: u64) -> u32 {
+        let mut b = [0u8; 4];
+        self.mread(a, &mut b);
+        u32::from_le_bytes(b)
+    }
+    fn mread64(&self, a: u64) -> u64 {
+        let mut b = [0u8; 8];
+        self.mread(a, &mut b);
+        u64::from_le_bytes(b)
+    }
+    fn mwrite32(&self, a: u64, v: u32) {
+        self.mwrite(a, &v.to_le_bytes());
+    }
+
+    fn update_irq(&mut self) {
+        let level = self.iman & 3 == 3 && self.usbcmd & 4 != 0;
+        if level != self.line {
+            self.line = level;
+            (self.irq)(level);
+        }
+    }
+
+    // --- event ring ---
+    fn post_event(&mut self, param: u64, status: u32, control: u32) {
+        if self.erstsz == 0 {
+            return;
+        }
+        if self.er_dirty {
+            self.er_dirty = false;
+            self.er_segs = (0..self.erstsz as u64)
+                .map(|i| {
+                    let e = self.erstba + i * 16;
+                    (self.mread64(e) & !0x3f, self.mread32(e + 8) & 0xffff)
+                })
+                .collect();
+            self.er_seg = 0;
+            self.er_idx = 0;
+            self.er_pcs = true;
+        }
+        let Some(&(base, size)) = self.er_segs.get(self.er_seg) else { return };
+        if size == 0 {
+            return;
+        }
+        let a = base + self.er_idx as u64 * 16;
+        let mut t = [0u8; 16];
+        t[0..8].copy_from_slice(&param.to_le_bytes());
+        t[8..12].copy_from_slice(&status.to_le_bytes());
+        t[12..16].copy_from_slice(&(control | self.er_pcs as u32).to_le_bytes());
+        self.mwrite(a, &t);
+        self.er_idx += 1;
+        if self.er_idx >= size {
+            self.er_idx = 0;
+            self.er_seg += 1;
+            if self.er_seg >= self.er_segs.len() {
+                self.er_seg = 0;
+                self.er_pcs = !self.er_pcs;
+            }
+        }
+        self.iman |= 1;
+        self.usbsts |= 1 << 3;
+        self.update_irq();
+    }
+
+    fn port_event(&mut self, n: usize) {
+        self.usbsts |= 1 << 4;
+        self.post_event(((n as u64) + 1) << 24, CC_SUCCESS << 24, EV_PORT << 10);
+    }
+
+    // --- rings ---
+    fn fetch(&self, ring: &mut Ring) -> Option<(u64, [u32; 4])> {
+        for _ in 0..64 {
+            let mut b = [0u8; 16];
+            if !self.mread(ring.deq, &mut b) {
+                return None;
+            }
+            let d = [
+                u32::from_le_bytes(b[0..4].try_into().unwrap()),
+                u32::from_le_bytes(b[4..8].try_into().unwrap()),
+                u32::from_le_bytes(b[8..12].try_into().unwrap()),
+                u32::from_le_bytes(b[12..16].try_into().unwrap()),
+            ];
+            if (d[3] & 1 != 0) != ring.cycle {
+                return None;
+            }
+            if (d[3] >> 10) & 63 == TRB_LINK {
+                if d[3] & 2 != 0 {
+                    ring.cycle = !ring.cycle;
+                }
+                ring.deq = (d[0] as u64 | (d[1] as u64) << 32) & !0xf;
+                continue;
+            }
+            return Some((ring.deq, d));
+        }
+        None
+    }
+
+    // --- commands ---
+    fn run_commands(&mut self) {
+        if self.usbcmd & 1 == 0 {
+            return;
+        }
+        loop {
+            let mut ring = Ring { deq: self.cmd_deq, cycle: self.cmd_cycle, valid: true };
+            let found = self.fetch(&mut ring);
+            let Some((addr, d)) = found else {
+                self.cmd_deq = ring.deq;
+                self.cmd_cycle = ring.cycle;
+                break;
+            };
+            ring.deq += 16;
+            self.cmd_deq = ring.deq;
+            self.cmd_cycle = ring.cycle;
+            let (code, slot) = self.exec_command((d[3] >> 10) & 63, &d, (d[3] >> 24) as usize);
+            self.post_event(addr, code << 24, EV_CMD << 10 | (slot as u32) << 24);
+        }
+    }
+
+    fn out_ctx(&self, slot: usize) -> u64 {
+        self.mread64(self.dcbaap + 8 * slot as u64) & !0x3f
+    }
+
+    fn exec_command(&mut self, ty: u32, d: &[u32; 4], slot: usize) -> (u32, usize) {
+        let param = d[0] as u64 | (d[1] as u64) << 32;
+        match ty {
+            23 => return (CC_SUCCESS, 0),
+            9 => {
+                return match (1..=NSLOTS).find(|&s| !self.slots[s].enabled) {
+                    Some(s) => {
+                        self.slots[s] = Slot { enabled: true, ..Default::default() };
+                        (CC_SUCCESS, s)
+                    }
+                    None => (CC_NO_SLOTS, 0),
+                };
+            }
+            _ => {}
+        }
+        if slot == 0 || slot > NSLOTS || !self.slots[slot].enabled {
+            return (CC_SLOT_NOT_ENABLED, slot);
+        }
+        let inp = param & !0xf;
+        let out = self.out_ctx(slot);
+        let code = match ty {
+            10 => {
+                self.slots[slot] = Slot::default();
+                CC_SUCCESS
+            }
+            11 => {
+                // Address Device
+                let bsr = d[3] >> 9 & 1 != 0;
+                let mut sctx = [0u32; 8];
+                let mut ep0 = [0u32; 8];
+                for i in 0..8 {
+                    sctx[i] = self.mread32(inp + 0x20 + 4 * i as u64);
+                    ep0[i] = self.mread32(inp + 0x40 + 4 * i as u64);
+                }
+                let port = ((sctx[1] >> 16) & 0xff) as usize;
+                if out == 0 || port == 0 || port > NPORTS || self.devs[port - 1].is_none() {
+                    CC_USB_TRANSACTION
+                } else {
+                    let (addr, state) = if bsr { (0, 1) } else { (slot as u32, 2) };
+                    sctx[3] = (sctx[3] & 0x07ff_ff00) | addr | state << 27;
+                    ep0[0] = (ep0[0] & !7) | 1;
+                    for i in 0..8 {
+                        self.mwrite32(out + 4 * i as u64, sctx[i]);
+                        self.mwrite32(out + 0x20 + 4 * i as u64, ep0[i]);
+                    }
+                    self.slots[slot].port = port - 1;
+                    self.slots[slot].eps[1] = Ring {
+                        deq: (ep0[2] as u64 | (ep0[3] as u64) << 32) & !0xf,
+                        cycle: ep0[2] & 1 != 0,
+                        valid: true,
+                    };
+                    CC_SUCCESS
+                }
+            }
+            12 => {
+                // Configure Endpoint
+                let (drop, add) = (self.mread32(inp), self.mread32(inp + 4));
+                if out == 0 {
+                    CC_TRB_ERROR
+                } else if d[3] >> 9 & 1 != 0 {
+                    for dci in 2..32 {
+                        self.slots[slot].eps[dci] = Ring::default();
+                    }
+                    CC_SUCCESS
+                } else {
+                    for dci in 2..32usize {
+                        if drop & (1 << dci) != 0 {
+                            self.slots[slot].eps[dci] = Ring::default();
+                            self.mwrite32(out + 0x20 * dci as u64, 0);
+                        }
+                        if add & (1 << dci) != 0 {
+                            let mut e = [0u32; 8];
+                            for (i, w) in e.iter_mut().enumerate() {
+                                *w = self.mread32(inp + 0x20 * (dci as u64 + 1) + 4 * i as u64);
+                            }
+                            e[0] = (e[0] & !7) | 1;
+                            for (i, w) in e.iter().enumerate() {
+                                self.mwrite32(out + 0x20 * dci as u64 + 4 * i as u64, *w);
+                            }
+                            self.slots[slot].eps[dci] = Ring {
+                                deq: (e[2] as u64 | (e[3] as u64) << 32) & !0xf,
+                                cycle: e[2] & 1 != 0,
+                                valid: true,
+                            };
+                        }
+                    }
+                    let s0 = self.mread32(out + 12);
+                    self.mwrite32(out + 12, (s0 & 0x07ff_ffff) | 3 << 27);
+                    if add & 1 != 0 {
+                        let ctx = self.mread32(inp + 0x20);
+                        self.mwrite32(out, ctx);
+                    }
+                    CC_SUCCESS
+                }
+            }
+            13 => {
+                // Evaluate Context: only the EP0 max packet size matters to us.
+                let add = self.mread32(inp + 4);
+                if add & 2 != 0 && out != 0 {
+                    let mps = self.mread32(inp + 0x44) & 0xffff_0000;
+                    let cur = self.mread32(out + 0x24) & 0xffff;
+                    self.mwrite32(out + 0x24, cur | mps);
+                }
+                CC_SUCCESS
+            }
+            14 | 15 => {
+                let dci = ((d[3] >> 16) & 31) as u64;
+                if out != 0 && dci > 0 {
+                    let w = self.mread32(out + 0x20 * dci);
+                    self.mwrite32(out + 0x20 * dci, (w & !7) | if ty == 14 { 1 } else { 3 });
+                }
+                CC_SUCCESS
+            }
+            16 => {
+                let dci = ((d[3] >> 16) & 31) as usize;
+                if dci == 0 {
+                    CC_TRB_ERROR
+                } else {
+                    self.slots[slot].eps[dci] = Ring { deq: param & !0xf, cycle: param & 1 != 0, valid: true };
+                    CC_SUCCESS
+                }
+            }
+            17 => CC_SUCCESS,
+            _ => CC_TRB_ERROR,
+        };
+        (code, slot)
+    }
+
+    // --- transfers ---
+    fn xfer_event(&mut self, trb: u64, code: u32, residual: u32, dci: usize, slot: usize, ed: bool) {
+        self.post_event(
+            trb,
+            code << 24 | residual,
+            EV_TRANSFER << 10 | (dci as u32) << 16 | (slot as u32) << 24 | (ed as u32) << 2,
+        );
+    }
+
+    fn doorbell(&mut self, slot: usize, dci: usize) {
+        if slot == 0 {
+            self.run_commands();
+        } else if slot <= NSLOTS && self.slots[slot].enabled && self.usbcmd & 1 != 0 {
+            match dci {
+                1 => self.run_control(slot),
+                2..=31 => self.poll_in(slot, dci),
+                _ => {}
+            }
+        }
+    }
+
+    fn run_control(&mut self, slot: usize) {
+        let port = self.slots[slot].port;
+        let mut ring = self.slots[slot].eps[1];
+        if !ring.valid {
+            return;
+        }
+        while let Some((addr, d)) = self.fetch(&mut ring) {
+            let ioc = d[3] & (1 << 5) != 0;
+            match (d[3] >> 10) & 63 {
+                TRB_SETUP => {
+                    let mut setup = [0u8; 8];
+                    setup[0..4].copy_from_slice(&d[0].to_le_bytes());
+                    setup[4..8].copy_from_slice(&d[1].to_le_bytes());
+                    let res = match self.devs[port].as_mut() {
+                        Some(dev) => dev.control(&setup, &[]),
+                        None => Err(()),
+                    };
+                    self.slots[slot].res = Some(res);
+                    if ioc {
+                        self.xfer_event(addr, CC_SUCCESS, 0, 1, slot, false);
+                    }
+                }
+                t @ (TRB_DATA | TRB_NORMAL) => {
+                    let len = (d[2] & 0x1ffff) as usize;
+                    let buf = d[0] as u64 | (d[1] as u64) << 32;
+                    let mut n = len;
+                    if t == TRB_DATA && d[3] & (1 << 16) != 0 {
+                        if let Some(Ok(data)) = &self.slots[slot].res {
+                            n = data.len().min(len);
+                            let chunk = data[..n].to_vec();
+                            self.mwrite(buf, &chunk);
+                        }
+                    }
+                    let short = n < len;
+                    if short && d[3] & (1 << 2) != 0 {
+                        self.xfer_event(addr, CC_SHORT, (len - n) as u32, 1, slot, false);
+                    } else if ioc {
+                        self.xfer_event(addr, CC_SUCCESS, (len - n) as u32, 1, slot, false);
+                    }
+                }
+                TRB_STATUS => {
+                    let failed = matches!(self.slots[slot].res, Some(Err(())));
+                    if failed {
+                        self.xfer_event(addr, CC_STALL, 0, 1, slot, false);
+                        let out = self.out_ctx(slot);
+                        if out != 0 {
+                            let w = self.mread32(out + 0x20);
+                            self.mwrite32(out + 0x20, (w & !7) | 2);
+                        }
+                    } else if ioc {
+                        self.xfer_event(addr, CC_SUCCESS, 0, 1, slot, false);
+                    }
+                    self.slots[slot].res = None;
+                }
+                TRB_EVDATA => {
+                    if ioc {
+                        let p = d[0] as u64 | (d[1] as u64) << 32;
+                        self.xfer_event(p, CC_SUCCESS, 0, 1, slot, true);
+                    }
+                }
+                _ => {}
+            }
+            ring.deq += 16;
+        }
+        self.slots[slot].eps[1] = ring;
+    }
+
+    /// Move pending HID reports into queued interrupt-IN buffers.
+    fn poll_in(&mut self, slot: usize, dci: usize) {
+        let port = self.slots[slot].port;
+        let mut ring = self.slots[slot].eps[dci];
+        if !ring.valid {
+            return;
+        }
+        while self.devs[port].as_ref().is_some_and(|d| d.has_report()) {
+            let Some((addr, d)) = self.fetch(&mut ring) else { break };
+            let rep = self.devs[port].as_mut().and_then(|d| d.poll_in()).unwrap_or_default();
+            let len = (d[2] & 0x1ffff) as usize;
+            let n = rep.len().min(len);
+            self.mwrite(d[0] as u64 | (d[1] as u64) << 32, &rep[..n]);
+            ring.deq += 16;
+            let short = n < len;
+            if d[3] & (1 << 5) != 0 || short {
+                let code = if short { CC_SHORT } else { CC_SUCCESS };
+                self.xfer_event(addr, code, (len - n) as u32, dci, slot, false);
+            }
+        }
+        self.slots[slot].eps[dci] = ring;
+    }
+
+    fn poll_port(&mut self, port: usize) {
+        for s in 1..=NSLOTS {
+            if self.slots[s].enabled && self.slots[s].port == port && self.usbcmd & 1 != 0 {
+                self.poll_in(s, 3);
+            }
+        }
+    }
+
+    // --- registers ---
+    fn reg_read(&mut self, off: u64) -> u32 {
+        match off {
+            0x00 => OP as u32 | 0x0100 << 16,
+            0x04 => 0x0400_0000 | 1 << 8 | NSLOTS as u32,
+            0x08 => 0x40,
+            0x0c => 0,
+            0x10 => ((XCAP >> 2) as u32) << 16 | 1,
+            0x14 => DB as u32,
+            0x18 => RT as u32,
+            0x1c => 0,
+            o if o == OP => self.usbcmd,
+            o if o == OP + 4 => self.usbsts | (self.usbcmd & 1 == 0) as u32,
+            o if o == OP + 8 => 1,
+            o if o == OP + 0x14 => self.dnctrl,
+            o if o == OP + 0x18 => 0,
+            o if o == OP + 0x30 => self.dcbaap as u32,
+            o if o == OP + 0x34 => (self.dcbaap >> 32) as u32,
+            o if o == OP + 0x38 => self.config,
+            o if (PORT0..PORT0 + 0x10 * NPORTS as u64).contains(&o) => {
+                let n = ((o - PORT0) / 0x10) as usize;
+                if (o - PORT0) % 0x10 == 0 {
+                    self.ports[n].portsc()
+                } else {
+                    0
+                }
+            }
+            0x2000 => 0,
+            0x2020 => self.iman,
+            0x2024 => self.imod,
+            0x2028 => self.erstsz,
+            0x2030 => self.erstba as u32,
+            0x2034 => (self.erstba >> 32) as u32,
+            0x2038 => self.erdp as u32,
+            0x203c => (self.erdp >> 32) as u32,
+            // Supported Protocol capability: USB 2.0, ports 1..=NPORTS
+            o if o == XCAP => 0x0200_0002,
+            o if o == XCAP + 4 => 0x2042_5355,
+            o if o == XCAP + 8 => (NPORTS as u32) << 8 | 1,
+            _ => 0,
+        }
+    }
+
+    fn reg_write(&mut self, off: u64, v: u32) {
+        match off {
+            o if o == OP => {
+                if v & 2 != 0 {
+                    self.reset();
+                    return;
+                }
+                let was = self.usbcmd & 1;
+                self.usbcmd = v & !2;
+                if was == 0 && v & 1 != 0 {
+                    for n in 0..NPORTS {
+                        if self.ports[n].csc || self.ports[n].prc {
+                            self.port_event(n);
+                        }
+                    }
+                }
+                self.update_irq();
+            }
+            o if o == OP + 4 => {
+                self.usbsts &= !(v & 0x1c);
+            }
+            o if o == OP + 0x14 => self.dnctrl = v,
+            o if o == OP + 0x18 => {
+                self.cmd_cycle = v & 1 != 0;
+                self.cmd_deq = (self.cmd_deq & !0xffff_ffff) | (v & !0x3f) as u64;
+            }
+            o if o == OP + 0x1c => self.cmd_deq = (self.cmd_deq & 0xffff_ffff) | (v as u64) << 32,
+            o if o == OP + 0x30 => self.dcbaap = (self.dcbaap & !0xffff_ffff) | (v & !0x3f) as u64,
+            o if o == OP + 0x34 => self.dcbaap = (self.dcbaap & 0xffff_ffff) | (v as u64) << 32,
+            o if o == OP + 0x38 => self.config = v,
+            o if (PORT0..PORT0 + 0x10 * NPORTS as u64).contains(&o) => {
+                if (o - PORT0) % 0x10 == 0 {
+                    self.port_write(((o - PORT0) / 0x10) as usize, v);
+                }
+            }
+            o if (DB..DB + 4 * (NSLOTS as u64 + 1)).contains(&o) => {
+                self.doorbell(((o - DB) / 4) as usize, (v & 0xff) as usize);
+            }
+            0x2020 => {
+                if v & 1 != 0 {
+                    self.iman &= !1;
+                }
+                self.iman = (self.iman & !2) | (v & 2);
+                self.update_irq();
+            }
+            0x2024 => self.imod = v,
+            0x2028 => {
+                self.erstsz = v & 0xffff;
+                self.er_dirty = true;
+            }
+            0x2030 => {
+                self.erstba = (self.erstba & !0xffff_ffff) | (v & !0x3f) as u64;
+                self.er_dirty = true;
+            }
+            0x2034 => {
+                self.erstba = (self.erstba & 0xffff_ffff) | (v as u64) << 32;
+                self.er_dirty = true;
+            }
+            0x2038 => self.erdp = (self.erdp & !0xffff_ffff) | (v & !0xf) as u64,
+            0x203c => self.erdp = (self.erdp & 0xffff_ffff) | (v as u64) << 32,
+            _ => {}
+        }
+    }
+
+    fn port_write(&mut self, n: usize, v: u32) {
+        let reset = v & (1 << 4) != 0;
+        let p = &mut self.ports[n];
+        if v & (1 << 17) != 0 {
+            p.csc = false;
+        }
+        if v & (1 << 21) != 0 {
+            p.prc = false;
+        }
+        if v & 2 != 0 {
+            p.ped = false;
+        }
+        p.pp = v & (1 << 9) != 0;
+        if v & (1 << 16) != 0 && p.ped {
+            p.pls = (v >> 5) & 15;
+        }
+        if reset && p.ccs {
+            p.ped = true;
+            p.pls = 0;
+            p.prc = true;
+            self.port_event(n);
+        }
+    }
+}
+
+/// Handle used by the host side (window/console) to inject input into the virtual USB devices.
+#[derive(Clone)]
+pub struct XhciInput(Arc<Mutex<Inner>>);
+
+impl XhciInput {
+    pub fn key(&self, usage: u8, down: bool) {
+        let mut s = self.0.lock().unwrap();
+        if let Some(d) = s.devs[0].as_mut() {
+            d.key(usage, down);
+        }
+        s.poll_port(0);
+    }
+
+    pub fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8) {
+        let mut s = self.0.lock().unwrap();
+        if let Some(d) = s.devs[1].as_mut() {
+            d.mouse(dx, dy, buttons, wheel);
+        }
+        s.poll_port(1);
+    }
+}
+
+pub struct Xhci {
+    cfg: PciConfig,
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl Xhci {
+    pub fn new(ram: Arc<GuestRam>, intid: u32) -> (Xhci, XhciInput) {
+        Self::with_irq(ram, Box::new(move |level| Gic::set_spi(intid, level)))
+    }
+
+    pub fn with_irq(ram: Arc<GuestRam>, irq: Box<dyn Fn(bool) + Send>) -> (Xhci, XhciInput) {
+        let mut cfg = PciConfig::new(0x8086, 0x1e31, 0x0c0330, 0x8086, 0x7270, 1);
+        cfg.add_bar64(0, 0x10000);
+        let inner = Arc::new(Mutex::new(Inner::new(ram, irq)));
+        (Xhci { cfg, inner: inner.clone() }, XhciInput(inner))
+    }
+}
+
+impl PciFunction for Xhci {
+    fn config(&mut self) -> &mut PciConfig {
+        &mut self.cfg
+    }
+
+    fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {
+        let mut s = self.inner.lock().unwrap();
+        match size {
+            8 => s.reg_read(off) as u64 | (s.reg_read(off + 4) as u64) << 32,
+            4 => s.reg_read(off) as u64,
+            _ => {
+                let v = s.reg_read(off & !3) as u64 >> ((off & 3) * 8);
+                v & ((1u64 << (size * 8)) - 1)
+            }
+        }
+    }
+
+    fn bar_write(&mut self, _bar: usize, off: u64, size: usize, val: u64) {
+        let mut s = self.inner.lock().unwrap();
+        match size {
+            8 => {
+                s.reg_write(off, val as u32);
+                s.reg_write(off + 4, (val >> 32) as u32);
+            }
+            4 => s.reg_write(off, val as u32),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: u64 = 0x4000_0000;
+
+    fn put(ram: &GuestRam, a: u64, w: &[u32]) {
+        for (i, v) in w.iter().enumerate() {
+            ram.write(a + 4 * i as u64, &v.to_le_bytes());
+        }
+    }
+
+    fn get(ram: &GuestRam, a: u64) -> u32 {
+        let mut b = [0u8; 4];
+        ram.read(a, &mut b);
+        u32::from_le_bytes(b)
+    }
+
+    #[test]
+    fn enumerate_and_read_device_descriptor() {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let (mut x, input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        let (dcbaa, cmd, ev, erst, inp, out, ep0, buf) = (
+            BASE + 0x1000,
+            BASE + 0x2000,
+            BASE + 0x3000,
+            BASE + 0x4000,
+            BASE + 0x5000,
+            BASE + 0x6000,
+            BASE + 0x7000,
+            BASE + 0x8000,
+        );
+        // controller setup
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        x.bar_write(0, OP + 0x18, 8, cmd | 1);
+        put(&ram, erst, &[ev as u32, (ev >> 32) as u32, 64, 0]);
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, ev);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP, 4, 1 | 4);
+        // Enable Slot
+        put(&ram, cmd, &[0, 0, 0, 9 << 10 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        let find = |ty: u32| -> Option<u64> {
+            (0..64).map(|i| ev + 16 * i).find(|&a| get(&ram, a + 12) >> 10 & 63 == ty && get(&ram, a + 12) & 1 == 1)
+        };
+        let e = find(EV_CMD).expect("command completion");
+        assert_eq!(get(&ram, e + 8) >> 24, CC_SUCCESS);
+        assert_eq!(get(&ram, e + 12) >> 24, 1, "slot id 1");
+        // Address Device (port 1 = keyboard)
+        put(&ram, dcbaa + 8, &[out as u32, (out >> 32) as u32]);
+        put(&ram, inp, &[0, 3]);
+        put(&ram, inp + 0x20, &[0, 0, 0, 0, 0, 0, 0, 0]);
+        put(&ram, inp + 0x24, &[1 << 16]);
+        put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, (ep0 >> 32) as u32]);
+        put(&ram, cmd + 16, &[inp as u32, (inp >> 32) as u32, 0, 11 << 10 | 1 << 24 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        assert_eq!(get(&ram, out + 12) >> 27, 2, "slot addressed");
+        // GET_DESCRIPTOR(device) on EP0
+        put(&ram, ep0, &[0x0100_0680, 18 << 16, 8, 2 << 10 | 1 << 6 | 3 << 16 | 1]);
+        put(&ram, ep0 + 16, &[buf as u32, (buf >> 32) as u32, 18, 3 << 10 | 1 << 16 | 1]);
+        put(&ram, ep0 + 32, &[0, 0, 0, 4 << 10 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 1);
+        assert_eq!(get(&ram, buf) & 0xffff, 0x0112, "bLength=18, bDescriptorType=1");
+        assert_eq!(find(EV_TRANSFER).map(|a| get(&ram, a + 8) >> 24), Some(CC_SUCCESS));
+        // Configure the interrupt-IN endpoint, queue a buffer, then press a key.
+        let (ring3, rep) = (BASE + 0x9000, BASE + 0xa000);
+        put(&ram, inp, &[0, 1 | 1 << 3]);
+        put(&ram, inp + 0x20 * 4, &[0, 3 << 3 | 7 << 3 | 0, ring3 as u32 | 1, (ring3 >> 32) as u32]);
+        put(&ram, cmd + 32, &[inp as u32, (inp >> 32) as u32, 0, 12 << 10 | 1 << 24 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        put(&ram, ring3, &[rep as u32, (rep >> 32) as u32, 8, 1 << 10 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 3);
+        input.key(0x04, true);
+        assert_eq!(get(&ram, rep + 2) & 0xff, 4, "usage 'a' in report byte 2");
+    }
+}

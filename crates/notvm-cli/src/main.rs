@@ -5,6 +5,7 @@ use notvm_devices::e1000::E1000;
 use notvm_devices::nvme::Nvme;
 use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO_BASE, MMIO_SIZE};
 use notvm_devices::pl011::Pl011;
+use notvm_devices::xhci::Xhci;
 use notvm_hv::{ffi::*, Gic, Vm};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
@@ -17,12 +18,13 @@ struct Args {
     cpus: u32,
     disk: Option<String>,
     net: bool,
+    usb: bool,
     timings: bool,
     mac: [u8; 6],
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--no-net] [--timings] [--mac aa:bb:cc:dd:ee:ff]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--no-net] [--no-usb] [--timings] [--mac aa:bb:cc:dd:ee:ff]");
     std::process::exit(2);
 }
 
@@ -35,6 +37,7 @@ fn parse_args() -> Args {
         cpus: 1,
         disk: None,
         net: true,
+        usb: true,
         timings: false,
         mac: [0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e],
     };
@@ -48,6 +51,7 @@ fn parse_args() -> Args {
             "--mem" => a.mem_mb = val().parse().unwrap_or_else(|_| usage()),
             "--disk" => a.disk = Some(val()),
             "--no-net" => a.net = false,
+            "--no-usb" => a.usb = false,
             "--timings" => a.timings = true,
             "--mac" => {
                 let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
@@ -105,6 +109,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.net {
         pcie_irqs.push((boot::PCIE_NIC_DEV, boot::PCIE_NIC_SPI));
     }
+    if args.usb {
+        pcie_irqs.push((boot::PCIE_XHCI_DEV, boot::PCIE_XHCI_SPI));
+    }
     notvm_core::timing::mark("RAM mapped");
     let info = boot::load(
         &ram,
@@ -134,6 +141,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.net {
         let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.mac);
         host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
+    }
+    if args.usb {
+        let (xhci, input) = Xhci::new(ram.clone(), 32 + boot::PCIE_XHCI_SPI);
+        host.add(boot::PCIE_XHCI_DEV as u8, Box::new(xhci));
+        // NOTVM_USB_TYPE="text" types text on the virtual USB keyboard (used by tests until a display exists).
+        if let Ok(text) = std::env::var("NOTVM_USB_TYPE") {
+            std::thread::spawn(move || usb_type(input, &text));
+        }
     }
     if !pcie_irqs.is_empty() {
         let host = Arc::new(Mutex::new(host));
@@ -183,4 +198,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     restore_terminal();
     drop(vm);
     Ok(())
+}
+
+/// Type `text` on the virtual USB keyboard after the guest has had time to boot.
+fn usb_type(input: notvm_devices::xhci::XhciInput, text: &str) {
+    let delay: u64 = std::env::var("NOTVM_USB_DELAY").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+    std::thread::sleep(std::time::Duration::from_secs(delay));
+    for c in text.chars() {
+        let (shift, usage) = match c {
+            'a'..='z' => (false, 4 + (c as u8 - b'a')),
+            'A'..='Z' => (true, 4 + (c as u8 - b'A')),
+            '1'..='9' => (false, 30 + (c as u8 - b'1')),
+            '0' => (false, 39),
+            '\n' => (false, 40),
+            ' ' => (false, 44),
+            '-' => (false, 45),
+            '.' => (false, 55),
+            '/' => (false, 56),
+            _ => continue,
+        };
+        if shift {
+            input.key(0xe1, true);
+        }
+        input.key(usage, true);
+        input.key(usage, false);
+        if shift {
+            input.key(0xe1, false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
 }
