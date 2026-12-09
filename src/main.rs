@@ -1,82 +1,125 @@
+mod boot;
+mod bus;
+mod dev;
+mod fdt;
 mod hv;
+mod machine;
+mod mem;
 
-use hv::ffi::*;
-use hv::{Vcpu, Vm};
+use bus::Bus;
+use dev::pl011::Pl011;
+use hv::{ffi::*, Gic, Vm};
+use machine::Machine;
+use std::io::Read;
+use std::sync::{Arc, Mutex};
 
-const RAM_BASE: u64 = 0x4000_0000;
-const RAM_SIZE: usize = 2 * 1024 * 1024;
-const UART_BASE: u64 = 0x0900_0000;
-
-// Tiny arm64 encoder for the hello-world guest.
-fn movz_x(rd: u32, imm: u32, shift16: u32) -> u32 {
-    0xD280_0000 | (shift16 << 21) | (imm << 5) | rd
+struct Args {
+    kernel: String,
+    initrd: Option<String>,
+    cmdline: String,
+    mem_mb: usize,
+    cpus: u32,
 }
-fn movz_w(rd: u32, imm: u32) -> u32 {
-    0x5280_0000 | (imm << 5) | rd
-}
-const STRB_W0_X1: u32 = 0x3900_0020;
-const HVC_0: u32 = 0xD400_0002;
 
-fn hello_guest(msg: &str) -> Vec<u8> {
-    let mut code = vec![movz_x(1, (UART_BASE >> 16) as u32, 1)];
-    for b in msg.bytes() {
-        code.push(movz_w(0, b as u32));
-        code.push(STRB_W0_X1);
+fn usage() -> ! {
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>]");
+    std::process::exit(2);
+}
+
+fn parse_args() -> Args {
+    let mut a = Args {
+        kernel: String::new(),
+        initrd: None,
+        cmdline: "console=ttyAMA0 earlycon=pl011,0x9000000".into(),
+        mem_mb: 2048,
+        cpus: 1,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(k) = it.next() {
+        let mut val = || it.next().unwrap_or_else(|| usage());
+        match k.as_str() {
+            "--kernel" => a.kernel = val(),
+            "--initrd" => a.initrd = Some(val()),
+            "--cmdline" => a.cmdline = val(),
+            "--mem" => a.mem_mb = val().parse().unwrap_or_else(|_| usage()),
+            "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| usage()),
+            _ => usage(),
+        }
     }
-    code.push(HVC_0);
-    code.iter().flat_map(|w| w.to_le_bytes()).collect()
+    if a.kernel.is_empty() {
+        usage();
+    }
+    a
+}
+
+/// Puts the host terminal in raw mode so keystrokes reach the guest; restores it on drop/exit.
+static SAVED_TERMIOS: Mutex<Option<libc::termios>> = Mutex::new(None);
+
+fn raw_mode() {
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(0, &mut t) != 0 {
+            return; // not a tty
+        }
+        *SAVED_TERMIOS.lock().unwrap() = Some(t);
+        libc::cfmakeraw(&mut t);
+        t.c_oflag |= libc::OPOST; // keep \n -> \r\n on output
+        libc::tcsetattr(0, libc::TCSANOW, &t);
+    }
+}
+
+fn restore_terminal() {
+    if let Some(t) = SAVED_TERMIOS.lock().unwrap().as_ref() {
+        unsafe { libc::tcsetattr(0, libc::TCSANOW, t) };
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args = parse_args();
+    let kernel = std::fs::read(&args.kernel)?;
+    let initrd = args.initrd.as_ref().map(std::fs::read).transpose()?;
+
     let vm = Vm::new()?;
+    let gic = Gic::new(boot::GIC_DIST_BASE, boot::GIC_REDIST_BASE)?;
 
-    let ram = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            RAM_SIZE,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_ANON | libc::MAP_PRIVATE,
-            -1,
-            0,
-        )
-    } as *mut u8;
-    assert!(ram != libc::MAP_FAILED as *mut u8, "mmap failed");
+    let ram = mem::GuestRam::new(boot::RAM_BASE, args.mem_mb << 20);
+    unsafe { vm.map(ram.host_ptr(), ram.base, ram.size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)? };
 
-    let code = hello_guest("hello from notvm\n");
-    unsafe {
-        std::ptr::copy_nonoverlapping(code.as_ptr(), ram, code.len());
-        vm.map(ram, RAM_BASE, RAM_SIZE, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)?;
-    }
+    let info = boot::load(
+        &ram,
+        &boot::BootConfig {
+            kernel: &kernel,
+            initrd: initrd.as_deref(),
+            cmdline: &args.cmdline,
+            cpus: args.cpus,
+            dist_size: gic.dist_size as u64,
+            redist_size: gic.redist_size as u64,
+        },
+    )?;
 
-    let vcpu = Vcpu::new()?;
-    vcpu.set_reg(HV_REG_PC, RAM_BASE)?;
-    vcpu.set_reg(HV_REG_CPSR, 0x3c5)?; // EL1h, all interrupts masked
+    let uart = Arc::new(Mutex::new(Pl011::new(32 + boot::UART_SPI)));
+    let mut bus = Bus::default();
+    bus.add(boot::UART_BASE, 0x1000, uart.clone());
 
-    loop {
-        let exit = vcpu.run()?;
-        if exit.reason != HV_EXIT_REASON_EXCEPTION {
-            eprintln!("unexpected exit reason {}", exit.reason);
-            break;
-        }
-        let esr = exit.exception.syndrome;
-        match esr >> 26 {
-            0x24 => {
-                // Data abort: MMIO access.
-                let write = esr & (1 << 6) != 0;
-                let srt = ((esr >> 16) & 0x1f) as u32;
-                if exit.exception.physical_address == UART_BASE && write {
-                    let v = if srt == 31 { 0 } else { vcpu.get_reg(HV_REG_X0 + srt)? };
-                    print!("{}", v as u8 as char);
-                }
-                let pc = vcpu.get_reg(HV_REG_PC)?;
-                vcpu.set_reg(HV_REG_PC, pc + 4)?;
+    // Host stdin -> guest UART. Ctrl-A x quits.
+    raw_mode();
+    let rx_uart = uart.clone();
+    std::thread::spawn(move || {
+        let mut prev = 0u8;
+        for b in std::io::stdin().bytes().flatten() {
+            if prev == 0x01 && b == b'x' {
+                restore_terminal();
+                println!("\r\nnotvm: quit");
+                std::process::exit(0);
             }
-            0x16 => break, // HVC: guest says it's done
-            ec => {
-                eprintln!("unhandled exception class 0x{ec:x}, esr=0x{esr:x}");
-                break;
-            }
+            prev = b;
+            rx_uart.lock().unwrap().push_rx(b);
         }
-    }
+    });
+
+    let machine = Arc::new(Machine::new(bus, Box::new(restore_terminal)));
+    machine.run(args.cpus, info.entry, info.dtb);
+    restore_terminal();
+    drop(vm);
     Ok(())
 }
