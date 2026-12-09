@@ -470,3 +470,100 @@ fn host_ping(dst: Ipv4Addr, req: &[u8]) -> bool {
         ok
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::mpsc::{sync_channel, Receiver};
+
+    const GMAC: [u8; 6] = [0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e];
+
+    fn setup() -> (Nat, Receiver<Vec<u8>>) {
+        let (tx, rx) = sync_channel(256);
+        (Nat::new(tx), rx)
+    }
+
+    fn guest_ip_frame(dst: Ipv4Addr, proto: u8, l4: &[u8]) -> Vec<u8> {
+        eth_frame(GW_MAC, GMAC, ETH_IPV4, &ipv4_packet(GUEST_IP, dst, proto, l4))
+    }
+
+    fn tcp_from_guest(dst: Ipv4Addr, dport: u16, seq: u32, ack: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
+        let seg = tcp_segment(GUEST_IP, dst, 40000, dport, seq, ack, flags, 65535, &[], payload);
+        guest_ip_frame(dst, PROTO_TCP, &seg)
+    }
+
+    /// Pull the next TCP segment (flags, seq, ack, payload) for the guest.
+    fn next_tcp(rx: &Receiver<Vec<u8>>) -> (u8, u32, u32, Vec<u8>) {
+        loop {
+            let f = rx.recv_timeout(Duration::from_secs(5)).expect("no frame");
+            let ip = parse_ipv4(&f).unwrap();
+            if ip.proto == PROTO_TCP {
+                let p = ip.payload;
+                let doff = (p[12] >> 4) as usize * 4;
+                return (p[13], u32::from_be_bytes(p[4..8].try_into().unwrap()), u32::from_be_bytes(p[8..12].try_into().unwrap()), p[doff..].to_vec());
+            }
+        }
+    }
+
+    #[test]
+    fn arp_for_gateway() {
+        let (nat, rx) = setup();
+        let mut a = vec![0, 1, 8, 0, 6, 4, 0, 1];
+        a.extend_from_slice(&GMAC);
+        a.extend_from_slice(&GUEST_IP.octets());
+        a.extend_from_slice(&[0; 6]);
+        a.extend_from_slice(&GW_IP.octets());
+        nat.from_guest(&eth_frame([0xff; 6], GMAC, ETH_ARP, &a));
+        let r = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(&r[0..6], &GMAC);
+        assert_eq!(&r[22..28], &GW_MAC); // sender hardware address in the ARP reply
+    }
+
+    #[test]
+    fn dhcp_discover_gets_offer() {
+        let (nat, rx) = setup();
+        let mut d = vec![0u8; 240];
+        d[0] = 1;
+        d[1] = 1;
+        d[2] = 6;
+        d[4..8].copy_from_slice(&[1, 2, 3, 4]);
+        d[28..34].copy_from_slice(&GMAC);
+        d[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
+        d.extend_from_slice(&[53, 1, 1, 255]);
+        let udp = udp_datagram(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, 68, 67, &d);
+        nat.from_guest(&eth_frame([0xff; 6], GMAC, ETH_IPV4, &ipv4_packet(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, PROTO_UDP, &udp)));
+        let r = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let ip = parse_ipv4(&r).unwrap();
+        let b = &ip.payload[8..];
+        assert_eq!(b[0], 2);
+        assert_eq!(&b[16..20], &GUEST_IP.octets());
+        assert_eq!(&b[4..8], &[1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn tcp_echo_through_nat() {
+        // Host-side echo server on loopback; the guest reaches it as the gateway address.
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut b = [0u8; 64];
+            let n = s.read(&mut b).unwrap();
+            s.write_all(&b[..n]).unwrap();
+        });
+        let (nat, rx) = setup();
+        let isn = 1000u32;
+        nat.from_guest(&tcp_from_guest(GW_IP, port, isn, 0, TCP_SYN, &[]));
+        let (flags, srv_isn, ack, _) = next_tcp(&rx);
+        assert_eq!(flags, TCP_SYN | TCP_ACK);
+        assert_eq!(ack, isn + 1);
+        nat.from_guest(&tcp_from_guest(GW_IP, port, isn + 1, srv_isn + 1, TCP_ACK | TCP_PSH, b"ping"));
+        let mut got = Vec::new();
+        while got.len() < 4 {
+            let (_, _, _, data) = next_tcp(&rx);
+            got.extend(data);
+        }
+        assert_eq!(got, b"ping");
+    }
+}
