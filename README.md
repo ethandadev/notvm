@@ -1,0 +1,50 @@
+<div align="center">
+
+# notvm
+
+**A fast, from-scratch virtual machine monitor for Apple Silicon that tries hard not to look like one.**
+
+[![CI](https://github.com/ethandadev/notvm/actions/workflows/ci.yml/badge.svg)](https://github.com/ethandadev/notvm/actions)
+![Rust](https://img.shields.io/badge/rust-2021-orange)
+![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-black)
+![License](https://img.shields.io/badge/license-MIT-blue)
+![Status](https://img.shields.io/badge/status-early%20development-yellow)
+
+</div>
+
+notvm is a hypervisor written in Rust directly on top of Apple's `Hypervisor.framework`.
+No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and firmware table is ours.
+
+## What it is
+
+- **Fast** - native-speed arm64 guests, in-kernel GICv3, one thread per vCPU.
+- **Realistic** - presents plain hardware (PCIe, NVMe, xHCI, Intel NIC, ACPI, SMBIOS) instead of obvious virtual devices.
+- **Small** - one binary, one config file, no guest tools required.
+
+## Status
+
+| Stage | Goal | State |
+|-------|------|-------|
+| A | Boot a Linux kernel | in progress |
+| B | Arch Linux ARM with real devices + UEFI | planned |
+| C | Arch + KDE Plasma with GPU acceleration | planned |
+| D | Windows 11 ARM | planned |
+
+## Quick start
+
+```sh
+./build.sh            # builds and codesigns with the hypervisor entitlement
+./target/release/notvm --help
+```
+
+Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
+
+## Honest limits
+
+- arm64 guests only (Linux arm64, Windows 11 ARM). x86 would need emulation.
+- No perfect invisibility: any trap-and-emulate VMM has timing differences. notvm minimizes them and says so.
+- macOS has no GPU passthrough, so fast guest graphics will be paravirtual (virtio-gpu to Metal).
+
+## License
+
+MIT
