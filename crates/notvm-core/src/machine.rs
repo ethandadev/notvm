@@ -2,6 +2,7 @@
 use crate::bus::Bus;
 use notvm_hv::ffi::*;
 use notvm_hv::Vcpu;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -24,13 +25,15 @@ type CpuStarter = Option<Sender<(u64, u64)>>;
 
 pub struct Machine {
     pub bus: Bus,
+    /// VM exit counters by exception class (index 63 = non-exception exits).
+    exits: Vec<AtomicU64>,
     starters: Mutex<Vec<CpuStarter>>,
     on_exit: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Machine {
     pub fn new(bus: Bus, on_exit: Box<dyn Fn() + Send + Sync>) -> Machine {
-        Machine { bus, starters: Mutex::new(Vec::new()), on_exit }
+        Machine { bus, exits: (0..64).map(|_| AtomicU64::new(0)).collect(), starters: Mutex::new(Vec::new()), on_exit }
     }
 
     /// Create all vCPU threads (in order, so GIC redistributors line up) and boot CPU 0.
@@ -65,7 +68,23 @@ impl Machine {
         }
     }
 
+    /// Print exit statistics (only with `--timings`).
+    fn print_stats(&self) {
+        if !crate::timing::enabled() {
+            return;
+        }
+        let names =
+            [(0x01, "WFI/WFE"), (0x16, "HVC (PSCI)"), (0x17, "SMC"), (0x18, "sysreg trap"), (0x24, "MMIO data abort")];
+        eprintln!("[stats] VM exits:");
+        for (ec, name) in names {
+            eprintln!("[stats]   {name:<16} {}", self.exits[ec].load(Ordering::Relaxed));
+        }
+        eprintln!("[stats]   {:<16} {}", "other", self.exits[63].load(Ordering::Relaxed));
+    }
+
     fn vcpu_thread(self: Arc<Self>, idx: u32, start: Receiver<(u64, u64)>, ready: Sender<()>) {
+        // Run vCPU threads on the performance cores.
+        unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
         let vcpu = Vcpu::new().expect("hv_vcpu_create");
         vcpu.set_sys_reg(HV_SYS_REG_MPIDR_EL1, idx as u64).expect("set MPIDR");
         ready.send(()).unwrap();
@@ -80,6 +99,7 @@ impl Machine {
     }
 
     fn run_loop(&self, vcpu: &Vcpu, idx: u32) {
+        let mut idle_streak = 0u32;
         loop {
             crate::timing::mark_first_run();
             let exit = vcpu.run().expect("hv_vcpu_run");
@@ -89,11 +109,17 @@ impl Machine {
                 r => panic!("cpu{idx}: unexpected exit reason {r}"),
             }
             let esr = exit.exception.syndrome;
+            self.exits[((esr >> 26) & 63) as usize].fetch_add(1, Ordering::Relaxed);
+            if esr >> 26 != 0x01 {
+                idle_streak = 0;
+            }
             match esr >> 26 {
                 0x01 => {
-                    // WFI/WFE: skip it; the guest re-checks for work.
+                    // WFI/WFE: the guest is idle. Sleep with exponential backoff (50us .. 1ms) instead of
+                    // spinning; interrupts/timers are delivered by the in-kernel GIC on re-entry.
                     self.advance_pc(vcpu);
-                    std::thread::yield_now();
+                    idle_streak = (idle_streak + 1).min(5);
+                    std::thread::sleep(std::time::Duration::from_micros(50 << (idle_streak - 1).min(4)));
                 }
                 0x16 => {
                     if self.psci(vcpu, idx) {
@@ -182,6 +208,7 @@ impl Machine {
             },
             PSCI_CPU_OFF => return true,
             PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET => {
+                self.print_stats();
                 (self.on_exit)();
                 std::process::exit(0);
             }

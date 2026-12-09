@@ -33,3 +33,7 @@ pub fn mark_first_output() {
         mark("first guest console byte");
     }
 }
+
+pub fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
