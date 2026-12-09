@@ -4,4 +4,5 @@ pub mod bus;
 pub mod fdt;
 pub mod machine;
 pub mod mem;
+pub mod smbios;
 pub mod timing;

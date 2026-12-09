@@ -1,0 +1,324 @@
+//! SMBIOS 3.x table generator.
+//!
+//! Produces the 64-bit entry point (`_SM3_`) followed by the structure table, ready to be placed in guest
+//! memory for firmware to publish. Contents come from a [`HardwareProfile`] so that every identity string a
+//! guest can read (DMI) stays consistent with the rest of the machine.
+
+/// Identity of the machine as the guest sees it through DMI.
+#[derive(Clone, Debug)]
+pub struct HardwareProfile {
+    pub bios_vendor: String,
+    pub bios_version: String,
+    pub bios_date: String,
+    pub system_manufacturer: String,
+    pub product_name: String,
+    pub product_version: String,
+    pub serial_number: String,
+    pub sku: String,
+    pub family: String,
+    pub uuid: [u8; 16],
+    pub board_product: String,
+    pub board_serial: String,
+    pub chassis_serial: String,
+    pub cpu_manufacturer: String,
+    pub cpu_version: String,
+    pub cpu_max_mhz: u16,
+    pub cpu_cores: u8,
+    pub ram_bytes: u64,
+    pub dimm_manufacturer: String,
+    pub dimm_part: String,
+    pub dimm_serial: String,
+}
+
+impl Default for HardwareProfile {
+    /// A believable ARM laptop. Names are descriptive only; nothing here mentions virtualization.
+    fn default() -> Self {
+        HardwareProfile {
+            bios_vendor: "LENOVO".into(),
+            bios_version: "N3HET82W (1.50 )".into(),
+            bios_date: "09/12/2025".into(),
+            system_manufacturer: "LENOVO".into(),
+            product_name: "21BYS0A200".into(),
+            product_version: "ThinkPad X13s Gen 1".into(),
+            serial_number: "PF3K7RQ2".into(),
+            sku: "LENOVO_MT_21BY_BU_Think_FM_ThinkPad X13s Gen 1".into(),
+            family: "ThinkPad X13s Gen 1".into(),
+            uuid: [0x8a, 0x41, 0x2c, 0xe0, 0x5b, 0x17, 0x4d, 0x93, 0xa6, 0x0f, 0x71, 0xd2, 0x3c, 0x88, 0xb5, 0x1e],
+            board_product: "21BYS0A200".into(),
+            board_serial: "L1HF38S04LE".into(),
+            chassis_serial: "PF3K7RQ2".into(),
+            cpu_manufacturer: "Apple".into(),
+            cpu_version: "Apple M2 Max".into(),
+            cpu_max_mhz: 3490,
+            cpu_cores: 4,
+            ram_bytes: 2 << 30,
+            dimm_manufacturer: "Samsung".into(),
+            dimm_part: "K3KL8L80QM-MGCT".into(),
+            dimm_serial: "4A1C9E07".into(),
+        }
+    }
+}
+
+struct Table {
+    out: Vec<u8>,
+    handle: u16,
+    max_struct: usize,
+    count: u16,
+}
+
+impl Table {
+    /// Append one structure: `body` is the formatted area after the 4-byte header; `strings` follow it.
+    fn add(&mut self, ty: u8, body: &[u8], strings: &[&str]) -> u16 {
+        let handle = self.handle;
+        self.handle += 1;
+        let start = self.out.len();
+        self.out.push(ty);
+        self.out.push(4 + body.len() as u8);
+        self.out.extend_from_slice(&handle.to_le_bytes());
+        self.out.extend_from_slice(body);
+        if strings.is_empty() {
+            self.out.extend_from_slice(&[0, 0]);
+        } else {
+            for s in strings {
+                self.out.extend_from_slice(s.as_bytes());
+                self.out.push(0);
+            }
+            self.out.push(0);
+        }
+        self.max_struct = self.max_struct.max(self.out.len() - start);
+        self.count += 1;
+        handle
+    }
+}
+
+fn u16le(v: u16) -> [u8; 2] {
+    v.to_le_bytes()
+}
+fn u32le(v: u32) -> [u8; 4] {
+    v.to_le_bytes()
+}
+
+/// Build the entry point and structure table. `table_addr` is where the table will live in guest memory.
+/// Returns `(entry_point, table)`.
+pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
+    let mut t = Table { out: Vec::new(), handle: 0x0100, max_struct: 0, count: 0 };
+
+    // Type 0: BIOS information.
+    let mut b = vec![1, 2]; // vendor, version strings
+    b.extend_from_slice(&u16le(0xe000)); // start segment (unused on non-x86)
+    b.push(3); // release date string
+    b.push(0xff); // ROM size: see extended field
+    b.extend_from_slice(&u64::to_le_bytes(0x0000_0000_0800_0990)); // characteristics: PCI, upgradeable, shadow, boot from CD, selectable boot
+    b.extend_from_slice(&[0x03, 0x0c]); // ext char bytes: ACPI, USB legacy, UEFI spec
+    b.extend_from_slice(&[1, 50, 1, 50]); // BIOS and EC release
+    b.extend_from_slice(&u16le(32)); // extended ROM size 32 MB
+    t.add(0, &b, &[&p.bios_vendor, &p.bios_version, &p.bios_date]);
+
+    // Type 1: system information.
+    let mut b = vec![1, 2, 3, 4];
+    b.extend_from_slice(&p.uuid);
+    b.push(0x06); // wake-up type: power switch
+    b.extend_from_slice(&[5, 6]); // SKU, family
+    t.add(1, &b, &[&p.system_manufacturer, &p.product_name, &p.product_version, &p.serial_number, &p.sku, &p.family]);
+
+    // Type 2: baseboard.
+    let board_handle_chassis = t.handle + 1;
+    // layout: manufacturer, product, version, serial, asset, features, location, chassis handle(2), type, contained count
+    let mut body = vec![1, 2, 3, 4, 0, 0x09, 0];
+    body.extend_from_slice(&u16le(board_handle_chassis));
+    body.push(0x0a); // board type: motherboard
+    body.push(0); // no contained objects
+    t.add(2, &body, &[&p.system_manufacturer, &p.board_product, "SDK0T76530 WIN", &p.board_serial]);
+
+    // Type 3: chassis (notebook).
+    let mut body = vec![1, 0x0a, 2, 3, 0, 0x03, 0x03, 0x03, 0x02];
+    body.extend_from_slice(&u32le(0)); // OEM-defined
+    body.push(1); // height
+    body.push(1); // power cords
+    body.push(0); // contained elements
+    body.push(0); // contained record length
+    body.push(4); // SKU string
+    t.add(3, &body, &[&p.system_manufacturer, "None", &p.chassis_serial, "Not Available"][..]);
+
+    // Type 4: processor.
+    let mut body = vec![1, 0x03, 0xfe]; // socket, central processor, family: see family 2
+    body.push(2); // manufacturer
+    body.extend_from_slice(&[0u8; 8]); // processor ID
+    body.push(3); // version
+    body.push(0x8b); // voltage
+    body.extend_from_slice(&u16le(0)); // external clock
+    body.extend_from_slice(&u16le(p.cpu_max_mhz));
+    body.extend_from_slice(&u16le(p.cpu_max_mhz));
+    body.push(0x41); // status: populated, enabled
+    body.push(0x2b); // upgrade: unknown
+    body.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff]); // cache handles unused
+    body.push(0); // serial
+    body.push(0); // asset
+    body.push(0); // part
+    body.push(p.cpu_cores);
+    body.push(p.cpu_cores);
+    body.push(p.cpu_cores);
+    body.extend_from_slice(&u16le(0x0004)); // characteristics: 64-bit capable
+    body.extend_from_slice(&u16le(0x0101)); // family 2: ARMv8
+    body.extend_from_slice(&[p.cpu_cores, 0, p.cpu_cores, 0, p.cpu_cores, 0]); // 16-bit core/enabled/thread counts
+    while body.len() + 4 < 0x30 {
+        body.push(0);
+    }
+    t.add(4, &body, &["SOC", &p.cpu_manufacturer, &p.cpu_version]);
+
+    // Type 16: physical memory array.
+    let mem_array = t.handle;
+    let mut body = vec![0x03, 0x03, 0x03]; // system board, use: system memory, ECC: none
+    body.extend_from_slice(&u32le(0x8000_0000)); // maximum capacity: see extended
+    body.extend_from_slice(&u16le(0xfffe)); // no error info
+    body.extend_from_slice(&u16le(1)); // devices
+    body.extend_from_slice(&u64::to_le_bytes(p.ram_bytes));
+    t.add(16, &body, &[]);
+
+    // Type 17: memory device.
+    let mut body = Vec::new();
+    body.extend_from_slice(&u16le(mem_array));
+    body.extend_from_slice(&u16le(0xfffe));
+    body.extend_from_slice(&u16le(64)); // total width
+    body.extend_from_slice(&u16le(64)); // data width
+    body.extend_from_slice(&u16le((p.ram_bytes >> 20) as u16)); // size MB
+    body.push(0x0d); // form factor: SODIMM
+    body.push(0);
+    body.push(1); // device locator
+    body.push(2); // bank locator
+    body.push(0x1e); // type: LPDDR4 = 0x1e
+    body.extend_from_slice(&u16le(0x0080)); // type detail: synchronous
+    body.extend_from_slice(&u16le(4266)); // speed
+    body.push(3); // manufacturer
+    body.push(4); // serial
+    body.push(0); // asset
+    body.push(5); // part number
+    body.push(1); // attributes: rank
+    body.extend_from_slice(&u32le(0)); // extended size
+    body.extend_from_slice(&u16le(4266)); // configured speed
+    body.extend_from_slice(&u16le(1100)); // min voltage mV
+    body.extend_from_slice(&u16le(1100)); // max voltage mV
+    body.extend_from_slice(&u16le(1100)); // configured voltage mV
+    t.add(17, &body, &["Controller0-ChannelA", "BANK 0", &p.dimm_manufacturer, &p.dimm_serial, &p.dimm_part]);
+
+    // Type 19: memory array mapped address.
+    let mut body = Vec::new();
+    body.extend_from_slice(&u32le(0xffff_ffff));
+    body.extend_from_slice(&u32le(0xffff_ffff));
+    body.extend_from_slice(&u16le(mem_array));
+    body.push(1);
+    body.extend_from_slice(&u64::to_le_bytes(0x8_0000_0000));
+    body.extend_from_slice(&u64::to_le_bytes(0x8_0000_0000 + p.ram_bytes - 1));
+    t.add(19, &body, &[]);
+
+    // Type 127: end of table.
+    t.add(127, &[], &[]);
+
+    let table = t.out;
+    let mut ep = Vec::with_capacity(24);
+    ep.extend_from_slice(b"_SM3_");
+    ep.push(0); // checksum placeholder
+    ep.push(24);
+    ep.extend_from_slice(&[3, 5, 0, 1]); // SMBIOS 3.5.0, entry point revision 1
+    ep.push(0);
+    ep.extend_from_slice(&u32le(table.len() as u32));
+    ep.extend_from_slice(&u64::to_le_bytes(table_addr));
+    let sum = ep.iter().fold(0u8, |a, b| a.wrapping_add(*b));
+    ep[5] = 0u8.wrapping_sub(sum);
+    (ep, table)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Walk the structure table and return (type, strings) for each structure.
+    fn parse(table: &[u8]) -> Vec<(u8, Vec<String>)> {
+        let mut i = 0;
+        let mut out = Vec::new();
+        while i < table.len() {
+            let ty = table[i];
+            let len = table[i + 1] as usize;
+            let mut j = i + len;
+            let mut strs = Vec::new();
+            loop {
+                let end = j + table[j..].iter().position(|b| *b == 0).unwrap();
+                if end == j {
+                    j += 1;
+                    break;
+                }
+                strs.push(String::from_utf8(table[j..end].to_vec()).unwrap());
+                j = end + 1;
+            }
+            // Structures with no strings end in two zero bytes; the loop above consumed the first.
+            if strs.is_empty() {
+                j += 1;
+            }
+            out.push((ty, strs));
+            i = j;
+            if ty == 127 {
+                break;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn entry_point_checksum_and_length() {
+        let (ep, table) = build(&HardwareProfile::default(), 0x8_1000_0000);
+        assert_eq!(&ep[..5], b"_SM3_");
+        assert_eq!(ep.iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0);
+        assert_eq!(u32::from_le_bytes(ep[12..16].try_into().unwrap()) as usize, table.len());
+        assert_eq!(u64::from_le_bytes(ep[16..24].try_into().unwrap()), 0x8_1000_0000);
+    }
+
+    #[test]
+    fn structures_parse_and_end_with_type_127() {
+        let p = HardwareProfile::default();
+        let (_, table) = build(&p, 0);
+        let s = parse(&table);
+        let types: Vec<u8> = s.iter().map(|x| x.0).collect();
+        assert_eq!(types, vec![0, 1, 2, 3, 4, 16, 17, 19, 127]);
+        assert_eq!(s[1].1[0], p.system_manufacturer);
+        assert_eq!(s[1].1[1], p.product_name);
+    }
+
+    #[test]
+    fn contains_no_virtualization_strings() {
+        let (_, table) = build(&HardwareProfile::default(), 0);
+        let text = String::from_utf8_lossy(&table).to_lowercase();
+        for bad in ["qemu", "virtual", "vmware", "bochs", "kvm", "xen", "parallels", "notvm", "apple virtual"] {
+            assert!(!text.contains(bad), "found {bad}");
+        }
+    }
+
+    #[test]
+    fn structure_lengths_match_spec() {
+        // Minimum formatted-area lengths from SMBIOS 3.5 for the versions we claim.
+        let (_, table) = build(&HardwareProfile::default(), 0);
+        let mut i = 0;
+        while i < table.len() {
+            let ty = table[i];
+            let len = table[i + 1] as usize;
+            let min = match ty {
+                0 => 0x1a,
+                1 => 0x1b,
+                2 => 0x0f,
+                3 => 0x16,
+                4 => 0x30,
+                16 => 0x17,
+                17 => 0x28,
+                19 => 0x1f,
+                127 => 4,
+                _ => 0,
+            };
+            assert!(len >= min, "type {ty} len {len:#x} < {min:#x}");
+            // skip strings
+            let mut j = i + len;
+            while !(table[j] == 0 && table[j + 1] == 0) {
+                j += 1;
+            }
+            i = j + 2;
+        }
+    }
+}
