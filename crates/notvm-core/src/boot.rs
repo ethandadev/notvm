@@ -11,8 +11,12 @@ pub const PCIE_ECAM_BASE: u64 = 0x3f00_0000;
 pub const PCIE_ECAM_SIZE: u64 = 0x0100_0000;
 pub const PCIE_MMIO_BASE: u64 = 0x1000_0000;
 pub const PCIE_MMIO_SIZE: u64 = 0x2eff_0000;
+pub const PCIE_IO_BASE: u64 = 0x3eff_0000;
+pub const PCIE_IO_SIZE: u64 = 0x1_0000;
 pub const PCIE_NVME_DEV: u32 = 1;
 pub const PCIE_NVME_SPI: u32 = 3; // GIC INTID 35
+pub const PCIE_NIC_DEV: u32 = 2;
+pub const PCIE_NIC_SPI: u32 = 4; // GIC INTID 36
 
 const INITRD_OFFSET: u64 = 0x0400_0000; // 64 MiB into RAM
 const DTB_OFFSET: u64 = 0x0800_0000; // 128 MiB into RAM
@@ -27,7 +31,8 @@ pub struct BootConfig<'a> {
     pub initrd: Option<&'a [u8]>,
     pub cmdline: &'a str,
     pub cpus: u32,
-    pub pcie: bool,
+    /// PCI slots with an interrupt: (device number, GIC SPI). Empty means no PCIe host in the device tree.
+    pub pcie_irqs: Vec<(u32, u32)>,
     pub dist_size: u64,
     pub redist_size: u64,
 }
@@ -148,7 +153,7 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
     f.prop_strs("clock-names", &["uartclk", "apb_pclk"]);
     f.end_node();
 
-    if cfg.pcie {
+    if !cfg.pcie_irqs.is_empty() {
         f.begin_node(&format!("pcie@{:x}", PCIE_ECAM_BASE));
         f.prop_strs("compatible", &["pci-host-ecam-generic"]);
         f.prop_strs("device_type", &["pci"]);
@@ -158,12 +163,17 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
         f.prop_cells("reg", &[0, PCIE_ECAM_BASE as u32, 0, PCIE_ECAM_SIZE as u32]);
         f.prop_cells(
             "ranges",
-            &[0x0200_0000, 0, PCIE_MMIO_BASE as u32, 0, PCIE_MMIO_BASE as u32, 0, PCIE_MMIO_SIZE as u32],
+            &[
+                0x0100_0000, 0, 0, 0, PCIE_IO_BASE as u32, 0, PCIE_IO_SIZE as u32, // I/O space
+                0x0200_0000, 0, PCIE_MMIO_BASE as u32, 0, PCIE_MMIO_BASE as u32, 0, PCIE_MMIO_SIZE as u32,
+            ],
         );
         f.prop_u32("#interrupt-cells", 1);
         f.prop_cells("interrupt-map-mask", &[0xf800, 0, 0, 7]);
-        // INTA of the NVMe slot -> GIC SPI, level high.
-        f.prop_cells("interrupt-map", &[PCIE_NVME_DEV << 11, 0, 0, 1, GIC_PHANDLE, 0, 0, 0, PCIE_NVME_SPI, 4]);
+        // INTA of each slot -> GIC SPI, level high.
+        let map: Vec<u32> =
+            cfg.pcie_irqs.iter().flat_map(|&(dev, spi)| [dev << 11, 0, 0, 1, GIC_PHANDLE, 0, 0, 0, spi, 4]).collect();
+        f.prop_cells("interrupt-map", &map);
         f.prop_empty("dma-coherent");
         f.end_node();
     }

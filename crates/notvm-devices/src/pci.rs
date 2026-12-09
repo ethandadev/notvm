@@ -3,12 +3,24 @@ use notvm_core::bus::Device;
 use std::sync::{Arc, Mutex};
 
 pub use notvm_core::boot::{PCIE_ECAM_BASE as ECAM_BASE, PCIE_ECAM_SIZE as ECAM_SIZE};
+pub use notvm_core::boot::{PCIE_IO_BASE as IO_BASE, PCIE_IO_SIZE as IO_SIZE};
 pub use notvm_core::boot::{PCIE_MMIO_BASE as MMIO_BASE, PCIE_MMIO_SIZE as MMIO_SIZE};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum BarKind {
+    None,
+    Mem32,
+    Mem64,
+    /// Upper half of a 64-bit BAR.
+    High,
+    Io,
+}
 
 /// PCI configuration header (type 0) with BAR sizing semantics.
 pub struct PciConfig {
     data: [u8; 256],
-    bar_size: [u64; 3], // 64-bit memory BARs occupying slots (0,1), (2,3), (4,5)
+    bar_size: [u64; 6],
+    bar_kind: [BarKind; 6],
 }
 
 impl PciConfig {
@@ -23,24 +35,54 @@ impl PciConfig {
         d[0x2c..0x2e].copy_from_slice(&subsys_vendor.to_le_bytes());
         d[0x2e..0x30].copy_from_slice(&subsys_id.to_le_bytes());
         d[0x3d] = int_pin;
-        PciConfig { data: d, bar_size: [0; 3] }
+        PciConfig { data: d, bar_size: [0; 6], bar_kind: [BarKind::None; 6] }
     }
 
-    /// Declare a 64-bit, non-prefetchable memory BAR at slot `idx` (0, 2 or 4).
+    fn add_bar(&mut self, idx: usize, size: u64, kind: BarKind, flags: u8) {
+        assert!(size.is_power_of_two());
+        self.bar_size[idx] = size;
+        self.bar_kind[idx] = kind;
+        self.data[0x10 + idx * 4] = flags;
+    }
+
+    /// 64-bit, non-prefetchable memory BAR at slot `idx` (uses slots idx and idx+1).
     pub fn add_bar64(&mut self, idx: usize, size: u64) {
-        assert!(size.is_power_of_two() && idx % 2 == 0);
-        self.bar_size[idx / 2] = size;
-        self.data[0x10 + idx * 4] = 0x04; // memory, 64-bit
+        self.add_bar(idx, size, BarKind::Mem64, 0x04);
+        self.bar_kind[idx + 1] = BarKind::High;
+    }
+
+    /// 32-bit, non-prefetchable memory BAR.
+    pub fn add_bar32(&mut self, idx: usize, size: u64) {
+        self.add_bar(idx, size, BarKind::Mem32, 0x00);
+    }
+
+    /// I/O port BAR.
+    pub fn add_io_bar(&mut self, idx: usize, size: u64) {
+        self.add_bar(idx, size, BarKind::Io, 0x01);
+    }
+
+    pub fn bar_kind(&self, idx: usize) -> BarKind {
+        self.bar_kind[idx]
+    }
+
+    pub fn command(&self) -> u16 {
+        u16::from_le_bytes([self.data[4], self.data[5]])
     }
 
     pub fn bar_addr(&self, idx: usize) -> u64 {
-        let lo = u32::from_le_bytes(self.data[0x10 + idx * 4..0x14 + idx * 4].try_into().unwrap()) as u64 & !0xf;
-        let hi = u32::from_le_bytes(self.data[0x14 + idx * 4..0x18 + idx * 4].try_into().unwrap()) as u64;
-        hi << 32 | lo
+        let lo = u32::from_le_bytes(self.data[0x10 + idx * 4..0x14 + idx * 4].try_into().unwrap()) as u64;
+        match self.bar_kind[idx] {
+            BarKind::Mem64 => {
+                let hi = u32::from_le_bytes(self.data[0x14 + idx * 4..0x18 + idx * 4].try_into().unwrap()) as u64;
+                hi << 32 | (lo & !0xf)
+            }
+            BarKind::Io => lo & !0x3,
+            _ => lo & !0xf,
+        }
     }
 
     pub fn bar_size(&self, idx: usize) -> u64 {
-        self.bar_size[idx / 2]
+        self.bar_size[idx]
     }
 
     pub fn read(&self, off: usize, size: usize) -> u64 {
@@ -67,23 +109,19 @@ impl PciConfig {
 
     fn write_bar_byte(&mut self, o: usize, b: u8) {
         let slot = (o - 0x10) / 4;
-        let pair = slot / 2;
-        let size = self.bar_size[pair];
-        if size == 0 {
-            return;
-        }
         let byte = (o - 0x10) % 4;
-        if slot % 2 == 0 {
-            // low dword: low bits are address-aligned to the BAR size, flags are read-only
-            let mask = !(size - 1) as u32;
-            let mask_byte = (mask >> (8 * byte)) as u8;
-            let keep = if byte == 0 { 0x0f } else { 0 };
-            self.data[o] = (b & mask_byte) | (self.data[o] & keep);
-            if byte == 0 {
-                self.data[o] = (b & mask_byte) | 0x04;
+        match self.bar_kind[slot] {
+            BarKind::None => {}
+            BarKind::High => self.data[o] = b,
+            kind => {
+                // Low dword: address bits above the size are writable, the low flag bits are read-only.
+                let size = self.bar_size[slot];
+                let flag_bits: u32 = if kind == BarKind::Io { 0x3 } else { 0xf };
+                let mask = !(size as u32 - 1) & !flag_bits;
+                let mask_byte = (mask >> (8 * byte)) as u8;
+                let flags = if byte == 0 { self.data[o] & flag_bits as u8 } else { 0 };
+                self.data[o] = (b & mask_byte) | flags;
             }
-        } else {
-            self.data[o] = b;
         }
     }
 }
@@ -132,16 +170,33 @@ impl Device for Ecam {
     }
 }
 
-/// PCI memory window: routes an access to whichever function's BAR contains it.
-pub struct MmioWindow(pub Arc<Mutex<PciHost>>);
+/// PCI window (memory or I/O): routes an access to whichever function's BAR contains it.
+pub struct MmioWindow {
+    host: Arc<Mutex<PciHost>>,
+    io: bool,
+}
 
 impl MmioWindow {
-    fn locate(host: &mut PciHost, addr: u64) -> Option<(&mut Box<dyn PciFunction>, usize, u64)> {
+    pub fn memory(host: Arc<Mutex<PciHost>>) -> MmioWindow {
+        MmioWindow { host, io: false }
+    }
+
+    pub fn io(host: Arc<Mutex<PciHost>>) -> MmioWindow {
+        MmioWindow { host, io: true }
+    }
+
+    fn locate(&self, host: &mut PciHost, off: u64) -> Option<(*mut Box<dyn PciFunction>, usize, u64)> {
+        let (addr, cmd_bit) = if self.io { (off, 1u16) } else { (MMIO_BASE + off, 2u16) };
         for (_, f) in host.slots.iter_mut() {
-            for bar in [0usize, 2, 4] {
+            if f.config().command() & cmd_bit == 0 {
+                continue;
+            }
+            for bar in 0..6 {
+                let kind = f.config().bar_kind(bar);
+                let matches = if self.io { kind == BarKind::Io } else { matches!(kind, BarKind::Mem32 | BarKind::Mem64) };
                 let (base, size) = (f.config().bar_addr(bar), f.config().bar_size(bar));
-                if size != 0 && base != 0 && addr >= base && addr < base + size {
-                    return Some((f, bar, addr - base));
+                if matches && addr >= base && addr < base + size {
+                    return Some((f as *mut _, bar, addr - base));
                 }
             }
         }
@@ -151,17 +206,19 @@ impl MmioWindow {
 
 impl Device for MmioWindow {
     fn read(&mut self, off: u64, size: usize) -> u64 {
-        let mut host = self.0.lock().unwrap();
-        match Self::locate(&mut host, MMIO_BASE + off) {
-            Some((f, bar, o)) => f.bar_read(bar, o, size),
+        let mut host = self.host.lock().unwrap();
+        match self.locate(&mut host, off) {
+            // SAFETY: the pointer refers into `host`, which stays locked for the duration of the call.
+            Some((f, bar, o)) => unsafe { (*f).bar_read(bar, o, size) },
             None => u64::MAX >> (64 - size * 8),
         }
     }
 
     fn write(&mut self, off: u64, size: usize, val: u64) {
-        let mut host = self.0.lock().unwrap();
-        if let Some((f, bar, o)) = Self::locate(&mut host, MMIO_BASE + off) {
-            f.bar_write(bar, o, size, val);
+        let mut host = self.host.lock().unwrap();
+        if let Some((f, bar, o)) = self.locate(&mut host, off) {
+            // SAFETY: as above.
+            unsafe { (*f).bar_write(bar, o, size, val) }
         }
     }
 }
@@ -174,12 +231,17 @@ mod tests {
     fn bar_sizing_and_programming() {
         let mut c = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
         c.add_bar64(0, 0x4000);
+        c.add_io_bar(2, 0x40);
         c.write(0x10, 4, 0xffff_ffff);
         c.write(0x14, 4, 0xffff_ffff);
         assert_eq!(c.read(0x10, 4) as u32, 0xffff_c004);
         c.write(0x10, 4, 0x1000_0000);
         c.write(0x14, 4, 0);
         assert_eq!(c.bar_addr(0), 0x1000_0000);
+        c.write(0x18, 4, 0xffff_ffff);
+        assert_eq!(c.read(0x18, 4) as u32, 0xffff_ffc1);
+        c.write(0x18, 4, 0x1000);
+        assert_eq!(c.bar_addr(2), 0x1000);
         assert_eq!(c.read(0, 2), 0x144d);
     }
 }

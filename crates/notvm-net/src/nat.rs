@@ -289,7 +289,14 @@ impl Nat {
                 self.tcp_connect(key, seq);
             } else if flags & TCP_RST == 0 {
                 let adv = payload.len() as u32 + (flags & (TCP_SYN | TCP_FIN) != 0) as u32;
-                self.emit_tcp(&key, if flags & TCP_ACK != 0 { ack } else { 0 }, seq.wrapping_add(adv), TCP_RST | TCP_ACK, &[], &[]);
+                self.emit_tcp(
+                    &key,
+                    if flags & TCP_ACK != 0 { ack } else { 0 },
+                    seq.wrapping_add(adv),
+                    TCP_RST | TCP_ACK,
+                    &[],
+                    &[],
+                );
             }
             return;
         };
@@ -450,12 +457,25 @@ fn host_ping(dst: Ipv4Addr, req: &[u8]) -> bool {
             return false;
         }
         let tv = libc::timeval { tv_sec: 3, tv_usec: 0 };
-        libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVTIMEO, &tv as *const _ as *const _, std::mem::size_of::<libc::timeval>() as u32);
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_RCVTIMEO,
+            &tv as *const _ as *const _,
+            std::mem::size_of::<libc::timeval>() as u32,
+        );
         let mut addr: libc::sockaddr_in = std::mem::zeroed();
         addr.sin_len = std::mem::size_of::<libc::sockaddr_in>() as u8;
         addr.sin_family = libc::AF_INET as u8;
         addr.sin_addr.s_addr = u32::from_ne_bytes(dst.octets());
-        let sent = libc::sendto(fd, req.as_ptr() as *const _, req.len(), 0, &addr as *const _ as *const _, std::mem::size_of::<libc::sockaddr_in>() as u32);
+        let sent = libc::sendto(
+            fd,
+            req.as_ptr() as *const _,
+            req.len(),
+            0,
+            &addr as *const _ as *const _,
+            std::mem::size_of::<libc::sockaddr_in>() as u32,
+        );
         let mut ok = false;
         if sent >= 0 {
             let mut buf = [0u8; 2048];
@@ -501,7 +521,12 @@ mod tests {
             if ip.proto == PROTO_TCP {
                 let p = ip.payload;
                 let doff = (p[12] >> 4) as usize * 4;
-                return (p[13], u32::from_be_bytes(p[4..8].try_into().unwrap()), u32::from_be_bytes(p[8..12].try_into().unwrap()), p[doff..].to_vec());
+                return (
+                    p[13],
+                    u32::from_be_bytes(p[4..8].try_into().unwrap()),
+                    u32::from_be_bytes(p[8..12].try_into().unwrap()),
+                    p[doff..].to_vec(),
+                );
             }
         }
     }
@@ -532,7 +557,12 @@ mod tests {
         d[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
         d.extend_from_slice(&[53, 1, 1, 255]);
         let udp = udp_datagram(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, 68, 67, &d);
-        nat.from_guest(&eth_frame([0xff; 6], GMAC, ETH_IPV4, &ipv4_packet(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, PROTO_UDP, &udp)));
+        nat.from_guest(&eth_frame(
+            [0xff; 6],
+            GMAC,
+            ETH_IPV4,
+            &ipv4_packet(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, PROTO_UDP, &udp),
+        ));
         let r = rx.recv_timeout(Duration::from_secs(1)).unwrap();
         let ip = parse_ipv4(&r).unwrap();
         let b = &ip.payload[8..];

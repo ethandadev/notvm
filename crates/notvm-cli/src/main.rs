@@ -1,6 +1,7 @@
 use notvm_core::bus::Bus;
 use notvm_core::machine::Machine;
 use notvm_core::{boot, mem};
+use notvm_devices::e1000::E1000;
 use notvm_devices::nvme::Nvme;
 use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, MMIO_BASE, MMIO_SIZE};
 use notvm_devices::pl011::Pl011;
@@ -15,10 +16,12 @@ struct Args {
     mem_mb: usize,
     cpus: u32,
     disk: Option<String>,
+    net: bool,
+    mac: [u8; 6],
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--no-net] [--mac aa:bb:cc:dd:ee:ff]");
     std::process::exit(2);
 }
 
@@ -30,6 +33,8 @@ fn parse_args() -> Args {
         mem_mb: 2048,
         cpus: 1,
         disk: None,
+        net: true,
+        mac: [0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e],
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -40,6 +45,11 @@ fn parse_args() -> Args {
             "--cmdline" => a.cmdline = val(),
             "--mem" => a.mem_mb = val().parse().unwrap_or_else(|_| usage()),
             "--disk" => a.disk = Some(val()),
+            "--no-net" => a.net = false,
+            "--mac" => {
+                let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
+                a.mac = parts.try_into().unwrap_or_else(|_| usage());
+            }
             "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| usage()),
             _ => usage(),
         }
@@ -83,6 +93,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ram = Arc::new(mem::GuestRam::new(boot::RAM_BASE, args.mem_mb << 20));
     unsafe { vm.map(ram.host_ptr(), ram.base, ram.size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)? };
 
+    let mut pcie_irqs = Vec::new();
+    if args.disk.is_some() {
+        pcie_irqs.push((boot::PCIE_NVME_DEV, boot::PCIE_NVME_SPI));
+    }
+    if args.net {
+        pcie_irqs.push((boot::PCIE_NIC_DEV, boot::PCIE_NIC_SPI));
+    }
     let info = boot::load(
         &ram,
         &boot::BootConfig {
@@ -90,7 +107,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             initrd: initrd.as_deref(),
             cmdline: &args.cmdline,
             cpus: args.cpus,
-            pcie: args.disk.is_some(),
+            pcie_irqs: pcie_irqs.clone(),
             dist_size: gic.dist_size as u64,
             redist_size: gic.redist_size as u64,
         },
@@ -100,12 +117,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut bus = Bus::default();
     bus.add(boot::UART_BASE, 0x1000, uart.clone());
 
+    let mut host = PciHost::default();
     if let Some(path) = &args.disk {
         let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
         let nvme =
             Nvme::new(ram.clone(), file, 32 + boot::PCIE_NVME_SPI, "Samsung SSD 980 PRO 1TB", "S5GXNX0T123456A")?;
-        let mut host = PciHost::default();
         host.add(boot::PCIE_NVME_DEV as u8, Box::new(nvme));
+    }
+    if args.net {
+        let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.mac);
+        host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
+    }
+    if !pcie_irqs.is_empty() {
         let host = Arc::new(Mutex::new(host));
         bus.add(ECAM_BASE, ECAM_SIZE, Arc::new(Mutex::new(Ecam(host.clone()))));
         bus.add(MMIO_BASE, MMIO_SIZE, Arc::new(Mutex::new(MmioWindow(host))));

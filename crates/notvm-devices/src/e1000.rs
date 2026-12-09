@@ -34,7 +34,6 @@ const RAL0: usize = 0x5400;
 const RAH0: usize = 0x5404;
 
 const INT_TXDW: u32 = 1 << 0;
-const INT_LSC: u32 = 1 << 2;
 const INT_RXT0: u32 = 1 << 7;
 
 const EECD_SK: u32 = 1 << 0;
@@ -364,7 +363,11 @@ impl PciFunction for E1000 {
             _ => st.reg(o),
         };
         let shifted = (v as u64) >> ((off & 3) * 8);
-        if size >= 4 { shifted } else { shifted & ((1u64 << (size * 8)) - 1) }
+        if size >= 4 {
+            shifted
+        } else {
+            shifted & ((1u64 << (size * 8)) - 1)
+        }
     }
 
     fn bar_write(&mut self, _bar: usize, off: u64, _size: usize, val: u64) {
