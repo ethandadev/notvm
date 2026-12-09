@@ -1,0 +1,458 @@
+//! Intel 82540EM (e1000) gigabit NIC, wired to the user-mode NAT.
+//!
+//! Emulates what the Linux `e1000` driver needs: Microwire EEPROM (bit-banged via EECD), M88 PHY over MDIC,
+//! legacy TX/RX descriptor rings, ICR/IMS interrupts on a legacy INTx line.
+use crate::pci::{PciConfig, PciFunction};
+use notvm_core::mem::GuestRam;
+use notvm_hv::Gic;
+use notvm_net::nat::Nat;
+use std::collections::VecDeque;
+use std::sync::mpsc::{sync_channel, Receiver};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+const CTRL: usize = 0x0000;
+const STATUS: usize = 0x0008;
+const EECD: usize = 0x0010;
+const MDIC: usize = 0x0020;
+const ICR: usize = 0x00c0;
+const ICS: usize = 0x00c8;
+const IMS: usize = 0x00d0;
+const IMC: usize = 0x00d8;
+const RCTL: usize = 0x0100;
+const RDBAL: usize = 0x2800;
+const RDBAH: usize = 0x2804;
+const RDLEN: usize = 0x2808;
+const RDH: usize = 0x2810;
+const RDT: usize = 0x2818;
+const TDBAL: usize = 0x3800;
+const TDBAH: usize = 0x3804;
+const TDLEN: usize = 0x3808;
+const TDH: usize = 0x3810;
+const TDT: usize = 0x3818;
+const RAL0: usize = 0x5400;
+const RAH0: usize = 0x5404;
+
+const INT_TXDW: u32 = 1 << 0;
+const INT_LSC: u32 = 1 << 2;
+const INT_RXT0: u32 = 1 << 7;
+
+const EECD_SK: u32 = 1 << 0;
+const EECD_CS: u32 = 1 << 1;
+const EECD_DI: u32 = 1 << 2;
+const EECD_DO: u32 = 1 << 3;
+const EECD_REQ: u32 = 1 << 6;
+const EECD_GNT: u32 = 1 << 7;
+const EECD_PRES: u32 = 1 << 8;
+
+pub const DEVICE_ID: u16 = 0x100e; // 82540EM
+
+struct Eeprom {
+    words: [u16; 64],
+    bits_in: u32,
+    val_in: u32,
+    out: u16,
+    bits_out: u32,
+    eecd: u32,
+}
+
+impl Eeprom {
+    fn new(mac: [u8; 6]) -> Eeprom {
+        let mut w = [0xffffu16; 64];
+        let t: [u16; 38] = [
+            0, 0, 0, 0, 0xffff, 0, 0, 0, 0x3000, 0x1000, 0x6403, DEVICE_ID, 0x8086, DEVICE_ID, 0x8086, 0x3040, 0x0008,
+            0x2000, 0x7e14, 0x0048, 0x1000, 0x00d8, 0, 0x2700, 0x6cc9, 0x3150, 0x0722, 0x040b, 0x0984, 0, 0xc000,
+            0x0706, 0x1008, 0, 0x0f04, 0x7fff, 0x4d01, 0xffff,
+        ];
+        w[..38].copy_from_slice(&t);
+        for i in 0..3 {
+            w[i] = u16::from_le_bytes([mac[i * 2], mac[i * 2 + 1]]);
+        }
+        let sum = w[..63].iter().fold(0u16, |a, &b| a.wrapping_add(b));
+        w[63] = 0xbabau16.wrapping_sub(sum);
+        Eeprom { words: w, bits_in: 0, val_in: 0, out: 0, bits_out: 0, eecd: EECD_PRES }
+    }
+
+    /// Bit-bang write to EECD (Microwire, 6 address bits).
+    fn write(&mut self, v: u32) {
+        let old = self.eecd;
+        self.eecd = (v & (EECD_SK | EECD_CS | EECD_DI | EECD_REQ)) | EECD_PRES | (old & EECD_DO);
+        if self.eecd & EECD_CS == 0 {
+            self.bits_in = 0;
+            self.val_in = 0;
+            self.bits_out = 0;
+            self.eecd &= !EECD_DO;
+            return;
+        }
+        if old & EECD_SK == 0 && self.eecd & EECD_SK != 0 {
+            const ADDR_BITS: u32 = 6;
+            if self.bits_in < 3 + ADDR_BITS {
+                self.val_in = (self.val_in << 1) | ((self.eecd & EECD_DI != 0) as u32);
+                self.bits_in += 1;
+                if self.bits_in == 3 + ADDR_BITS {
+                    let (op, addr) = (self.val_in >> ADDR_BITS, (self.val_in & ((1 << ADDR_BITS) - 1)) as usize);
+                    if op == 0x6 {
+                        self.out = self.words[addr];
+                        self.bits_out = 0;
+                    }
+                }
+                self.eecd &= !EECD_DO;
+            } else {
+                let bit = (self.out >> (15 - (self.bits_out & 15))) & 1;
+                self.bits_out += 1;
+                self.eecd = (self.eecd & !EECD_DO) | if bit != 0 { EECD_DO } else { 0 };
+            }
+        }
+    }
+
+    fn read(&self) -> u32 {
+        self.eecd | if self.eecd & EECD_REQ != 0 { EECD_GNT } else { 0 }
+    }
+}
+
+struct State {
+    ram: Arc<GuestRam>,
+    intid: u32,
+    mac: [u8; 6],
+    regs: Vec<u32>,
+    phy: [u16; 32],
+    eeprom: Eeprom,
+    icr: u32,
+    ims: u32,
+    irq_level: bool,
+}
+
+impl State {
+    fn reg(&self, off: usize) -> u32 {
+        self.regs[off / 4]
+    }
+
+    fn set_reg(&mut self, off: usize, v: u32) {
+        self.regs[off / 4] = v;
+    }
+
+    fn reset(&mut self) {
+        self.regs.iter_mut().for_each(|r| *r = 0);
+        self.icr = 0;
+        self.ims = 0;
+        let m = self.mac;
+        self.set_reg(RAL0, u32::from_le_bytes([m[0], m[1], m[2], m[3]]));
+        self.set_reg(RAH0, u16::from_le_bytes([m[4], m[5]]) as u32 | 1 << 31);
+        self.phy = [0; 32];
+        self.phy[0] = 0x1140;
+        self.phy[1] = 0x796d;
+        self.phy[2] = 0x0141;
+        self.phy[3] = 0x0c20;
+        self.phy[4] = 0x01e1;
+        self.phy[5] = 0x41e1;
+        self.phy[6] = 0x0005;
+        self.phy[9] = 0x0300;
+        self.phy[10] = 0x3c00;
+        self.phy[0x11] = 0xac00;
+        self.update_irq();
+    }
+
+    fn update_irq(&mut self) {
+        let level = self.icr & self.ims != 0;
+        if level != self.irq_level {
+            self.irq_level = level;
+            Gic::set_spi(self.intid, level);
+        }
+    }
+
+    fn rx_buf_size(&self) -> usize {
+        let r = self.reg(RCTL);
+        let base = match (r >> 16) & 3 {
+            0 => 2048,
+            1 => 1024,
+            2 => 512,
+            _ => 256,
+        };
+        if r & (1 << 25) != 0 {
+            match (r >> 16) & 3 {
+                1 => 16384,
+                2 => 8192,
+                3 => 4096,
+                _ => 2048,
+            }
+        } else {
+            base
+        }
+    }
+
+    /// Place a frame in the RX ring. Returns false if the ring is currently full (caller retries).
+    fn try_receive(&mut self, frame: &[u8]) -> bool {
+        let rctl = self.reg(RCTL);
+        let rdlen = self.reg(RDLEN) as usize;
+        if rctl & (1 << 1) == 0 || rdlen < 16 {
+            return true; // receiver disabled: drop
+        }
+        let count = (rdlen / 16) as u32;
+        let (head, tail) = (self.reg(RDH), self.reg(RDT));
+        let free = if tail >= head { tail - head } else { count - head + tail };
+        let bsz = self.rx_buf_size();
+        let crc = if rctl & (1 << 26) != 0 { 0 } else { 4 };
+        let total = frame.len() + crc;
+        let need = total.div_ceil(bsz) as u32;
+        if free < need {
+            return false;
+        }
+        let base = self.reg(RDBAL) as u64 | (self.reg(RDBAH) as u64) << 32;
+        let mut data = frame.to_vec();
+        data.resize(total, 0);
+        let mut h = head;
+        for (i, chunk) in data.chunks(bsz).enumerate() {
+            let da = base + h as u64 * 16;
+            let buf = self.ram.read_u64(da);
+            if self.ram.contains(buf, chunk.len()) {
+                self.ram.write(buf, chunk);
+            }
+            let last = i as u32 == need - 1;
+            let mut d = [0u8; 8];
+            d[0..2].copy_from_slice(&(chunk.len() as u16).to_le_bytes());
+            d[4] = 1 | if last { 2 } else { 0 }; // DD | EOP
+            self.ram.write(da + 8, &d);
+            h = (h + 1) % count;
+        }
+        self.set_reg(RDH, h);
+        self.icr |= INT_RXT0;
+        self.update_irq();
+        true
+    }
+
+    /// Run the TX ring; returns completed frames to hand to the NAT (outside the lock).
+    fn process_tx(&mut self) -> Vec<Vec<u8>> {
+        let tdlen = self.reg(TDLEN) as usize;
+        let mut frames = Vec::new();
+        if tdlen < 16 {
+            return frames;
+        }
+        let count = (tdlen / 16) as u32;
+        let base = self.reg(TDBAL) as u64 | (self.reg(TDBAH) as u64) << 32;
+        let (mut head, tail) = (self.reg(TDH), self.reg(TDT));
+        let mut cur: Vec<u8> = Vec::new();
+        let mut any_rs = false;
+        while head != tail {
+            let da = base + head as u64 * 16;
+            let mut d = [0u8; 16];
+            self.ram.read(da, &mut d);
+            let dw2 = u32::from_le_bytes(d[8..12].try_into().unwrap());
+            let cmd = (dw2 >> 24) as u8;
+            let (is_ctx, len) = if cmd & 0x20 != 0 {
+                (((dw2 >> 20) & 0xf) == 0, (dw2 & 0xfffff) as usize)
+            } else {
+                (false, (dw2 & 0xffff) as usize)
+            };
+            if !is_ctx && len > 0 {
+                let addr = u64::from_le_bytes(d[0..8].try_into().unwrap());
+                if self.ram.contains(addr, len) {
+                    let mut b = vec![0u8; len];
+                    self.ram.read(addr, &mut b);
+                    cur.extend_from_slice(&b);
+                }
+            }
+            if cmd & 0x01 != 0 && !is_ctx {
+                frames.push(std::mem::take(&mut cur));
+            }
+            if cmd & 0x08 != 0 {
+                any_rs = true;
+                self.ram.write(da + 12, &[d[12] | 1]); // DD
+            }
+            head = (head + 1) % count;
+        }
+        self.set_reg(TDH, head);
+        if any_rs {
+            self.icr |= INT_TXDW;
+        }
+        self.update_irq();
+        frames
+    }
+
+    fn mdic(&mut self, v: u32) {
+        let (op, phy_addr, reg, data) = ((v >> 26) & 3, (v >> 21) & 0x1f, ((v >> 16) & 0x1f) as usize, v as u16);
+        let mut out = v & !(1 << 30);
+        if phy_addr != 1 {
+            out |= 1 << 30; // error
+        } else if op == 1 {
+            self.phy[reg] = if reg == 0 { data & !0x8000 } else { data }; // PHY reset self-clears
+        } else if op == 2 {
+            out = (out & 0xffff_0000) | self.phy[reg] as u32;
+        }
+        self.set_reg(MDIC, out | 1 << 28); // ready
+    }
+}
+
+struct Shared {
+    st: Mutex<State>,
+    cv: Condvar,
+}
+
+pub struct E1000 {
+    cfg: PciConfig,
+    sh: Arc<Shared>,
+    nat: Nat,
+}
+
+impl E1000 {
+    pub fn new(ram: Arc<GuestRam>, intid: u32, mac: [u8; 6]) -> E1000 {
+        let mut cfg = PciConfig::new(0x8086, DEVICE_ID, 0x020000, 0x8086, 0x001e, 1);
+        cfg.add_bar64(0, 0x20000);
+        let mut st = State {
+            ram,
+            intid,
+            mac,
+            regs: vec![0; 0x20000 / 4],
+            phy: [0; 32],
+            eeprom: Eeprom::new(mac),
+            icr: 0,
+            ims: 0,
+            irq_level: false,
+        };
+        st.reset();
+        let sh = Arc::new(Shared { st: Mutex::new(st), cv: Condvar::new() });
+        let (tx, rx) = sync_channel::<Vec<u8>>(256);
+        let nat = Nat::new(tx);
+        let rx_sh = sh.clone();
+        std::thread::spawn(move || rx_loop(rx_sh, rx));
+        E1000 { cfg, sh, nat }
+    }
+}
+
+/// Deliver NAT frames into the guest RX ring, waiting for free descriptors (no drops).
+fn rx_loop(sh: Arc<Shared>, rx: Receiver<Vec<u8>>) {
+    let mut backlog: VecDeque<Vec<u8>> = VecDeque::new();
+    loop {
+        if backlog.is_empty() {
+            match rx.recv() {
+                Ok(f) => backlog.push_back(f),
+                Err(_) => return,
+            }
+        }
+        let mut st = sh.st.lock().unwrap();
+        while let Some(f) = backlog.front() {
+            if st.try_receive(f) {
+                backlog.pop_front();
+            } else {
+                let (g, _) = sh.cv.wait_timeout(st, Duration::from_millis(5)).unwrap();
+                st = g;
+            }
+        }
+    }
+}
+
+impl PciFunction for E1000 {
+    fn config(&mut self) -> &mut PciConfig {
+        &mut self.cfg
+    }
+
+    fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {
+        let mut st = self.sh.st.lock().unwrap();
+        let o = (off & !3) as usize;
+        if o >= 0x20000 {
+            return 0;
+        }
+        let v = match o {
+            STATUS => 0x83,
+            EECD => st.eeprom.read(),
+            ICR => {
+                let v = st.icr;
+                st.icr = 0;
+                st.update_irq();
+                v
+            }
+            IMS => st.ims,
+            _ => st.reg(o),
+        };
+        let shifted = (v as u64) >> ((off & 3) * 8);
+        if size >= 4 { shifted } else { shifted & ((1u64 << (size * 8)) - 1) }
+    }
+
+    fn bar_write(&mut self, _bar: usize, off: u64, _size: usize, val: u64) {
+        let o = off as usize;
+        let v = val as u32;
+        if o >= 0x20000 || o & 3 != 0 {
+            return;
+        }
+        let mut frames = Vec::new();
+        {
+            let mut st = self.sh.st.lock().unwrap();
+            match o {
+                CTRL => {
+                    if v & (1 << 26) != 0 {
+                        st.reset();
+                    } else {
+                        st.set_reg(CTRL, v);
+                    }
+                }
+                EECD => st.eeprom.write(v),
+                MDIC => st.mdic(v),
+                ICS => {
+                    st.icr |= v;
+                    st.update_irq();
+                }
+                IMS => {
+                    st.ims |= v;
+                    st.update_irq();
+                }
+                IMC => {
+                    st.ims &= !v;
+                    st.update_irq();
+                }
+                RDT => {
+                    st.set_reg(RDT, v);
+                    self.sh.cv.notify_all();
+                }
+                TDT => {
+                    st.set_reg(TDT, v);
+                    frames = st.process_tx();
+                }
+                RCTL => {
+                    st.set_reg(RCTL, v);
+                    self.sh.cv.notify_all();
+                }
+                _ => st.set_reg(o, v),
+            }
+        }
+        for f in frames {
+            self.nat.from_guest(&f);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eeprom_checksum_and_mac() {
+        let e = Eeprom::new([0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e]);
+        let sum = e.words.iter().fold(0u16, |a, &b| a.wrapping_add(b));
+        assert_eq!(sum, 0xbaba);
+        assert_eq!(e.words[0], 0x1b00);
+    }
+
+    /// Drive the Microwire protocol the way the Linux driver does and read word 1 (MAC bytes 2..3).
+    #[test]
+    fn eeprom_microwire_read() {
+        let mut e = Eeprom::new([0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e]);
+        e.write(EECD_REQ);
+        e.write(EECD_REQ | EECD_CS);
+        let shift = |e: &mut Eeprom, bits: u32, n: u32| {
+            for i in (0..n).rev() {
+                let di = if (bits >> i) & 1 != 0 { EECD_DI } else { 0 };
+                e.write(EECD_REQ | EECD_CS | di);
+                e.write(EECD_REQ | EECD_CS | di | EECD_SK);
+                e.write(EECD_REQ | EECD_CS | di);
+            }
+        };
+        shift(&mut e, 0x6, 3);
+        shift(&mut e, 1, 6);
+        let mut data = 0u16;
+        for _ in 0..16 {
+            e.write(EECD_REQ | EECD_CS | EECD_SK);
+            data = (data << 1) | ((e.read() & EECD_DO != 0) as u16);
+            e.write(EECD_REQ | EECD_CS);
+        }
+        assert_eq!(data, 0x3a21);
+    }
+}
