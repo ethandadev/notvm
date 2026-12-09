@@ -2,10 +2,8 @@
 use notvm_core::bus::Device;
 use std::sync::{Arc, Mutex};
 
-pub const ECAM_BASE: u64 = 0x3f00_0000;
-pub const ECAM_SIZE: u64 = 0x0100_0000; // buses 0..15
-pub const MMIO_BASE: u64 = 0x1000_0000;
-pub const MMIO_SIZE: u64 = 0x2eff_0000;
+pub use notvm_core::boot::{PCIE_ECAM_BASE as ECAM_BASE, PCIE_ECAM_SIZE as ECAM_SIZE};
+pub use notvm_core::boot::{PCIE_MMIO_BASE as MMIO_BASE, PCIE_MMIO_SIZE as MMIO_SIZE};
 
 /// PCI configuration header (type 0) with BAR sizing semantics.
 pub struct PciConfig {

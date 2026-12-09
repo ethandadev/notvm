@@ -1,6 +1,8 @@
 use notvm_core::bus::Bus;
 use notvm_core::machine::Machine;
 use notvm_core::{boot, mem};
+use notvm_devices::nvme::Nvme;
+use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, MMIO_BASE, MMIO_SIZE};
 use notvm_devices::pl011::Pl011;
 use notvm_hv::{ffi::*, Gic, Vm};
 use std::io::Read;
@@ -12,10 +14,11 @@ struct Args {
     cmdline: String,
     mem_mb: usize,
     cpus: u32,
+    disk: Option<String>,
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>]");
     std::process::exit(2);
 }
 
@@ -26,6 +29,7 @@ fn parse_args() -> Args {
         cmdline: "console=ttyAMA0 earlycon=pl011,0x9000000".into(),
         mem_mb: 2048,
         cpus: 1,
+        disk: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -35,6 +39,7 @@ fn parse_args() -> Args {
             "--initrd" => a.initrd = Some(val()),
             "--cmdline" => a.cmdline = val(),
             "--mem" => a.mem_mb = val().parse().unwrap_or_else(|_| usage()),
+            "--disk" => a.disk = Some(val()),
             "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| usage()),
             _ => usage(),
         }
@@ -75,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let vm = Vm::new()?;
     let gic = Gic::new(boot::GIC_DIST_BASE, boot::GIC_REDIST_BASE)?;
 
-    let ram = mem::GuestRam::new(boot::RAM_BASE, args.mem_mb << 20);
+    let ram = Arc::new(mem::GuestRam::new(boot::RAM_BASE, args.mem_mb << 20));
     unsafe { vm.map(ram.host_ptr(), ram.base, ram.size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)? };
 
     let info = boot::load(
@@ -85,6 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             initrd: initrd.as_deref(),
             cmdline: &args.cmdline,
             cpus: args.cpus,
+            pcie: args.disk.is_some(),
             dist_size: gic.dist_size as u64,
             redist_size: gic.redist_size as u64,
         },
@@ -93,6 +99,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let uart = Arc::new(Mutex::new(Pl011::new(32 + boot::UART_SPI)));
     let mut bus = Bus::default();
     bus.add(boot::UART_BASE, 0x1000, uart.clone());
+
+    if let Some(path) = &args.disk {
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+        let nvme =
+            Nvme::new(ram.clone(), file, 32 + boot::PCIE_NVME_SPI, "Samsung SSD 980 PRO 1TB", "S5GXNX0T123456A")?;
+        let mut host = PciHost::default();
+        host.add(boot::PCIE_NVME_DEV as u8, Box::new(nvme));
+        let host = Arc::new(Mutex::new(host));
+        bus.add(ECAM_BASE, ECAM_SIZE, Arc::new(Mutex::new(Ecam(host.clone()))));
+        bus.add(MMIO_BASE, MMIO_SIZE, Arc::new(Mutex::new(MmioWindow(host))));
+    }
 
     // Host stdin -> guest UART. Ctrl-A x quits.
     raw_mode();

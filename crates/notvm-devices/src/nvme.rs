@@ -270,7 +270,8 @@ impl Nvme {
                 if !(2..=1024).contains(&qsize) {
                     return (SC_INVALID_QSIZE.0, SC_INVALID_QSIZE.1, 0);
                 }
-                self.cqs[q] = Cq { base: prp1, size: qsize, head: 0, tail: 0, phase: true, ien: cdw11 & 2 != 0, active: true };
+                self.cqs[q] =
+                    Cq { base: prp1, size: qsize, head: 0, tail: 0, phase: true, ien: cdw11 & 2 != 0, active: true };
                 (0, SC_OK, 0)
             }
             0x06 => {
@@ -412,7 +413,11 @@ impl PciFunction for Nvme {
             _ => return 0,
         };
         let shifted = reg >> ((off - base) * 8);
-        if size >= 8 { shifted } else { shifted & ((1u64 << (size * 8)) - 1) }
+        if size >= 8 {
+            shifted
+        } else {
+            shifted & ((1u64 << (size * 8)) - 1)
+        }
     }
 
     fn bar_write(&mut self, _bar: usize, off: u64, size: usize, val: u64) {
@@ -433,11 +438,19 @@ impl PciFunction for Nvme {
             }
             0x24 => self.aqa = val as u32,
             0x28 => {
-                if size == 8 { self.asq = val } else { self.asq = self.asq & !0xffff_ffff | val & 0xffff_ffff }
+                if size == 8 {
+                    self.asq = val
+                } else {
+                    self.asq = self.asq & !0xffff_ffff | val & 0xffff_ffff
+                }
             }
             0x2c => self.asq = self.asq & 0xffff_ffff | val << 32,
             0x30 => {
-                if size == 8 { self.acq = val } else { self.acq = self.acq & !0xffff_ffff | val & 0xffff_ffff }
+                if size == 8 {
+                    self.acq = val
+                } else {
+                    self.acq = self.acq & !0xffff_ffff | val & 0xffff_ffff
+                }
             }
             0x34 => self.acq = self.acq & 0xffff_ffff | val << 32,
             0x1000.. if self.csts & 1 != 0 => {
