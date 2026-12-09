@@ -803,7 +803,7 @@ mod tests {
         // Configure the interrupt-IN endpoint, queue a buffer, then press a key.
         let (ring3, rep) = (BASE + 0x9000, BASE + 0xa000);
         put(&ram, inp, &[0, 1 | 1 << 3]);
-        put(&ram, inp + 0x20 * 4, &[0, 3 << 3 | 7 << 3 | 0, ring3 as u32 | 1, (ring3 >> 32) as u32]);
+        put(&ram, inp + 0x20 * 4, &[0, 3 << 3 | 7 << 3, ring3 as u32 | 1, (ring3 >> 32) as u32]);
         put(&ram, cmd + 32, &[inp as u32, (inp >> 32) as u32, 0, 12 << 10 | 1 << 24 | 1]);
         x.bar_write(0, DB, 4, 0);
         put(&ram, ring3, &[rep as u32, (rep >> 32) as u32, 8, 1 << 10 | 1 << 5 | 1]);
