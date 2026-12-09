@@ -1,0 +1,10 @@
+[package]
+name = "notvm-net"
+description = "notvm user-mode NAT: Ethernet/ARP/DHCP/ICMP/UDP/TCP proxy to the host network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+libc.workspace = true
