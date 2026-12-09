@@ -42,6 +42,18 @@ Press `Ctrl-A x` to quit.
 
 Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
 
+## Project layout
+
+```
+crates/notvm-hv       Hypervisor.framework bindings
+crates/notvm-core     memory, bus, boot, vCPU runner
+crates/notvm-devices  device models
+crates/notvm-cli      the notvm binary
+scripts/  tests/  docs/
+```
+
+See [docs/architecture.md](docs/architecture.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Honest limits
 
 - arm64 guests only (Linux arm64, Windows 11 ARM). x86 would need emulation.
