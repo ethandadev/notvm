@@ -21,5 +21,6 @@ Get UEFI (prebuilt EDK2 arm64 firmware) booting on notvm, then boot Arch Linux t
 - Commits are local plus normal (non-force) pushes to main, as the user's standing instruction says to commit/push every step.
 
 ## Needs you
+- Building EDK2 from source (git clone of tianocore/edk2 into artifacts/edk2-src is done; running its BaseTools `make` + `build`) was blocked by the auto-mode permission classifier. To allow: add a Bash permission rule for running the EDK2 build (or run in your terminal: `cd artifacts/edk2-src && export PATH=/opt/homebrew/opt/llvm/bin:$PATH WORKSPACE=$PWD PACKAGES_PATH=$PWD && . edksetup.sh && make -C BaseTools -j8 && build -a AARCH64 -t CLANGDWARF -p ArmVirtPkg/ArmVirtQemu.dsc -b DEBUG`). A DEBUG build would show why the prebuilt firmware faults (instruction abort, level-2 permission fault, at 0x47bbef64 under its static XN RAM map) and is the basis for a custom non-QEMU platform.
 
 ## Not finished

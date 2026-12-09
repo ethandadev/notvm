@@ -33,7 +33,7 @@ fn parse_args() -> Args {
     let mut a = Args {
         kernel: String::new(),
         initrd: None,
-        cmdline: "console=ttyAMA0 earlycon=pl011,0x9000000".into(),
+        cmdline: "console=ttyAMA0 earlycon=pl011,0x201000000".into(),
         mem_mb: 2048,
         cpus: 1,
         disk: None,

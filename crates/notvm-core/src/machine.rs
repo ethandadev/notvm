@@ -94,6 +94,8 @@ impl Machine {
         unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
         let vcpu = Vcpu::new().expect("hv_vcpu_create");
         vcpu.set_sys_reg(HV_SYS_REG_MPIDR_EL1, idx as u64).expect("set MPIDR");
+        // Present a real Apple core identity (implementer 0x61, part 0x039 = M2 Max "Avalanche") instead of part 0.
+        let _ = vcpu.set_sys_reg(HV_SYS_REG_MIDR_EL1, 0x610f_0390);
         ready.send(()).unwrap();
         let (pc, ctx) = match start.recv() {
             Ok(v) => v,

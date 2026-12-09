@@ -4,16 +4,16 @@ use crate::mem::GuestRam;
 
 pub const FLASH_BASE: u64 = 0x0;
 pub const FLASH_SIZE: u64 = 0x0400_0000; // 64 MiB code flash; the variable store follows at 0x0400_0000
-pub const RAM_BASE: u64 = 0x4000_0000;
-pub const GIC_DIST_BASE: u64 = 0x0800_0000;
-pub const GIC_REDIST_BASE: u64 = 0x080a_0000;
-pub const UART_BASE: u64 = 0x0900_0000;
+pub const RAM_BASE: u64 = 0x8_0000_0000;
+pub const GIC_DIST_BASE: u64 = 0x2_0000_0000;
+pub const GIC_REDIST_BASE: u64 = 0x2_0010_0000;
+pub const UART_BASE: u64 = 0x2_0100_0000;
 pub const UART_SPI: u32 = 1; // GIC INTID 33
-pub const PCIE_ECAM_BASE: u64 = 0x3f00_0000;
+pub const PCIE_ECAM_BASE: u64 = 0x2_8000_0000;
 pub const PCIE_ECAM_SIZE: u64 = 0x0100_0000;
-pub const PCIE_MMIO_BASE: u64 = 0x1000_0000;
-pub const PCIE_MMIO_SIZE: u64 = 0x2eff_0000;
-pub const PCIE_IO_BASE: u64 = 0x3eff_0000;
+pub const PCIE_MMIO_BASE: u64 = 0xa000_0000;
+pub const PCIE_MMIO_SIZE: u64 = 0x4000_0000;
+pub const PCIE_IO_BASE: u64 = 0x2_0200_0000;
 pub const PCIE_IO_SIZE: u64 = 0x1_0000;
 pub const PCIE_NVME_DEV: u32 = 1;
 pub const PCIE_NVME_SPI: u32 = 3; // GIC INTID 35
@@ -84,7 +84,8 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
     f.begin_node("");
     f.prop_u32("#address-cells", 2);
     f.prop_u32("#size-cells", 2);
-    f.prop_strs("compatible", &["notvm,arm64"]);
+    f.prop_strs("compatible", &["generic,armv8-workstation"]);
+    f.prop_strs("model", &["ARMv8 Workstation"]);
     f.prop_u32("interrupt-parent", GIC_PHANDLE);
 
     f.begin_node("chosen");
@@ -158,7 +159,7 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
 
     f.begin_node(&format!("serial@{:x}", UART_BASE));
     f.prop_strs("compatible", &["arm,pl011", "arm,primecell"]);
-    f.prop_cells("reg", &[0, UART_BASE as u32, 0, 0x1000]);
+    f.prop_cells("reg", &[(UART_BASE >> 32) as u32, UART_BASE as u32, 0, 0x1000]);
     f.prop_cells("interrupts", &[0, UART_SPI, 4]);
     f.prop_cells("clocks", &[CLK_PHANDLE, CLK_PHANDLE]);
     f.prop_strs("clock-names", &["uartclk", "apb_pclk"]);
@@ -171,14 +172,14 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
         f.prop_u32("#address-cells", 3);
         f.prop_u32("#size-cells", 2);
         f.prop_cells("bus-range", &[0, 0xf]);
-        f.prop_cells("reg", &[0, PCIE_ECAM_BASE as u32, 0, PCIE_ECAM_SIZE as u32]);
+        f.prop_cells("reg", &[(PCIE_ECAM_BASE >> 32) as u32, PCIE_ECAM_BASE as u32, 0, PCIE_ECAM_SIZE as u32]);
         f.prop_cells(
             "ranges",
             &[
                 0x0100_0000,
                 0,
                 0,
-                0,
+                (PCIE_IO_BASE >> 32) as u32,
                 PCIE_IO_BASE as u32,
                 0,
                 PCIE_IO_SIZE as u32, // I/O space

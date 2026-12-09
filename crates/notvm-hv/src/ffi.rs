@@ -55,6 +55,7 @@ extern "C" {
     pub fn hv_vcpu_set_reg(vcpu: hv_vcpu_t, reg: u32, value: u64) -> hv_return_t;
 }
 
+pub const HV_SYS_REG_MIDR_EL1: u16 = 0xc000;
 pub const HV_SYS_REG_MPIDR_EL1: u16 = 0xc005;
 pub const HV_SYS_REG_ESR_EL1: u16 = 0xc290;
 pub const HV_SYS_REG_FAR_EL1: u16 = 0xc300;

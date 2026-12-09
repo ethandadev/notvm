@@ -375,7 +375,7 @@ impl E1000 {
             return 0;
         }
         let v = match o {
-            STATUS => 0x83,
+            STATUS => 0x83 | 1 << 13 | 0b10 << 14 | 1 << 16, // + PCI-X mode, 133 MHz, 64-bit bus: lets the driver use 64-bit DMA
             EECD => st.eeprom.read(),
             ICR => {
                 let v = st.icr;

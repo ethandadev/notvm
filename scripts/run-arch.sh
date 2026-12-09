@@ -4,4 +4,4 @@
 cd "$(dirname "$0")/.."
 exec ./target/release/notvm --kernel artifacts/arch-Image --initrd artifacts/arch-initramfs.img \
   --disk artifacts/arch.img --cpus "${CPUS:-4}" --mem "${MEM:-4096}" \
-  --cmdline "console=ttyAMA0 earlycon=pl011,0x9000000 root=/dev/nvme0n1 rw"
+  --cmdline "console=ttyAMA0 earlycon=pl011,0x201000000 root=/dev/nvme0n1 rw"
