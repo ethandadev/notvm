@@ -288,6 +288,7 @@ struct Shared {
 
 pub struct E1000 {
     cfg: PciConfig,
+    io_addr: u32,
     sh: Arc<Shared>,
     nat: Nat,
 }
@@ -295,7 +296,8 @@ pub struct E1000 {
 impl E1000 {
     pub fn new(ram: Arc<GuestRam>, intid: u32, mac: [u8; 6]) -> E1000 {
         let mut cfg = PciConfig::new(0x8086, DEVICE_ID, 0x020000, 0x8086, 0x001e, 1);
-        cfg.add_bar64(0, 0x20000);
+        cfg.add_bar32(0, 0x20000);
+        cfg.add_io_bar(2, 0x40);
         let mut st = State {
             ram,
             intid,
@@ -313,7 +315,7 @@ impl E1000 {
         let nat = Nat::new(tx);
         let rx_sh = sh.clone();
         std::thread::spawn(move || rx_loop(rx_sh, rx));
-        E1000 { cfg, sh, nat }
+        E1000 { cfg, io_addr: 0, sh, nat }
     }
 }
 
@@ -344,7 +346,29 @@ impl PciFunction for E1000 {
         &mut self.cfg
     }
 
-    fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {
+    fn bar_read(&mut self, bar: usize, off: u64, size: usize) -> u64 {
+        if bar == 2 {
+            // I/O window: IOADDR at 0, IODATA at 4.
+            return if off & 4 == 0 { self.io_addr as u64 } else { self.reg_read(self.io_addr as u64, 4) };
+        }
+        self.reg_read(off, size)
+    }
+
+    fn bar_write(&mut self, bar: usize, off: u64, size: usize, val: u64) {
+        if bar == 2 {
+            if off & 4 == 0 {
+                self.io_addr = val as u32;
+            } else {
+                self.reg_write(self.io_addr as u64, size, val);
+            }
+            return;
+        }
+        self.reg_write(off, size, val);
+    }
+}
+
+impl E1000 {
+    fn reg_read(&mut self, off: u64, size: usize) -> u64 {
         let mut st = self.sh.st.lock().unwrap();
         let o = (off & !3) as usize;
         if o >= 0x20000 {
@@ -370,7 +394,7 @@ impl PciFunction for E1000 {
         }
     }
 
-    fn bar_write(&mut self, _bar: usize, off: u64, _size: usize, val: u64) {
+    fn reg_write(&mut self, off: u64, _size: usize, val: u64) {
         let o = off as usize;
         let v = val as u32;
         if o >= 0x20000 || o & 3 != 0 {

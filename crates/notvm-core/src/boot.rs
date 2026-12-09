@@ -164,8 +164,20 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
         f.prop_cells(
             "ranges",
             &[
-                0x0100_0000, 0, 0, 0, PCIE_IO_BASE as u32, 0, PCIE_IO_SIZE as u32, // I/O space
-                0x0200_0000, 0, PCIE_MMIO_BASE as u32, 0, PCIE_MMIO_BASE as u32, 0, PCIE_MMIO_SIZE as u32,
+                0x0100_0000,
+                0,
+                0,
+                0,
+                PCIE_IO_BASE as u32,
+                0,
+                PCIE_IO_SIZE as u32, // I/O space
+                0x0200_0000,
+                0,
+                PCIE_MMIO_BASE as u32,
+                0,
+                PCIE_MMIO_BASE as u32,
+                0,
+                PCIE_MMIO_SIZE as u32,
             ],
         );
         f.prop_u32("#interrupt-cells", 1);

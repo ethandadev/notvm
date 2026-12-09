@@ -193,7 +193,8 @@ impl MmioWindow {
             }
             for bar in 0..6 {
                 let kind = f.config().bar_kind(bar);
-                let matches = if self.io { kind == BarKind::Io } else { matches!(kind, BarKind::Mem32 | BarKind::Mem64) };
+                let matches =
+                    if self.io { kind == BarKind::Io } else { matches!(kind, BarKind::Mem32 | BarKind::Mem64) };
                 let (base, size) = (f.config().bar_addr(bar), f.config().bar_size(bar));
                 if matches && addr >= base && addr < base + size {
                     return Some((f as *mut _, bar, addr - base));

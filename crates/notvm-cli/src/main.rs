@@ -3,7 +3,7 @@ use notvm_core::machine::Machine;
 use notvm_core::{boot, mem};
 use notvm_devices::e1000::E1000;
 use notvm_devices::nvme::Nvme;
-use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, MMIO_BASE, MMIO_SIZE};
+use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO_BASE, MMIO_SIZE};
 use notvm_devices::pl011::Pl011;
 use notvm_hv::{ffi::*, Gic, Vm};
 use std::io::Read;
@@ -131,7 +131,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !pcie_irqs.is_empty() {
         let host = Arc::new(Mutex::new(host));
         bus.add(ECAM_BASE, ECAM_SIZE, Arc::new(Mutex::new(Ecam(host.clone()))));
-        bus.add(MMIO_BASE, MMIO_SIZE, Arc::new(Mutex::new(MmioWindow(host))));
+        bus.add(MMIO_BASE, MMIO_SIZE, Arc::new(Mutex::new(MmioWindow::memory(host.clone()))));
+        bus.add(IO_BASE, IO_SIZE, Arc::new(Mutex::new(MmioWindow::io(host))));
     }
 
     // Host stdin -> guest UART. Ctrl-A x quits.
