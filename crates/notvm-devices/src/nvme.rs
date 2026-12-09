@@ -1,0 +1,463 @@
+//! NVMe 1.4 controller backed by a raw disk image file.
+//!
+//! Single namespace, 512-byte LBAs, PRP transfers, admin + I/O queues, legacy INTx interrupts.
+use crate::pci::{PciConfig, PciFunction};
+use notvm_core::mem::GuestRam;
+use notvm_hv::Gic;
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+use std::sync::Arc;
+
+const PAGE: u64 = 4096;
+const LBA: u64 = 512;
+const MAX_QUEUES: usize = 16; // including the admin queue (id 0)
+const MDTS: u8 = 5; // max transfer 2^5 * 4 KiB = 128 KiB
+
+// Status codes (SCT 0 generic unless noted)
+const SC_OK: u16 = 0x00;
+const SC_INVALID_OPCODE: u16 = 0x01;
+const SC_INVALID_FIELD: u16 = 0x02;
+const SC_LBA_RANGE: u16 = 0x80;
+const SC_INVALID_QID: (u16, u16) = (1, 0x01); // command-specific
+const SC_INVALID_QSIZE: (u16, u16) = (1, 0x02);
+
+#[derive(Clone, Copy, Default)]
+struct Sq {
+    base: u64,
+    size: u32,
+    head: u32,
+    tail: u32,
+    cqid: u16,
+    active: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Cq {
+    base: u64,
+    size: u32,
+    head: u32,
+    tail: u32,
+    phase: bool,
+    ien: bool,
+    active: bool,
+}
+
+pub struct Nvme {
+    cfg: PciConfig,
+    ram: Arc<GuestRam>,
+    disk: File,
+    blocks: u64,
+    intid: u32,
+    serial: String,
+    model: String,
+    // registers
+    cc: u32,
+    csts: u32,
+    aqa: u32,
+    asq: u64,
+    acq: u64,
+    intms: u32,
+    sqs: [Sq; MAX_QUEUES],
+    cqs: [Cq; MAX_QUEUES],
+    irq_level: bool,
+}
+
+impl Nvme {
+    pub fn new(ram: Arc<GuestRam>, disk: File, intid: u32, model: &str, serial: &str) -> std::io::Result<Nvme> {
+        let blocks = disk.metadata()?.len() / LBA;
+        let mut cfg = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
+        cfg.add_bar64(0, 0x4000);
+        Ok(Nvme {
+            cfg,
+            ram,
+            disk,
+            blocks,
+            intid,
+            serial: serial.into(),
+            model: model.into(),
+            cc: 0,
+            csts: 0,
+            aqa: 0,
+            asq: 0,
+            acq: 0,
+            intms: 0,
+            sqs: [Sq::default(); MAX_QUEUES],
+            cqs: [Cq::default(); MAX_QUEUES],
+            irq_level: false,
+        })
+    }
+
+    fn reset(&mut self) {
+        self.sqs = [Sq::default(); MAX_QUEUES];
+        self.cqs = [Cq::default(); MAX_QUEUES];
+        self.csts = 0;
+        self.update_irq();
+    }
+
+    fn enable(&mut self) {
+        let asqs = (self.aqa & 0xfff) + 1;
+        let acqs = ((self.aqa >> 16) & 0xfff) + 1;
+        self.sqs[0] = Sq { base: self.asq, size: asqs, head: 0, tail: 0, cqid: 0, active: true };
+        self.cqs[0] = Cq { base: self.acq, size: acqs, head: 0, tail: 0, phase: true, ien: true, active: true };
+        self.csts = 1;
+    }
+
+    fn update_irq(&mut self) {
+        let pending = self.cqs.iter().any(|c| c.active && c.ien && c.head != c.tail);
+        let level = pending && self.intms == 0;
+        if level != self.irq_level {
+            self.irq_level = level;
+            Gic::set_spi(self.intid, level);
+        }
+    }
+
+    // ---- PRP helpers ----
+
+    /// Resolve a PRP pair into (address, length) segments covering `len` bytes.
+    fn prp_segments(&self, prp1: u64, prp2: u64, len: u64) -> Option<Vec<(u64, u64)>> {
+        let mut segs = Vec::new();
+        let first = (PAGE - (prp1 & (PAGE - 1))).min(len);
+        segs.push((prp1, first));
+        let mut remaining = len - first;
+        if remaining == 0 {
+            return Some(segs);
+        }
+        if remaining <= PAGE {
+            segs.push((prp2, remaining));
+            return Some(segs);
+        }
+        let mut list = prp2;
+        let mut idx = 0u64;
+        while remaining > 0 {
+            if !self.ram.contains(list + idx * 8, 8) {
+                return None;
+            }
+            let mut entry = self.ram.read_u64(list + idx * 8);
+            // Last entry of a list page chains to the next list when more data remains.
+            if idx == PAGE / 8 - 1 && remaining > PAGE {
+                list = entry;
+                idx = 0;
+                entry = self.ram.read_u64(list);
+            }
+            let n = remaining.min(PAGE);
+            segs.push((entry, n));
+            remaining -= n;
+            idx += 1;
+        }
+        Some(segs)
+    }
+
+    fn copy_to_guest(&self, prp1: u64, prp2: u64, data: &[u8]) -> bool {
+        let Some(segs) = self.prp_segments(prp1, prp2, data.len() as u64) else { return false };
+        let mut off = 0usize;
+        for (addr, n) in segs {
+            if !self.ram.contains(addr, n as usize) {
+                return false;
+            }
+            self.ram.write(addr, &data[off..off + n as usize]);
+            off += n as usize;
+        }
+        true
+    }
+
+    fn copy_from_guest(&self, prp1: u64, prp2: u64, len: usize) -> Option<Vec<u8>> {
+        let segs = self.prp_segments(prp1, prp2, len as u64)?;
+        let mut out = vec![0u8; len];
+        let mut off = 0usize;
+        for (addr, n) in segs {
+            if !self.ram.contains(addr, n as usize) {
+                return None;
+            }
+            self.ram.read(addr, &mut out[off..off + n as usize]);
+            off += n as usize;
+        }
+        Some(out)
+    }
+
+    // ---- completion ----
+
+    fn complete(&mut self, sqid: usize, cid: u16, dw0: u32, sct: u16, sc: u16) {
+        let cqid = self.sqs[sqid].cqid as usize;
+        let sq_head = self.sqs[sqid].head;
+        let cq = &mut self.cqs[cqid];
+        if !cq.active {
+            return;
+        }
+        let dw2 = (sq_head & 0xffff) | ((sqid as u32) << 16);
+        let dw3 = cid as u32 | ((cq.phase as u32) << 16) | ((sc as u32) << 17) | ((sct as u32) << 25);
+        let mut entry = [0u8; 16];
+        entry[0..4].copy_from_slice(&dw0.to_le_bytes());
+        entry[8..12].copy_from_slice(&dw2.to_le_bytes());
+        entry[12..16].copy_from_slice(&dw3.to_le_bytes());
+        let addr = cq.base + cq.tail as u64 * 16;
+        if self.ram.contains(addr, 16) {
+            self.ram.write(addr, &entry);
+        }
+        cq.tail += 1;
+        if cq.tail == cq.size {
+            cq.tail = 0;
+            cq.phase = !cq.phase;
+        }
+    }
+
+    // ---- command processing ----
+
+    fn process_sq(&mut self, sqid: usize) {
+        while self.sqs[sqid].active && self.sqs[sqid].head != self.sqs[sqid].tail {
+            let sq = self.sqs[sqid];
+            let mut cmd = [0u8; 64];
+            self.ram.read(sq.base + sq.head as u64 * 64, &mut cmd);
+            self.sqs[sqid].head = (sq.head + 1) % sq.size;
+            let (sct, sc, dw0) = if sqid == 0 { self.admin(&cmd) } else { self.io(&cmd) };
+            let cid = u16::from_le_bytes([cmd[2], cmd[3]]);
+            self.complete(sqid, cid, dw0, sct, sc);
+        }
+        self.update_irq();
+    }
+
+    fn dw(cmd: &[u8; 64], i: usize) -> u32 {
+        u32::from_le_bytes(cmd[i * 4..i * 4 + 4].try_into().unwrap())
+    }
+
+    fn qw(cmd: &[u8; 64], i: usize) -> u64 {
+        Self::dw(cmd, i) as u64 | (Self::dw(cmd, i + 1) as u64) << 32
+    }
+
+    /// Returns (status code type, status code, completion dword 0).
+    fn admin(&mut self, cmd: &[u8; 64]) -> (u16, u16, u32) {
+        let (prp1, prp2) = (Self::qw(cmd, 6), Self::qw(cmd, 8));
+        let (cdw10, cdw11) = (Self::dw(cmd, 10), Self::dw(cmd, 11));
+        match cmd[0] {
+            0x00 => {
+                // delete I/O SQ
+                let q = (cdw10 & 0xffff) as usize;
+                if q == 0 || q >= MAX_QUEUES || !self.sqs[q].active {
+                    return (SC_INVALID_QID.0, SC_INVALID_QID.1, 0);
+                }
+                self.sqs[q] = Sq::default();
+                (0, SC_OK, 0)
+            }
+            0x01 => {
+                // create I/O SQ
+                let (q, qsize) = ((cdw10 & 0xffff) as usize, (cdw10 >> 16) + 1);
+                let cqid = (cdw11 >> 16) as usize;
+                if q == 0 || q >= MAX_QUEUES || self.sqs[q].active {
+                    return (SC_INVALID_QID.0, SC_INVALID_QID.1, 0);
+                }
+                if cqid == 0 || cqid >= MAX_QUEUES || !self.cqs[cqid].active {
+                    return (1, 0x00, 0); // completion queue invalid
+                }
+                if qsize < 2 || qsize > 1024 {
+                    return (SC_INVALID_QSIZE.0, SC_INVALID_QSIZE.1, 0);
+                }
+                self.sqs[q] = Sq { base: prp1, size: qsize, head: 0, tail: 0, cqid: cqid as u16, active: true };
+                (0, SC_OK, 0)
+            }
+            0x04 => {
+                let q = (cdw10 & 0xffff) as usize;
+                if q == 0 || q >= MAX_QUEUES || !self.cqs[q].active {
+                    return (SC_INVALID_QID.0, SC_INVALID_QID.1, 0);
+                }
+                self.cqs[q] = Cq::default();
+                (0, SC_OK, 0)
+            }
+            0x05 => {
+                // create I/O CQ
+                let (q, qsize) = ((cdw10 & 0xffff) as usize, (cdw10 >> 16) + 1);
+                if q == 0 || q >= MAX_QUEUES || self.cqs[q].active {
+                    return (SC_INVALID_QID.0, SC_INVALID_QID.1, 0);
+                }
+                if !(2..=1024).contains(&qsize) {
+                    return (SC_INVALID_QSIZE.0, SC_INVALID_QSIZE.1, 0);
+                }
+                self.cqs[q] = Cq { base: prp1, size: qsize, head: 0, tail: 0, phase: true, ien: cdw11 & 2 != 0, active: true };
+                (0, SC_OK, 0)
+            }
+            0x06 => {
+                // identify
+                let data = match cdw10 & 0xff {
+                    0 => {
+                        if Self::dw(cmd, 1) != 1 {
+                            vec![0u8; 4096]
+                        } else {
+                            self.identify_ns()
+                        }
+                    }
+                    1 => self.identify_ctrl(),
+                    2 => {
+                        let mut v = vec![0u8; 4096];
+                        v[0..4].copy_from_slice(&1u32.to_le_bytes());
+                        v
+                    }
+                    3 => vec![0u8; 4096],
+                    _ => return (0, SC_INVALID_FIELD, 0),
+                };
+                if self.copy_to_guest(prp1, prp2, &data) {
+                    (0, SC_OK, 0)
+                } else {
+                    (0, SC_INVALID_FIELD, 0)
+                }
+            }
+            0x08 => (0, SC_OK, 1), // abort: nothing to abort
+            0x09 | 0x0a => {
+                let fid = cdw10 & 0xff;
+                if fid == 0x07 {
+                    // number of queues: grant what fits
+                    let n = (MAX_QUEUES as u32 - 1).min((cdw11 & 0xffff) + 1) - 1;
+                    (0, SC_OK, n | (n << 16))
+                } else {
+                    (0, SC_OK, 0)
+                }
+            }
+            0x02 => {
+                // get log page: return zeroes
+                let numd = ((cdw10 >> 16) & 0xfff) as usize + 1;
+                let len = (numd * 4).min(4096);
+                self.copy_to_guest(prp1, prp2, &vec![0u8; len]);
+                (0, SC_OK, 0)
+            }
+            0x0c => (0xff, 0xff, 0), // async event request: never completes (handled by caller)
+            0x18 => (0, SC_OK, 0),   // keep alive
+            _ => (0, SC_INVALID_OPCODE, 0),
+        }
+    }
+
+    fn io(&mut self, cmd: &[u8; 64]) -> (u16, u16, u32) {
+        match cmd[0] {
+            0x00 => (0, SC_OK, 0), // flush
+            op @ (0x01 | 0x02) => {
+                let slba = Self::qw(cmd, 10);
+                let nlb = (Self::dw(cmd, 12) & 0xffff) as u64 + 1;
+                if Self::dw(cmd, 1) != 1 || slba + nlb > self.blocks {
+                    return (0, SC_LBA_RANGE, 0);
+                }
+                let len = (nlb * LBA) as usize;
+                let (prp1, prp2) = (Self::qw(cmd, 6), Self::qw(cmd, 8));
+                if op == 0x02 {
+                    let mut buf = vec![0u8; len];
+                    if self.disk.read_exact_at(&mut buf, slba * LBA).is_err() || !self.copy_to_guest(prp1, prp2, &buf) {
+                        return (0, 0x04, 0); // data transfer error
+                    }
+                } else {
+                    let Some(buf) = self.copy_from_guest(prp1, prp2, len) else { return (0, 0x04, 0) };
+                    if self.disk.write_all_at(&buf, slba * LBA).is_err() {
+                        return (0, 0x04, 0);
+                    }
+                }
+                (0, SC_OK, 0)
+            }
+            _ => (0, SC_INVALID_OPCODE, 0),
+        }
+    }
+
+    fn pad(s: &str, n: usize) -> Vec<u8> {
+        let mut v = s.as_bytes().to_vec();
+        v.resize(n, b' ');
+        v
+    }
+
+    fn identify_ctrl(&self) -> Vec<u8> {
+        let mut d = vec![0u8; 4096];
+        d[0..2].copy_from_slice(&0x144du16.to_le_bytes());
+        d[2..4].copy_from_slice(&0x144du16.to_le_bytes());
+        d[4..24].copy_from_slice(&Self::pad(&self.serial, 20));
+        d[24..64].copy_from_slice(&Self::pad(&self.model, 40));
+        d[64..72].copy_from_slice(&Self::pad("4B2QEXM7", 8));
+        d[77] = MDTS;
+        d[78..80].copy_from_slice(&1u16.to_le_bytes()); // controller id
+        d[80..84].copy_from_slice(&0x0001_0400u32.to_le_bytes()); // NVMe 1.4
+        d[259] = 3; // AERL
+        d[262] = 63; // ELPE
+        d[263] = 0; // NPSS
+        d[512] = 0x66; // SQES 64 bytes
+        d[513] = 0x44; // CQES 16 bytes
+        d[516..520].copy_from_slice(&1u32.to_le_bytes()); // NN
+        let nqn = format!("nqn.2014-08.org.nvmexpress:uuid:{}", self.serial);
+        let nqn = nqn.as_bytes();
+        d[768..768 + nqn.len()].copy_from_slice(nqn);
+        d
+    }
+
+    fn identify_ns(&self) -> Vec<u8> {
+        let mut d = vec![0u8; 4096];
+        d[0..8].copy_from_slice(&self.blocks.to_le_bytes()); // NSZE
+        d[8..16].copy_from_slice(&self.blocks.to_le_bytes()); // NCAP
+        d[16..24].copy_from_slice(&self.blocks.to_le_bytes()); // NUSE
+        d[25] = 0; // NLBAF: one format
+        d[26] = 0; // FLBAS
+        d[130] = 9; // LBAF0.LBADS = 2^9 = 512
+        d
+    }
+}
+
+impl PciFunction for Nvme {
+    fn config(&mut self) -> &mut PciConfig {
+        &mut self.cfg
+    }
+
+    fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {
+        let cap: u64 = 1023 // MQES
+            | 1 << 16 // CQR
+            | 20 << 24 // TO: 10 s
+            | 1 << 37; // CSS: NVM command set
+        let (reg, base): (u64, u64) = match off {
+            0x00..=0x07 => (cap, 0x00),
+            0x08..=0x0b => (0x0001_0400, 0x08),
+            0x0c..=0x0f | 0x10..=0x13 => (self.intms as u64, off & !3),
+            0x14..=0x17 => (self.cc as u64, 0x14),
+            0x1c..=0x1f => (self.csts as u64, 0x1c),
+            0x24..=0x27 => (self.aqa as u64, 0x24),
+            0x28..=0x2f => (self.asq, 0x28),
+            0x30..=0x37 => (self.acq, 0x30),
+            _ => return 0,
+        };
+        let shifted = reg >> ((off - base) * 8);
+        if size >= 8 { shifted } else { shifted & ((1u64 << (size * 8)) - 1) }
+    }
+
+    fn bar_write(&mut self, _bar: usize, off: u64, size: usize, val: u64) {
+        match off {
+            0x0c => self.intms |= val as u32,
+            0x10 => {
+                self.intms &= !(val as u32);
+                self.update_irq();
+            }
+            0x14 => {
+                let was_en = self.cc & 1 != 0;
+                self.cc = val as u32;
+                match (was_en, self.cc & 1 != 0) {
+                    (false, true) => self.enable(),
+                    (true, false) => self.reset(),
+                    _ => {}
+                }
+            }
+            0x24 => self.aqa = val as u32,
+            0x28 => {
+                if size == 8 { self.asq = val } else { self.asq = self.asq & !0xffff_ffff | val & 0xffff_ffff }
+            }
+            0x2c => self.asq = self.asq & 0xffff_ffff | val << 32,
+            0x30 => {
+                if size == 8 { self.acq = val } else { self.acq = self.acq & !0xffff_ffff | val & 0xffff_ffff }
+            }
+            0x34 => self.acq = self.acq & 0xffff_ffff | val << 32,
+            0x1000.. if self.csts & 1 != 0 => {
+                let idx = ((off - 0x1000) / 4) as usize;
+                let (q, is_cq) = (idx / 2, idx % 2 == 1);
+                if q >= MAX_QUEUES {
+                    return;
+                }
+                let v = val as u32 & 0xffff;
+                if is_cq {
+                    if self.cqs[q].active && v < self.cqs[q].size {
+                        self.cqs[q].head = v;
+                        self.update_irq();
+                    }
+                } else if self.sqs[q].active && v < self.sqs[q].size {
+                    self.sqs[q].tail = v;
+                    self.process_sq(q);
+                }
+            }
+            _ => {}
+        }
+    }
+}
