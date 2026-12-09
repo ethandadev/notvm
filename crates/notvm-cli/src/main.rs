@@ -17,6 +17,7 @@ struct Args {
     mem_mb: usize,
     cpus: u32,
     disk: Option<String>,
+    firmware: Option<String>,
     net: bool,
     usb: bool,
     timings: bool,
@@ -24,7 +25,7 @@ struct Args {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--no-net] [--no-usb] [--timings] [--mac aa:bb:cc:dd:ee:ff]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--no-usb] [--timings] [--mac aa:bb:cc:dd:ee:ff]");
     std::process::exit(2);
 }
 
@@ -36,6 +37,7 @@ fn parse_args() -> Args {
         mem_mb: 2048,
         cpus: 1,
         disk: None,
+        firmware: None,
         net: true,
         usb: true,
         timings: false,
@@ -50,6 +52,7 @@ fn parse_args() -> Args {
             "--cmdline" => a.cmdline = val(),
             "--mem" => a.mem_mb = val().parse().unwrap_or_else(|_| usage()),
             "--disk" => a.disk = Some(val()),
+            "--firmware" => a.firmware = Some(val()),
             "--no-net" => a.net = false,
             "--no-usb" => a.usb = false,
             "--timings" => a.timings = true,
@@ -61,7 +64,7 @@ fn parse_args() -> Args {
             _ => usage(),
         }
     }
-    if a.kernel.is_empty() {
+    if a.kernel.is_empty() && a.firmware.is_none() {
         usage();
     }
     a
@@ -92,7 +95,7 @@ fn restore_terminal() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = parse_args();
     notvm_core::timing::init(args.timings);
-    let kernel = std::fs::read(&args.kernel)?;
+    let kernel = if args.kernel.is_empty() { Vec::new() } else { std::fs::read(&args.kernel)? };
     let initrd = args.initrd.as_ref().map(std::fs::read).transpose()?;
 
     let vm = Vm::new()?;
@@ -113,18 +116,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pcie_irqs.push((boot::PCIE_XHCI_DEV, boot::PCIE_XHCI_SPI));
     }
     notvm_core::timing::mark("RAM mapped");
-    let info = boot::load(
-        &ram,
-        &boot::BootConfig {
-            kernel: &kernel,
-            initrd: initrd.as_deref(),
-            cmdline: &args.cmdline,
-            cpus: args.cpus,
-            pcie_irqs: pcie_irqs.clone(),
-            dist_size: gic.dist_size as u64,
-            redist_size: gic.redist_size as u64,
-        },
-    )?;
+    let bootcfg = boot::BootConfig {
+        kernel: &kernel,
+        initrd: initrd.as_deref(),
+        cmdline: &args.cmdline,
+        cpus: args.cpus,
+        pcie_irqs: pcie_irqs.clone(),
+        dist_size: gic.dist_size as u64,
+        redist_size: gic.redist_size as u64,
+    };
+    let info = if let Some(fw) = &args.firmware {
+        let img = std::fs::read(fw)?;
+        let flash = mem::GuestRam::new(boot::FLASH_BASE, boot::FLASH_SIZE as usize);
+        flash.write(boot::FLASH_BASE, &img);
+        unsafe { vm.map(flash.host_ptr(), flash.base, flash.size, HV_MEMORY_READ | HV_MEMORY_EXEC)? };
+        std::mem::forget(flash);
+        boot::load_firmware(&ram, &bootcfg)
+    } else {
+        boot::load(&ram, &bootcfg)?
+    };
 
     notvm_core::timing::mark("kernel + DTB loaded");
     let uart = Arc::new(Mutex::new(Pl011::new(32 + boot::UART_SPI)));

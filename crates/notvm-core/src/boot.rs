@@ -2,6 +2,8 @@
 use crate::fdt::Fdt;
 use crate::mem::GuestRam;
 
+pub const FLASH_BASE: u64 = 0x0;
+pub const FLASH_SIZE: u64 = 0x0400_0000; // 64 MiB code flash; the variable store follows at 0x0400_0000
 pub const RAM_BASE: u64 = 0x4000_0000;
 pub const GIC_DIST_BASE: u64 = 0x0800_0000;
 pub const GIC_REDIST_BASE: u64 = 0x080a_0000;
@@ -37,6 +39,13 @@ pub struct BootConfig<'a> {
     pub pcie_irqs: Vec<(u32, u32)>,
     pub dist_size: u64,
     pub redist_size: u64,
+}
+
+/// Firmware boot: the device tree goes at the start of RAM (where EDK2 looks for it) and the vCPU starts at 0.
+pub fn load_firmware(ram: &GuestRam, cfg: &BootConfig) -> BootInfo {
+    let dtb = build_dtb(ram, cfg, None);
+    ram.write(RAM_BASE, &dtb);
+    BootInfo { entry: FLASH_BASE, dtb: RAM_BASE }
 }
 
 pub fn load(ram: &GuestRam, cfg: &BootConfig) -> Result<BootInfo, String> {
