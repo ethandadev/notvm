@@ -15,6 +15,39 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
             })
         }
 
+
+        Device (ADP1)
+        {
+            Name (_HID, "ACPI0003")
+            Method (_PSR, 0, NotSerialized) { Return (One) }
+            Method (_PCL, 0, NotSerialized) { Return (Package () { \_SB }) }
+        }
+
+        Device (BAT0)
+        {
+            Name (_HID, EisaId ("PNP0C0A"))
+            Name (_UID, One)
+            Name (_PCL, Package () { \_SB })
+            Method (_STA, 0, NotSerialized) { Return (0x1F) }
+            Method (_BIF, 0, NotSerialized)
+            {
+                Return (Package ()
+                {
+                    One, 49500, 47820, One, 11520, 2475, 990, 100, 50, "BAT0", "0001", "Li-ion", "LGC"
+                })
+            }
+            Method (_BST, 0, NotSerialized)
+            {
+                Return (Package () { Zero, 0xFFFFFFFF, 47000, 12300 })
+            }
+        }
+
+        ThermalZone (TZ00)
+        {
+            Method (_TMP, 0, NotSerialized) { Return (3231) }
+            Method (_CRT, 0, NotSerialized) { Return (3731) }
+        }
+
         Device (PCI0)
         {
             Name (_HID, EisaId ("PNP0A08"))
