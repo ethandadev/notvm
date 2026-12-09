@@ -116,7 +116,7 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
 
     f.begin_node("psci");
     f.prop_strs("compatible", &["arm,psci-1.0", "arm,psci-0.2"]);
-    f.prop_strs("method", &["hvc"]);
+    f.prop_strs("method", &["smc"]);
     f.end_node();
 
     f.begin_node("timer");

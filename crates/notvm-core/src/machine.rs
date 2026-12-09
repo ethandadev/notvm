@@ -6,6 +6,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
+const SMCCC_VERSION: u64 = 0x8000_0000;
+const TRNG_VERSION: u64 = 0x8400_0050;
+const TRNG_FEATURES: u64 = 0x8400_0051;
+const TRNG_GET_UUID: u64 = 0x8400_0052;
+const TRNG_RND32: u64 = 0x8400_0053;
+const TRNG_RND64: u64 = 0xc400_0053;
 const PSCI_VERSION: u64 = 0x8400_0000;
 const PSCI_CPU_OFF: u64 = 0x8400_0002;
 const PSCI_CPU_ON_32: u64 = 0x8400_0003;
@@ -131,14 +137,18 @@ impl Machine {
                     std::thread::sleep(std::time::Duration::from_micros(50 << (idle_streak - 1).min(4)));
                 }
                 0x16 => {
+                    // HVC: the return address already points past the instruction.
                     if self.psci(vcpu, idx) {
                         return;
                     }
                 }
                 0x17 => {
-                    // SMC: not implemented; report NOT_SUPPORTED.
-                    vcpu.set_reg(HV_REG_X0, PSCI_NOT_SUPPORTED).unwrap();
+                    // SMC (the conduit real firmware uses): a trapped SMC returns to the SMC itself, so skip it.
+                    let stop = self.psci(vcpu, idx);
                     self.advance_pc(vcpu);
+                    if stop {
+                        return;
+                    }
                 }
                 0x18 => {
                     // Trapped system register access: treat as RAZ/WI.
@@ -243,12 +253,35 @@ impl Machine {
             PSCI_AFFINITY_INFO_64 => 0, // report ON; the guest only polls this on teardown paths
             PSCI_MIGRATE_INFO_TYPE => 2, // no migration needed
             PSCI_FEATURES => match get(1) & 0xffff_ffff {
-                PSCI_VERSION | PSCI_CPU_ON_32 | PSCI_CPU_ON_64 | PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET | PSCI_CPU_OFF => {
-                    0
-                }
+                PSCI_VERSION | PSCI_CPU_ON_32 | PSCI_CPU_ON_64 | PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET | PSCI_CPU_OFF
+                | SMCCC_VERSION => 0,
                 _ => PSCI_NOT_SUPPORTED,
             },
             PSCI_CPU_OFF => return true,
+            SMCCC_VERSION => 0x0001_0001, // SMC Calling Convention 1.1
+            TRNG_VERSION => 0x0001_0000,
+            TRNG_FEATURES => match get(1) & 0xffff_ffff {
+                TRNG_VERSION | TRNG_FEATURES | TRNG_GET_UUID | TRNG_RND32 | TRNG_RND64 => 0,
+                _ => PSCI_NOT_SUPPORTED,
+            },
+            TRNG_GET_UUID => {
+                // A fixed vendor-neutral UUID (not a hypervisor identifier).
+                for (i, w) in [0x3d7f_a1c9u64, 0x6b02_4e58, 0x91ad_c4f3, 0x27e8_5b0d].iter().enumerate() {
+                    vcpu.set_reg(HV_REG_X0 + i as u32, *w).unwrap();
+                }
+                return false;
+            }
+            TRNG_RND32 | TRNG_RND64 => {
+                let mut b = [0u8; 24];
+                unsafe { libc::getentropy(b.as_mut_ptr() as *mut _, b.len()) };
+                let w = |i: usize| u64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap());
+                let mask = if func == TRNG_RND32 { 0xffff_ffff } else { u64::MAX };
+                vcpu.set_reg(HV_REG_X0 + 1, w(0) & mask).unwrap();
+                vcpu.set_reg(HV_REG_X0 + 2, w(1) & mask).unwrap();
+                vcpu.set_reg(HV_REG_X0 + 3, w(2) & mask).unwrap();
+                vcpu.set_reg(HV_REG_X0, 0).unwrap();
+                return false;
+            }
             PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET => {
                 self.print_stats();
                 (self.on_exit)();
