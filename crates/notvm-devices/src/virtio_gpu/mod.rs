@@ -1,15 +1,19 @@
-//! virtio-gpu (2D) over modern virtio-pci: the display adapter that gives Linux a real DRM device, which Wayland
+//! virtio-gpu over modern virtio-pci: the display adapter that gives Linux a real DRM device, which Wayland
 //! compositors need. The guest renders in its own memory and tells us which parts changed; we copy those into the
-//! window's picture. No 3D yet, so the guest renders with its CPU.
+//! window's picture. With `NOTVM_3D=1` and virglrenderer installed the guest's OpenGL runs on the Mac's GPU (see
+//! `accel`); otherwise the guest renders with its CPU.
 //!
 //! virtio is recognisably virtual hardware, so this device is optional (`--gpu`).
 use crate::pci::{PciConfig, PciFunction};
+use crate::virgl::Virgl;
 use notvm_core::fb::{Cursor, Framebuffer, CURSOR_SIZE};
 use notvm_core::mem::GuestRam;
 use notvm_hv::Gic;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
+
+mod accel;
 
 // BAR0 layout.
 const COMMON: u64 = 0x0000;
@@ -21,6 +25,7 @@ const NOTIFY_MULTIPLIER: u32 = 4;
 
 const QUEUES: usize = 2; // control, cursor
 const QUEUE_MAX: u16 = 256;
+const F_VIRGL: u64 = 1 << 0;
 const F_VERSION_1: u64 = 1 << 32;
 const DESC_NEXT: u16 = 1;
 const DESC_WRITE: u16 = 2;
@@ -91,6 +96,10 @@ struct Engine {
     screen: Arc<Framebuffer>,
     queues: [Queue; QUEUES],
     resources: HashMap<u32, Resource>,
+    /// Resources on the host GPU (3D mode).
+    hosted: HashMap<u32, accel::HostResource>,
+    /// Failed 3D commands reported so far.
+    failures: u32,
     /// Resource shown on the screen and the part of it that is shown.
     scanout: Option<(u32, Rect)>,
     cursor_resource: u32,
@@ -106,6 +115,18 @@ fn le64(b: &[u8], at: usize) -> u64 {
 
 fn rect(b: &[u8], at: usize) -> Rect {
     Rect { x: le32(b, at), y: le32(b, at + 4), w: le32(b, at + 8), h: le32(b, at + 12) }
+}
+
+/// A response header (echoing the request's fence) followed by `body`.
+fn response(req: &[u8], status: u32, body: &[u8]) -> Vec<u8> {
+    let fenced = le32(req, 4) & FLAG_FENCE != 0;
+    let mut r = status.to_le_bytes().to_vec();
+    r.extend_from_slice(&if fenced { FLAG_FENCE } else { 0 }.to_le_bytes());
+    r.extend_from_slice(&if fenced { le64(req, 8) } else { 0 }.to_le_bytes());
+    r.extend_from_slice(&le32(req, 16).to_le_bytes());
+    r.extend_from_slice(&[0; 4]);
+    r.extend_from_slice(body);
+    r
 }
 
 /// Copy `out.len()` bytes starting `offset` bytes into the scattered guest buffer.
@@ -130,7 +151,7 @@ fn read_backing(ram: &GuestRam, backing: &[(u64, u32)], mut offset: u64, mut out
 
 impl Engine {
     /// Run every request the guest has put on queue `q`. True if the guest has to be interrupted.
-    fn run_queue(&mut self, q: usize) -> bool {
+    fn run_queue(&mut self, q: usize, mut gl: Option<&mut Virgl>) -> bool {
         let mut any = false;
         loop {
             let queue = self.queues[q];
@@ -142,7 +163,10 @@ impl Engine {
             }
             let head = self.u16_at(queue.avail + 4 + (queue.next_avail % queue.size) as u64 * 2);
             let (request, response) = self.chain(&queue, head);
-            let reply = self.execute(&request);
+            let reply = match gl.as_deref_mut() {
+                Some(gl) => self.execute_3d(gl, &request),
+                None => self.execute(&request),
+            };
             let written = self.respond(&response, &reply);
             let slot = queue.used + 4 + (queue.next_used % queue.size) as u64 * 8;
             if self.ram.contains(slot, 8) && self.ram.contains(queue.used, 4) {
@@ -227,13 +251,7 @@ impl Engine {
             Ok(body) => (RESP_OK, body),
             Err(e) => (e, Vec::new()),
         };
-        let fenced = le32(req, 4) & FLAG_FENCE != 0;
-        let mut r = status.to_le_bytes().to_vec();
-        r.extend_from_slice(&if fenced { FLAG_FENCE } else { 0 }.to_le_bytes());
-        r.extend_from_slice(&if fenced { le64(req, 8) } else { 0 }.to_le_bytes());
-        r.extend_from_slice(&[0; 8]);
-        r.extend_from_slice(&body);
-        r
+        response(req, status, &body)
     }
 
     fn display_info(&self) -> Vec<u8> {
@@ -390,20 +408,33 @@ struct Regs {
     queue_select: u16,
 }
 
+/// Work for the thread that runs commands.
+enum Work {
+    Queue(usize),
+    Reset,
+}
+
 pub struct VirtioGpu {
+    accelerated: bool,
     cfg: PciConfig,
     regs: Regs,
     engine: Arc<Mutex<Engine>>,
     irq: Arc<Mutex<Irq>>,
-    kick: Sender<usize>,
+    kick: Sender<Work>,
 }
 
 impl VirtioGpu {
     pub fn new(ram: Arc<GuestRam>, screen: Arc<Framebuffer>, intid: u32) -> VirtioGpu {
-        Self::with_irq(ram, screen, Box::new(move |level| Gic::set_spi(intid, level)))
+        let want_3d = std::env::var("NOTVM_3D").is_ok_and(|v| v == "1");
+        Self::with_irq(ram, screen, Box::new(move |level| Gic::set_spi(intid, level)), want_3d)
     }
 
-    pub fn with_irq(ram: Arc<GuestRam>, screen: Arc<Framebuffer>, line: Box<dyn Fn(bool) + Send>) -> VirtioGpu {
+    pub fn with_irq(
+        ram: Arc<GuestRam>,
+        screen: Arc<Framebuffer>,
+        line: Box<dyn Fn(bool) + Send>,
+        want_3d: bool,
+    ) -> VirtioGpu {
         // VGA class, so Linux replaces the firmware's framebuffer console with this adapter.
         let mut cfg = PciConfig::new(0x1af4, 0x1050, 0x030000, 0x1af4, 0x1100, 1);
         cfg.add_bar64(0, BAR_SIZE);
@@ -422,25 +453,42 @@ impl VirtioGpu {
             screen,
             queues: [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES],
             resources: HashMap::new(),
+            hosted: HashMap::new(),
+            failures: 0,
             scanout: None,
             cursor_resource: 0,
         }));
         let irq = Arc::new(Mutex::new(Irq { isr: 0, line }));
         // Commands copy whole screens, so they run off the vCPU thread that rang the doorbell.
-        let (kick, doorbell) = channel::<usize>();
+        let (kick, doorbell) = channel::<Work>();
+        let (started, has_3d) = channel();
         let (worker, interrupt) = (engine.clone(), irq.clone());
         std::thread::spawn(move || {
-            while let Ok(q) = doorbell.recv() {
-                if worker.lock().unwrap().run_queue(q) {
-                    let mut irq = interrupt.lock().unwrap();
-                    irq.isr |= 1;
-                    (irq.line)(true);
+            // GL contexts belong to a thread, so the renderer is created and used only here.
+            let mut gl = if want_3d { Virgl::new() } else { None };
+            let _ = started.send(gl.is_some());
+            while let Ok(work) = doorbell.recv() {
+                match work {
+                    Work::Reset => {
+                        if let Some(gl) = &mut gl {
+                            gl.reset();
+                        }
+                        worker.lock().unwrap().hosted.clear();
+                    }
+                    Work::Queue(q) => {
+                        if worker.lock().unwrap().run_queue(q, gl.as_mut()) {
+                            let mut irq = interrupt.lock().unwrap();
+                            irq.isr |= 1;
+                            (irq.line)(true);
+                        }
+                    }
                 }
             }
         });
+        let accelerated = has_3d.recv().unwrap_or(false);
         let regs =
             Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
-        VirtioGpu { cfg, regs, engine, irq, kick }
+        VirtioGpu { accelerated, cfg, regs, engine, irq, kick }
     }
 
     fn reset(&mut self) {
@@ -450,6 +498,7 @@ impl VirtioGpu {
         e.scanout = None;
         e.screen.end_scanout();
         drop(e);
+        let _ = self.kick.send(Work::Reset);
         self.regs =
             Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
         let mut irq = self.irq.lock().unwrap();
@@ -463,7 +512,7 @@ impl VirtioGpu {
         let mut put = |at: usize, v: &[u8]| b[at..at + v.len()].copy_from_slice(v);
         let r = &self.regs;
         let features = match r.device_feature_select {
-            0 => F_VERSION_1 as u32,
+            0 => (F_VERSION_1 | if self.accelerated { F_VIRGL } else { 0 }) as u32,
             1 => (F_VERSION_1 >> 32) as u32,
             _ => 0,
         };
@@ -542,7 +591,8 @@ impl PciFunction for VirtioGpu {
             }
             DEVICE_CFG..NOTIFY => {
                 let mut c = [0u8; 16];
-                c[8..12].copy_from_slice(&1u32.to_le_bytes()); // one scanout, no capability sets
+                c[8..12].copy_from_slice(&1u32.to_le_bytes()); // scanouts
+                c[12..16].copy_from_slice(&if self.accelerated { 2u32 } else { 0 }.to_le_bytes()); // capability sets
                 extract(&c, off - DEVICE_CFG, size)
             }
             _ => 0,
@@ -555,7 +605,7 @@ impl PciFunction for VirtioGpu {
             NOTIFY..BAR_SIZE => {
                 let q = ((off - NOTIFY) / NOTIFY_MULTIPLIER as u64) as usize;
                 if q < QUEUES {
-                    let _ = self.kick.send(q);
+                    let _ = self.kick.send(Work::Queue(q));
                 }
             }
             _ => {}
@@ -595,6 +645,7 @@ mod tests {
             Box::new(move |l| {
                 let _ = tx.send(l);
             }),
+            false,
         );
         for (off, v) in [(0x18, 8), (0x20, DESC), (0x28, AVAIL), (0x30, USED), (0x1c, 1)] {
             let size = if off < 0x20 { 2 } else { 8 };

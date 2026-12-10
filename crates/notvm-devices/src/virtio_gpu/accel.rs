@@ -1,0 +1,313 @@
+//! The command set when virglrenderer is available: resources live on the host GPU, and the guest's OpenGL command
+//! streams are replayed there. The 2D commands (console, cursor) go through the same resources.
+use super::*;
+use crate::virgl::{Box3, ResourceArgs, Transfer, Virgl};
+
+const CMD_CAPSET_INFO: u32 = 0x108;
+const CMD_CAPSET: u32 = 0x109;
+const CMD_CTX_CREATE: u32 = 0x200;
+const CMD_CTX_DESTROY: u32 = 0x201;
+const CMD_CTX_ATTACH: u32 = 0x202;
+const CMD_CTX_DETACH: u32 = 0x203;
+const CMD_CREATE_3D: u32 = 0x204;
+const CMD_TO_HOST_3D: u32 = 0x205;
+const CMD_FROM_HOST_3D: u32 = 0x206;
+const CMD_SUBMIT_3D: u32 = 0x207;
+const RESP_CAPSET_INFO: u32 = 0x1102;
+const RESP_CAPSET: u32 = 0x1103;
+const ERR_CONTEXT: u32 = 0x1204;
+
+const TEXTURE_2D: u32 = 2;
+const BIND_RENDER_TARGET: u32 = 1 << 1;
+const Y_0_TOP: u32 = 1;
+const CAPSETS: [u32; 2] = [1, 2];
+
+pub(super) struct HostResource {
+    width: u32,
+    height: u32,
+    /// Guest memory handed to the renderer, which keeps a pointer to it.
+    backing: Vec<libc::iovec>,
+}
+
+// SAFETY: the pointers are into guest RAM, which lives as long as the device.
+unsafe impl Send for HostResource {}
+
+fn box2d(r: Rect) -> Box3 {
+    Box3 { x: r.x, y: r.y, z: 0, width: r.w, height: r.h, depth: 1 }
+}
+
+impl Engine {
+    pub(super) fn execute_3d(&mut self, gl: &mut Virgl, req: &[u8]) -> Vec<u8> {
+        let (kind, context) = (le32(req, 0), le32(req, 16));
+        let result: Result<(u32, Vec<u8>), u32> = match kind {
+            CMD_GET_DISPLAY_INFO => Ok((RESP_DISPLAY_INFO, self.display_info())),
+            CMD_CAPSET_INFO => self.capset_info(gl, le32(req, 24)).map(|b| (RESP_CAPSET_INFO, b)),
+            CMD_CAPSET => self.capset(gl, le32(req, 24)).map(|b| (RESP_CAPSET, b)),
+            _ => self.command_3d(gl, req, context).map(|()| (RESP_OK, Vec::new())),
+        };
+        let (status, body) = result.unwrap_or_else(|e| {
+            if self.failures < 20 {
+                self.failures += 1;
+                let args: Vec<u32> = (0..12).map(|i| le32(req, 24 + i * 4)).collect();
+                eprintln!("[notvm] GPU command {kind:#x} failed ({e:#x}), context {context}, arguments {args:?}");
+            }
+            (e, Vec::new())
+        });
+        // A fenced command is answered only once the GPU is done with it.
+        if le32(req, 4) & FLAG_FENCE != 0 {
+            gl.finish();
+        }
+        response(req, status, &body)
+    }
+
+    fn capset_info(&self, gl: &mut Virgl, index: u32) -> Result<Vec<u8>, u32> {
+        let id = *CAPSETS.get(index as usize).ok_or(ERR_PARAMETER)?;
+        let (version, data) = gl.caps(id);
+        Ok([id, version, data.len() as u32, 0].iter().flat_map(|w| w.to_le_bytes()).collect())
+    }
+
+    fn capset(&self, gl: &mut Virgl, id: u32) -> Result<Vec<u8>, u32> {
+        if !CAPSETS.contains(&id) {
+            return Err(ERR_PARAMETER);
+        }
+        Ok(gl.caps(id).1)
+    }
+
+    fn command_3d(&mut self, gl: &mut Virgl, req: &[u8], context: u32) -> Result<(), u32> {
+        let ok = |done: bool, error: u32| if done { Ok(()) } else { Err(error) };
+        let id = le32(req, 24);
+        match le32(req, 0) {
+            CMD_CREATE_2D => self.host_create(
+                gl,
+                ResourceArgs {
+                    handle: id,
+                    target: TEXTURE_2D,
+                    format: le32(req, 28),
+                    bind: BIND_RENDER_TARGET,
+                    width: le32(req, 32),
+                    height: le32(req, 36),
+                    depth: 1,
+                    array_size: 1,
+                    last_level: 0,
+                    nr_samples: 0,
+                    flags: Y_0_TOP,
+                },
+            ),
+            CMD_CREATE_3D => {
+                let w = |i: usize| le32(req, 24 + i * 4);
+                self.host_create(
+                    gl,
+                    ResourceArgs {
+                        handle: id,
+                        target: w(1),
+                        format: w(2),
+                        bind: w(3),
+                        width: w(4),
+                        height: w(5),
+                        depth: w(6),
+                        array_size: w(7),
+                        last_level: w(8),
+                        nr_samples: w(9),
+                        flags: w(10),
+                    },
+                )
+            }
+            CMD_UNREF => {
+                self.hosted.remove(&id).ok_or(ERR_RESOURCE)?;
+                gl.resource_unref(id);
+                if self.scanout.is_some_and(|(s, _)| s == id) {
+                    self.scanout = None;
+                    self.screen.blank_scanout();
+                }
+                Ok(())
+            }
+            CMD_ATTACH_BACKING => {
+                let count = le32(req, 28);
+                if count > MAX_BACKING_ENTRIES || req.len() < 32 + count as usize * 16 {
+                    return Err(ERR_PARAMETER);
+                }
+                let mut iov = Vec::with_capacity(count as usize);
+                for i in 0..count as usize {
+                    let (addr, len) = (le64(req, 32 + i * 16), le32(req, 40 + i * 16) as usize);
+                    if !self.ram.contains(addr, len) {
+                        return Err(ERR_PARAMETER);
+                    }
+                    // SAFETY: the range was just checked to be inside guest RAM.
+                    let base = unsafe { self.ram.host_ptr().add((addr - self.ram.base) as usize) };
+                    iov.push(libc::iovec { iov_base: base as *mut libc::c_void, iov_len: len });
+                }
+                let r = self.hosted.get_mut(&id).ok_or(ERR_RESOURCE)?;
+                gl.detach(id);
+                r.backing = iov;
+                // SAFETY: the vector stays in `hosted` until the resource is detached or released.
+                ok(unsafe { gl.attach(id, &mut r.backing) }, ERR_UNSPEC)
+            }
+            CMD_DETACH_BACKING => {
+                let r = self.hosted.get_mut(&id).ok_or(ERR_RESOURCE)?;
+                gl.detach(id);
+                r.backing.clear();
+                Ok(())
+            }
+            CMD_SET_SCANOUT => {
+                let (area, scanout, id) = (rect(req, 24), le32(req, 40), le32(req, 44));
+                if scanout != 0 {
+                    return Err(ERR_PARAMETER);
+                }
+                if id == 0 {
+                    self.scanout = None;
+                    self.screen.blank_scanout();
+                    return Ok(());
+                }
+                let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
+                self.scanout = Some((id, area.clip(r.width, r.height)));
+                self.screen.blank_scanout();
+                self.present(gl, area)
+            }
+            CMD_FLUSH => {
+                let id = le32(req, 40);
+                if !self.hosted.contains_key(&id) {
+                    return Err(ERR_RESOURCE);
+                }
+                if self.scanout.is_some_and(|(s, _)| s == id) {
+                    self.present(gl, rect(req, 24))?;
+                }
+                Ok(())
+            }
+            CMD_TRANSFER => {
+                let (area, offset, id) = (rect(req, 24), le64(req, 40), le32(req, 48));
+                let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
+                if r.backing.is_empty() {
+                    return Ok(());
+                }
+                let t = Transfer {
+                    resource: id,
+                    context: 0,
+                    level: 0,
+                    stride: 0,
+                    layer_stride: 0,
+                    area: box2d(area.clip(r.width, r.height)),
+                    offset,
+                };
+                ok(gl.upload(t), ERR_PARAMETER)
+            }
+            kind @ (CMD_TO_HOST_3D | CMD_FROM_HOST_3D) => {
+                let t = Transfer {
+                    resource: le32(req, 56),
+                    context,
+                    level: le32(req, 60),
+                    stride: le32(req, 64),
+                    layer_stride: le32(req, 68),
+                    area: Box3 {
+                        x: le32(req, 24),
+                        y: le32(req, 28),
+                        z: le32(req, 32),
+                        width: le32(req, 36),
+                        height: le32(req, 40),
+                        depth: le32(req, 44),
+                    },
+                    offset: le64(req, 48),
+                };
+                let r = self.hosted.get(&t.resource).ok_or(ERR_RESOURCE)?;
+                if r.backing.is_empty() {
+                    return Err(ERR_PARAMETER);
+                }
+                let done = if kind == CMD_TO_HOST_3D { gl.upload(t) } else { gl.download(t, None) };
+                ok(done, ERR_PARAMETER)
+            }
+            CMD_CTX_CREATE => {
+                let length = (le32(req, 24) as usize).min(64);
+                let name = req.get(32..32 + length).unwrap_or(b"");
+                ok(gl.context_create(context, name), ERR_CONTEXT)
+            }
+            CMD_CTX_DESTROY => {
+                gl.context_destroy(context);
+                Ok(())
+            }
+            CMD_CTX_ATTACH => {
+                gl.context_attach(context, id);
+                Ok(())
+            }
+            CMD_CTX_DETACH => {
+                gl.context_detach(context, id);
+                Ok(())
+            }
+            CMD_SUBMIT_3D => {
+                let size = le32(req, 24) as usize;
+                let bytes = req.get(32..32 + size).ok_or(ERR_PARAMETER)?;
+                let mut words: Vec<u32> = bytes.chunks(4).map(|c| le32(c, 0)).collect();
+                ok(gl.submit(context, &mut words), ERR_UNSPEC)
+            }
+            CMD_UPDATE_CURSOR => self.host_cursor(gl, req),
+            CMD_MOVE_CURSOR => {
+                self.screen.move_cursor(le32(req, 28), le32(req, 32));
+                Ok(())
+            }
+            _ => Err(ERR_UNSPEC),
+        }
+    }
+
+    fn host_create(&mut self, gl: &mut Virgl, args: ResourceArgs) -> Result<(), u32> {
+        if args.handle == 0 || self.hosted.contains_key(&args.handle) {
+            return Err(ERR_RESOURCE);
+        }
+        if !gl.resource_create(args) {
+            return Err(ERR_PARAMETER);
+        }
+        let r = HostResource { width: args.width, height: args.height, backing: Vec::new() };
+        self.hosted.insert(args.handle, r);
+        Ok(())
+    }
+
+    /// Read the changed part of the scanout resource back from the GPU into the window's picture.
+    fn present(&mut self, gl: &mut Virgl, area: Rect) -> Result<(), u32> {
+        let Some((id, view)) = self.scanout else { return Ok(()) };
+        let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
+        let area = area.clip(r.width, r.height);
+        let (x0, y0) = (area.x.max(view.x), area.y.max(view.y));
+        let (x1, y1) = ((area.x + area.w).min(view.x + view.w), (area.y + area.h).min(view.y + view.h));
+        if x0 >= x1 || y0 >= y1 || (x1 - x0) > MAX_SIDE || (y1 - y0) > MAX_SIDE {
+            return Ok(());
+        }
+        let part = Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+        let mut pixels = vec![0u32; part.w as usize * part.h as usize];
+        let t = Transfer {
+            resource: id,
+            context: 0,
+            level: 0,
+            stride: part.w * 4,
+            layer_stride: 0,
+            area: box2d(part),
+            offset: 0,
+        };
+        if !gl.download(t, Some(&mut pixels)) {
+            return Err(ERR_UNSPEC);
+        }
+        for (y, line) in pixels.chunks_mut(part.w as usize).enumerate() {
+            line.iter_mut().for_each(|p| *p &= 0x00ff_ffff);
+            self.screen.write_scanout(part.x - view.x, part.y - view.y + y as u32, line);
+        }
+        Ok(())
+    }
+
+    fn host_cursor(&mut self, gl: &mut Virgl, req: &[u8]) -> Result<(), u32> {
+        let (x, y, id) = (le32(req, 28), le32(req, 32), le32(req, 40));
+        if id == 0 {
+            self.screen.set_cursor(None);
+            return Ok(());
+        }
+        let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
+        if r.width != CURSOR_SIZE || r.height != CURSOR_SIZE {
+            return Err(ERR_PARAMETER);
+        }
+        let mut pixels = vec![0u32; (CURSOR_SIZE * CURSOR_SIZE) as usize];
+        let area = box2d(Rect { x: 0, y: 0, w: CURSOR_SIZE, h: CURSOR_SIZE });
+        let t =
+            Transfer { resource: id, context: 0, level: 0, stride: CURSOR_SIZE * 4, layer_stride: 0, area, offset: 0 };
+        if !gl.download(t, Some(&mut pixels)) {
+            return Err(ERR_UNSPEC);
+        }
+        let (hot_x, hot_y) = (le32(req, 44), le32(req, 48));
+        self.screen.set_cursor(Some(Cursor { x, y, hot_x, hot_y, pixels }));
+        Ok(())
+    }
+}
