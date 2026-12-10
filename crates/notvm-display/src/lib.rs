@@ -1,18 +1,18 @@
 //! A native window showing the guest's framebuffer.
 //!
-//! The picture is copied from the framebuffer about 60 times a second and only presented when it changed. macOS only
+//! The picture is copied from the framebuffer about 60 times a second and only shown when it changed. macOS only
 //! allows windows on the main thread, so [`run`] must be called there, with the VM running on other threads.
 
 mod input;
-mod scale;
+mod layer;
 mod text;
 
 pub use input::Input;
 pub use text::{keystrokes, Stroke};
 
 use input::{Action, Translator};
+use layer::Layer;
 use notvm_core::fb::Framebuffer;
-use std::num::NonZeroU32;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,14 +26,12 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 
 const FRAME: Duration = Duration::from_millis(16);
 
-type Surface = softbuffer::Surface<Arc<Window>, Arc<Window>>;
-
 struct App<I> {
     input: Translator<I>,
     fb: Arc<Framebuffer>,
     title: String,
     on_close: Box<dyn FnMut()>,
-    window: Option<(Arc<Window>, Surface)>,
+    window: Option<(Window, Layer)>,
     /// The picture being read and the one last shown.
     frame: Vec<u32>,
     shown: Vec<u32>,
@@ -65,19 +63,6 @@ impl<I: Input> App<I> {
             Err(e) => eprintln!("notvm: cannot paste: {e}"),
         }
     }
-
-    fn present(&mut self) -> Result<(), softbuffer::SoftBufferError> {
-        let Some((window, surface)) = &mut self.window else { return Ok(()) };
-        let size = window.inner_size();
-        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
-            return Ok(()); // minimized
-        };
-        surface.resize(w, h)?;
-        let mut buffer = surface.buffer_mut()?;
-        let source = (self.fb.width as usize, self.fb.height as usize);
-        scale::letterbox(&self.shown, source, &mut buffer, (w.get() as usize, h.get() as usize));
-        buffer.present()
-    }
 }
 
 impl<I: Input> ApplicationHandler for App<I> {
@@ -89,21 +74,16 @@ impl<I: Input> ApplicationHandler for App<I> {
         let attributes = Window::default_attributes()
             .with_title(&self.title)
             .with_inner_size(PhysicalSize::new(self.fb.width, self.fb.height));
-        let window = Arc::new(event_loop.create_window(attributes).expect("cannot open a window"));
-        let context = softbuffer::Context::new(window.clone()).expect("cannot draw on this display");
-        let surface = Surface::new(&context, window.clone()).expect("cannot draw in the window");
-        self.window = Some((window, surface));
+        let window = event_loop.create_window(attributes).expect("cannot open a window");
+        let mut layer = Layer::new(&window, self.fb.width, self.fb.height).expect("cannot draw in the window");
+        layer.show(&self.shown);
+        self.window = Some((window, layer));
         self.update_capture();
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => (self.on_close)(),
-            WindowEvent::RedrawRequested => {
-                if let Err(e) = self.present() {
-                    eprintln!("notvm: cannot update the window: {e}");
-                }
-            }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match self.input.key(code, event.state == ElementState::Pressed) {
@@ -149,8 +129,8 @@ impl<I: Input> ApplicationHandler for App<I> {
             self.fb.read_pixels(&mut self.frame);
             if self.frame != self.shown {
                 std::mem::swap(&mut self.frame, &mut self.shown);
-                if let Some((window, _)) = &self.window {
-                    window.request_redraw();
+                if let Some((_, layer)) = &mut self.window {
+                    layer.show(&self.shown);
                 }
             }
         }

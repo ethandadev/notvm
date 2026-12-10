@@ -8,5 +8,5 @@ repository.workspace = true
 
 [dependencies]
 notvm-core.workspace = true
-softbuffer = "0.4"
+objc2 = "0.6"
 winit = "0.30"
