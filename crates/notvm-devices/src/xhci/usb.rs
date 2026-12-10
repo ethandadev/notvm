@@ -151,6 +151,13 @@ impl HidDevice {
     /// Mouse: relative motion, button mask (bit0 left, bit1 right, bit2 middle), wheel.
     pub fn mouse(&mut self, dx: i8, dy: i8, buttons: u8, wheel: i8) {
         self.buttons = buttons;
+        // Motion the guest has not read yet is added up, so a slow guest does not lag behind the pointer.
+        if let Some(r) = self.queue.back_mut().filter(|r| r.len() == 4 && r[0] == buttons && r[3] == 0 && wheel == 0) {
+            if let (Some(x), Some(y)) = ((r[1] as i8).checked_add(dx), (r[2] as i8).checked_add(dy)) {
+                (r[1], r[2]) = (x as u8, y as u8);
+                return;
+            }
+        }
         self.queue.push_back(vec![self.buttons, dx as u8, dy as u8, wheel as u8]);
     }
 }
@@ -158,6 +165,20 @@ impl HidDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unread_mouse_motion_adds_up() {
+        let mut m = HidDevice::new(Kind::Mouse);
+        m.mouse(5, -5, 0, 0);
+        m.mouse(10, 1, 0, 0);
+        m.mouse(0, 0, 1, 0); // a button change keeps its own report
+        m.mouse(127, 0, 1, 0);
+        m.mouse(127, 0, 1, 0); // would overflow
+        assert_eq!(m.poll_in().unwrap(), vec![0, 15, 252, 0]);
+        assert_eq!(m.poll_in().unwrap(), vec![1, 127, 0, 0]);
+        assert_eq!(m.poll_in().unwrap(), vec![1, 127, 0, 0]);
+        assert!(m.poll_in().is_none());
+    }
 
     #[test]
     fn descriptors_are_consistent() {
