@@ -14,6 +14,7 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 
 mod accel;
+mod edid;
 
 // BAR0 layout.
 const COMMON: u64 = 0x0000;
@@ -26,6 +27,7 @@ const NOTIFY_MULTIPLIER: u32 = 4;
 const QUEUES: usize = 2; // control, cursor
 const QUEUE_MAX: u16 = 256;
 const F_VIRGL: u64 = 1 << 0;
+const F_EDID: u64 = 1 << 1;
 const F_VERSION_1: u64 = 1 << 32;
 const DESC_NEXT: u16 = 1;
 const DESC_WRITE: u16 = 2;
@@ -41,8 +43,10 @@ const CMD_ATTACH_BACKING: u32 = 0x106;
 const CMD_DETACH_BACKING: u32 = 0x107;
 const CMD_UPDATE_CURSOR: u32 = 0x300;
 const CMD_MOVE_CURSOR: u32 = 0x301;
+const CMD_GET_EDID: u32 = 0x10a;
 const RESP_OK: u32 = 0x1100;
 const RESP_DISPLAY_INFO: u32 = 0x1101;
+const RESP_EDID: u32 = 0x1104;
 const ERR_UNSPEC: u32 = 0x1200;
 const ERR_NO_MEMORY: u32 = 0x1201;
 const ERR_RESOURCE: u32 = 0x1203;
@@ -103,6 +107,8 @@ struct Engine {
     /// Resource shown on the screen and the part of it that is shown.
     scanout: Option<(u32, Rect)>,
     cursor_resource: u32,
+    /// Frames a second the monitor takes.
+    refresh: u32,
 }
 
 fn le32(b: &[u8], at: usize) -> u32 {
@@ -164,6 +170,7 @@ impl Engine {
             let head = self.u16_at(queue.avail + 4 + (queue.next_avail % queue.size) as u64 * 2);
             let (request, response) = self.chain(&queue, head);
             let reply = match gl.as_deref_mut() {
+                _ if le32(&request, 0) == CMD_GET_EDID => self.edid(&request),
                 Some(gl) => self.execute_3d(gl, &request),
                 None => self.execute(&request),
             };
@@ -252,6 +259,16 @@ impl Engine {
             Err(e) => (e, Vec::new()),
         };
         response(req, status, &body)
+    }
+
+    fn edid(&self, req: &[u8]) -> Vec<u8> {
+        let blob = edid::edid(self.screen.width, self.screen.height, self.refresh).filter(|_| le32(req, 24) == 0);
+        let Some(blob) = blob else { return response(req, ERR_PARAMETER, &[]) };
+        // `size`, padding, then room for 1024 bytes.
+        let mut body = vec![0u8; 8 + 1024];
+        body[..4].copy_from_slice(&(blob.len() as u32).to_le_bytes());
+        body[8..8 + blob.len()].copy_from_slice(&blob);
+        response(req, RESP_EDID, &body)
     }
 
     fn display_info(&self) -> Vec<u8> {
@@ -461,6 +478,7 @@ impl VirtioGpu {
             failures: 0,
             scanout: None,
             cursor_resource: 0,
+            refresh: 60,
         }));
         let irq = Arc::new(Mutex::new(Irq { isr: 0, line }));
         // Commands copy whole screens, so they run off the vCPU thread that rang the doorbell.
@@ -490,6 +508,8 @@ impl VirtioGpu {
             }
         });
         let accelerated = has_3d.recv().unwrap_or(false);
+        // Drawing on the CPU does not keep up with a faster monitor.
+        engine.lock().unwrap().refresh = if accelerated { 120 } else { 60 };
         let regs =
             Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
         VirtioGpu { accelerated, cfg, regs, engine, irq, kick }
@@ -516,7 +536,7 @@ impl VirtioGpu {
         let mut put = |at: usize, v: &[u8]| b[at..at + v.len()].copy_from_slice(v);
         let r = &self.regs;
         let features = match r.device_feature_select {
-            0 => (F_VERSION_1 | if self.accelerated { F_VIRGL } else { 0 }) as u32,
+            0 => (F_VERSION_1 | F_EDID | if self.accelerated { F_VIRGL } else { 0 }) as u32,
             1 => (F_VERSION_1 >> 32) as u32,
             _ => 0,
         };
@@ -666,7 +686,7 @@ mod tests {
             words.iter().for_each(|w| req.extend_from_slice(&w.to_le_bytes()));
             self.ram.write(REQ, &req);
             for (i, (addr, len, flags, next)) in
-                [(REQ, req.len() as u32, DESC_NEXT, 1u16), (RESP, 408, DESC_WRITE, 0)].into_iter().enumerate()
+                [(REQ, req.len() as u32, DESC_NEXT, 1u16), (RESP, 2048, DESC_WRITE, 0)].into_iter().enumerate()
             {
                 let at = DESC + i as u64 * 16;
                 self.ram.write(at, &addr.to_le_bytes());
@@ -727,5 +747,8 @@ mod tests {
         let mut size = [0u8; 8];
         t.ram.read(RESP + 24 + 8, &mut size);
         assert_eq!((le32(&size, 0), le32(&size, 4)), (4, 2));
+        assert_eq!(t.command(CMD_GET_EDID, &[0, 0]), RESP_EDID);
+        t.ram.read(RESP + 24, &mut size);
+        assert_eq!(le32(&size, 0), 128);
     }
 }
