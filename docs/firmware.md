@@ -22,6 +22,10 @@ The result is `artifacts/notvm-efi.fd`.
 ./scripts/run-uefi.sh                                    # login: root / root
 ```
 
+The disk's `/boot` is the ESP, so a kernel update inside the guest (`pacman -Syu`) is what boots next, and the root
+filesystem is grown to 64 GiB (`--root-size`). The script will not replace an existing disk without `--force`, which
+erases everything installed in the guest.
+
 ## How the tables get there
 
 The VMM writes a "table pack" into guest RAM and points at it from the device tree it gives the firmware. The
