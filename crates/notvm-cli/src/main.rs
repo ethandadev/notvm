@@ -350,9 +350,13 @@ fn type_once(input: &notvm_devices::xhci::XhciInput, text: &str) {
     type_strokes(input, &notvm_display::keystrokes(text).0);
 }
 
-/// Press and release keys one after another, slowly enough that the guest keeps up.
+/// Press and release keys one after another. Reports wait in the virtual keyboard until the guest takes them; the
+/// short pause is for guest programs that drop input arriving all at once.
 fn type_strokes(input: &notvm_devices::xhci::XhciInput, strokes: &[notvm_display::Stroke]) {
     const LEFT_SHIFT: u8 = 0xe1;
+    // A second paste waits for the first, so their characters do not mix.
+    static TYPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _typing = TYPING.lock().unwrap_or_else(|e| e.into_inner());
     for s in strokes {
         if s.shift {
             input.key(LEFT_SHIFT, true);
@@ -362,6 +366,6 @@ fn type_strokes(input: &notvm_devices::xhci::XhciInput, strokes: &[notvm_display
         if s.shift {
             input.key(LEFT_SHIFT, false);
         }
-        std::thread::sleep(std::time::Duration::from_millis(8));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
