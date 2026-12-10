@@ -66,6 +66,10 @@ use the serial console in your terminal, for example `dmesg > /dev/ttyAMA0`. Cli
 Closing the window cuts the power. `--screen 2560x1440` picks another size, and `--screenshot file.png` saves the
 picture once a second without opening a window. The serial console stays in your terminal.
 
+The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 2222 alarm@127.0.0.1`, `scp -P 2222` and
+editors' remote-SSH modes work (`--forward <host port>:<guest port>` does the same for any TCP port). The port only
+listens on your Mac's loopback address. The guest still has the distribution's default passwords: change them.
+
 Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
 (see [docs/stealth.md](docs/stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
 Override the identity (DMI, disk model, MAC) with `--profile docs/profile.example`.

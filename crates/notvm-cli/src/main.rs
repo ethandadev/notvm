@@ -22,6 +22,8 @@ struct Args {
     disk: Option<String>,
     firmware: Option<String>,
     net: bool,
+    /// (host port, guest port) pairs forwarded to the guest.
+    forwards: Vec<(u16, u16)>,
     usb: bool,
     timings: bool,
     screen: Option<(u32, u32)>,
@@ -31,8 +33,13 @@ struct Args {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--no-usb] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     std::process::exit(2);
+}
+
+fn parse_forward(s: &str) -> Option<(u16, u16)> {
+    let (host, guest) = s.split_once(':')?;
+    Some((host.parse().ok().filter(|&p| p != 0)?, guest.parse().ok().filter(|&p| p != 0)?))
 }
 
 fn parse_args() -> Args {
@@ -45,6 +52,7 @@ fn parse_args() -> Args {
         disk: None,
         firmware: None,
         net: true,
+        forwards: Vec::new(),
         usb: true,
         timings: false,
         screen: None,
@@ -63,6 +71,7 @@ fn parse_args() -> Args {
             "--disk" => a.disk = Some(val()),
             "--firmware" => a.firmware = Some(val()),
             "--no-net" => a.net = false,
+            "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| usage())),
             "--no-usb" => a.usb = false,
             "--timings" => a.timings = true,
             "--screen" => {
@@ -200,6 +209,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.net {
         let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
+        for &(from, to) in &args.forwards {
+            // Not fatal: the usual cause is a second VM, which should still start.
+            if let Err(e) = nic.forward(from, to) {
+                eprintln!("notvm: cannot forward port {from}: {e}");
+            }
+        }
         host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
     }
     // Where the window's keyboard and mouse go (nowhere with --no-usb).

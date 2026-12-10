@@ -1,11 +1,12 @@
 //! User-mode NAT: answers ARP/DHCP locally and proxies ICMP/UDP/TCP through host sockets.
 //!
 //! Guest network: 10.0.2.0/24, guest 10.0.2.15, gateway 10.0.2.2 (also reaches the host's loopback),
-//! DNS 10.0.2.3 (forwarded to the host's resolver).
+//! DNS 10.0.2.3 (forwarded to the host's resolver). Host ports can be forwarded to the guest (e.g. for SSH); the
+//! guest sees those connections coming from the gateway.
 use crate::pkt::*;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -29,6 +30,8 @@ struct TcpState {
     acked: u32,
     win: u32,
     connected: bool,
+    /// Opened from the host through a forwarded port, so the guest answers our SYN.
+    inbound: bool,
     fin_sent: bool,
     fin_rcvd: bool,
     closed: bool,
@@ -62,6 +65,12 @@ fn host_resolver() -> Ipv4Addr {
         .unwrap_or(Ipv4Addr::new(1, 1, 1, 1))
 }
 
+const MSS_OPTION: [u8; 4] = [2, 4, (MSS >> 8) as u8, MSS as u8];
+
+fn initial_seq() -> u32 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()
+}
+
 /// Map a guest-visible address to the real host address to connect to.
 fn real_dst(ip: Ipv4Addr) -> Ipv4Addr {
     if ip == GW_IP {
@@ -82,6 +91,20 @@ impl Nat {
             tcp: Mutex::new(HashMap::new()),
             udp: Mutex::new(HashMap::new()),
         }))
+    }
+
+    /// Forward connections to `host_port` on the host's loopback to `guest_port` in the guest. Returns the host
+    /// port in use (useful when `host_port` is 0).
+    pub fn forward(&self, host_port: u16, guest_port: u16) -> std::io::Result<u16> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, host_port))?;
+        let port = listener.local_addr()?.port();
+        let me = self.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                me.tcp_accept(stream, guest_port);
+            }
+        });
+        Ok(port)
     }
 
     fn send_frame(&self, ethertype: u16, payload: &[u8]) {
@@ -303,7 +326,26 @@ impl Nat {
 
         let mut st = flow.st.lock().unwrap();
         if !st.connected {
-            return; // SYN retransmit while connecting
+            if !st.inbound {
+                return; // SYN retransmit while connecting
+            }
+            if flags & TCP_ACK == 0 || ack != st.our_seq {
+                return;
+            }
+            if flags & TCP_RST != 0 {
+                st.closed = true; // nothing listens on that guest port
+                flow.cv.notify_all();
+                drop(st);
+                self.0.tcp.lock().unwrap().remove(&key);
+            } else if flags & TCP_SYN != 0 {
+                st.g_next = seq.wrapping_add(1);
+                st.acked = ack;
+                st.win = win;
+                st.connected = true;
+                self.emit_tcp(&key, st.our_seq, st.g_next, TCP_ACK, &[], &[]);
+                flow.cv.notify_all();
+            }
+            return;
         }
         if flags & TCP_RST != 0 {
             st.closed = true;
@@ -376,6 +418,7 @@ impl Nat {
                 acked: 0,
                 win: 65535,
                 connected: false,
+                inbound: false,
                 fin_sent: false,
                 fin_rcvd: false,
                 closed: false,
@@ -399,15 +442,60 @@ impl Nat {
             let _ = stream.set_nodelay(true);
             let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
             *flow.writer.lock().unwrap() = stream.try_clone().ok();
-            let isn = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+            let isn = initial_seq();
             {
                 let mut st = flow.st.lock().unwrap();
                 st.our_seq = isn.wrapping_add(1);
                 st.acked = st.our_seq;
                 st.connected = true;
-                me.emit_tcp(&key, isn, st.g_next, TCP_SYN | TCP_ACK, &[2, 4, (MSS >> 8) as u8, MSS as u8], &[]);
+                me.emit_tcp(&key, isn, st.g_next, TCP_SYN | TCP_ACK, &MSS_OPTION, &[]);
             }
             me.tcp_reader(key, flow, stream);
+        });
+    }
+
+    /// Open a connection into the guest for one accepted on a forwarded port.
+    fn tcp_accept(&self, stream: TcpStream, guest_port: u16) {
+        let Ok(peer) = stream.peer_addr() else { return };
+        let key: TcpKey = (guest_port, GW_IP, peer.port());
+        let _ = stream.set_nodelay(true);
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+        let isn = initial_seq();
+        let flow = Arc::new(Flow {
+            st: Mutex::new(TcpState {
+                g_next: 0,
+                our_seq: isn.wrapping_add(1),
+                acked: isn,
+                win: 0,
+                connected: false,
+                inbound: true,
+                fin_sent: false,
+                fin_rcvd: false,
+                closed: false,
+            }),
+            cv: Condvar::new(),
+            writer: Mutex::new(stream.try_clone().ok()),
+        });
+        self.0.tcp.lock().unwrap().insert(key, flow.clone());
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let mut st = flow.st.lock().unwrap();
+            // Repeat the SYN a few times: the guest may be busy, or still bringing its network up.
+            for _ in 0..4 {
+                if st.connected || st.closed {
+                    break;
+                }
+                me.emit_tcp(&key, isn, 0, TCP_SYN, &MSS_OPTION, &[]);
+                st = flow.cv.wait_timeout_while(st, Duration::from_secs(1), |s| !s.connected && !s.closed).unwrap().0;
+            }
+            let open = st.connected && !st.closed;
+            drop(st);
+            if open {
+                me.tcp_reader(key, flow, stream);
+            } else {
+                // Dropping `flow` and `stream` closes the host side.
+                me.0.tcp.lock().unwrap().remove(&key);
+            }
         });
     }
 
@@ -421,22 +509,23 @@ impl Nat {
             };
             let mut st = flow.st.lock().unwrap();
             if n > 0 {
-                loop {
+                // Never send beyond the guest's receive window: it would drop the data, and nothing sends it again.
+                let mut data = &buf[..n];
+                while !data.is_empty() {
+                    if st.closed {
+                        return;
+                    }
                     let in_flight = st.our_seq.wrapping_sub(st.acked);
-                    if st.closed || in_flight == 0 || in_flight + n as u32 <= st.win.max(MSS as u32) {
-                        break;
+                    let room = st.win.saturating_sub(in_flight) as usize;
+                    if room == 0 {
+                        st = flow.cv.wait(st).unwrap();
+                        continue;
                     }
-                    let (g, to) = flow.cv.wait_timeout(st, Duration::from_secs(5)).unwrap();
-                    st = g;
-                    if to.timed_out() {
-                        break;
-                    }
+                    let (now, later) = data.split_at(room.min(data.len()));
+                    self.emit_tcp(&key, st.our_seq, st.g_next, TCP_PSH | TCP_ACK, &[], now);
+                    st.our_seq = st.our_seq.wrapping_add(now.len() as u32);
+                    data = later;
                 }
-                if st.closed {
-                    return;
-                }
-                self.emit_tcp(&key, st.our_seq, st.g_next, TCP_PSH | TCP_ACK, &[], &buf[..n]);
-                st.our_seq = st.our_seq.wrapping_add(n as u32);
             } else {
                 if !st.closed {
                     self.emit_tcp(&key, st.our_seq, st.g_next, TCP_FIN | TCP_ACK, &[], &[]);
@@ -595,5 +684,66 @@ mod tests {
             got.extend(data);
         }
         assert_eq!(got, b"ping");
+    }
+
+    /// A segment the guest sends back on a forwarded connection (guest port 22 -> `host_port`).
+    fn reply_from_guest(host_port: u16, seq: u32, ack: u32, flags: u8, win: u16, payload: &[u8]) -> Vec<u8> {
+        let seg = tcp_segment(GUEST_IP, GW_IP, 22, host_port, seq, ack, flags, win, &[], payload);
+        guest_ip_frame(GW_IP, PROTO_TCP, &seg)
+    }
+
+    #[test]
+    fn forwarded_port_reaches_the_guest() {
+        let (nat, rx) = setup();
+        let port = nat.forward(0, 22).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let peer = client.local_addr().unwrap().port();
+
+        let (flags, isn, _, _) = next_tcp(&rx);
+        assert_eq!(flags, TCP_SYN);
+        nat.from_guest(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 65535, &[]));
+        let (flags, _, ack, _) = next_tcp(&rx);
+        assert_eq!((flags, ack), (TCP_ACK, 501));
+
+        // Guest speaks first, as an SSH server does.
+        nat.from_guest(&reply_from_guest(peer, 501, isn + 1, TCP_ACK | TCP_PSH, 65535, b"SSH-2.0"));
+        let mut banner = [0u8; 7];
+        client.read_exact(&mut banner).unwrap();
+        assert_eq!(&banner, b"SSH-2.0");
+
+        client.write_all(b"hello").unwrap();
+        let data = std::iter::repeat_with(|| next_tcp(&rx).3).find(|d| !d.is_empty()).unwrap();
+        assert_eq!(data, b"hello");
+    }
+
+    #[test]
+    fn nothing_is_sent_beyond_the_guests_window() {
+        let (nat, rx) = setup();
+        let port = nat.forward(0, 22).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let peer = client.local_addr().unwrap().port();
+        let (_, isn, _, _) = next_tcp(&rx);
+        nat.from_guest(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 0, &[]));
+        next_tcp(&rx); // our ACK
+
+        client.write_all(b"abcdef").unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "sent into a closed window");
+        nat.from_guest(&reply_from_guest(peer, 501, isn + 1, TCP_ACK, 4, &[]));
+        assert_eq!(next_tcp(&rx).3, b"abcd");
+        nat.from_guest(&reply_from_guest(peer, 501, isn + 5, TCP_ACK, 4, &[]));
+        assert_eq!(next_tcp(&rx).3, b"ef");
+    }
+
+    #[test]
+    fn refused_forward_closes_the_host_connection() {
+        let (nat, rx) = setup();
+        let port = nat.forward(0, 22).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let peer = client.local_addr().unwrap().port();
+        let (_, isn, _, _) = next_tcp(&rx);
+        nat.from_guest(&reply_from_guest(peer, 0, isn + 1, TCP_RST | TCP_ACK, 0, &[]));
+        assert_eq!(client.read(&mut [0u8; 1]).unwrap(), 0);
     }
 }

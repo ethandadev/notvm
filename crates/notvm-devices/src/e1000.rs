@@ -341,6 +341,13 @@ fn rx_loop(sh: Arc<Shared>, rx: Receiver<Vec<u8>>) {
     }
 }
 
+impl E1000 {
+    /// Forward a port on the host's loopback to a port in the guest.
+    pub fn forward(&self, host_port: u16, guest_port: u16) -> std::io::Result<u16> {
+        self.nat.forward(host_port, guest_port)
+    }
+}
+
 impl PciFunction for E1000 {
     fn config(&mut self) -> &mut PciConfig {
         &mut self.cfg
