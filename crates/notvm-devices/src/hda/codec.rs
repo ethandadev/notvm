@@ -99,9 +99,9 @@ impl Codec {
         if scale == [1.0; 2] {
             return;
         }
-        for (i, sample) in samples.chunks_exact_mut(2).enumerate() {
-            let value = i16::from_le_bytes([sample[0], sample[1]]) as f32 * scale[i % 2];
-            sample.copy_from_slice(&(value as i16).to_le_bytes());
+        for (i, sample) in samples.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let value = i16::from_le_bytes(*sample) as f32 * scale[i % 2];
+            *sample = (value as i16).to_le_bytes();
         }
     }
 }

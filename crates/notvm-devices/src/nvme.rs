@@ -115,7 +115,7 @@ impl Nvme {
         let Some(list) = self.copy_from_guest(Self::qw(cmd, 6), Self::qw(cmd, 8), ranges * 16) else {
             return (0, 0x04, 0);
         };
-        for range in list.chunks_exact(16) {
+        for range in list.as_chunks::<16>().0 {
             let nlb = u32::from_le_bytes(range[4..8].try_into().unwrap()) as u64;
             let slba = u64::from_le_bytes(range[8..16].try_into().unwrap());
             if slba.checked_add(nlb).is_none_or(|end| end > self.blocks) {
