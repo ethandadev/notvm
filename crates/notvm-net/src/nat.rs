@@ -3,6 +3,7 @@
 //! Guest network: 10.0.2.0/24, guest 10.0.2.15, gateway 10.0.2.2 (also reaches the host's loopback),
 //! DNS 10.0.2.3 (forwarded to the host's resolver). Host ports can be forwarded to the guest (e.g. for SSH); the
 //! guest sees those connections coming from the gateway.
+use crate::pcap::Pcap;
 use crate::pkt::*;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -48,6 +49,8 @@ struct Inner {
     guest_mac: Mutex<[u8; 6]>,
     tcp: Mutex<HashMap<TcpKey, Arc<Flow>>>,
     udp: Mutex<HashMap<UdpKey, Arc<UdpSocket>>>,
+    /// Where every frame in either direction is recorded, if anywhere.
+    capture: Mutex<Option<Pcap>>,
 }
 
 #[derive(Clone)]
@@ -90,7 +93,19 @@ impl Nat {
             guest_mac: Mutex::new([0xff; 6]),
             tcp: Mutex::new(HashMap::new()),
             udp: Mutex::new(HashMap::new()),
+            capture: Mutex::new(None),
         }))
+    }
+
+    /// Record the guest's traffic from now on.
+    pub fn capture(&self, to: Pcap) {
+        *self.0.capture.lock().unwrap() = Some(to);
+    }
+
+    fn record(&self, frame: &[u8]) {
+        if let Some(capture) = self.0.capture.lock().unwrap().as_mut() {
+            capture.record(frame);
+        }
     }
 
     /// Forward connections to `host_port` on the host's loopback to `guest_port` in the guest. Returns the host
@@ -109,7 +124,9 @@ impl Nat {
 
     fn send_frame(&self, ethertype: u16, payload: &[u8]) {
         let mac = *self.0.guest_mac.lock().unwrap();
-        let _ = self.0.tx.send(eth_frame(mac, GW_MAC, ethertype, payload));
+        let frame = eth_frame(mac, GW_MAC, ethertype, payload);
+        self.record(&frame);
+        let _ = self.0.tx.send(frame);
     }
 
     fn send_ip(&self, src: Ipv4Addr, proto: u8, l4: &[u8]) {
@@ -118,6 +135,7 @@ impl Nat {
 
     /// Handle one Ethernet frame transmitted by the guest.
     pub fn from_guest(&self, frame: &[u8]) {
+        self.record(frame);
         if frame.len() < 14 {
             return;
         }

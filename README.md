@@ -87,6 +87,10 @@ The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 22
 editors' remote-SSH modes work (`--forward <host port>:<guest port>` does the same for any TCP port). The port only
 listens on your Mac's loopback address. The guest still has the distribution's default passwords: change them.
 
+`--pcap traffic.pcap` records everything the guest sends and receives, for Wireshark or `tcpdump -r`. A capture that
+already exists is added to. Packets the guest left for its network card to finish show wrong checksums there. The
+file holds whatever the guest sent, passwords of unencrypted services included.
+
 Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
 (see [docs/stealth.md](docs/stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
 Override the identity (DMI, disk model, MAC) with `--profile docs/profile.example`.

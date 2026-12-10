@@ -54,7 +54,7 @@ not finished.
 - [ ] Port forwarding editor while running
 - [ ] Keep working when the Mac's VPN toggles
 - [ ] Network throttling
-- [ ] Packet capture to `pcap`
+- [x] Packet capture to `pcap` (`--pcap`)
 
 ## State and lifecycle
 

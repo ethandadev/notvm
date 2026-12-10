@@ -357,6 +357,12 @@ impl E1000 {
     pub fn forward(&self, host_port: u16, guest_port: u16) -> std::io::Result<u16> {
         self.nat.forward(host_port, guest_port)
     }
+
+    /// Record the guest's network traffic in the pcap file at `path`.
+    pub fn capture(&self, path: &std::path::Path) -> std::io::Result<()> {
+        self.nat.capture(notvm_net::pcap::Pcap::open(path)?);
+        Ok(())
+    }
 }
 
 impl PciFunction for E1000 {
