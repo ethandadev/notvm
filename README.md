@@ -61,7 +61,8 @@ Add a window to either boot path:
 NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 ```
 
-Typing goes to the guest. Click in the window to capture the mouse and press Control+Command to release it.
+Typing goes to the guest, and Command+V types your Mac clipboard into it (US layout, plain ASCII). To copy text out,
+use the serial console in your terminal, for example `dmesg > /dev/ttyAMA0`. Click in the window to capture the mouse and press Control+Command to release it.
 Closing the window cuts the power. `--screen 2560x1440` picks another size, and `--screenshot file.png` saves the
 picture once a second without opening a window. The serial console stays in your terminal.
 

@@ -5,12 +5,15 @@
 
 mod input;
 mod scale;
+mod text;
 
 pub use input::Input;
+pub use text::{keystrokes, Stroke};
 
-use input::Translator;
+use input::{Action, Translator};
 use notvm_core::fb::Framebuffer;
 use std::num::NonZeroU32;
+use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -49,6 +52,18 @@ impl<I: Input> App<I> {
         window.set_cursor_visible(!captured);
         let hint = if captured { "Control+Command releases the mouse" } else { "click to capture the mouse" };
         window.set_title(&format!("{} - {hint}", self.title));
+    }
+
+    fn paste(&mut self) {
+        match clipboard() {
+            Ok(text) => {
+                let skipped = self.input.paste(&text);
+                if skipped > 0 {
+                    eprintln!("notvm: {skipped} pasted characters are not on a US keyboard and were left out");
+                }
+            }
+            Err(e) => eprintln!("notvm: cannot paste: {e}"),
+        }
     }
 
     fn present(&mut self) -> Result<(), softbuffer::SoftBufferError> {
@@ -91,8 +106,10 @@ impl<I: Input> ApplicationHandler for App<I> {
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    if self.input.key(code, event.state == ElementState::Pressed) {
-                        self.update_capture();
+                    match self.input.key(code, event.state == ElementState::Pressed) {
+                        Some(Action::ReleaseMouse) => self.update_capture(),
+                        Some(Action::Paste) => self.paste(),
+                        None => {}
                     }
                 }
             }
@@ -139,6 +156,18 @@ impl<I: Input> ApplicationHandler for App<I> {
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
     }
+}
+
+/// The most that one paste types.
+const PASTE_LIMIT: usize = 16 << 10;
+
+/// The text on the host clipboard.
+fn clipboard() -> Result<String, String> {
+    let out = Command::new("pbpaste").env("LANG", "en_US.UTF-8").output().map_err(|e| e.to_string())?;
+    if out.stdout.len() > PASTE_LIMIT {
+        return Err(format!("the clipboard holds more than {} KiB", PASTE_LIMIT >> 10));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Show `fb` in a window until the process exits, sending keyboard and mouse input to `input`. `on_close` is called

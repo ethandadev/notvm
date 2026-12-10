@@ -1,8 +1,12 @@
 //! Turning window events into what a USB keyboard and mouse would report.
 //!
 //! The guest mouse is a relative one, like real hardware, so the host pointer has to be captured: click in the window
-//! to capture it, press Control+Command to release it.
+//! to capture it, press Control+Command to release it. Command+V pastes the host clipboard.
+//!
+//! Command is the guest's Super key, but its press is held back until another key or button needs it, so that
+//! Command+V never reaches the guest (a lone Super press opens menus on many desktops).
 
+use crate::text::{keystrokes, Stroke};
 use std::collections::BTreeSet;
 use winit::keyboard::KeyCode;
 
@@ -11,11 +15,24 @@ pub trait Input {
     fn key(&self, usage: u8, down: bool);
     /// Relative motion, button mask (bit 0 left, bit 1 right, bit 2 middle) and wheel steps (positive scrolls up).
     fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8);
+    /// Press and release these keys in order, without blocking the caller.
+    fn type_keys(&self, strokes: Vec<Stroke>);
+}
+
+/// What the window has to do after a key press.
+#[derive(Debug, PartialEq)]
+pub enum Action {
+    ReleaseMouse,
+    Paste,
 }
 
 pub struct Translator<I> {
     sink: I,
+    /// Keys down on the host, and the ones the guest has been told are down.
     held: BTreeSet<u8>,
+    sent: BTreeSet<u8>,
+    /// A Command key the guest has not been told about yet.
+    pending_command: Option<u8>,
     buttons: u8,
     captured: bool,
     /// Motion and scrolling not yet worth a whole step.
@@ -25,34 +42,88 @@ pub struct Translator<I> {
 
 impl<I: Input> Translator<I> {
     pub fn new(sink: I) -> Translator<I> {
-        Translator { sink, held: BTreeSet::new(), buttons: 0, captured: false, motion: (0.0, 0.0), scroll: 0.0 }
+        Translator {
+            sink,
+            held: BTreeSet::new(),
+            sent: BTreeSet::new(),
+            pending_command: None,
+            buttons: 0,
+            captured: false,
+            motion: (0.0, 0.0),
+            scroll: 0.0,
+        }
     }
 
     pub fn captured(&self) -> bool {
         self.captured
     }
 
-    /// A key went down or up. Returns true if this released the mouse.
-    pub fn key(&mut self, code: KeyCode, down: bool) -> bool {
-        let Some(usage) = usage(code) else { return false };
+    /// A key went down or up.
+    pub fn key(&mut self, code: KeyCode, down: bool) -> Option<Action> {
+        let usage = usage(code)?;
         if usage == CAPS_LOCK {
             // macOS reports the lock state (down = on, up = off), so each report is one press of the key.
             self.sink.key(usage, true);
             self.sink.key(usage, false);
-            return false;
+            return None;
         }
-        let changed = if down { self.held.insert(usage) } else { self.held.remove(&usage) };
-        if !changed {
-            return false; // auto-repeat, which the guest does itself
+        if !down {
+            if !self.held.remove(&usage) {
+                return None;
+            }
+            if self.pending_command == Some(usage) {
+                self.flush_command(); // Command was tapped on its own
+            }
+            if self.sent.contains(&usage) {
+                self.send(usage, false);
+            }
+            return None;
         }
-        let chord = [[0xe0, 0xe4], [0xe3, 0xe7]].iter().all(|pair| pair.iter().any(|u| self.held.contains(u)));
-        if down && chord && self.captured {
-            self.held.remove(&usage); // this press is never sent
+        if !self.held.insert(usage) {
+            return None; // auto-repeat, which the guest does itself
+        }
+        let held = |keys: [u8; 2]| keys.iter().any(|u| self.held.contains(u));
+        if self.captured && held(CONTROL) && held(COMMAND) {
             self.release_all();
-            return true;
+            return Some(Action::ReleaseMouse);
+        }
+        if usage == KEY_V && held(COMMAND) {
+            self.pending_command = None;
+            return Some(Action::Paste);
+        }
+        if COMMAND.contains(&usage) {
+            self.pending_command = Some(usage);
+        } else {
+            self.flush_command();
+            self.send(usage, true);
+        }
+        None
+    }
+
+    /// Type `text` in the guest. Returns how many characters could not be typed.
+    pub fn paste(&mut self, text: &str) -> usize {
+        // Nothing may stay down while typing, or the letters would act as shortcuts.
+        for usage in std::mem::take(&mut self.sent) {
+            self.sink.key(usage, false);
+        }
+        let (strokes, skipped) = keystrokes(text);
+        self.sink.type_keys(strokes);
+        skipped
+    }
+
+    fn send(&mut self, usage: u8, down: bool) {
+        if down {
+            self.sent.insert(usage);
+        } else {
+            self.sent.remove(&usage);
         }
         self.sink.key(usage, down);
-        false
+    }
+
+    fn flush_command(&mut self) {
+        if let Some(usage) = self.pending_command.take() {
+            self.send(usage, true);
+        }
     }
 
     /// A mouse button (mask bit) went down or up. Returns true if this captured the mouse.
@@ -63,6 +134,7 @@ impl<I: Input> Translator<I> {
         }
         let buttons = if down { self.buttons | bit } else { self.buttons & !bit };
         if buttons != self.buttons {
+            self.flush_command(); // e.g. Super+drag
             self.buttons = buttons;
             self.sink.mouse(0, 0, buttons, 0);
         }
@@ -97,9 +169,11 @@ impl<I: Input> Translator<I> {
 
     /// Let go of everything, so nothing stays pressed in the guest, and free the mouse.
     pub fn release_all(&mut self) {
-        for usage in std::mem::take(&mut self.held) {
+        for usage in std::mem::take(&mut self.sent) {
             self.sink.key(usage, false);
         }
+        self.held.clear();
+        self.pending_command = None;
         if std::mem::take(&mut self.buttons) != 0 {
             self.sink.mouse(0, 0, 0, 0);
         }
@@ -110,6 +184,9 @@ impl<I: Input> Translator<I> {
 }
 
 const CAPS_LOCK: u8 = 57;
+const KEY_V: u8 = 25;
+const CONTROL: [u8; 2] = [0xe0, 0xe4];
+const COMMAND: [u8; 2] = [0xe3, 0xe7];
 
 /// USB HID usage code (keyboard page) of a physical key.
 fn usage(code: KeyCode) -> Option<u8> {
@@ -146,6 +223,9 @@ mod tests {
         }
         fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8) {
             self.0.borrow_mut().push(format!("mouse {dx} {dy} {buttons} {wheel}"));
+        }
+        fn type_keys(&self, strokes: Vec<Stroke>) {
+            self.0.borrow_mut().push(format!("type {}", strokes.len()));
         }
     }
 
@@ -196,6 +276,30 @@ mod tests {
     }
 
     #[test]
+    fn command_v_pastes_without_touching_the_guest_keys() {
+        let log = Log::default();
+        let mut t = Translator::new(&log);
+        assert_eq!(t.key(KeyCode::SuperLeft, true), None);
+        assert_eq!(t.key(KeyCode::KeyV, true), Some(Action::Paste));
+        assert_eq!(t.paste("ls\n"), 0);
+        t.key(KeyCode::KeyV, false);
+        t.key(KeyCode::SuperLeft, false);
+        assert_eq!(taken(&log), ["type 3"]);
+    }
+
+    #[test]
+    fn command_is_still_the_super_key() {
+        let log = Log::default();
+        let mut t = Translator::new(&log);
+        t.key(KeyCode::SuperLeft, true);
+        t.key(KeyCode::SuperLeft, false);
+        assert_eq!(taken(&log), ["key 227 true", "key 227 false"]);
+        t.key(KeyCode::SuperLeft, true);
+        t.key(KeyCode::KeyC, true);
+        assert_eq!(taken(&log), ["key 227 true", "key 6 true"]);
+    }
+
+    #[test]
     fn control_command_releases_the_mouse_and_every_key() {
         let log = Log::default();
         let mut t = Translator::new(&log);
@@ -203,7 +307,7 @@ mod tests {
         t.button(2, true);
         t.key(KeyCode::ControlLeft, true);
         taken(&log);
-        assert!(t.key(KeyCode::SuperLeft, true));
+        assert_eq!(t.key(KeyCode::SuperLeft, true), Some(Action::ReleaseMouse));
         assert!(!t.captured());
         assert_eq!(taken(&log), ["key 224 false", "mouse 0 0 0 0"]);
     }

@@ -313,6 +313,12 @@ impl notvm_display::Input for UsbInput {
             usb.mouse(dx, dy, buttons, wheel);
         }
     }
+
+    fn type_keys(&self, strokes: Vec<notvm_display::Stroke>) {
+        if let Some(usb) = self.0.clone() {
+            std::thread::spawn(move || type_strokes(&usb, &strokes));
+        }
+    }
 }
 
 /// Write the screen to `path` as PNG, replacing the file in one step so readers never see half a picture.
@@ -341,27 +347,21 @@ fn usb_type(input: notvm_devices::xhci::XhciInput, text: &str) {
 }
 
 fn type_once(input: &notvm_devices::xhci::XhciInput, text: &str) {
-    for c in text.chars() {
-        let (shift, usage) = match c {
-            'a'..='z' => (false, 4 + (c as u8 - b'a')),
-            'A'..='Z' => (true, 4 + (c as u8 - b'A')),
-            '1'..='9' => (false, 30 + (c as u8 - b'1')),
-            '0' => (false, 39),
-            '\n' => (false, 40),
-            ' ' => (false, 44),
-            '-' => (false, 45),
-            '.' => (false, 55),
-            '/' => (false, 56),
-            _ => continue,
-        };
-        if shift {
-            input.key(0xe1, true);
+    type_strokes(input, &notvm_display::keystrokes(text).0);
+}
+
+/// Press and release keys one after another, slowly enough that the guest keeps up.
+fn type_strokes(input: &notvm_devices::xhci::XhciInput, strokes: &[notvm_display::Stroke]) {
+    const LEFT_SHIFT: u8 = 0xe1;
+    for s in strokes {
+        if s.shift {
+            input.key(LEFT_SHIFT, true);
         }
-        input.key(usage, true);
-        input.key(usage, false);
-        if shift {
-            input.key(0xe1, false);
+        input.key(s.usage, true);
+        input.key(s.usage, false);
+        if s.shift {
+            input.key(LEFT_SHIFT, false);
         }
-        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::thread::sleep(std::time::Duration::from_millis(8));
     }
 }
