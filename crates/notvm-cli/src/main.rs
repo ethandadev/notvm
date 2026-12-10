@@ -1,3 +1,5 @@
+mod supervisor;
+
 use notvm_core::bus::Bus;
 use notvm_core::machine::Machine;
 use notvm_core::{boot, mem};
@@ -104,6 +106,7 @@ fn restore_terminal() {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    supervisor::enter(); // returns only in the process that runs the VM
     let args = parse_args();
     notvm_core::timing::init(args.timings);
     let kernel = if args.kernel.is_empty() { Vec::new() } else { std::fs::read(&args.kernel)? };

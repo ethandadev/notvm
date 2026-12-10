@@ -27,6 +27,9 @@ const PSCI_NOT_SUPPORTED: u64 = -1i64 as u64;
 const PSCI_INVALID_PARAMS: u64 = -2i64 as u64;
 const PSCI_ALREADY_ON: u64 = -4i64 as u64;
 
+/// Process exit status meaning "the guest asked for a reset".
+pub const RESET_EXIT_CODE: i32 = 64;
+
 type CpuStarter = Option<Sender<(u64, u64)>>;
 
 pub struct Machine {
@@ -333,12 +336,11 @@ impl Machine {
                 vcpu.set_reg(HV_REG_X0, 0).unwrap();
                 return false;
             }
-            // Reset currently just exits, like power-off. WARNING: do not implement it by re-exec'ing this process
-            // while the VM exists. Testing that coincided with two kernel panics of the host (macOS 26.6, M3 Max).
             PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET => {
                 self.print_stats();
                 (self.on_exit)();
-                std::process::exit(0);
+                // Either way the process ends; the exit code tells the supervisor whether to start a new VM.
+                std::process::exit(if func == PSCI_SYSTEM_RESET { RESET_EXIT_CODE } else { 0 });
             }
             _ => PSCI_NOT_SUPPORTED,
         };
