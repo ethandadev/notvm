@@ -145,11 +145,14 @@ fn spcr() -> Vec<u8> {
 const CLUSTER_CPUS: u32 = 4;
 
 /// PPTT cache type structure. `kind` is the ACPI cache type: 0 data, 1 instruction, 2 unified.
-fn pptt_cache(t: &mut Vec<u8>, kind: u8, size: u32, ways: u8, line: u16, next_level: u32) -> u32 {
+///
+/// The "next level" field stays zero: Linux counts a cache reached through it as private to the starting core,
+/// which would turn the shared L2 into one per core. Each level is listed on the node that shares it instead.
+fn pptt_cache(t: &mut Vec<u8>, kind: u8, size: u32, ways: u8, line: u16) -> u32 {
     let off = t.len() as u32;
     t.extend_from_slice(&[1, 24, 0, 0]);
     t.extend_from_slice(&0x7fu32.to_le_bytes()); // size, sets, ways, allocation, type, policy and line size valid
-    t.extend_from_slice(&next_level.to_le_bytes());
+    t.extend_from_slice(&0u32.to_le_bytes()); // next level (see above)
     t.extend_from_slice(&size.to_le_bytes());
     t.extend_from_slice(&(size / (ways as u32 * line as u32)).to_le_bytes());
     t.push(ways);
@@ -181,11 +184,11 @@ fn pptt(cpus: u32) -> Vec<u8> {
     let mut t = header(b"PPTT", 36, 2);
     let package = pptt_node(&mut t, PACKAGE | ID_VALID | IDENTICAL, 0, 0, &[]);
     for cluster in 0..cpus.div_ceil(CLUSTER_CPUS) {
-        let l2 = pptt_cache(&mut t, 2, 16 << 20, 16, 128, 0);
+        let l2 = pptt_cache(&mut t, 2, 16 << 20, 16, 128);
         let node = pptt_node(&mut t, ID_VALID | IDENTICAL, package, cluster, &[l2]);
         for cpu in cluster * CLUSTER_CPUS..cpus.min((cluster + 1) * CLUSTER_CPUS) {
-            let l1d = pptt_cache(&mut t, 0, 128 << 10, 8, 64, l2);
-            let l1i = pptt_cache(&mut t, 1, 192 << 10, 6, 64, l2);
+            let l1d = pptt_cache(&mut t, 0, 128 << 10, 8, 64);
+            let l1i = pptt_cache(&mut t, 1, 192 << 10, 6, 64);
             // The leaf's ID is the ACPI processor UID used in the MADT.
             pptt_node(&mut t, ID_VALID | LEAF, node, cpu, &[l1d, l1i]);
         }
@@ -364,7 +367,10 @@ mod tests {
         let (mut i, mut leaves, mut clusters, mut caches) = (36, Vec::new(), Vec::new(), Vec::new());
         while i < t.len() {
             match t[i] {
-                1 => caches.push(i as u32),
+                1 => {
+                    assert_eq!(u32_at(i + 8), 0, "next level must stay zero (see pptt_cache)");
+                    caches.push(i as u32);
+                }
                 0 if u32_at(i + 4) & (1 << 3) != 0 => leaves.push((u32_at(i + 12), u32_at(i + 8))),
                 0 if u32_at(i + 4) & 1 == 0 => clusters.push(i as u32),
                 0 => {}
