@@ -8,6 +8,7 @@ use notvm_devices::e1000::E1000;
 use notvm_devices::nvme::Nvme;
 use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO_BASE, MMIO_SIZE};
 use notvm_devices::pl011::Pl011;
+use notvm_devices::virtio_gpu::VirtioGpu;
 use notvm_devices::xhci::Xhci;
 use notvm_hv::{ffi::*, Gic, Vm};
 use std::io::Read;
@@ -25,6 +26,7 @@ struct Args {
     /// (host port, guest port) pairs forwarded to the guest.
     forwards: Vec<(u16, u16)>,
     usb: bool,
+    gpu: bool,
     timings: bool,
     screen: Option<(u32, u32)>,
     screenshot: Option<String>,
@@ -33,7 +35,7 @@ struct Args {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     std::process::exit(2);
 }
 
@@ -54,6 +56,7 @@ fn parse_args() -> Args {
         net: true,
         forwards: Vec::new(),
         usb: true,
+        gpu: false,
         timings: false,
         screen: None,
         screenshot: None,
@@ -72,6 +75,7 @@ fn parse_args() -> Args {
             "--firmware" => a.firmware = Some(val()),
             "--no-net" => a.net = false,
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| usage())),
+            "--gpu" => a.gpu = true,
             "--no-usb" => a.usb = false,
             "--timings" => a.timings = true,
             "--screen" => {
@@ -103,7 +107,7 @@ fn parse_args() -> Args {
             _ => usage(),
         }
     }
-    if a.screenshot.is_some() || a.window {
+    if a.screenshot.is_some() || a.window || a.gpu {
         a.screen.get_or_insert((1920, 1200));
     }
     if a.kernel.is_empty() && a.firmware.is_none() {
@@ -164,6 +168,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.usb {
         pcie_irqs.push((boot::PCIE_XHCI_DEV, boot::PCIE_XHCI_SPI));
     }
+    if args.gpu {
+        pcie_irqs.push((boot::PCIE_GPU_DEV, boot::PCIE_GPU_SPI));
+    }
     notvm_core::timing::mark("RAM mapped");
     // Firmware boots get our ACPI tables and SMBIOS data through a table pack in RAM (see `tablepack`).
     let pack = args.firmware.as_ref().map(|_| {
@@ -216,6 +223,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
+    }
+    if let Some(fb) = screen.as_ref().filter(|_| args.gpu) {
+        let gpu = VirtioGpu::new(ram.clone(), fb.clone(), 32 + boot::PCIE_GPU_SPI);
+        host.add(boot::PCIE_GPU_DEV as u8, Box::new(gpu));
     }
     // Where the window's keyboard and mouse go (nowhere with --no-usb).
     let mut window_input = UsbInput(None);

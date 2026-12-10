@@ -1,0 +1,676 @@
+//! virtio-gpu (2D) over modern virtio-pci: the display adapter that gives Linux a real DRM device, which Wayland
+//! compositors need. The guest renders in its own memory and tells us which parts changed; we copy those into the
+//! window's picture. No 3D yet, so the guest renders with its CPU.
+//!
+//! virtio is recognisably virtual hardware, so this device is optional (`--gpu`).
+use crate::pci::{PciConfig, PciFunction};
+use notvm_core::fb::{Cursor, Framebuffer, CURSOR_SIZE};
+use notvm_core::mem::GuestRam;
+use notvm_hv::Gic;
+use std::collections::HashMap;
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
+
+// BAR0 layout.
+const COMMON: u64 = 0x0000;
+const ISR: u64 = 0x1000;
+const DEVICE_CFG: u64 = 0x2000;
+const NOTIFY: u64 = 0x3000;
+const BAR_SIZE: u64 = 0x4000;
+const NOTIFY_MULTIPLIER: u32 = 4;
+
+const QUEUES: usize = 2; // control, cursor
+const QUEUE_MAX: u16 = 256;
+const F_VERSION_1: u64 = 1 << 32;
+const DESC_NEXT: u16 = 1;
+const DESC_WRITE: u16 = 2;
+const FLAG_FENCE: u32 = 1;
+
+const CMD_GET_DISPLAY_INFO: u32 = 0x100;
+const CMD_CREATE_2D: u32 = 0x101;
+const CMD_UNREF: u32 = 0x102;
+const CMD_SET_SCANOUT: u32 = 0x103;
+const CMD_FLUSH: u32 = 0x104;
+const CMD_TRANSFER: u32 = 0x105;
+const CMD_ATTACH_BACKING: u32 = 0x106;
+const CMD_DETACH_BACKING: u32 = 0x107;
+const CMD_UPDATE_CURSOR: u32 = 0x300;
+const CMD_MOVE_CURSOR: u32 = 0x301;
+const RESP_OK: u32 = 0x1100;
+const RESP_DISPLAY_INFO: u32 = 0x1101;
+const ERR_UNSPEC: u32 = 0x1200;
+const ERR_NO_MEMORY: u32 = 0x1201;
+const ERR_RESOURCE: u32 = 0x1203;
+const ERR_PARAMETER: u32 = 0x1205;
+
+/// Limits that keep a misbehaving guest from exhausting the host.
+const MAX_SIDE: u32 = 8192;
+const MAX_PIXELS_TOTAL: usize = 128 << 20; // 512 MiB
+const MAX_BACKING_ENTRIES: u32 = 65536;
+const MAX_REQUEST: usize = 24 + 8 + MAX_BACKING_ENTRIES as usize * 16;
+
+#[derive(Clone, Copy, Default)]
+struct Rect {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+impl Rect {
+    /// The part of `self` inside a `w`×`h` area.
+    fn clip(self, w: u32, h: u32) -> Rect {
+        let (x, y) = (self.x.min(w), self.y.min(h));
+        Rect { x, y, w: self.w.min(w - x), h: self.h.min(h - y) }
+    }
+}
+
+struct Resource {
+    width: u32,
+    height: u32,
+    /// Red and blue swapped relative to the window's `0x00RRGGBB`.
+    rgb: bool,
+    pixels: Vec<u32>,
+    backing: Vec<(u64, u32)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Queue {
+    size: u16,
+    ready: bool,
+    desc: u64,
+    avail: u64,
+    used: u64,
+    next_avail: u16,
+    next_used: u16,
+}
+
+/// The part of the device that executes commands.
+struct Engine {
+    ram: Arc<GuestRam>,
+    screen: Arc<Framebuffer>,
+    queues: [Queue; QUEUES],
+    resources: HashMap<u32, Resource>,
+    /// Resource shown on the screen and the part of it that is shown.
+    scanout: Option<(u32, Rect)>,
+    cursor_resource: u32,
+}
+
+fn le32(b: &[u8], at: usize) -> u32 {
+    b.get(at..at + 4).map_or(0, |s| u32::from_le_bytes(s.try_into().unwrap()))
+}
+
+fn le64(b: &[u8], at: usize) -> u64 {
+    b.get(at..at + 8).map_or(0, |s| u64::from_le_bytes(s.try_into().unwrap()))
+}
+
+fn rect(b: &[u8], at: usize) -> Rect {
+    Rect { x: le32(b, at), y: le32(b, at + 4), w: le32(b, at + 8), h: le32(b, at + 12) }
+}
+
+/// Copy `out.len()` bytes starting `offset` bytes into the scattered guest buffer.
+fn read_backing(ram: &GuestRam, backing: &[(u64, u32)], mut offset: u64, mut out: &mut [u8]) {
+    for &(addr, len) in backing {
+        if out.is_empty() {
+            return;
+        }
+        if offset >= len as u64 {
+            offset -= len as u64;
+            continue;
+        }
+        let n = out.len().min((len as u64 - offset) as usize);
+        let (now, rest) = out.split_at_mut(n);
+        if let Some(a) = addr.checked_add(offset).filter(|&a| ram.contains(a, n)) {
+            ram.read(a, now);
+        }
+        out = rest;
+        offset = 0;
+    }
+}
+
+impl Engine {
+    /// Run every request the guest has put on queue `q`. True if the guest has to be interrupted.
+    fn run_queue(&mut self, q: usize) -> bool {
+        let mut any = false;
+        loop {
+            let queue = self.queues[q];
+            if !queue.ready || queue.size == 0 || !self.ram.contains(queue.avail, 4 + queue.size as usize * 2) {
+                return any;
+            }
+            if self.u16_at(queue.avail + 2) == queue.next_avail {
+                return any;
+            }
+            let head = self.u16_at(queue.avail + 4 + (queue.next_avail % queue.size) as u64 * 2);
+            let (request, response) = self.chain(&queue, head);
+            let reply = self.execute(&request);
+            let written = self.respond(&response, &reply);
+            let slot = queue.used + 4 + (queue.next_used % queue.size) as u64 * 8;
+            if self.ram.contains(slot, 8) && self.ram.contains(queue.used, 4) {
+                self.ram.write(slot, &(head as u32).to_le_bytes());
+                self.ram.write(slot + 4, &written.to_le_bytes());
+                // The entry must be visible before the index that publishes it.
+                std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                self.ram.write(queue.used + 2, &queue.next_used.wrapping_add(1).to_le_bytes());
+            }
+            self.queues[q].next_avail = queue.next_avail.wrapping_add(1);
+            self.queues[q].next_used = queue.next_used.wrapping_add(1);
+            any = true;
+        }
+    }
+
+    fn u16_at(&self, addr: u64) -> u16 {
+        let mut b = [0; 2];
+        self.ram.read(addr, &mut b);
+        u16::from_le_bytes(b)
+    }
+
+    /// Gather a descriptor chain: the request bytes and the buffers the response goes into.
+    fn chain(&self, queue: &Queue, head: u16) -> (Vec<u8>, Vec<(u64, u32)>) {
+        let (mut request, mut response) = (Vec::new(), Vec::new());
+        let mut i = head;
+        for _ in 0..queue.size {
+            let at = queue.desc + (i % queue.size) as u64 * 16;
+            if !self.ram.contains(at, 16) {
+                break;
+            }
+            let mut d = [0; 16];
+            self.ram.read(at, &mut d);
+            let (addr, len, flags) = (le64(&d, 0), le32(&d, 8), u16::from_le_bytes([d[12], d[13]]));
+            if flags & DESC_WRITE != 0 {
+                response.push((addr, len));
+            } else if self.ram.contains(addr, len as usize) && request.len() + len as usize <= MAX_REQUEST {
+                let start = request.len();
+                request.resize(start + len as usize, 0);
+                self.ram.read(addr, &mut request[start..]);
+            }
+            if flags & DESC_NEXT == 0 {
+                break;
+            }
+            i = u16::from_le_bytes([d[14], d[15]]);
+        }
+        (request, response)
+    }
+
+    fn respond(&self, buffers: &[(u64, u32)], mut data: &[u8]) -> u32 {
+        let total = data.len() as u32;
+        for &(addr, len) in buffers {
+            let n = data.len().min(len as usize);
+            if n > 0 && self.ram.contains(addr, n) {
+                self.ram.write(addr, &data[..n]);
+            }
+            data = &data[n..];
+        }
+        total - data.len() as u32
+    }
+
+    /// One command; returns the response.
+    fn execute(&mut self, req: &[u8]) -> Vec<u8> {
+        let kind = le32(req, 0);
+        let result = match kind {
+            CMD_GET_DISPLAY_INFO => Ok(self.display_info()),
+            CMD_CREATE_2D => self.create(req),
+            CMD_UNREF => self.unref(le32(req, 24)),
+            CMD_SET_SCANOUT => self.set_scanout(req),
+            CMD_FLUSH => self.flush(rect(req, 24), le32(req, 40)),
+            CMD_TRANSFER => self.transfer(req),
+            CMD_ATTACH_BACKING => self.attach(req),
+            CMD_DETACH_BACKING => self.detach(le32(req, 24)),
+            CMD_UPDATE_CURSOR => self.update_cursor(req),
+            CMD_MOVE_CURSOR => {
+                self.screen.move_cursor(le32(req, 28), le32(req, 32));
+                Ok(Vec::new())
+            }
+            _ => Err(ERR_UNSPEC),
+        };
+        let (status, body) = match result {
+            Ok(body) if kind == CMD_GET_DISPLAY_INFO => (RESP_DISPLAY_INFO, body),
+            Ok(body) => (RESP_OK, body),
+            Err(e) => (e, Vec::new()),
+        };
+        let fenced = le32(req, 4) & FLAG_FENCE != 0;
+        let mut r = status.to_le_bytes().to_vec();
+        r.extend_from_slice(&if fenced { FLAG_FENCE } else { 0 }.to_le_bytes());
+        r.extend_from_slice(&if fenced { le64(req, 8) } else { 0 }.to_le_bytes());
+        r.extend_from_slice(&[0; 8]);
+        r.extend_from_slice(&body);
+        r
+    }
+
+    fn display_info(&self) -> Vec<u8> {
+        let mut out = vec![0u8; 16 * 24];
+        out[8..12].copy_from_slice(&self.screen.width.to_le_bytes());
+        out[12..16].copy_from_slice(&self.screen.height.to_le_bytes());
+        out[16..20].copy_from_slice(&1u32.to_le_bytes()); // enabled
+        out
+    }
+
+    fn create(&mut self, req: &[u8]) -> Result<Vec<u8>, u32> {
+        let (id, format, width, height) = (le32(req, 24), le32(req, 28), le32(req, 32), le32(req, 36));
+        let rgb = match format {
+            1..=2 => false,   // B8G8R8A8, B8G8R8X8
+            67 | 134 => true, // R8G8B8A8, R8G8B8X8
+            _ => return Err(ERR_PARAMETER),
+        };
+        if id == 0 || self.resources.contains_key(&id) {
+            return Err(ERR_RESOURCE);
+        }
+        if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
+            return Err(ERR_PARAMETER);
+        }
+        let count = width as usize * height as usize;
+        if self.resources.values().map(|r| r.pixels.len()).sum::<usize>() + count > MAX_PIXELS_TOTAL {
+            return Err(ERR_NO_MEMORY);
+        }
+        self.resources.insert(id, Resource { width, height, rgb, pixels: vec![0; count], backing: Vec::new() });
+        Ok(Vec::new())
+    }
+
+    fn unref(&mut self, id: u32) -> Result<Vec<u8>, u32> {
+        self.resources.remove(&id).ok_or(ERR_RESOURCE)?;
+        if self.scanout.is_some_and(|(s, _)| s == id) {
+            self.scanout = None;
+            self.screen.blank_scanout();
+        }
+        Ok(Vec::new())
+    }
+
+    fn attach(&mut self, req: &[u8]) -> Result<Vec<u8>, u32> {
+        let (id, count) = (le32(req, 24), le32(req, 28));
+        if count > MAX_BACKING_ENTRIES || req.len() < 32 + count as usize * 16 {
+            return Err(ERR_PARAMETER);
+        }
+        let r = self.resources.get_mut(&id).ok_or(ERR_RESOURCE)?;
+        r.backing = (0..count as usize).map(|i| (le64(req, 32 + i * 16), le32(req, 40 + i * 16))).collect();
+        Ok(Vec::new())
+    }
+
+    fn detach(&mut self, id: u32) -> Result<Vec<u8>, u32> {
+        self.resources.get_mut(&id).ok_or(ERR_RESOURCE)?.backing.clear();
+        Ok(Vec::new())
+    }
+
+    /// Guest memory -> our copy of the resource.
+    fn transfer(&mut self, req: &[u8]) -> Result<Vec<u8>, u32> {
+        let (area, offset, id) = (rect(req, 24), le64(req, 40), le32(req, 48));
+        let r = self.resources.get_mut(&id).ok_or(ERR_RESOURCE)?;
+        let area = area.clip(r.width, r.height);
+        let mut row = vec![0u8; area.w as usize * 4];
+        for line in 0..area.h {
+            // `offset` is where the first pixel of the rectangle sits; rows are a full resource width apart.
+            let at = offset.saturating_add(line as u64 * r.width as u64 * 4);
+            read_backing(&self.ram, &r.backing, at, &mut row);
+            let start = (area.y + line) as usize * r.width as usize + area.x as usize;
+            for (out, p) in r.pixels[start..start + area.w as usize].iter_mut().zip(row.chunks_exact(4)) {
+                *out = u32::from_le_bytes(p.try_into().unwrap());
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    fn set_scanout(&mut self, req: &[u8]) -> Result<Vec<u8>, u32> {
+        let (area, scanout, id) = (rect(req, 24), le32(req, 40), le32(req, 44));
+        if scanout != 0 {
+            return Err(ERR_PARAMETER);
+        }
+        if id == 0 {
+            self.scanout = None;
+            self.screen.blank_scanout();
+            return Ok(Vec::new());
+        }
+        let r = self.resources.get(&id).ok_or(ERR_RESOURCE)?;
+        self.scanout = Some((id, area.clip(r.width, r.height)));
+        self.screen.blank_scanout();
+        self.show(area)
+    }
+
+    fn flush(&mut self, area: Rect, id: u32) -> Result<Vec<u8>, u32> {
+        if !self.resources.contains_key(&id) {
+            return Err(ERR_RESOURCE);
+        }
+        if self.scanout.is_some_and(|(s, _)| s == id) {
+            self.show(area)?;
+        }
+        Ok(Vec::new())
+    }
+
+    /// Copy `area` (in resource coordinates) of the scanout resource to the screen.
+    fn show(&self, area: Rect) -> Result<Vec<u8>, u32> {
+        let Some((id, view)) = self.scanout else { return Ok(Vec::new()) };
+        let r = self.resources.get(&id).ok_or(ERR_RESOURCE)?;
+        let area = area.clip(r.width, r.height);
+        // The overlap of the changed area and the shown part.
+        let (x0, y0) = (area.x.max(view.x), area.y.max(view.y));
+        let (x1, y1) = ((area.x + area.w).min(view.x + view.w), (area.y + area.h).min(view.y + view.h));
+        if x0 < x1 && y0 < y1 {
+            let mut line = Vec::new();
+            for y in y0..y1 {
+                let start = y as usize * r.width as usize;
+                let src = &r.pixels[start + x0 as usize..start + x1 as usize];
+                line.clear();
+                line.extend(src.iter().map(|&p| if r.rgb { swap_red_blue(p) } else { p } & 0x00ff_ffff));
+                self.screen.write_scanout(x0 - view.x, y - view.y, &line);
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    fn update_cursor(&mut self, req: &[u8]) -> Result<Vec<u8>, u32> {
+        let (x, y, id) = (le32(req, 28), le32(req, 32), le32(req, 40));
+        let (hot_x, hot_y) = (le32(req, 44), le32(req, 48));
+        self.cursor_resource = id;
+        if id == 0 {
+            self.screen.set_cursor(None);
+            return Ok(Vec::new());
+        }
+        let r = self.resources.get(&id).ok_or(ERR_RESOURCE)?;
+        if r.width != CURSOR_SIZE || r.height != CURSOR_SIZE {
+            return Err(ERR_PARAMETER);
+        }
+        let pixels = r.pixels.iter().map(|&p| if r.rgb { swap_red_blue(p) } else { p }).collect();
+        self.screen.set_cursor(Some(Cursor { x, y, hot_x, hot_y, pixels }));
+        Ok(Vec::new())
+    }
+}
+
+fn swap_red_blue(p: u32) -> u32 {
+    (p & 0xff00_ff00) | (p >> 16 & 0xff) | (p & 0xff) << 16
+}
+
+/// Interrupt state, shared by the registers and the worker.
+struct Irq {
+    isr: u8,
+    line: Box<dyn Fn(bool) + Send>,
+}
+
+struct Regs {
+    device_feature_select: u32,
+    driver_feature_select: u32,
+    driver_features: u64,
+    status: u8,
+    queue_select: u16,
+}
+
+pub struct VirtioGpu {
+    cfg: PciConfig,
+    regs: Regs,
+    engine: Arc<Mutex<Engine>>,
+    irq: Arc<Mutex<Irq>>,
+    kick: Sender<usize>,
+}
+
+impl VirtioGpu {
+    pub fn new(ram: Arc<GuestRam>, screen: Arc<Framebuffer>, intid: u32) -> VirtioGpu {
+        Self::with_irq(ram, screen, Box::new(move |level| Gic::set_spi(intid, level)))
+    }
+
+    pub fn with_irq(ram: Arc<GuestRam>, screen: Arc<Framebuffer>, line: Box<dyn Fn(bool) + Send>) -> VirtioGpu {
+        // VGA class, so Linux replaces the firmware's framebuffer console with this adapter.
+        let mut cfg = PciConfig::new(0x1af4, 0x1050, 0x030000, 0x1af4, 0x1100, 1);
+        cfg.add_bar64(0, BAR_SIZE);
+        // Vendor capabilities locate the virtio register blocks: (type, offset, length).
+        for (kind, offset, length) in [(1, COMMON, 0x38), (3, ISR, 1), (4, DEVICE_CFG, 16), (2, NOTIFY, 0x1000)] {
+            let mut cap = vec![kind, 0, 0, 0, 0]; // type, BAR, id, padding
+            cap.extend_from_slice(&(offset as u32).to_le_bytes());
+            cap.extend_from_slice(&(length as u32).to_le_bytes());
+            if kind == 2 {
+                cap.extend_from_slice(&NOTIFY_MULTIPLIER.to_le_bytes());
+            }
+            cfg.add_vendor_capability(&cap);
+        }
+        let engine = Arc::new(Mutex::new(Engine {
+            ram,
+            screen,
+            queues: [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES],
+            resources: HashMap::new(),
+            scanout: None,
+            cursor_resource: 0,
+        }));
+        let irq = Arc::new(Mutex::new(Irq { isr: 0, line }));
+        // Commands copy whole screens, so they run off the vCPU thread that rang the doorbell.
+        let (kick, doorbell) = channel::<usize>();
+        let (worker, interrupt) = (engine.clone(), irq.clone());
+        std::thread::spawn(move || {
+            while let Ok(q) = doorbell.recv() {
+                if worker.lock().unwrap().run_queue(q) {
+                    let mut irq = interrupt.lock().unwrap();
+                    irq.isr |= 1;
+                    (irq.line)(true);
+                }
+            }
+        });
+        let regs =
+            Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
+        VirtioGpu { cfg, regs, engine, irq, kick }
+    }
+
+    fn reset(&mut self) {
+        let mut e = self.engine.lock().unwrap();
+        e.queues = [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES];
+        e.resources.clear();
+        e.scanout = None;
+        e.screen.end_scanout();
+        drop(e);
+        self.regs =
+            Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
+        let mut irq = self.irq.lock().unwrap();
+        irq.isr = 0;
+        (irq.line)(false);
+    }
+
+    /// The common configuration block as bytes, so any access width reads correctly.
+    fn common(&self) -> [u8; 0x38] {
+        let mut b = [0u8; 0x38];
+        let mut put = |at: usize, v: &[u8]| b[at..at + v.len()].copy_from_slice(v);
+        let r = &self.regs;
+        let features = match r.device_feature_select {
+            0 => F_VERSION_1 as u32,
+            1 => (F_VERSION_1 >> 32) as u32,
+            _ => 0,
+        };
+        put(0x00, &r.device_feature_select.to_le_bytes());
+        put(0x04, &features.to_le_bytes());
+        put(0x08, &r.driver_feature_select.to_le_bytes());
+        put(0x10, &0xffffu16.to_le_bytes()); // no MSI-X
+        put(0x12, &(QUEUES as u16).to_le_bytes());
+        put(0x14, &[r.status]);
+        put(0x16, &r.queue_select.to_le_bytes());
+        put(0x1a, &0xffffu16.to_le_bytes());
+        if let Some(q) = self.engine.lock().unwrap().queues.get(r.queue_select as usize) {
+            put(0x18, &q.size.to_le_bytes());
+            put(0x1c, &(q.ready as u16).to_le_bytes());
+            put(0x1e, &r.queue_select.to_le_bytes()); // notify offset
+            put(0x20, &q.desc.to_le_bytes());
+            put(0x28, &q.avail.to_le_bytes());
+            put(0x30, &q.used.to_le_bytes());
+        }
+        b
+    }
+
+    fn write_common(&mut self, off: u64, size: usize, val: u64) {
+        let r = &mut self.regs;
+        match off {
+            0x00 => r.device_feature_select = val as u32,
+            0x08 => r.driver_feature_select = val as u32,
+            0x0c if r.driver_feature_select < 2 => {
+                let shift = 32 * r.driver_feature_select;
+                r.driver_features = (r.driver_features & !(0xffff_ffff << shift)) | (val & 0xffff_ffff) << shift;
+            }
+            0x14 if val == 0 => self.reset(),
+            0x14 => r.status = val as u8,
+            0x16 => r.queue_select = val as u16,
+            0x18..=0x37 => {
+                let mut e = self.engine.lock().unwrap();
+                let Some(q) = e.queues.get_mut(r.queue_select as usize) else { return };
+                // The 64-bit addresses may be written whole or as two halves.
+                let set = |field: &mut u64, base: u64| {
+                    let shift = (off - base) * 8;
+                    let mask = if size >= 8 { u64::MAX } else { 0xffff_ffff << shift };
+                    *field = (*field & !mask) | (val << shift) & mask;
+                };
+                match off {
+                    0x18 if val <= QUEUE_MAX as u64 && (val as u16).is_power_of_two() => q.size = val as u16,
+                    0x1c => q.ready = val & 1 != 0,
+                    0x20..=0x27 => set(&mut q.desc, 0x20),
+                    0x28..=0x2f => set(&mut q.avail, 0x28),
+                    0x30..=0x37 => set(&mut q.used, 0x30),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn extract(block: &[u8], off: u64, size: usize) -> u64 {
+    (0..size).fold(0, |v, i| v | (block.get(off as usize + i).copied().unwrap_or(0) as u64) << (8 * i))
+}
+
+impl PciFunction for VirtioGpu {
+    fn config(&mut self) -> &mut PciConfig {
+        &mut self.cfg
+    }
+
+    fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {
+        match off {
+            COMMON..ISR => extract(&self.common(), off, size),
+            ISR => {
+                // Reading acknowledges the interrupt.
+                let mut irq = self.irq.lock().unwrap();
+                let v = std::mem::take(&mut irq.isr);
+                (irq.line)(false);
+                v as u64
+            }
+            DEVICE_CFG..NOTIFY => {
+                let mut c = [0u8; 16];
+                c[8..12].copy_from_slice(&1u32.to_le_bytes()); // one scanout, no capability sets
+                extract(&c, off - DEVICE_CFG, size)
+            }
+            _ => 0,
+        }
+    }
+
+    fn bar_write(&mut self, _bar: usize, off: u64, size: usize, val: u64) {
+        match off {
+            COMMON..ISR => self.write_common(off, size, val),
+            NOTIFY..BAR_SIZE => {
+                let q = ((off - NOTIFY) / NOTIFY_MULTIPLIER as u64) as usize;
+                if q < QUEUES {
+                    let _ = self.kick.send(q);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{channel, Receiver};
+    use std::time::Duration;
+
+    const BASE: u64 = 0x1_0000_0000;
+    const DESC: u64 = BASE + 0x1000;
+    const AVAIL: u64 = BASE + 0x2000;
+    const USED: u64 = BASE + 0x3000;
+    const REQ: u64 = BASE + 0x4000;
+    const RESP: u64 = BASE + 0x5000;
+    const PIXELS: u64 = BASE + 0x10000;
+
+    struct Rig {
+        gpu: VirtioGpu,
+        ram: Arc<GuestRam>,
+        screen: Arc<Framebuffer>,
+        irq: Receiver<bool>,
+        sent: u16,
+    }
+
+    fn rig() -> Rig {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let screen = Arc::new(Framebuffer::new(4, 2));
+        let (tx, irq) = channel();
+        let mut gpu = VirtioGpu::with_irq(
+            ram.clone(),
+            screen.clone(),
+            Box::new(move |l| {
+                let _ = tx.send(l);
+            }),
+        );
+        for (off, v) in [(0x18, 8), (0x20, DESC), (0x28, AVAIL), (0x30, USED), (0x1c, 1)] {
+            let size = if off < 0x20 { 2 } else { 8 };
+            gpu.bar_write(0, off, size, v);
+        }
+        Rig { gpu, ram, screen, irq, sent: 0 }
+    }
+
+    impl Rig {
+        /// Send one control command and return the response type.
+        fn command(&mut self, kind: u32, words: &[u32]) -> u32 {
+            let mut req = vec![0u8; 24];
+            req[..4].copy_from_slice(&kind.to_le_bytes());
+            words.iter().for_each(|w| req.extend_from_slice(&w.to_le_bytes()));
+            self.ram.write(REQ, &req);
+            for (i, (addr, len, flags, next)) in
+                [(REQ, req.len() as u32, DESC_NEXT, 1u16), (RESP, 408, DESC_WRITE, 0)].into_iter().enumerate()
+            {
+                let at = DESC + i as u64 * 16;
+                self.ram.write(at, &addr.to_le_bytes());
+                self.ram.write(at + 8, &len.to_le_bytes());
+                self.ram.write(at + 12, &flags.to_le_bytes());
+                self.ram.write(at + 14, &next.to_le_bytes());
+            }
+            self.ram.write(AVAIL + 4 + (self.sent % 8) as u64 * 2, &0u16.to_le_bytes());
+            self.sent += 1;
+            self.ram.write(AVAIL + 2, &self.sent.to_le_bytes());
+            self.gpu.bar_write(0, NOTIFY, 2, 0);
+            assert!(self.irq.recv_timeout(Duration::from_secs(5)).unwrap());
+            assert_eq!(self.gpu.bar_read(0, ISR, 1), 1);
+            assert!(!self.irq.recv_timeout(Duration::from_secs(5)).unwrap());
+            let mut r = [0u8; 4];
+            self.ram.read(RESP, &mut r);
+            u32::from_le_bytes(r)
+        }
+
+        fn picture(&self) -> Vec<u32> {
+            let mut p = vec![0; 8];
+            self.screen.read_pixels(&mut p);
+            p
+        }
+    }
+
+    #[test]
+    fn draws_what_the_guest_flushes() {
+        let mut t = rig();
+        for i in 0..8u32 {
+            t.ram.write(PIXELS + i as u64 * 4, &(0xff00_0000 | i).to_le_bytes());
+        }
+        assert_eq!(t.command(CMD_CREATE_2D, &[1, 2, 4, 2]), RESP_OK);
+        // Backing in two pieces that split a row.
+        let (a, b) = (PIXELS, PIXELS + 12);
+        let words = [1, 2, a as u32, (a >> 32) as u32, 12, 0, b as u32, (b >> 32) as u32, 20, 0];
+        assert_eq!(t.command(CMD_ATTACH_BACKING, &words), RESP_OK);
+        assert_eq!(t.command(CMD_SET_SCANOUT, &[0, 0, 4, 2, 0, 1]), RESP_OK);
+        assert_eq!(t.command(CMD_TRANSFER, &[0, 0, 4, 2, 0, 0, 1, 0]), RESP_OK);
+        assert_eq!(t.picture(), vec![0; 8], "nothing shows before a flush");
+        assert_eq!(t.command(CMD_FLUSH, &[0, 0, 4, 2, 1, 0]), RESP_OK);
+        assert_eq!(t.picture(), vec![0, 1, 2, 3, 4, 5, 6, 7]);
+
+        // A partial update: one pixel in the second row.
+        t.ram.write(PIXELS + 5 * 4, &0x55u32.to_le_bytes());
+        assert_eq!(t.command(CMD_TRANSFER, &[1, 1, 1, 1, 20, 0, 1, 0]), RESP_OK);
+        assert_eq!(t.command(CMD_FLUSH, &[1, 1, 1, 1, 1, 0]), RESP_OK);
+        assert_eq!(t.picture(), vec![0, 1, 2, 3, 4, 0x55, 6, 7]);
+    }
+
+    #[test]
+    fn refuses_bad_requests() {
+        let mut t = rig();
+        assert_eq!(t.command(CMD_CREATE_2D, &[1, 2, MAX_SIDE + 1, 1]), ERR_PARAMETER);
+        assert_eq!(t.command(CMD_FLUSH, &[0, 0, 1, 1, 9, 0]), ERR_RESOURCE);
+        assert_eq!(t.command(0x999, &[]), ERR_UNSPEC);
+        assert_eq!(t.command(CMD_GET_DISPLAY_INFO, &[]), RESP_DISPLAY_INFO);
+        let mut size = [0u8; 8];
+        t.ram.read(RESP + 24 + 8, &mut size);
+        assert_eq!((le32(&size, 0), le32(&size, 4)), (4, 2));
+    }
+}

@@ -26,6 +26,8 @@ pub const PCIE_NIC_DEV: u32 = 2;
 pub const PCIE_NIC_SPI: u32 = 4; // GIC INTID 36
 pub const PCIE_XHCI_DEV: u32 = 3;
 pub const PCIE_XHCI_SPI: u32 = 5; // GIC INTID 37
+pub const PCIE_GPU_DEV: u32 = 4;
+pub const PCIE_GPU_SPI: u32 = 6; // GIC INTID 38
 
 const INITRD_OFFSET: u64 = 0x0400_0000; // 64 MiB into RAM
 const DTB_OFFSET: u64 = 0x0800_0000; // 128 MiB into RAM

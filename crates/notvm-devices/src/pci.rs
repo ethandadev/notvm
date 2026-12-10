@@ -61,6 +61,23 @@ impl PciConfig {
         self.add_bar(idx, size, BarKind::Io, 0x01);
     }
 
+    /// Append a vendor-specific capability (ID 0x09); `body` follows the ID, next-pointer and length bytes.
+    pub fn add_vendor_capability(&mut self, body: &[u8]) {
+        // Walk to the end of the list; the first capability starts right after the header.
+        let (mut link, mut free) = (0x34, 0x40);
+        while self.data[link] != 0 {
+            let at = self.data[link] as usize;
+            (link, free) = (at + 1, (at + self.data[at + 2] as usize).next_multiple_of(4));
+        }
+        let len = body.len() + 3;
+        assert!(free + len <= 256, "capability list overflows config space");
+        self.data[link] = free as u8;
+        self.data[free] = 0x09;
+        self.data[free + 2] = len as u8;
+        self.data[free + 3..free + len].copy_from_slice(body);
+        self.data[0x06] |= 0x10; // status: capabilities list
+    }
+
     pub fn bar_kind(&self, idx: usize) -> BarKind {
         self.bar_kind[idx]
     }

@@ -60,7 +60,8 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
             {
                 Package () { 0x0001FFFF, Zero, Zero, 35 },
                 Package () { 0x0002FFFF, Zero, Zero, 36 },
-                Package () { 0x0003FFFF, Zero, Zero, 37 }
+                Package () { 0x0003FFFF, Zero, Zero, 37 },
+                Package () { 0x0004FFFF, Zero, Zero, 38 }
             })
             Method (_CRS, 0, Serialized)
             {

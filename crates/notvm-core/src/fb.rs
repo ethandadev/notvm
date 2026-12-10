@@ -4,13 +4,35 @@
 //! and Linux drives them with `simpledrm`/`efifb`, so no guest driver is needed.
 
 use crate::mem::GuestRam;
+use std::sync::Mutex;
 
 /// Guest-physical address of the first pixel. Outside RAM, so no memory map has to reserve it.
 pub const FB_BASE: u64 = 0x7_0000_0000;
 /// Mapping granularity: the window is rounded up to this.
 const FB_ALIGN: usize = 2 << 20;
 
+/// Width and height of a hardware cursor image.
+pub const CURSOR_SIZE: u32 = 64;
+
+/// A hardware cursor, drawn over the picture.
+pub struct Cursor {
+    pub x: u32,
+    pub y: u32,
+    pub hot_x: u32,
+    pub hot_y: u32,
+    /// `CURSOR_SIZE`² pixels, `0xAARRGGBB`.
+    pub pixels: Vec<u32>,
+}
+
+/// The picture of a display adapter that the guest drives with commands instead of writing `mem`.
+#[derive(Default)]
+struct Scanout {
+    pixels: Option<Vec<u32>>,
+    cursor: Option<Cursor>,
+}
+
 pub struct Framebuffer {
+    scanout: Mutex<Scanout>,
     pub mem: GuestRam,
     pub width: u32,
     pub height: u32,
@@ -19,7 +41,7 @@ pub struct Framebuffer {
 impl Framebuffer {
     pub fn new(width: u32, height: u32) -> Framebuffer {
         let size = (width as usize * height as usize * 4).next_multiple_of(FB_ALIGN);
-        Framebuffer { mem: GuestRam::new(FB_BASE, size), width, height }
+        Framebuffer { scanout: Mutex::default(), mem: GuestRam::new(FB_BASE, size), width, height }
     }
 
     /// Bytes per row.
@@ -31,12 +53,73 @@ impl Framebuffer {
         self.width as usize * self.height as usize
     }
 
-    /// Copy the current picture, one `0x00RRGGBB` word per pixel, row by row.
+    /// Copy the current picture, one `0x00RRGGBB` word per pixel, row by row. That is the adapter's scanout once
+    /// the guest has set one up, and the linear framebuffer (firmware, early boot) before that.
     pub fn read_pixels(&self, out: &mut [u32]) {
         assert_eq!(out.len(), self.pixel_count());
-        // SAFETY: any byte pattern is a valid u32, and the slice covers exactly the same bytes.
-        let bytes = unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, out.len() * 4) };
-        self.mem.read(FB_BASE, bytes);
+        let s = self.scanout.lock().unwrap();
+        if let Some(pixels) = &s.pixels {
+            out.copy_from_slice(pixels);
+        } else {
+            // SAFETY: any byte pattern is a valid u32, and the slice covers exactly the same bytes.
+            let bytes = unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, out.len() * 4) };
+            self.mem.read(FB_BASE, bytes);
+        }
+        if let Some(c) = &s.cursor {
+            self.draw_cursor(c, out);
+        }
+    }
+
+    fn draw_cursor(&self, c: &Cursor, out: &mut [u32]) {
+        for (i, &p) in c.pixels.iter().enumerate() {
+            let (dx, dy) = (i as u32 % CURSOR_SIZE, i as u32 / CURSOR_SIZE);
+            // `x`/`y` are where the image's corner goes; the guest has already subtracted the hot spot.
+            let (x, y) = ((c.x as i32).wrapping_add(dx as i32), (c.y as i32).wrapping_add(dy as i32));
+            if x < 0 || y < 0 || x as u32 >= self.width || y as u32 >= self.height {
+                continue;
+            }
+            let at = y as usize * self.width as usize + x as usize;
+            let a = p >> 24;
+            let blend = |shift: u32| {
+                let (src, dst) = ((p >> shift) & 0xff, (out[at] >> shift) & 0xff);
+                // Cursor images have premultiplied alpha.
+                (src + dst * (255 - a) / 255).min(255) << shift
+            };
+            out[at] = blend(16) | blend(8) | blend(0);
+        }
+    }
+
+    /// Start showing a black scanout in place of the linear framebuffer.
+    pub fn blank_scanout(&self) {
+        self.scanout.lock().unwrap().pixels = Some(vec![0; self.pixel_count()]);
+    }
+
+    /// Copy a run of pixels into the scanout at (`x`, `y`), clipped to the screen.
+    pub fn write_scanout(&self, x: u32, y: u32, line: &[u32]) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let mut s = self.scanout.lock().unwrap();
+        if let Some(pixels) = &mut s.pixels {
+            let at = y as usize * self.width as usize + x as usize;
+            let n = line.len().min((self.width - x) as usize);
+            pixels[at..at + n].copy_from_slice(&line[..n]);
+        }
+    }
+
+    /// Go back to the linear framebuffer (the adapter was reset).
+    pub fn end_scanout(&self) {
+        *self.scanout.lock().unwrap() = Scanout::default();
+    }
+
+    pub fn set_cursor(&self, cursor: Option<Cursor>) {
+        self.scanout.lock().unwrap().cursor = cursor;
+    }
+
+    pub fn move_cursor(&self, x: u32, y: u32) {
+        if let Some(c) = &mut self.scanout.lock().unwrap().cursor {
+            (c.x, c.y) = (x, y);
+        }
     }
 
     /// The current picture as a PNG file (uncompressed, which keeps this free of dependencies).
