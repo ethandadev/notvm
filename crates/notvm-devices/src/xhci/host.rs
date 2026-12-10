@@ -1,0 +1,300 @@
+//! Devices that live outside the emulation (a real one on the host), and the threads that carry the guest's
+//! transfers to them. A real transfer can take for ever (an interrupt endpoint waits for something to happen), so
+//! each endpoint in use has its own thread, and the controller's lock is not held while it waits.
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Weak;
+
+/// The most one transfer descriptor may move.
+const MAX_TRANSFER: usize = 16 << 20;
+/// How many TRBs one transfer descriptor may be made of.
+const MAX_TRBS: usize = 1024;
+
+const TRB_NOOP: u32 = 8;
+const CHAIN: u32 = 1 << 4;
+const INTERRUPT_ON_SHORT: u32 = 1 << 2;
+const INTERRUPT_ON_COMPLETION: u32 = 1 << 5;
+const IMMEDIATE: u32 = 1 << 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Speed {
+    Low,
+    Full,
+    High,
+    Super,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// This many bytes moved.
+    Done(usize),
+    Stall,
+    /// The device is gone or the transfer failed.
+    Failed,
+}
+
+pub trait HostDevice: Send + Sync {
+    fn speed(&self) -> Speed;
+
+    /// A control request. For an IN request `data` is the buffer to fill (`wLength` long), otherwise what to send.
+    fn control(&self, setup: [u8; 8], data: &mut [u8]) -> Outcome;
+
+    /// Move data on a bulk or interrupt endpoint, whose address has bit 7 set for IN. Blocks until done, or until
+    /// `cancelled` says to give up.
+    fn transfer(&self, endpoint: u8, interrupt: bool, data: &mut [u8], cancelled: &dyn Fn() -> bool) -> Outcome;
+}
+
+/// The thread of one endpoint.
+pub(super) struct Worker {
+    doorbell: Sender<()>,
+    /// Moves when the endpoint is stopped or reset: what the thread is doing then no longer counts.
+    epoch: Arc<AtomicU64>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Trb {
+    addr: u64,
+    d: [u32; 4],
+}
+
+impl Trb {
+    fn kind(&self) -> u32 {
+        (self.d[3] >> 10) & 63
+    }
+
+    fn len(&self) -> usize {
+        if self.kind() == TRB_NOOP {
+            0
+        } else {
+            (self.d[2] & 0x1ffff) as usize
+        }
+    }
+
+    fn pointer(&self) -> u64 {
+        self.d[0] as u64 | (self.d[1] as u64) << 32
+    }
+}
+
+/// One transfer descriptor (for the control endpoint: all the stages of one request) taken off a ring.
+struct Job {
+    device: Arc<dyn HostDevice>,
+    setup: Option<Trb>,
+    data: Vec<Trb>,
+    status: Option<Trb>,
+    /// What the ring looks like after this.
+    after: Ring,
+    /// OUT: what to send. IN: room for what comes.
+    buffer: Vec<u8>,
+    endpoint: u8,
+    interrupt: bool,
+}
+
+impl Inner {
+    /// Ring the doorbell of an endpoint of a host device, starting its thread if it has none.
+    pub(super) fn wake(&mut self, slot: usize, dci: usize) {
+        let me = self.me.clone();
+        let worker = self.workers.entry((slot, dci)).or_insert_with(|| {
+            let (doorbell, rung) = channel();
+            let epoch = Arc::new(AtomicU64::new(0));
+            let mine = epoch.clone();
+            std::thread::spawn(move || run(me, rung, mine, slot, dci));
+            Worker { doorbell, epoch }
+        });
+        let _ = worker.doorbell.send(());
+    }
+
+    /// Make an endpoint's thread forget what it is doing.
+    pub(super) fn cancel(&mut self, slot: usize, dci: usize) {
+        if let Some(w) = self.workers.get(&(slot, dci)) {
+            w.epoch.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// End the threads of a slot's endpoints.
+    pub(super) fn retire(&mut self, slot: usize) {
+        self.workers.retain(|&(s, _), _| s != slot);
+    }
+
+    fn endpoint_state(&self, slot: usize, dci: usize) -> u32 {
+        let out = self.out_ctx(slot);
+        if out == 0 {
+            0
+        } else {
+            self.mread32(out + 0x20 * dci as u64) & 7
+        }
+    }
+
+    fn halt(&mut self, slot: usize, dci: usize) {
+        let out = self.out_ctx(slot);
+        if out != 0 {
+            let w = self.mread32(out + 0x20 * dci as u64);
+            self.mwrite32(out + 0x20 * dci as u64, (w & !7) | 2);
+        }
+    }
+
+    /// Take the next complete transfer off an endpoint's ring, if there is one.
+    fn next_job(&mut self, slot: usize, dci: usize) -> Option<Job> {
+        let s = &self.slots[slot];
+        if !s.enabled || self.usbcmd & 1 == 0 {
+            return None;
+        }
+        let mut ring = s.eps[dci];
+        let Some(Attached::Host(device)) = &self.devs[s.port] else { return None };
+        let device = device.clone();
+        if !ring.valid || self.endpoint_state(slot, dci) == 2 {
+            return None;
+        }
+        let control = dci == 1;
+        let (mut setup, mut data, mut status) = (None, Vec::new(), None);
+        for count in 0.. {
+            // Not all written yet: the guest will ring again.
+            let (addr, d) = self.fetch(&mut ring)?;
+            ring.deq += 16;
+            let trb = Trb { addr, d };
+            let chained = d[3] & CHAIN != 0;
+            if count >= MAX_TRBS {
+                return None;
+            }
+            match trb.kind() {
+                TRB_SETUP if control => setup = Some(trb),
+                TRB_STATUS if control => {
+                    status = Some(trb);
+                    break;
+                }
+                TRB_NORMAL | TRB_DATA | TRB_NOOP => {
+                    data.push(trb);
+                    if !control && !chained {
+                        break;
+                    }
+                }
+                _ => {
+                    if !control && !chained {
+                        break;
+                    }
+                }
+            }
+        }
+        let input = match &setup {
+            Some(t) => t.d[0] & 0x80 != 0,
+            None => dci & 1 == 1,
+        };
+        let total: usize = data.iter().map(Trb::len).sum();
+        if total > MAX_TRANSFER {
+            return None;
+        }
+        let wanted = setup.as_ref().map_or(total, |t| (t.d[1] >> 16) as usize);
+        let mut buffer = vec![0; if input { wanted.min(total) } else { total }];
+        if !input {
+            let mut at = 0;
+            for trb in &data {
+                let n = trb.len();
+                if trb.d[3] & IMMEDIATE != 0 {
+                    let bytes = trb.pointer().to_le_bytes();
+                    let n = n.min(8);
+                    buffer[at..at + n].copy_from_slice(&bytes[..n]);
+                } else {
+                    self.mread(trb.pointer(), &mut buffer[at..at + n]);
+                }
+                at += n;
+            }
+        }
+        let interrupt = {
+            let out = self.out_ctx(slot);
+            let kind = if out == 0 { 0 } else { (self.mread32(out + 0x20 * dci as u64 + 4) >> 3) & 7 };
+            kind == 3 || kind == 7
+        };
+        let endpoint = (dci / 2) as u8 | if dci & 1 == 1 { 0x80 } else { 0 };
+        Some(Job { device, setup, data, status, after: ring, buffer, endpoint, interrupt })
+    }
+
+    /// Report what became of a job to the guest.
+    fn finish(&mut self, slot: usize, dci: usize, job: Job, outcome: Outcome) {
+        if let Some(t) = job.setup.filter(|t| t.d[3] & INTERRUPT_ON_COMPLETION != 0) {
+            self.xfer_event(t.addr, CC_SUCCESS, 0, dci, slot, false);
+        }
+        let moved = match outcome {
+            Outcome::Done(n) => n,
+            Outcome::Stall | Outcome::Failed => {
+                let code = if outcome == Outcome::Stall { CC_STALL } else { CC_USB_TRANSACTION };
+                // The ring stays here; the guest resets the endpoint and says where to go on.
+                if let Some(t) = job.data.first().or(job.status.as_ref()) {
+                    self.xfer_event(t.addr, code, t.len() as u32, dci, slot, false);
+                }
+                self.halt(slot, dci);
+                return;
+            }
+        };
+        let input = match &job.setup {
+            Some(t) => t.d[0] & 0x80 != 0,
+            None => dci & 1 == 1,
+        };
+        let (mut at, mut short) = (0, false);
+        for (i, t) in job.data.iter().enumerate() {
+            let used = t.len().min(moved - at);
+            if input && used != 0 {
+                self.mwrite(t.pointer(), &job.buffer[at..at + used]);
+            }
+            at += used;
+            let residual = (t.len() - used) as u32;
+            let flags = t.d[3];
+            if !short && used < t.len() {
+                short = true;
+                if flags & (INTERRUPT_ON_SHORT | INTERRUPT_ON_COMPLETION) != 0 {
+                    self.xfer_event(t.addr, CC_SHORT, residual, dci, slot, false);
+                }
+            } else if flags & INTERRUPT_ON_COMPLETION != 0 && (!short || i + 1 == job.data.len()) {
+                let code = if short { CC_SHORT } else { CC_SUCCESS };
+                self.xfer_event(t.addr, code, residual, dci, slot, false);
+            }
+        }
+        if let Some(t) = job.status.filter(|t| t.d[3] & INTERRUPT_ON_COMPLETION != 0) {
+            self.xfer_event(t.addr, CC_SUCCESS, 0, dci, slot, false);
+        }
+        self.slots[slot].eps[dci] = job.after;
+    }
+}
+
+/// Run one job on the device. No lock is held.
+fn perform(job: &mut Job, dci: usize, cancelled: &dyn Fn() -> bool) -> Outcome {
+    if let Some(t) = &job.setup {
+        let mut setup = [0; 8];
+        setup[..4].copy_from_slice(&t.d[0].to_le_bytes());
+        setup[4..].copy_from_slice(&t.d[1].to_le_bytes());
+        job.device.control(setup, &mut job.buffer)
+    } else if dci == 1 || job.data.iter().all(|t| t.kind() == TRB_NOOP) {
+        // Cancelled transfers the guest turned into no-ops.
+        Outcome::Done(0)
+    } else {
+        job.device.transfer(job.endpoint, job.interrupt, &mut job.buffer, cancelled)
+    }
+}
+
+fn run(inner: Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, slot: usize, dci: usize) {
+    while rung.recv().is_ok() {
+        loop {
+            let Some(inner) = inner.upgrade() else { return };
+            let (began, job) = {
+                let mut s = inner.lock().unwrap();
+                (epoch.load(Ordering::SeqCst), s.next_job(slot, dci))
+            };
+            let Some(mut job) = job else { break };
+            let outcome = perform(&mut job, dci, &|| epoch.load(Ordering::SeqCst) != began);
+            let mut s = inner.lock().unwrap();
+            if epoch.load(Ordering::SeqCst) != began {
+                continue;
+            }
+            let outcome = match outcome {
+                Outcome::Done(n) => Outcome::Done(n.min(job.buffer.len())),
+                other => other,
+            };
+            s.finish(slot, dci, job, outcome);
+        }
+    }
+}
