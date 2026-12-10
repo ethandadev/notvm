@@ -21,6 +21,7 @@ extern "C" {
     fn CGLDestroyContext(context: CglObject) -> c_int;
     fn CGLSetCurrentContext(context: CglObject) -> c_int;
     fn CGLGetCurrentContext() -> CglObject;
+    fn glFinish();
     fn glShaderSource(shader: u32, count: c_int, strings: *const *const c_char, lengths: *const c_int);
 }
 
@@ -274,7 +275,13 @@ impl Virgl {
 
     pub fn submit(&mut self, context: u32, commands: &mut [u32]) -> bool {
         let n = commands.len() as c_int;
-        unsafe { (self.f.submit_cmd)(commands.as_mut_ptr() as *mut c_void, context as c_int, n) == 0 }
+        unsafe {
+            let ok = (self.f.submit_cmd)(commands.as_mut_ptr() as *mut c_void, context as c_int, n) == 0;
+            // The guest's context is still current. Wait for its drawing: the picture is read back, and fences are
+            // made, on another context, which does not otherwise see unfinished work.
+            glFinish();
+            ok
+        }
     }
 
     pub fn resource_create(&mut self, mut args: ResourceArgs) -> bool {
