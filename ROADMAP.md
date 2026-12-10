@@ -1,0 +1,115 @@
+# Roadmap
+
+What is wanted, beyond what the [README](README.md) says works today. Ticked items are done; "partly" means usable but
+not finished.
+
+**Next:** sparse disks, snapshots, audio and shared folders, which make it feel like a real app.
+
+## Graphics and display
+
+- [ ] 3D acceleration: guest OpenGL and Vulkan drawn by the Mac's GPU (partly: OpenGL with `NOTVM_3D=1`, no Vulkan)
+- [ ] Metal renderer for the VM window
+- [ ] Dynamic resolution: the guest screen resizes with the window
+- [ ] Retina support: sharp text with proper scaling
+- [ ] Fullscreen
+- [ ] Multiple monitors
+- [ ] High refresh rate: 120 Hz on ProMotion screens (partly: 3D mode only)
+- [ ] Screen recording
+
+## Input
+
+- [ ] Trackpad gestures: smooth scrolling and pinch to zoom
+- [ ] Keyboard layouts: non-US and Unicode input
+- [ ] Shortcut remapping: Command as Super or Ctrl
+- [ ] Seamless mouse with an absolute pointer
+- [ ] Game controllers
+
+## Audio, camera, USB
+
+- [ ] Speakers and microphone with low latency
+- [ ] Webcam: the Mac camera as a USB camera
+- [ ] USB passthrough: drives, security keys and boards (partly: `--usb`, untried with real hardware)
+- [ ] Bluetooth through a USB Bluetooth adapter (untried; the Mac's built-in Bluetooth and Wi-Fi cannot be handed over)
+- [ ] Virtual USB drive from a disk image
+- [ ] Serial ports connected to a socket or a real adapter
+
+## Storage
+
+- [ ] Sparse disks: only what is written takes space, and freed space is given back (TRIM)
+- [ ] Copy-on-write images: many VMs share one base disk
+- [ ] Disk resize
+- [ ] Multiple disks
+- [ ] Hot-plug disks
+- [ ] ISO and CD drive
+- [ ] Import `qcow2`, `vmdk` and raw images
+- [ ] Export a VM as a single file
+- [ ] Disk encryption
+
+## Networking
+
+- [ ] Bridged mode
+- [ ] Host-only network
+- [ ] VM-to-VM network
+- [ ] IPv6 in the NAT
+- [ ] Port forwarding editor while running
+- [ ] Keep working when the Mac's VPN toggles
+- [ ] Network throttling
+- [ ] Packet capture to `pcap`
+
+## State and lifecycle
+
+- [ ] Suspend and resume
+- [ ] Snapshots and a snapshot tree
+- [ ] Instant fork of a running VM
+- [ ] Disposable mode
+- [ ] Autostart at login
+- [ ] Headless mode
+- [ ] Clean shutdown with the power button
+
+## Host integration
+
+- [ ] Shared folders
+- [ ] Two-way clipboard for text and images (partly: text from the Mac can be pasted)
+- [ ] Drag and drop
+- [ ] Optional guest tools installer
+- [ ] Time sync after the Mac sleeps
+- [ ] Guest notifications on macOS
+
+## Performance
+
+- [ ] Fast boot, with the boot time published
+- [ ] Memory ballooning
+- [ ] Near-zero CPU when idle
+- [ ] Multiqueue I/O
+- [ ] I/O threads
+- [ ] Performance or efficiency cores per VM
+- [ ] Battery saver
+- [ ] Live stats
+
+## App and CLI
+
+- [ ] VM library window
+- [ ] Setup wizard that downloads and installs an OS
+- [ ] Settings editor
+- [ ] One-command start (`notvm run arch`)
+- [ ] Control API socket
+- [ ] Menu bar item
+- [ ] Templates
+
+## Guest support
+
+- [ ] Windows 11 ARM
+- [ ] TPM 2.0 and Secure Boot
+- [ ] Ubuntu, Fedora, Debian, NixOS
+- [ ] FreeBSD and OpenBSD
+- [ ] Nested virtualization
+
+## Quality and safety
+
+- [ ] Fuzz testing of the device models
+- [ ] Sandboxing the VMM
+- [ ] Crash reports
+- [ ] GDB stub
+- [ ] CI boot tests
+- [ ] Benchmarks page against UTM and Fusion
+- [ ] Signed releases and Homebrew install
