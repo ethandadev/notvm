@@ -57,6 +57,7 @@ extern "C" {
 
 pub const HV_SYS_REG_MIDR_EL1: u16 = 0xc000;
 pub const HV_SYS_REG_MPIDR_EL1: u16 = 0xc005;
+pub const HV_SYS_REG_ID_AA64DFR0_EL1: u16 = 0xc028;
 pub const HV_SYS_REG_CNTV_CTL_EL0: u16 = 0xdf19;
 pub const HV_SYS_REG_ESR_EL1: u16 = 0xc290;
 pub const HV_SYS_REG_FAR_EL1: u16 = 0xc300;

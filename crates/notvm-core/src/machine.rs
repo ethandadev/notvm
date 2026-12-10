@@ -107,6 +107,11 @@ impl Machine {
         vcpu.set_sys_reg(HV_SYS_REG_MPIDR_EL1, idx as u64).expect("set MPIDR");
         // Present a real Apple core identity (implementer 0x61, part 0x039 = M2 Max "Avalanche") instead of part 0.
         let _ = vcpu.set_sys_reg(HV_SYS_REG_MIDR_EL1, 0x610f_0390);
+        // Announce performance counters (ID_AA64DFR0_EL1.PMUVer = PMUv3), as every real core has them. The
+        // hypervisor leaves the field at zero, which makes the counter registers undefined: Windows' boot loader
+        // reads one without asking and stops there.
+        let dfr0 = vcpu.get_sys_reg(HV_SYS_REG_ID_AA64DFR0_EL1).expect("read ID_AA64DFR0_EL1");
+        vcpu.set_sys_reg(HV_SYS_REG_ID_AA64DFR0_EL1, (dfr0 & !0xf00) | 0x100).expect("set ID_AA64DFR0_EL1");
         ready.send(()).unwrap();
         // NOTVM_WATCHDOG=<secs>: debugging aid. Stops vCPU 0 after N seconds and dumps its registers.
         if idx == 0 {
