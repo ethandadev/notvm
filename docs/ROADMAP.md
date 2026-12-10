@@ -20,11 +20,13 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 
 ## Stage C: KDE Plasma and fast GPU
 - [x] virtio-gpu 2D (`--gpu`): KDE Plasma 6.8 (Wayland) logs in and runs, rendered by the guest's CPU
+- [x] Experimental 3D (`NOTVM_3D=1`): OpenGL through virglrenderer; KWin reports `virgl (Apple M3 Max)`
+- [ ] 3D on by default, once it has had real use in a window
 - [x] Port forwarding (SSH into the guest), pasting into the window
 - [x] Linear framebuffer: UEFI graphics output, `efifb`/`simplefb` in Linux, PNG screenshots
 - [x] Native window with keyboard and captured-mouse input (software presentation)
 - [ ] Metal presentation, guest resolution that follows the window, two-way clipboard
-- [ ] virtio-gpu 3D: blob resources, Venus (Vulkan) to MoltenVK, GL via ANGLE
+- [ ] Vulkan: blob resources, Venus to MoltenVK
 - [ ] Vsync-paced zero-copy present
 
 ## Stage D: Windows 11 ARM

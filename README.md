@@ -27,7 +27,7 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 |-------|------|-------|
 | A | Boot a Linux kernel | **done** - Alpine boots to a shell, 4 vCPUs, PSCI, GICv3 |
 | B | Arch Linux ARM with real devices + UEFI | **in progress** - Arch boots through our UEFI firmware, ACPI and systemd-boot from a PCIe NVMe disk; Intel e1000 NIC with built-in NAT (DHCP, ping, HTTPS work); xHCI USB keyboard and mouse; SMBIOS, RTC, hardware RNG; guest reboot and CPU hotplug |
-| C | Arch + KDE Plasma with GPU acceleration | **in progress** - Plasma 6.8 runs on a 2D virtio-gpu adapter; no 3D acceleration yet |
+| C | Arch + KDE Plasma with GPU acceleration | **in progress** - Plasma 6.8 runs on virtio-gpu; experimental OpenGL acceleration, no Vulkan yet |
 | D | Windows 11 ARM | planned |
 
 ## Quick start
@@ -66,9 +66,19 @@ use the serial console in your terminal, for example `dmesg > /dev/ttyAMA0`. Cli
 Closing the window cuts the power. `--screen 2560x1440` picks another size, and `--screenshot file.png` saves the
 picture once a second without opening a window. The serial console stays in your terminal.
 
-`run-uefi.sh` adds `--gpu`, a virtio-gpu display adapter that desktops such as KDE Plasma (Wayland) need. It is 2D
-only, so the guest renders with its CPU, and it is recognisably virtual hardware: `GPU=0 ./scripts/run-uefi.sh`
-leaves it out.
+`run-uefi.sh` adds `--gpu`, a virtio-gpu display adapter that desktops such as KDE Plasma (Wayland) need. It is
+recognisably virtual hardware: `GPU=0 ./scripts/run-uefi.sh` leaves it out.
+
+By default the adapter is 2D, so the guest renders with its CPU. Experimental 3D acceleration runs the guest's OpenGL
+on the Mac's GPU through [virglrenderer](https://gitlab.freedesktop.org/virgl/virglrenderer):
+
+```sh
+brew install virglrenderer
+NOTVM_3D=1 NOTVM_ARGS="--window" ./scripts/run-uefi.sh
+```
+
+The guest gets OpenGL ES 3.0; there is no Vulkan yet. It also hands guest-controlled drawing commands to the Mac's
+graphics stack, so only use it with a guest you trust.
 
 The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 2222 alarm@127.0.0.1`, `scp -P 2222` and
 editors' remote-SSH modes work (`--forward <host port>:<guest port>` does the same for any TCP port). The port only
