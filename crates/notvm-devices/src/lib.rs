@@ -1,6 +1,7 @@
 //! Device models exposed to the guest.
 pub mod battery;
 pub mod e1000;
+pub mod libusb;
 pub mod nvme;
 pub mod pci;
 pub mod pl011;

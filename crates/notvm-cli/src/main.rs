@@ -26,6 +26,8 @@ struct Args {
     /// (host port, guest port) pairs forwarded to the guest.
     forwards: Vec<(u16, u16)>,
     usb: bool,
+    /// Devices of the Mac to give the guest, by vendor and product ID.
+    usb_devices: Vec<(u16, u16)>,
     gpu: bool,
     timings: bool,
     screen: Option<(u32, u32)>,
@@ -34,8 +36,20 @@ struct Args {
     profile: notvm_core::smbios::HardwareProfile,
 }
 
+fn list_usb() -> ! {
+    match notvm_devices::libusb::list() {
+        Ok(lines) if lines.is_empty() => println!("no USB devices are plugged in"),
+        Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+        Err(e) => {
+            eprintln!("notvm: {e}");
+            std::process::exit(1);
+        }
+    }
+    std::process::exit(0);
+}
+
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--usb <vendor>:<product>|list]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     std::process::exit(2);
 }
 
@@ -56,6 +70,7 @@ fn parse_args() -> Args {
         net: true,
         forwards: Vec::new(),
         usb: true,
+        usb_devices: Vec::new(),
         gpu: false,
         timings: false,
         screen: None,
@@ -77,6 +92,10 @@ fn parse_args() -> Args {
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| usage())),
             "--gpu" => a.gpu = true,
             "--no-usb" => a.usb = false,
+            "--usb" => match val().as_str() {
+                "list" => list_usb(),
+                id => a.usb_devices.push(notvm_devices::libusb::parse_id(id).unwrap_or_else(|| usage())),
+            },
             "--timings" => a.timings = true,
             "--screen" => {
                 let v = val();
@@ -232,7 +251,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Where the window's keyboard and mouse go (nowhere with --no-usb).
     let mut window_input = UsbInput(None);
     if args.usb {
-        let (xhci, input) = Xhci::new(ram.clone(), 32 + boot::PCIE_XHCI_SPI);
+        let (mut xhci, input) = Xhci::new(ram.clone(), 32 + boot::PCIE_XHCI_SPI);
+        for &(vendor, product) in &args.usb_devices {
+            let device = notvm_devices::libusb::UsbDevice::open(vendor, product)?;
+            if !xhci.attach(Arc::new(device)) {
+                return Err("no free USB port for another device".into());
+            }
+        }
         host.add(boot::PCIE_XHCI_DEV as u8, Box::new(xhci));
         window_input = UsbInput(Some(input.clone()));
         // NOTVM_USB_TYPE="text" types text on the virtual USB keyboard (used by tests until a display exists).
