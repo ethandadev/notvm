@@ -5,7 +5,7 @@
 //! display adapter is then 2D only. Everything here must be used from the one thread that created it, because GL
 //! contexts belong to a thread.
 use notvm_core::surface::Surface;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
@@ -29,6 +29,7 @@ const GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
 const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
 const GL_NEAREST: u32 = 0x2600;
 const GL_SYNC_GPU_COMMANDS_COMPLETE: u32 = 0x9117;
+const GL_TIMEOUT_EXPIRED: u32 = 0x911B;
 
 #[link(name = "OpenGL", kind = "framework")]
 extern "C" {
@@ -37,7 +38,6 @@ extern "C" {
     fn CGLDestroyContext(context: CglObject) -> c_int;
     fn CGLSetCurrentContext(context: CglObject) -> c_int;
     fn CGLGetCurrentContext() -> CglObject;
-    fn glFinish();
     fn glFlush();
     fn glFenceSync(condition: u32, flags: u32) -> Sync;
     fn glWaitSync(sync: Sync, flags: u32, timeout: u64);
@@ -281,8 +281,12 @@ pub struct Virgl {
     /// only dropped after the library has let go.
     attached: HashMap<u32, Vec<libc::iovec>>,
     thread_bound: PhantomData<*const ()>,
-    /// Fences after drawing the GPU may not have finished, all of the context `drawing`.
-    pending: Vec<Sync>,
+    /// Fences after drawing and copying the GPU may not have finished, oldest first.
+    pending: VecDeque<Sync>,
+    /// How many fences have ever been made, and how many of them are known to have been passed.
+    issued: u64,
+    passed: u64,
+    /// The context of the drawing submitted last.
     drawing: u32,
     presenter: Presenter,
 }
@@ -336,16 +340,10 @@ impl Virgl {
                 return None;
             }
             let presenter = Presenter { context: presenter, read: 0, draw: 0, textures: HashMap::new() };
-            let (pending, drawing) = (Vec::new(), 0);
-            Some(Virgl {
-                f,
-                fence: 0,
-                attached: HashMap::new(),
-                thread_bound: PhantomData,
-                pending,
-                drawing,
-                presenter,
-            })
+            let pending = VecDeque::new();
+            let attached = HashMap::new();
+            let thread_bound = PhantomData;
+            Some(Virgl { f, fence: 0, attached, thread_bound, pending, issued: 0, passed: 0, drawing: 0, presenter })
         }
     }
 
@@ -387,7 +385,8 @@ impl Virgl {
             let ok = (self.f.submit_cmd)(commands.as_mut_ptr() as *mut c_void, context as c_int, n) == 0;
             // The guest's context is still current. Mark the end of this drawing instead of waiting for it: only
             // those who need to see it do.
-            self.pending.push(glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
+            self.pending.push_back(glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
+            self.issued += 1;
             glFlush();
             ok
         }
@@ -484,8 +483,31 @@ impl Virgl {
         }
     }
 
+    /// A mark after everything submitted and copied so far, for `reached`.
+    pub fn mark(&self) -> u64 {
+        self.issued
+    }
+
+    /// Whether the GPU has finished everything up to `mark`. Does not wait.
+    pub fn reached(&mut self, mark: u64) -> bool {
+        while self.passed < mark {
+            let Some(&sync) = self.pending.front() else { break };
+            // SAFETY: a fence made and flushed by us.
+            unsafe {
+                if glClientWaitSync(sync, 0, 0) == GL_TIMEOUT_EXPIRED {
+                    return false;
+                }
+                glDeleteSync(sync);
+            }
+            self.pending.pop_front();
+            self.passed += 1;
+        }
+        true
+    }
+
     /// Wait for the drawing that has been submitted.
     fn wait(&mut self) {
+        self.passed = self.issued;
         for sync in self.pending.drain(..) {
             // SAFETY: a fence made in `submit`, flushed there. Two seconds at the most.
             unsafe {
@@ -496,7 +518,7 @@ impl Virgl {
     }
 
     /// Copy the part of `resource` that starts at (`x`, `y`) and is as large as `surface` into it, on the GPU. The
-    /// surface is complete when this returns.
+    /// surface is complete once the `mark` made after this has been reached.
     pub fn present(&mut self, resource: u32, x: u32, y: u32, surface: &Surface) -> bool {
         let mut info = ResourceInfo::default();
         // SAFETY: the library fills the structure, whose layout is its own.
@@ -551,7 +573,9 @@ impl Virgl {
             glClearColor(0.0, 0.0, 0.0, 1.0);
             glClear(GL_COLOR_BUFFER_BIT);
             glColorMask(1, 1, 1, 1);
-            glFinish();
+            self.pending.push_back(glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
+            self.issued += 1;
+            glFlush();
             CGLSetCurrentContext(theirs);
         }
         true
@@ -627,6 +651,9 @@ mod tests {
             assert!(gl.upload(all));
             let surface = Surface::new(48, 16).unwrap();
             assert!(gl.present(handle, 8, 4, &surface));
+            let copied = gl.mark();
+            gl.finish();
+            assert!(gl.reached(copied));
             let mut shown = vec![0; 48 * 16];
             surface.read_into(&mut shown);
             let wanted: Vec<u32> = (4..20).flat_map(|y| (8..56).map(move |x| 0x0010_0000 | y << 8 | x)).collect();

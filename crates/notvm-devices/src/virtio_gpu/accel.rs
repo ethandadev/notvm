@@ -51,7 +51,11 @@ impl Engine {
         });
         // A fenced command is answered only once the GPU is done with it.
         if le32(req, 4) & FLAG_FENCE != 0 {
-            gl.finish();
+            if kind == CMD_SUBMIT_3D {
+                self.hold = Some(gl.mark());
+            } else {
+                gl.finish();
+            }
         }
         response(req, status, &body)
     }
@@ -112,8 +116,7 @@ impl Engine {
                 self.hosted.remove(&id).ok_or(ERR_RESOURCE)?;
                 gl.resource_unref(id);
                 if self.scanout.is_some_and(|(s, _)| s == id) {
-                    self.scanout = None;
-                    self.screen.blank_scanout();
+                    self.blank();
                 }
                 Ok(())
             }
@@ -149,15 +152,14 @@ impl Engine {
                     return Err(ERR_PARAMETER);
                 }
                 if id == 0 {
-                    self.scanout = None;
-                    self.screen.blank_scanout();
+                    self.blank();
                     return Ok(());
                 }
                 let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
                 let view = area.clip(r.width, r.height);
                 // As in 2D: a page flip must not blank the screen first.
                 if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
-                    self.screen.blank_scanout();
+                    self.blank();
                 }
                 self.scanout = Some((id, view));
                 // The guest flushes what it wants shown; copying it back from the GPU here too would do it twice.
@@ -249,6 +251,13 @@ impl Engine {
         }
     }
 
+    /// Stop showing the scanout, including frames of it still on their way.
+    fn blank(&mut self) {
+        self.scanout = None;
+        self.held.retain(|(_, held)| !matches!(held, Held::Frame(_)));
+        self.screen.blank_scanout();
+    }
+
     fn host_create(&mut self, gl: &mut Virgl, args: ResourceArgs) -> Result<(), u32> {
         if args.handle == 0 || self.hosted.contains_key(&args.handle) {
             return Err(ERR_RESOURCE);
@@ -270,7 +279,11 @@ impl Engine {
         }
         if self.frames.is_empty() {
             let new = || Surface::new(view.w as usize, view.h as usize).map(Arc::new);
-            self.frames = (0..3).map(|_| new()).collect::<Option<_>>().ok_or(ERR_NO_MEMORY)?;
+            self.frames = (0..4).map(|_| new()).collect::<Option<_>>().ok_or(ERR_NO_MEMORY)?;
+        }
+        // Let no more than two frames queue up behind the GPU.
+        if self.held.iter().filter(|(_, held)| matches!(held, Held::Frame(_))).count() >= 2 {
+            gl.finish();
         }
         // One that is neither on show here nor still being read by the window server, if there is one.
         let spare = |f: &&Arc<Surface>| Arc::strong_count(f) == 1;
@@ -279,13 +292,15 @@ impl Engine {
         if !gl.present(id, view.x, view.y, &frame) {
             return Err(ERR_UNSPEC);
         }
-        self.screen.present(frame);
+        self.held.push_back((gl.mark(), Held::Frame(frame)));
         Ok(true)
     }
 
     /// The cursor is part of the frame, so moving it takes a new one.
     fn redraw(&mut self, gl: &mut Virgl) -> Result<(), u32> {
-        if self.screen.surface().is_some() {
+        let showing_frames =
+            self.screen.surface().is_some() || self.held.iter().any(|(_, held)| matches!(held, Held::Frame(_)));
+        if showing_frames {
             self.hand_over(gl)?;
         }
         Ok(())

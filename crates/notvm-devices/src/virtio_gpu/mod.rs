@@ -11,8 +11,10 @@ use notvm_core::mem::GuestRam;
 use notvm_core::surface::Surface;
 use notvm_hv::Gic;
 use std::collections::HashMap;
-use std::sync::mpsc::{channel, Sender};
+use std::collections::VecDeque;
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 mod accel;
 mod edid;
@@ -112,6 +114,18 @@ struct Engine {
     refresh: u32,
     /// Surfaces that frames drawn by the GPU are copied into, in turn.
     frames: Vec<Arc<Surface>>,
+    /// Set by a command whose effect may only be told once the GPU has reached this mark.
+    hold: Option<u64>,
+    /// What waits for the GPU, oldest first.
+    held: VecDeque<(u64, Held)>,
+}
+
+/// Something to do once the GPU is far enough.
+enum Held {
+    /// Answer a fenced command.
+    Reply { queue: usize, head: u16, response: Vec<(u64, u32)>, reply: Vec<u8> },
+    /// Show a frame that is being copied.
+    Frame(Arc<Surface>),
 }
 
 fn le32(b: &[u8], at: usize) -> u32 {
@@ -177,19 +191,49 @@ impl Engine {
                 Some(gl) => self.execute_3d(gl, &request),
                 None => self.execute(&request),
             };
-            let written = self.respond(&response, &reply);
-            let slot = queue.used + 4 + (queue.next_used % queue.size) as u64 * 8;
-            if self.ram.contains(slot, 8) && self.ram.contains(queue.used, 4) {
-                self.ram.write(slot, &(head as u32).to_le_bytes());
-                self.ram.write(slot + 4, &written.to_le_bytes());
-                // The entry must be visible before the index that publishes it.
-                std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-                self.ram.write(queue.used + 2, &queue.next_used.wrapping_add(1).to_le_bytes());
-            }
             self.queues[q].next_avail = queue.next_avail.wrapping_add(1);
-            self.queues[q].next_used = queue.next_used.wrapping_add(1);
-            any = true;
+            match self.hold.take() {
+                Some(mark) => self.held.push_back((mark, Held::Reply { queue: q, head, response, reply })),
+                None => {
+                    self.complete(q, head, &response, &reply);
+                    any = true;
+                }
+            }
+            if let Some(gl) = gl.as_deref_mut() {
+                any |= self.settle(gl);
+            }
         }
+    }
+
+    /// Give request `head` of queue `q` back to the guest, with its answer.
+    fn complete(&mut self, q: usize, head: u16, response: &[(u64, u32)], reply: &[u8]) {
+        let queue = self.queues[q];
+        let written = self.respond(response, reply);
+        let slot = queue.used + 4 + (queue.next_used % queue.size) as u64 * 8;
+        if self.ram.contains(slot, 8) && self.ram.contains(queue.used, 4) {
+            self.ram.write(slot, &(head as u32).to_le_bytes());
+            self.ram.write(slot + 4, &written.to_le_bytes());
+            // The entry must be visible before the index that publishes it.
+            std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+            self.ram.write(queue.used + 2, &queue.next_used.wrapping_add(1).to_le_bytes());
+        }
+        self.queues[q].next_used = queue.next_used.wrapping_add(1);
+    }
+
+    /// Do what the GPU has become ready for. True if the guest has to be interrupted.
+    fn settle(&mut self, gl: &mut Virgl) -> bool {
+        let mut any = false;
+        while self.held.front().is_some_and(|&(mark, _)| gl.reached(mark)) {
+            match self.held.pop_front() {
+                Some((_, Held::Reply { queue, head, response, reply })) => {
+                    self.complete(queue, head, &response, &reply);
+                    any = true;
+                }
+                Some((_, Held::Frame(frame))) => self.screen.present(frame),
+                None => break,
+            }
+        }
+        any
     }
 
     fn u16_at(&self, addr: u64) -> u16 {
@@ -483,6 +527,8 @@ impl VirtioGpu {
             cursor_resource: 0,
             refresh: 60,
             frames: Vec::new(),
+            hold: None,
+            held: VecDeque::new(),
         }));
         let irq = Arc::new(Mutex::new(Irq { isr: 0, line }));
         // Commands copy whole screens, so they run off the vCPU thread that rang the doorbell.
@@ -493,21 +539,31 @@ impl VirtioGpu {
             // GL contexts belong to a thread, so the renderer is created and used only here.
             let mut gl = if want_3d { Virgl::new() } else { None };
             let _ = started.send(gl.is_some());
-            while let Ok(work) = doorbell.recv() {
-                match work {
-                    Work::Reset => {
+            loop {
+                // While something waits for the GPU, look at it again and again.
+                let work = if worker.lock().unwrap().held.is_empty() {
+                    doorbell.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                } else {
+                    doorbell.recv_timeout(Duration::from_micros(100))
+                };
+                let raise = match work {
+                    Ok(Work::Reset) => {
                         if let Some(gl) = &mut gl {
                             gl.reset();
                         }
-                        worker.lock().unwrap().hosted.clear();
+                        let mut engine = worker.lock().unwrap();
+                        engine.hosted.clear();
+                        engine.held.clear();
+                        false
                     }
-                    Work::Queue(q) => {
-                        if worker.lock().unwrap().run_queue(q, gl.as_mut()) {
-                            let mut irq = interrupt.lock().unwrap();
-                            irq.isr |= 1;
-                            (irq.line)(true);
-                        }
-                    }
+                    Ok(Work::Queue(q)) => worker.lock().unwrap().run_queue(q, gl.as_mut()),
+                    Err(RecvTimeoutError::Timeout) => gl.as_mut().is_some_and(|gl| worker.lock().unwrap().settle(gl)),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
+                if raise {
+                    let mut irq = interrupt.lock().unwrap();
+                    irq.isr |= 1;
+                    (irq.line)(true);
                 }
             }
         });
