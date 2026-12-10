@@ -202,9 +202,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
         host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
     }
+    // Where the window's keyboard and mouse go (nowhere with --no-usb).
+    let mut window_input = UsbInput(None);
     if args.usb {
         let (xhci, input) = Xhci::new(ram.clone(), 32 + boot::PCIE_XHCI_SPI);
         host.add(boot::PCIE_XHCI_DEV as u8, Box::new(xhci));
+        window_input = UsbInput(Some(input.clone()));
         // NOTVM_USB_TYPE="text" types text on the virtual USB keyboard (used by tests until a display exists).
         if let Ok(text) = std::env::var("NOTVM_USB_TYPE") {
             std::thread::spawn(move || usb_type(input, &text));
@@ -281,7 +284,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(0);
         });
         let close_uart = uart.clone();
-        notvm_display::run(fb, "notvm", move || {
+        notvm_display::run(fb, "notvm", window_input, move || {
             // Closing the window is like cutting the power.
             close_uart.lock().unwrap().flush();
             restore_terminal();
@@ -293,6 +296,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     restore_terminal();
     drop(vm);
     Ok(())
+}
+
+/// The window's input, delivered to the virtual USB keyboard and mouse.
+struct UsbInput(Option<notvm_devices::xhci::XhciInput>);
+
+impl notvm_display::Input for UsbInput {
+    fn key(&self, usage: u8, down: bool) {
+        if let Some(usb) = &self.0 {
+            usb.key(usage, down);
+        }
+    }
+
+    fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8) {
+        if let Some(usb) = &self.0 {
+            usb.mouse(dx, dy, buttons, wheel);
+        }
+    }
 }
 
 /// Write the screen to `path` as PNG, replacing the file in one step so readers never see half a picture.
