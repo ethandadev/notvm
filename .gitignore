@@ -5,3 +5,7 @@
 *.raw
 /artifacts/
 .DS_Store
+
+# Personal session notes
+GOODNIGHT_LOG.md
+MORNING_SUMMARY.md
