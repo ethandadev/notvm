@@ -42,6 +42,9 @@ struct Cq {
     active: bool,
 }
 
+const CC_SHN: u32 = 3 << 14;
+const CSTS_SHST_COMPLETE: u32 = 2 << 2;
+
 pub struct Nvme {
     cfg: PciConfig,
     ram: Arc<GuestRam>,
@@ -461,6 +464,11 @@ impl PciFunction for Nvme {
                     (true, false) => self.reset(),
                     _ => {}
                 }
+                // CC.SHN: shutdown notification. Make the data durable, then report CSTS.SHST = complete.
+                if self.cc & CC_SHN != 0 {
+                    let _ = self.disk.sync_data();
+                    self.csts |= CSTS_SHST_COMPLETE;
+                }
             }
             0x24 => self.aqa = val as u32,
             0x28 => {
@@ -498,5 +506,24 @@ impl PciFunction for Nvme {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_notification_completes() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-shn-{}", std::process::id()));
+        let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let mut n = Nvme::new(ram, disk, 40, "model", "serial", 1 << 20).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        n.bar_write(0, 0x14, 4, 1);
+        n.bar_write(0, 0x14, 4, 1 | 1 << 14);
+        assert_eq!(n.bar_read(0, 0x1c, 4), 1 | u64::from(CSTS_SHST_COMPLETE));
+        n.bar_write(0, 0x14, 4, 0); // reset clears the shutdown status
+        assert_eq!(n.bar_read(0, 0x1c, 4), 0);
     }
 }
