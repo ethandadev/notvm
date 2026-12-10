@@ -1,3 +1,4 @@
+mod snapshot;
 mod supervisor;
 
 use notvm_core::bus::Bus;
@@ -50,6 +51,7 @@ fn list_usb() -> ! {
 
 fn usage() -> ! {
     eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--usb <vendor>:<product>|list]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("       notvm snapshot <disk> save|restore|delete|list [name]");
     std::process::exit(2);
 }
 
@@ -158,6 +160,10 @@ fn restore_terminal() {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut words = std::env::args().skip(1);
+    if words.next().as_deref() == Some("snapshot") {
+        snapshot::command(&words.collect::<Vec<_>>());
+    }
     supervisor::enter(); // returns only in the process that runs the VM
     let args = parse_args();
     notvm_core::timing::init(args.timings);
@@ -223,7 +229,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut host = PciHost::default();
     if let Some(path) = &args.disk {
-        let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+        let file = snapshot::open_locked(path.as_ref())?;
         let nvme = Nvme::new(
             ram.clone(),
             file,

@@ -92,6 +92,19 @@ Override the identity (DMI, disk model, MAC) with `--profile docs/profile.exampl
 
 Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
 
+## Snapshots
+
+With the VM shut down, save its disk and go back to it later. A snapshot is instant and takes space only as the two
+drift apart.
+
+```sh
+./target/release/notvm snapshot artifacts/arch-uefi.img save before-update
+./target/release/notvm snapshot artifacts/arch-uefi.img list
+./target/release/notvm snapshot artifacts/arch-uefi.img restore before-update
+```
+
+`restore` keeps what the disk was as the snapshot `before-restore`. A running VM cannot be saved yet.
+
 ## Disk space
 
 The disk file only takes the space the guest has written. To give back what the guest has since deleted, run this in
