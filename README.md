@@ -92,6 +92,16 @@ Override the identity (DMI, disk model, MAC) with `--profile docs/profile.exampl
 
 Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
 
+## Debian and Ubuntu
+
+```sh
+./scripts/fetch-distro.py debian && ./scripts/run-distro.sh debian
+./scripts/fetch-distro.py ubuntu && ./scripts/run-distro.sh ubuntu
+```
+
+These download the official arm64 cloud images (Debian 13, Ubuntu 26.04), check them and boot them. They are server
+systems without a desktop. The firmware is built as for Arch (`scripts/build-firmware.sh`).
+
 ## USB devices
 
 `--usb` hands a device of your Mac to the guest (`brew install libusb` first):

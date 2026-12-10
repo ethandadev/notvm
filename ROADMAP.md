@@ -41,7 +41,7 @@ not finished.
 - [ ] Multiple disks
 - [ ] Hot-plug disks
 - [ ] ISO and CD drive
-- [ ] Import `qcow2`, `vmdk` and raw images
+- [ ] Import `qcow2`, `vmdk` and raw images (partly: raw, and the `qcow2` cloud images that are fetched)
 - [ ] Export a VM as a single file
 - [ ] Disk encryption
 
@@ -100,7 +100,7 @@ not finished.
 
 - [ ] Windows 11 ARM
 - [ ] TPM 2.0 and Secure Boot
-- [ ] Ubuntu, Fedora, Debian, NixOS
+- [ ] Ubuntu, Fedora, Debian, NixOS (partly: the Debian and Ubuntu server images boot)
 - [ ] FreeBSD and OpenBSD
 - [ ] Nested virtualization
 
