@@ -103,6 +103,9 @@
 
   # OEM identity stamped into the RSDP/XSDT that the ACPI table driver builds (matches acpi.rs).
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemId|"LENOVO"
+  # Shown before the OS takes over; the booted OS gets the profile's values (see NotvmTablesDxe).
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVendor|L"LENOVO"
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareRevision|0x00010032
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemTableId|0x202048334e2d5054
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemRevision|0x00000001
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultCreatorId|0x4C544E49
@@ -146,7 +149,7 @@
   gEfiMdeModulePkgTokenSpaceGuid.PcdSerialRegisterBase|0x0
 
 [PcdsDynamicHii]
-  gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|L"Timeout"|gEfiGlobalVariableGuid|0x0|5
+  gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|L"Timeout"|gEfiGlobalVariableGuid|0x0|1
 
 [PcdsDynamicDefault.common]
   #
@@ -194,6 +197,15 @@
   #
   ArmVirtPkg/KvmtoolPlatformDxe/KvmtoolPlatformDxe.inf
   OvmfPkg/VirtioNetDxe/VirtioNet.inf
+
+  #
+  # Storage and input on our PCI devices: NVMe, xHCI + USB keyboard/mass storage
+  #
+  MdeModulePkg/Bus/Pci/NvmExpressDxe/NvmExpressDxe.inf
+  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
+  MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
+  MdeModulePkg/Bus/Usb/UsbKbDxe/UsbKbDxe.inf
+  MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassStorageDxe.inf
 
   #
   # PCI support

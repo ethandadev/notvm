@@ -1,14 +1,14 @@
 #!/bin/sh
 # Build the notvm UEFI firmware (EDK2 platform in firmware/NotvmVirt.dsc).
 #
-#   scripts/build-firmware.sh [DEBUG|RELEASE]
+#   scripts/build-firmware.sh [RELEASE|DEBUG]      (default RELEASE; DEBUG logs verbosely on the serial port)
 #
 # Requires an EDK2 checkout with submodules and BaseTools built (see docs/firmware.md).
 # Default checkout: artifacts/edk2-src (override with EDK2_DIR). Output: artifacts/notvm-efi.fd
 set -e
 cd "$(dirname "$0")/.."
 ROOT=$PWD
-TARGET=${1:-DEBUG}
+TARGET=${1:-RELEASE}
 EDK2_DIR=${EDK2_DIR:-$ROOT/artifacts/edk2-src}
 [ -f "$EDK2_DIR/edksetup.sh" ] || { echo "EDK2 not found at $EDK2_DIR (set EDK2_DIR)"; exit 1; }
 export PATH=/opt/homebrew/opt/llvm/bin:$PATH

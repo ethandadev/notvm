@@ -14,13 +14,25 @@
 //! ...   payloads, each 8-byte aligned
 //! ```
 //! Kinds: `1` = one ACPI table; `2` = SMBIOS 3 entry point (24 bytes) immediately followed by the structure
-//! table, which the entry point addresses absolutely.
+//! table, which the entry point addresses absolutely; `3` = EFI firmware identity (u32 revision followed by a
+//! NUL-terminated UTF-16LE vendor name), applied to the EFI system table so it matches the SMBIOS BIOS vendor.
 use crate::smbios::{self, HardwareProfile};
 
 pub const MAGIC: &[u8; 4] = b"NVTB";
 pub const VERSION: u32 = 1;
 pub const KIND_ACPI: u32 = 1;
 pub const KIND_SMBIOS3: u32 = 2;
+pub const KIND_FIRMWARE_ID: u32 = 3;
+/// EFI `FirmwareRevision` (major.minor in the high/low halves), matching SMBIOS type 0 release 1.50.
+const FIRMWARE_REVISION: u32 = 0x0001_0032;
+
+fn firmware_id(profile: &HardwareProfile) -> Vec<u8> {
+    let mut v = FIRMWARE_REVISION.to_le_bytes().to_vec();
+    for u in profile.bios_vendor.encode_utf16().chain(Some(0)) {
+        v.extend_from_slice(&u.to_le_bytes());
+    }
+    v
+}
 
 fn align8(v: &mut Vec<u8>) {
     while !v.len().is_multiple_of(8) {
@@ -30,7 +42,7 @@ fn align8(v: &mut Vec<u8>) {
 
 /// Build a pack that will live at guest-physical address `base`.
 pub fn build(acpi: &[Vec<u8>], profile: &HardwareProfile, base: u64) -> Vec<u8> {
-    let count = acpi.len() + 1;
+    let count = acpi.len() + 2;
     let mut offsets = Vec::new();
     let mut off = 16 + 12 * count;
     off = off.div_ceil(8) * 8;
@@ -38,6 +50,9 @@ pub fn build(acpi: &[Vec<u8>], profile: &HardwareProfile, base: u64) -> Vec<u8> 
         offsets.push(off);
         off += t.len().div_ceil(8) * 8;
     }
+    let id = firmware_id(profile);
+    let id_off = off;
+    off += id.len().div_ceil(8) * 8;
     let smbios_off = off;
     let (entry, table) = smbios::build(profile, base + (smbios_off + 24) as u64);
     assert_eq!(entry.len(), 24, "SMBIOS 3 entry point is 24 bytes");
@@ -52,6 +67,9 @@ pub fn build(acpi: &[Vec<u8>], profile: &HardwareProfile, base: u64) -> Vec<u8> 
             pack.extend_from_slice(&v.to_le_bytes());
         }
     }
+    for v in [KIND_FIRMWARE_ID, id_off as u32, id.len() as u32] {
+        pack.extend_from_slice(&v.to_le_bytes());
+    }
     for v in [KIND_SMBIOS3, smbios_off as u32, (entry.len() + table.len()) as u32] {
         pack.extend_from_slice(&v.to_le_bytes());
     }
@@ -60,6 +78,9 @@ pub fn build(acpi: &[Vec<u8>], profile: &HardwareProfile, base: u64) -> Vec<u8> 
         assert_eq!(pack.len(), *o);
         pack.extend_from_slice(t);
     }
+    align8(&mut pack);
+    assert_eq!(pack.len(), id_off);
+    pack.extend_from_slice(&id);
     align8(&mut pack);
     assert_eq!(pack.len(), smbios_off);
     pack.extend_from_slice(&entry);
@@ -90,7 +111,7 @@ mod tests {
         let p = pack();
         assert_eq!(&p[0..4], MAGIC);
         assert_eq!(u32_at(&p, 4), VERSION);
-        assert_eq!(u32_at(&p, 8), 7); // six ACPI tables + SMBIOS
+        assert_eq!(u32_at(&p, 8), 8); // six ACPI tables + firmware identity + SMBIOS
         assert_eq!(u32_at(&p, 12) as usize, p.len());
         assert_eq!(p.len() % 8, 0);
     }
@@ -100,7 +121,7 @@ mod tests {
         let p = pack();
         for i in 0..u32_at(&p, 8) as usize {
             let (kind, off, len) = (u32_at(&p, 16 + 12 * i), u32_at(&p, 20 + 12 * i), u32_at(&p, 24 + 12 * i));
-            assert!(kind == KIND_ACPI || kind == KIND_SMBIOS3);
+            assert!([KIND_ACPI, KIND_SMBIOS3, KIND_FIRMWARE_ID].contains(&kind));
             assert_eq!(off % 8, 0);
             assert!((off + len) as usize <= p.len());
         }
@@ -125,13 +146,23 @@ mod tests {
     #[test]
     fn smbios_entry_addresses_its_table_inside_the_pack() {
         let p = pack();
-        let off = u32_at(&p, 20 + 12 * 6) as usize;
-        let len = u32_at(&p, 24 + 12 * 6) as usize;
+        let off = u32_at(&p, 20 + 12 * 7) as usize;
+        let len = u32_at(&p, 24 + 12 * 7) as usize;
         let e = &p[off..off + 24];
         assert_eq!(&e[0..5], b"_SM3_");
         let table_len = u32::from_le_bytes(e[12..16].try_into().unwrap()) as usize;
         let table_addr = u64::from_le_bytes(e[16..24].try_into().unwrap());
         assert_eq!(table_addr, BASE + (off + 24) as u64);
         assert_eq!(24 + table_len, len);
+    }
+
+    #[test]
+    fn firmware_identity_follows_the_profile() {
+        let prof = HardwareProfile { bios_vendor: "ACME".into(), ..Default::default() };
+        let p = build(&acpi::tables(1), &prof, BASE);
+        let (kind, off, len) = (u32_at(&p, 16 + 12 * 6), u32_at(&p, 20 + 12 * 6), u32_at(&p, 24 + 12 * 6));
+        assert_eq!(kind, KIND_FIRMWARE_ID);
+        let b = &p[off as usize..(off + len) as usize];
+        assert_eq!(&b[4..], b"A\0C\0M\0E\0\0\0");
     }
 }
