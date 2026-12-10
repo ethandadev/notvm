@@ -16,11 +16,11 @@ pub const TCP_ACK: u8 = 0x10;
 /// Internet checksum over `data`, continuing from partial sum `init`.
 pub fn checksum(data: &[u8], init: u32) -> u16 {
     let mut sum = init;
-    let mut chunks = data.chunks_exact(2);
-    for c in &mut chunks {
-        sum += u16::from_be_bytes([c[0], c[1]]) as u32;
+    let (words, rest) = data.as_chunks::<2>();
+    for w in words {
+        sum += u16::from_be_bytes(*w) as u32;
     }
-    if let [b] = chunks.remainder() {
+    if let [b] = rest {
         sum += (*b as u32) << 8;
     }
     while sum >> 16 != 0 {
