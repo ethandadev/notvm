@@ -36,6 +36,8 @@ struct Args {
     share: Option<(String, bool)>,
     /// Devices of the Mac to give the guest, by vendor and product ID.
     usb_devices: Vec<(u16, u16)>,
+    /// Image files to give the guest as USB drives.
+    usb_images: Vec<String>,
     gpu: bool,
     timings: bool,
     screen: Option<(u32, u32)>,
@@ -57,7 +59,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|list [name]");
     std::process::exit(2);
 }
@@ -83,6 +85,7 @@ fn parse_args() -> Args {
         audio: true,
         share: None,
         usb_devices: Vec::new(),
+        usb_images: Vec::new(),
         gpu: false,
         timings: false,
         screen: None,
@@ -112,6 +115,7 @@ fn parse_args() -> Args {
                 "list" => list_usb(),
                 id => a.usb_devices.push(notvm_devices::libusb::parse_id(id).unwrap_or_else(|| usage())),
             },
+            "--usb-image" => a.usb_images.push(val()),
             "--timings" => a.timings = true,
             "--screen" => {
                 let v = val();
@@ -282,6 +286,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for &(vendor, product) in &args.usb_devices {
             let device = notvm_devices::libusb::UsbDevice::open(vendor, product)?;
             if !xhci.attach(Arc::new(device)) {
+                return Err("no free USB port for another device".into());
+            }
+        }
+        for path in &args.usb_images {
+            let drive = notvm_devices::usb_disk::UsbDisk::open(path.as_ref()).map_err(|e| format!("{path}: {e}"))?;
+            if !xhci.attach(Arc::new(drive)) {
                 return Err("no free USB port for another device".into());
             }
         }

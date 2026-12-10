@@ -30,7 +30,7 @@ not finished.
 - [ ] Webcam: the Mac camera as a USB camera
 - [ ] USB passthrough: drives, security keys and boards (partly: `--usb`, untried with real hardware)
 - [ ] Bluetooth through a USB Bluetooth adapter (untried; the Mac's built-in Bluetooth and Wi-Fi cannot be handed over)
-- [ ] Virtual USB drive from a disk image
+- [x] Virtual USB drive from a disk image
 - [ ] Serial ports connected to a socket or a real adapter
 
 ## Storage
@@ -40,7 +40,7 @@ not finished.
 - [ ] Disk resize
 - [ ] Multiple disks
 - [ ] Hot-plug disks
-- [ ] ISO and CD drive
+- [x] ISO and CD drive (as a USB CD drive; the guest must be restarted to change discs)
 - [ ] Import `qcow2`, `vmdk` and raw images (partly: raw, and the `qcow2` cloud images that are fetched)
 - [ ] Export a VM as a single file
 - [ ] Disk encryption

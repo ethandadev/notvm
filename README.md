@@ -168,6 +168,15 @@ NOTVM_ARGS="--window --usb 1234:abcd" ./scripts/run-uefi.sh
 Devices that macOS has a driver for (drives, serial adapters, keyboards) need to be ejected first and notvm run with
 `sudo`. Webcams and audio devices do not work yet, and devices must be plugged in before the guest starts.
 
+## Drives from image files
+
+```sh
+NOTVM_ARGS="--window --usb-image installer.iso --usb-image stick.img" ./scripts/run-uefi.sh
+```
+
+Each file appears as a USB drive: an `.iso` as a read-only CD, anything else as a disk the guest can write. The
+firmware can boot from them, and no guest needs a driver beyond what it ships with.
+
 ## Project layout
 
 ```

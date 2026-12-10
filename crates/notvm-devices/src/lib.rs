@@ -7,6 +7,7 @@ pub mod nvme;
 pub mod pci;
 pub mod pl011;
 pub mod pl031;
+pub mod usb_disk;
 pub mod virgl;
 pub mod virtio_gpu;
 pub mod virtiofs;
