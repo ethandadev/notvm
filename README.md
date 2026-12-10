@@ -53,6 +53,18 @@ Or boot it like a physical machine, through UEFI and ACPI (build steps in [docs/
 ./scripts/build-firmware.sh && ./scripts/make-uefi-disk.py && ./scripts/run-uefi.sh
 ```
 
+### With a screen
+
+Add a window to either boot path:
+
+```sh
+NOTVM_ARGS="--window" ./scripts/run-uefi.sh
+```
+
+Typing goes to the guest. Click in the window to capture the mouse and press Control+Command to release it.
+Closing the window cuts the power. `--screen 2560x1440` picks another size, and `--screenshot file.png` saves the
+picture once a second without opening a window. The serial console stays in your terminal.
+
 Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
 (see [docs/stealth.md](docs/stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
 Override the identity (DMI, disk model, MAC) with `--profile docs/profile.example`.
