@@ -92,6 +92,11 @@ Override the identity (DMI, disk model, MAC) with `--profile docs/profile.exampl
 
 Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
 
+## Sound
+
+The guest has an Intel HD Audio card that plays through the Mac's current output. There is no microphone yet, and
+`--no-audio` leaves the card out.
+
 ## Snapshots
 
 With the VM shut down, save its disk and go back to it later. A snapshot is instant and takes space only as the two

@@ -6,6 +6,7 @@ use notvm_core::fb::Framebuffer;
 use notvm_core::machine::Machine;
 use notvm_core::{boot, mem};
 use notvm_devices::e1000::E1000;
+use notvm_devices::hda::Hda;
 use notvm_devices::nvme::Nvme;
 use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO_BASE, MMIO_SIZE};
 use notvm_devices::pl011::Pl011;
@@ -27,6 +28,7 @@ struct Args {
     /// (host port, guest port) pairs forwarded to the guest.
     forwards: Vec<(u16, u16)>,
     usb: bool,
+    audio: bool,
     /// Devices of the Mac to give the guest, by vendor and product ID.
     usb_devices: Vec<(u16, u16)>,
     gpu: bool,
@@ -50,7 +52,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--usb <vendor>:<product>|list]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--no-audio] [--usb <vendor>:<product>|list]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|list [name]");
     std::process::exit(2);
 }
@@ -72,6 +74,7 @@ fn parse_args() -> Args {
         net: true,
         forwards: Vec::new(),
         usb: true,
+        audio: true,
         usb_devices: Vec::new(),
         gpu: false,
         timings: false,
@@ -94,6 +97,7 @@ fn parse_args() -> Args {
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| usage())),
             "--gpu" => a.gpu = true,
             "--no-usb" => a.usb = false,
+            "--no-audio" => a.audio = false,
             "--usb" => match val().as_str() {
                 "list" => list_usb(),
                 id => a.usb_devices.push(notvm_devices::libusb::parse_id(id).unwrap_or_else(|| usage())),
@@ -196,6 +200,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.gpu {
         pcie_irqs.push((boot::PCIE_GPU_DEV, boot::PCIE_GPU_SPI));
     }
+    if args.audio {
+        pcie_irqs.push((boot::PCIE_AUDIO_DEV, boot::PCIE_AUDIO_SPI));
+    }
     notvm_core::timing::mark("RAM mapped");
     // Firmware boots get our ACPI tables and SMBIOS data through a table pack in RAM (see `tablepack`).
     let pack = args.firmware.as_ref().map(|_| {
@@ -270,6 +277,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(text) = std::env::var("NOTVM_USB_TYPE") {
             std::thread::spawn(move || usb_type(input, &text));
         }
+    }
+    if args.audio {
+        let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_AUDIO_SPI, level));
+        host.add(boot::PCIE_AUDIO_DEV as u8, Box::new(Hda::new(ram.clone(), line)));
     }
     if !pcie_irqs.is_empty() {
         let host = Arc::new(Mutex::new(host));

@@ -26,7 +26,7 @@ not finished.
 
 ## Audio, camera, USB
 
-- [ ] Speakers and microphone with low latency
+- [ ] Speakers and microphone with low latency (partly: playback, no microphone)
 - [ ] Webcam: the Mac camera as a USB camera
 - [ ] USB passthrough: drives, security keys and boards (partly: `--usb`, untried with real hardware)
 - [ ] Bluetooth through a USB Bluetooth adapter (untried; the Mac's built-in Bluetooth and Wi-Fi cannot be handed over)
