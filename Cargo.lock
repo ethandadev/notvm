@@ -670,6 +670,7 @@ dependencies = [
 name = "notvm-devices"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "notvm-core",
  "notvm-hv",
  "notvm-net",

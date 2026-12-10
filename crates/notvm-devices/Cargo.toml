@@ -10,3 +10,4 @@ repository.workspace = true
 notvm-hv.workspace = true
 notvm-core.workspace = true
 notvm-net.workspace = true
+libc.workspace = true
