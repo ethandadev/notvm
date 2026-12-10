@@ -116,14 +116,21 @@ impl Machine {
                 });
             }
         }
-        let (pc, ctx) = match start.recv() {
-            Ok(v) => v,
-            Err(_) => return,
-        };
-        vcpu.set_reg(HV_REG_PC, pc).unwrap();
-        vcpu.set_reg(HV_REG_X0, ctx).unwrap();
-        vcpu.set_reg(HV_REG_CPSR, 0x3c5).unwrap(); // EL1h, DAIF masked
-        self.run_loop(&vcpu, idx);
+        // PSCI starts a core with the MMU and caches off: remember that state for a CPU_ON after CPU_OFF.
+        let reset_sctlr = vcpu.get_sys_reg(HV_SYS_REG_SCTLR_EL1).expect("read SCTLR_EL1");
+        let mut start = start;
+        while let Ok((pc, ctx)) = start.recv() {
+            vcpu.set_sys_reg(HV_SYS_REG_SCTLR_EL1, reset_sctlr).unwrap();
+            vcpu.set_sys_reg(HV_SYS_REG_CNTV_CTL_EL0, 0).unwrap();
+            vcpu.set_reg(HV_REG_PC, pc).unwrap();
+            vcpu.set_reg(HV_REG_X0, ctx).unwrap();
+            vcpu.set_reg(HV_REG_CPSR, 0x3c5).unwrap(); // EL1h, DAIF masked
+            self.run_loop(&vcpu, idx);
+            // The guest powered this core off (CPU_OFF): park the thread until the next CPU_ON.
+            let (tx, rx) = channel();
+            self.starters.lock().unwrap()[idx as usize] = Some(tx);
+            start = rx;
+        }
     }
 
     fn run_loop(&self, vcpu: &Vcpu, idx: u32) {
@@ -290,7 +297,11 @@ impl Machine {
         let ret = match func {
             PSCI_VERSION => 0x0001_0000, // 1.0
             PSCI_CPU_ON_32 | PSCI_CPU_ON_64 => self.cpu_on((get(1) & 0xff) as usize, get(2), get(3)),
-            PSCI_AFFINITY_INFO_64 => 0, // report ON; the guest only polls this on teardown paths
+            // 0 = on, 1 = off. A core is off exactly while it waits for CPU_ON.
+            PSCI_AFFINITY_INFO_64 => match self.starters.lock().unwrap().get((get(1) & 0xff) as usize) {
+                Some(slot) => u64::from(slot.is_some()),
+                None => PSCI_INVALID_PARAMS,
+            },
             PSCI_MIGRATE_INFO_TYPE => 2, // no migration needed
             PSCI_FEATURES => match get(1) & 0xffff_ffff {
                 PSCI_VERSION | PSCI_CPU_ON_32 | PSCI_CPU_ON_64 | PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET | PSCI_CPU_OFF
