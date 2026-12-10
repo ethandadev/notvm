@@ -26,7 +26,7 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 | Stage | Goal | State |
 |-------|------|-------|
 | A | Boot a Linux kernel | **done** - Alpine boots to a shell, 4 vCPUs, PSCI, GICv3 |
-| B | Arch Linux ARM with real devices + UEFI | **in progress** - Arch boots from a PCIe NVMe disk with an Intel e1000 NIC and built-in NAT (DHCP, ping, HTTPS work); an xHCI USB controller with a keyboard and mouse; PL031 RTC, SMC-conduit PSCI and a hardware RNG; ACPI and SMBIOS generators are written and tested, UEFI firmware is next |
+| B | Arch Linux ARM with real devices + UEFI | **in progress** - Arch boots through our UEFI firmware, ACPI and systemd-boot from a PCIe NVMe disk; Intel e1000 NIC with built-in NAT (DHCP, ping, HTTPS work); xHCI USB keyboard and mouse; SMBIOS, RTC, hardware RNG; guest reboot and CPU hotplug |
 | C | Arch + KDE Plasma with GPU acceleration | planned |
 | D | Windows 11 ARM | planned |
 
@@ -47,7 +47,14 @@ Arch Linux ARM from an NVMe disk:
 ./scripts/run-arch.sh                                    # login: root / root
 ```
 
-Check what the guest can tell about its machine with `./tests/audit_arch.sh` (see [docs/stealth.md](docs/stealth.md)).
+Or boot it like a physical machine, through UEFI and ACPI (build steps in [docs/firmware.md](docs/firmware.md)):
+
+```sh
+./scripts/build-firmware.sh && ./scripts/make-uefi-disk.py && ./scripts/run-uefi.sh
+```
+
+Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
+(see [docs/stealth.md](docs/stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
 Override the identity (DMI, disk model, MAC) with `--profile docs/profile.example`.
 
 Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
@@ -59,6 +66,7 @@ crates/notvm-hv       Hypervisor.framework bindings
 crates/notvm-core     memory, bus, boot, vCPU runner
 crates/notvm-devices  device models
 crates/notvm-cli      the notvm binary
+firmware/             EDK2 platform and drivers
 scripts/  tests/  docs/
 ```
 
