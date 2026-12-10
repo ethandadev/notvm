@@ -92,6 +92,18 @@ Override the identity (DMI, disk model, MAC) with `--profile docs/profile.exampl
 
 Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
 
+## USB devices
+
+`--usb` hands a device of your Mac to the guest (`brew install libusb` first):
+
+```sh
+./target/release/notvm --usb list
+NOTVM_ARGS="--window --usb 1234:abcd" ./scripts/run-uefi.sh
+```
+
+Devices that macOS has a driver for (drives, serial adapters, keyboards) need to be ejected first and notvm run with
+`sudo`. Webcams and audio devices do not work yet, and devices must be plugged in before the guest starts.
+
 ## Project layout
 
 ```
