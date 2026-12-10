@@ -300,8 +300,8 @@ impl Engine {
             let at = offset.saturating_add(line as u64 * r.width as u64 * 4);
             read_backing(&self.ram, &r.backing, at, &mut row);
             let start = (area.y + line) as usize * r.width as usize + area.x as usize;
-            for (out, p) in r.pixels[start..start + area.w as usize].iter_mut().zip(row.chunks_exact(4)) {
-                *out = u32::from_le_bytes(p.try_into().unwrap());
+            for (out, p) in r.pixels[start..start + area.w as usize].iter_mut().zip(row.as_chunks::<4>().0) {
+                *out = u32::from_le_bytes(*p);
             }
         }
         Ok(Vec::new())
