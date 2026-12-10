@@ -346,8 +346,8 @@ impl Inner {
                 if out == 0 {
                     CC_TRB_ERROR
                 } else if d[3] >> 9 & 1 != 0 {
-                    for dci in 2..32 {
-                        self.slots[slot].eps[dci] = Ring::default();
+                    for ep in self.slots[slot].eps.iter_mut().skip(2) {
+                        *ep = Ring::default();
                     }
                     CC_SUCCESS
                 } else {
@@ -489,11 +489,9 @@ impl Inner {
                     }
                     self.slots[slot].res = None;
                 }
-                TRB_EVDATA => {
-                    if ioc {
-                        let p = d[0] as u64 | (d[1] as u64) << 32;
-                        self.xfer_event(p, CC_SUCCESS, 0, 1, slot, true);
-                    }
+                TRB_EVDATA if ioc => {
+                    let p = d[0] as u64 | (d[1] as u64) << 32;
+                    self.xfer_event(p, CC_SUCCESS, 0, 1, slot, true);
                 }
                 _ => {}
             }
