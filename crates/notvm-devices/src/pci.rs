@@ -262,4 +262,42 @@ mod tests {
         assert_eq!(c.bar_addr(2), 0x1000);
         assert_eq!(c.read(0, 2), 0x144d);
     }
+
+    #[test]
+    fn survives_any_access() {
+        use crate::fuzz::Rng;
+        struct Dummy(PciConfig);
+        impl PciFunction for Dummy {
+            fn config(&mut self) -> &mut PciConfig {
+                &mut self.0
+            }
+            fn bar_read(&mut self, _: usize, _: u64, _: usize) -> u64 {
+                0
+            }
+            fn bar_write(&mut self, _: usize, _: u64, _: usize, _: u64) {}
+        }
+        let mut cfg = PciConfig::new(0x8086, 0x100e, 0x020000, 0x8086, 1, 1);
+        cfg.add_bar64(0, 0x4000);
+        cfg.add_io_bar(2, 0x40);
+        cfg.add_bar32(3, 0x1000);
+        let host = Arc::new(Mutex::new(PciHost::default()));
+        host.lock().unwrap().add(1, Box::new(Dummy(cfg)));
+        let mut ecam = Ecam(host.clone());
+        let mut windows = [MmioWindow::memory(host.clone()), MmioWindow::io(host)];
+        for seed in 0..200 {
+            let mut rng = Rng::new(seed);
+            for _ in 0..500 {
+                let size = 1 << rng.below(4);
+                let register = (1 << 15) | rng.below(0x1000);
+                ecam.write(register, size, rng.value());
+                ecam.read(register, size);
+                // Addresses at the very top of the window and beyond any BAR.
+                let at = if rng.below(2) == 0 { rng.value() % MMIO_SIZE } else { rng.below(0x1_0000) };
+                for w in &mut windows {
+                    w.write(at, size, rng.value());
+                    w.read(at, size);
+                }
+            }
+        }
+    }
 }

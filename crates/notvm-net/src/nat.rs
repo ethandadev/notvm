@@ -746,4 +746,50 @@ mod tests {
         nat.from_guest(&reply_from_guest(peer, 0, isn + 1, TCP_RST | TCP_ACK, 0, &[]));
         assert_eq!(client.read(&mut [0u8; 1]).unwrap(), 0);
     }
+
+    /// Frames of every shape that the translator answers by itself, so that nothing leaves this machine.
+    #[test]
+    fn survives_anything_the_guest_sends() {
+        let (nat, rx) = setup();
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for _ in 0..20_000 {
+            let mut f: Vec<u8> = (0..next(400)).map(|_| next(256) as u8).collect();
+            if f.len() >= 14 {
+                let kind = if next(4) == 0 { ETH_ARP } else { ETH_IPV4 };
+                f[12..14].copy_from_slice(&kind.to_be_bytes());
+            }
+            if f.len() >= 34 && f[12..14] == ETH_IPV4.to_be_bytes() {
+                if next(8) != 0 {
+                    f[14] = 0x40 | (5 + next(3)) as u8;
+                }
+                f[30..34].copy_from_slice(&GW_IP.octets());
+                let l4 = 14 + (f[14] & 0xf) as usize * 4;
+                f[23] = [PROTO_ICMP, PROTO_UDP, PROTO_TCP, 99][next(4) as usize];
+                match f[23] {
+                    // DHCP only: other datagrams would go out through a socket.
+                    PROTO_UDP if f.len() >= l4 + 4 => f[l4 + 2..l4 + 4].copy_from_slice(&67u16.to_be_bytes()),
+                    PROTO_UDP => f.truncate(14),
+                    // Never a SYN, which would open a connection.
+                    PROTO_TCP if f.len() > l4 + 13 => f[l4 + 13] &= !TCP_SYN,
+                    _ => {}
+                }
+            }
+            nat.from_guest(&f);
+            while rx.try_recv().is_ok() {}
+        }
+        // The largest ping the network card passes on.
+        let mut ping = vec![0xff; 256 << 10];
+        (ping[0], ping[1]) = (8, 0);
+        let mut f = guest_ip_frame(GW_IP, PROTO_ICMP, &[]);
+        f[16..18].copy_from_slice(&[0, 0]);
+        f.extend_from_slice(&ping);
+        nat.from_guest(&f);
+        assert!(rx.try_recv().is_ok());
+    }
 }

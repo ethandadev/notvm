@@ -209,13 +209,13 @@ impl Engine {
     fn complete(&mut self, q: usize, head: u16, response: &[(u64, u32)], reply: &[u8]) {
         let queue = self.queues[q];
         let written = self.respond(response, reply);
-        let slot = queue.used + 4 + (queue.next_used % queue.size) as u64 * 8;
+        let slot = queue.used.wrapping_add(4 + (queue.next_used % queue.size) as u64 * 8);
         if self.ram.contains(slot, 8) && self.ram.contains(queue.used, 4) {
             self.ram.write(slot, &(head as u32).to_le_bytes());
-            self.ram.write(slot + 4, &written.to_le_bytes());
+            self.ram.write(slot.wrapping_add(4), &written.to_le_bytes());
             // The entry must be visible before the index that publishes it.
             std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-            self.ram.write(queue.used + 2, &queue.next_used.wrapping_add(1).to_le_bytes());
+            self.ram.write(queue.used.wrapping_add(2), &queue.next_used.wrapping_add(1).to_le_bytes());
         }
         self.queues[q].next_used = queue.next_used.wrapping_add(1);
     }
@@ -247,7 +247,7 @@ impl Engine {
         let (mut request, mut response) = (Vec::new(), Vec::new());
         let mut i = head;
         for _ in 0..queue.size {
-            let at = queue.desc + (i % queue.size) as u64 * 16;
+            let at = queue.desc.wrapping_add((i % queue.size) as u64 * 16);
             if !self.ram.contains(at, 16) {
                 break;
             }
@@ -810,5 +810,46 @@ mod tests {
         assert_eq!(t.command(CMD_GET_EDID, &[0, 0]), RESP_EDID);
         t.ram.read(RESP + 24, &mut size);
         assert_eq!(le32(&size, 0), 128);
+    }
+
+    #[test]
+    fn survives_anything_the_guest_does() {
+        use crate::fuzz::Rng;
+        let kinds = [
+            CMD_GET_DISPLAY_INFO,
+            CMD_CREATE_2D,
+            CMD_UNREF,
+            CMD_SET_SCANOUT,
+            CMD_FLUSH,
+            CMD_TRANSFER,
+            CMD_ATTACH_BACKING,
+            CMD_DETACH_BACKING,
+            CMD_UPDATE_CURSOR,
+            CMD_MOVE_CURSOR,
+            CMD_GET_EDID,
+        ];
+        for seed in 0..300 {
+            let mut rng = Rng::new(seed);
+            let screen = Arc::new(Framebuffer::new(64, 32));
+            let gpu = VirtioGpu::with_irq(rng.ram(), screen.clone(), Box::new(|_| {}), false);
+            let mut engine = gpu.engine.lock().unwrap();
+            for _ in 0..200 {
+                let mut req = vec![0u8; 24];
+                req[..4].copy_from_slice(&kinds[rng.below(kinds.len() as u64) as usize].to_le_bytes());
+                for _ in 0..rng.below(16) {
+                    // Mostly numbers small enough to name a resource or a place on it.
+                    let word = if rng.below(4) == 0 { rng.value() as u32 } else { rng.below(80) as u32 };
+                    req.extend_from_slice(&word.to_le_bytes());
+                }
+                engine.execute(&req);
+                engine.edid(&req);
+            }
+            // Queues of garbage.
+            let (desc, avail, used) = (rng.value(), rng.value(), rng.value());
+            engine.queues[0] = Queue { size: 1 << rng.below(11), ready: true, desc, avail, used, ..Queue::default() };
+            engine.run_queue(0, None);
+            let mut pixels = vec![0; 64 * 32];
+            screen.read_pixels(&mut pixels);
+        }
     }
 }

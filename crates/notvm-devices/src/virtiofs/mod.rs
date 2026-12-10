@@ -81,7 +81,7 @@ impl Shared {
         let (mut bytes, mut reply) = (Vec::new(), Vec::new());
         let mut i = head;
         for _ in 0..queue.size {
-            let at = queue.desc + (i % queue.size) as u64 * 16;
+            let at = queue.desc.wrapping_add((i % queue.size) as u64 * 16);
             if !self.ram.contains(at, 16) {
                 break;
             }
@@ -117,13 +117,13 @@ impl Shared {
             data = &data[n..];
         }
         let written = (total - data.len()) as u32;
-        let slot = queue.used + 4 + (queue.next_used % queue.size) as u64 * 8;
+        let slot = queue.used.wrapping_add(4 + (queue.next_used % queue.size) as u64 * 8);
         if self.ram.contains(slot, 8) && self.ram.contains(queue.used, 4) {
             self.ram.write(slot, &(head as u32).to_le_bytes());
-            self.ram.write(slot + 4, &written.to_le_bytes());
+            self.ram.write(slot.wrapping_add(4), &written.to_le_bytes());
             // The entry must be visible before the index that publishes it.
             std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-            self.ram.write(queue.used + 2, &queue.next_used.wrapping_add(1).to_le_bytes());
+            self.ram.write(queue.used.wrapping_add(2), &queue.next_used.wrapping_add(1).to_le_bytes());
         }
         self.queues[q].next_used = queue.next_used.wrapping_add(1);
         self.isr |= 1;
@@ -299,6 +299,29 @@ impl PciFunction for VirtioFs {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fuzz::Rng;
+
+    #[test]
+    fn survives_any_queue() {
+        for seed in 0..500 {
+            let mut rng = Rng::new(seed);
+            let mut shared = Shared { ram: rng.ram(), queues: [EMPTY_QUEUE; QUEUES], isr: 0, line: Box::new(|_| {}) };
+            let size = 1 << rng.below(11);
+            let (desc, avail, used) = (rng.value(), rng.value(), rng.value());
+            shared.queues[1] = Queue { size, ready: true, desc, avail, used, ..EMPTY_QUEUE };
+            for _ in 0..64 {
+                let Some(request) = shared.take(1) else { break };
+                let length = rng.below(4096) as usize;
+                let reply = rng.bytes(length);
+                shared.complete(1, request.head, &request.reply, &reply);
+            }
         }
     }
 }
