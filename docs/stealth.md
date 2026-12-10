@@ -11,6 +11,7 @@ Goal: the guest should look like a real arm64 machine. This is a best-effort tar
 | Topology | clusters of 4 cores with a shared 16 MB L2, private L1 caches | `lscpu -e` |
 | Disk | NVMe, "Samsung SSD 970 EVO Plus 500GB", sparse 500 GB | `lsblk`, `nvme id-ctrl` |
 | NIC | Intel 82540EM with an Intel OUI MAC | `lspci -nn` |
+| Screen | a plain framebuffer (`efifb`), only with `--screen` or `--window` | `cat /proc/fb` |
 | USB | xHCI with a Logitech keyboard and mouse | `lsusb` |
 | Power/clock | PSCI over SMC, SMCCC TRNG hardware RNG, PL031 RTC | `dmesg`, `/dev/rtc0` |
 | Memory map | not QEMU's `virt` layout | `/proc/iomem` |
@@ -30,6 +31,7 @@ ACPI OEM IDs and the EFI vendor.
 - Direct boot has no DMI or ACPI at all, which a physical PC would have; use the UEFI path.
 - A laptop identity with no battery, lid, thermal zone or fan.
 - UEFI variables do not persist across reboots.
+- The screen is a bare framebuffer with no PCI display adapter and no monitor EDID, unlike a physical machine.
 
 ## Regenerating the DSDT
 

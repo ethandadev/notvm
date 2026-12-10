@@ -20,6 +20,13 @@ A data abort on an unmapped address becomes an MMIO access routed through the bu
 With `--firmware`, the UEFI image is loaded instead of a kernel, along with the ACPI and SMBIOS table pack
 ([firmware.md](firmware.md)).
 
+## Display and input
+
+`--screen` maps a framebuffer at `0x7_0000_0000` (`fb.rs`), outside RAM like a graphics adapter's memory. The device
+tree describes it, which is enough for Linux (`simplefb`) and for our firmware's `NotvmDisplayDxe` (UEFI graphics
+output, which Linux then drives with `efifb`). `notvm-display` copies it to a window and turns key and pointer events
+into USB HID reports for the xHCI keyboard and mouse. There is no GPU yet: the guest draws in software.
+
 ## Process model and reboot
 
 The process you start only supervises; the VM runs in a child process. A guest reset makes the child exit, and a new

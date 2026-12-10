@@ -19,7 +19,9 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [ ] More than 16 vCPUs (needs MPIDR affinity levels)
 
 ## Stage C: KDE Plasma and fast GPU
-- [ ] Display window (Metal layer) and input routing
+- [x] Linear framebuffer: UEFI graphics output, `efifb`/`simplefb` in Linux, PNG screenshots
+- [x] Native window with keyboard and captured-mouse input (software presentation)
+- [ ] Metal presentation, guest resolution that follows the window, clipboard
 - [ ] virtio-gpu 3D: blob resources, Venus (Vulkan) to MoltenVK, GL via ANGLE
 - [ ] Vsync-paced zero-copy present
 
