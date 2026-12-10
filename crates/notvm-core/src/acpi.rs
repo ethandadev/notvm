@@ -3,6 +3,7 @@
 //! Builds RSDP, XSDT, FADT, MADT, GTDT, MCFG, SPCR, PPTT and a precompiled DSDT into a single blob whose internal
 //! pointers assume it is loaded at `base`. The DSDT comes from `acpi/dsdt.asl` (compiled with `iasl`).
 use crate::boot;
+use crate::topology::{Cache, CLUSTER_CPUS, L1D, L1I, L2};
 
 const DSDT_AML: &[u8] = include_bytes!("../acpi/dsdt.aml");
 const OEM_ID: &[u8; 6] = b"LENOVO";
@@ -141,23 +142,20 @@ fn spcr() -> Vec<u8> {
     finish(t)
 }
 
-/// Cores per cluster sharing one L2 (the performance clusters of an Apple M2 Max).
-const CLUSTER_CPUS: u32 = 4;
-
 /// PPTT cache type structure. `kind` is the ACPI cache type: 0 data, 1 instruction, 2 unified.
 ///
 /// The "next level" field stays zero: Linux counts a cache reached through it as private to the starting core,
 /// which would turn the shared L2 into one per core. Each level is listed on the node that shares it instead.
-fn pptt_cache(t: &mut Vec<u8>, kind: u8, size: u32, ways: u8, line: u16) -> u32 {
+fn pptt_cache(t: &mut Vec<u8>, kind: u8, cache: &Cache) -> u32 {
     let off = t.len() as u32;
     t.extend_from_slice(&[1, 24, 0, 0]);
     t.extend_from_slice(&0x7fu32.to_le_bytes()); // size, sets, ways, allocation, type, policy and line size valid
     t.extend_from_slice(&0u32.to_le_bytes()); // next level (see above)
-    t.extend_from_slice(&size.to_le_bytes());
-    t.extend_from_slice(&(size / (ways as u32 * line as u32)).to_le_bytes());
-    t.push(ways);
+    t.extend_from_slice(&cache.size.to_le_bytes());
+    t.extend_from_slice(&cache.sets().to_le_bytes());
+    t.push(cache.ways);
     t.push(0x03 | (kind << 2)); // read and write allocate, write-back
-    t.extend_from_slice(&line.to_le_bytes());
+    t.extend_from_slice(&cache.line.to_le_bytes());
     off
 }
 
@@ -184,11 +182,11 @@ fn pptt(cpus: u32) -> Vec<u8> {
     let mut t = header(b"PPTT", 36, 2);
     let package = pptt_node(&mut t, PACKAGE | ID_VALID | IDENTICAL, 0, 0, &[]);
     for cluster in 0..cpus.div_ceil(CLUSTER_CPUS) {
-        let l2 = pptt_cache(&mut t, 2, 16 << 20, 16, 128);
+        let l2 = pptt_cache(&mut t, 2, &L2);
         let node = pptt_node(&mut t, ID_VALID | IDENTICAL, package, cluster, &[l2]);
         for cpu in cluster * CLUSTER_CPUS..cpus.min((cluster + 1) * CLUSTER_CPUS) {
-            let l1d = pptt_cache(&mut t, 0, 128 << 10, 8, 64);
-            let l1i = pptt_cache(&mut t, 1, 192 << 10, 6, 64);
+            let l1d = pptt_cache(&mut t, 0, &L1D);
+            let l1i = pptt_cache(&mut t, 1, &L1I);
             // The leaf's ID is the ACPI processor UID used in the MADT.
             pptt_node(&mut t, ID_VALID | LEAF, node, cpu, &[l1d, l1i]);
         }
