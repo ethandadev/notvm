@@ -2,6 +2,7 @@
 pub mod acpi;
 pub mod boot;
 pub mod bus;
+pub mod fb;
 pub mod fdt;
 pub mod machine;
 pub mod mem;
