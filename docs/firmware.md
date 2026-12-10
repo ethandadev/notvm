@@ -33,9 +33,13 @@ format is documented in [tablepack.rs](../crates/notvm-core/src/tablepack.rs). O
 
 So the identity comes from one `HardwareProfile`, and changing it needs no firmware rebuild.
 
+## Display
+
+With `--screen WxH`, `NotvmDisplayDxe` offers UEFI graphics output on the VMM's framebuffer, so firmware messages,
+the boot loader and the OS console appear on screen before any OS graphics driver loads.
+
 ## Limits
 
 - UEFI variables are kept in RAM: boot entries and settings are lost at power-off and reboot.
 - No Secure Boot or TPM yet (needed for Windows 11).
 - The serial console still shows a generic EDK2 banner before the OS starts. Guest software cannot read it.
-- The firmware volume is nearly full; adding drivers means enlarging it in `NotvmVirt.fdf`.

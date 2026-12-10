@@ -1,0 +1,40 @@
+## @file
+#  UEFI graphics output on the framebuffer that the notvm VMM provides.
+#
+#  SPDX-License-Identifier: Apache-2.0 OR MIT
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = NotvmDisplayDxe
+  FILE_GUID                      = 9c4a7d12-e6b8-4a51-b2f7-0d8c3e5a6f19
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = NotvmDisplayDxeEntryPoint
+
+[Sources]
+  NotvmDisplayDxe.c
+
+[Packages]
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  DevicePathLib
+  DxeServicesTableLib
+  FrameBufferBltLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gFdtClientProtocolGuid                                ## CONSUMES
+  gEfiDevicePathProtocolGuid                            ## PRODUCES
+  gEfiGraphicsOutputProtocolGuid                        ## PRODUCES
+
+[Depex]
+  gFdtClientProtocolGuid AND
+  gEfiCpuArchProtocolGuid

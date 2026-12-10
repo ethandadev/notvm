@@ -201,9 +201,9 @@ READ_LOCK_STATUS   = TRUE
   INF NotvmPkg/Drivers/NotvmTablesDxe/NotvmTablesDxe.inf
 
   #
-  # TianoCore logo (splash screen)
+  # Graphics output on the VMM's framebuffer (no splash logo)
   #
-  INF MdeModulePkg/Logo/LogoDxe.inf
+  INF NotvmPkg/Drivers/NotvmDisplayDxe/NotvmDisplayDxe.inf
 
   #
   # Ramdisk support

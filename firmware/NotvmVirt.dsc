@@ -153,13 +153,12 @@
 
 [PcdsDynamicDefault.common]
   #
-  # Set video resolution for boot options and for text setup.
-  # PlatformDxe can set the former at runtime.
+  # 0: use the highest mode the display offers (the VMM picks the size).
   #
-  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|800
-  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|600
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution|640
-  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoVerticalResolution|480
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|0
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|0
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution|0
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoVerticalResolution|0
 
   ## PL031 RealTimeClock (base address is read from the device tree)
   gArmPlatformTokenSpaceGuid.PcdPL031RtcBase|0x0
@@ -224,6 +223,11 @@
   # ACPI and SMBIOS come from the VMM (table pack), not from EDK2 DynamicTables.
   #
   NotvmPkg/Drivers/NotvmTablesDxe/NotvmTablesDxe.inf
+
+  #
+  # Graphics output on the VMM's framebuffer
+  #
+  NotvmPkg/Drivers/NotvmDisplayDxe/NotvmDisplayDxe.inf
 
   #
   # IoMMU support for Arm CCA
