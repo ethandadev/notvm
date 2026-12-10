@@ -25,12 +25,7 @@ const CAPSETS: [u32; 2] = [1, 2];
 pub(super) struct HostResource {
     width: u32,
     height: u32,
-    /// Guest memory handed to the renderer, which keeps a pointer to it.
-    backing: Vec<libc::iovec>,
 }
-
-// SAFETY: the pointers are into guest RAM, which lives as long as the device.
-unsafe impl Send for HostResource {}
 
 fn box2d(r: Rect) -> Box3 {
     Box3 { x: r.x, y: r.y, z: 0, width: r.w, height: r.h, depth: 1 }
@@ -136,16 +131,15 @@ impl Engine {
                     let base = unsafe { self.ram.host_ptr().add((addr - self.ram.base) as usize) };
                     iov.push(libc::iovec { iov_base: base as *mut libc::c_void, iov_len: len });
                 }
-                let r = self.hosted.get_mut(&id).ok_or(ERR_RESOURCE)?;
-                gl.detach(id);
-                r.backing = iov;
-                // SAFETY: the vector stays in `hosted` until the resource is detached or released.
-                ok(unsafe { gl.attach(id, &mut r.backing) }, ERR_UNSPEC)
+                if !self.hosted.contains_key(&id) {
+                    return Err(ERR_RESOURCE);
+                }
+                // SAFETY: the entries are in guest RAM, which outlives the renderer's thread's use of the device.
+                ok(unsafe { gl.attach(id, iov) }, ERR_UNSPEC)
             }
             CMD_DETACH_BACKING => {
-                let r = self.hosted.get_mut(&id).ok_or(ERR_RESOURCE)?;
+                self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
                 gl.detach(id);
-                r.backing.clear();
                 Ok(())
             }
             CMD_SET_SCANOUT => {
@@ -176,7 +170,7 @@ impl Engine {
             CMD_TRANSFER => {
                 let (area, offset, id) = (rect(req, 24), le64(req, 40), le32(req, 48));
                 let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
-                if r.backing.is_empty() {
+                if !gl.is_attached(id) {
                     return Ok(());
                 }
                 let t = Transfer {
@@ -207,8 +201,8 @@ impl Engine {
                     },
                     offset: le64(req, 48),
                 };
-                let r = self.hosted.get(&t.resource).ok_or(ERR_RESOURCE)?;
-                if r.backing.is_empty() {
+                self.hosted.get(&t.resource).ok_or(ERR_RESOURCE)?;
+                if !gl.is_attached(t.resource) {
                     return Err(ERR_PARAMETER);
                 }
                 let done = if kind == CMD_TO_HOST_3D { gl.upload(t) } else { gl.download(t, None) };
@@ -253,7 +247,7 @@ impl Engine {
         if !gl.resource_create(args) {
             return Err(ERR_PARAMETER);
         }
-        let r = HostResource { width: args.width, height: args.height, backing: Vec::new() };
+        let r = HostResource { width: args.width, height: args.height };
         self.hosted.insert(args.handle, r);
         Ok(())
     }

@@ -4,6 +4,7 @@
 //! The library is loaded at run time, so notvm builds and runs without it (`brew install virglrenderer`); the
 //! display adapter is then 2D only. Everything here must be used from the one thread that created it, because GL
 //! contexts belong to a thread.
+use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -200,6 +201,9 @@ static mut CALLBACKS: Callbacks =
 pub struct Virgl {
     f: Functions,
     fence: u32,
+    /// The guest memory list of each attached resource. The library keeps a pointer to it, so it lives here and is
+    /// only dropped after the library has let go.
+    attached: HashMap<u32, Vec<libc::iovec>>,
     thread_bound: PhantomData<*const ()>,
 }
 
@@ -233,13 +237,14 @@ impl Virgl {
             {
                 return None;
             }
-            Some(Virgl { f, fence: 0, thread_bound: PhantomData })
+            Some(Virgl { f, fence: 0, attached: HashMap::new(), thread_bound: PhantomData })
         }
     }
 
     pub fn reset(&mut self) {
         // SAFETY (here and below): called on the renderer's thread with arguments it validates.
         unsafe { (self.f.reset)() }
+        self.attached.clear();
     }
 
     /// Version and contents of capability set `set` (1 = virgl, 2 = virgl2).
@@ -275,17 +280,30 @@ impl Virgl {
         unsafe { (self.f.resource_unref)(id) }
     }
 
+    /// Whether guest memory is attached to the resource.
+    pub fn is_attached(&self, id: u32) -> bool {
+        self.attached.contains_key(&id)
+    }
+
     /// Give a resource its guest memory.
     ///
     /// # Safety
-    /// `iov` must stay where it is, and keep pointing at mapped memory, until `detach` or `resource_unref`.
-    pub unsafe fn attach(&mut self, id: u32, iov: &mut [libc::iovec]) -> bool {
-        unsafe { (self.f.resource_attach_iov)(id as c_int, iov.as_mut_ptr(), iov.len() as c_int) == 0 }
+    /// Every entry of `iov` must point at memory that stays mapped until `detach`, `resource_unref` or `reset`.
+    pub unsafe fn attach(&mut self, id: u32, mut iov: Vec<libc::iovec>) -> bool {
+        self.detach(id);
+        // SAFETY: the vector's buffer does not move when the vector is moved into `attached`.
+        let ok = unsafe { (self.f.resource_attach_iov)(id as c_int, iov.as_mut_ptr(), iov.len() as c_int) == 0 };
+        if ok {
+            self.attached.insert(id, iov);
+        }
+        ok
     }
 
     pub fn detach(&mut self, id: u32) {
         let (mut iov, mut n) = (std::ptr::null_mut(), 0);
+        // The library reads the guest memory while detaching, so the list is dropped afterwards.
         unsafe { (self.f.resource_detach_iov)(id as c_int, &mut iov, &mut n) }
+        self.attached.remove(&id);
     }
 
     pub fn context_attach(&mut self, context: u32, resource: u32) {
@@ -362,6 +380,30 @@ impl Virgl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resource_can_be_released_while_memory_is_attached() {
+        // Skipped where virglrenderer or a GPU is not available.
+        let Some(mut gl) = Virgl::new() else { return };
+        let mut memory = vec![0u8; 4096];
+        let buffer = ResourceArgs {
+            handle: 1,
+            bind: 1 << 4,
+            width: 4096,
+            height: 1,
+            depth: 1,
+            array_size: 1,
+            ..ResourceArgs::default()
+        };
+        for _ in 0..3 {
+            assert!(gl.resource_create(buffer));
+            let iov = vec![libc::iovec { iov_base: memory.as_mut_ptr() as *mut c_void, iov_len: memory.len() }];
+            // SAFETY: `memory` outlives the resource.
+            assert!(unsafe { gl.attach(1, iov) });
+            gl.resource_unref(1);
+            assert!(!gl.is_attached(1));
+        }
+    }
 
     #[test]
     fn only_the_rejected_directive_is_dropped() {
