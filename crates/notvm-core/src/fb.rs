@@ -4,6 +4,7 @@
 //! and Linux drives them with `simpledrm`/`efifb`, so no guest driver is needed.
 
 use crate::mem::GuestRam;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// Guest-physical address of the first pixel. Outside RAM, so no memory map has to reserve it.
@@ -33,6 +34,8 @@ struct Scanout {
 
 pub struct Framebuffer {
     scanout: Mutex<Scanout>,
+    /// Counts changes to the scanout and cursor.
+    changes: AtomicU64,
     pub mem: GuestRam,
     pub width: u32,
     pub height: u32,
@@ -41,7 +44,13 @@ pub struct Framebuffer {
 impl Framebuffer {
     pub fn new(width: u32, height: u32) -> Framebuffer {
         let size = (width as usize * height as usize * 4).next_multiple_of(FB_ALIGN);
-        Framebuffer { scanout: Mutex::default(), mem: GuestRam::new(FB_BASE, size), width, height }
+        Framebuffer {
+            scanout: Mutex::default(),
+            changes: AtomicU64::new(0),
+            mem: GuestRam::new(FB_BASE, size),
+            width,
+            height,
+        }
     }
 
     /// Bytes per row.
@@ -92,6 +101,18 @@ impl Framebuffer {
     /// Start showing a black scanout in place of the linear framebuffer.
     pub fn blank_scanout(&self) {
         self.scanout.lock().unwrap().pixels = Some(vec![0; self.pixel_count()]);
+        self.changed();
+    }
+
+    /// A number that moves whenever the picture does, or `None` while the guest draws into `mem` directly, which
+    /// cannot be noticed.
+    pub fn changes(&self) -> Option<u64> {
+        let active = self.scanout.lock().unwrap().pixels.is_some();
+        active.then(|| self.changes.load(Ordering::Acquire))
+    }
+
+    fn changed(&self) {
+        self.changes.fetch_add(1, Ordering::Release);
     }
 
     /// Replace a rectangle of the scanout in one step, so a reader never sees half of an update. `pixels` holds the
@@ -107,21 +128,26 @@ impl Framebuffer {
             let at = (y as usize + row) * self.width as usize + x as usize;
             screen[at..at + n].copy_from_slice(&line[..n]);
         }
+        drop(s);
+        self.changed();
     }
 
     /// Go back to the linear framebuffer (the adapter was reset).
     pub fn end_scanout(&self) {
         *self.scanout.lock().unwrap() = Scanout::default();
+        self.changed();
     }
 
     pub fn set_cursor(&self, cursor: Option<Cursor>) {
         self.scanout.lock().unwrap().cursor = cursor;
+        self.changed();
     }
 
     pub fn move_cursor(&self, x: u32, y: u32) {
         if let Some(c) = &mut self.scanout.lock().unwrap().cursor {
             (c.x, c.y) = (x, y);
         }
+        self.changed();
     }
 
     /// The current picture as a PNG file (uncompressed, which keeps this free of dependencies).
@@ -194,6 +220,18 @@ fn png(width: u32, height: u32, pixels: &[u32]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_are_counted_once_the_adapter_drives_the_screen() {
+        let fb = Framebuffer::new(2, 1);
+        assert_eq!(fb.changes(), None);
+        fb.write_scanout(0, 0, 2, &[1, 2]);
+        let first = fb.changes();
+        assert!(first.is_some());
+        assert_eq!(fb.changes(), first);
+        fb.move_cursor(1, 0);
+        assert_ne!(fb.changes(), first);
+    }
 
     #[test]
     fn an_update_changes_only_its_rectangle_and_is_clipped() {

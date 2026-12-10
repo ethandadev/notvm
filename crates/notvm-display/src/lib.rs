@@ -1,6 +1,7 @@
 //! A native window showing the guest's framebuffer.
 //!
-//! The picture is copied from the framebuffer about 60 times a second and only shown when it changed. macOS only
+//! The picture is copied from the framebuffer when it changes (or, before the guest has a display driver, about 60
+//! times a second) and shown. macOS only
 //! allows windows on the main thread, so [`run`] must be called there, with the VM running on other threads.
 
 mod input;
@@ -25,6 +26,8 @@ use winit::platform::macos::EventLoopBuilderExtMacOS;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 const FRAME: Duration = Duration::from_millis(16);
+/// How often to look for a change when the framebuffer can tell.
+const POLL: Duration = Duration::from_millis(4);
 
 struct App<I> {
     input: Translator<I>,
@@ -36,6 +39,8 @@ struct App<I> {
     frame: Vec<u32>,
     shown: Vec<u32>,
     next_frame: Instant,
+    /// The framebuffer's change count when it was last copied.
+    seen: Option<u64>,
 }
 
 impl<I: Input> App<I> {
@@ -125,9 +130,14 @@ impl<I: Input> ApplicationHandler for App<I> {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         if now >= self.next_frame {
-            self.next_frame = now + FRAME;
-            self.fb.read_pixels(&mut self.frame);
-            if self.frame != self.shown {
+            let changes = self.fb.changes();
+            self.next_frame = now + if changes.is_some() { POLL } else { FRAME };
+            let unchanged = changes.is_some() && changes == self.seen;
+            self.seen = changes;
+            if !unchanged {
+                self.fb.read_pixels(&mut self.frame);
+            }
+            if !unchanged && self.frame != self.shown {
                 std::mem::swap(&mut self.frame, &mut self.shown);
                 if let Some((_, layer)) = &mut self.window {
                     layer.show(&self.shown);
@@ -170,6 +180,7 @@ pub fn run(
         frame: vec![0; pixels],
         shown: vec![0; pixels],
         next_frame: Instant::now(),
+        seen: None,
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())
 }
