@@ -237,8 +237,8 @@ impl Inner {
             self.er_dirty = false;
             self.er_segs = (0..self.erstsz as u64)
                 .map(|i| {
-                    let e = self.erstba + i * 16;
-                    (self.mread64(e) & !0x3f, self.mread32(e + 8) & 0xffff)
+                    let e = self.erstba.wrapping_add(i * 16);
+                    (self.mread64(e) & !0x3f, self.mread32(e.wrapping_add(8)) & 0xffff)
                 })
                 .collect();
             self.er_seg = 0;
@@ -249,7 +249,7 @@ impl Inner {
         if size == 0 {
             return;
         }
-        let a = base + self.er_idx as u64 * 16;
+        let a = base.wrapping_add(self.er_idx as u64 * 16);
         let mut t = [0u8; 16];
         t[0..8].copy_from_slice(&param.to_le_bytes());
         t[8..12].copy_from_slice(&status.to_le_bytes());
@@ -1006,5 +1006,33 @@ mod tests {
         x.bar_write(0, DB + 4, 4, 1);
         assert_eq!(event(ep0 + 32), (CC_SUCCESS, 0));
         assert_eq!(get(&ram, buf + 64), 0x0100_0680);
+    }
+
+    #[test]
+    fn survives_anything_the_guest_does() {
+        use crate::fuzz::Rng;
+        for seed in 0..300 {
+            let mut rng = Rng::new(seed);
+            let (mut x, input) = Xhci::with_irq(rng.ram(), Box::new(|_| {}));
+            // Rings somewhere, and running.
+            let (dcbaa, ring) = (rng.value(), rng.value() | 1);
+            x.bar_write(0, OP + 0x30, 8, dcbaa);
+            x.bar_write(0, OP + 0x18, 8, ring);
+            x.bar_write(0, 0x2028, 4, 1);
+            x.bar_write(0, 0x2030, 8, rng.value());
+            x.bar_write(0, OP, 4, 1 | 4);
+            for _ in 0..300 {
+                match rng.below(6) {
+                    0 => x.bar_write(0, DB + rng.below(10) * 4, 4, rng.below(34)),
+                    1 => x.bar_write(0, OP + (rng.below(0x40) & !3), 4, rng.value()),
+                    2 => x.bar_write(0, PORT0 + rng.below(NPORTS as u64) * 16, 4, rng.value()),
+                    3 => x.bar_write(0, 0x2000 + (rng.below(0x40) & !3), 8, rng.value()),
+                    4 => input.key(rng.below(256) as u8, rng.below(2) == 0),
+                    _ => {
+                        x.bar_read(0, rng.below(0x3000) & !3, 4);
+                    }
+                }
+            }
+        }
     }
 }

@@ -899,4 +899,40 @@ mod tests {
         assert!(dir.join("share/kept").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn survives_anything_the_guest_asks() {
+        use crate::fuzz::Rng;
+        let dir = scratch("fuzz");
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        let names: [&[u8]; 8] = [b"a", b"b", b"c", b"..", b".", b"a/b", b"", b"up"];
+        for seed in 0..20_000 {
+            let mut rng = Rng::new(seed);
+            let opcode = rng.below(48) as u32;
+            let node = if rng.below(8) == 0 { rng.value() } else { 1 + rng.below(8) };
+            let mut body = Vec::new();
+            // The fixed part of a request, then names.
+            let fixed = [0, 8, 16, 24, 40, 88][rng.below(6) as usize];
+            for _ in 0..fixed / 8 {
+                let word = if rng.below(2) == 0 { rng.below(8) } else { rng.value() };
+                body.extend_from_slice(&word.to_le_bytes());
+            }
+            for _ in 0..rng.below(3) {
+                body.extend_from_slice(names[rng.below(8) as usize]);
+                body.push(0);
+            }
+            let mut request = Bytes::default().u32(40 + body.len() as u32).u32(opcode).u64(seed).u64(node).0;
+            request.resize(40, 0);
+            request.extend(body);
+            if rng.below(64) == 0 {
+                request.truncate(rng.below(60) as usize);
+            }
+            let room = rng.below(1 << 21) as usize;
+            s.handle(&request, room);
+        }
+        // Whatever happened, what lies beside the folder is untouched.
+        assert_eq!(std::fs::read(dir.join("secret")).unwrap(), b"not yours");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

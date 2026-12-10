@@ -202,14 +202,17 @@ impl Nvme {
         let mut list = prp2;
         let mut idx = 0u64;
         while remaining > 0 {
-            if !self.ram.contains(list + idx * 8, 8) {
+            if !self.ram.contains(list.wrapping_add(idx * 8), 8) {
                 return None;
             }
-            let mut entry = self.ram.read_u64(list + idx * 8);
+            let mut entry = self.ram.read_u64(list.wrapping_add(idx * 8));
             // Last entry of a list page chains to the next list when more data remains.
             if idx == PAGE / 8 - 1 && remaining > PAGE {
                 list = entry;
                 idx = 0;
+                if !self.ram.contains(list, 8) {
+                    return None;
+                }
                 entry = self.ram.read_u64(list);
             }
             let n = remaining.min(PAGE);
@@ -262,7 +265,7 @@ impl Nvme {
         entry[0..4].copy_from_slice(&dw0.to_le_bytes());
         entry[8..12].copy_from_slice(&dw2.to_le_bytes());
         entry[12..16].copy_from_slice(&dw3.to_le_bytes());
-        let addr = cq.base + cq.tail as u64 * 16;
+        let addr = cq.base.wrapping_add(cq.tail as u64 * 16);
         if self.ram.contains(addr, 16) {
             self.ram.write(addr, &entry);
         }
@@ -279,7 +282,12 @@ impl Nvme {
         while self.sqs[sqid].active && self.sqs[sqid].head != self.sqs[sqid].tail {
             let sq = self.sqs[sqid];
             let mut cmd = [0u8; 64];
-            self.ram.read(sq.base + sq.head as u64 * 64, &mut cmd);
+            let at = sq.base.wrapping_add(sq.head as u64 * 64);
+            // A queue outside memory yields nothing.
+            if !self.ram.contains(at, 64) {
+                break;
+            }
+            self.ram.read(at, &mut cmd);
             self.sqs[sqid].head = (sq.head + 1) % sq.size;
             let (sct, sc, dw0) = if sqid == 0 { self.admin(&cmd) } else { self.io(&cmd) };
             let cid = u16::from_le_bytes([cmd[2], cmd[3]]);
@@ -603,5 +611,30 @@ mod tests {
         assert_eq!(n.bar_read(0, 0x1c, 4), 1 | u64::from(CSTS_SHST_COMPLETE));
         n.bar_write(0, 0x14, 4, 0); // reset clears the shutdown status
         assert_eq!(n.bar_read(0, 0x1c, 4), 0);
+    }
+
+    #[test]
+    fn survives_anything_the_guest_does() {
+        use crate::fuzz::Rng;
+        let path = std::env::temp_dir().join(format!("notvm-nvme-fuzz-{}", std::process::id()));
+        for seed in 0..300 {
+            let mut rng = Rng::new(seed);
+            let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+            let mut n = Nvme::new(rng.ram(), disk, 40, "model", "serial", 1 << 20).unwrap();
+            // Admin queues somewhere, and enabled.
+            for (at, v) in [(0x24, rng.value()), (0x28, rng.value()), (0x30, rng.value()), (0x14, 0x0046_0001)] {
+                n.bar_write(0, at, if at == 0x28 || at == 0x30 { 8 } else { 4 }, v);
+            }
+            for _ in 0..200 {
+                let at = match rng.below(4) {
+                    0 => rng.below(0x40) & !3,
+                    _ => 0x1000 + rng.below(8) * 4,
+                };
+                let size = if rng.below(4) == 0 { 8 } else { 4 };
+                n.bar_write(0, at, size, rng.value());
+                n.bar_read(0, at, size);
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 }

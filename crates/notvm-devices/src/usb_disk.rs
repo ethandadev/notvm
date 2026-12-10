@@ -468,4 +468,41 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap()[0], 0xab);
         std::fs::remove_file(path).unwrap();
     }
+
+    #[test]
+    fn survives_anything_the_guest_sends() {
+        use crate::fuzz::Rng;
+        for (name, bytes) in [("fuzz.img", 64 * 512), ("fuzz.iso", 8 * 2048)] {
+            let path = image(name, bytes);
+            let disk = UsbDisk::open(&path).unwrap();
+            for seed in 0..20_000 {
+                let mut rng = Rng::new(seed);
+                match rng.below(4) {
+                    0 => {
+                        let mut setup = [0; 8];
+                        setup.copy_from_slice(&rng.bytes(8));
+                        disk.control(setup, &mut vec![0; rng.below(512) as usize]);
+                    }
+                    1 => {
+                        disk.transfer(EP_IN, false, &mut vec![0; rng.below(4096) as usize], &|| true);
+                    }
+                    2 => {
+                        let n = rng.below(1024) as usize;
+                        disk.transfer(EP_OUT, false, &mut rng.bytes(n), &|| true);
+                    }
+                    _ => {
+                        let mut cbw = b"USBC".to_vec();
+                        cbw.extend(rng.bytes(CBW_LEN - 4));
+                        // Mostly commands that exist.
+                        cbw[15] = [0, 3, 0x12, 0x1a, 0x23, 0x25, 0x28, 0x2a, 0x43, 0x5a, 0x88, 0x8a, 0x9e, 0xa8]
+                            [rng.below(14) as usize];
+                        disk.transfer(EP_OUT, false, &mut cbw, &|| true);
+                    }
+                }
+            }
+            drop(disk);
+            assert_eq!(std::fs::metadata(&path).unwrap().len(), bytes as u64);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
 }

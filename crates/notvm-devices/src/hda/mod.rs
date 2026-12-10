@@ -165,7 +165,7 @@ impl State {
         let (corb, rirb) = (self.base(CORBLBASE), self.base(RIRBLBASE));
         while self.get16(CORBRP) as u8 != self.get16(CORBWP) as u8 {
             let next = (self.get16(CORBRP) as u8).wrapping_add(1);
-            let at = corb + next as u64 * 4;
+            let at = corb.wrapping_add(next as u64 * 4);
             if !self.ram.contains(at, 4) {
                 break;
             }
@@ -175,7 +175,7 @@ impl State {
             let command = u32::from_le_bytes(word);
             let response = self.codec.verb(command);
             let slot = (self.get16(RIRBWP) as u8).wrapping_add(1);
-            let at = rirb + slot as u64 * 8;
+            let at = rirb.wrapping_add(slot as u64 * 8);
             if self.ram.contains(at, 8) {
                 self.ram.write(at, &response.to_le_bytes());
                 self.ram.write(at + 4, &(command >> 28).to_le_bytes());
@@ -196,7 +196,7 @@ impl State {
         let mut done = 0;
         // Bounded, so that a list of empty buffers cannot hold us.
         for _ in 0..1024 {
-            let at = list + self.entry as u64 * 16;
+            let at = list.wrapping_add(self.entry as u64 * 16);
             if done == out.len() || !self.ram.contains(at, 16) {
                 break;
             }
@@ -205,8 +205,9 @@ impl State {
             let address = u64::from_le_bytes(d[..8].try_into().unwrap());
             let size = u32::from_le_bytes(d[8..12].try_into().unwrap());
             let n = (size.saturating_sub(self.offset) as usize).min(out.len() - done);
-            if n > 0 && self.ram.contains(address + self.offset as u64, n) {
-                self.ram.read(address + self.offset as u64, &mut out[done..done + n]);
+            let from = address.wrapping_add(self.offset as u64);
+            if n > 0 && self.ram.contains(from, n) {
+                self.ram.read(from, &mut out[done..done + n]);
             }
             done += n;
             self.offset += n as u32;
@@ -382,5 +383,31 @@ mod tests {
         assert!(matches!(commands.try_recv(), Ok(Command::Stop)));
         s.pull(&mut out);
         assert_eq!(out, [0; 12]);
+    }
+
+    #[test]
+    fn survives_anything_the_guest_does() {
+        use crate::fuzz::Rng;
+        for seed in 0..300 {
+            let mut rng = Rng::new(seed);
+            let (output, _commands) = std::sync::mpsc::channel();
+            let mut s = State::new(rng.ram(), Box::new(|_| {}), output);
+            s.write(GCTL, 4, 1);
+            for _ in 0..300 {
+                match rng.below(4) {
+                    0 => s.pull(&mut vec![0; rng.below(8192) as usize]),
+                    1 => {
+                        s.read(rng.below(0x100) as usize, 1 << rng.below(3));
+                    }
+                    _ => {
+                        let at = rng.below(REGISTERS as u64 + 8) as usize;
+                        let v = rng.value();
+                        // Keep the controller out of reset, mostly.
+                        let v = if at == GCTL && rng.below(8) != 0 { v | 1 } else { v };
+                        s.write(at, 1 << rng.below(4), v);
+                    }
+                }
+            }
+        }
     }
 }

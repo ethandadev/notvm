@@ -109,6 +109,9 @@ impl Eeprom {
     }
 }
 
+/// The most bytes gathered for one transmitted frame.
+const MAX_TX: usize = 256 << 10;
+
 struct State {
     ram: Arc<GuestRam>,
     intid: u32,
@@ -179,14 +182,19 @@ impl State {
         }
     }
 
+    /// How many descriptors a ring of `len` bytes holds, if its head and tail lie inside it. The length register is
+    /// only so wide in the hardware too, which bounds the work a ring can ask for.
+    fn ring_size(&self, len: usize, head: usize, tail: usize) -> Option<u32> {
+        let count = (self.reg(len) & 0x000f_ff80) / 16;
+        (self.reg(head) < count && self.reg(tail) < count).then_some(count)
+    }
+
     /// Place a frame in the RX ring. Returns false if the ring is currently full (caller retries).
     fn try_receive(&mut self, frame: &[u8]) -> bool {
         let rctl = self.reg(RCTL);
-        let rdlen = self.reg(RDLEN) as usize;
-        if rctl & (1 << 1) == 0 || rdlen < 16 {
-            return true; // receiver disabled: drop
-        }
-        let count = (rdlen / 16) as u32;
+        let Some(count) = self.ring_size(RDLEN, RDH, RDT).filter(|_| rctl & (1 << 1) != 0) else {
+            return true; // receiver disabled or its ring is nonsense: drop
+        };
         let (head, tail) = (self.reg(RDH), self.reg(RDT));
         let free = if tail >= head { tail - head } else { count - head + tail };
         let bsz = self.rx_buf_size();
@@ -201,7 +209,10 @@ impl State {
         data.resize(total, 0);
         let mut h = head;
         for (i, chunk) in data.chunks(bsz).enumerate() {
-            let da = base + h as u64 * 16;
+            let da = base.wrapping_add(h as u64 * 16);
+            if !self.ram.contains(da, 16) {
+                return true;
+            }
             let buf = self.ram.read_u64(da);
             if self.ram.contains(buf, chunk.len()) {
                 self.ram.write(buf, chunk);
@@ -221,18 +232,17 @@ impl State {
 
     /// Run the TX ring; returns completed frames to hand to the NAT (outside the lock).
     fn process_tx(&mut self) -> Vec<Vec<u8>> {
-        let tdlen = self.reg(TDLEN) as usize;
         let mut frames = Vec::new();
-        if tdlen < 16 {
-            return frames;
-        }
-        let count = (tdlen / 16) as u32;
+        let Some(count) = self.ring_size(TDLEN, TDH, TDT) else { return frames };
         let base = self.reg(TDBAL) as u64 | (self.reg(TDBAH) as u64) << 32;
         let (mut head, tail) = (self.reg(TDH), self.reg(TDT));
         let mut cur: Vec<u8> = Vec::new();
         let mut any_rs = false;
         while head != tail {
-            let da = base + head as u64 * 16;
+            let da = base.wrapping_add(head as u64 * 16);
+            if !self.ram.contains(da, 16) {
+                break;
+            }
             let mut d = [0u8; 16];
             self.ram.read(da, &mut d);
             let dw2 = u32::from_le_bytes(d[8..12].try_into().unwrap());
@@ -244,7 +254,8 @@ impl State {
             };
             if !is_ctx && len > 0 {
                 let addr = u64::from_le_bytes(d[0..8].try_into().unwrap());
-                if self.ram.contains(addr, len) {
+                // No frame, segmented or not, comes near this; a ring full of long buffers must not exhaust memory.
+                if self.ram.contains(addr, len) && cur.len() + len <= MAX_TX {
                     let mut b = vec![0u8; len];
                     self.ram.read(addr, &mut b);
                     cur.extend_from_slice(&b);
@@ -488,5 +499,38 @@ mod tests {
             e.write(EECD_REQ | EECD_CS);
         }
         assert_eq!(data, 0x3a21);
+    }
+
+    #[test]
+    fn survives_anything_the_guest_does() {
+        use crate::fuzz::Rng;
+        for seed in 0..2000 {
+            let mut rng = Rng::new(seed);
+            let mac = [0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e];
+            let mut st = State {
+                ram: rng.ram(),
+                intid: 40,
+                mac,
+                regs: vec![0; 0x20000 / 4],
+                phy: [0; 32],
+                eeprom: Eeprom::new(mac),
+                icr: 0,
+                ims: 0, // masked, so that no interrupt is raised outside a VM
+                irq_level: false,
+            };
+            for _ in 0..50 {
+                for reg in [RCTL, RDBAL, RDBAH, RDLEN, RDH, RDT, TDBAL, TDBAH, TDLEN, TDH, TDT] {
+                    if rng.below(4) == 0 {
+                        let v = if reg == RDBAH || reg == TDBAH { rng.below(8).saturating_sub(6) } else { rng.value() };
+                        st.set_reg(reg, v as u32);
+                    }
+                }
+                let n = rng.below(4096) as usize;
+                st.try_receive(&rng.bytes(n));
+                st.process_tx();
+                st.mdic(rng.value() as u32);
+                st.eeprom.write(rng.value() as u32);
+            }
+        }
     }
 }
