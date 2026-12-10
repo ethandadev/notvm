@@ -11,6 +11,7 @@ use notvm_devices::nvme::Nvme;
 use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO_BASE, MMIO_SIZE};
 use notvm_devices::pl011::Pl011;
 use notvm_devices::virtio_gpu::VirtioGpu;
+use notvm_devices::virtiofs::VirtioFs;
 use notvm_devices::xhci::Xhci;
 use notvm_hv::{ffi::*, Gic, Vm};
 use std::io::Read;
@@ -29,6 +30,8 @@ struct Args {
     forwards: Vec<(u16, u16)>,
     usb: bool,
     audio: bool,
+    /// A folder of the Mac for the guest, and whether it may only be read.
+    share: Option<(String, bool)>,
     /// Devices of the Mac to give the guest, by vendor and product ID.
     usb_devices: Vec<(u16, u16)>,
     gpu: bool,
@@ -52,7 +55,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--no-audio] [--usb <vendor>:<product>|list]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|list [name]");
     std::process::exit(2);
 }
@@ -75,6 +78,7 @@ fn parse_args() -> Args {
         forwards: Vec::new(),
         usb: true,
         audio: true,
+        share: None,
         usb_devices: Vec::new(),
         gpu: false,
         timings: false,
@@ -98,6 +102,8 @@ fn parse_args() -> Args {
             "--gpu" => a.gpu = true,
             "--no-usb" => a.usb = false,
             "--no-audio" => a.audio = false,
+            "--share" => a.share = Some((val(), false)),
+            "--share-ro" => a.share = Some((val(), true)),
             "--usb" => match val().as_str() {
                 "list" => list_usb(),
                 id => a.usb_devices.push(notvm_devices::libusb::parse_id(id).unwrap_or_else(|| usage())),
@@ -203,6 +209,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.audio {
         pcie_irqs.push((boot::PCIE_AUDIO_DEV, boot::PCIE_AUDIO_SPI));
     }
+    if args.share.is_some() {
+        pcie_irqs.push((boot::PCIE_SHARE_DEV, boot::PCIE_SHARE_SPI));
+    }
     notvm_core::timing::mark("RAM mapped");
     // Firmware boots get our ACPI tables and SMBIOS data through a table pack in RAM (see `tablepack`).
     let pack = args.firmware.as_ref().map(|_| {
@@ -281,6 +290,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.audio {
         let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_AUDIO_SPI, level));
         host.add(boot::PCIE_AUDIO_DEV as u8, Box::new(Hda::new(ram.clone(), line)));
+    }
+    if let Some((dir, read_only)) = &args.share {
+        let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_SHARE_SPI, level));
+        match VirtioFs::new(ram.clone(), dir.as_ref(), *read_only, line) {
+            Ok(fs) => host.add(boot::PCIE_SHARE_DEV as u8, Box::new(fs)),
+            Err(e) => {
+                eprintln!("[notvm] cannot share {dir}: {e}");
+                std::process::exit(1);
+            }
+        }
     }
     if !pcie_irqs.is_empty() {
         let host = Arc::new(Mutex::new(host));

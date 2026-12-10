@@ -97,6 +97,25 @@ Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode c
 The guest has an Intel HD Audio card that plays through the Mac's current output. There is no microphone yet, and
 `--no-audio` leaves the card out.
 
+## Shared folders
+
+```bash
+NOTVM_ARGS="--window --share $HOME/shared" ./scripts/run-uefi.sh
+```
+
+In the guest, as root:
+
+```bash
+mount -t virtiofs host /mnt
+```
+
+To mount it at every boot, add `host /mnt virtiofs defaults,nofail 0 0` to `/etc/fstab`. `--share-ro` shares the
+folder read-only.
+
+The guest cannot reach anything outside the folder. Symbolic links it makes are real links on the Mac, so be
+careful following them there. Files appear to belong to user 1000. A Mac's disk usually ignores capitals, so two
+names that differ only in case (Linux source trees have some) cannot both exist in the folder.
+
 ## Snapshots
 
 With the VM shut down, save its disk and go back to it later. A snapshot is instant and takes space only as the two

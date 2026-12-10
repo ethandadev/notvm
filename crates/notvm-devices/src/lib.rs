@@ -9,4 +9,5 @@ pub mod pl011;
 pub mod pl031;
 pub mod virgl;
 pub mod virtio_gpu;
+pub mod virtiofs;
 pub mod xhci;

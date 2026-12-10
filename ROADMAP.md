@@ -68,7 +68,7 @@ not finished.
 
 ## Host integration
 
-- [ ] Shared folders
+- [x] Shared folders
 - [ ] Two-way clipboard for text and images (partly: text from the Mac can be pasted)
 - [ ] Drag and drop
 - [ ] Optional guest tools installer
