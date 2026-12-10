@@ -1,6 +1,6 @@
 //! ACPI table generator (ACPI 6.3, hardware-reduced, ARM64 GICv3).
 //!
-//! Builds RSDP, XSDT, FADT, MADT, GTDT, MCFG, SPCR and a precompiled DSDT into a single blob whose internal
+//! Builds RSDP, XSDT, FADT, MADT, GTDT, MCFG, SPCR, PPTT and a precompiled DSDT into a single blob whose internal
 //! pointers assume it is loaded at `base`. The DSDT comes from `acpi/dsdt.asl` (compiled with `iasl`).
 use crate::boot;
 
@@ -141,6 +141,58 @@ fn spcr() -> Vec<u8> {
     finish(t)
 }
 
+/// Cores per cluster sharing one L2 (the performance clusters of an Apple M2 Max).
+const CLUSTER_CPUS: u32 = 4;
+
+/// PPTT cache type structure. `kind` is the ACPI cache type: 0 data, 1 instruction, 2 unified.
+fn pptt_cache(t: &mut Vec<u8>, kind: u8, size: u32, ways: u8, line: u16, next_level: u32) -> u32 {
+    let off = t.len() as u32;
+    t.extend_from_slice(&[1, 24, 0, 0]);
+    t.extend_from_slice(&0x7fu32.to_le_bytes()); // size, sets, ways, allocation, type, policy and line size valid
+    t.extend_from_slice(&next_level.to_le_bytes());
+    t.extend_from_slice(&size.to_le_bytes());
+    t.extend_from_slice(&(size / (ways as u32 * line as u32)).to_le_bytes());
+    t.push(ways);
+    t.push(0x03 | (kind << 2)); // read and write allocate, write-back
+    t.extend_from_slice(&line.to_le_bytes());
+    off
+}
+
+/// PPTT processor hierarchy node with its private caches. Returns the node's offset in the table.
+fn pptt_node(t: &mut Vec<u8>, flags: u32, parent: u32, id: u32, caches: &[u32]) -> u32 {
+    let off = t.len() as u32;
+    t.extend_from_slice(&[0, 20 + 4 * caches.len() as u8, 0, 0]);
+    t.extend_from_slice(&flags.to_le_bytes());
+    t.extend_from_slice(&parent.to_le_bytes());
+    t.extend_from_slice(&id.to_le_bytes());
+    t.extend_from_slice(&(caches.len() as u32).to_le_bytes());
+    for c in caches {
+        t.extend_from_slice(&c.to_le_bytes());
+    }
+    off
+}
+
+/// Processor topology: one package, clusters sharing an L2, private L1 caches per core.
+fn pptt(cpus: u32) -> Vec<u8> {
+    const PACKAGE: u32 = 1 << 0;
+    const ID_VALID: u32 = 1 << 1;
+    const LEAF: u32 = 1 << 3;
+    const IDENTICAL: u32 = 1 << 4;
+    let mut t = header(b"PPTT", 36, 2);
+    let package = pptt_node(&mut t, PACKAGE | ID_VALID | IDENTICAL, 0, 0, &[]);
+    for cluster in 0..cpus.div_ceil(CLUSTER_CPUS) {
+        let l2 = pptt_cache(&mut t, 2, 16 << 20, 16, 128, 0);
+        let node = pptt_node(&mut t, ID_VALID | IDENTICAL, package, cluster, &[l2]);
+        for cpu in cluster * CLUSTER_CPUS..cpus.min((cluster + 1) * CLUSTER_CPUS) {
+            let l1d = pptt_cache(&mut t, 0, 128 << 10, 8, 64, l2);
+            let l1i = pptt_cache(&mut t, 1, 192 << 10, 6, 64, l2);
+            // The leaf's ID is the ACPI processor UID used in the MADT.
+            pptt_node(&mut t, ID_VALID | LEAF, node, cpu, &[l1d, l1i]);
+        }
+    }
+    finish(t)
+}
+
 fn dsdt() -> Vec<u8> {
     finish(DSDT_AML.to_vec())
 }
@@ -151,17 +203,17 @@ fn align8(v: &mut Vec<u8>) {
     }
 }
 
-/// The individual tables (FADT, MADT, GTDT, MCFG, SPCR, DSDT) without RSDP/XSDT, for firmware that installs them
+/// The individual tables (FADT, MADT, GTDT, MCFG, SPCR, PPTT, DSDT) without RSDP/XSDT, for firmware that installs them
 /// through the ACPI table protocol (which rebuilds the XSDT and patches the FADT's DSDT pointer itself).
 pub fn tables(cpus: u32) -> Vec<Vec<u8>> {
-    vec![fadt(0), madt(cpus), gtdt(), mcfg(), spcr(), dsdt()]
+    vec![fadt(0), madt(cpus), gtdt(), mcfg(), spcr(), pptt(cpus), dsdt()]
 }
 
 /// Build the complete table set. Returns the blob and the guest-physical address of the RSDP inside it
 /// (always `cfg.base`).
 pub fn build(cfg: &AcpiConfig) -> Vec<u8> {
-    // Layout: RSDP (36) | XSDT | FADT | MADT | GTDT | MCFG | SPCR | DSDT, each 8-byte aligned.
-    let bodies = [madt(cfg.cpus), gtdt(), mcfg(), spcr()];
+    // Layout: RSDP (36) | XSDT | FADT | MADT | GTDT | MCFG | SPCR | PPTT | DSDT, each 8-byte aligned.
+    let bodies = [madt(cfg.cpus), gtdt(), mcfg(), spcr(), pptt(cfg.cpus)];
     let rsdp_len = 40usize; // 36-byte RSDP padded to 8
     let xsdt_len = 36 + 8 * (bodies.len() + 1);
     let mut off = rsdp_len;
@@ -240,7 +292,7 @@ mod tests {
             assert_eq!(t.iter().fold(0u8, |a, x| a.wrapping_add(*x)), 0, "{:?}", &t[0..4]);
             sigs.push(String::from_utf8(t[0..4].to_vec()).unwrap());
         }
-        assert_eq!(sigs, ["FACP", "APIC", "GTDT", "MCFG", "SPCR"]);
+        assert_eq!(sigs, ["FACP", "APIC", "GTDT", "MCFG", "SPCR", "PPTT"]);
     }
 
     #[test]
@@ -272,6 +324,28 @@ mod tests {
             i += madt[i + 1] as usize;
         }
         assert_eq!((giccs, gicd, gicr), (4, 1, 1));
+    }
+
+    #[test]
+    fn pptt_describes_every_cpu_under_a_cluster() {
+        let t = pptt(6);
+        let u32_at = |o: usize| u32::from_le_bytes(t[o..o + 4].try_into().unwrap());
+        let (mut i, mut leaves, mut clusters, mut caches) = (36, Vec::new(), Vec::new(), Vec::new());
+        while i < t.len() {
+            match t[i] {
+                1 => caches.push(i as u32),
+                0 if u32_at(i + 4) & (1 << 3) != 0 => leaves.push((u32_at(i + 12), u32_at(i + 8))),
+                0 if u32_at(i + 4) & 1 == 0 => clusters.push(i as u32),
+                0 => {}
+                k => panic!("unexpected structure {k}"),
+            }
+            i += t[i + 1] as usize;
+        }
+        assert_eq!(i, t.len());
+        assert_eq!(clusters.len(), 2);
+        assert_eq!(caches.len(), 2 + 6 * 2); // one L2 per cluster, L1d and L1i per core
+        let expected: Vec<(u32, u32)> = (0..6).map(|c| (c, clusters[c as usize / 4])).collect();
+        assert_eq!(leaves, expected);
     }
 
     #[test]
