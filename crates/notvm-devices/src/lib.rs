@@ -1,4 +1,5 @@
 //! Device models exposed to the guest.
+pub mod battery;
 pub mod e1000;
 pub mod nvme;
 pub mod pci;

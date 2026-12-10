@@ -200,6 +200,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut bus = Bus::default();
     bus.add(boot::UART_BASE, 0x1000, uart.clone());
     bus.add(boot::RTC_BASE, 0x1000, Arc::new(Mutex::new(notvm_devices::pl031::Pl031::new())));
+    bus.add(boot::BATTERY_BASE, 0x1000, Arc::new(Mutex::new(notvm_devices::battery::Battery::of_host())));
 
     let mut host = PciHost::default();
     if let Some(path) = &args.disk {

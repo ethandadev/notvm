@@ -15,11 +15,17 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
             })
         }
 
+        /* The host's power state, from the VMM (BATTERY_BASE in boot.rs). */
+        OperationRegion (PWRR, SystemMemory, 0x90010000, 0x18)
+        Field (PWRR, DWordAcc, NoLock, Preserve)
+        {
+            ACON, 32, STAT, 32, RCAP, 32, RATE, 32, VOLT, 32, PRES, 32
+        }
 
         Device (ADP1)
         {
             Name (_HID, "ACPI0003")
-            Method (_PSR, 0, NotSerialized) { Return (One) }
+            Method (_PSR, 0, NotSerialized) { Return (ACON) }
             Method (_PCL, 0, NotSerialized) { Return (Package () { \_SB }) }
         }
 
@@ -28,7 +34,11 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
             Name (_HID, EisaId ("PNP0C0A"))
             Name (_UID, One)
             Name (_PCL, Package () { \_SB })
-            Method (_STA, 0, NotSerialized) { Return (0x1F) }
+            Method (_STA, 0, NotSerialized)
+            {
+                If (PRES) { Return (0x1F) }
+                Return (0x0F)
+            }
             Method (_BIF, 0, NotSerialized)
             {
                 Return (Package ()
@@ -36,9 +46,14 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
                     One, 49500, 47820, One, 11520, 2475, 990, 100, 50, "BAT0", "0001", "Li-ion", "LGC"
                 })
             }
-            Method (_BST, 0, NotSerialized)
+            Method (_BST, 0, Serialized)
             {
-                Return (Package () { Zero, 0xFFFFFFFF, 47000, 12300 })
+                Name (BPKG, Package (4) {})
+                BPKG [0] = STAT
+                BPKG [1] = RATE
+                BPKG [2] = RCAP
+                BPKG [3] = VOLT
+                Return (BPKG)
             }
         }
 

@@ -20,6 +20,8 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 - **Fast** - native-speed arm64 guests, in-kernel GICv3, one thread per vCPU.
 - **Realistic** - presents plain hardware (PCIe, NVMe, xHCI, Intel NIC, ACPI, SMBIOS) instead of obvious virtual devices.
 - **Small** - one binary, one config file, no guest tools required.
+- **Laptop-like** - the guest's battery and charger are your Mac's (macOS does not let a VM take over Wi-Fi or built-in
+  Bluetooth; the guest gets networking through NAT).
 
 ## Status
 

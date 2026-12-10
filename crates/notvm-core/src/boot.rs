@@ -12,6 +12,8 @@ pub const GIC_REDIST_BASE: u64 = 0x2_0010_0000;
 pub const UART_BASE: u64 = 0x2_0100_0000;
 // Below 4 GiB: EDK2's PL031 driver keeps the base in a 32-bit PCD.
 pub const RTC_BASE: u64 = 0x9000_0000;
+/// Registers behind the ACPI battery and adapter (see `acpi/dsdt.asl`, which has the same address).
+pub const BATTERY_BASE: u64 = 0x9001_0000;
 pub const RTC_SPI: u32 = 2; // GIC INTID 34
 pub const UART_SPI: u32 = 1; // GIC INTID 33
 pub const PCIE_ECAM_BASE: u64 = 0x2_8000_0000;
