@@ -6,7 +6,7 @@ on:
 
 jobs:
   check:
-    runs-on: macos-14 # Apple Silicon
+    runs-on: macos-15 # Apple Silicon (macos-14 runners were retired)
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
