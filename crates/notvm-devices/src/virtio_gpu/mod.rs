@@ -8,6 +8,7 @@ use crate::pci::{PciConfig, PciFunction};
 use crate::virgl::Virgl;
 use notvm_core::fb::{Cursor, Framebuffer, CURSOR_SIZE};
 use notvm_core::mem::GuestRam;
+use notvm_core::surface::Surface;
 use notvm_hv::Gic;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
@@ -109,6 +110,8 @@ struct Engine {
     cursor_resource: u32,
     /// Frames a second the monitor takes.
     refresh: u32,
+    /// Surfaces that frames drawn by the GPU are copied into, in turn.
+    frames: Vec<Arc<Surface>>,
 }
 
 fn le32(b: &[u8], at: usize) -> u32 {
@@ -479,6 +482,7 @@ impl VirtioGpu {
             scanout: None,
             cursor_resource: 0,
             refresh: 60,
+            frames: Vec::new(),
         }));
         let irq = Arc::new(Mutex::new(Irq { isr: 0, line }));
         // Commands copy whole screens, so they run off the vCPU thread that rang the doorbell.

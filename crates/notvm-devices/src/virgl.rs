@@ -4,6 +4,7 @@
 //! The library is loaded at run time, so notvm builds and runs without it (`brew install virglrenderer`); the
 //! display adapter is then 2D only. Everything here must be used from the one thread that created it, because GL
 //! contexts belong to a thread.
+use notvm_core::surface::Surface;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::marker::PhantomData;
@@ -13,6 +14,21 @@ use std::time::{Duration, Instant};
 const LIBRARY: &CStr = c"/opt/homebrew/opt/virglrenderer/lib/libvirglrenderer.1.dylib";
 
 type CglObject = *mut c_void;
+type Sync = *mut c_void;
+
+/// `virgl_renderer_resource_info.flags`: row 0 is the top of the picture.
+const Y_0_TOP: u32 = 1;
+const GL_TEXTURE_2D: u32 = 0x0DE1;
+const GL_TEXTURE_RECTANGLE: u32 = 0x84F5;
+const GL_RGBA: u32 = 0x1908;
+const GL_BGRA: u32 = 0x80E1;
+const GL_UNSIGNED_INT_8_8_8_8_REV: u32 = 0x8367;
+const GL_READ_FRAMEBUFFER: u32 = 0x8CA8;
+const GL_DRAW_FRAMEBUFFER: u32 = 0x8CA9;
+const GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
+const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
+const GL_NEAREST: u32 = 0x2600;
+const GL_SYNC_GPU_COMMANDS_COMPLETE: u32 = 0x9117;
 
 #[link(name = "OpenGL", kind = "framework")]
 extern "C" {
@@ -22,6 +38,42 @@ extern "C" {
     fn CGLSetCurrentContext(context: CglObject) -> c_int;
     fn CGLGetCurrentContext() -> CglObject;
     fn glFinish();
+    fn glFlush();
+    fn glFenceSync(condition: u32, flags: u32) -> Sync;
+    fn glWaitSync(sync: Sync, flags: u32, timeout: u64);
+    fn glClientWaitSync(sync: Sync, flags: u32, timeout: u64) -> u32;
+    fn glDeleteSync(sync: Sync);
+    fn glGenTextures(n: c_int, names: *mut u32);
+    fn glBindTexture(target: u32, texture: u32);
+    fn glGenFramebuffers(n: c_int, names: *mut u32);
+    fn glBindFramebuffer(target: u32, framebuffer: u32);
+    fn glFramebufferTexture2D(target: u32, attachment: u32, texture_target: u32, texture: u32, level: c_int);
+    fn glBlitFramebuffer(
+        x0: c_int,
+        y0: c_int,
+        x1: c_int,
+        y1: c_int,
+        to_x0: c_int,
+        to_y0: c_int,
+        to_x1: c_int,
+        to_y1: c_int,
+        mask: u32,
+        filter: u32,
+    );
+    fn glColorMask(red: u8, green: u8, blue: u8, alpha: u8);
+    fn glClearColor(red: f32, green: f32, blue: f32, alpha: f32);
+    fn glClear(mask: u32);
+    fn CGLTexImageIOSurface2D(
+        context: CglObject,
+        target: u32,
+        internal: u32,
+        width: c_int,
+        height: c_int,
+        format: u32,
+        kind: u32,
+        surface: *const c_void,
+        plane: u32,
+    ) -> c_int;
     fn glShaderSource(shader: u32, count: c_int, strings: *const *const c_char, lengths: *const c_int);
 }
 
@@ -75,6 +127,22 @@ pub struct ResourceArgs {
     pub flags: u32,
 }
 
+/// `struct virgl_renderer_resource_info`.
+#[repr(C)]
+#[derive(Default)]
+struct ResourceInfo {
+    handle: u32,
+    format: u32,
+    width: u32,
+    height: u32,
+    depth: u32,
+    flags: u32,
+    tex_id: u32,
+    stride: u32,
+    drm_fourcc: c_int,
+    fd: c_int,
+}
+
 /// Which pixels of a resource a transfer moves, and how they are laid out in the buffer.
 #[derive(Clone, Copy)]
 pub struct Transfer {
@@ -125,6 +193,7 @@ library! {
     transfer_write_iov: fn(u32, u32, c_int, u32, u32, *mut Box3, u64, *mut libc::iovec, u32) -> c_int;
     transfer_read_iov: fn(u32, u32, u32, u32, u32, *mut Box3, u64, *mut libc::iovec, c_int) -> c_int;
     create_fence: fn(c_int, u32) -> c_int;
+    resource_get_info: fn(c_int, *mut ResourceInfo) -> c_int;
 }
 
 /// Directives virglrenderer emits for features that are part of core OpenGL 4.1, which Apple's compiler rejects
@@ -212,6 +281,20 @@ pub struct Virgl {
     /// only dropped after the library has let go.
     attached: HashMap<u32, Vec<libc::iovec>>,
     thread_bound: PhantomData<*const ()>,
+    /// Fences after drawing the GPU may not have finished, all of the context `drawing`.
+    pending: Vec<Sync>,
+    drawing: u32,
+    presenter: Presenter,
+}
+
+/// A context of our own, in the same share group as the renderer's, for copying frames into IOSurfaces without
+/// disturbing the state the renderer keeps.
+struct Presenter {
+    context: CglObject,
+    read: u32,
+    draw: u32,
+    /// A texture for each surface frames have gone into, by its `IOSurfaceRef`.
+    textures: HashMap<usize, u32>,
 }
 
 impl Virgl {
@@ -244,11 +327,28 @@ impl Virgl {
             {
                 return None;
             }
-            Some(Virgl { f, fence: 0, attached: HashMap::new(), thread_bound: PhantomData })
+            let mut presenter = std::ptr::null_mut();
+            // The renderer's textures live in the share group of its first context, not of the one given to `init`.
+            (f.force_ctx_0)();
+            if CGLCreateContext(format, CGLGetCurrentContext(), &mut presenter) != 0 {
+                return None;
+            }
+            let presenter = Presenter { context: presenter, read: 0, draw: 0, textures: HashMap::new() };
+            let (pending, drawing) = (Vec::new(), 0);
+            Some(Virgl {
+                f,
+                fence: 0,
+                attached: HashMap::new(),
+                thread_bound: PhantomData,
+                pending,
+                drawing,
+                presenter,
+            })
         }
     }
 
     pub fn reset(&mut self) {
+        self.wait();
         // SAFETY (here and below): called on the renderer's thread with arguments it validates.
         unsafe { (self.f.reset)() }
         self.attached.clear();
@@ -270,16 +370,23 @@ impl Virgl {
     }
 
     pub fn context_destroy(&mut self, id: u32) {
+        self.wait();
         unsafe { (self.f.context_destroy)(id) }
     }
 
     pub fn submit(&mut self, context: u32, commands: &mut [u32]) -> bool {
         let n = commands.len() as c_int;
+        // One context does not see another's unfinished work.
+        if context != self.drawing {
+            self.wait();
+            self.drawing = context;
+        }
         unsafe {
             let ok = (self.f.submit_cmd)(commands.as_mut_ptr() as *mut c_void, context as c_int, n) == 0;
-            // The guest's context is still current. Wait for its drawing: the picture is read back, and fences are
-            // made, on another context, which does not otherwise see unfinished work.
-            glFinish();
+            // The guest's context is still current. Mark the end of this drawing instead of waiting for it: only
+            // those who need to see it do.
+            self.pending.push(glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
+            glFlush();
             ok
         }
     }
@@ -329,6 +436,7 @@ impl Virgl {
 
     /// Attached guest memory -> resource.
     pub fn upload(&mut self, t: Transfer) -> bool {
+        self.wait();
         let mut area = t.area;
         unsafe {
             (self.f.force_ctx_0)();
@@ -348,6 +456,7 @@ impl Virgl {
 
     /// Resource -> attached guest memory, or `into` if given.
     pub fn download(&mut self, t: Transfer, into: Option<&mut [u32]>) -> bool {
+        self.wait();
         let mut area = t.area;
         let mut own;
         let (iov, n) = match into {
@@ -373,8 +482,82 @@ impl Virgl {
         }
     }
 
+    /// Wait for the drawing that has been submitted.
+    fn wait(&mut self) {
+        for sync in self.pending.drain(..) {
+            // SAFETY: a fence made in `submit`, flushed there. Two seconds at the most.
+            unsafe {
+                glClientWaitSync(sync, 0, 2_000_000_000);
+                glDeleteSync(sync);
+            }
+        }
+    }
+
+    /// Copy the part of `resource` that starts at (`x`, `y`) and is as large as `surface` into it, on the GPU. The
+    /// surface is complete when this returns.
+    pub fn present(&mut self, resource: u32, x: u32, y: u32, surface: &Surface) -> bool {
+        let mut info = ResourceInfo::default();
+        // SAFETY: the library fills the structure, whose layout is its own.
+        if unsafe { (self.f.resource_get_info)(resource as c_int, &mut info) } != 0 || info.tex_id == 0 {
+            return false;
+        }
+        let (width, height) = (surface.width as c_int, surface.height as c_int);
+        let (x, y) = (x as c_int, y as c_int);
+        let p = &mut self.presenter;
+        // SAFETY: only our context's own state is touched, and the renderer's context is made current again.
+        unsafe {
+            let theirs = CGLGetCurrentContext();
+            if CGLSetCurrentContext(p.context) != 0 {
+                return false;
+            }
+            if p.read == 0 {
+                glGenFramebuffers(1, &mut p.read);
+                glGenFramebuffers(1, &mut p.draw);
+            }
+            // The GPU, not we, waits for the drawing to reach this context.
+            self.pending.iter().for_each(|&sync| glWaitSync(sync, 0, u64::MAX));
+            let texture = *p.textures.entry(surface.raw() as usize).or_insert_with(|| {
+                let mut texture = 0;
+                glGenTextures(1, &mut texture);
+                glBindTexture(GL_TEXTURE_RECTANGLE, texture);
+                CGLTexImageIOSurface2D(
+                    p.context,
+                    GL_TEXTURE_RECTANGLE,
+                    GL_RGBA,
+                    width,
+                    height,
+                    GL_BGRA,
+                    GL_UNSIGNED_INT_8_8_8_8_REV,
+                    surface.raw(),
+                    0,
+                );
+                texture
+            });
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, p.read);
+            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, info.tex_id, 0);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p.draw);
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE, texture, 0);
+            // A resource whose first row is the top of the picture is kept with that row last in the texture.
+            let (first, last) = if info.flags & Y_0_TOP != 0 {
+                (info.height as c_int - y, info.height as c_int - y - height)
+            } else {
+                (y, y + height)
+            };
+            glBlitFramebuffer(x, first, x + width, last, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            // The picture is opaque whatever the guest left in the fourth channel.
+            glColorMask(0, 0, 0, 1);
+            glClearColor(0.0, 0.0, 0.0, 1.0);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glColorMask(1, 1, 1, 1);
+            glFinish();
+            CGLSetCurrentContext(theirs);
+        }
+        true
+    }
+
     /// Wait until everything submitted so far has been carried out by the GPU.
     pub fn finish(&mut self) {
+        self.wait();
         self.fence = self.fence.wrapping_add(1);
         unsafe {
             (self.f.force_ctx_0)();
@@ -415,6 +598,38 @@ mod tests {
             assert!(unsafe { gl.attach(1, iov) });
             gl.resource_unref(1);
             assert!(!gl.is_attached(1));
+        }
+
+        // A frame reaches a surface with its rows in the order of the guest's memory, whichever way up the
+        // resource says it is.
+        let mut guest: Vec<u32> = (0..64 * 32).map(|i| 0x0010_0000 | (i / 64) << 8 | (i % 64)).collect();
+        for (handle, flags) in [(2, 1), (3, 0)] {
+            let target = ResourceArgs {
+                handle,
+                target: 2,
+                format: 1,
+                bind: 2,
+                width: 64,
+                height: 32,
+                depth: 1,
+                array_size: 1,
+                flags,
+                ..ResourceArgs::default()
+            };
+            assert!(gl.resource_create(target));
+            let iov = vec![libc::iovec { iov_base: guest.as_mut_ptr() as *mut c_void, iov_len: guest.len() * 4 }];
+            // SAFETY: `guest` outlives the resource.
+            assert!(unsafe { gl.attach(handle, iov) });
+            let area = Box3 { x: 0, y: 0, z: 0, width: 64, height: 32, depth: 1 };
+            let all = Transfer { resource: handle, context: 0, level: 0, stride: 0, layer_stride: 0, area, offset: 0 };
+            assert!(gl.upload(all));
+            let surface = Surface::new(48, 16).unwrap();
+            assert!(gl.present(handle, 8, 4, &surface));
+            let mut shown = vec![0; 48 * 16];
+            surface.read_into(&mut shown);
+            let wanted: Vec<u32> = (4..20).flat_map(|y| (8..56).map(move |x| 0x0010_0000 | y << 8 | x)).collect();
+            assert_eq!(shown, wanted, "resource flags {flags}");
+            gl.resource_unref(handle);
         }
     }
 

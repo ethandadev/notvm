@@ -2,6 +2,7 @@
 //! streams are replayed there. The 2D commands (console, cursor) go through the same resources.
 use super::*;
 use crate::virgl::{Box3, ResourceArgs, Transfer, Virgl};
+use notvm_core::surface::Surface;
 
 const CMD_CAPSET_INFO: u32 = 0x108;
 const CMD_CAPSET: u32 = 0x109;
@@ -167,7 +168,7 @@ impl Engine {
                 if !self.hosted.contains_key(&id) {
                     return Err(ERR_RESOURCE);
                 }
-                if self.scanout.is_some_and(|(s, _)| s == id) {
+                if self.scanout.is_some_and(|(s, _)| s == id) && !self.hand_over(gl)? {
                     self.present(gl, rect(req, 24))?;
                 }
                 Ok(())
@@ -236,10 +237,13 @@ impl Engine {
                 let mut words: Vec<u32> = bytes.chunks(4).map(|c| le32(c, 0)).collect();
                 ok(gl.submit(context, &mut words), ERR_UNSPEC)
             }
-            CMD_UPDATE_CURSOR => self.host_cursor(gl, req),
+            CMD_UPDATE_CURSOR => {
+                self.host_cursor(gl, req)?;
+                self.redraw(gl)
+            }
             CMD_MOVE_CURSOR => {
                 self.screen.move_cursor(le32(req, 28), le32(req, 32));
-                Ok(())
+                self.redraw(gl)
             }
             _ => Err(ERR_UNSPEC),
         }
@@ -254,6 +258,36 @@ impl Engine {
         }
         let r = HostResource { width: args.width, height: args.height };
         self.hosted.insert(args.handle, r);
+        Ok(())
+    }
+
+    /// Show the scanout resource as a whole frame, which stays on the GPU all the way to the window. False if the
+    /// shown part is not the size of the screen, which that path does not do.
+    fn hand_over(&mut self, gl: &mut Virgl) -> Result<bool, u32> {
+        let Some((id, view)) = self.scanout else { return Ok(false) };
+        if (view.w, view.h) != (self.screen.width, self.screen.height) {
+            return Ok(false);
+        }
+        if self.frames.is_empty() {
+            let new = || Surface::new(view.w as usize, view.h as usize).map(Arc::new);
+            self.frames = (0..3).map(|_| new()).collect::<Option<_>>().ok_or(ERR_NO_MEMORY)?;
+        }
+        // One that is neither on show here nor still being read by the window server, if there is one.
+        let spare = |f: &&Arc<Surface>| Arc::strong_count(f) == 1;
+        let free = self.frames.iter().filter(spare).find(|f| !f.in_use()).or_else(|| self.frames.iter().find(spare));
+        let frame = free.ok_or(ERR_UNSPEC)?.clone();
+        if !gl.present(id, view.x, view.y, &frame) {
+            return Err(ERR_UNSPEC);
+        }
+        self.screen.present(frame);
+        Ok(true)
+    }
+
+    /// The cursor is part of the frame, so moving it takes a new one.
+    fn redraw(&mut self, gl: &mut Virgl) -> Result<(), u32> {
+        if self.screen.surface().is_some() {
+            self.hand_over(gl)?;
+        }
         Ok(())
     }
 
