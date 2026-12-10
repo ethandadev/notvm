@@ -8,7 +8,7 @@ use notvm_core::surface::Surface;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 const LIBRARY: &CStr = c"/opt/homebrew/opt/virglrenderer/lib/libvirglrenderer.1.dylib";
@@ -249,14 +249,14 @@ extern "C" fn write_fence(_: *mut c_void, fence: u32) {
     FENCE_DONE.store(fence, Ordering::SeqCst);
 }
 
-extern "C" fn create_gl_context(cookie: *mut c_void, _: c_int, param: *const GlContextParam) -> CglObject {
+/// The context every other one shares its objects with, so that frames can be copied out of any of them.
+static ROOT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+extern "C" fn create_gl_context(cookie: *mut c_void, _: c_int, _: *const GlContextParam) -> CglObject {
     let mut context = std::ptr::null_mut();
-    // SAFETY: `cookie` is the pixel format given to `init`, `param` is valid for the call.
-    unsafe {
-        let share = if (*param).shared { CGLGetCurrentContext() } else { std::ptr::null_mut() };
-        if CGLCreateContext(cookie, share, &mut context) != 0 {
-            return std::ptr::null_mut();
-        }
+    // SAFETY: `cookie` is the pixel format given to `init`.
+    if unsafe { CGLCreateContext(cookie, ROOT.load(Ordering::SeqCst), &mut context) } != 0 {
+        return std::ptr::null_mut();
     }
     context
 }
@@ -323,14 +323,16 @@ impl Virgl {
             if CGLChoosePixelFormat(PIXEL_FORMAT.as_ptr(), &mut format, &mut count) != 0
                 || CGLCreateContext(format, std::ptr::null_mut(), &mut context) != 0
                 || CGLSetCurrentContext(context) != 0
+                || {
+                    ROOT.store(context, Ordering::SeqCst);
+                    false
+                }
                 || (f.init)(format, 0, std::ptr::addr_of_mut!(CALLBACKS)) != 0
             {
                 return None;
             }
             let mut presenter = std::ptr::null_mut();
-            // The renderer's textures live in the share group of its first context, not of the one given to `init`.
-            (f.force_ctx_0)();
-            if CGLCreateContext(format, CGLGetCurrentContext(), &mut presenter) != 0 {
+            if CGLCreateContext(format, context, &mut presenter) != 0 {
                 return None;
             }
             let presenter = Presenter { context: presenter, read: 0, draw: 0, textures: HashMap::new() };
