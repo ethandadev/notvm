@@ -1,6 +1,7 @@
 //! Direct Linux boot (arm64 Image + FDT).
 use crate::fdt::Fdt;
 use crate::mem::GuestRam;
+use crate::topology::{CLUSTER_CPUS, L1D, L1I, L2};
 
 pub const FLASH_BASE: u64 = 0x0;
 pub const FLASH_SIZE: u64 = 0x0400_0000; // 64 MiB code flash; the variable store follows at 0x0400_0000
@@ -100,6 +101,8 @@ pub fn load(ram: &GuestRam, cfg: &BootConfig) -> Result<BootInfo, String> {
 fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Vec<u8> {
     const GIC_PHANDLE: u32 = 1;
     const CLK_PHANDLE: u32 = 2;
+    const L2_PHANDLE: u32 = 0x10; // + cluster number
+    const CPU_PHANDLE: u32 = 0x100; // + CPU number
     let mut f = Fdt::new();
     f.begin_node("");
     f.prop_u32("#address-cells", 2);
@@ -130,9 +133,39 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
         f.prop_strs("compatible", &["arm,arm-v8"]);
         f.prop_u32("reg", i);
         f.prop_strs("enable-method", &["psci"]);
+        for (prefix, cache) in [("d", &L1D), ("i", &L1I)] {
+            f.prop_u32(&format!("{prefix}-cache-size"), cache.size);
+            f.prop_u32(&format!("{prefix}-cache-line-size"), cache.line as u32);
+            f.prop_u32(&format!("{prefix}-cache-sets"), cache.sets());
+        }
+        f.prop_u32("next-level-cache", L2_PHANDLE + i / CLUSTER_CPUS);
+        f.prop_u32("phandle", CPU_PHANDLE + i);
+        f.end_node();
+    }
+    f.begin_node("cpu-map");
+    for cluster in 0..cfg.cpus.div_ceil(CLUSTER_CPUS) {
+        f.begin_node(&format!("cluster{cluster}"));
+        for core in 0..CLUSTER_CPUS.min(cfg.cpus - cluster * CLUSTER_CPUS) {
+            f.begin_node(&format!("core{core}"));
+            f.prop_u32("cpu", CPU_PHANDLE + cluster * CLUSTER_CPUS + core);
+            f.end_node();
+        }
         f.end_node();
     }
     f.end_node();
+    f.end_node();
+
+    for cluster in 0..cfg.cpus.div_ceil(CLUSTER_CPUS) {
+        f.begin_node(&format!("l2-cache{cluster}"));
+        f.prop_strs("compatible", &["cache"]);
+        f.prop_u32("cache-level", 2);
+        f.prop_empty("cache-unified");
+        f.prop_u32("cache-size", L2.size);
+        f.prop_u32("cache-line-size", L2.line as u32);
+        f.prop_u32("cache-sets", L2.sets());
+        f.prop_u32("phandle", L2_PHANDLE + cluster);
+        f.end_node();
+    }
 
     f.begin_node("psci");
     f.prop_strs("compatible", &["arm,psci-1.0", "arm,psci-0.2"]);
