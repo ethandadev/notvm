@@ -130,6 +130,13 @@ drift apart.
 
 `restore` keeps what the disk was as the snapshot `before-restore`. A running VM cannot be saved yet.
 
+To try something and throw it away, add `--disposable`: the VM runs on a copy of the disk that is gone when it
+exits. Reboots inside the guest keep the changes.
+
+```sh
+NOTVM_ARGS="--window --disposable" ./scripts/run-uefi.sh
+```
+
 ## Disk space
 
 The disk file only takes the space the guest has written. To give back what the guest has since deleted, run this in

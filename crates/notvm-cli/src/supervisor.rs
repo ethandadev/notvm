@@ -4,24 +4,70 @@
 //! the guest asks for a reset, so RAM, vCPUs, the interrupt controller and devices come up in power-on state.
 //! The old VM is always gone, through the ordinary process exit, before the next one is created. (Restarting a
 //! process in place while it held a VM coincided with host kernel panics; do not do that.)
+//!
+//! It also holds the copy of the disk that a disposable VM runs on, which has to outlive the guest's reboots.
 
 use notvm_core::machine::RESET_EXIT_CODE;
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
 /// Set for the child to the supervisor's process id.
 const VMM_ENV: &str = "NOTVM_VMM";
 
+/// Set for the child of a disposable VM to the descriptor of the disk it runs on.
+const DISK_ENV: &str = "NOTVM_DISK_FD";
+
+/// A copy of `disk` that has no name, so it is gone when the last process holding it is, however that ends. On APFS
+/// the copy takes no time and no space until it is written to.
+fn disposable_copy(disk: &Path) -> io::Result<File> {
+    let mut name = disk.as_os_str().to_owned();
+    name.push(format!(".disposable-{}", std::process::id()));
+    std::fs::copy(disk, &name)?;
+    let file = File::options().read(true).write(true).open(&name);
+    std::fs::remove_file(&name)?;
+    let file = file?;
+    // The children are to inherit it.
+    // SAFETY: an open descriptor of ours.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, 0) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(file)
+}
+
+/// The disk the supervisor prepared for this process.
+pub fn inherited_disk() -> io::Result<File> {
+    let fd = std::env::var(DISK_ENV).ok().and_then(|v| v.parse().ok());
+    let fd = fd.ok_or_else(|| io::Error::other("the copy of the disk is missing"))?;
+    // SAFETY: the supervisor left this descriptor open for us, and nothing else here takes it.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
 /// In the supervising process, run the VMM children and exit with the last one's status. In a child, return.
-pub fn enter() {
+/// `disposable` is a disk the children are to get a throwaway copy of.
+pub fn enter(disposable: Option<&Path>) {
     let parent = unsafe { libc::getppid() };
     if std::env::var(VMM_ENV).ok().and_then(|v| v.parse().ok()) == Some(parent) {
         exit_with(parent);
         return;
     }
+    let copy = disposable.map(|disk| {
+        disposable_copy(disk).unwrap_or_else(|e| {
+            eprintln!("notvm: cannot copy {}: {e}", disk.display());
+            std::process::exit(1);
+        })
+    });
     let code = supervise(|| {
         let status = std::env::current_exe().and_then(|exe| {
-            Command::new(exe).args(std::env::args_os().skip(1)).env(VMM_ENV, std::process::id().to_string()).status()
+            let mut child = Command::new(exe);
+            child.args(std::env::args_os().skip(1)).env(VMM_ENV, std::process::id().to_string());
+            if let Some(copy) = &copy {
+                child.env(DISK_ENV, copy.as_raw_fd().to_string());
+            }
+            child.status()
         });
         match status {
             Ok(s) => s.code().unwrap_or(1),
@@ -67,5 +113,22 @@ mod tests {
         assert_eq!(supervise(|| codes.next().unwrap()), 0);
         assert!(codes.next().is_none());
         assert_eq!(supervise(|| 2), 2);
+    }
+
+    #[test]
+    fn a_disposable_copy_leaves_nothing_behind() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("notvm-disposable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let disk = dir.join("disk.img");
+        std::fs::write(&disk, "original").unwrap();
+        let mut copy = disposable_copy(&disk).unwrap();
+        let mut text = String::new();
+        copy.read_to_string(&mut text).unwrap();
+        copy.write_all(b", then changed").unwrap();
+        assert_eq!(text, "original");
+        assert_eq!(std::fs::read(&disk).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

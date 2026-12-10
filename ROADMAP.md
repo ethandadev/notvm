@@ -61,7 +61,7 @@ not finished.
 - [ ] Suspend and resume
 - [ ] Snapshots and a snapshot tree (partly: `notvm snapshot` saves the disk of a VM that is off)
 - [ ] Instant fork of a running VM
-- [ ] Disposable mode
+- [x] Disposable mode
 - [ ] Autostart at login
 - [ ] Headless mode
 - [x] Clean shutdown with the power button

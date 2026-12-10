@@ -24,6 +24,8 @@ struct Args {
     mem_mb: usize,
     cpus: u32,
     disk: Option<String>,
+    /// Run on a copy of the disk that is thrown away.
+    disposable: bool,
     firmware: Option<String>,
     net: bool,
     /// (host port, guest port) pairs forwarded to the guest.
@@ -55,7 +57,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|list [name]");
     std::process::exit(2);
 }
@@ -73,6 +75,7 @@ fn parse_args() -> Args {
         mem_mb: 2048,
         cpus: 1,
         disk: None,
+        disposable: false,
         firmware: None,
         net: true,
         forwards: Vec::new(),
@@ -96,6 +99,7 @@ fn parse_args() -> Args {
             "--cmdline" => a.cmdline = val(),
             "--mem" => a.mem_mb = val().parse().unwrap_or_else(|_| usage()),
             "--disk" => a.disk = Some(val()),
+            "--disposable" => a.disposable = true,
             "--firmware" => a.firmware = Some(val()),
             "--no-net" => a.net = false,
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| usage())),
@@ -141,7 +145,7 @@ fn parse_args() -> Args {
     if a.screenshot.is_some() || a.window || a.gpu {
         a.screen.get_or_insert((1920, 1200));
     }
-    if a.kernel.is_empty() && a.firmware.is_none() {
+    if a.kernel.is_empty() && a.firmware.is_none() || a.disposable && a.disk.is_none() {
         usage();
     }
     a
@@ -174,8 +178,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if words.next().as_deref() == Some("snapshot") {
         snapshot::command(&words.collect::<Vec<_>>());
     }
-    supervisor::enter(); // returns only in the process that runs the VM
     let args = parse_args();
+    // Returns only in the process that runs the VM.
+    supervisor::enter(args.disk.as_deref().filter(|_| args.disposable).map(std::path::Path::new));
     notvm_core::timing::init(args.timings);
     let kernel = if args.kernel.is_empty() { Vec::new() } else { std::fs::read(&args.kernel)? };
     let initrd = args.initrd.as_ref().map(std::fs::read).transpose()?;
@@ -245,7 +250,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut host = PciHost::default();
     if let Some(path) = &args.disk {
-        let file = snapshot::open_locked(path.as_ref())?;
+        let file = if args.disposable { supervisor::inherited_disk()? } else { snapshot::open_locked(path.as_ref())? };
         let nvme = Nvme::new(
             ram.clone(),
             file,
