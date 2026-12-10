@@ -36,7 +36,9 @@ class Guest:
         return None
 
     def send(self, line):
-        os.write(self.fd, line.encode() + b"\r")
+        data = line.encode() + b"\r"
+        while data:  # a long command may not fit the terminal's buffer in one write
+            data = data[os.write(self.fd, data) :]
 
     def login(self):
         if not self.wait(rb"login: ", 90):
