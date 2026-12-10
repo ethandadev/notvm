@@ -1,4 +1,5 @@
 //! Direct Linux boot (arm64 Image + FDT).
+use crate::fb::FB_BASE;
 use crate::fdt::Fdt;
 use crate::mem::GuestRam;
 use crate::topology::{CLUSTER_CPUS, L1D, L1I, L2};
@@ -48,6 +49,8 @@ pub struct BootConfig<'a> {
     pub redist_size: u64,
     /// Firmware table pack (see `tablepack`); advertised in the device tree when present.
     pub tables: Option<&'a [u8]>,
+    /// Framebuffer size in pixels (see `fb`); advertised in the device tree when present.
+    pub screen: Option<(u32, u32)>,
 }
 
 /// Load a position-independent, device-tree-driven UEFI image (EDK2 `ArmVirtKvmTool`) at the
@@ -116,6 +119,21 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
     if let Some((s, e)) = initrd {
         f.prop_u64("linux,initrd-start", s);
         f.prop_u64("linux,initrd-end", e);
+    }
+    if let Some((width, height)) = cfg.screen {
+        // Linux drives this directly; the firmware's NotvmDisplayDxe turns it into UEFI graphics output.
+        f.prop_u32("#address-cells", 2);
+        f.prop_u32("#size-cells", 2);
+        f.prop_empty("ranges");
+        f.begin_node(&format!("framebuffer@{FB_BASE:x}"));
+        f.prop_strs("compatible", &["simple-framebuffer"]);
+        let size = width * height * 4;
+        f.prop_cells("reg", &[(FB_BASE >> 32) as u32, FB_BASE as u32, 0, size]);
+        f.prop_u32("width", width);
+        f.prop_u32("height", height);
+        f.prop_u32("stride", width * 4);
+        f.prop_strs("format", &["x8r8g8b8"]);
+        f.end_node();
     }
     f.end_node();
 

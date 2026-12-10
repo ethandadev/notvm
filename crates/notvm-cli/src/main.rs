@@ -1,6 +1,7 @@
 mod supervisor;
 
 use notvm_core::bus::Bus;
+use notvm_core::fb::Framebuffer;
 use notvm_core::machine::Machine;
 use notvm_core::{boot, mem};
 use notvm_devices::e1000::E1000;
@@ -23,11 +24,13 @@ struct Args {
     net: bool,
     usb: bool,
     timings: bool,
+    screen: Option<(u32, u32)>,
+    screenshot: Option<String>,
     profile: notvm_core::smbios::HardwareProfile,
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--no-usb] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--no-usb] [--screen <W>x<H>] [--screenshot <file.png>] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     std::process::exit(2);
 }
 
@@ -43,6 +46,8 @@ fn parse_args() -> Args {
         net: true,
         usb: true,
         timings: false,
+        screen: None,
+        screenshot: None,
         profile: notvm_core::smbios::HardwareProfile::default(),
     };
     let mut it = std::env::args().skip(1);
@@ -58,6 +63,15 @@ fn parse_args() -> Args {
             "--no-net" => a.net = false,
             "--no-usb" => a.usb = false,
             "--timings" => a.timings = true,
+            "--screen" => {
+                let v = val();
+                let size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+                a.screen = Some(
+                    size.filter(|&(w, h)| (320..=4096).contains(&w) && (200..=2160).contains(&h))
+                        .unwrap_or_else(|| usage()),
+                );
+            }
+            "--screenshot" => a.screenshot = Some(val()),
             "--mac" => {
                 let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
                 a.profile.nic_mac = parts.try_into().unwrap_or_else(|_| usage());
@@ -76,6 +90,9 @@ fn parse_args() -> Args {
             "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| usage()),
             _ => usage(),
         }
+    }
+    if a.screenshot.is_some() {
+        a.screen.get_or_insert((1920, 1200));
     }
     if a.kernel.is_empty() && a.firmware.is_none() {
         usage();
@@ -119,6 +136,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ram = Arc::new(mem::GuestRam::new(boot::RAM_BASE, args.mem_mb << 20));
     unsafe { vm.map(ram.host_ptr(), ram.base, ram.size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)? };
 
+    // The framebuffer is a second, separate mapping; it stays alive as long as the machine runs.
+    let screen = args.screen.map(|(w, h)| Arc::new(Framebuffer::new(w, h)));
+    if let Some(fb) = &screen {
+        unsafe { vm.map(fb.mem.host_ptr(), fb.mem.base, fb.mem.size, HV_MEMORY_READ | HV_MEMORY_WRITE)? };
+    }
+
     let mut pcie_irqs = Vec::new();
     if args.disk.is_some() {
         pcie_irqs.push((boot::PCIE_NVME_DEV, boot::PCIE_NVME_SPI));
@@ -144,6 +167,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dist_size: gic.dist_size as u64,
         redist_size: gic.redist_size as u64,
         tables: pack.as_deref(),
+        screen: args.screen,
     };
     let info = if let Some(fw) = &args.firmware {
         let img = std::fs::read(fw)?;
@@ -222,11 +246,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let exit_uart = uart.clone();
     // NOTVM_DUMP_RAM=<file>: debugging aid. On exit, write the last 16 MiB of guest RAM (firmware debugging).
     let dump_ram = std::env::var("NOTVM_DUMP_RAM").ok().map(|f| (f, ram.clone()));
+    let shot = screen.clone().zip(args.screenshot.clone());
+    if let Some((fb, path)) = shot.clone() {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            save_screenshot(&fb, &path);
+        });
+    }
     let machine = Arc::new(Machine::new(
         bus,
         Box::new(move || {
             exit_uart.lock().unwrap().flush();
             restore_terminal();
+            if let Some((fb, path)) = &shot {
+                save_screenshot(fb, path);
+            }
             if let Some((f, ram)) = &dump_ram {
                 let len = (16usize << 20).min(ram.size);
                 let mut buf = vec![0u8; len];
@@ -239,6 +273,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     restore_terminal();
     drop(vm);
     Ok(())
+}
+
+/// Write the screen to `path` as PNG, replacing the file in one step so readers never see half a picture.
+fn save_screenshot(fb: &Framebuffer, path: &str) {
+    static LOCK: Mutex<()> = Mutex::new(()); // the periodic writer and the exit handler share the temporary file
+    let _guard = LOCK.lock().unwrap();
+    let tmp = format!("{path}.tmp");
+    if let Err(e) = std::fs::write(&tmp, fb.to_png()).and_then(|()| std::fs::rename(&tmp, path)) {
+        eprintln!("notvm: cannot write {path}: {e}");
+    }
 }
 
 /// Type `text` on the virtual USB keyboard after the guest has had time to boot.
