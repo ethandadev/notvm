@@ -159,7 +159,8 @@ impl Engine {
                     self.screen.blank_scanout();
                 }
                 self.scanout = Some((id, view));
-                self.present(gl, area)
+                // The guest flushes what it wants shown; copying it back from the GPU here too would do it twice.
+                Ok(())
             }
             CMD_FLUSH => {
                 let id = le32(req, 40);

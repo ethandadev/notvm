@@ -342,7 +342,8 @@ impl Engine {
             self.screen.blank_scanout();
         }
         self.scanout = Some((id, view));
-        self.show(area)
+        // The guest flushes what it wants shown.
+        Ok(Vec::new())
     }
 
     fn flush(&mut self, area: Rect, id: u32) -> Result<Vec<u8>, u32> {
