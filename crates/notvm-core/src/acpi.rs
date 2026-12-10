@@ -193,6 +193,37 @@ fn pptt(cpus: u32) -> Vec<u8> {
     finish(t)
 }
 
+/// An AML package: `op`, the PkgLength encoding (which counts its own bytes), then the contents.
+fn aml_package(op: &[u8], contents: &[u8]) -> Vec<u8> {
+    let mut out = op.to_vec();
+    let len = contents.len();
+    if len + 1 < 0x40 {
+        out.push((len + 1) as u8);
+    } else {
+        let total = len + 2;
+        assert!(total <= 0xfff, "AML package too large");
+        out.extend_from_slice(&[0x40 | (total & 0xf) as u8, (total >> 4) as u8]);
+    }
+    out.extend_from_slice(contents);
+    out
+}
+
+/// SSDT declaring one processor device (`ACPI0007`) per CPU under `\_SB`. Operating systems register their CPU
+/// devices from these; `_UID` matches the MADT and PPTT processor UID.
+fn cpu_ssdt(cpus: u32) -> Vec<u8> {
+    let mut scope = b"\\_SB_".to_vec();
+    for cpu in 0..cpus {
+        let mut dev = format!("C{cpu:03X}").into_bytes();
+        dev.extend_from_slice(b"\x08_HID\x0dACPI0007\0"); // Name(_HID, "ACPI0007")
+        dev.extend_from_slice(b"\x08_UID\x0a"); // Name(_UID, <byte>)
+        dev.push(cpu as u8);
+        scope.extend(aml_package(&[0x5b, 0x82], &dev)); // DeviceOp
+    }
+    let mut t = header(b"SSDT", 36, 2);
+    t.extend(aml_package(&[0x10], &scope)); // ScopeOp
+    finish(t)
+}
+
 fn dsdt() -> Vec<u8> {
     finish(DSDT_AML.to_vec())
 }
@@ -203,17 +234,17 @@ fn align8(v: &mut Vec<u8>) {
     }
 }
 
-/// The individual tables (FADT, MADT, GTDT, MCFG, SPCR, PPTT, DSDT) without RSDP/XSDT, for firmware that installs them
+/// The individual tables (FADT, MADT, GTDT, MCFG, SPCR, PPTT, SSDT, DSDT) without RSDP/XSDT, for firmware that installs them
 /// through the ACPI table protocol (which rebuilds the XSDT and patches the FADT's DSDT pointer itself).
 pub fn tables(cpus: u32) -> Vec<Vec<u8>> {
-    vec![fadt(0), madt(cpus), gtdt(), mcfg(), spcr(), pptt(cpus), dsdt()]
+    vec![fadt(0), madt(cpus), gtdt(), mcfg(), spcr(), pptt(cpus), cpu_ssdt(cpus), dsdt()]
 }
 
 /// Build the complete table set. Returns the blob and the guest-physical address of the RSDP inside it
 /// (always `cfg.base`).
 pub fn build(cfg: &AcpiConfig) -> Vec<u8> {
-    // Layout: RSDP (36) | XSDT | FADT | MADT | GTDT | MCFG | SPCR | PPTT | DSDT, each 8-byte aligned.
-    let bodies = [madt(cfg.cpus), gtdt(), mcfg(), spcr(), pptt(cfg.cpus)];
+    // Layout: RSDP (36) | XSDT | FADT | MADT | GTDT | MCFG | SPCR | PPTT | SSDT | DSDT, each 8-byte aligned.
+    let bodies = [madt(cfg.cpus), gtdt(), mcfg(), spcr(), pptt(cfg.cpus), cpu_ssdt(cfg.cpus)];
     let rsdp_len = 40usize; // 36-byte RSDP padded to 8
     let xsdt_len = 36 + 8 * (bodies.len() + 1);
     let mut off = rsdp_len;
@@ -292,7 +323,7 @@ mod tests {
             assert_eq!(t.iter().fold(0u8, |a, x| a.wrapping_add(*x)), 0, "{:?}", &t[0..4]);
             sigs.push(String::from_utf8(t[0..4].to_vec()).unwrap());
         }
-        assert_eq!(sigs, ["FACP", "APIC", "GTDT", "MCFG", "SPCR", "PPTT"]);
+        assert_eq!(sigs, ["FACP", "APIC", "GTDT", "MCFG", "SPCR", "PPTT", "SSDT"]);
     }
 
     #[test]
@@ -349,6 +380,15 @@ mod tests {
     }
 
     #[test]
+    fn ssdt_declares_one_processor_device_per_cpu() {
+        for cpus in [1, 4, 16, 64] {
+            let t = cpu_ssdt(cpus);
+            let count = t.windows(8).filter(|w| w == b"ACPI0007").count();
+            assert_eq!(count, cpus as usize);
+        }
+    }
+
+    #[test]
     fn no_virtualization_strings() {
         let text = String::from_utf8_lossy(&blob()).to_lowercase();
         for bad in ["qemu", "bochs", "vmware", "virt", "kvm", "xen", "notvm"] {
@@ -363,7 +403,7 @@ mod tests {
             eprintln!("iasl not installed; skipping");
             return;
         }
-        let b = blob();
+        let b = build(&AcpiConfig { cpus: 32, base: BASE });
         let dir = std::env::temp_dir().join(format!("notvm-acpi-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let xsdt = table_at(&b, u64::from_le_bytes(b[24..32].try_into().unwrap()));

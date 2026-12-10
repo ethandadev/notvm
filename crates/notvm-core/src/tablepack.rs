@@ -111,7 +111,7 @@ mod tests {
         let p = pack();
         assert_eq!(&p[0..4], MAGIC);
         assert_eq!(u32_at(&p, 4), VERSION);
-        assert_eq!(u32_at(&p, 8), 9); // seven ACPI tables + firmware identity + SMBIOS
+        assert_eq!(u32_at(&p, 8), 10); // eight ACPI tables + firmware identity + SMBIOS
         assert_eq!(u32_at(&p, 12) as usize, p.len());
         assert_eq!(p.len() % 8, 0);
     }
@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn acpi_entries_carry_valid_tables() {
         let p = pack();
-        let sigs: Vec<&[u8]> = (0..7)
+        let sigs: Vec<&[u8]> = (0..8)
             .map(|i| {
                 let off = u32_at(&p, 20 + 12 * i) as usize;
                 let len = u32_at(&p, 24 + 12 * i) as usize;
@@ -140,14 +140,14 @@ mod tests {
                 &t[0..4]
             })
             .collect();
-        assert_eq!(sigs, [&b"FACP"[..], b"APIC", b"GTDT", b"MCFG", b"SPCR", b"PPTT", b"DSDT"]);
+        assert_eq!(sigs, [&b"FACP"[..], b"APIC", b"GTDT", b"MCFG", b"SPCR", b"PPTT", b"SSDT", b"DSDT"]);
     }
 
     #[test]
     fn smbios_entry_addresses_its_table_inside_the_pack() {
         let p = pack();
-        let off = u32_at(&p, 20 + 12 * 8) as usize;
-        let len = u32_at(&p, 24 + 12 * 8) as usize;
+        let off = u32_at(&p, 20 + 12 * 9) as usize;
+        let len = u32_at(&p, 24 + 12 * 9) as usize;
         let e = &p[off..off + 24];
         assert_eq!(&e[0..5], b"_SM3_");
         let table_len = u32::from_le_bytes(e[12..16].try_into().unwrap()) as usize;
@@ -160,7 +160,7 @@ mod tests {
     fn firmware_identity_follows_the_profile() {
         let prof = HardwareProfile { bios_vendor: "ACME".into(), ..Default::default() };
         let p = build(&acpi::tables(1), &prof, BASE);
-        let (kind, off, len) = (u32_at(&p, 16 + 12 * 7), u32_at(&p, 20 + 12 * 7), u32_at(&p, 24 + 12 * 7));
+        let (kind, off, len) = (u32_at(&p, 16 + 12 * 8), u32_at(&p, 20 + 12 * 8), u32_at(&p, 24 + 12 * 8));
         assert_eq!(kind, KIND_FIRMWARE_ID);
         let b = &p[off as usize..(off + len) as usize];
         assert_eq!(&b[4..], b"A\0C\0M\0E\0\0\0");
