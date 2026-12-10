@@ -1,0 +1,41 @@
+# UEFI firmware
+
+notvm boots guests either directly (kernel + device tree) or through UEFI + ACPI. The UEFI path uses an EDK2
+platform of our own, [firmware/NotvmVirt.dsc](../firmware/NotvmVirt.dsc), built for notvm's memory map.
+
+## Build
+
+Needs `brew install llvm lld acpica mtools e2fsprogs` and an EDK2 checkout (tested with commit `e01949c`):
+
+```sh
+git clone --recurse-submodules https://github.com/tianocore/edk2.git artifacts/edk2-src
+./scripts/build-firmware.sh          # RELEASE; use DEBUG for verbose serial logs
+```
+
+The result is `artifacts/notvm-efi.fd`.
+
+## Boot Arch through it
+
+```sh
+./scripts/fetch-arch.sh && ./scripts/make-arch-disk.sh   # rootfs, kernel, initramfs
+./scripts/make-uefi-disk.py                              # GPT disk: ESP with systemd-boot + the root filesystem
+./scripts/run-uefi.sh                                    # login: root / root
+```
+
+## How the tables get there
+
+The VMM writes a "table pack" into guest RAM and points at it from the device tree it gives the firmware. The
+format is documented in [tablepack.rs](../crates/notvm-core/src/tablepack.rs). Our `NotvmTablesDxe` driver:
+
+- installs the ACPI tables (FADT, MADT, GTDT, MCFG, SPCR, PPTT, SSDT, DSDT) with the standard ACPI protocol;
+- publishes the SMBIOS 3 entry point;
+- sets the firmware vendor and revision in the EFI system table to match the SMBIOS BIOS vendor.
+
+So the identity comes from one `HardwareProfile`, and changing it needs no firmware rebuild.
+
+## Limits
+
+- UEFI variables are kept in RAM: boot entries and settings are lost at power-off and reboot.
+- No Secure Boot or TPM yet (needed for Windows 11).
+- The serial console still shows a generic EDK2 banner before the OS starts. Guest software cannot read it.
+- The firmware volume is nearly full; adding drivers means enlarging it in `NotvmVirt.fdf`.
