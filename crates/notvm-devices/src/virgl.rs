@@ -130,8 +130,14 @@ library! {
 /// because it does not also list them as extensions.
 const CORE_EXTENSIONS: [&str; 1] = ["#extension GL_ARB_fragment_coord_conventions"];
 
-fn without_core_extensions(source: &str) -> String {
-    source.split_inclusive('\n').filter(|l| !CORE_EXTENSIONS.iter().any(|e| l.starts_with(e))).collect()
+/// Adjust a virglrenderer shader to what Apple's compiler accepts.
+fn for_apple(source: &str) -> String {
+    source
+        .split_inclusive('\n')
+        .filter(|l| !CORE_EXTENSIONS.iter().any(|e| l.starts_with(e)))
+        // The library's copy shaders ask for GLSL 1.30; macOS core contexts start at 1.40, which runs them as is.
+        .map(|l| if l.trim_end() == "#version 130" { "#version 140\n" } else { l })
+        .collect()
 }
 
 /// Stands in for `glShaderSource` as virglrenderer calls it.
@@ -148,7 +154,7 @@ unsafe extern "C" fn shader_source(shader: u32, count: c_int, strings: *const *c
             }
         }
     }
-    let source = without_core_extensions(&String::from_utf8_lossy(&source));
+    let source = for_apple(&String::from_utf8_lossy(&source));
     let (pointer, length) = (source.as_ptr() as *const c_char, source.len() as c_int);
     // SAFETY: one string with its length.
     unsafe { glShaderSource(shader, 1, &pointer, &length) }
@@ -406,8 +412,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_rejected_directive_is_dropped() {
-        let shader = "#version 410\n#extension GL_ARB_fragment_coord_conventions : require\n#extension GL_ARB_other : require\nvoid main(){}\n";
-        assert_eq!(without_core_extensions(shader), "#version 410\n#extension GL_ARB_other : require\nvoid main(){}\n");
+    fn shaders_are_adjusted_for_apple() {
+        let shader = "#version 130\n#extension GL_ARB_fragment_coord_conventions : require\n#extension GL_ARB_other : require\nvoid main(){}\n";
+        assert_eq!(for_apple(shader), "#version 140\n#extension GL_ARB_other : require\nvoid main(){}\n");
+        assert_eq!(for_apple("#version 410\n"), "#version 410\n");
     }
 }
