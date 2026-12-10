@@ -94,16 +94,18 @@ impl Framebuffer {
         self.scanout.lock().unwrap().pixels = Some(vec![0; self.pixel_count()]);
     }
 
-    /// Copy a run of pixels into the scanout at (`x`, `y`), clipped to the screen.
-    pub fn write_scanout(&self, x: u32, y: u32, line: &[u32]) {
-        if x >= self.width || y >= self.height {
+    /// Replace a rectangle of the scanout in one step, so a reader never sees half of an update. `pixels` holds the
+    /// rectangle row by row, `width` to a row, and is clipped to the screen. What was never written is black.
+    pub fn write_scanout(&self, x: u32, y: u32, width: u32, pixels: &[u32]) {
+        if x >= self.width || y >= self.height || width == 0 {
             return;
         }
         let mut s = self.scanout.lock().unwrap();
-        if let Some(pixels) = &mut s.pixels {
-            let at = y as usize * self.width as usize + x as usize;
-            let n = line.len().min((self.width - x) as usize);
-            pixels[at..at + n].copy_from_slice(&line[..n]);
+        let screen = s.pixels.get_or_insert_with(|| vec![0; self.pixel_count()]);
+        let n = width.min(self.width - x) as usize;
+        for (row, line) in pixels.chunks_exact(width as usize).take((self.height - y) as usize).enumerate() {
+            let at = (y as usize + row) * self.width as usize + x as usize;
+            screen[at..at + n].copy_from_slice(&line[..n]);
         }
     }
 
@@ -192,6 +194,16 @@ fn png(width: u32, height: u32, pixels: &[u32]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_changes_only_its_rectangle_and_is_clipped() {
+        let fb = Framebuffer::new(4, 3);
+        fb.write_scanout(0, 0, 4, &[1; 12]);
+        fb.write_scanout(3, 2, 2, &[2; 4]);
+        let mut out = vec![0; 12];
+        fb.read_pixels(&mut out);
+        assert_eq!(out, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2]);
+    }
 
     #[test]
     fn checksums_match_known_values() {

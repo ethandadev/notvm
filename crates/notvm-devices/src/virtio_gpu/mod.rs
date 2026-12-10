@@ -336,8 +336,12 @@ impl Engine {
             return Ok(Vec::new());
         }
         let r = self.resources.get(&id).ok_or(ERR_RESOURCE)?;
-        self.scanout = Some((id, area.clip(r.width, r.height)));
-        self.screen.blank_scanout();
+        let view = area.clip(r.width, r.height);
+        // A page flip comes through here every frame, so the old picture stays until the new one replaces it.
+        if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
+            self.screen.blank_scanout();
+        }
+        self.scanout = Some((id, view));
         self.show(area)
     }
 
@@ -360,14 +364,13 @@ impl Engine {
         let (x0, y0) = (area.x.max(view.x), area.y.max(view.y));
         let (x1, y1) = ((area.x + area.w).min(view.x + view.w), (area.y + area.h).min(view.y + view.h));
         if x0 < x1 && y0 < y1 {
-            let mut line = Vec::new();
+            let mut pixels = Vec::with_capacity((x1 - x0) as usize * (y1 - y0) as usize);
             for y in y0..y1 {
                 let start = y as usize * r.width as usize;
                 let src = &r.pixels[start + x0 as usize..start + x1 as usize];
-                line.clear();
-                line.extend(src.iter().map(|&p| if r.rgb { swap_red_blue(p) } else { p } & 0x00ff_ffff));
-                self.screen.write_scanout(x0 - view.x, y - view.y, &line);
+                pixels.extend(src.iter().map(|&p| if r.rgb { swap_red_blue(p) } else { p } & 0x00ff_ffff));
             }
+            self.screen.write_scanout(x0 - view.x, y0 - view.y, x1 - x0, &pixels);
         }
         Ok(Vec::new())
     }

@@ -153,8 +153,12 @@ impl Engine {
                     return Ok(());
                 }
                 let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
-                self.scanout = Some((id, area.clip(r.width, r.height)));
-                self.screen.blank_scanout();
+                let view = area.clip(r.width, r.height);
+                // As in 2D: a page flip must not blank the screen first.
+                if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
+                    self.screen.blank_scanout();
+                }
+                self.scanout = Some((id, view));
                 self.present(gl, area)
             }
             CMD_FLUSH => {
@@ -276,10 +280,8 @@ impl Engine {
         if !gl.download(t, Some(&mut pixels)) {
             return Err(ERR_UNSPEC);
         }
-        for (y, line) in pixels.chunks_mut(part.w as usize).enumerate() {
-            line.iter_mut().for_each(|p| *p &= 0x00ff_ffff);
-            self.screen.write_scanout(part.x - view.x, part.y - view.y + y as u32, line);
-        }
+        pixels.iter_mut().for_each(|p| *p &= 0x00ff_ffff);
+        self.screen.write_scanout(part.x - view.x, part.y - view.y, part.w, &pixels);
         Ok(())
     }
 
