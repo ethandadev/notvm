@@ -11,10 +11,12 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] PCIe ECAM host, NVMe disk (Samsung identity, sparse 500 GB), Intel e1000 NIC with NAT, xHCI USB keyboard and mouse
 - [x] Non-QEMU memory map, Apple core MIDR, neutral board name
 - [x] PSCI over SMC, SMCCC TRNG (hardware RNG), PL031 RTC
-- [ ] SMBIOS tables (generator written in Rust, handed to firmware)
-- [ ] ACPI tables (RSDP/XSDT/FADT/MADT/GTDT/MCFG/SPCR/DSDT)
-- [ ] UEFI firmware (custom EDK2 platform using our memory map), pflash variable store
-- [ ] ESP/GPT Arch disk with a bootloader
+- [x] UEFI firmware: custom EDK2 platform using our memory map ([firmware.md](firmware.md))
+- [x] SMBIOS and ACPI (incl. PPTT and CPU devices) handed to the firmware by the VMM
+- [x] GPT Arch disk booted by systemd-boot
+- [x] CPU offline/online and guest reboot behave like hardware
+- [ ] Persistent UEFI variable store (pflash)
+- [ ] More than 16 vCPUs (needs MPIDR affinity levels)
 
 ## Stage C: KDE Plasma and fast GPU
 - [ ] Display window (Metal layer) and input routing
@@ -36,5 +38,6 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 ## Stealth backlog (see docs/stealth.md)
 - [x] H1 memory map, H2 disk identity, M1 MIDR, M2 RTC/RNG, M3 board identity
 - [ ] H3 Intel device IDs on an Apple CPU (needs a consistent hardware story)
-- [ ] L1 timing, L2 DMI/ACPI via firmware
+- [x] L2 DMI/ACPI visible to the guest through our firmware
+- [ ] L1 timing
 - [ ] Thermal, battery and fan ACPI devices
