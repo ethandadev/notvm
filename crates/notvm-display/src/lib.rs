@@ -31,7 +31,7 @@ struct App<I> {
     input: Translator<I>,
     fb: Arc<Framebuffer>,
     title: String,
-    on_close: Box<dyn FnMut()>,
+    on_close: Box<dyn FnMut() -> String>,
     window: Option<(Window, Layer)>,
     /// The picture being read and the one last shown.
     frame: Vec<u32>,
@@ -88,7 +88,10 @@ impl<I: Input> ApplicationHandler for App<I> {
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => (self.on_close)(),
+            WindowEvent::CloseRequested => {
+                self.title = (self.on_close)();
+                self.update_capture();
+            }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match self.input.key(code, event.state == ElementState::Pressed) {
@@ -165,12 +168,12 @@ fn clipboard() -> Result<String, String> {
 }
 
 /// Show `fb` in a window until the process exits, sending keyboard and mouse input to `input`. `on_close` is called
-/// when the user closes the window.
+/// when the user closes the window; if it returns, what it returns becomes the window's title.
 pub fn run(
     fb: Arc<Framebuffer>,
     title: &str,
     input: impl Input,
-    on_close: impl FnMut() + 'static,
+    on_close: impl FnMut() -> String + 'static,
 ) -> Result<(), String> {
     // No application menu: its shortcuts (Command+Q and friends) belong to the guest.
     let event_loop = EventLoop::builder().with_default_menu(false).build().map_err(|e| e.to_string())?;

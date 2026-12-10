@@ -22,6 +22,26 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
             ACON, 32, STAT, 32, RCAP, 32, RATE, 32, VOLT, 32, PRES, 32
         }
 
+        // The power button, reported the way a laptop's is: through the generic event device on interrupt 41.
+        Device (PWRB)
+        {
+            Name (_HID, "PNP0C0C")
+        }
+
+        Device (GED0)
+        {
+            Name (_HID, "ACPI0013")
+            Name (_UID, Zero)
+            Name (_CRS, ResourceTemplate ()
+            {
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, Exclusive, ,, ) { 41 }
+            })
+            Method (_EVT, 1, Serialized)
+            {
+                If (Arg0 == 41) { Notify (\_SB.PWRB, 0x80) }
+            }
+        }
+
         Device (ADP1)
         {
             Name (_HID, "ACPI0003")

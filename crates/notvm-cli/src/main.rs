@@ -326,6 +326,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 break;
             }
             for &b in &buf[..n] {
+                // Ctrl-A p presses the power button, so that the guest shuts itself down.
+                if prev == 0x01 && b == b'p' {
+                    press_power_button();
+                    prev = 0;
+                    continue;
+                }
                 if prev == 0x01 && b == b'x' {
                     restore_terminal();
                     println!("\r\nnotvm: quit");
@@ -372,8 +378,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(0);
         });
         let close_uart = uart.clone();
+        let mut asked = false;
         notvm_display::run(fb, "notvm", window_input, move || {
-            // Closing the window is like cutting the power.
+            // The first close presses the power button. A guest that does not answer is closed the second time,
+            // which is like cutting the power.
+            if !std::mem::replace(&mut asked, true) {
+                press_power_button();
+                return "notvm (shutting down; close again to cut the power)".into();
+            }
             close_uart.lock().unwrap().flush();
             restore_terminal();
             std::process::exit(0);
@@ -384,6 +396,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     restore_terminal();
     drop(vm);
     Ok(())
+}
+
+/// Press and release the guest's power button, which its operating system takes as a request to shut down.
+fn press_power_button() {
+    Gic::set_spi(32 + boot::POWER_BUTTON_SPI, true);
+    Gic::set_spi(32 + boot::POWER_BUTTON_SPI, false);
 }
 
 /// The window's input, delivered to the virtual USB keyboard and mouse.

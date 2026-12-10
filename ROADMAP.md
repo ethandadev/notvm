@@ -64,7 +64,7 @@ not finished.
 - [ ] Disposable mode
 - [ ] Autostart at login
 - [ ] Headless mode
-- [ ] Clean shutdown with the power button
+- [x] Clean shutdown with the power button
 
 ## Host integration
 

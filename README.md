@@ -65,7 +65,8 @@ NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 
 Typing goes to the guest, and Command+V types your Mac clipboard into it (US layout, plain ASCII). To copy text out,
 use the serial console in your terminal, for example `dmesg > /dev/ttyAMA0`. Click in the window to capture the mouse and press Control+Command to release it.
-Closing the window cuts the power. `--screen 2560x1440` picks another size, and `--screenshot file.png` saves the
+Closing the window presses the power button, so the guest shuts itself down; closing it again cuts the power. In the
+terminal, Ctrl-A then `p` presses the button and Ctrl-A then `x` cuts the power. `--screen 2560x1440` picks another size, and `--screenshot file.png` saves the
 picture once a second without opening a window. The serial console stays in your terminal.
 
 `run-uefi.sh` adds `--gpu`, a virtio-gpu display adapter that desktops such as KDE Plasma (Wayland) need. It is
