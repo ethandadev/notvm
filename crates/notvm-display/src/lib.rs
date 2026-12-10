@@ -1,7 +1,7 @@
 //! A native window showing the guest's framebuffer.
 //!
-//! The picture is copied from the framebuffer when it changes (or, before the guest has a display driver, about 60
-//! times a second) and shown. macOS only
+//! The framebuffer says when its picture changes. Frames made by the GPU are shown as they are, others are copied;
+//! before the guest has a display driver, nothing can be noticed, so it is copied about 60 times a second. macOS only
 //! allows windows on the main thread, so [`run`] must be called there, with the VM running on other threads.
 
 mod input;
@@ -26,8 +26,6 @@ use winit::platform::macos::EventLoopBuilderExtMacOS;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 const FRAME: Duration = Duration::from_millis(16);
-/// How often to look for a change when the framebuffer can tell.
-const POLL: Duration = Duration::from_millis(4);
 
 struct App<I> {
     input: Translator<I>,
@@ -39,8 +37,10 @@ struct App<I> {
     frame: Vec<u32>,
     shown: Vec<u32>,
     next_frame: Instant,
-    /// The framebuffer's change count when it was last copied.
+    /// The framebuffer's change count when it was last shown.
     seen: Option<u64>,
+    /// The window shows a frame of the GPU's rather than `shown`.
+    showing_surface: bool,
 }
 
 impl<I: Input> App<I> {
@@ -129,22 +129,26 @@ impl<I: Input> ApplicationHandler for App<I> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-        if now >= self.next_frame {
-            let changes = self.fb.changes();
-            self.next_frame = now + if changes.is_some() { POLL } else { FRAME };
-            let unchanged = changes.is_some() && changes == self.seen;
+        let changes = self.fb.changes();
+        // A change that can be noticed is shown at once.
+        let due = if changes.is_some() { changes != self.seen } else { now >= self.next_frame };
+        if let Some((_, layer)) = self.window.as_mut().filter(|_| due) {
+            self.next_frame = now + FRAME;
             self.seen = changes;
-            if !unchanged {
+            if let Some(surface) = self.fb.surface() {
+                layer.show_surface(&surface);
+                self.showing_surface = true;
+            } else {
                 self.fb.read_pixels(&mut self.frame);
-            }
-            if !unchanged && self.frame != self.shown {
-                std::mem::swap(&mut self.frame, &mut self.shown);
-                if let Some((_, layer)) = &mut self.window {
+                if self.frame != self.shown || self.showing_surface {
+                    std::mem::swap(&mut self.frame, &mut self.shown);
                     layer.show(&self.shown);
+                    self.showing_surface = false;
                 }
             }
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
+        let wait = self.next_frame.max(now + Duration::from_millis(1));
+        event_loop.set_control_flow(ControlFlow::WaitUntil(wait));
     }
 }
 
@@ -171,6 +175,10 @@ pub fn run(
     // No application menu: its shortcuts (Command+Q and friends) belong to the guest.
     let event_loop = EventLoop::builder().with_default_menu(false).build().map_err(|e| e.to_string())?;
     let pixels = fb.pixel_count();
+    let wake = event_loop.create_proxy();
+    fb.listen(Box::new(move || {
+        let _ = wake.send_event(());
+    }));
     let mut app = App {
         input: Translator::new(input),
         fb,
@@ -181,6 +189,7 @@ pub fn run(
         shown: vec![0; pixels],
         next_frame: Instant::now(),
         seen: None,
+        showing_surface: false,
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())
 }

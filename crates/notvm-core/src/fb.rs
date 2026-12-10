@@ -4,8 +4,9 @@
 //! and Linux drives them with `simpledrm`/`efifb`, so no guest driver is needed.
 
 use crate::mem::GuestRam;
+use crate::surface::Surface;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Guest-physical address of the first pixel. Outside RAM, so no memory map has to reserve it.
 pub const FB_BASE: u64 = 0x7_0000_0000;
@@ -29,6 +30,8 @@ pub struct Cursor {
 #[derive(Default)]
 struct Scanout {
     pixels: Option<Vec<u32>>,
+    /// The picture, when the adapter hands over whole frames made by the GPU. It includes the cursor.
+    surface: Option<Arc<Surface>>,
     cursor: Option<Cursor>,
 }
 
@@ -36,6 +39,8 @@ pub struct Framebuffer {
     scanout: Mutex<Scanout>,
     /// Counts changes to the scanout and cursor.
     changes: AtomicU64,
+    /// Called after each change.
+    listener: Mutex<Option<Box<dyn Fn() + Send>>>,
     pub mem: GuestRam,
     pub width: u32,
     pub height: u32,
@@ -47,6 +52,7 @@ impl Framebuffer {
         Framebuffer {
             scanout: Mutex::default(),
             changes: AtomicU64::new(0),
+            listener: Mutex::default(),
             mem: GuestRam::new(FB_BASE, size),
             width,
             height,
@@ -67,6 +73,10 @@ impl Framebuffer {
     pub fn read_pixels(&self, out: &mut [u32]) {
         assert_eq!(out.len(), self.pixel_count());
         let s = self.scanout.lock().unwrap();
+        if let Some(surface) = &s.surface {
+            surface.read_into(out);
+            return;
+        }
         if let Some(pixels) = &s.pixels {
             out.copy_from_slice(pixels);
         } else {
@@ -75,11 +85,33 @@ impl Framebuffer {
             self.mem.read(FB_BASE, bytes);
         }
         if let Some(c) = &s.cursor {
-            self.draw_cursor(c, out);
+            self.draw_cursor(c, out, self.width as usize);
         }
     }
 
-    fn draw_cursor(&self, c: &Cursor, out: &mut [u32]) {
+    /// Show a frame the GPU has drawn, which becomes ours: the cursor is drawn into it.
+    pub fn present(&self, surface: Arc<Surface>) {
+        let mut s = self.scanout.lock().unwrap();
+        if let Some(c) = &s.cursor {
+            surface.with_pixels(|out, stride| self.draw_cursor(c, out, stride));
+        }
+        s.surface = Some(surface);
+        s.pixels = None;
+        drop(s);
+        self.changed();
+    }
+
+    /// The frame on show, if the picture is made of whole frames.
+    pub fn surface(&self) -> Option<Arc<Surface>> {
+        self.scanout.lock().unwrap().surface.clone()
+    }
+
+    /// Have `listener` called after every change (on the thread that made it).
+    pub fn listen(&self, listener: Box<dyn Fn() + Send>) {
+        *self.listener.lock().unwrap() = Some(listener);
+    }
+
+    fn draw_cursor(&self, c: &Cursor, out: &mut [u32], stride: usize) {
         for (i, &p) in c.pixels.iter().enumerate() {
             let (dx, dy) = (i as u32 % CURSOR_SIZE, i as u32 / CURSOR_SIZE);
             // `x`/`y` are where the image's corner goes; the guest has already subtracted the hot spot.
@@ -87,32 +119,39 @@ impl Framebuffer {
             if x < 0 || y < 0 || x as u32 >= self.width || y as u32 >= self.height {
                 continue;
             }
-            let at = y as usize * self.width as usize + x as usize;
+            let at = y as usize * stride + x as usize;
             let a = p >> 24;
             let blend = |shift: u32| {
                 let (src, dst) = ((p >> shift) & 0xff, (out[at] >> shift) & 0xff);
                 // Cursor images have premultiplied alpha.
                 (src + dst * (255 - a) / 255).min(255) << shift
             };
-            out[at] = blend(16) | blend(8) | blend(0);
+            out[at] = (out[at] & 0xff00_0000) | blend(16) | blend(8) | blend(0);
         }
     }
 
     /// Start showing a black scanout in place of the linear framebuffer.
     pub fn blank_scanout(&self) {
-        self.scanout.lock().unwrap().pixels = Some(vec![0; self.pixel_count()]);
+        let mut s = self.scanout.lock().unwrap();
+        s.pixels = Some(vec![0; self.pixel_count()]);
+        s.surface = None;
+        drop(s);
         self.changed();
     }
 
     /// A number that moves whenever the picture does, or `None` while the guest draws into `mem` directly, which
     /// cannot be noticed.
     pub fn changes(&self) -> Option<u64> {
-        let active = self.scanout.lock().unwrap().pixels.is_some();
+        let s = self.scanout.lock().unwrap();
+        let active = s.pixels.is_some() || s.surface.is_some();
         active.then(|| self.changes.load(Ordering::Acquire))
     }
 
     fn changed(&self) {
         self.changes.fetch_add(1, Ordering::Release);
+        if let Some(listener) = &*self.listener.lock().unwrap() {
+            listener();
+        }
     }
 
     /// Replace a rectangle of the scanout in one step, so a reader never sees half of an update. `pixels` holds the
@@ -122,6 +161,7 @@ impl Framebuffer {
             return;
         }
         let mut s = self.scanout.lock().unwrap();
+        s.surface = None;
         let screen = s.pixels.get_or_insert_with(|| vec![0; self.pixel_count()]);
         let n = width.min(self.width - x) as usize;
         for (row, line) in pixels.chunks_exact(width as usize).take((self.height - y) as usize).enumerate() {
@@ -231,6 +271,21 @@ mod tests {
         assert_eq!(fb.changes(), first);
         fb.move_cursor(1, 0);
         assert_ne!(fb.changes(), first);
+    }
+
+    #[test]
+    fn shows_a_whole_frame_with_the_cursor_in_it() {
+        let fb = Framebuffer::new(2, 2);
+        let frame = Arc::new(Surface::new(2, 2).unwrap());
+        frame.fill(&[1, 2, 3, 4]);
+        let mut pixels = vec![0; (CURSOR_SIZE * CURSOR_SIZE) as usize];
+        pixels[0] = 0xff00_00ff;
+        fb.set_cursor(Some(Cursor { x: 1, y: 1, hot_x: 0, hot_y: 0, pixels }));
+        fb.present(frame);
+        let mut out = [0; 4];
+        fb.read_pixels(&mut out);
+        assert_eq!(out, [1, 2, 3, 0xff]);
+        assert!(fb.changes().is_some());
     }
 
     #[test]
