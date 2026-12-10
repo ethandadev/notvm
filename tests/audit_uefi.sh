@@ -2,6 +2,7 @@
 # Boots Arch through UEFI + ACPI, runs scripts/audit-guest.sh inside it and fails on any FAIL line.
 set -e
 cd "$(dirname "$0")/.."
+export GPU=0 # the stealth profile has no virtio devices
 SCRIPT=$(base64 < scripts/audit-guest.sh | tr -d '\n')
 OUT=$(./scripts/guest-run.py "echo $SCRIPT | base64 -d > /tmp/a.sh; sh /tmp/a.sh 2>&1; echo AUDIT_END") || true
 echo "$OUT" | grep -a "^AUDIT " || true
