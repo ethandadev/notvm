@@ -1,5 +1,5 @@
 //! xHCI host controller (Intel Panther Point identity) with a virtual HID keyboard and mouse on
-//! its USB 2.0 root-hub ports. Linux and Windows both ship inbox drivers for this.
+//! its USB 2.0 root-hub ports, which are followed by USB 3 ports. Linux and Windows both ship inbox drivers for this.
 pub mod usb;
 
 use crate::pci::{PciConfig, PciFunction};
@@ -13,7 +13,10 @@ const DB: u64 = 0x1000;
 const RT: u64 = 0x2000;
 const XCAP: u64 = 0x3000;
 const PORT0: u64 = OP + 0x400;
-pub const NPORTS: usize = 4;
+/// Root-hub ports: the USB 2 ones come first.
+const USB2_PORTS: usize = 6;
+const USB3_PORTS: usize = 4;
+pub const NPORTS: usize = USB2_PORTS + USB3_PORTS;
 const NSLOTS: usize = 16;
 
 const TRB_NORMAL: u32 = 1;
@@ -57,6 +60,8 @@ struct Port {
     pp: bool,
     csc: bool,
     prc: bool,
+    /// xHCI protocol speed ID of what is plugged in: 1 full, 2 low, 3 high, 4 super.
+    speed: u32,
 }
 
 impl Port {
@@ -65,7 +70,7 @@ impl Port {
             | (self.ped as u32) << 1
             | self.pls << 5
             | (self.pp as u32) << 9
-            | if self.ccs { 3 << 10 } else { 0 } // high speed
+            | if self.ccs { self.speed << 10 } else { 0 }
             | (self.csc as u32) << 17
             | (self.prc as u32) << 21
     }
@@ -121,7 +126,11 @@ impl Inner {
             er_idx: 0,
             er_pcs: true,
             ports: [Port::default(); NPORTS],
-            devs: [Some(HidDevice::new(Kind::Keyboard)), Some(HidDevice::new(Kind::Mouse)), None, None],
+            devs: std::array::from_fn(|port| match port {
+                0 => Some(HidDevice::new(Kind::Keyboard)),
+                1 => Some(HidDevice::new(Kind::Mouse)),
+                _ => None,
+            }),
             slots: vec![Slot::default(); NSLOTS + 1],
         };
         s.reset();
@@ -146,7 +155,7 @@ impl Inner {
         self.slots = vec![Slot::default(); NSLOTS + 1];
         for (p, d) in self.ports.iter_mut().zip(self.devs.iter()) {
             let c = d.is_some();
-            *p = Port { ccs: c, ped: false, pls: if c { 7 } else { 5 }, pp: true, csc: c, prc: false };
+            *p = Port { ccs: c, ped: false, pls: if c { 7 } else { 5 }, pp: true, csc: c, prc: false, speed: 3 };
         }
         self.update_irq();
     }
@@ -395,7 +404,8 @@ impl Inner {
                 let dci = ((d[3] >> 16) & 31) as u64;
                 if out != 0 && dci > 0 {
                     let w = self.mread32(out + 0x20 * dci);
-                    self.mwrite32(out + 0x20 * dci, (w & !7) | if ty == 14 { 1 } else { 3 });
+                    // Both Reset Endpoint and Stop Endpoint leave it stopped.
+                    self.mwrite32(out + 0x20 * dci, (w & !7) | 3);
                 }
                 CC_SUCCESS
             }
@@ -535,7 +545,7 @@ impl Inner {
     fn reg_read(&mut self, off: u64) -> u32 {
         match off {
             0x00 => OP as u32 | 0x0100 << 16,
-            0x04 => 0x0400_0000 | 1 << 8 | NSLOTS as u32,
+            0x04 => (NPORTS as u32) << 24 | 1 << 8 | NSLOTS as u32,
             0x08 => 0x40,
             0x0c => 0,
             0x10 => ((XCAP >> 2) as u32) << 16 | 1,
@@ -566,10 +576,13 @@ impl Inner {
             0x2034 => (self.erstba >> 32) as u32,
             0x2038 => self.erdp as u32,
             0x203c => (self.erdp >> 32) as u32,
-            // Supported Protocol capability: USB 2.0, ports 1..=NPORTS
-            o if o == XCAP => 0x0200_0002,
+            // Supported Protocol capabilities: USB 2.0 ports, then USB 3.0 ports. Names are "USB ".
+            o if o == XCAP => 0x0200_0402,
             o if o == XCAP + 4 => 0x2042_5355,
-            o if o == XCAP + 8 => (NPORTS as u32) << 8 | 1,
+            o if o == XCAP + 8 => (USB2_PORTS as u32) << 8 | 1,
+            o if o == XCAP + 0x10 => 0x0300_0002,
+            o if o == XCAP + 0x14 => 0x2042_5355,
+            o if o == XCAP + 0x18 => (USB3_PORTS as u32) << 8 | (USB2_PORTS as u32 + 1),
             _ => 0,
         }
     }
