@@ -35,7 +35,7 @@ not finished.
 
 ## Storage
 
-- [ ] Sparse disks: only what is written takes space, and freed space is given back (TRIM)
+- [x] Sparse disks: only what is written takes space, and freed space is given back (TRIM)
 - [ ] Copy-on-write images: many VMs share one base disk
 - [ ] Disk resize
 - [ ] Multiple disks

@@ -6,6 +6,7 @@ use notvm_core::mem::GuestRam;
 use notvm_hv::Gic;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
+use std::os::unix::io::AsRawFd;
 use std::sync::Arc;
 
 const PAGE: u64 = 4096;
@@ -81,6 +82,49 @@ impl Nvme {
             }
         }
         true
+    }
+
+    /// Give the space of `len` bytes at `off` back to the host (TRIM). Only whole host blocks can be freed, and
+    /// the guest does not rely on the rest reading as anything in particular.
+    fn punch(&self, off: u64, len: u64) -> bool {
+        let Ok(file_len) = self.disk.metadata().map(|m| m.len()) else { return false };
+        let start = off.next_multiple_of(PAGE);
+        let end = (off + len).min(file_len) / PAGE * PAGE;
+        if start >= end {
+            return true;
+        }
+        let hole = libc::fpunchhole_t {
+            fp_flags: 0,
+            reserved: 0,
+            fp_offset: start as libc::off_t,
+            fp_length: (end - start) as libc::off_t,
+        };
+        // SAFETY: the structure is the one this request takes, and the descriptor is open.
+        unsafe { libc::fcntl(self.disk.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 }
+    }
+
+    /// Dataset management: only deallocation does anything, the other hints may be ignored.
+    fn manage_dataset(&mut self, cmd: &[u8; 64]) -> (u16, u16, u32) {
+        if Self::dw(cmd, 1) != 1 {
+            return (0, SC_INVALID_FIELD, 0);
+        }
+        let ranges = (Self::dw(cmd, 10) & 0xff) as usize + 1;
+        if Self::dw(cmd, 11) & 1 << 2 == 0 {
+            return (0, SC_OK, 0);
+        }
+        let Some(list) = self.copy_from_guest(Self::qw(cmd, 6), Self::qw(cmd, 8), ranges * 16) else {
+            return (0, 0x04, 0);
+        };
+        for range in list.chunks_exact(16) {
+            let nlb = u32::from_le_bytes(range[4..8].try_into().unwrap()) as u64;
+            let slba = u64::from_le_bytes(range[8..16].try_into().unwrap());
+            if slba.checked_add(nlb).is_none_or(|end| end > self.blocks) {
+                return (0, SC_LBA_RANGE, 0);
+            }
+            // A host file system that cannot free space is no reason to fail the guest.
+            let _ = self.punch(slba * LBA, nlb * LBA);
+        }
+        (0, SC_OK, 0)
     }
 
     /// `nominal_bytes` is the capacity reported to the guest. It may exceed the backing file: the file stays sparse,
@@ -376,6 +420,7 @@ impl Nvme {
                 }
                 (0, SC_OK, 0)
             }
+            0x09 => self.manage_dataset(cmd),
             _ => (0, SC_INVALID_OPCODE, 0),
         }
     }
@@ -402,6 +447,7 @@ impl Nvme {
         d[512] = 0x66; // SQES 64 bytes
         d[513] = 0x44; // CQES 16 bytes
         d[516..520].copy_from_slice(&1u32.to_le_bytes()); // NN
+        d[520] = 1 << 2; // ONCS: dataset management
         let nqn = format!("nqn.2014-08.org.nvmexpress:uuid:{}", self.serial);
         let nqn = nqn.as_bytes();
         d[768..768 + nqn.len()].copy_from_slice(nqn);
@@ -512,6 +558,38 @@ impl PciFunction for Nvme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deallocated_blocks_are_given_back_to_the_host() {
+        use std::os::unix::fs::MetadataExt;
+        let path = std::env::temp_dir().join(format!("notvm-nvme-trim-{}", std::process::id()));
+        let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        disk.write_all_at(&vec![0xab; 1 << 20], 0).unwrap();
+        disk.sync_all().unwrap();
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let mut n = Nvme::new(ram.clone(), disk, 40, "model", "serial", 1 << 20).unwrap();
+        let used = || std::fs::metadata(&path).unwrap().blocks();
+        let before = used();
+        // One range: 1024 blocks from block 512, listed at the start of guest memory.
+        let mut range = [0u8; 16];
+        range[4..8].copy_from_slice(&1024u32.to_le_bytes());
+        range[8..16].copy_from_slice(&512u64.to_le_bytes());
+        ram.write(0x4000_0000, &range);
+        let mut cmd = [0u8; 64];
+        cmd[0] = 0x09;
+        cmd[4] = 1; // namespace
+        cmd[24..32].copy_from_slice(&0x4000_0000u64.to_le_bytes());
+        cmd[44] = 1 << 2; // deallocate
+        assert_eq!(n.io(&cmd), (0, SC_OK, 0));
+        n.disk.sync_all().unwrap();
+        assert!(used() < before);
+        let mut back = vec![0u8; 1 << 20];
+        assert!(n.read_sparse(&mut back, 0));
+        assert!(back[..256 << 10].iter().all(|&b| b == 0xab));
+        assert!(back[256 << 10..768 << 10].iter().all(|&b| b == 0));
+        assert!(back[768 << 10..].iter().all(|&b| b == 0xab));
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn shutdown_notification_completes() {

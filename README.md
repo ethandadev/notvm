@@ -92,6 +92,15 @@ Override the identity (DMI, disk model, MAC) with `--profile docs/profile.exampl
 
 Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
 
+## Disk space
+
+The disk file only takes the space the guest has written. To give back what the guest has since deleted, run this in
+the guest (Debian and Ubuntu already do it weekly):
+
+```sh
+systemctl enable --now fstrim.timer   # as root; or once: fstrim -av
+```
+
 ## Debian and Ubuntu
 
 ```sh
