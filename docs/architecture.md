@@ -6,8 +6,9 @@ crates/
   notvm-core     guest RAM, MMIO bus, device tree, Linux boot loader, vCPU threads, PSCI/SMCCC (over SMC),
                  ACPI + SMBIOS table generators, hardware profile
   notvm-devices  device models (PL011 UART, PL031 RTC, PCIe host, NVMe, e1000 NIC + NAT, xHCI USB; GPU next)
-  notvm-cli      the `notvm` binary
-scripts/         fetch-*.sh helpers for guest artifacts (never committed)
+  notvm-cli      the `notvm` binary (and the supervisor that restarts it on guest reboot)
+firmware/        EDK2 platform, libraries and the table-installing driver
+scripts/         fetch, build and run helpers (guest artifacts are never committed)
 tests/           end-to-end smoke tests
 docs/            short design notes
 ```
@@ -15,6 +16,14 @@ docs/            short design notes
 Flow: `notvm-cli` parses args -> creates the VM and GIC (`notvm-hv`) -> maps RAM and loads the kernel + device tree
 (`notvm-core`) -> registers devices on the MMIO bus (`notvm-devices`) -> `Machine::run` starts one thread per vCPU.
 A data abort on an unmapped address becomes an MMIO access routed through the bus.
+With `--firmware`, the UEFI image is loaded instead of a kernel, along with the ACPI and SMBIOS table pack
+([firmware.md](firmware.md)).
+
+## Process model and reboot
+
+The process you start only supervises; the VM runs in a child process. A guest reset makes the child exit, and a new
+child is started once it is gone. The VM is never recreated inside a process that held one: restarting in place
+coincided with host kernel panics.
 
 ## Guest-visible machine
 
@@ -30,4 +39,5 @@ Fixed memory map (see `crates/notvm-core/src/boot.rs`), deliberately unlike QEMU
 | RAM | `0x8_0000_0000` |
 
 PSCI uses the SMC conduit like real firmware, SMCCC advertises a TRNG (the guest sees a hardware RNG), and the
-core reports an Apple MIDR. DMI strings, disk identity and the NIC MAC come from one `HardwareProfile`.
+core reports an Apple MIDR. CPU clusters and caches are described the same way in the device tree and in ACPI
+(`topology.rs`). DMI strings, disk identity and the NIC MAC come from one `HardwareProfile`.
