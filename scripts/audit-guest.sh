@@ -16,6 +16,9 @@ chk detect-virt '^[a-z]' "$(systemd-detect-virt 2>/dev/null | grep -v '^none$')"
 chk modules 'virtio|vmw|hv_|xen' "$(lsmod 2>/dev/null)"
 chk rtc 'zzz' "$(ls /dev/rtc0 >/dev/null 2>&1 || echo zzz)"
 chk hwrng 'zzz' "$([ -s /sys/class/misc/hw_random/rng_current ] && grep -qv none /sys/class/misc/hw_random/rng_current || echo zzz)"
+# Kernel faults and firmware complaints: physical machines boot without them, and several here have meant a
+# hole in our ACPI tables.
+chk dmesg-faults 'cut here|call trace|firmware bug|ACPI (BIOS )?Error|no PPTT|unable to detect cache|failed to register|may not have shut down' "$(dmesg 2>/dev/null)"
 # Only meaningful when booted through UEFI + ACPI (the firmware path); skipped on the direct device-tree boot.
 if [ -d /sys/firmware/acpi/tables ]; then
   chk dmi-virt 'qemu|virtual|kvm|vmware|bochs|innotek|xen|edk|tiano|ovmf|notvm|vbox' "$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name /sys/class/dmi/id/product_version /sys/class/dmi/id/board_vendor /sys/class/dmi/id/board_name /sys/class/dmi/id/bios_vendor /sys/class/dmi/id/bios_version /sys/class/dmi/id/chassis_vendor 2>/dev/null)"
