@@ -16,6 +16,7 @@
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
+#include <Library/UefiBootManagerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 
 #include <Protocol/AcpiTable.h>
@@ -83,6 +84,35 @@ SetFirmwareIdentity (
   gBS->CloseEvent (Event);
 }
 
+/**
+  Delete the "UEFI Shell" boot option. ArmPkg's boot manager library registers it even though this firmware does
+  not include the Shell, and the OS lists boot options.
+
+  Runs at ReadyToBoot, after the options have been registered.
+**/
+STATIC
+VOID
+EFIAPI
+RemoveShellBootOption (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  EFI_BOOT_MANAGER_LOAD_OPTION  *Options;
+  UINTN                         Count;
+  UINTN                         Index;
+
+  Options = EfiBootManagerGetLoadOptions (&Count, LoadOptionTypeBoot);
+  for (Index = 0; Index < Count; Index++) {
+    if (StrCmp (Options[Index].Description, L"UEFI Shell") == 0) {
+      EfiBootManagerDeleteLoadOptionVariable (Options[Index].OptionNumber, LoadOptionTypeBoot);
+    }
+  }
+
+  EfiBootManagerFreeLoadOptions (Options, Count);
+  gBS->CloseEvent (Event);
+}
+
 EFI_STATUS
 EFIAPI
 NotvmTablesDxeEntryPoint (
@@ -105,6 +135,16 @@ NotvmTablesDxeEntryPoint (
   UINT32                    Index;
   UINTN                     TableKey;
   EFI_EVENT                 Event;
+
+  Status = gBS->CreateEventEx (
+                  EVT_NOTIFY_SIGNAL,
+                  TPL_CALLBACK,
+                  RemoveShellBootOption,
+                  NULL,
+                  &gEfiEventReadyToBootGuid,
+                  &Event
+                  );
+  ASSERT_EFI_ERROR (Status);
 
   Status = gBS->LocateProtocol (&gFdtClientProtocolGuid, NULL, (VOID **)&FdtClient);
   ASSERT_EFI_ERROR (Status);

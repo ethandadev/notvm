@@ -1,5 +1,5 @@
 ## @file
-#  Installs the ACPI tables and SMBIOS 3 entry point that the notvm VMM provides.
+#  Installs the ACPI tables and SMBIOS 3 entry point that the notvm VMM provides, and tidies the boot options.
 #
 #  SPDX-License-Identifier: Apache-2.0 OR MIT
 ##
@@ -24,6 +24,7 @@
   BaseLib
   BaseMemoryLib
   DebugLib
+  UefiBootManagerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
 
