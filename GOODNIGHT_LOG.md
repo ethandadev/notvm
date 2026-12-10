@@ -32,3 +32,15 @@ Get UEFI (prebuilt EDK2 arm64 firmware) booting on notvm, then boot Arch Linux t
 - Audit ignores `kvm: HYP mode not available` (printed by any EL1 kernel).
 
 ## Not finished
+
+# 10 December 2026
+
+## Goal
+SSH, then KDE Plasma running on the user's disk.
+
+## Decisions
+- Cloned the user's disk (`cp -c`) before changing it; boot tests run on clones.
+- Their disk keeps its layout with a pacman hook for kernels: its 256 MiB boot partition is too small to be `/boot`.
+- virtio-gpu rather than an emulated QEMU/bochs adapter: it is what the plan names for the GPU stage.
+- A run of the disk script against the real disk was blocked by the permission classifier (rightly); tests use
+  throwaway files only.

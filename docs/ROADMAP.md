@@ -19,9 +19,11 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [ ] More than 16 vCPUs (needs MPIDR affinity levels)
 
 ## Stage C: KDE Plasma and fast GPU
+- [x] virtio-gpu 2D (`--gpu`): KDE Plasma 6.8 (Wayland) logs in and runs, rendered by the guest's CPU
+- [x] Port forwarding (SSH into the guest), pasting into the window
 - [x] Linear framebuffer: UEFI graphics output, `efifb`/`simplefb` in Linux, PNG screenshots
 - [x] Native window with keyboard and captured-mouse input (software presentation)
-- [ ] Metal presentation, guest resolution that follows the window, clipboard
+- [ ] Metal presentation, guest resolution that follows the window, two-way clipboard
 - [ ] virtio-gpu 3D: blob resources, Venus (Vulkan) to MoltenVK, GL via ANGLE
 - [ ] Vsync-paced zero-copy present
 
@@ -34,7 +36,8 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [ ] Own copy-on-write disk format, snapshots, clones
 - [ ] TOML config + `notvm` subcommands + control socket
 - [ ] GUI shell
-- [ ] Opt-in shared folders, ballooning, USB passthrough, audio
+- [ ] Opt-in shared folders, ballooning, USB passthrough
+- [ ] Audio (Intel HDA)
 - [ ] Benchmarks against Virtualization.framework
 
 ## Stealth backlog (see docs/stealth.md)
