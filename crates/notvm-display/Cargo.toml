@@ -1,0 +1,12 @@
+[package]
+name = "notvm-display"
+description = "The notvm window: shows the guest framebuffer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+notvm-core.workspace = true
+softbuffer = "0.4"
+winit = "0.30"

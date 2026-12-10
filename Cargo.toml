@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/notvm-hv", "crates/notvm-core", "crates/notvm-devices", "crates/notvm-net", "crates/notvm-cli"]
+members = ["crates/notvm-hv", "crates/notvm-core", "crates/notvm-devices", "crates/notvm-net", "crates/notvm-display", "crates/notvm-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ notvm-hv = { path = "crates/notvm-hv" }
 notvm-core = { path = "crates/notvm-core" }
 notvm-devices = { path = "crates/notvm-devices" }
 notvm-net = { path = "crates/notvm-net" }
+notvm-display = { path = "crates/notvm-display" }
 
 [profile.release]
 opt-level = 3

@@ -6,6 +6,7 @@ crates/
   notvm-core     guest RAM, MMIO bus, device tree, Linux boot loader, vCPU threads, PSCI/SMCCC (over SMC),
                  ACPI + SMBIOS table generators, hardware profile
   notvm-devices  device models (PL011 UART, PL031 RTC, PCIe host, NVMe, e1000 NIC + NAT, xHCI USB; GPU next)
+  notvm-display  the native window that shows the guest framebuffer
   notvm-cli      the `notvm` binary (and the supervisor that restarts it on guest reboot)
 firmware/        EDK2 platform, libraries and the table-installing driver
 scripts/         fetch, build and run helpers (guest artifacts are never committed)

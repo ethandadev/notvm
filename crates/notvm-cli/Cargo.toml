@@ -15,3 +15,4 @@ libc.workspace = true
 notvm-hv.workspace = true
 notvm-core.workspace = true
 notvm-devices.workspace = true
+notvm-display.workspace = true

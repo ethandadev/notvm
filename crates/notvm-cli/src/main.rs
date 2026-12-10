@@ -26,11 +26,12 @@ struct Args {
     timings: bool,
     screen: Option<(u32, u32)>,
     screenshot: Option<String>,
+    window: bool,
     profile: notvm_core::smbios::HardwareProfile,
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--no-usb] [--screen <W>x<H>] [--screenshot <file.png>] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image>] [--firmware <edk2.fd>] [--no-net] [--no-usb] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     std::process::exit(2);
 }
 
@@ -48,6 +49,7 @@ fn parse_args() -> Args {
         timings: false,
         screen: None,
         screenshot: None,
+        window: false,
         profile: notvm_core::smbios::HardwareProfile::default(),
     };
     let mut it = std::env::args().skip(1);
@@ -72,6 +74,7 @@ fn parse_args() -> Args {
                 );
             }
             "--screenshot" => a.screenshot = Some(val()),
+            "--window" => a.window = true,
             "--mac" => {
                 let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
                 a.profile.nic_mac = parts.try_into().unwrap_or_else(|_| usage());
@@ -91,7 +94,7 @@ fn parse_args() -> Args {
             _ => usage(),
         }
     }
-    if a.screenshot.is_some() {
+    if a.screenshot.is_some() || a.window {
         a.screen.get_or_insert((1920, 1200));
     }
     if a.kernel.is_empty() && a.firmware.is_none() {
@@ -269,7 +272,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }),
     ));
-    machine.run(args.cpus, info.entry, info.dtb);
+    if let Some(fb) = screen.filter(|_| args.window) {
+        // The window needs the main thread; the VM gets its own.
+        let (cpus, entry, dtb) = (args.cpus, info.entry, info.dtb);
+        std::thread::spawn(move || {
+            machine.run(cpus, entry, dtb);
+            restore_terminal();
+            std::process::exit(0);
+        });
+        let close_uart = uart.clone();
+        notvm_display::run(fb, "notvm", move || {
+            // Closing the window is like cutting the power.
+            close_uart.lock().unwrap().flush();
+            restore_terminal();
+            std::process::exit(0);
+        })?;
+    } else {
+        machine.run(args.cpus, info.entry, info.dtb);
+    }
     restore_terminal();
     drop(vm);
     Ok(())
