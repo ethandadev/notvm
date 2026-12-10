@@ -7,16 +7,18 @@ Goal: the guest should look like a real arm64 machine. This is a best-effort tar
 | Area | What we present | Check |
 |------|-----------------|-------|
 | CPU | Apple MIDR (`0x610f0390`, M2 Max Avalanche); no hypervisor flags | `lscpu` |
-| Board | DT model "ARMv8 Workstation"; DMI/ACPI generators use a laptop profile (not yet published: needs UEFI) | `/sys/firmware/devicetree/base/model` |
+| Board | Through UEFI: a laptop profile in DMI, ACPI OEM IDs and the EFI vendor. Direct boot: DT model "ARMv8 Workstation" | `dmidecode`, `/sys/class/dmi/id` |
+| Topology | clusters of 4 cores with a shared 16 MB L2, private L1 caches | `lscpu -e` |
 | Disk | NVMe, "Samsung SSD 970 EVO Plus 500GB", sparse 500 GB | `lsblk`, `nvme id-ctrl` |
 | NIC | Intel 82540EM with an Intel OUI MAC | `lspci -nn` |
 | USB | xHCI with a Logitech keyboard and mouse | `lsusb` |
 | Power/clock | PSCI over SMC, SMCCC TRNG hardware RNG, PL031 RTC | `dmesg`, `/dev/rtc0` |
 | Memory map | not QEMU's `virt` layout | `/proc/iomem` |
 
-`./tests/audit_arch.sh` boots Arch and runs [scripts/audit-guest.sh](../scripts/audit-guest.sh) inside it. It fails if the
+`./tests/audit_uefi.sh` (UEFI + ACPI) and `./tests/audit_arch.sh` (direct boot) boot Arch and run [scripts/audit-guest.sh](../scripts/audit-guest.sh) inside it. It fails if the
 guest sees "hypervisor", virtio, QEMU/VMware strings, a known virtual MAC OUI, `systemd-detect-virt` output, or lacks
-an RTC or hardware RNG.
+an RTC or hardware RNG, or if the kernel logged a stack trace or a firmware complaint. Under UEFI it also checks DMI,
+ACPI OEM IDs and the EFI vendor.
 
 ## Known residual tells
 
@@ -25,7 +27,9 @@ an RTC or hardware RNG.
   run in hardware or in the kernel (no exits for ticks).
 - The MIDR part number is an M2 Max value; the host is an M3 Max, so ID-register feature bits and MIDR disagree slightly.
 - Intel NIC/xHCI under an Apple CPU is an unusual pairing (report finding H3).
-- DMI/ACPI tables exist as generators but are only visible once a UEFI firmware publishes them.
+- Direct boot has no DMI or ACPI at all, which a physical PC would have; use the UEFI path.
+- A laptop identity with no battery, lid, thermal zone or fan.
+- UEFI variables do not persist across reboots.
 
 ## Regenerating the DSDT
 
