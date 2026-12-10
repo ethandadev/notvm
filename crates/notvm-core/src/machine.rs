@@ -322,6 +322,8 @@ impl Machine {
                 vcpu.set_reg(HV_REG_X0, 0).unwrap();
                 return false;
             }
+            // Reset currently just exits, like power-off. WARNING: do not implement it by re-exec'ing this process
+            // while the VM exists. Testing that coincided with two kernel panics of the host (macOS 26.6, M3 Max).
             PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET => {
                 self.print_stats();
                 (self.on_exit)();
