@@ -35,20 +35,22 @@ pub struct HardwareProfile {
 }
 
 impl Default for HardwareProfile {
-    /// A believable ARM laptop. Names are descriptive only; nothing here mentions virtualization.
+    /// A believable laptop. Names are descriptive only; nothing here mentions virtualization. It must not be an
+    /// Arm laptop: distributions recognise those by name and load drivers for hardware that is not here (Ubuntu
+    /// hung at boot as a ThinkPad X13s).
     fn default() -> Self {
         HardwareProfile {
             bios_vendor: "LENOVO".into(),
-            bios_version: "N3HET82W (1.50 )".into(),
+            bios_version: "N3XET52W (1.27 )".into(),
             bios_date: "09/12/2025".into(),
             system_manufacturer: "LENOVO".into(),
-            product_name: "21BYS0A200".into(),
-            product_version: "ThinkPad X13s Gen 1".into(),
+            product_name: "21HMCTO1WW".into(),
+            product_version: "ThinkPad X1 Carbon Gen 11".into(),
             serial_number: "PF3K7RQ2".into(),
-            sku: "LENOVO_MT_21BY_BU_Think_FM_ThinkPad X13s Gen 1".into(),
-            family: "ThinkPad X13s Gen 1".into(),
+            sku: "LENOVO_MT_21HM_BU_Think_FM_ThinkPad X1 Carbon Gen 11".into(),
+            family: "ThinkPad X1 Carbon Gen 11".into(),
             uuid: [0x8a, 0x41, 0x2c, 0xe0, 0x5b, 0x17, 0x4d, 0x93, 0xa6, 0x0f, 0x71, 0xd2, 0x3c, 0x88, 0xb5, 0x1e],
-            board_product: "21BYS0A200".into(),
+            board_product: "21HMCTO1WW".into(),
             board_serial: "L1HF38S04LE".into(),
             chassis_serial: "PF3K7RQ2".into(),
             cpu_manufacturer: "Apple".into(),
