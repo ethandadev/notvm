@@ -502,6 +502,7 @@ final class Library {
     }
 
     private var polling = false
+    private var missed: [UUID: Int] = [:]
 
     /// Tell the user a machine has stopped, if they asked to be told and are not looking at the app.
     private func announceStop(_ id: UUID) {
@@ -556,9 +557,16 @@ final class Library {
         // Machines started here are known from their processes; the others answer on their sockets. One that is slow
         // to answer is not taken for a stopped one.
         var answers = asked
-        for machine in machines where answers[machine.id] == nil && processes[machine.id]?.isRunning == true {
-            answers[machine.id] = statuses[machine.id]
+        for machine in machines where answers[machine.id] == nil {
+            if processes[machine.id]?.isRunning == true {
+                answers[machine.id] = statuses[machine.id]
+            } else if running.contains(machine.id) {
+                // A machine seen running has to miss two answers in a row before it counts as stopped.
+                missed[machine.id, default: 0] += 1
+                if missed[machine.id]! < 2 { answers[machine.id] = statuses[machine.id] }
+            }
         }
+        for (id, _) in asked { missed[id] = nil }
         // Two machines on one disk (disposable ones) would both be given the answer of the first.
         let found = Set(machines.filter { processes[$0.id] != nil || answers[$0.id] != nil }.map(\.id))
         if statuses != answers { statuses = answers }
