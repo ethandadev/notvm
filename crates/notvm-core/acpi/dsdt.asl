@@ -84,6 +84,34 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
             }
         }
 
+        // A laptop's fan, with the speeds an ACPI 4.0 one reports. The guest picks the level; it starts at a quiet one.
+        Device (FAN0)
+        {
+            Name (_HID, EisaId ("PNP0C0B"))
+            Name (_UID, Zero)
+            Name (LEVL, 40)
+            Name (_FIF, Package () { Zero, Zero, Zero, Zero })
+            // Control value, trip point, RPM, noise, power (mW).
+            Name (_FPS, Package ()
+            {
+                Zero,
+                Package () { 0, 0xFFFFFFFF, 0, 0, 0 },
+                Package () { 40, 0xFFFFFFFF, 2400, 24, 600 },
+                Package () { 70, 0xFFFFFFFF, 3600, 32, 1400 },
+                Package () { 100, 0xFFFFFFFF, 5200, 40, 2800 }
+            })
+            Method (_FSL, 1, NotSerialized) { LEVL = Arg0 }
+            Method (_FST, 0, Serialized)
+            {
+                Name (FSTS, Package () { Zero, Zero, Zero })
+                FSTS [1] = LEVL
+                If (LEVL == 40) { FSTS [2] = 2400 }
+                If (LEVL == 70) { FSTS [2] = 3600 }
+                If (LEVL == 100) { FSTS [2] = 5200 }
+                Return (FSTS)
+            }
+        }
+
         ThermalZone (TZ00)
         {
             Method (_TMP, 0, NotSerialized) { Return (3231) }
