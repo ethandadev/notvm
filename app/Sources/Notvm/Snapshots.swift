@@ -1,0 +1,56 @@
+import SwiftUI
+
+/// The saved states of a machine's disk. Saving and going back need the machine to be off.
+struct SnapshotsView: View {
+    @Environment(Library.self) private var library
+    let machine: Machine
+    @State private var name = ""
+    @State private var restoring: String?
+
+    private var locked: Bool { library.running.contains(machine.id) || library.busy.contains(machine.id) }
+
+    var body: some View {
+        Section("Snapshots") {
+            ForEach(library.snapshots[machine.id] ?? [], id: \.self) { snapshot in
+                LabeledContent(snapshot == "before-restore" ? "Before the last restore" : snapshot) {
+                    Button("Restore…") { restoring = snapshot }
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        Task { await library.snapshot("delete", snapshot, of: machine) }
+                    }
+                    .labelStyle(.iconOnly)
+                }
+                .disabled(locked)
+            }
+            HStack {
+                TextField("Name", text: $name, prompt: Text("before-update"))
+                    .labelsHidden()
+                    .onSubmit(take)
+                Button("Take snapshot", action: take)
+            }
+            .disabled(locked)
+        }
+        .task { await library.loadSnapshots(machine) }
+        .confirmationDialog(
+            "Go back to “\(restoring ?? "")”?",
+            isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })
+        ) { [restoring] in
+            Button("Restore") {
+                guard let restoring else { return }
+                Task { await library.snapshot("restore", restoring, of: machine) }
+            }
+        } message: {
+            Text("What the disk holds now is kept as “Before the last restore”.")
+        }
+    }
+
+    /// Spaces become dashes; without a name, the time is one.
+    private func take() {
+        guard !locked else { return }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd_HH.mm.ss"
+        let wanted = name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "-")
+        let chosen = wanted.isEmpty ? formatter.string(from: .now) : wanted
+        name = ""
+        Task { await library.snapshot("save", chosen, of: machine) }
+    }
+}

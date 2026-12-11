@@ -29,6 +29,7 @@ struct ContentView: View {
     @Environment(Library.self) private var library
     @State private var page: Page?
     @State private var adding = false
+    @State private var creating = false
 
     var body: some View {
         @Bindable var library = library
@@ -53,13 +54,16 @@ struct ContentView: View {
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 220)
             .toolbar {
-                Button("Add a disk", systemImage: "plus") { adding = true }
+                Menu("Add a machine", systemImage: "plus") {
+                    Button("New machine…") { creating = true }
+                    Button("Use an existing disk…") { adding = true }
+                }
             }
         } detail: {
             switch page {
             case .machine(let id):
                 if let machine = library.machines.first(where: { $0.id == id }) {
-                    MachineView(machine: machine).id(id)
+                    MachineView(machine: machine) { page = .machine($0) }.id(id)
                 } else {
                     empty
                 }
@@ -72,6 +76,9 @@ struct ContentView: View {
         .fileImporter(isPresented: $adding, allowedContentTypes: [.data, .diskImage]) { result in
             if case .success(let url) = result { page = .machine(library.add(disk: url)) }
         }
+        .sheet(isPresented: $creating) {
+            NewMachineView { page = .machine($0) }
+        }
         .alert("notvm", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
         } message: {
             Text(library.problem ?? "")
@@ -82,13 +89,18 @@ struct ContentView: View {
         ContentUnavailableView {
             Label("No machine", systemImage: "desktopcomputer")
         } description: {
-            Text("Add a disk image that holds an arm64 system.")
+            Text("Make a new machine, or add a disk image that holds an arm64 system.")
         } actions: {
-            Button("Add a disk") { adding = true }
+            Button("New machine…") { creating = true }
+            Button("Use an existing disk…") { adding = true }
         }
     }
 }
 
 func symbol(_ system: Machine.System) -> String {
-    system == .windows ? "macwindow" : "terminal"
+    switch system {
+    case .windows: "macwindow"
+    case .linux: "terminal"
+    case .custom: "cpu"
+    }
 }

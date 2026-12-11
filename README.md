@@ -46,7 +46,12 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 ./scripts/build-app.sh && open build/notvm.app
 ```
 
-A native macOS app that lists your machines, starts and shuts them down, and sets their cores, memory and screen.
+A native macOS app that makes and lists your machines, starts and shuts them down, and sets their cores, memory and
+screen. It takes snapshots, duplicates machines, and attaches installer images and shared folders. A machine is
+Windows, Linux or **Custom**, where you pick the network card, Secure Boot, TPM, USB and any other options yourself,
+for systems such as FreeBSD (not tested). **Advanced** has port forwarding, network capture, boot timings, the MAC
+address, a hardware profile, USB passthrough, any other option, and the command that Start runs. The console takes
+typing.
 It also shows the Mac's Wi-Fi networks and paired Bluetooth devices: machines use the Mac's connections, so nothing
 has to be installed inside them. Needs macOS 26 and Xcode.
 

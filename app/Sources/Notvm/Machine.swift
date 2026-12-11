@@ -5,6 +5,8 @@ struct Machine: Identifiable, Codable, Equatable {
     enum System: String, Codable, CaseIterable, Identifiable {
         case windows = "Windows"
         case linux = "Linux"
+        /// Anything else: the hardware is picked piece by piece.
+        case custom = "Custom"
         var id: String { rawValue }
     }
 
@@ -19,9 +21,59 @@ struct Machine: Identifiable, Codable, Equatable {
     var sound = true
     var graphics = true
     var acceleration = false
+    // Optional, so that a list saved by an earlier version still reads.
+    /// An installer image, attached as a USB DVD drive.
+    var installer: String?
+    /// A folder of the Mac's that a Linux machine can mount.
+    var share: String?
+    var shareWritable: Bool?
+    /// Run on a copy of the disk that is thrown away at power off.
+    var disposable: Bool?
+    /// The hardware of a custom machine.
+    var custom: Hardware?
+
+    enum Network: String, Codable, CaseIterable, Identifiable {
+        case intel = "Intel Ethernet"
+        case usb = "USB Ethernet"
+        case none = "None"
+        var id: String { rawValue }
+    }
+
+    struct Hardware: Codable, Equatable {
+        var network = Network.intel
+        var secureBoot = false
+        var tpm = true
+        var usb = true
+    }
+
+    /// Settings for people who are working on, or looking into, a machine.
+    struct Developer: Codable, Equatable {
+        /// Ports of the Mac that lead into the machine, as "2222:22, 8080:80".
+        var forward = ""
+        var capture = false
+        var timings = false
+        var mac = ""
+        /// A file that overrides the identity the machine sees.
+        var profile: String?
+        /// A USB device of the Mac's to hand over, as "vendor:product".
+        var usbDevice = ""
+        /// More of `notvm`'s options, separated by spaces.
+        var options = ""
+    }
+    var developer: Developer?
+
+    var advanced: Developer {
+        get { developer ?? Developer() }
+        set { developer = newValue }
+    }
+
+    var hardware: Hardware {
+        get { custom ?? Hardware() }
+        set { custom = newValue }
+    }
 
     /// The command line of `notvm` for this machine.
-    func arguments(firmware: String) -> [String] {
+    func arguments(firmware: String, capture: String) -> [String] {
         var args = [
             "--firmware", firmware, "--disk", disk, "--cpus", String(cpus), "--mem", String(memoryGB * 1024),
             "--screen", "\(width)x\(height)", "--window",
@@ -32,8 +84,31 @@ struct Machine: Identifiable, Codable, Equatable {
             args += ["--secure-boot", "--nic", "usb"]
         case .linux:
             if graphics { args.append("--gpu") }
+        case .custom:
+            if graphics { args.append("--gpu") }
+            switch hardware.network {
+            case .intel: break
+            // The USB adapter needs USB; without it there is no network at all.
+            case .usb: args += hardware.usb ? ["--nic", "usb"] : ["--no-net"]
+            case .none: args.append("--no-net")
+            }
+            if hardware.secureBoot { args.append("--secure-boot") }
+            if !hardware.tpm { args.append("--no-tpm") }
+            if !hardware.usb { args.append("--no-usb") }
         }
         if !sound { args.append("--no-audio") }
+        if let installer { args += ["--usb-image", installer] }
+        if system != .windows, let share { args += [shareWritable == true ? "--share" : "--share-ro", share] }
+        if disposable == true { args.append("--disposable") }
+        let extra = advanced
+        for ports in extra.forward.split(whereSeparator: { ", ".contains($0) }) { args += ["--forward", String(ports)] }
+        if extra.capture { args += ["--pcap", capture] }
+        if extra.timings { args.append("--timings") }
+        if !extra.mac.isEmpty { args += ["--mac", extra.mac] }
+        if let profile = extra.profile { args += ["--profile", profile] }
+        if !extra.usbDevice.isEmpty { args += ["--usb", extra.usbDevice] }
+        // Last, so that they can override what came before.
+        args += extra.options.split(separator: " ").map(String.init)
         return args
     }
 }
