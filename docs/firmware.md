@@ -55,3 +55,24 @@ of step. Upgrade both, or point `LLVM_BIN` at a directory with a `clang` and `ld
 
 Boot entries and Secure Boot keys live in a 1 MiB NOR flash, saved to the file given with `--nvram` (by default
 `<disk>.nvram`). A `--disposable` VM starts from that file and leaves it unchanged.
+
+## TPM 2.0
+
+A firmware boot has a TPM when libtpms is installed (`brew install libtpms`); `--no-tpm` leaves it out. notvm provides
+the registers and the ACPI table, libtpms carries out the commands, and the TPM answers as a chip from a hardware maker
+rather than as software. Its keys and counters are saved to `<disk>.tpm`, which belongs with the disk: a system that has
+sealed something to the TPM (BitLocker does) will not unlock without it. `NotvmTpmDxe` starts it, since this firmware
+has no PEI phase to do so.
+
+## Secure Boot
+
+Off by default, because Arch Linux ARM's kernel is not signed. To turn it on, fetch Microsoft's keys, build the
+firmware with them and start the VM with `--secure-boot`:
+
+```sh
+./scripts/fetch-secureboot-keys.sh
+./scripts/build-firmware.sh
+```
+
+On that first start the firmware enrols the keys and restarts. They are then in `<disk>.nvram`, so Secure Boot stays on
+without the flag. Deleting that file turns it off again (and loses the other UEFI variables).

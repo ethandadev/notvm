@@ -133,7 +133,7 @@ drift apart.
 ```
 
 `restore` keeps what the disk was as the snapshot `before-restore`. The UEFI variables (`<disk>.nvram`) are not part of a
-snapshot yet. A running VM cannot be saved yet.
+snapshot yet, nor is the TPM state (`<disk>.tpm`). A running VM cannot be saved yet.
 
 To try something and throw it away, add `--disposable`: the VM runs on a copy of the disk that is gone when it
 exits. Reboots inside the guest keep the changes.
@@ -160,6 +160,11 @@ systemctl enable --now fstrim.timer   # as root; or once: fstrim -av
 
 These download the official arm64 cloud images (Debian 13, Ubuntu 26.04), check them and boot them. They are server
 systems without a desktop. The firmware is built as for Arch (`scripts/build-firmware.sh`).
+
+## TPM and Secure Boot
+
+`brew install libtpms` gives the VM a TPM 2.0. `--secure-boot` turns on Secure Boot with Microsoft's keys, as on a PC
+sold with Windows; see [docs/firmware.md](docs/firmware.md).
 
 ## USB devices
 

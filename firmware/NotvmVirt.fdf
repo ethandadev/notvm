@@ -103,6 +103,9 @@ READ_LOCK_STATUS   = TRUE
   INF MdeModulePkg/Core/Dxe/DxeMain.inf
   INF MdeModulePkg/Universal/PCD/Dxe/Pcd.inf
   INF EmbeddedPkg/Drivers/FdtClientDxe/FdtClientDxe.inf
+  # Before Tcg2Dxe, which expects a started TPM.
+  INF NotvmPkg/Drivers/NotvmTpmDxe/NotvmTpmDxe.inf
+  INF SecurityPkg/Tcg/Tcg2Dxe/Tcg2Dxe.inf
   INF ArmVirtPkg/KvmtoolPlatformDxe/KvmtoolPlatformDxe.inf
   INF OvmfPkg/Fdt/HighMemDxe/HighMemDxe.inf
 
@@ -119,6 +122,23 @@ READ_LOCK_STATUS   = TRUE
   INF OvmfPkg/VirtNorFlashDxe/VirtNorFlashDxe.inf
   INF MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf
   INF SecurityPkg/VariableAuthenticated/SecureBootConfigDxe/SecureBootConfigDxe.inf
+
+  # Secure Boot keys (scripts/fetch-secureboot-keys.sh), for NotvmSecureBootDxe to enroll on request.
+!ifdef $(NOTVM_KEYS)
+  INF NotvmPkg/Drivers/NotvmSecureBootDxe/NotvmSecureBootDxe.inf
+  FILE FREEFORM = 7a1c0d01-1f3e-4b8a-9c21-5d0e6f4a2b01 {
+    SECTION RAW = $(NOTVM_KEYS)/db.esl
+  }
+  FILE FREEFORM = 7a1c0d02-1f3e-4b8a-9c21-5d0e6f4a2b02 {
+    SECTION RAW = $(NOTVM_KEYS)/dbx.esl
+  }
+  FILE FREEFORM = 7a1c0d03-1f3e-4b8a-9c21-5d0e6f4a2b03 {
+    SECTION RAW = $(NOTVM_KEYS)/kek.esl
+  }
+  FILE FREEFORM = 7a1c0d04-1f3e-4b8a-9c21-5d0e6f4a2b04 {
+    SECTION RAW = $(NOTVM_KEYS)/pk.esl
+  }
+!endif
 
   INF MdeModulePkg/Universal/MonotonicCounterRuntimeDxe/MonotonicCounterRuntimeDxe.inf
   INF MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystemRuntimeDxe.inf

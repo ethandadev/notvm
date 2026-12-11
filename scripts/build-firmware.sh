@@ -20,7 +20,9 @@ cd "$EDK2_DIR"
 set --
 . ./edksetup.sh >/dev/null
 [ -x BaseTools/Source/C/bin/GenFw ] || make -C BaseTools -j8
-build -a AARCH64 -t CLANGDWARF -p NotvmVirt.dsc -b "$TARGET"
+# Secure Boot keys are built in if they have been fetched (scripts/fetch-secureboot-keys.sh).
+[ -f "$ROOT/artifacts/secureboot/pk.esl" ] && set -- -D "NOTVM_KEYS=$ROOT/artifacts/secureboot"
+build -a AARCH64 -t CLANGDWARF -p NotvmVirt.dsc -b "$TARGET" "$@"
 cp "Build/NotvmVirt-AARCH64/${TARGET}_CLANGDWARF/FV/KVMTOOL_EFI.fd" "$ROOT/artifacts/notvm-efi.fd" 2>/dev/null ||
   cp Build/NotvmVirt-AARCH64/${TARGET}_CLANGDWARF/FV/*.fd "$ROOT/artifacts/notvm-efi.fd"
 echo "firmware: $ROOT/artifacts/notvm-efi.fd"

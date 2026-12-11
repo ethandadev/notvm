@@ -1,0 +1,43 @@
+## @file
+#  Starts the TPM the notvm VMM provides.
+#
+#  SPDX-License-Identifier: Apache-2.0 OR MIT
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = NotvmTpmDxe
+  FILE_GUID                      = 0e7b2c9d-51a4-4f6e-8d3b-6a19c4e2f7b8
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = NotvmTpmDxeEntryPoint
+
+[Sources]
+  NotvmTpmDxe.c
+
+[Packages]
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdePkg/MdePkg.dec
+  SecurityPkg/SecurityPkg.dec
+
+[LibraryClasses]
+  DebugLib
+  PcdLib
+  Tpm2CommandLib
+  Tpm2DeviceLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gFdtClientProtocolGuid                                ## CONSUMES
+
+[Guids]
+  gEfiTpmDeviceInstanceTpm20DtpmGuid                    ## CONSUMES
+
+[Pcd]
+  gEfiSecurityPkgTokenSpaceGuid.PcdTpmInstanceGuid      ## PRODUCES
+  gEfiSecurityPkgTokenSpaceGuid.PcdTpm2HashMask         ## PRODUCES
+
+[Depex]
+  gFdtClientProtocolGuid AND
+  gEfiPcdProtocolGuid

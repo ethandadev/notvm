@@ -1,0 +1,44 @@
+## @file
+#  Enrolls Secure Boot keys when the notvm VMM asks for Secure Boot.
+#
+#  SPDX-License-Identifier: Apache-2.0 OR MIT
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = NotvmSecureBootDxe
+  FILE_GUID                      = 3c9a5e17-b04d-4a82-9f6c-d81e72a4305b
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = NotvmSecureBootDxeEntryPoint
+
+[Sources]
+  NotvmSecureBootDxe.c
+
+[Packages]
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  SecurityPkg/SecurityPkg.dec
+
+[LibraryClasses]
+  DebugLib
+  DxeServicesLib
+  MemoryAllocationLib
+  SecureBootVariableLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiRuntimeServicesTableLib
+
+[Protocols]
+  gFdtClientProtocolGuid                                ## CONSUMES
+
+[Guids]
+  gEfiGlobalVariableGuid                                ## CONSUMES
+  gEfiImageSecurityDatabaseGuid                         ## CONSUMES
+
+[Depex]
+  gFdtClientProtocolGuid AND
+  gEfiResetArchProtocolGuid AND
+  gEfiVariableArchProtocolGuid AND
+  gEfiVariableWriteArchProtocolGuid
