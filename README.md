@@ -60,7 +60,12 @@ Machines can be started, shut down and snapshotted from the menu bar; disk image
 the window; and a machine left running when the app quit shows as running when it opens again.
 It also shows the Mac's Wi-Fi networks and paired Bluetooth devices: machines use the Mac's connections, so nothing
 has to be installed inside them. Needs macOS 26 and Xcode. The app is signed only for the Mac that built it: on
-another, macOS will refuse it until it is allowed in Privacy & Security.
+another, macOS will refuse it until it is allowed in Privacy & Security. With a Developer ID (a paid Apple developer
+account), this makes an image that opens anywhere:
+
+```sh
+SIGN_IDENTITY="Developer ID Application: Your Name (TEAM)" NOTARY_PROFILE=notvm ./scripts/build-app.sh --dmg
+```
 
 ### Disk images
 

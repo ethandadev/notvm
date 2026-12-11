@@ -46,7 +46,7 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] Machine files (`notvm run`), `notvm ps` and `notvm ctl` over a control socket
 - [x] macOS app: machines, snapshots, installer images, shared folders, developer options
 - [x] The app carries notvm and the firmware, has a disk image, menus, and finds machines already running
-- [ ] A signed and notarized app, which needs a paid Apple developer account
+- [ ] A signed and notarized app: the build script does it, but it needs a Developer ID (not yet tried with one)
 - [x] Opt-in shared folders (Linux) and USB passthrough
 - [x] Memory that Linux frees is given back to the Mac (`--balloon`)
 - [x] Audio output (Intel HDA)
