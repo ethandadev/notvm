@@ -322,7 +322,7 @@ impl E1000 {
         };
         st.reset();
         let sh = Arc::new(Shared { st: Mutex::new(st), cv: Condvar::new() });
-        let (tx, rx) = sync_channel::<Vec<u8>>(256);
+        let (tx, rx) = sync_channel::<Vec<u8>>(1024);
         let nat = Nat::new(tx);
         let rx_sh = sh.clone();
         std::thread::spawn(move || rx_loop(rx_sh, rx));
@@ -353,15 +353,9 @@ fn rx_loop(sh: Arc<Shared>, rx: Receiver<Vec<u8>>) {
 }
 
 impl E1000 {
-    /// Forward a port on the host's loopback to a port in the guest.
-    pub fn forward(&self, host_port: u16, guest_port: u16) -> std::io::Result<u16> {
-        self.nat.forward(host_port, guest_port)
-    }
-
-    /// Record the guest's network traffic in the pcap file at `path`.
-    pub fn capture(&self, path: &std::path::Path) -> std::io::Result<()> {
-        self.nat.capture(notvm_net::pcap::Pcap::open(path)?);
-        Ok(())
+    /// The network behind the card, to forward ports or record traffic.
+    pub fn nat(&self) -> &Nat {
+        &self.nat
     }
 }
 

@@ -14,10 +14,12 @@ use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BAS
 use notvm_devices::pl011::Pl011;
 use notvm_devices::tpm::libtpms::Libtpms;
 use notvm_devices::tpm::Tpm;
+use notvm_devices::usb_net::UsbNet;
 use notvm_devices::virtio_gpu::VirtioGpu;
 use notvm_devices::virtiofs::VirtioFs;
 use notvm_devices::xhci::Xhci;
 use notvm_hv::{ffi::*, Gic, Vm};
+use notvm_net::nat::Nat;
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
@@ -38,6 +40,8 @@ struct Args {
     /// (host port, guest port) pairs forwarded to the guest.
     forwards: Vec<(u16, u16)>,
     usb: bool,
+    /// The network adapter is a USB one rather than the Intel card.
+    usb_nic: bool,
     audio: bool,
     /// A folder of the Mac for the guest, and whether it may only be read.
     share: Option<(String, bool)>,
@@ -68,9 +72,25 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|list [name]");
     std::process::exit(2);
+}
+
+/// Open the forwarded ports into the guest.
+fn forward(nat: &Nat, forwards: &[(u16, u16)]) {
+    for &(from, to) in forwards {
+        // Not fatal: the usual cause is a second VM, which should still start.
+        if let Err(e) = nat.forward(from, to) {
+            eprintln!("notvm: cannot forward port {from}: {e}");
+        }
+    }
+}
+
+/// Record the guest's network traffic in the pcap file at `path`.
+fn capture(nat: &Nat, path: &str) -> Result<(), String> {
+    nat.capture(notvm_net::pcap::Pcap::open(path.as_ref()).map_err(|e| format!("{path}: {e}"))?);
+    Ok(())
 }
 
 fn parse_forward(s: &str) -> Option<(u16, u16)> {
@@ -94,6 +114,7 @@ fn parse_args() -> Args {
         net: true,
         forwards: Vec::new(),
         usb: true,
+        usb_nic: false,
         audio: true,
         share: None,
         usb_devices: Vec::new(),
@@ -121,6 +142,11 @@ fn parse_args() -> Args {
             "--no-tpm" => a.tpm = false,
             "--secure-boot" => a.secure_boot = true,
             "--no-net" => a.net = false,
+            "--nic" => match val().as_str() {
+                "intel" => a.usb_nic = false,
+                "usb" => a.usb_nic = true,
+                _ => usage(),
+            },
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| usage())),
             "--gpu" => a.gpu = true,
             "--no-usb" => a.usb = false,
@@ -162,6 +188,10 @@ fn parse_args() -> Args {
             "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| usage()),
             _ => usage(),
         }
+    }
+    if a.usb_nic && !a.usb {
+        eprintln!("notvm: --nic usb needs the USB controller, which --no-usb takes away");
+        usage();
     }
     if a.screenshot.is_some() || a.window || a.gpu {
         a.screen.get_or_insert((1920, 1200));
@@ -271,7 +301,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.disk.is_some() {
         pcie_irqs.push((boot::PCIE_NVME_DEV, boot::PCIE_NVME_SPI));
     }
-    if args.net {
+    if args.net && !args.usb_nic {
         pcie_irqs.push((boot::PCIE_NIC_DEV, boot::PCIE_NIC_SPI));
     }
     if args.usb {
@@ -348,16 +378,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         host.add(boot::PCIE_NVME_DEV as u8, Box::new(nvme));
     }
-    if args.net {
+    if args.net && !args.usb_nic {
         let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
-        for &(from, to) in &args.forwards {
-            // Not fatal: the usual cause is a second VM, which should still start.
-            if let Err(e) = nic.forward(from, to) {
-                eprintln!("notvm: cannot forward port {from}: {e}");
-            }
-        }
+        forward(nic.nat(), &args.forwards);
         if let Some(path) = &args.pcap {
-            nic.capture(path.as_ref()).map_err(|e| format!("{path}: {e}"))?;
+            capture(nic.nat(), path)?;
         }
         host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
     }
@@ -373,6 +398,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let device = notvm_devices::libusb::UsbDevice::open(vendor, product)?;
             if !xhci.attach(Arc::new(device)) {
                 return Err("no free USB port for another device".into());
+            }
+        }
+        if args.net && args.usb_nic {
+            let nic = UsbNet::new(args.profile.nic_mac);
+            forward(nic.nat(), &args.forwards);
+            if let Some(path) = &args.pcap {
+                capture(nic.nat(), path)?;
+            }
+            if !xhci.attach(Arc::new(nic)) {
+                return Err("no free USB port for the network adapter".into());
             }
         }
         for path in &args.usb_images {

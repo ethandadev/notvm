@@ -55,6 +55,9 @@ Or boot it like a physical machine, through UEFI and ACPI (build steps in [docs/
 ./scripts/build-firmware.sh && ./scripts/make-uefi-disk.py && ./scripts/run-uefi.sh
 ```
 
+Windows on arm64 has no driver for the Intel network card. Add `--nic usb` to give it a USB network adapter of the
+standard CDC-NCM class instead, which Windows 11 and Linux drive with their own drivers.
+
 ### With a screen
 
 Add a window to either boot path:

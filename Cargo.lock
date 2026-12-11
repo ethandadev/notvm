@@ -565,6 +565,7 @@ dependencies = [
  "notvm-devices",
  "notvm-display",
  "notvm-hv",
+ "notvm-net",
 ]
 
 [[package]]

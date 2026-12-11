@@ -5,7 +5,7 @@ crates/
   notvm-hv       Hypervisor.framework FFI + safe wrappers (Vm, Vcpu, Gic)
   notvm-core     guest RAM, MMIO bus, device tree, Linux boot loader, vCPU threads, PSCI/SMCCC (over SMC),
                  ACPI + SMBIOS table generators, hardware profile
-  notvm-devices  device models (PL011 UART, PL031 RTC, PCIe host, NVMe with MSI-X, e1000 NIC + NAT, xHCI USB; GPU next)
+  notvm-devices  device models (PL011 UART, PL031 RTC, PCIe host, NVMe with MSI-X, e1000 NIC or USB CDC-NCM adapter on a NAT, xHCI USB; GPU next)
   notvm-display  the native window that shows the guest framebuffer
   notvm-cli      the `notvm` binary (and the supervisor that restarts it on guest reboot)
 firmware/        EDK2 platform, libraries and the table-installing driver
