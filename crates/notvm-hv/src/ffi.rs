@@ -66,6 +66,7 @@ pub const HV_SYS_REG_SP_EL1: u16 = 0xe208;
 pub const HV_SYS_REG_SPSR_EL1: u16 = 0xc200;
 pub const HV_SYS_REG_SCTLR_EL1: u16 = 0xc080;
 pub const HV_SYS_REG_TTBR0_EL1: u16 = 0xc100;
+pub const HV_SYS_REG_TTBR1_EL1: u16 = 0xc101;
 pub const HV_SYS_REG_TCR_EL1: u16 = 0xc102;
 
 #[link(name = "Hypervisor", kind = "framework")]

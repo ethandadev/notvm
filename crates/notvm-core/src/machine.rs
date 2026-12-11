@@ -1,6 +1,9 @@
 //! vCPU threads, exit handling and PSCI.
 use crate::bus::Bus;
+use crate::emulate::{self, Translation};
+use crate::mem::GuestRam;
 use notvm_hv::ffi::*;
+use notvm_hv::ffi::{HV_SYS_REG_SCTLR_EL1, HV_SYS_REG_TCR_EL1, HV_SYS_REG_TTBR0_EL1, HV_SYS_REG_TTBR1_EL1};
 use notvm_hv::Vcpu;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -34,6 +37,8 @@ type CpuStarter = Option<Sender<(u64, u64)>>;
 
 pub struct Machine {
     pub bus: Bus,
+    /// For reading the guest's page tables and instructions (see [`crate::emulate`]).
+    ram: Arc<GuestRam>,
     /// VM exit counters by exception class (index 63 = non-exception exits).
     exits: Vec<AtomicU64>,
     trace_mmio: bool,
@@ -43,11 +48,12 @@ pub struct Machine {
 }
 
 impl Machine {
-    pub fn new(bus: Bus, on_exit: Box<dyn Fn() + Send + Sync>) -> Machine {
+    pub fn new(bus: Bus, ram: Arc<GuestRam>, on_exit: Box<dyn Fn() + Send + Sync>) -> Machine {
         Machine {
             watchdog: std::sync::atomic::AtomicBool::new(false),
             trace_mmio: std::env::var("NOTVM_TRACE_MMIO").is_ok(),
             bus,
+            ram,
             exits: (0..64).map(|_| AtomicU64::new(0)).collect(),
             starters: Mutex::new(Vec::new()),
             on_exit,
@@ -242,10 +248,7 @@ impl Machine {
         let srt = ((esr >> 16) & 0x1f) as u32;
         let addr = e.physical_address;
         if !isv {
-            let pc = vcpu.get_reg(HV_REG_PC).unwrap_or(0);
-            eprintln!("cpu{idx}: MMIO abort without syndrome at 0x{addr:x} pc=0x{pc:x}");
-            (self.on_exit)();
-            std::process::exit(1);
+            return self.mmio_decoded(vcpu, idx, addr);
         }
         if self.trace_mmio && write && addr == crate::boot::UART_BASE {
             // Dump EL1 fault state when the guest prints an exception banner (firmware debugging aid).
@@ -294,6 +297,58 @@ impl Machine {
             if srt != 31 {
                 vcpu.set_reg(HV_REG_X0 + srt, v).unwrap();
             }
+        }
+        self.advance_pc(vcpu);
+    }
+
+    /// An access the CPU did not describe: fetch the instruction and do what it says.
+    fn mmio_decoded(&self, vcpu: &Vcpu, idx: u32, addr: u64) {
+        let pc = vcpu.get_reg(HV_REG_PC).unwrap_or(0);
+        let sys = |r| vcpu.get_sys_reg(r).unwrap_or(0);
+        let translation = Translation {
+            sctlr: sys(HV_SYS_REG_SCTLR_EL1),
+            tcr: sys(HV_SYS_REG_TCR_EL1),
+            ttbr0: sys(HV_SYS_REG_TTBR0_EL1),
+            ttbr1: sys(HV_SYS_REG_TTBR1_EL1),
+        };
+        let read = |a| self.ram.contains(a, 8).then(|| self.ram.read_u64(a));
+        let instruction = translation.physical(pc, read).filter(|&pa| self.ram.contains(pa, 4)).map(|pa| {
+            let mut word = [0u8; 4];
+            self.ram.read(pa, &mut word);
+            u32::from_le_bytes(word)
+        });
+        let Some(access) = instruction.and_then(emulate::decode) else {
+            eprintln!("cpu{idx}: cannot emulate MMIO at 0x{addr:x} pc=0x{pc:x} instruction={instruction:x?}");
+            (self.on_exit)();
+            std::process::exit(1);
+        };
+        let size = access.size;
+        let mask = if size == 8 { u64::MAX } else { (1u64 << (size * 8)) - 1 };
+        for (i, &reg) in access.regs.iter().flatten().enumerate() {
+            let at = addr + (i * size) as u64;
+            // Register 31 reads as zero and ignores writes.
+            if !access.load {
+                let v = if reg == 31 { 0 } else { vcpu.get_reg(HV_REG_X0 + reg).unwrap() };
+                if !self.bus.write(at, size, v & mask) {
+                    eprintln!("cpu{idx}: write to unmapped 0x{at:x}");
+                }
+                continue;
+            }
+            let mut v = self.bus.read(at, size).unwrap_or(0) & mask;
+            if let Some(wide) = access.signed {
+                let unused = 64 - size * 8;
+                v = (((v << unused) as i64) >> unused) as u64;
+                if !wide {
+                    v &= 0xffff_ffff;
+                }
+            }
+            if reg != 31 {
+                vcpu.set_reg(HV_REG_X0 + reg, v).unwrap();
+            }
+        }
+        if let Some((reg, delta)) = access.writeback {
+            let base = vcpu.get_reg(HV_REG_X0 + reg).unwrap();
+            vcpu.set_reg(HV_REG_X0 + reg, base.wrapping_add_signed(delta)).unwrap();
         }
         self.advance_pc(vcpu);
     }

@@ -454,6 +454,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let machine = Arc::new(Machine::new(
         bus,
+        ram.clone(),
         Box::new(move || {
             exit_uart.lock().unwrap().flush();
             restore_terminal();
