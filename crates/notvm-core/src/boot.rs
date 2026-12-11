@@ -13,6 +13,11 @@ pub const RAM_BASE: u64 = 0x8_0000_0000;
 pub const GIC_DIST_BASE: u64 = 0x2_0000_0000;
 pub const GIC_REDIST_BASE: u64 = 0x2_0010_0000;
 pub const UART_BASE: u64 = 0x2_0100_0000;
+/// The GIC's message frame (GICv2m registers): a device writes an interrupt number here to raise it (MSI).
+pub const GIC_MSI_BASE: u64 = 0x2_0400_0000;
+/// The interrupts set aside for messages, clear of the wired ones below.
+pub const MSI_INTID_BASE: u32 = 128;
+pub const MSI_INTID_COUNT: u32 = 64;
 // Below 4 GiB: EDK2's PL031 driver keeps the base in a 32-bit PCD.
 pub const RTC_BASE: u64 = 0x9000_0000;
 /// Registers behind the ACPI battery and adapter (see `acpi/dsdt.asl`, which has the same address).

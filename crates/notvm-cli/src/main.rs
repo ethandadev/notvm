@@ -255,7 +255,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let vm = Vm::new()?;
     notvm_core::timing::mark("VM created");
-    let gic = Gic::new(boot::GIC_DIST_BASE, boot::GIC_REDIST_BASE)?;
+    let messages = (boot::GIC_MSI_BASE, boot::MSI_INTID_BASE, boot::MSI_INTID_COUNT);
+    let gic = Gic::new(boot::GIC_DIST_BASE, boot::GIC_REDIST_BASE, messages)?;
 
     let ram = Arc::new(mem::GuestRam::new(boot::RAM_BASE, args.mem_mb << 20));
     unsafe { vm.map(ram.host_ptr(), ram.base, ram.size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)? };

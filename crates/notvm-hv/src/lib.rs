@@ -121,11 +121,15 @@ pub struct Gic {
 }
 
 impl Gic {
-    pub fn new(dist_base: u64, redist_base: u64) -> Result<Gic, HvError> {
+    /// `messages` is where the message frame goes, with the first interrupt number and the count it serves.
+    pub fn new(dist_base: u64, redist_base: u64, messages: (u64, u32, u32)) -> Result<Gic, HvError> {
         unsafe {
             let cfg = hv_gic_config_create();
             check(hv_gic_config_set_distributor_base(cfg, dist_base), "hv_gic_config_set_distributor_base")?;
             check(hv_gic_config_set_redistributor_base(cfg, redist_base), "hv_gic_config_set_redistributor_base")?;
+            let (msi_base, first, count) = messages;
+            check(hv_gic_config_set_msi_region_base(cfg, msi_base), "hv_gic_config_set_msi_region_base")?;
+            check(hv_gic_config_set_msi_interrupt_range(cfg, first, count), "hv_gic_config_set_msi_interrupt_range")?;
             check(hv_gic_create(cfg), "hv_gic_create")?;
             let (mut d, mut r) = (0usize, 0usize);
             check(hv_gic_get_distributor_size(&mut d), "hv_gic_get_distributor_size")?;
@@ -137,5 +141,11 @@ impl Gic {
     /// Drive a shared peripheral interrupt line (`intid` is the GIC INTID, i.e. 32 + SPI number).
     pub fn set_spi(intid: u32, level: bool) {
         unsafe { hv_gic_set_spi(intid, level) };
+    }
+
+    /// Deliver a device's message: the write of `intid` to `address` in the message frame.
+    pub fn send_msi(address: u64, intid: u32) {
+        // An address outside the frame or a number outside its range is the guest's mistake, and does nothing.
+        unsafe { hv_gic_send_msi(address, intid) };
     }
 }

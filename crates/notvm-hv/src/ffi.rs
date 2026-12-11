@@ -80,7 +80,10 @@ extern "C" {
     pub fn hv_gic_config_set_distributor_base(config: *mut core::ffi::c_void, base: hv_ipa_t) -> hv_return_t;
     pub fn hv_gic_config_set_redistributor_base(config: *mut core::ffi::c_void, base: hv_ipa_t) -> hv_return_t;
     pub fn hv_gic_create(config: *mut core::ffi::c_void) -> hv_return_t;
+    pub fn hv_gic_config_set_msi_region_base(config: *mut core::ffi::c_void, base: hv_ipa_t) -> hv_return_t;
+    pub fn hv_gic_config_set_msi_interrupt_range(config: *mut core::ffi::c_void, base: u32, count: u32) -> hv_return_t;
     pub fn hv_gic_set_spi(intid: u32, level: bool) -> hv_return_t;
+    pub fn hv_gic_send_msi(address: hv_ipa_t, intid: u32) -> hv_return_t;
     pub fn hv_gic_get_distributor_size(size: *mut usize) -> hv_return_t;
     pub fn hv_gic_get_redistributor_size(size: *mut usize) -> hv_return_t;
 }
