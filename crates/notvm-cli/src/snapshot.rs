@@ -1,12 +1,16 @@
-//! Disk snapshots: copies of the disk image, kept beside it, that can be gone back to. On APFS a copy takes no time
-//! and no space until one side changes. The machine has no other state that outlives it, so while it is off this is
-//! all of it.
+//! Snapshots: copies of the disk image, kept beside it, that can be gone back to. On APFS a copy takes no time and no
+//! space until one side changes. With the disk go the UEFI variables and the TPM's state, which are all else that
+//! outlives a machine that is off: an encrypted disk does not unlock with another TPM's.
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
 /// What the disk was before the last `restore`, so that going back can itself be undone.
 const BEFORE_RESTORE: &str = "before-restore";
+/// What is kept beside a disk as `<disk>.<kind>`.
+const STATE: [&str; 2] = ["nvram", "tpm"];
+/// Where in the snapshot directory their copies are. Hidden, so that it is not listed as a snapshot.
+const STATE_DIRECTORY: &str = ".state";
 
 /// Open a disk image for a VM or for a snapshot of it. Two users at once would corrupt it, so it is locked for as
 /// long as the file stays open.
@@ -30,6 +34,38 @@ fn path_of(disk: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(directory(disk).join(name))
 }
 
+fn beside(path: &Path, kind: &str) -> PathBuf {
+    let mut with = path.as_os_str().to_owned();
+    with.push(".");
+    with.push(kind);
+    with.into()
+}
+
+/// Where the snapshot `name` keeps its copy of a state file.
+fn kept(disk: &Path, name: &str, kind: &str) -> PathBuf {
+    directory(disk).join(STATE_DIRECTORY).join(format!("{name}.{kind}"))
+}
+
+/// Copy `from` over `to`, if there is a `from`; otherwise there is to be no `to` either.
+fn carry(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::remove_file(to) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    if from.exists() {
+        fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+fn save_state(disk: &Path, name: &str) -> io::Result<()> {
+    fs::create_dir_all(directory(disk).join(STATE_DIRECTORY))?;
+    for kind in STATE {
+        carry(&beside(disk, kind), &kept(disk, name, kind))?;
+    }
+    Ok(())
+}
+
 fn existing(disk: &Path, name: &str) -> io::Result<PathBuf> {
     let path = path_of(disk, name)?;
     if !path.is_file() {
@@ -45,6 +81,7 @@ pub fn save(disk: &Path, name: &str) -> io::Result<()> {
         return Err(io::Error::other(format!("there already is a snapshot {name:?}")));
     }
     fs::create_dir_all(directory(disk))?;
+    save_state(disk, name)?;
     fs::copy(disk, to)?;
     Ok(())
 }
@@ -58,14 +95,41 @@ pub fn restore(disk: &Path, name: &str) -> io::Result<()> {
     let _ = fs::remove_file(&next);
     fs::copy(from, &next)?;
     let previous = dir.join(BEFORE_RESTORE);
+    // The state is read before it is set aside: it may be `before-restore` that is gone back to.
+    let state = STATE.map(|kind| fs::read(kept(disk, name, kind)).ok());
     let _ = fs::remove_file(&previous);
     fs::copy(disk, previous)?;
+    save_state(disk, BEFORE_RESTORE)?;
     // The disk is replaced in one step, so it is never left half written.
-    fs::rename(next, disk)
+    fs::rename(next, disk)?;
+    // A snapshot made before state was kept has none, and leaves the machine's as it is.
+    for (kind, bytes) in STATE.into_iter().zip(state) {
+        if let Some(bytes) = bytes {
+            fs::write(beside(disk, kind), bytes)?;
+        }
+    }
+    Ok(())
+}
+
+/// A second machine like this one: its disk, UEFI variables and TPM, at `to`.
+pub fn duplicate(disk: &Path, to: &Path) -> io::Result<()> {
+    let _lock = open_locked(disk)?;
+    if to.exists() {
+        return Err(io::Error::other(format!("{} already exists", to.display())));
+    }
+    for kind in STATE {
+        carry(&beside(disk, kind), &beside(to, kind))?;
+    }
+    fs::copy(disk, to)?;
+    Ok(())
 }
 
 pub fn delete(disk: &Path, name: &str) -> io::Result<()> {
-    fs::remove_file(existing(disk, name)?)
+    fs::remove_file(existing(disk, name)?)?;
+    for kind in STATE {
+        let _ = fs::remove_file(kept(disk, name, kind));
+    }
+    Ok(())
 }
 
 pub fn list(disk: &Path) -> io::Result<Vec<String>> {
@@ -92,9 +156,13 @@ pub fn command(args: &[String]) -> ! {
         [disk, "save", name] => save(Path::new(disk), name),
         [disk, "restore", name] => restore(Path::new(disk), name),
         [disk, "delete", name] => delete(Path::new(disk), name),
+        [disk, "duplicate", to] => duplicate(Path::new(disk), Path::new(to)),
         [disk, "list"] => list(Path::new(disk)).map(|names| names.iter().for_each(|n| println!("{n}"))),
         _ => {
-            eprintln!("usage: notvm snapshot <disk> save|restore|delete <name>\n       notvm snapshot <disk> list");
+            eprintln!(
+                "usage: notvm snapshot <disk> save|restore|delete <name>\n       notvm snapshot <disk> list\n       \
+                 notvm snapshot <disk> duplicate <new disk>"
+            );
             std::process::exit(2);
         }
     };
@@ -126,6 +194,20 @@ mod tests {
         assert_eq!(list(&disk).unwrap(), [BEFORE_RESTORE, "first"]);
         delete(&disk, "first").unwrap();
         assert!(restore(&disk, "first").is_err());
+        // The UEFI variables and the TPM go and come back with the disk.
+        let tpm = beside(&disk, "tpm");
+        fs::write(&tpm, "old keys").unwrap();
+        save(&disk, "keys").unwrap();
+        fs::write(&tpm, "new keys").unwrap();
+        restore(&disk, "keys").unwrap();
+        assert_eq!(fs::read_to_string(&tpm).unwrap(), "old keys");
+        restore(&disk, BEFORE_RESTORE).unwrap();
+        assert_eq!(fs::read_to_string(&tpm).unwrap(), "new keys");
+        let twin = dir.join("twin.img");
+        duplicate(&disk, &twin).unwrap();
+        assert!(duplicate(&disk, &twin).is_err());
+        assert_eq!(fs::read_to_string(beside(&twin, "tpm")).unwrap(), "new keys");
+        assert!(!beside(&twin, "nvram").exists());
         let running = open_locked(&disk).unwrap();
         assert!(save(&disk, "while-running").is_err());
         drop(running);
