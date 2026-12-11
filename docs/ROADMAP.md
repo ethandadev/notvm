@@ -48,7 +48,7 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] The app carries notvm and the firmware, has a disk image, menus, and finds machines already running
 - [ ] A signed and notarized app, which needs a paid Apple developer account
 - [x] Opt-in shared folders (Linux) and USB passthrough
-- [ ] Ballooning
+- [x] Memory that Linux frees is given back to the Mac (`--balloon`)
 - [x] Audio output (Intel HDA)
 - [x] Benchmarks against Virtualization.framework
 

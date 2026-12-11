@@ -62,6 +62,12 @@ It also shows the Mac's Wi-Fi networks and paired Bluetooth devices: machines us
 has to be installed inside them. Needs macOS 26 and Xcode. The app is signed only for the Mac that built it: on
 another, macOS will refuse it until it is allowed in Privacy & Security.
 
+### Memory
+
+With `--balloon`, memory that Linux frees goes back to the Mac a couple of seconds later (in a test, a machine that
+had freed 1.9 GB went from 2.5 GB of the Mac's memory to 0.6 GB). Windows has no driver for this. It is a virtio
+device, so software in the machine can tell; leave it off if that matters.
+
 ### The command line
 
 Press `Ctrl-A x` to quit. Add `--timings` to print boot phase times and VM exit counts.

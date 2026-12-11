@@ -29,6 +29,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var shareWritable: Bool?
     /// Run on a copy of the disk that is thrown away at power off.
     var disposable: Bool?
+    /// Let Linux give memory it has freed back to the Mac.
+    var returnMemory: Bool?
     /// The hardware of a custom machine.
     var custom: Hardware?
 
@@ -97,6 +99,7 @@ struct Machine: Identifiable, Codable, Equatable {
             if !hardware.usb { args.append("--no-usb") }
         }
         if !sound { args.append("--no-audio") }
+        if system != .windows, returnMemory == true { args.append("--balloon") }
         if let installer { args += ["--usb-image", installer] }
         if system != .windows, let share { args += [shareWritable == true ? "--share" : "--share-ro", share] }
         if disposable == true { args.append("--disposable") }

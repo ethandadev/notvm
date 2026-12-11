@@ -25,6 +25,15 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(arguments(machine).contains("--share"))
 }
 
+@Test func onlyLinuxAndCustomMachinesReturnMemory() {
+    var machine = Machine(name: "m", system: .linux, disk: "m.img")
+    #expect(!arguments(machine).contains("--balloon"))
+    machine.returnMemory = true
+    #expect(arguments(machine).contains("--balloon"))
+    machine.system = .windows
+    #expect(!arguments(machine).contains("--balloon"))
+}
+
 @Test func aCustomMachineWithoutUSBHasNoUSBNetwork() {
     var machine = Machine(name: "c", system: .custom, disk: "c.img")
     machine.hardware = Machine.Hardware(network: .usb, secureBoot: false, tpm: false, usb: false)

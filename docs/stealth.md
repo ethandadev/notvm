@@ -3,7 +3,8 @@
 Goal: the guest should look like a real arm64 machine. This is a best-effort target, not a guarantee.
 
 The `--gpu` display adapter is virtio, which any guest can recognise (PCI vendor 1af4). It is a deliberate
-trade-off for a working desktop; leave it out (`GPU=0`) where detection matters.
+trade-off for a working desktop; leave it out (`GPU=0`) where detection matters. The shared folder (`--share`) and
+the memory balloon (`--balloon`) are virtio too, and exist only when asked for.
 
 ## What the guest sees today
 

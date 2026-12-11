@@ -25,6 +25,9 @@ struct MachineView: View {
                     Stepper(value: $machine.memoryGB, in: 2...max(2, memory - 8), step: 2) {
                         LabeledContent("Memory", value: "\(machine.memoryGB) GB of \(memory) GB")
                     }
+                    if machine.system != .windows {
+                        Toggle("Give unused memory back to the Mac (Linux)", isOn: flag(\.returnMemory))
+                    }
                 }
                 Section("Display and sound") {
                     Picker("Resolution", selection: size) {
