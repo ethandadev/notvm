@@ -23,6 +23,8 @@ const MSIX_PENDING: u64 = 0x3000;
 const SC_OK: u16 = 0x00;
 const SC_INVALID_OPCODE: u16 = 0x01;
 const SC_INVALID_FIELD: u16 = 0x02;
+const SC_INTERNAL: u16 = 0x06;
+const FUA: u32 = 1 << 30;
 const SC_LBA_RANGE: u16 = 0x80;
 const SC_INVALID_QID: (u16, u16) = (1, 0x01); // command-specific
 const SC_INVALID_QSIZE: (u16, u16) = (1, 0x02);
@@ -91,6 +93,18 @@ impl Nvme {
             }
         }
         true
+    }
+
+    /// Have what was written so far reach the drive before anything written later, so that a guest's filesystem
+    /// is whole after the Mac crashes or loses power. A guest that flushes expects at least this. Waiting for the
+    /// drive's own cache too (`F_FULLFSYNC`) takes tens of milliseconds each time; macOS offers the barrier for this.
+    fn barrier(&self) -> bool {
+        // SAFETY: an open descriptor, and a command that takes no argument.
+        if unsafe { libc::fcntl(self.disk.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
+            return true;
+        }
+        // Not every filesystem has barriers.
+        self.disk.sync_all().is_ok()
     }
 
     /// Give the space of `len` bytes at `off` back to the host (TRIM). Only whole host blocks can be freed, and
@@ -436,7 +450,7 @@ impl Nvme {
 
     fn io(&mut self, cmd: &[u8; 64]) -> (u16, u16, u32) {
         match cmd[0] {
-            0x00 => (0, SC_OK, 0), // flush
+            0x00 => (0, if self.barrier() { SC_OK } else { SC_INTERNAL }, 0), // flush
             op @ (0x01 | 0x02) => {
                 let slba = Self::qw(cmd, 10);
                 let nlb = (Self::dw(cmd, 12) & 0xffff) as u64 + 1;
@@ -454,6 +468,10 @@ impl Nvme {
                     let Some(buf) = self.copy_from_guest(prp1, prp2, len) else { return (0, 0x04, 0) };
                     if self.disk.write_all_at(&buf, slba * LBA).is_err() {
                         return (0, 0x04, 0);
+                    }
+                    // Force Unit Access: this write itself is to be on the drive, as a journal's commit record is.
+                    if Self::dw(cmd, 12) & FUA != 0 && !self.barrier() {
+                        return (0, SC_INTERNAL, 0);
                     }
                 }
                 (0, SC_OK, 0)
@@ -486,6 +504,7 @@ impl Nvme {
         d[513] = 0x44; // CQES 16 bytes
         d[516..520].copy_from_slice(&1u32.to_le_bytes()); // NN
         d[520] = 1 << 2; // ONCS: dataset management
+        d[525] = 1; // VWC: there is a volatile write cache, so the guest flushes
         let nqn = format!("nqn.2014-08.org.nvmexpress:uuid:{}", self.serial);
         let nqn = nqn.as_bytes();
         d[768..768 + nqn.len()].copy_from_slice(nqn);
@@ -645,6 +664,19 @@ mod tests {
         assert!(back[256 << 10..768 << 10].iter().all(|&b| b == 0));
         assert!(back[768 << 10..].iter().all(|&b| b == 0xab));
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn says_it_caches_writes_and_flushes_them() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-flush-{}", std::process::id()));
+        let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let mut n = Nvme::new(ram, disk, 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(n.identify_ctrl()[525], 1);
+        let mut cmd = [0u8; 64];
+        cmd[4] = 1; // namespace
+        assert_eq!(n.io(&cmd), (0, SC_OK, 0));
     }
 
     #[test]
