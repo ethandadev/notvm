@@ -454,6 +454,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         host.add(boot::PCIE_XHCI_DEV as u8, Box::new(xhci));
         window_input = UsbInput(Some(input.clone()));
+        let _ = MOUSE.set(input.clone());
         // NOTVM_USB_TYPE="text" types text on the virtual USB keyboard (used by tests until a display exists).
         if let Ok(text) = std::env::var("NOTVM_USB_TYPE") {
             std::thread::spawn(move || usb_type(input, &text));
@@ -593,6 +594,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Press and release the guest's power button, which its operating system takes as a request to shut down.
 fn press_power_button() {
+    // A system that has switched its display off takes the next press as "wake up" and does nothing more, so it is
+    // woken first, as a person would, by moving the mouse.
+    if let Some(usb) = MOUSE.get().cloned() {
+        std::thread::spawn(move || {
+            for dx in [4, -4] {
+                usb.mouse(dx, 0, 0, 0);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            pulse_power_button();
+        });
+    } else {
+        pulse_power_button();
+    }
+}
+
+/// The virtual USB mouse, if the machine has USB.
+static MOUSE: std::sync::OnceLock<notvm_devices::xhci::XhciInput> = std::sync::OnceLock::new();
+
+fn pulse_power_button() {
     Gic::set_spi(32 + boot::POWER_BUTTON_SPI, true);
     Gic::set_spi(32 + boot::POWER_BUTTON_SPI, false);
 }
