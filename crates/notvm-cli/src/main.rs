@@ -341,6 +341,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ram.clone(),
             file,
             32 + boot::PCIE_NVME_SPI,
+            Gic::send_msi,
             &args.profile.disk_model,
             &args.profile.disk_serial,
             args.profile.disk_bytes,

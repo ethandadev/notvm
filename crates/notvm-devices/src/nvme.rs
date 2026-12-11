@@ -2,6 +2,7 @@
 //!
 //! Single namespace, 512-byte LBAs, PRP transfers, admin + I/O queues, legacy INTx interrupts.
 use crate::irqline::Line;
+use crate::msix::Msix;
 use crate::pci::{PciConfig, PciFunction};
 use notvm_core::mem::GuestRam;
 use notvm_hv::Gic;
@@ -14,6 +15,9 @@ const PAGE: u64 = 4096;
 const LBA: u64 = 512;
 const MAX_QUEUES: usize = 16; // including the admin queue (id 0)
 const MDTS: u8 = 5; // max transfer 2^5 * 4 KiB = 128 KiB
+                    // Where the MSI-X table and its pending bits sit in BAR 0, clear of the doorbells; one vector per queue.
+const MSIX_TABLE: u64 = 0x2000;
+const MSIX_PENDING: u64 = 0x3000;
 
 // Status codes (SCT 0 generic unless noted)
 const SC_OK: u16 = 0x00;
@@ -41,6 +45,8 @@ struct Cq {
     tail: u32,
     phase: bool,
     ien: bool,
+    /// Which MSI-X message announces this queue.
+    vector: u16,
     active: bool,
 }
 
@@ -64,6 +70,9 @@ pub struct Nvme {
     sqs: [Sq; MAX_QUEUES],
     cqs: [Cq; MAX_QUEUES],
     line: Line,
+    msix: Msix,
+    /// Completion queues (a bit each) that have new entries to announce.
+    posted: u16,
 }
 
 impl Nvme {
@@ -133,6 +142,7 @@ impl Nvme {
         ram: Arc<GuestRam>,
         disk: File,
         intid: u32,
+        send_message: impl Fn(u64, u32) + Send + 'static,
         model: &str,
         serial: &str,
         nominal_bytes: u64,
@@ -140,6 +150,7 @@ impl Nvme {
         let blocks = disk.metadata()?.len().max(nominal_bytes) / LBA;
         let mut cfg = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
         cfg.add_bar64(0, 0x4000);
+        cfg.add_msix(MAX_QUEUES as u16, 0, MSIX_TABLE as u32, MSIX_PENDING as u32);
         Ok(Nvme {
             cfg,
             ram,
@@ -156,6 +167,8 @@ impl Nvme {
             sqs: [Sq::default(); MAX_QUEUES],
             cqs: [Cq::default(); MAX_QUEUES],
             line: Line::new(move |level| Gic::set_spi(intid, level)),
+            msix: Msix::new(MAX_QUEUES, send_message),
+            posted: 0,
         })
     }
 
@@ -163,6 +176,8 @@ impl Nvme {
         self.sqs = [Sq::default(); MAX_QUEUES];
         self.cqs = [Cq::default(); MAX_QUEUES];
         self.csts = 0;
+        self.posted = 0;
+        self.msix.clear();
         self.update_irq();
     }
 
@@ -170,13 +185,24 @@ impl Nvme {
         let asqs = (self.aqa & 0xfff) + 1;
         let acqs = ((self.aqa >> 16) & 0xfff) + 1;
         self.sqs[0] = Sq { base: self.asq, size: asqs, head: 0, tail: 0, cqid: 0, active: true };
-        self.cqs[0] = Cq { base: self.acq, size: acqs, head: 0, tail: 0, phase: true, ien: true, active: true };
+        self.cqs[0] =
+            Cq { base: self.acq, size: acqs, head: 0, tail: 0, phase: true, ien: true, vector: 0, active: true };
         self.csts = 1;
     }
 
+    /// Tell the driver about completions: by message if it has turned MSI-X on, else by holding the line.
     fn update_irq(&mut self) {
+        let msix = self.cfg.msix_state();
+        let posted = std::mem::take(&mut self.posted);
+        if msix.enabled {
+            for (i, cq) in self.cqs.iter().enumerate() {
+                if posted & (1 << i) != 0 && cq.ien {
+                    self.msix.raise(cq.vector as usize, msix);
+                }
+            }
+        }
         let pending = self.cqs.iter().any(|c| c.active && c.ien && c.head != c.tail);
-        let level = pending && self.intms == 0;
+        let level = pending && self.intms == 0 && !msix.enabled;
         self.line.set(level);
     }
 
@@ -265,6 +291,7 @@ impl Nvme {
         if self.ram.contains(addr, 16) {
             self.ram.write(addr, &entry);
         }
+        self.posted |= 1 << cqid;
         cq.tail += 1;
         if cq.tail == cq.size {
             cq.tail = 0;
@@ -352,8 +379,11 @@ impl Nvme {
                 if !(2..=1024).contains(&qsize) {
                     return (SC_INVALID_QSIZE.0, SC_INVALID_QSIZE.1, 0);
                 }
-                self.cqs[q] =
-                    Cq { base: prp1, size: qsize, head: 0, tail: 0, phase: true, ien: cdw11 & 2 != 0, active: true };
+                let (ien, vector) = (cdw11 & 2 != 0, (cdw11 >> 16) as u16);
+                if vector as usize >= MAX_QUEUES {
+                    return (1, 0x08, 0); // invalid interrupt vector
+                }
+                self.cqs[q] = Cq { base: prp1, size: qsize, head: 0, tail: 0, phase: true, ien, vector, active: true };
                 (0, SC_OK, 0)
             }
             0x06 => {
@@ -480,6 +510,12 @@ impl PciFunction for Nvme {
     }
 
     fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {
+        if (MSIX_TABLE..MSIX_TABLE + self.msix.table_size()).contains(&off) {
+            return self.msix.read(off - MSIX_TABLE, size);
+        }
+        if off == MSIX_PENDING {
+            return self.msix.pending();
+        }
         let cap: u64 = 1023 // MQES
             | 1 << 16 // CQR
             | 20 << 24 // TO: 10 s
@@ -503,7 +539,15 @@ impl PciFunction for Nvme {
         }
     }
 
+    fn config_written(&mut self) {
+        self.msix.flush(self.cfg.msix_state());
+        self.update_irq();
+    }
+
     fn bar_write(&mut self, _bar: usize, off: u64, size: usize, val: u64) {
+        if (MSIX_TABLE..MSIX_TABLE + self.msix.table_size()).contains(&off) {
+            return self.msix.write(off - MSIX_TABLE, size, val, self.cfg.msix_state());
+        }
         match off {
             0x0c => {
                 self.intms |= val as u32;
@@ -579,7 +623,7 @@ mod tests {
         disk.write_all_at(&vec![0xab; 1 << 20], 0).unwrap();
         disk.sync_all().unwrap();
         let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
-        let mut n = Nvme::new(ram.clone(), disk, 40, "model", "serial", 1 << 20).unwrap();
+        let mut n = Nvme::new(ram.clone(), disk, 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
         let used = || std::fs::metadata(&path).unwrap().blocks();
         let before = used();
         // One range: 1024 blocks from block 512, listed at the start of guest memory.
@@ -608,7 +652,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("notvm-nvme-shn-{}", std::process::id()));
         let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
         let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
-        let mut n = Nvme::new(ram, disk, 40, "model", "serial", 1 << 20).unwrap();
+        let mut n = Nvme::new(ram, disk, 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
         std::fs::remove_file(&path).unwrap();
         n.bar_write(0, 0x14, 4, 1);
         n.bar_write(0, 0x14, 4, 1 | 1 << 14);
@@ -622,7 +666,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("notvm-nvme-aer-{}", std::process::id()));
         let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
         let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
-        let mut n = Nvme::new(ram.clone(), disk, 40, "model", "serial", 1 << 20).unwrap();
+        let mut n = Nvme::new(ram.clone(), disk, 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
         std::fs::remove_file(&path).unwrap();
         n.bar_write(0, 0x24, 4, 0x000f_000f);
         n.bar_write(0, 0x28, 8, 0x4000_0000);
@@ -639,7 +683,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("notvm-nvme-mask-{}", std::process::id()));
         let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
         let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
-        let mut n = Nvme::new(ram, disk, 40, "model", "serial", 1 << 20).unwrap();
+        let mut n = Nvme::new(ram, disk, 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
         std::fs::remove_file(&path).unwrap();
         n.bar_write(0, 0x24, 4, 0x000f_000f);
         n.bar_write(0, 0x28, 8, 0x4000_0000);
@@ -654,20 +698,52 @@ mod tests {
     }
 
     #[test]
+    fn with_msix_on_a_completion_is_a_message_and_the_line_stays_low() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-msix-{}", std::process::id()));
+        let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = sent.clone();
+        let send = move |address, data| log.lock().unwrap().push((address, data));
+        let mut n = Nvme::new(ram, disk, 40, send, "model", "serial", 1 << 20).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        // The driver turns MSI-X on and gives vector 0 its message.
+        let mut cap = n.cfg.read(0x34, 1) as usize;
+        while n.cfg.read(cap, 1) != 0x11 {
+            cap = n.cfg.read(cap + 1, 1) as usize;
+        }
+        n.cfg.write(cap + 2, 2, 0x8000);
+        n.config_written();
+        n.bar_write(0, MSIX_TABLE, 8, 0x2_0400_0040);
+        n.bar_write(0, MSIX_TABLE + 8, 4, 128);
+        n.bar_write(0, MSIX_TABLE + 12, 4, 0);
+        n.bar_write(0, 0x24, 4, 0x000f_000f);
+        n.bar_write(0, 0x28, 8, 0x4000_0000);
+        n.bar_write(0, 0x30, 8, 0x4000_1000);
+        n.bar_write(0, 0x14, 4, 1);
+        n.bar_write(0, 0x1000, 4, 1);
+        assert_eq!(*sent.lock().unwrap(), [(0x2_0400_0040, 128)]);
+        assert!(!n.line.level());
+        n.bar_write(0, 0x1004, 4, 1); // the driver takes the completion: nothing more to say
+        assert_eq!(sent.lock().unwrap().len(), 1);
+    }
+
+    #[test]
     fn survives_anything_the_guest_does() {
         use crate::fuzz::Rng;
         let path = std::env::temp_dir().join(format!("notvm-nvme-fuzz-{}", std::process::id()));
         for seed in 0..300 {
             let mut rng = Rng::new(seed);
             let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
-            let mut n = Nvme::new(rng.ram(), disk, 40, "model", "serial", 1 << 20).unwrap();
+            let mut n = Nvme::new(rng.ram(), disk, 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
             // Admin queues somewhere, and enabled.
             for (at, v) in [(0x24, rng.value()), (0x28, rng.value()), (0x30, rng.value()), (0x14, 0x0046_0001)] {
                 n.bar_write(0, at, if at == 0x28 || at == 0x30 { 8 } else { 4 }, v);
             }
             for _ in 0..200 {
-                let at = match rng.below(4) {
+                let at = match rng.below(5) {
                     0 => rng.below(0x40) & !3,
+                    1 => MSIX_TABLE + (rng.below(0x110) & !3),
                     _ => 0x1000 + rng.below(8) * 4,
                 };
                 let size = if rng.below(4) == 0 { 8 } else { 4 };

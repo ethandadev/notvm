@@ -1,4 +1,5 @@
 //! A minimal PCIe host: ECAM config space plus a memory window that routes BAR accesses to functions.
+use crate::msix;
 use notvm_core::bus::Device;
 use std::sync::{Arc, Mutex};
 
@@ -21,6 +22,10 @@ pub struct PciConfig {
     data: [u8; 256],
     bar_size: [u64; 6],
     bar_kind: [BarKind; 6],
+    /// Where the next capability's offset is to be written, and where the capability goes.
+    cap_link: usize,
+    cap_free: usize,
+    msix: Option<usize>,
 }
 
 impl PciConfig {
@@ -35,7 +40,8 @@ impl PciConfig {
         d[0x2c..0x2e].copy_from_slice(&subsys_vendor.to_le_bytes());
         d[0x2e..0x30].copy_from_slice(&subsys_id.to_le_bytes());
         d[0x3d] = int_pin;
-        PciConfig { data: d, bar_size: [0; 6], bar_kind: [BarKind::None; 6] }
+        let (bar_size, bar_kind) = ([0; 6], [BarKind::None; 6]);
+        PciConfig { data: d, bar_size, bar_kind, cap_link: 0x34, cap_free: 0x40, msix: None }
     }
 
     fn add_bar(&mut self, idx: usize, size: u64, kind: BarKind, flags: u8) {
@@ -63,19 +69,36 @@ impl PciConfig {
 
     /// Append a vendor-specific capability (ID 0x09); `body` follows the ID, next-pointer and length bytes.
     pub fn add_vendor_capability(&mut self, body: &[u8]) {
-        // Walk to the end of the list; the first capability starts right after the header.
-        let (mut link, mut free) = (0x34, 0x40);
-        while self.data[link] != 0 {
-            let at = self.data[link] as usize;
-            (link, free) = (at + 1, (at + self.data[at + 2] as usize).next_multiple_of(4));
-        }
-        let len = body.len() + 3;
-        assert!(free + len <= 256, "capability list overflows config space");
-        self.data[link] = free as u8;
-        self.data[free] = 0x09;
-        self.data[free + 2] = len as u8;
-        self.data[free + 3..free + len].copy_from_slice(body);
+        let mut all = vec![body.len() as u8 + 3];
+        all.extend_from_slice(body);
+        self.add_capability(0x09, &all);
+    }
+
+    /// Append an MSI-X capability: `vectors` messages, with the table and pending bits in BAR `bar` at the given
+    /// offsets.
+    pub fn add_msix(&mut self, vectors: u16, bar: u8, table: u32, pending: u32) {
+        let mut body = (vectors - 1).to_le_bytes().to_vec();
+        body.extend_from_slice(&(table | bar as u32).to_le_bytes());
+        body.extend_from_slice(&(pending | bar as u32).to_le_bytes());
+        self.msix = Some(self.add_capability(0x11, &body));
+    }
+
+    /// Whether the driver has turned MSI-X on, and whether it has masked the whole function.
+    pub fn msix_state(&self) -> msix::State {
+        let control = self.msix.map_or(0, |at| self.data[at + 3]);
+        msix::State { enabled: control & 0x80 != 0, masked: control & 0x40 != 0 }
+    }
+
+    /// Append capability `id`, whose bytes after the ID and next-pointer are `body`. Returns where it is.
+    fn add_capability(&mut self, id: u8, body: &[u8]) -> usize {
+        let (at, len) = (self.cap_free, body.len() + 2);
+        assert!(at + len <= 256, "capability list overflows config space");
+        self.data[self.cap_link] = at as u8;
+        self.data[at] = id;
+        self.data[at + 2..at + len].copy_from_slice(body);
         self.data[0x06] |= 0x10; // status: capabilities list
+        (self.cap_link, self.cap_free) = (at + 1, (at + len).next_multiple_of(4));
+        at
     }
 
     pub fn bar_kind(&self, idx: usize) -> BarKind {
@@ -119,6 +142,8 @@ impl PciConfig {
             match o {
                 0x04 | 0x05 | 0x0c | 0x3c => self.data[o] = b, // command, cache line, interrupt line
                 0x10..=0x27 => self.write_bar_byte(o, b),
+                // MSI-X message control: only the enable and function-mask bits are writable.
+                _ if self.msix.is_some_and(|at| o == at + 3) => self.data[o] = self.data[o] & 0x3f | b & 0xc0,
                 _ => {}
             }
         }
@@ -148,6 +173,8 @@ pub trait PciFunction: Send {
     fn config(&mut self) -> &mut PciConfig;
     fn bar_read(&mut self, bar: usize, offset: u64, size: usize) -> u64;
     fn bar_write(&mut self, bar: usize, offset: u64, size: usize, value: u64);
+    /// The driver has written to configuration space.
+    fn config_written(&mut self) {}
 }
 
 #[derive(Default)]
@@ -183,6 +210,7 @@ impl Device for Ecam {
         let mut host = self.0.lock().unwrap();
         if let (0, 0, Some(f)) = (bus, func, host.func(dev as u8)) {
             f.config().write(reg, size, val);
+            f.config_written();
         }
     }
 }
@@ -261,6 +289,21 @@ mod tests {
         c.write(0x18, 4, 0x1000);
         assert_eq!(c.bar_addr(2), 0x1000);
         assert_eq!(c.read(0, 2), 0x144d);
+    }
+
+    #[test]
+    fn capabilities_form_a_list_and_msix_is_switched_by_its_control_word() {
+        let mut c = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
+        c.add_vendor_capability(&[1, 2]);
+        c.add_msix(16, 0, 0x2000, 0x3000);
+        let first = c.read(0x34, 1) as usize;
+        let second = c.read(first + 1, 1) as usize;
+        assert_eq!((c.read(first, 1), c.read(second, 1), c.read(second + 1, 1)), (0x09, 0x11, 0));
+        assert_eq!((c.read(second + 2, 2), c.read(second + 4, 4), c.read(second + 8, 4)), (15, 0x2000, 0x3000));
+        assert!(!c.msix_state().enabled);
+        c.write(second + 2, 2, 0xffff);
+        assert_eq!(c.read(second + 2, 2), 0xc00f);
+        assert!(c.msix_state().enabled && c.msix_state().masked);
     }
 
     #[test]

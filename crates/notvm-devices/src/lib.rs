@@ -7,6 +7,7 @@ mod fuzz;
 pub mod hda;
 pub mod irqline;
 pub mod libusb;
+pub mod msix;
 pub mod nvme;
 pub mod pci;
 pub mod pl011;
