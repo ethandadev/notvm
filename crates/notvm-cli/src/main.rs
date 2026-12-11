@@ -574,6 +574,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(fb) = screen.filter(|_| args.window) {
         // The window needs the main thread; the VM gets its own.
         let (cpus, entry, dtb) = (args.cpus, info.entry, info.dtb);
+        let close_machine = machine.clone();
         std::thread::spawn(move || {
             machine.run(cpus, entry, dtb);
             restore_terminal();
@@ -587,6 +588,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // The first close presses the power button. A guest that does not answer is closed the second time,
             // which is like cutting the power.
             if !std::mem::replace(&mut asked, true) {
+                // A paused system cannot hear the button.
+                close_machine.resume();
                 press_power_button();
                 return format!("{title} (shutting down; close again to cut the power)");
             }
@@ -640,13 +643,20 @@ fn actions(
                 std::thread::spawn(move || type_strokes(&usb, &strokes));
             }
             Request::Key(chord) => {
+                let _after_typing = TYPING.lock().unwrap_or_else(|e| e.into_inner());
                 let usb = usb()?;
                 let keys = notvm_display::chord(&chord).ok_or("no such key")?;
                 keys.iter().for_each(|&key| usb.key(key, true));
                 keys.iter().rev().for_each(|&key| usb.key(key, false));
             }
-            Request::Move { x, y } => point(screen()?, usb()?, (x, y), 0, 0)?,
-            Request::Click { x, y, button, count } => point(screen()?, usb()?, (x, y), button, count)?,
+            Request::Move { x, y } => {
+                let _after_typing = TYPING.lock().unwrap_or_else(|e| e.into_inner());
+                point(screen()?, usb()?, (x, y), 0, 0)?
+            }
+            Request::Click { x, y, button, count } => {
+                let _after_typing = TYPING.lock().unwrap_or_else(|e| e.into_inner());
+                point(screen()?, usb()?, (x, y), button, count)?
+            }
             Request::Screenshot { path, width } => {
                 let png = screen()?.to_png_within(width.unwrap_or(u32::MAX));
                 write_whole(&path, &png).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
@@ -690,10 +700,15 @@ fn point(
 
 /// Write a file in one step, so that readers never see half of it.
 fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".{}.tmp", std::process::id()));
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    tmp.push(format!(".{}.{}.tmp", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    // Never through a link someone else left at that name, and never into another request's file.
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(bytes)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// Press and release the guest's power button, which its operating system takes as a request to shut down.
@@ -781,12 +796,14 @@ fn type_once(input: &notvm_devices::xhci::XhciInput, text: &str) {
     type_strokes(input, &notvm_display::keystrokes(text).0);
 }
 
+/// Held while text is typed, so that keys and clicks sent meanwhile come after it, not in the middle of it.
+static TYPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Press and release keys one after another. Reports wait in the virtual keyboard until the guest takes them; the
 /// short pause is for guest programs that drop input arriving all at once.
 fn type_strokes(input: &notvm_devices::xhci::XhciInput, strokes: &[notvm_display::Stroke]) {
     const LEFT_SHIFT: u8 = 0xe1;
     // A second paste waits for the first, so their characters do not mix.
-    static TYPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _typing = TYPING.lock().unwrap_or_else(|e| e.into_inner());
     for s in strokes {
         if s.shift {
