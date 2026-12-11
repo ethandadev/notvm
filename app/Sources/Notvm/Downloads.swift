@@ -26,10 +26,13 @@ final class Downloads {
                 if let id = library.create(name: name, system: installer.system, gigabytes: 64, installer: file) {
                     library.page = .machine(id)
                 }
-            } catch is CancellationError {
-                states[installer.id] = nil
             } catch {
-                states[installer.id] = .failed(error.localizedDescription)
+                // Stopping the transfer surfaces as a URL error, not always as a cancellation.
+                if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+                    states[installer.id] = nil
+                } else {
+                    states[installer.id] = .failed(error.localizedDescription)
+                }
             }
         }
     }
@@ -51,7 +54,7 @@ final class Downloads {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let destination = folder.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: destination.path) {
-            if let wanted, try Installer.sha256(of: destination) != wanted {
+            if let wanted, try await Task.detached(operation: { try Installer.sha256(of: destination) }).value != wanted {
                 try FileManager.default.removeItem(at: destination)
             } else {
                 return destination
