@@ -47,8 +47,12 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 ```
 
 `./scripts/build-app.sh --dmg` also makes `build/notvm.dmg`, to drag the app into Applications from. The app carries
-notvm and the firmware inside it. The TPM, USB passthrough and 3D need their Homebrew libraries (`libtpms`, `libusb`,
-`virglrenderer`).
+notvm, the firmware and the libraries for the TPM, USB passthrough and 3D inside it, so it needs nothing else (building
+it takes `brew install libtpms libusb virglrenderer`; their licences are in the app and in `NOTICE.md`).
+
+Running machines show a live picture of their screen in the app, with the processor and memory they use. They can be
+paused, sent Control-Alt-Delete, typed the clipboard and photographed from the app or the menu bar; **All Machines**
+shows them side by side, and a machine can start when the app opens or fill the screen.
 
 A native macOS app that makes and lists your machines, starts and shuts them down, and sets their cores, memory and
 screen. It takes snapshots, duplicates machines, and attaches installer images and shared folders. A machine is
