@@ -178,8 +178,18 @@ final class Library {
         store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).pcap")
     }
 
-    private var binary: URL { root.appendingPathComponent("target/release/notvm") }
-    private var firmware: URL { root.appendingPathComponent("artifacts/notvm-efi.fd") }
+    /// The program and firmware inside the app, or those of a checkout when there are none (`swift run`), or when
+    /// `NOTVM_ROOT` asks for them.
+    private var binary: URL { bundled("Contents/Helpers/notvm") ?? root.appendingPathComponent("target/release/notvm") }
+    private var firmware: URL {
+        bundled("Contents/Resources/notvm-efi.fd") ?? root.appendingPathComponent("artifacts/notvm-efi.fd")
+    }
+
+    private func bundled(_ path: String) -> URL? {
+        guard ProcessInfo.processInfo.environment["NOTVM_ROOT"] == nil else { return nil }
+        let file = Bundle.main.bundleURL.appendingPathComponent(path)
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
 
     /// What Start runs, for pasting into a terminal.
     func commandLine(_ machine: Machine) -> String {
@@ -230,7 +240,8 @@ final class Library {
         let process = Process()
         let input = Pipe()
         process.executableURL = binary
-        process.currentDirectoryURL = root
+        // Where relative paths among a machine's options are looked for.
+        process.currentDirectoryURL = store.deletingLastPathComponent()
         process.arguments = machine.arguments(firmware: firmware.path, capture: capture(of: machine.id).path)
         var environment = ProcessInfo.processInfo.environment
         if machine.system != .windows && machine.graphics && machine.acceleration { environment["NOTVM_3D"] = "1" }

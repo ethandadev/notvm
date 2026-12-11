@@ -46,6 +46,10 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 ./scripts/build-app.sh && open build/notvm.app
 ```
 
+`./scripts/build-app.sh --dmg` also makes `build/notvm.dmg`, to drag the app into Applications from. The app carries
+notvm and the firmware inside it. The TPM, USB passthrough and 3D need their Homebrew libraries (`libtpms`, `libusb`,
+`virglrenderer`).
+
 A native macOS app that makes and lists your machines, starts and shuts them down, and sets their cores, memory and
 screen. It takes snapshots, duplicates machines, and attaches installer images and shared folders. A machine is
 Windows, Linux or **Custom**, where you pick the network card, Secure Boot, TPM, USB and any other options yourself,
