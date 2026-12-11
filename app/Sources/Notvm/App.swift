@@ -133,6 +133,7 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: $library.page) {
                 Label("All Machines", systemImage: "square.grid.2x2").tag(Page.overview)
+                Label("Get an Installer", systemImage: "arrow.down.circle").tag(Page.installers)
                 Section("Machines") {
                     ForEach(library.machines) { machine in
                         HStack {
@@ -149,7 +150,6 @@ struct ContentView: View {
                     }
                     .onMove { library.move($0, to: $1) }
                 }
-                Label("Get an Installer", systemImage: "arrow.down.circle").tag(Page.installers)
                 Section("Connections") {
                     Label("Wi-Fi", systemImage: "wifi").tag(Page.wifi)
                     Label("Bluetooth", systemImage: "dot.radiowaves.left.and.right").tag(Page.bluetooth)
