@@ -239,7 +239,7 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume
 /// The line to send for the words after `notvm ctl <disk>`.
 fn line_for(words: &[String]) -> Option<String> {
     let line = match words {
-        [verb, text] if verb == "type" => format!("type {}", escape(text)),
+        [verb, text @ ..] if verb == "type" && !text.is_empty() => format!("type {}", escape(&text.join(" "))),
         [verb, file, rest @ ..] if verb == "screenshot" && rest.len() <= 1 => {
             // The machine may have been started somewhere else, so the path is made whole here.
             let file = std::path::absolute(file).ok()?;
@@ -335,5 +335,13 @@ mod tests {
         assert_eq!(asked.lock().unwrap()[..], [Request::Shutdown, Request::Resize(800, 600), Request::Pause]);
         fs::remove_file(socket).unwrap();
         fs::remove_file(disk).unwrap();
+    }
+
+    #[test]
+    fn several_words_typed_are_one_escaped_text() {
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(line_for(&words(&["type", "a\\b", "c"])).as_deref(), Some("type a\\\\b c"));
+        assert_eq!(line_for(&words(&["type", "x\ty"])).as_deref(), Some("type x\\ty"));
+        assert_eq!(line_for(&words(&["type"])), None);
     }
 }
