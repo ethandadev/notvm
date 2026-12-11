@@ -78,7 +78,7 @@ fn usage() -> ! {
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm ps");
-    eprintln!("       notvm ctl <disk> status|shutdown|stop");
+    eprintln!("       notvm ctl <disk> status|shutdown|stop|resize <width>x<height>");
     std::process::exit(2);
 }
 
@@ -476,7 +476,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Requests from `notvm ctl` and the app.
     if let Some(disk) = &args.disk {
+        let resizable = screen.clone();
         let actions = control::Actions {
+            resize: Box::new(move |width, height| resizable.as_ref().is_some_and(|fb| fb.resize(width, height))),
             shut_down: Box::new(press_power_button),
             stop: Box::new(|| {
                 restore_terminal();

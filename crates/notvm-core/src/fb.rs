@@ -16,6 +16,10 @@ const FB_ALIGN: usize = 2 << 20;
 /// Width and height of a hardware cursor image.
 pub const CURSOR_SIZE: u32 = 64;
 
+/// The smallest and largest screens a guest is asked to take on while it runs.
+pub const MIN_SIZE: (u32, u32) = (640, 480);
+pub const MAX_SIZE: (u32, u32) = (3840, 2400);
+
 /// A hardware cursor, drawn over the picture.
 pub struct Cursor {
     pub x: u32,
@@ -29,11 +33,15 @@ pub struct Cursor {
 /// The picture of a display adapter that the guest drives with commands instead of writing `mem`.
 #[derive(Default)]
 struct Scanout {
+    /// The size of the adapter's picture, when it is not that of the linear framebuffer.
+    size: Option<(u32, u32)>,
     pixels: Option<Vec<u32>>,
     /// The picture, when the adapter hands over whole frames made by the GPU. It includes the cursor.
     surface: Option<Arc<Surface>>,
     cursor: Option<Cursor>,
 }
+
+type ResizeListener = Box<dyn Fn(u32, u32) + Send>;
 
 pub struct Framebuffer {
     scanout: Mutex<Scanout>,
@@ -41,6 +49,8 @@ pub struct Framebuffer {
     changes: AtomicU64,
     /// Called after each change.
     listener: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// The display adapter, to be told that the screen it is plugged into changed size.
+    resized: Mutex<Option<ResizeListener>>,
     pub mem: GuestRam,
     pub width: u32,
     pub height: u32,
@@ -53,6 +63,7 @@ impl Framebuffer {
             scanout: Mutex::default(),
             changes: AtomicU64::new(0),
             listener: Mutex::default(),
+            resized: Mutex::default(),
             mem: GuestRam::new(FB_BASE, size),
             width,
             height,
@@ -64,18 +75,58 @@ impl Framebuffer {
         self.width * 4
     }
 
-    pub fn pixel_count(&self) -> usize {
-        self.width as usize * self.height as usize
+    fn size_of(&self, s: &Scanout) -> (u32, u32) {
+        s.size.unwrap_or((self.width, self.height))
     }
 
-    /// Copy the current picture, one `0x00RRGGBB` word per pixel, row by row. That is the adapter's scanout once
-    /// the guest has set one up, and the linear framebuffer (firmware, early boot) before that.
-    pub fn read_pixels(&self, out: &mut [u32]) {
-        assert_eq!(out.len(), self.pixel_count());
+    /// The size of the current picture: the adapter's once it has set one, else the linear framebuffer's.
+    pub fn picture_size(&self) -> (u32, u32) {
+        self.size_of(&self.scanout.lock().unwrap())
+    }
+
+    /// The adapter shows a picture of another size from now on. It starts out black.
+    pub fn set_picture_size(&self, width: u32, height: u32) {
+        let mut s = self.scanout.lock().unwrap();
+        if self.size_of(&s) == (width, height) {
+            return;
+        }
+        s.size = Some((width, height));
+        s.pixels = Some(vec![0; width as usize * height as usize]);
+        s.surface = None;
+        drop(s);
+        self.changed();
+    }
+
+    /// Have `adapter` called when the screen changes size. Without one the size cannot change.
+    pub fn on_resize(&self, adapter: ResizeListener) {
+        *self.resized.lock().unwrap() = Some(adapter);
+    }
+
+    /// The screen is now `width` by `height`, as when its window is resized. The size asked of the guest is the
+    /// nearest it can take. False if its adapter cannot be told.
+    pub fn resize(&self, width: u32, height: u32) -> bool {
+        // Widths that are not multiples of eight upset some drivers.
+        let width = (width & !7).clamp(MIN_SIZE.0, MAX_SIZE.0);
+        let height = (height & !1).clamp(MIN_SIZE.1, MAX_SIZE.1);
+        match &*self.resized.lock().unwrap() {
+            Some(adapter) => {
+                adapter(width, height);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Copy the current picture into `out`, one `0x00RRGGBB` word per pixel, row by row, and return its size. That
+    /// is the adapter's scanout once the guest has set one up, and the linear framebuffer (firmware, early boot)
+    /// before that.
+    pub fn read_pixels(&self, out: &mut Vec<u32>) -> (u32, u32) {
         let s = self.scanout.lock().unwrap();
+        let (width, height) = self.size_of(&s);
+        out.resize(width as usize * height as usize, 0);
         if let Some(surface) = &s.surface {
             surface.read_into(out);
-            return;
+            return (width, height);
         }
         if let Some(pixels) = &s.pixels {
             out.copy_from_slice(pixels);
@@ -85,15 +136,17 @@ impl Framebuffer {
             self.mem.read(FB_BASE, bytes);
         }
         if let Some(c) = &s.cursor {
-            self.draw_cursor(c, out, self.width as usize);
+            draw_cursor(c, out, width as usize, (width, height));
         }
+        (width, height)
     }
 
     /// Show a frame the GPU has drawn, which becomes ours: the cursor is drawn into it.
     pub fn present(&self, surface: Arc<Surface>) {
         let mut s = self.scanout.lock().unwrap();
+        let size = self.size_of(&s);
         if let Some(c) = &s.cursor {
-            surface.with_pixels(|out, stride| self.draw_cursor(c, out, stride));
+            surface.with_pixels(|out, stride| draw_cursor(c, out, stride, size));
         }
         s.surface = Some(surface);
         s.pixels = None;
@@ -111,29 +164,11 @@ impl Framebuffer {
         *self.listener.lock().unwrap() = Some(listener);
     }
 
-    fn draw_cursor(&self, c: &Cursor, out: &mut [u32], stride: usize) {
-        for (i, &p) in c.pixels.iter().enumerate() {
-            let (dx, dy) = (i as u32 % CURSOR_SIZE, i as u32 / CURSOR_SIZE);
-            // `x`/`y` are where the image's corner goes; the guest has already subtracted the hot spot.
-            let (x, y) = ((c.x as i32).wrapping_add(dx as i32), (c.y as i32).wrapping_add(dy as i32));
-            if x < 0 || y < 0 || x as u32 >= self.width || y as u32 >= self.height {
-                continue;
-            }
-            let at = y as usize * stride + x as usize;
-            let a = p >> 24;
-            let blend = |shift: u32| {
-                let (src, dst) = ((p >> shift) & 0xff, (out[at] >> shift) & 0xff);
-                // Cursor images have premultiplied alpha.
-                (src + dst * (255 - a) / 255).min(255) << shift
-            };
-            out[at] = (out[at] & 0xff00_0000) | blend(16) | blend(8) | blend(0);
-        }
-    }
-
     /// Start showing a black scanout in place of the linear framebuffer.
     pub fn blank_scanout(&self) {
         let mut s = self.scanout.lock().unwrap();
-        s.pixels = Some(vec![0; self.pixel_count()]);
+        let (width, height) = self.size_of(&s);
+        s.pixels = Some(vec![0; width as usize * height as usize]);
         s.surface = None;
         drop(s);
         self.changed();
@@ -157,15 +192,16 @@ impl Framebuffer {
     /// Replace a rectangle of the scanout in one step, so a reader never sees half of an update. `pixels` holds the
     /// rectangle row by row, `width` to a row, and is clipped to the screen. What was never written is black.
     pub fn write_scanout(&self, x: u32, y: u32, width: u32, pixels: &[u32]) {
-        if x >= self.width || y >= self.height || width == 0 {
+        let mut s = self.scanout.lock().unwrap();
+        let (wide, high) = self.size_of(&s);
+        if x >= wide || y >= high || width == 0 {
             return;
         }
-        let mut s = self.scanout.lock().unwrap();
         s.surface = None;
-        let screen = s.pixels.get_or_insert_with(|| vec![0; self.pixel_count()]);
-        let n = width.min(self.width - x) as usize;
-        for (row, line) in pixels.chunks_exact(width as usize).take((self.height - y) as usize).enumerate() {
-            let at = (y as usize + row) * self.width as usize + x as usize;
+        let screen = s.pixels.get_or_insert_with(|| vec![0; wide as usize * high as usize]);
+        let n = width.min(wide - x) as usize;
+        for (row, line) in pixels.chunks_exact(width as usize).take((high - y) as usize).enumerate() {
+            let at = (y as usize + row) * wide as usize + x as usize;
             screen[at..at + n].copy_from_slice(&line[..n]);
         }
         drop(s);
@@ -192,9 +228,28 @@ impl Framebuffer {
 
     /// The current picture as a PNG file (uncompressed, which keeps this free of dependencies).
     pub fn to_png(&self) -> Vec<u8> {
-        let mut pixels = vec![0u32; self.pixel_count()];
-        self.read_pixels(&mut pixels);
-        png(self.width, self.height, &pixels)
+        let mut pixels = Vec::new();
+        let (width, height) = self.read_pixels(&mut pixels);
+        png(width, height, &pixels)
+    }
+}
+
+fn draw_cursor(c: &Cursor, out: &mut [u32], stride: usize, (width, height): (u32, u32)) {
+    for (i, &p) in c.pixels.iter().enumerate() {
+        let (dx, dy) = (i as u32 % CURSOR_SIZE, i as u32 / CURSOR_SIZE);
+        // `x`/`y` are where the image's corner goes; the guest has already subtracted the hot spot.
+        let (x, y) = ((c.x as i32).wrapping_add(dx as i32), (c.y as i32).wrapping_add(dy as i32));
+        if x < 0 || y < 0 || x as u32 >= width || y as u32 >= height {
+            continue;
+        }
+        let at = y as usize * stride + x as usize;
+        let a = p >> 24;
+        let blend = |shift: u32| {
+            let (src, dst) = ((p >> shift) & 0xff, (out[at] >> shift) & 0xff);
+            // Cursor images have premultiplied alpha.
+            (src + dst * (255 - a) / 255).min(255) << shift
+        };
+        out[at] = (out[at] & 0xff00_0000) | blend(16) | blend(8) | blend(0);
     }
 }
 
@@ -282,10 +337,28 @@ mod tests {
         pixels[0] = 0xff00_00ff;
         fb.set_cursor(Some(Cursor { x: 1, y: 1, hot_x: 0, hot_y: 0, pixels }));
         fb.present(frame);
-        let mut out = [0; 4];
+        let mut out = Vec::new();
         fb.read_pixels(&mut out);
         assert_eq!(out, [1, 2, 3, 0xff]);
         assert!(fb.changes().is_some());
+    }
+
+    #[test]
+    fn the_picture_can_change_size_and_a_screen_without_an_adapter_cannot() {
+        let fb = Framebuffer::new(1024, 768);
+        assert!(!fb.resize(800, 600));
+        let asked = Arc::new(Mutex::new((0, 0)));
+        let told = asked.clone();
+        fb.on_resize(Box::new(move |w, h| *told.lock().unwrap() = (w, h)));
+        assert!(fb.resize(1005, 100));
+        assert_eq!(*asked.lock().unwrap(), (1000, MIN_SIZE.1));
+        fb.set_picture_size(800, 600);
+        fb.write_scanout(799, 599, 1, &[7]);
+        let mut out = Vec::new();
+        assert_eq!(fb.read_pixels(&mut out), (800, 600));
+        assert_eq!(out.last(), Some(&7));
+        fb.end_scanout();
+        assert_eq!(fb.picture_size(), (1024, 768));
     }
 
     #[test]
@@ -293,7 +366,7 @@ mod tests {
         let fb = Framebuffer::new(4, 3);
         fb.write_scanout(0, 0, 4, &[1; 12]);
         fb.write_scanout(3, 2, 2, &[2; 4]);
-        let mut out = vec![0; 12];
+        let mut out = Vec::new();
         fb.read_pixels(&mut out);
         assert_eq!(out, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2]);
     }

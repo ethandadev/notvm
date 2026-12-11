@@ -40,6 +40,8 @@ fn socket_of(disk: &Path) -> io::Result<PathBuf> {
 pub struct Actions {
     pub shut_down: Box<dyn Fn() + Send>,
     pub stop: Box<dyn Fn() + Send>,
+    /// Change the size of the screen. False where the display adapter cannot.
+    pub resize: Box<dyn Fn(u32, u32) -> bool + Send>,
 }
 
 /// Answer requests about the machine running `disk` until the process ends. A second machine on the same disk (a
@@ -77,8 +79,18 @@ fn answer(stream: UnixStream, disk: &Path, actions: &Actions) -> io::Result<()> 
             (actions.stop)();
             Ok(())
         }
-        _ => writeln!(out, "unknown request"),
+        other => match other.strip_prefix("resize ").and_then(size) {
+            Some((width, height)) if (actions.resize)(width, height) => writeln!(out, "ok"),
+            Some(_) => writeln!(out, "this machine's screen cannot change size"),
+            None => writeln!(out, "unknown request"),
+        },
     }
+}
+
+/// `<width>x<height>`
+fn size(text: &str) -> Option<(u32, u32)> {
+    let (width, height) = text.split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
 }
 
 fn ask(socket: &Path, request: &str) -> io::Result<String> {
@@ -110,16 +122,17 @@ pub fn list() -> ! {
     }
 }
 
-/// `notvm ctl <disk> status|shutdown|stop`
+/// `notvm ctl <disk> status|shutdown|stop|resize <W>x<H>`
 pub fn command(args: &[String]) -> ! {
     let (disk, request) = match args {
-        [disk, request] if ["status", "shutdown", "stop"].contains(&request.as_str()) => (disk, request),
+        [disk, request] if ["status", "shutdown", "stop"].contains(&request.as_str()) => (disk, request.clone()),
+        [disk, request, to] if request == "resize" && size(to).is_some() => (disk, format!("resize {to}")),
         _ => {
-            eprintln!("usage: notvm ctl <disk> status|shutdown|stop");
+            eprintln!("usage: notvm ctl <disk> status|shutdown|stop|resize <width>x<height>");
             std::process::exit(2);
         }
     };
-    match socket_of(Path::new(disk)).and_then(|socket| ask(&socket, request)) {
+    match socket_of(Path::new(disk)).and_then(|socket| ask(&socket, &request)) {
         Ok(answer) => {
             println!("{answer}");
             std::process::exit(0);
@@ -154,12 +167,15 @@ mod tests {
                 count.fetch_add(1, Ordering::SeqCst);
             }),
             stop: Box::new(|| {}),
+            resize: Box::new(|width, _| width == 800),
         };
         listen(&disk, actions).unwrap();
         let socket = socket_of(&disk).unwrap();
         assert!(ask(&socket, "status").unwrap().starts_with(&format!("running {} ", std::process::id())));
         assert_eq!(ask(&socket, "shutdown").unwrap(), "ok");
         assert_eq!(pressed.load(Ordering::SeqCst), 1);
+        assert_eq!(ask(&socket, "resize 800x600").unwrap(), "ok");
+        assert!(ask(&socket, "resize 801x600").unwrap().contains("cannot"));
         assert_eq!(ask(&socket, "format the disk").unwrap(), "unknown request");
         fs::remove_file(socket).unwrap();
         fs::remove_file(disk).unwrap();

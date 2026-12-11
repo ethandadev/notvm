@@ -161,6 +161,7 @@ impl Engine {
                 if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
                     self.blank();
                 }
+                self.screen.set_picture_size(view.w, view.h);
                 self.scanout = Some((id, view));
                 // The guest flushes what it wants shown; copying it back from the GPU here too would do it twice.
                 Ok(())
@@ -271,11 +272,15 @@ impl Engine {
     }
 
     /// Show the scanout resource as a whole frame, which stays on the GPU all the way to the window. False if the
-    /// shown part is not the size of the screen, which that path does not do.
+    /// shown part is not the size of the window's picture, which that path does not do.
     fn hand_over(&mut self, gl: &mut Virgl) -> Result<bool, u32> {
         let Some((id, view)) = self.scanout else { return Ok(false) };
-        if (view.w, view.h) != (self.screen.width, self.screen.height) {
+        if (view.w, view.h) != self.screen.picture_size() {
             return Ok(false);
+        }
+        // Frames of the size before are no use any more.
+        if self.frames.first().is_some_and(|f| (f.width(), f.height()) != (view.w as usize, view.h as usize)) {
+            self.frames.clear();
         }
         if self.frames.is_empty() {
             let new = || Surface::new(view.w as usize, view.h as usize).map(Arc::new);

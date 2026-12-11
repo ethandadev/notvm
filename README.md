@@ -97,6 +97,7 @@ forward = ["2222:22"]
 ./target/release/notvm run windows.toml
 ./target/release/notvm ps                                  # the machines that are running
 ./target/release/notvm ctl artifacts/win11.img shutdown    # press its power button (also: status, stop)
+./target/release/notvm ctl artifacts/arch-uefi.img resize 1600x1000
 ```
 
 ### With a screen
@@ -140,6 +141,9 @@ Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or 
 Override the identity (DMI, disk model, MAC) with `--profile docs/profile.example`.
 
 Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
+
+Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
+Elsewhere the picture is scaled to the window.
 
 ## Sound
 

@@ -26,6 +26,8 @@ use winit::platform::macos::EventLoopBuilderExtMacOS;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 const FRAME: Duration = Duration::from_micros(8_333);
+/// How long a window has to keep its size before the guest is asked to take it on.
+const SETTLE: Duration = Duration::from_millis(400);
 
 struct App<I> {
     input: Translator<I>,
@@ -37,6 +39,8 @@ struct App<I> {
     frame: Vec<u32>,
     shown: Vec<u32>,
     next_frame: Instant,
+    /// The size the window was last resized to, and when, until the guest has been told.
+    resized: Option<(PhysicalSize<u32>, Instant)>,
     /// The framebuffer's change count when it was last shown.
     seen: Option<u64>,
     /// The window shows a frame of the GPU's rather than `shown`.
@@ -81,7 +85,8 @@ impl<I: Input> ApplicationHandler for App<I> {
             .with_inner_size(PhysicalSize::new(self.fb.width, self.fb.height));
         let window = event_loop.create_window(attributes).expect("cannot open a window");
         let mut layer = Layer::new(&window, self.fb.width, self.fb.height).expect("cannot draw in the window");
-        layer.show(&self.shown);
+        let (width, height) = self.fb.read_pixels(&mut self.shown);
+        layer.show(&self.shown, width, height);
         self.window = Some((window, layer));
         self.update_capture();
     }
@@ -116,6 +121,9 @@ impl<I: Input> ApplicationHandler for App<I> {
                 MouseScrollDelta::LineDelta(_, y) => f64::from(y),
                 MouseScrollDelta::PixelDelta(p) => p.y / 40.0, // trackpads report pixels
             }),
+            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+                self.resized = Some((size, Instant::now()));
+            }
             WindowEvent::Focused(false) => {
                 self.input.release_all();
                 self.update_capture();
@@ -132,6 +140,11 @@ impl<I: Input> ApplicationHandler for App<I> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        if let Some((size, _)) = self.resized.filter(|(_, at)| now - *at >= SETTLE) {
+            self.resized = None;
+            // Without an adapter that can change, the picture is scaled to the window, as before.
+            self.fb.resize(size.width, size.height);
+        }
         let changes = self.fb.changes();
         // A change that can be noticed is shown at once.
         let due = if changes.is_some() { changes != self.seen } else { now >= self.next_frame };
@@ -142,10 +155,10 @@ impl<I: Input> ApplicationHandler for App<I> {
                 layer.show_surface(&surface);
                 self.showing_surface = true;
             } else {
-                self.fb.read_pixels(&mut self.frame);
+                let (width, height) = self.fb.read_pixels(&mut self.frame);
                 if self.frame != self.shown || self.showing_surface {
                     std::mem::swap(&mut self.frame, &mut self.shown);
-                    layer.show(&self.shown);
+                    layer.show(&self.shown, width, height);
                     self.showing_surface = false;
                 }
             }
@@ -177,7 +190,6 @@ pub fn run(
 ) -> Result<(), String> {
     // No application menu: its shortcuts (Command+Q and friends) belong to the guest.
     let event_loop = EventLoop::builder().with_default_menu(false).build().map_err(|e| e.to_string())?;
-    let pixels = fb.pixel_count();
     let wake = event_loop.create_proxy();
     fb.listen(Box::new(move || {
         let _ = wake.send_event(());
@@ -188,9 +200,10 @@ pub fn run(
         title: title.into(),
         on_close: Box::new(on_close),
         window: None,
-        frame: vec![0; pixels],
-        shown: vec![0; pixels],
+        frame: Vec::new(),
+        shown: Vec::new(),
         next_frame: Instant::now(),
+        resized: None,
         seen: None,
         showing_surface: false,
     };

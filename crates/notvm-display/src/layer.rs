@@ -39,11 +39,7 @@ impl Layer {
             return Err("not a macOS window".into());
         };
         let view = handle.ns_view.as_ptr() as *mut AnyObject;
-        let (width, height) = (width as usize, height as usize);
-        let surfaces = (0..SURFACES)
-            .map(|_| Surface::new(width, height))
-            .collect::<Option<_>>()
-            .ok_or("cannot create a surface")?;
+        let surfaces = surfaces(width as usize, height as usize).ok_or("cannot create a surface")?;
         // SAFETY: `view` is the window's live NSView, and the messages match AppKit's and Core Animation's methods.
         let layer = unsafe {
             let layer: Retained<AnyObject> = msg_send![class!(CALayer), new];
@@ -60,8 +56,14 @@ impl Layer {
         Ok(Layer { layer, surfaces, current: 0 })
     }
 
-    /// Show `pixels`, one `0x00RRGGBB` word each, row by row.
-    pub fn show(&mut self, pixels: &[u32]) {
+    /// Show `pixels`, one `0x00RRGGBB` word each, row by row, `width` to a row.
+    pub fn show(&mut self, pixels: &[u32], width: u32, height: u32) {
+        let (width, height) = (width as usize, height as usize);
+        if (self.surfaces[0].width(), self.surfaces[0].height()) != (width, height) {
+            // A picture that cannot be had is left out; the window keeps the last one.
+            let Some(new) = surfaces(width, height) else { return };
+            self.surfaces = new;
+        }
         // The window server may still be reading the last ones.
         let mut next = (self.current + 1) % SURFACES;
         if self.surfaces[next].in_use() {
@@ -86,6 +88,10 @@ impl Layer {
             let _: () = msg_send![class!(CATransaction), commit];
         }
     }
+}
+
+fn surfaces(width: usize, height: usize) -> Option<Vec<Surface>> {
+    (0..SURFACES).map(|_| Surface::new(width, height)).collect()
 }
 
 /// `CGColor`, for the type encoding of `setBackgroundColor:`.

@@ -31,6 +31,9 @@ const QUEUES: usize = 2; // control, cursor
 const QUEUE_MAX: u16 = 256;
 const F_VIRGL: u64 = 1 << 0;
 const F_EDID: u64 = 1 << 1;
+/// The event that says to ask for the display information again, and the interrupt bit for configuration changes.
+const EVENT_DISPLAY: u32 = 1;
+const ISR_CONFIG: u8 = 2;
 const F_VERSION_1: u64 = 1 << 32;
 const DESC_NEXT: u16 = 1;
 const DESC_WRITE: u16 = 2;
@@ -112,6 +115,8 @@ struct Engine {
     cursor_resource: u32,
     /// Frames a second the monitor takes.
     refresh: u32,
+    /// The size of the screen the adapter is plugged into, which the guest is asked to use.
+    wanted: (u32, u32),
     /// Surfaces that frames drawn by the GPU are copied into, in turn.
     frames: Vec<Arc<Surface>>,
     /// Set by a command whose effect may only be told once the GPU has reached this mark.
@@ -309,7 +314,7 @@ impl Engine {
     }
 
     fn edid(&self, req: &[u8]) -> Vec<u8> {
-        let blob = edid::edid(self.screen.width, self.screen.height, self.refresh).filter(|_| le32(req, 24) == 0);
+        let blob = edid::edid(self.wanted.0, self.wanted.1, self.refresh).filter(|_| le32(req, 24) == 0);
         let Some(blob) = blob else { return response(req, ERR_PARAMETER, &[]) };
         // `size`, padding, then room for 1024 bytes.
         let mut body = vec![0u8; 8 + 1024];
@@ -320,8 +325,8 @@ impl Engine {
 
     fn display_info(&self) -> Vec<u8> {
         let mut out = vec![0u8; 16 * 24];
-        out[8..12].copy_from_slice(&self.screen.width.to_le_bytes());
-        out[12..16].copy_from_slice(&self.screen.height.to_le_bytes());
+        out[8..12].copy_from_slice(&self.wanted.0.to_le_bytes());
+        out[12..16].copy_from_slice(&self.wanted.1.to_le_bytes());
         out[16..20].copy_from_slice(&1u32.to_le_bytes()); // enabled
         out
     }
@@ -405,6 +410,7 @@ impl Engine {
         if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
             self.screen.blank_scanout();
         }
+        self.screen.set_picture_size(view.w, view.h);
         self.scanout = Some((id, view));
         // The guest flushes what it wants shown.
         Ok(Vec::new())
@@ -486,6 +492,8 @@ pub struct VirtioGpu {
     accelerated: bool,
     cfg: PciConfig,
     regs: Regs,
+    /// A display event the driver has not acknowledged, and how often the device's configuration has changed.
+    events: Arc<Mutex<(u32, u8)>>,
     engine: Arc<Mutex<Engine>>,
     irq: Arc<Mutex<Irq>>,
     kick: Sender<Work>,
@@ -516,7 +524,10 @@ impl VirtioGpu {
             }
             cfg.add_vendor_capability(&cap);
         }
+        let wanted = (screen.width, screen.height);
+        let adapter = screen.clone();
         let engine = Arc::new(Mutex::new(Engine {
+            wanted,
             ram,
             screen,
             queues: [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES],
@@ -570,9 +581,30 @@ impl VirtioGpu {
         let accelerated = has_3d.recv().unwrap_or(false);
         // Drawing on the CPU does not keep up with a faster monitor.
         engine.lock().unwrap().refresh = if accelerated { 120 } else { 60 };
+        let events = Arc::new(Mutex::new((0u32, 0u8)));
+        // Held weakly: the screen outlives the adapter, which holds the screen.
+        let (resized, event, interrupt) = (Arc::downgrade(&engine), events.clone(), irq.clone());
+        adapter.on_resize(Box::new(move |width, height| {
+            let Some(engine) = resized.upgrade() else { return };
+            {
+                let mut engine = engine.lock().unwrap();
+                if engine.wanted == (width, height) {
+                    return;
+                }
+                engine.wanted = (width, height);
+            }
+            {
+                let mut event = event.lock().unwrap();
+                event.0 |= EVENT_DISPLAY;
+                event.1 = event.1.wrapping_add(1);
+            }
+            let mut irq = interrupt.lock().unwrap();
+            irq.isr |= ISR_CONFIG;
+            (irq.line)(true);
+        }));
         let regs =
             Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
-        VirtioGpu { accelerated, cfg, regs, engine, irq, kick }
+        VirtioGpu { accelerated, cfg, regs, events, engine, irq, kick }
     }
 
     fn reset(&mut self) {
@@ -606,6 +638,7 @@ impl VirtioGpu {
         put(0x10, &0xffffu16.to_le_bytes()); // no MSI-X
         put(0x12, &(QUEUES as u16).to_le_bytes());
         put(0x14, &[r.status]);
+        put(0x15, &[self.events.lock().unwrap().1]);
         put(0x16, &r.queue_select.to_le_bytes());
         put(0x1a, &0xffffu16.to_le_bytes());
         if let Some(q) = self.engine.lock().unwrap().queues.get(r.queue_select as usize) {
@@ -675,6 +708,7 @@ impl PciFunction for VirtioGpu {
             }
             DEVICE_CFG..NOTIFY => {
                 let mut c = [0u8; 16];
+                c[..4].copy_from_slice(&self.events.lock().unwrap().0.to_le_bytes()); // events to read
                 c[8..12].copy_from_slice(&1u32.to_le_bytes()); // scanouts
                 c[12..16].copy_from_slice(&if self.accelerated { 2u32 } else { 0 }.to_le_bytes()); // capability sets
                 extract(&c, off - DEVICE_CFG, size)
@@ -686,6 +720,8 @@ impl PciFunction for VirtioGpu {
     fn bar_write(&mut self, _bar: usize, off: u64, size: usize, val: u64) {
         match off {
             COMMON..ISR => self.write_common(off, size, val),
+            // The driver writes the events it has seen to the second word.
+            off if off == DEVICE_CFG + 4 => self.events.lock().unwrap().0 &= !(val as u32),
             NOTIFY..BAR_SIZE => {
                 let q = ((off - NOTIFY) / NOTIFY_MULTIPLIER as u64) as usize;
                 if q < QUEUES {

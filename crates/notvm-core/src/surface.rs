@@ -65,6 +65,14 @@ impl Surface {
     }
 
     /// The `IOSurfaceRef`, for the frameworks that take one.
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
     pub fn raw(&self) -> *const c_void {
         self.raw
     }
