@@ -145,6 +145,9 @@ final class Library {
         return machine.id
     }
 
+    /// Where fetched installer images are kept.
+    var installers: URL { store.deletingLastPathComponent().appendingPathComponent("Installers") }
+
     private var disks: URL { store.deletingLastPathComponent().appendingPathComponent("Disks") }
 
     /// Run `notvm snapshot`, which knows what belongs to a machine: its disk, UEFI variables and TPM.
