@@ -19,3 +19,12 @@ jobs:
       - run: cargo test --workspace
       - run: python3 tests/test_uefi_disk.py
       - run: ./build.sh
+
+  app:
+    runs-on: macos-26 # the app is built against the macOS 26 SDK
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: swift test --package-path app
+      - run: ./scripts/build-app.sh --dmg
