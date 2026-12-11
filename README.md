@@ -79,6 +79,26 @@ Or boot it like a physical machine, through UEFI and ACPI (build steps in [docs/
 Windows on arm64 has no driver for the Intel network card. Add `--nic usb` to give it a USB network adapter of the
 standard CDC-NCM class instead, which Windows 11 and Linux drive with their own drivers.
 
+A machine's options can be kept in a file, one `name = value` a line, with the long options' names. Options given
+after the file override it, and relative paths are looked for where notvm is run:
+
+```toml
+# windows.toml
+firmware = "artifacts/notvm-efi.fd"
+disk = "artifacts/win11.img"
+cpus = 6
+mem = 8192
+secure-boot = true
+window = true
+forward = ["2222:22"]
+```
+
+```sh
+./target/release/notvm run windows.toml
+./target/release/notvm ps                                  # the machines that are running
+./target/release/notvm ctl artifacts/win11.img shutdown    # press its power button (also: status, stop)
+```
+
 ### With a screen
 
 Add a window to either boot path:

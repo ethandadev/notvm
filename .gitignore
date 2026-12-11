@@ -13,3 +13,4 @@ MORNING_SUMMARY.md
 # Built macOS app
 /build/
 /app/.build/
+__pycache__/

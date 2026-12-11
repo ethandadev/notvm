@@ -1,3 +1,5 @@
+mod config;
+mod control;
 mod snapshot;
 mod supervisor;
 
@@ -73,7 +75,10 @@ fn list_usb() -> ! {
 
 fn usage() -> ! {
     eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
-    eprintln!("       notvm snapshot <disk> save|restore|delete|list [name]");
+    eprintln!("       notvm run <machine file> [options]");
+    eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
+    eprintln!("       notvm ps");
+    eprintln!("       notvm ctl <disk> status|shutdown|stop");
     std::process::exit(2);
 }
 
@@ -106,7 +111,7 @@ fn parse_forward(s: &str) -> Option<(u16, u16)> {
     Some((host.parse().ok().filter(|&p| p != 0)?, guest.parse().ok().filter(|&p| p != 0)?))
 }
 
-fn parse_args() -> Args {
+fn parse_args(arguments: Vec<String>) -> Args {
     let mut a = Args {
         kernel: String::new(),
         initrd: None,
@@ -135,7 +140,7 @@ fn parse_args() -> Args {
         window: false,
         profile: notvm_core::smbios::HardwareProfile::default(),
     };
-    let mut it = std::env::args().skip(1);
+    let mut it = arguments.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().unwrap_or_else(|| usage());
         match k.as_str() {
@@ -280,11 +285,22 @@ fn restore_terminal() {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut words = std::env::args().skip(1);
-    if words.next().as_deref() == Some("snapshot") {
-        snapshot::command(&words.collect::<Vec<_>>());
+    let mut arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    match arguments.first().map(String::as_str) {
+        Some("snapshot") => snapshot::command(&arguments[1..]),
+        Some("ps") => control::list(),
+        Some("ctl") => control::command(&arguments[1..]),
+        // The file's options come first, so that those after it on the command line override them.
+        Some("run") => {
+            let path = arguments.get(1).cloned().unwrap_or_else(|| usage());
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+            let mut all = config::arguments(&text).map_err(|e| format!("{path}: {e}"))?;
+            all.extend(arguments.drain(2..));
+            arguments = all;
+        }
+        _ => {}
     }
-    let args = parse_args();
+    let args = parse_args(arguments);
     // Returns only in the process that runs the VM.
     supervisor::enter(args.disk.as_deref().filter(|_| args.disposable).map(std::path::Path::new));
     notvm_core::timing::init(args.timings);
@@ -457,6 +473,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::thread::sleep(std::time::Duration::from_millis(5));
         flush_uart.lock().unwrap().flush();
     });
+
+    // Requests from `notvm ctl` and the app.
+    if let Some(disk) = &args.disk {
+        let actions = control::Actions {
+            shut_down: Box::new(press_power_button),
+            stop: Box::new(|| {
+                restore_terminal();
+                std::process::exit(0);
+            }),
+        };
+        if let Err(e) = control::listen(disk.as_ref(), actions) {
+            eprintln!("notvm: no control socket: {e}");
+        }
+    }
 
     // Host stdin -> guest UART. Ctrl-A x quits.
     raw_mode();
