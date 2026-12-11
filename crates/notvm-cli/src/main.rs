@@ -8,6 +8,7 @@ use notvm_core::bus::Bus;
 use notvm_core::fb::Framebuffer;
 use notvm_core::machine::Machine;
 use notvm_core::mem::{self, GuestRam};
+use notvm_devices::balloon;
 use notvm_devices::e1000::E1000;
 use notvm_devices::flash::Flash;
 use notvm_devices::hda::Hda;
@@ -54,6 +55,8 @@ struct Args {
     /// Image files to give the guest as USB drives.
     usb_images: Vec<String>,
     gpu: bool,
+    /// Give memory the guest frees back to the Mac.
+    balloon: bool,
     timings: bool,
     screen: Option<(u32, u32)>,
     screenshot: Option<String>,
@@ -74,7 +77,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm ps");
@@ -134,6 +137,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         usb_images: Vec::new(),
         pcap: None,
         gpu: false,
+        balloon: false,
         timings: false,
         screen: None,
         screenshot: None,
@@ -162,6 +166,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             },
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| usage())),
             "--gpu" => a.gpu = true,
+            "--balloon" => a.balloon = true,
             "--no-usb" => a.usb = false,
             "--no-audio" => a.audio = false,
             "--share" => a.share = Some((val(), false)),
@@ -313,7 +318,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gic = Gic::new(boot::GIC_DIST_BASE, boot::GIC_REDIST_BASE, messages)?;
 
     let ram = Arc::new(mem::GuestRam::new(boot::RAM_BASE, args.mem_mb << 20));
-    unsafe { vm.map(ram.host_ptr(), ram.base, ram.size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC)? };
+    ram.map_into(&vm)?;
 
     // The framebuffer is a second, separate mapping; it stays alive as long as the machine runs.
     let screen = args.screen.map(|(w, h)| Arc::new(Framebuffer::new(w, h)));
@@ -339,6 +344,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.share.is_some() {
         pcie_irqs.push((boot::PCIE_SHARE_DEV, boot::PCIE_SHARE_SPI));
+    }
+    if args.balloon {
+        pcie_irqs.push((boot::PCIE_BALLOON_DEV, boot::PCIE_BALLOON_SPI));
     }
     notvm_core::timing::mark("RAM mapped");
     // Firmware boots get our ACPI tables and SMBIOS data through a table pack in RAM (see `tablepack`).
@@ -460,6 +468,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         }
+    }
+    if args.balloon {
+        let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_BALLOON_SPI, level));
+        host.add(boot::PCIE_BALLOON_DEV as u8, Box::new(balloon::new(ram.clone(), line)));
     }
     if !pcie_irqs.is_empty() {
         let host = Arc::new(Mutex::new(host));

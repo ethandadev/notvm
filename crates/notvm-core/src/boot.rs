@@ -44,6 +44,8 @@ pub const PCIE_AUDIO_DEV: u32 = 5;
 pub const PCIE_AUDIO_SPI: u32 = 7; // GIC INTID 39
 pub const PCIE_SHARE_DEV: u32 = 6;
 pub const PCIE_SHARE_SPI: u32 = 8; // GIC INTID 40
+pub const PCIE_BALLOON_DEV: u32 = 7;
+pub const PCIE_BALLOON_SPI: u32 = 10; // GIC INTID 42
 /// Pulsed when the power button is pressed (see `acpi/dsdt.asl`).
 pub const POWER_BUTTON_SPI: u32 = 9; // GIC INTID 41
 
