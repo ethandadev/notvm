@@ -30,7 +30,7 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 | A | Boot a Linux kernel | **done** - Alpine boots to a shell, 4 vCPUs, PSCI, GICv3 |
 | B | Arch Linux ARM with real devices + UEFI | **in progress** - Arch boots through our UEFI firmware, ACPI and systemd-boot from a PCIe NVMe disk; Intel e1000 NIC with built-in NAT (DHCP, ping, HTTPS work); xHCI USB keyboard and mouse; SMBIOS, RTC, hardware RNG; guest reboot and CPU hotplug |
 | C | Arch + KDE Plasma with GPU acceleration | **in progress** - Plasma 6.8 runs on virtio-gpu; experimental OpenGL acceleration, no Vulkan yet |
-| D | Windows 11 ARM | **in progress** - the installer boots, takes keyboard input and finds its media; it stops at the TPM 2.0 and Secure Boot check |
+| D | Windows 11 ARM | **in progress** - Setup passes the TPM 2.0 and Secure Boot checks and reaches the licence terms |
 
 ## Quick start
 

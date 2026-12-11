@@ -99,7 +99,7 @@ not finished.
 ## Guest support
 
 - [ ] Windows 11 ARM
-- [ ] TPM 2.0 and Secure Boot
+- [x] TPM 2.0 and Secure Boot
 - [ ] Ubuntu, Fedora, Debian, NixOS (partly: the Debian and Ubuntu server images boot)
 - [ ] FreeBSD and OpenBSD
 - [ ] Nested virtualization
