@@ -65,6 +65,9 @@ struct Args {
     screen: Option<(u32, u32)>,
     screenshot: Option<String>,
     window: bool,
+    /// What the window is called, and whether it starts filling the screen.
+    title: String,
+    fullscreen: bool,
     profile: notvm_core::smbios::HardwareProfile,
 }
 
@@ -81,7 +84,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -148,6 +151,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
         screen: None,
         screenshot: None,
         window: false,
+        title: "notvm".into(),
+        fullscreen: false,
         profile: notvm_core::smbios::HardwareProfile::default(),
     };
     let mut it = arguments.into_iter();
@@ -199,6 +204,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
             }
             "--screenshot" => a.screenshot = Some(val()),
             "--window" => a.window = true,
+            "--title" => a.title = val(),
+            "--fullscreen" => a.fullscreen = true,
             "--mac" => {
                 let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
                 a.profile.nic_mac = parts.try_into().unwrap_or_else(|_| usage());
@@ -574,12 +581,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         let close_uart = uart.clone();
         let mut asked = false;
-        notvm_display::run(fb, "notvm", window_input, move || {
+        let title = args.title.clone();
+        let looks = notvm_display::Looks { title: args.title.clone(), fullscreen: args.fullscreen };
+        notvm_display::run(fb, looks, window_input, move || {
             // The first close presses the power button. A guest that does not answer is closed the second time,
             // which is like cutting the power.
             if !std::mem::replace(&mut asked, true) {
                 press_power_button();
-                return "notvm (shutting down; close again to cut the power)".into();
+                return format!("{title} (shutting down; close again to cut the power)");
             }
             close_uart.lock().unwrap().flush();
             restore_terminal();

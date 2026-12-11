@@ -33,6 +33,7 @@ struct App<I> {
     input: Translator<I>,
     fb: Arc<Framebuffer>,
     title: String,
+    fullscreen: bool,
     on_close: Box<dyn FnMut() -> String>,
     window: Option<(Window, Layer)>,
     /// The picture being read and the one last shown.
@@ -108,6 +109,7 @@ impl<I: Input> ApplicationHandler for App<I> {
         // One window pixel per guest pixel, which on a Retina display is half the size in points.
         let attributes = Window::default_attributes()
             .with_title(&self.title)
+            .with_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)))
             .with_inner_size(PhysicalSize::new(self.fb.width, self.fb.height));
         let window = event_loop.create_window(attributes).expect("cannot open a window");
         let mut layer = Layer::new(&window, self.fb.width, self.fb.height).expect("cannot draw in the window");
@@ -236,11 +238,17 @@ fn clipboard() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// What the window is called, and how it opens.
+pub struct Looks {
+    pub title: String,
+    pub fullscreen: bool,
+}
+
 /// Show `fb` in a window until the process exits, sending keyboard and mouse input to `input`. `on_close` is called
 /// when the user closes the window; if it returns, what it returns becomes the window's title.
 pub fn run(
     fb: Arc<Framebuffer>,
-    title: &str,
+    looks: Looks,
     input: impl Input,
     on_close: impl FnMut() -> String + 'static,
 ) -> Result<(), String> {
@@ -253,7 +261,8 @@ pub fn run(
     let mut app = App {
         input: Translator::new(input),
         fb,
-        title: title.into(),
+        title: looks.title,
+        fullscreen: looks.fullscreen,
         on_close: Box::new(on_close),
         window: None,
         frame: Vec::new(),
