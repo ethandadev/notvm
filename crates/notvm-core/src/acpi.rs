@@ -53,8 +53,9 @@ fn gas(space: u8, width: u8, access: u8, addr: u64) -> [u8; 12] {
 fn fadt(dsdt_addr: u64) -> Vec<u8> {
     let mut t = header(b"FACP", 276, 6);
     t.resize(276, 0);
-    // Flags: HW_REDUCED_ACPI (bit 20) | LOW_POWER_S0_IDLE_CAPABLE (bit 21).
-    t[112..116].copy_from_slice(&((1u32 << 20) | (1 << 21)).to_le_bytes());
+    // Flags: HW_REDUCED_ACPI (bit 20). Not LOW_POWER_S0_IDLE_CAPABLE (bit 21): with it Windows takes the power
+    // button for "sleep" and only turns its screen off, so the machine cannot be shut down from outside.
+    t[112..116].copy_from_slice(&(1u32 << 20).to_le_bytes());
     t[129..131].copy_from_slice(&1u16.to_le_bytes()); // ARM_BOOT_ARCH: PSCI compliant, SMC conduit
     t[131] = 3; // FADT minor version
     t[140..148].copy_from_slice(&dsdt_addr.to_le_bytes());

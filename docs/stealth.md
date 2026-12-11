@@ -40,3 +40,8 @@ ACPI OEM IDs and the EFI vendor.
 ## Regenerating the DSDT
 
 Edit `crates/notvm-core/acpi/dsdt.asl`, then run `scripts/build-dsdt.sh` (needs `iasl`) and commit the `.aml`.
+
+## Sleep
+
+The machine has no sleep states: no S3, and it does not claim modern standby (S0 low-power idle), which most laptops of
+its kind have. Claiming it made Windows turn its screen off, rather than shut down, when the power button was pressed.
