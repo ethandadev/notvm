@@ -120,7 +120,7 @@ Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode c
 ## Sound
 
 The guest has an Intel HD Audio card that plays through the Mac's current output. There is no microphone yet, and
-`--no-audio` leaves the card out.
+`--no-audio` leaves the card out. Windows does not play through it yet.
 
 ## Shared folders
 

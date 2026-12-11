@@ -35,7 +35,6 @@ ACPI OEM IDs and the EFI vendor.
   no Apple-processor Mac starts through UEFI and ACPI.
 - Direct boot has no DMI or ACPI at all, which a physical PC would have; use the UEFI path.
 - A laptop identity with no fan. (Battery, lid and thermal zone are there.)
-- UEFI variables do not persist across reboots.
 - The screen is a bare framebuffer with no PCI display adapter and no monitor EDID, unlike a physical machine.
 
 ## Regenerating the DSDT

@@ -15,7 +15,7 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] SMBIOS and ACPI (incl. PPTT and CPU devices) handed to the firmware by the VMM
 - [x] GPT Arch disk booted by systemd-boot
 - [x] CPU offline/online and guest reboot behave like hardware
-- [ ] Persistent UEFI variable store (pflash)
+- [x] Persistent UEFI variable store (pflash)
 - [ ] More than 16 vCPUs (needs MPIDR affinity levels)
 
 ## Stage C: KDE Plasma and fast GPU
@@ -32,16 +32,21 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 ## Stage D: Windows 11 ARM
 - [x] TPM 2.0 (CRB), Secure Boot variables
 - [x] MSI-X for the NVMe disk (Setup crashed on the shared-line interrupt)
-- [ ] First-run setup and desktop
-- [ ] Complete ACPI (IORT, battery, thermal, lid)
-- [ ] Inbox-driver-only install
+- [x] First-run setup, to the sign-in screen
+- [x] ACPI battery, thermal zone and lid
+- [ ] ACPI IORT
+- [x] Install and network with the drivers Windows comes with (`--nic usb`)
+- [ ] Sound: Windows sets the card up but never plays through it
+- [ ] 3D graphics (there is no arm64 Windows driver for virtio-gpu)
 
 ## Pro features
-- [ ] Own copy-on-write disk format, snapshots, clones
+- [x] Snapshots and clones (APFS copies, with UEFI variables and TPM state)
+- [ ] Own copy-on-write disk format
 - [ ] TOML config + `notvm` subcommands + control socket
-- [ ] GUI shell
-- [ ] Opt-in shared folders, ballooning, USB passthrough
-- [ ] Audio (Intel HDA)
+- [x] macOS app: machines, snapshots, installer images, shared folders, developer options
+- [x] Opt-in shared folders (Linux) and USB passthrough
+- [ ] Ballooning
+- [x] Audio output in Linux (Intel HDA)
 - [ ] Benchmarks against Virtualization.framework
 
 ## Stealth backlog (see docs/stealth.md)
@@ -49,4 +54,5 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [ ] H3 Intel device IDs on an Apple CPU (needs a consistent hardware story)
 - [x] L2 DMI/ACPI visible to the guest through our firmware
 - [ ] L1 timing
-- [ ] Thermal, battery and fan ACPI devices
+- [x] Thermal zone, battery and lid ACPI devices
+- [ ] Fan
