@@ -1,0 +1,188 @@
+//! The TPM engine: libtpms, the TCG reference implementation (`brew install libtpms`).
+//!
+//! Loaded at run time, so notvm builds and runs without it; a VM then has no TPM. The TPM's non-volatile state
+//! (keys, counters, NV indexes) is kept in a file of its own and must travel with the disk.
+use super::Engine;
+use std::ffi::{c_char, c_int, c_void, CStr};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+const LIBRARY: &CStr = c"/opt/homebrew/opt/libtpms/lib/libtpms.0.dylib";
+
+const TPM_SUCCESS: u32 = 0;
+const TPM_FAIL: u32 = 9;
+/// What the load callback answers when there is nothing saved: manufacture a new TPM.
+const TPM_RETRY: u32 = 0x800;
+const VERSION_2: c_int = 1;
+/// The one of the library's blobs that outlives a power cycle.
+const PERMANENT: &[u8] = b"permall";
+
+#[repr(C)]
+struct Callbacks {
+    size: c_int,
+    nvram_init: extern "C" fn() -> u32,
+    nvram_load: extern "C" fn(*mut *mut u8, *mut u32, u32, *const c_char) -> u32,
+    nvram_store: extern "C" fn(*const u8, u32, u32, *const c_char) -> u32,
+    nvram_delete: extern "C" fn(u32, *const c_char, u8) -> u32,
+    io_init: Option<extern "C" fn() -> u32>,
+    io_locality: Option<extern "C" fn(*mut u32, u32) -> u32>,
+    io_physical_presence: Option<extern "C" fn(*mut u8, u32) -> u32>,
+}
+
+type Process = unsafe extern "C" fn(*mut *mut u8, *mut u32, *mut u32, *mut u8, u32) -> u32;
+
+/// The saved state. libtpms is one TPM per process and its callbacks carry no context, hence a static.
+struct State {
+    permanent: Option<Vec<u8>>,
+    file: Option<PathBuf>,
+}
+
+static STATE: Mutex<State> = Mutex::new(State { permanent: None, file: None });
+
+fn is_permanent(name: *const c_char) -> bool {
+    // SAFETY: libtpms passes a NUL-terminated name.
+    unsafe { CStr::from_ptr(name) }.to_bytes() == PERMANENT
+}
+
+extern "C" fn nvram_init() -> u32 {
+    TPM_SUCCESS
+}
+
+extern "C" fn nvram_load(data: *mut *mut u8, len: *mut u32, _tpm: u32, name: *const c_char) -> u32 {
+    let state = STATE.lock().unwrap();
+    let Some(blob) = state.permanent.as_ref().filter(|_| is_permanent(name)) else { return TPM_RETRY };
+    // SAFETY: the library frees this with free(), and the pointers are its out-parameters.
+    unsafe {
+        let copy = libc::malloc(blob.len()) as *mut u8;
+        if copy.is_null() {
+            return TPM_FAIL;
+        }
+        std::ptr::copy_nonoverlapping(blob.as_ptr(), copy, blob.len());
+        *data = copy;
+        *len = blob.len() as u32;
+    }
+    TPM_SUCCESS
+}
+
+extern "C" fn nvram_store(data: *const u8, len: u32, _tpm: u32, name: *const c_char) -> u32 {
+    if !is_permanent(name) {
+        return TPM_SUCCESS;
+    }
+    // SAFETY: `len` bytes at `data`, as the library says.
+    let blob = unsafe { std::slice::from_raw_parts(data, len as usize) }.to_vec();
+    let mut state = STATE.lock().unwrap();
+    if let Some(file) = &state.file {
+        // Written beside and renamed over, so that a crash leaves the old state or the new one.
+        let new = file.with_extension("tpm-new");
+        if let Err(e) = std::fs::write(&new, &blob).and_then(|()| std::fs::rename(&new, file)) {
+            eprintln!("tpm: cannot save {}: {e}", file.display());
+            return TPM_FAIL;
+        }
+    }
+    state.permanent = Some(blob);
+    TPM_SUCCESS
+}
+
+extern "C" fn nvram_delete(_tpm: u32, _name: *const c_char, _must_exist: u8) -> u32 {
+    TPM_SUCCESS
+}
+
+pub struct Libtpms {
+    process: Process,
+    response: *mut u8,
+    capacity: u32,
+}
+
+/// The library is only reached through `&mut self`, under the bus's lock on the device.
+unsafe impl Send for Libtpms {}
+
+impl Libtpms {
+    /// Power on the TPM whose state is in `file`. With `save` false it starts from that state and keeps changes
+    /// to itself. Call once per process.
+    pub fn open(file: Option<PathBuf>, save: bool) -> Result<Libtpms, String> {
+        if let Some(f) = &file {
+            let mut state = STATE.lock().unwrap();
+            state.permanent = match std::fs::read(f) {
+                Ok(b) if !b.is_empty() => Some(b),
+                Ok(_) => None,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("{}: {e}", f.display())),
+            };
+            state.file = save.then(|| f.clone());
+        }
+        // SAFETY: loading a library and looking up symbols whose signatures are those of libtpms 0.10.
+        unsafe {
+            let lib = libc::dlopen(LIBRARY.as_ptr(), libc::RTLD_NOW);
+            if lib.is_null() {
+                return Err("libtpms is not installed (brew install libtpms)".into());
+            }
+            let sym = |name: &CStr| -> Result<*mut c_void, String> {
+                let p = libc::dlsym(lib, name.as_ptr());
+                (!p.is_null()).then_some(p).ok_or_else(|| format!("libtpms has no {name:?}"))
+            };
+            let choose: unsafe extern "C" fn(c_int) -> u32 = std::mem::transmute(sym(c"TPMLIB_ChooseTPMVersion")?);
+            let register: unsafe extern "C" fn(*const Callbacks) -> u32 =
+                std::mem::transmute(sym(c"TPMLIB_RegisterCallbacks")?);
+            let init: unsafe extern "C" fn() -> u32 = std::mem::transmute(sym(c"TPMLIB_MainInit")?);
+            let process: Process = std::mem::transmute(sym(c"TPMLIB_Process")?);
+            // The library copies the table.
+            let callbacks = Callbacks {
+                size: std::mem::size_of::<Callbacks>() as c_int,
+                nvram_init,
+                nvram_load,
+                nvram_store,
+                nvram_delete,
+                io_init: None,
+                io_locality: None,
+                io_physical_presence: None,
+            };
+            for (what, result) in
+                [("version", choose(VERSION_2)), ("callbacks", register(&callbacks)), ("start", init())]
+            {
+                if result != TPM_SUCCESS {
+                    return Err(format!("libtpms: {what} failed with {result:#x}"));
+                }
+            }
+            Ok(Libtpms { process, response: std::ptr::null_mut(), capacity: 0 })
+        }
+    }
+}
+
+impl Engine for Libtpms {
+    fn process(&mut self, command: &[u8]) -> Vec<u8> {
+        let mut command = command.to_vec();
+        let mut len = 0u32;
+        // SAFETY: the library allocates and grows `response`, which we hand back to it each time.
+        let result = unsafe {
+            (self.process)(&mut self.response, &mut len, &mut self.capacity, command.as_mut_ptr(), command.len() as u32)
+        };
+        if result != TPM_SUCCESS || self.response.is_null() {
+            // TPM_RC_FAILURE, without sessions.
+            return vec![0x80, 0x01, 0, 0, 0, 10, 0, 0, 0x01, 0x01];
+        }
+        // SAFETY: `len` bytes of the response were just written.
+        unsafe { std::slice::from_raw_parts(self.response, len as usize) }.to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs the library, so it is skipped where there is none (CI).
+    #[test]
+    fn a_real_tpm_starts_saves_and_answers() {
+        if !std::path::Path::new(LIBRARY.to_str().unwrap()).exists() {
+            return;
+        }
+        let file = std::env::temp_dir().join(format!("notvm-tpm-test-{}", std::process::id()));
+        let mut tpm = Libtpms::open(Some(file.clone()), true).unwrap();
+        // TPM2_Startup(CLEAR), then TPM2_GetRandom(16).
+        let ok = tpm.process(&[0x80, 0x01, 0, 0, 0, 12, 0, 0, 0x01, 0x44, 0, 0]);
+        assert_eq!(&ok[6..10], &[0, 0, 0, 0]);
+        let random = tpm.process(&[0x80, 0x01, 0, 0, 0, 12, 0, 0, 0x01, 0x7b, 0, 16]);
+        assert_eq!((random.len(), &random[6..10]), (28, &[0, 0, 0, 0][..]));
+        assert!(std::fs::metadata(&file).unwrap().len() > 0);
+        std::fs::remove_file(file).unwrap();
+    }
+}
