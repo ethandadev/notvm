@@ -7,6 +7,7 @@ pub mod fb;
 pub mod fdt;
 pub mod machine;
 pub mod mem;
+pub mod pause;
 pub mod smbios;
 pub mod surface;
 pub mod tablepack;

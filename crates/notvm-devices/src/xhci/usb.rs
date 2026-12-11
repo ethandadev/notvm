@@ -14,10 +14,26 @@ pub const MOUSE_REPORT_DESC: &[u8] = &[
     0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06, 0xc0, 0xc0,
 ];
 
-#[derive(Clone, Copy, PartialEq)]
+/// A pointer that says where it is rather than how far it moved, as the mouse of a KVM switch or a drawing
+/// tablet does: three buttons, X and Y from 0 to [`POINTER_MAX`], a wheel and a sideways wheel.
+pub const TABLET_REPORT_DESC: &[u8] = &[
+    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00, // mouse, pointer
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02, // buttons
+    0x95, 0x01, 0x75, 0x05, 0x81, 0x01, // padding
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, // X, Y
+    0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, // wheel
+    0x05, 0x0c, 0x0a, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, // AC Pan
+    0xc0, 0xc0,
+];
+
+/// The far edge of the screen, as the pointer counts.
+pub const POINTER_MAX: u16 = 0x7fff;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Keyboard,
     Mouse,
+    Tablet,
 }
 
 pub struct HidDevice {
@@ -26,8 +42,9 @@ pub struct HidDevice {
     // keyboard state
     modifiers: u8,
     keys: Vec<u8>,
-    // mouse state
+    // mouse and tablet state
     buttons: u8,
+    position: (u16, u16),
 }
 
 fn string_desc(s: &str) -> Vec<u8> {
@@ -41,13 +58,14 @@ fn string_desc(s: &str) -> Vec<u8> {
 
 impl HidDevice {
     pub fn new(kind: Kind) -> HidDevice {
-        HidDevice { kind, queue: VecDeque::new(), modifiers: 0, keys: Vec::new(), buttons: 0 }
+        HidDevice { kind, queue: VecDeque::new(), modifiers: 0, keys: Vec::new(), buttons: 0, position: (0, 0) }
     }
 
     fn report_desc(&self) -> &'static [u8] {
         match self.kind {
             Kind::Keyboard => KBD_REPORT_DESC,
             Kind::Mouse => MOUSE_REPORT_DESC,
+            Kind::Tablet => TABLET_REPORT_DESC,
         }
     }
 
@@ -55,9 +73,11 @@ impl HidDevice {
         let (pid, bcd) = match self.kind {
             Kind::Keyboard => (0xc31cu16, 0x6400u16),
             Kind::Mouse => (0xc077, 0x7200),
+            Kind::Tablet => (0xa09f, 0x0100),
         };
+        let vendor: u16 = if self.kind == Kind::Tablet { 0x04d9 } else { 0x046d };
         let mut d = vec![18, 1, 0x00, 0x02, 0, 0, 0, 64];
-        d.extend_from_slice(&0x046du16.to_le_bytes());
+        d.extend_from_slice(&vendor.to_le_bytes());
         d.extend_from_slice(&pid.to_le_bytes());
         d.extend_from_slice(&bcd.to_le_bytes());
         d.extend_from_slice(&[1, 2, 0, 1]);
@@ -75,11 +95,12 @@ impl HidDevice {
         let (proto, mps) = match self.kind {
             Kind::Keyboard => (1u8, 8u8),
             Kind::Mouse => (2, 4),
+            Kind::Tablet => (0, 8), // not a boot-protocol device
         };
         let hid = self.hid_desc();
         let total = 9 + 9 + hid.len() + 7;
         let mut d = vec![9, 2, total as u8, 0, 1, 1, 0, 0xa0, 50];
-        d.extend_from_slice(&[9, 4, 0, 0, 1, 3, 1, proto, 0]);
+        d.extend_from_slice(&[9, 4, 0, 0, 1, 3, u8::from(proto != 0), proto, 0]);
         d.extend_from_slice(&hid);
         d.extend_from_slice(&[7, 5, 0x81, 0x03, mps, 0, 10]);
         d
@@ -97,8 +118,12 @@ impl HidDevice {
                 2 => self.config_desc(),
                 3 => match value as u8 {
                     0 => vec![4, 3, 0x09, 0x04],
-                    1 => string_desc("Logitech"),
-                    _ => string_desc(if self.kind == Kind::Keyboard { "USB Keyboard" } else { "USB Optical Mouse" }),
+                    1 => string_desc(if self.kind == Kind::Tablet { "Holtek" } else { "Logitech" }),
+                    _ => string_desc(match self.kind {
+                        Kind::Keyboard => "USB Keyboard",
+                        Kind::Mouse => "USB Optical Mouse",
+                        Kind::Tablet => "USB Pointing Device",
+                    }),
                 },
                 _ => return Err(()),
             },
@@ -109,7 +134,14 @@ impl HidDevice {
             },
             (0x80, 0x08) => vec![1],
             (0x00, _) | (0x01, _) | (0x02, _) => vec![], // SET_ADDRESS/CONFIGURATION/FEATURE...
-            (0xa1, 0x01) => vec![0; if self.kind == Kind::Keyboard { 8 } else { 4 }], // GET_REPORT
+            (0xa1, 0x01) => vec![
+                0;
+                match self.kind {
+                    Kind::Keyboard => 8,
+                    Kind::Mouse => 4,
+                    Kind::Tablet => 7,
+                }
+            ], // GET_REPORT
             (0xa1, 0x03) => vec![1],                     // GET_PROTOCOL
             (0x21, 0x09..=0x0b) => vec![],               // SET_REPORT/IDLE/PROTOCOL
             _ => return Err(()),
@@ -124,6 +156,27 @@ impl HidDevice {
 
     pub fn has_report(&self) -> bool {
         !self.queue.is_empty()
+    }
+
+    /// Tablet: where the pointer is (0 to [`POINTER_MAX`] across and down), the buttons held and wheel steps.
+    pub fn pointer(&mut self, x: u16, y: u16, buttons: u8, wheel: i8, pan: i8) {
+        let (x, y) = (x.min(POINTER_MAX), y.min(POINTER_MAX));
+        // While the guest is not taking reports, only the latest position matters: moves replace one another, so
+        // that the pointer does not trail behind.
+        let moved_only = buttons == self.buttons && wheel == 0 && pan == 0;
+        let replaces = moved_only && self.queue.len() > 1 && self.queue.back().is_some_and(|r| r[5] == 0 && r[6] == 0);
+        if replaces && self.queue.back().is_some_and(|r| r[0] == buttons) {
+            self.queue.pop_back();
+        }
+        self.buttons = buttons & 7;
+        self.position = (x, y);
+        let (x, y) = (x.to_le_bytes(), y.to_le_bytes());
+        self.queue.push_back(vec![self.buttons, x[0], x[1], y[0], y[1], wheel as u8, pan as u8]);
+    }
+
+    /// Where the pointer was last put.
+    pub fn position(&self) -> (u16, u16) {
+        self.position
     }
 
     /// Keyboard: USB HID usage ID pressed/released.

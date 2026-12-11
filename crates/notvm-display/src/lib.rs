@@ -8,10 +8,10 @@ mod input;
 mod layer;
 mod text;
 
-pub use input::Input;
-pub use text::{keystrokes, Stroke};
+pub use input::{Input, POINTER_MAX};
+pub use text::{chord, keystrokes, Stroke};
 
-use input::{Action, Translator};
+use input::{guest_position, Action, Translator};
 use layer::Layer;
 use notvm_core::fb::Framebuffer;
 use std::process::Command;
@@ -23,7 +23,7 @@ use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScroll
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::platform::macos::EventLoopBuilderExtMacOS;
-use winit::window::{CursorGrabMode, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 const FRAME: Duration = Duration::from_micros(8_333);
 /// How long a window has to keep its size before the guest is asked to take it on.
@@ -45,12 +45,20 @@ struct App<I> {
     seen: Option<u64>,
     /// The window shows a frame of the GPU's rather than `shown`.
     showing_surface: bool,
+    /// The size of the picture on show, for placing the pointer on it.
+    picture: (u32, u32),
 }
 
 impl<I: Input> App<I> {
     /// Hold or free the host pointer to match the input state, and say how to change it in the title.
     fn update_capture(&self) {
         let Some((window, _)) = &self.window else { return };
+        if self.input.absolute() {
+            // The guest draws its own pointer where the Mac's is.
+            window.set_cursor_visible(false);
+            window.set_title(&self.title);
+            return;
+        }
         let captured = self.input.captured();
         let mode = if captured { CursorGrabMode::Locked } else { CursorGrabMode::None };
         if let Err(e) = window.set_cursor_grab(mode) {
@@ -59,6 +67,24 @@ impl<I: Input> App<I> {
         window.set_cursor_visible(!captured);
         let hint = if captured { "Control+Command releases the mouse" } else { "click to capture the mouse" };
         window.set_title(&format!("{} - {hint}", self.title));
+    }
+
+    fn act(&mut self, action: Action) {
+        match action {
+            Action::ReleaseMouse => self.update_capture(),
+            Action::Paste => self.paste(),
+            Action::FullScreen => {
+                if let Some((window, _)) = &self.window {
+                    let full = window.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
+                    window.set_fullscreen(full);
+                }
+            }
+            Action::CopyScreen => {
+                if let Err(e) = copy_picture(&self.fb) {
+                    eprintln!("notvm: cannot copy the screen: {e}");
+                }
+            }
+        }
     }
 
     fn paste(&mut self) {
@@ -86,6 +112,7 @@ impl<I: Input> ApplicationHandler for App<I> {
         let window = event_loop.create_window(attributes).expect("cannot open a window");
         let mut layer = Layer::new(&window, self.fb.width, self.fb.height).expect("cannot draw in the window");
         let (width, height) = self.fb.read_pixels(&mut self.shown);
+        self.picture = (width, height);
         layer.show(&self.shown, width, height);
         self.window = Some((window, layer));
         self.update_capture();
@@ -99,10 +126,8 @@ impl<I: Input> ApplicationHandler for App<I> {
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    match self.input.key(code, event.state == ElementState::Pressed) {
-                        Some(Action::ReleaseMouse) => self.update_capture(),
-                        Some(Action::Paste) => self.paste(),
-                        None => {}
+                    if let Some(action) = self.input.key(code, event.state == ElementState::Pressed) {
+                        self.act(action);
                     }
                 }
             }
@@ -117,10 +142,25 @@ impl<I: Input> ApplicationHandler for App<I> {
                     self.update_capture();
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => self.input.scroll(match delta {
-                MouseScrollDelta::LineDelta(_, y) => f64::from(y),
-                MouseScrollDelta::PixelDelta(p) => p.y / 40.0, // trackpads report pixels
-            }),
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (x, y) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (f64::from(x), f64::from(y)),
+                    MouseScrollDelta::PixelDelta(p) => (p.x / 40.0, p.y / 40.0), // trackpads report pixels
+                };
+                // The Mac counts how far the page moves; a wheel counts the way the view does, which across is the
+                // opposite.
+                self.input.scroll(-x, y);
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some((window, _)) = &self.window {
+                    let size = window.inner_size();
+                    self.input.moved(guest_position(
+                        (f64::from(size.width), f64::from(size.height)),
+                        (f64::from(self.picture.0), f64::from(self.picture.1)),
+                        (position.x, position.y),
+                    ));
+                }
+            }
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 self.resized = Some((size, Instant::now()));
             }
@@ -152,12 +192,14 @@ impl<I: Input> ApplicationHandler for App<I> {
             self.next_frame = now + FRAME;
             self.seen = changes;
             if let Some(surface) = self.fb.surface() {
+                self.picture = self.fb.picture_size();
                 layer.show_surface(&surface);
                 self.showing_surface = true;
             } else {
                 let (width, height) = self.fb.read_pixels(&mut self.frame);
                 if self.frame != self.shown || self.showing_surface {
                     std::mem::swap(&mut self.frame, &mut self.shown);
+                    self.picture = (width, height);
                     layer.show(&self.shown, width, height);
                     self.showing_surface = false;
                 }
@@ -170,6 +212,20 @@ impl<I: Input> ApplicationHandler for App<I> {
 
 /// The most that one paste types.
 const PASTE_LIMIT: usize = 16 << 10;
+
+/// Put a picture of the screen on the Mac's clipboard.
+fn copy_picture(fb: &Framebuffer) -> Result<(), String> {
+    let file = std::env::temp_dir().join(format!("notvm-screen-{}.png", std::process::id()));
+    std::fs::write(&file, fb.to_png()).map_err(|e| e.to_string())?;
+    // The path is handed over as an argument, so that nothing in it is read as script.
+    let script = "on run argv\nset the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\nend run";
+    let status = Command::new("osascript").arg("-e").arg(script).arg(&file).status().map_err(|e| e.to_string());
+    let _ = std::fs::remove_file(&file);
+    match status? {
+        status if status.success() => Ok(()),
+        status => Err(format!("osascript {status}")),
+    }
+}
 
 /// The text on the host clipboard.
 fn clipboard() -> Result<String, String> {
@@ -206,6 +262,7 @@ pub fn run(
         resized: None,
         seen: None,
         showing_surface: false,
+        picture: (0, 0),
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())
 }

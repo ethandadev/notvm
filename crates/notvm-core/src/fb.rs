@@ -228,10 +228,40 @@ impl Framebuffer {
 
     /// The current picture as a PNG file (uncompressed, which keeps this free of dependencies).
     pub fn to_png(&self) -> Vec<u8> {
-        let mut pixels = Vec::new();
-        let (width, height) = self.read_pixels(&mut pixels);
-        png(width, height, &pixels)
+        self.to_png_within(u32::MAX)
     }
+
+    /// The same, made smaller by a whole factor until it is no wider than `width`.
+    pub fn to_png_within(&self, width: u32) -> Vec<u8> {
+        let mut pixels = Vec::new();
+        let (wide, high) = self.read_pixels(&mut pixels);
+        let factor = wide.div_ceil(width.max(1)).clamp(1, wide.min(high).max(1));
+        if factor == 1 {
+            return png(wide, high, &pixels);
+        }
+        let small = shrink(&pixels, wide as usize, (wide / factor) as usize, (high / factor) as usize, factor);
+        png(wide / factor, high / factor, &small)
+    }
+}
+
+/// Average each `factor`×`factor` block of pixels into one.
+fn shrink(pixels: &[u32], stride: usize, width: usize, height: usize, factor: u32) -> Vec<u32> {
+    let side = factor as usize;
+    let count = factor * factor;
+    let mut out = vec![0; width * height];
+    for (y, row) in out.chunks_exact_mut(width).enumerate() {
+        for (x, pixel) in row.iter_mut().enumerate() {
+            let mut sum = [0u32; 3];
+            for line in 0..side {
+                let at = (y * side + line) * stride + x * side;
+                for &p in &pixels[at..at + side] {
+                    sum = [sum[0] + (p >> 16 & 0xff), sum[1] + (p >> 8 & 0xff), sum[2] + (p & 0xff)];
+                }
+            }
+            *pixel = (sum[0] / count) << 16 | (sum[1] / count) << 8 | (sum[2] / count);
+        }
+    }
+    out
 }
 
 fn draw_cursor(c: &Cursor, out: &mut [u32], stride: usize, (width, height): (u32, u32)) {
@@ -385,5 +415,11 @@ mod tests {
         assert_eq!(&p[1..4], b"PNG");
         let raw = [0u8, 0x11, 0x22, 0x33, 0x00, 0x00, 0xff];
         assert!(p.windows(raw.len()).any(|w| w == raw));
+    }
+
+    #[test]
+    fn a_small_picture_averages_blocks() {
+        let pixels = [0x000000, 0x020406, 0x0a0a0a, 0x0a0a0a, 0x040404, 0x020406, 0x0a0a0a, 0x0a0a0a];
+        assert_eq!(shrink(&pixels, 4, 2, 1, 2), [0x020304, 0x0a0a0a]);
     }
 }

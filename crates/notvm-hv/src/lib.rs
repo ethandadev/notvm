@@ -78,6 +78,12 @@ impl Vcpu {
     }
 
     /// Run until the next VM exit and return it.
+    /// What is taken from the host's counter to make the guest's virtual one.
+    pub fn set_vtimer_offset(&self, offset: u64) -> Result<(), HvError> {
+        // SAFETY: our own vCPU, on the thread that owns it.
+        check(unsafe { hv_vcpu_set_vtimer_offset(self.id, offset) }, "hv_vcpu_set_vtimer_offset")
+    }
+
     pub fn run(&self) -> Result<hv_vcpu_exit_t, HvError> {
         check(unsafe { hv_vcpu_run(self.id) }, "hv_vcpu_run")?;
         Ok(unsafe { *self.exit })

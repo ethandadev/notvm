@@ -135,11 +135,32 @@ Add a window to either boot path:
 NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 ```
 
-Typing goes to the guest, and Command+V types your Mac clipboard into it (US layout, plain ASCII). To copy text out,
-use the serial console in your terminal, for example `dmesg > /dev/ttyAMA0`. Click in the window to capture the mouse and press Control+Command to release it.
-Closing the window presses the power button, so the guest shuts itself down; closing it again cuts the power. In the
-terminal, Ctrl-A then `p` presses the button and Ctrl-A then `x` cuts the power. `--screen 2560x1440` picks another size, and `--screenshot file.png` saves the
-picture once a second without opening a window. The serial console stays in your terminal.
+Typing goes to the guest, and the guest's pointer follows the Mac's: there is nothing to capture or release.
+
+| Keys | What they do |
+| --- | --- |
+| Command+V | Types the Mac's clipboard into the guest (US layout, plain ASCII) |
+| Control+Command+F | Full screen, and back |
+| Control+Command+C | Copies a picture of the screen to the Mac's clipboard |
+| Control+Command+Delete | Sends Control+Alt+Delete |
+
+To copy text out, use the serial console in your terminal, for example `dmesg > /dev/ttyAMA0`. With
+`--pointer mouse` the guest gets an ordinary mouse instead: click in the window to capture it and press
+Control+Command to release it.
+
+A running machine can also be driven from a script, by its disk:
+
+```sh
+notvm ctl disk.img type 'uname -a
+'
+notvm ctl disk.img key ctrl+alt+f2
+notvm ctl disk.img click 640 400          # also doubleclick, rightclick, move
+notvm ctl disk.img screenshot screen.png  # add a width for a smaller one
+notvm ctl disk.img pause                  # and resume
+```
+
+While paused the guest's clock stands still too, so it sees no gap; its time of day is that much behind until it next
+synchronises.
 
 `run-uefi.sh` adds `--gpu`, a virtio-gpu display adapter that desktops such as KDE Plasma (Wayland) need. It is
 recognisably virtual hardware: `GPU=0 ./scripts/run-uefi.sh` leaves it out.

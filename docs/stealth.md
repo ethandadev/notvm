@@ -16,7 +16,7 @@ the memory balloon (`--balloon`) are virtio too, and exist only when asked for.
 | Disk | NVMe, "Samsung SSD 970 EVO Plus 500GB", sparse 500 GB | `lsblk`, `nvme id-ctrl` |
 | NIC | Intel 82540EM with an Intel OUI MAC | `lspci -nn` |
 | Screen | a plain framebuffer (`efifb`), only with `--screen` or `--window` | `cat /proc/fb` |
-| USB | xHCI with a Logitech keyboard and mouse | `lsusb` |
+| USB | xHCI with a Logitech keyboard and a Holtek pointing device that reports positions, as KVM switches do (`--pointer mouse` for a Logitech mouse) | `lsusb` |
 | Power/clock | PSCI over SMC, SMCCC TRNG hardware RNG, PL031 RTC | `dmesg`, `/dev/rtc0` |
 | Memory map | not QEMU's `virt` layout | `/proc/iomem` |
 

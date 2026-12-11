@@ -2,6 +2,7 @@
 use crate::bus::Bus;
 use crate::emulate::{self, Translation};
 use crate::mem::GuestRam;
+use crate::pause::Pause;
 use notvm_hv::ffi::*;
 use notvm_hv::ffi::{HV_SYS_REG_SCTLR_EL1, HV_SYS_REG_TCR_EL1, HV_SYS_REG_TTBR0_EL1, HV_SYS_REG_TTBR1_EL1};
 use notvm_hv::Vcpu;
@@ -35,6 +36,10 @@ pub const RESET_EXIT_CODE: i32 = 64;
 
 type CpuStarter = Option<Sender<(u64, u64)>>;
 
+extern "C" {
+    fn mach_absolute_time() -> u64;
+}
+
 pub struct Machine {
     pub bus: Bus,
     /// For reading the guest's page tables and instructions (see [`crate::emulate`]).
@@ -45,6 +50,9 @@ pub struct Machine {
     watchdog: std::sync::atomic::AtomicBool,
     starters: Mutex<Vec<CpuStarter>>,
     on_exit: Box<dyn Fn() + Send + Sync>,
+    pause: Pause,
+    /// The processors, to be made to exit when they are to be held.
+    vcpus: Mutex<Vec<hv_vcpu_t>>,
 }
 
 impl Machine {
@@ -57,7 +65,27 @@ impl Machine {
             exits: (0..64).map(|_| AtomicU64::new(0)).collect(),
             starters: Mutex::new(Vec::new()),
             on_exit,
+            pause: Pause::default(),
+            vcpus: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Hold every processor still. Devices keep answering the host, and the screen keeps its picture.
+    pub fn pause(&self) {
+        // SAFETY: always succeeds.
+        self.pause.hold(unsafe { mach_absolute_time() });
+        for &id in self.vcpus.lock().unwrap().iter() {
+            Vcpu::request_exit(id);
+        }
+    }
+
+    pub fn resume(&self) {
+        // SAFETY: always succeeds.
+        self.pause.release(unsafe { mach_absolute_time() });
+    }
+
+    pub fn paused(&self) -> bool {
+        self.pause.is_held()
     }
 
     /// Create all vCPU threads (in order, so GIC redistributors line up) and boot CPU 0.
@@ -118,6 +146,7 @@ impl Machine {
         // reads one without asking and stops there.
         let dfr0 = vcpu.get_sys_reg(HV_SYS_REG_ID_AA64DFR0_EL1).expect("read ID_AA64DFR0_EL1");
         vcpu.set_sys_reg(HV_SYS_REG_ID_AA64DFR0_EL1, (dfr0 & !0xf00) | 0x100).expect("set ID_AA64DFR0_EL1");
+        self.vcpus.lock().unwrap().push(vcpu.id());
         ready.send(()).unwrap();
         // NOTVM_WATCHDOG=<secs>: debugging aid. Stops vCPU 0 after N seconds and dumps its registers.
         if idx == 0 {
@@ -149,7 +178,15 @@ impl Machine {
 
     fn run_loop(&self, vcpu: &Vcpu, idx: u32) {
         let mut idle_streak = 0u32;
+        let mut offset = 0;
         loop {
+            if self.pause.is_held() {
+                self.pause.wait();
+            }
+            if self.pause.offset() != offset {
+                offset = self.pause.offset();
+                vcpu.set_vtimer_offset(offset).expect("hide the time spent paused");
+            }
             crate::timing::mark_first_run();
             let exit = vcpu.run().expect("hv_vcpu_run");
             match exit.reason {

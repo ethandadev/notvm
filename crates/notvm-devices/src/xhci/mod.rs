@@ -766,9 +766,40 @@ impl XhciInput {
     }
 
     pub fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8) {
+        self.with_pointer(|d| d.mouse(dx, dy, buttons, wheel), Kind::Mouse);
+    }
+
+    /// Put the tablet's pointer somewhere. Nothing happens if the machine has a mouse instead.
+    pub fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i8, pan: i8) {
+        self.with_pointer(|d| d.pointer(x, y, buttons, wheel, pan), Kind::Tablet);
+    }
+
+    /// Whether the pointer is a tablet, which is told where it is, rather than a mouse.
+    pub fn absolute(&self) -> bool {
+        matches!(&self.0.lock().unwrap().devs[1], Some(Attached::Hid(d)) if d.kind == Kind::Tablet)
+    }
+
+    /// Move the pointer a little and back, as someone waking a screen would.
+    pub fn nudge(&self) {
+        let at = match &self.0.lock().unwrap().devs[1] {
+            Some(Attached::Hid(d)) => d.position(),
+            _ => (0, 0),
+        };
+        for step in [4, -4] {
+            if self.absolute() {
+                self.pointer(at.0.saturating_add_signed(step * 8), at.1, 0, 0, 0);
+            } else {
+                self.mouse(step as i8, 0, 0, 0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    fn with_pointer(&self, give: impl FnOnce(&mut HidDevice), kind: Kind) {
         let mut s = self.0.lock().unwrap();
-        if let Some(Attached::Hid(d)) = s.devs[1].as_mut() {
-            d.mouse(dx, dy, buttons, wheel);
+        match s.devs[1].as_mut() {
+            Some(Attached::Hid(d)) if d.kind == kind => give(d),
+            _ => return,
         }
         s.poll_port(1);
     }
@@ -794,6 +825,13 @@ impl Xhci {
 }
 
 impl Xhci {
+    /// Give the machine a tablet in place of the mouse, before the guest starts.
+    pub fn use_tablet(&mut self) {
+        let mut s = self.inner.lock().unwrap();
+        s.devs[1] = Some(Attached::Hid(HidDevice::new(Kind::Tablet)));
+        s.reset();
+    }
+
     /// Plug a host device into a free port of the right kind, before the guest starts. False if there is none.
     pub fn attach(&mut self, device: Arc<dyn HostDevice>) -> bool {
         let mut s = self.inner.lock().unwrap();

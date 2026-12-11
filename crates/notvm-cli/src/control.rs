@@ -37,11 +37,109 @@ fn socket_of(disk: &Path) -> io::Result<PathBuf> {
 }
 
 /// What a running machine can be asked to do.
+#[derive(Debug, PartialEq)]
+pub enum Request {
+    /// Press the power button.
+    Shutdown,
+    /// Cut the power.
+    Stop,
+    Pause,
+    Resume,
+    /// Change the size of the screen.
+    Resize(u32, u32),
+    /// Type this text on the keyboard.
+    Type(String),
+    /// Press these keys together, as `ctrl+alt+delete`.
+    Key(String),
+    /// Click at a place on the screen, in its pixels: with button 1 (left) or 2 (right), this many times.
+    Click {
+        x: u32,
+        y: u32,
+        button: u8,
+        count: u8,
+    },
+    /// Put the pointer at a place on the screen.
+    Move {
+        x: u32,
+        y: u32,
+    },
+    /// Write the screen to a PNG file, no wider than the width if there is one.
+    Screenshot {
+        path: PathBuf,
+        width: Option<u32>,
+    },
+}
+
+/// The longest request, which a long `type` can come near.
+const LONGEST: u64 = 64 << 10;
+
+/// How a running machine answers.
 pub struct Actions {
-    pub shut_down: Box<dyn Fn() + Send>,
-    pub stop: Box<dyn Fn() + Send>,
-    /// Change the size of the screen. False where the display adapter cannot.
-    pub resize: Box<dyn Fn(u32, u32) -> bool + Send>,
+    /// Do what is asked, or say why not.
+    pub perform: Box<dyn Fn(Request) -> Result<(), String> + Send>,
+    pub paused: Box<dyn Fn() -> bool + Send>,
+}
+
+fn parse(line: &str) -> Option<Request> {
+    let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let numbers = || rest.split(' ').map(|n| n.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
+    let place = |button, count| match numbers()?[..] {
+        [x, y] => Some(Request::Click { x, y, button, count }),
+        _ => None,
+    };
+    Some(match verb {
+        "shutdown" if rest.is_empty() => Request::Shutdown,
+        "stop" if rest.is_empty() => Request::Stop,
+        "pause" if rest.is_empty() => Request::Pause,
+        "resume" if rest.is_empty() => Request::Resume,
+        "resize" => {
+            let (width, height) = size(rest)?;
+            Request::Resize(width, height)
+        }
+        "type" if !rest.is_empty() => Request::Type(unescape(rest)),
+        "key" if !rest.is_empty() => Request::Key(rest.to_string()),
+        "click" => place(1, 1)?,
+        "doubleclick" => place(1, 2)?,
+        "rightclick" => place(2, 1)?,
+        "move" => match numbers()?[..] {
+            [x, y] => Request::Move { x, y },
+            _ => return None,
+        },
+        // `screenshot <width, or 0 for the full size> <path>`: the path comes last, as it may hold spaces.
+        "screenshot" => {
+            let (width, path) = rest.split_once(' ')?;
+            let width = Some(width.parse::<u32>().ok()?).filter(|&w| w != 0);
+            let path = PathBuf::from(path);
+            if !path.is_absolute() {
+                return None;
+            }
+            Request::Screenshot { path, width }
+        }
+        _ => return None,
+    })
+}
+
+/// A request is one line, so the text to type has its line breaks and tabs written as `\n` and `\t`.
+fn escape(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "").replace('\t', "\\t")
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut characters = text.chars();
+    while let Some(c) = characters.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match characters.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 /// Answer requests about the machine running `disk` until the process ends. A second machine on the same disk (a
@@ -65,25 +163,26 @@ pub fn listen(disk: &Path, actions: Actions) -> io::Result<()> {
 
 fn answer(stream: UnixStream, disk: &Path, actions: &Actions) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
-    let mut request = String::new();
-    BufReader::new(io::Read::take(&stream, 64)).read_line(&mut request)?;
+    let mut line = String::new();
+    BufReader::new(io::Read::take(&stream, LONGEST)).read_line(&mut line)?;
+    let line = line.trim_end_matches(['\n', '\r']);
     let mut out = &stream;
-    match request.trim() {
-        "status" => writeln!(out, "running {} {}", std::process::id(), disk.display()),
-        "shutdown" => {
-            (actions.shut_down)();
-            writeln!(out, "ok")
-        }
-        "stop" => {
+    if line == "status" {
+        let state = if (actions.paused)() { "paused" } else { "running" };
+        return writeln!(out, "{state} {} {}", std::process::id(), disk.display());
+    }
+    match parse(line) {
+        // Answered first: there is no one left to answer afterwards.
+        Some(Request::Stop) => {
             writeln!(out, "ok")?;
-            (actions.stop)();
+            let _ = (actions.perform)(Request::Stop);
             Ok(())
         }
-        other => match other.strip_prefix("resize ").and_then(size) {
-            Some((width, height)) if (actions.resize)(width, height) => writeln!(out, "ok"),
-            Some(_) => writeln!(out, "this machine's screen cannot change size"),
-            None => writeln!(out, "unknown request"),
+        Some(request) => match (actions.perform)(request) {
+            Ok(()) => writeln!(out, "ok"),
+            Err(why) => writeln!(out, "{why}"),
         },
+        None => writeln!(out, "unknown request"),
     }
 }
 
@@ -95,7 +194,7 @@ fn size(text: &str) -> Option<(u32, u32)> {
 
 fn ask(socket: &Path, request: &str) -> io::Result<String> {
     let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     writeln!(stream, "{request}")?;
     let mut answer = String::new();
     BufReader::new(stream).read_line(&mut answer)?;
@@ -111,7 +210,10 @@ pub fn list() -> ! {
         Ok(mut machines) => {
             machines.sort();
             for machine in machines {
-                println!("{}", machine.strip_prefix("running ").unwrap_or(&machine));
+                match machine.strip_prefix("paused ") {
+                    Some(paused) => println!("{paused} (paused)"),
+                    None => println!("{}", machine.strip_prefix("running ").unwrap_or(&machine)),
+                }
             }
             std::process::exit(0);
         }
@@ -122,20 +224,39 @@ pub fn list() -> ! {
     }
 }
 
-/// `notvm ctl <disk> status|shutdown|stop|resize <W>x<H>`
-pub fn command(args: &[String]) -> ! {
-    let (disk, request) = match args {
-        [disk, request] if ["status", "shutdown", "stop"].contains(&request.as_str()) => (disk, request.clone()),
-        [disk, request, to] if request == "resize" && size(to).is_some() => (disk, format!("resize {to}")),
-        _ => {
-            eprintln!("usage: notvm ctl <disk> status|shutdown|stop|resize <width>x<height>");
-            std::process::exit(2);
+const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume
+       notvm ctl <disk> resize <width>x<height>
+       notvm ctl <disk> type <text> | key <ctrl+alt+delete> | move <x> <y>
+       notvm ctl <disk> click|doubleclick|rightclick <x> <y>
+       notvm ctl <disk> screenshot <file.png> [<widest>]";
+
+/// The line to send for the words after `notvm ctl <disk>`.
+fn line_for(words: &[String]) -> Option<String> {
+    let line = match words {
+        [verb, text] if verb == "type" => format!("type {}", escape(text)),
+        [verb, file, rest @ ..] if verb == "screenshot" && rest.len() <= 1 => {
+            // The machine may have been started somewhere else, so the path is made whole here.
+            let file = std::path::absolute(file).ok()?;
+            let width = rest.first().map_or("0", |w| w.as_str());
+            format!("screenshot {width} {}", file.display())
         }
+        _ => words.join(" "),
+    };
+    let known = line == "status" || parse(&line).is_some();
+    (known && !line.contains('\n') && (line.len() as u64) < LONGEST).then_some(line)
+}
+
+/// `notvm ctl <disk> …`
+pub fn command(args: &[String]) -> ! {
+    let Some((disk, request)) = args.split_first().and_then(|(disk, words)| Some((disk, line_for(words)?))) else {
+        eprintln!("{USAGE}");
+        std::process::exit(2);
     };
     match socket_of(Path::new(disk)).and_then(|socket| ask(&socket, &request)) {
         Ok(answer) => {
             println!("{answer}");
-            std::process::exit(0);
+            let done = answer == "ok" || answer.starts_with("running ") || answer.starts_with("paused ");
+            std::process::exit(if done { 0 } else { 1 });
         }
         Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
             eprintln!("notvm: no machine is running {disk}");
@@ -151,8 +272,31 @@ pub fn command(args: &[String]) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn requests_are_read_and_nothing_else_is() {
+        assert_eq!(parse("shutdown"), Some(Request::Shutdown));
+        assert_eq!(parse("click 3 4"), Some(Request::Click { x: 3, y: 4, button: 1, count: 1 }));
+        assert_eq!(parse("rightclick 3 4"), Some(Request::Click { x: 3, y: 4, button: 2, count: 1 }));
+        assert_eq!(parse("resize 800x600"), Some(Request::Resize(800, 600)));
+        assert_eq!(
+            parse("screenshot 400 /tmp/a b.png"),
+            Some(Request::Screenshot { path: "/tmp/a b.png".into(), width: Some(400) })
+        );
+        for wrong in ["", "format the disk", "shutdown now", "click 1", "screenshot 0 a.png", "resize big", "type"] {
+            assert_eq!(parse(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn typed_text_survives_the_one_line() {
+        let text = "echo \\n\tnot a break\nsecond line\\";
+        let words = ["type".to_string(), text.to_string()];
+        let line = line_for(&words).unwrap();
+        assert!(!line.contains('\n'));
+        assert_eq!(parse(&line), Some(Request::Type(text.to_string())));
+    }
 
     #[test]
     fn a_running_machine_answers() {
@@ -160,23 +304,29 @@ mod tests {
         assert_eq!(name_of(b"/tmp/a.img"), "48c497b38b6d3742.sock");
         let disk = std::env::temp_dir().join(format!("notvm-control-{}", std::process::id()));
         fs::write(&disk, "").unwrap();
-        let pressed = Arc::new(AtomicUsize::new(0));
-        let count = pressed.clone();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        let paused = asked.clone();
         let actions = Actions {
-            shut_down: Box::new(move || {
-                count.fetch_add(1, Ordering::SeqCst);
+            perform: Box::new(move |request| match request {
+                Request::Resize(width, _) if width != 800 => Err("this screen cannot change size".into()),
+                other => {
+                    log.lock().unwrap().push(other);
+                    Ok(())
+                }
             }),
-            stop: Box::new(|| {}),
-            resize: Box::new(|width, _| width == 800),
+            paused: Box::new(move || paused.lock().unwrap().contains(&Request::Pause)),
         };
         listen(&disk, actions).unwrap();
         let socket = socket_of(&disk).unwrap();
         assert!(ask(&socket, "status").unwrap().starts_with(&format!("running {} ", std::process::id())));
         assert_eq!(ask(&socket, "shutdown").unwrap(), "ok");
-        assert_eq!(pressed.load(Ordering::SeqCst), 1);
         assert_eq!(ask(&socket, "resize 800x600").unwrap(), "ok");
         assert!(ask(&socket, "resize 801x600").unwrap().contains("cannot"));
         assert_eq!(ask(&socket, "format the disk").unwrap(), "unknown request");
+        assert_eq!(ask(&socket, "pause").unwrap(), "ok");
+        assert!(ask(&socket, "status").unwrap().starts_with("paused "));
+        assert_eq!(asked.lock().unwrap()[..], [Request::Shutdown, Request::Resize(800, 600), Request::Pause]);
         fs::remove_file(socket).unwrap();
         fs::remove_file(disk).unwrap();
     }

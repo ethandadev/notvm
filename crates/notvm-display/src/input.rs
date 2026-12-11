@@ -1,7 +1,9 @@
 //! Turning window events into what a USB keyboard and mouse would report.
 //!
-//! The guest mouse is a relative one, like real hardware, so the host pointer has to be captured: click in the window
-//! to capture it, press Control+Command to release it. Command+V pastes the host clipboard.
+//! With a tablet as its pointer, the guest's pointer follows the Mac's. With a mouse, which only reports movement,
+//! the host pointer has to be captured: click in the window to capture it, press Control+Command to release it.
+//! Command+V pastes the host clipboard, Control+Command+F toggles full screen, Control+Command+C copies a picture of
+//! the screen and Control+Command+Delete sends Control+Alt+Delete.
 //!
 //! Command is the guest's Super key, but its press is held back until another key or button needs it, so that
 //! Command+V never reaches the guest (a lone Super press opens menus on many desktops).
@@ -15,8 +17,29 @@ pub trait Input {
     fn key(&self, usage: u8, down: bool);
     /// Relative motion, button mask (bit 0 left, bit 1 right, bit 2 middle) and wheel steps (positive scrolls up).
     fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8);
+    /// Whether the pointer is told where it is ([`Input::pointer`]) rather than how far it moved.
+    fn absolute(&self) -> bool {
+        false
+    }
+    /// The pointer's place (0 to [`POINTER_MAX`] across and down the screen), buttons, wheel and sideways wheel.
+    fn pointer(&self, _x: u16, _y: u16, _buttons: u8, _wheel: i8, _pan: i8) {}
     /// Press and release these keys in order, without blocking the caller.
     fn type_keys(&self, strokes: Vec<Stroke>);
+}
+
+/// The far edge of the screen, as an absolute pointer counts.
+pub const POINTER_MAX: u16 = 0x7fff;
+
+/// Where on the picture a place in the window is: the picture is scaled to fit and centred, so there may be bars
+/// beside it, and a place on a bar counts as the nearest edge.
+pub fn guest_position(window: (f64, f64), picture: (f64, f64), at: (f64, f64)) -> (u16, u16) {
+    let scale = (window.0 / picture.0).min(window.1 / picture.1);
+    let along = |window: f64, picture: f64, at: f64| {
+        let shown = picture * scale;
+        let part = ((at - (window - shown) / 2.0) / shown).clamp(0.0, 1.0);
+        (part * f64::from(POINTER_MAX)).round() as u16
+    };
+    (along(window.0, picture.0, at.0), along(window.1, picture.1, at.1))
 }
 
 /// What the window has to do after a key press.
@@ -24,6 +47,8 @@ pub trait Input {
 pub enum Action {
     ReleaseMouse,
     Paste,
+    FullScreen,
+    CopyScreen,
 }
 
 pub struct Translator<I> {
@@ -37,7 +62,9 @@ pub struct Translator<I> {
     captured: bool,
     /// Motion and scrolling not yet worth a whole step.
     motion: (f64, f64),
-    scroll: f64,
+    scroll: (f64, f64),
+    /// Where an absolute pointer is.
+    position: (u16, u16),
 }
 
 impl<I: Input> Translator<I> {
@@ -50,12 +77,17 @@ impl<I: Input> Translator<I> {
             buttons: 0,
             captured: false,
             motion: (0.0, 0.0),
-            scroll: 0.0,
+            scroll: (0.0, 0.0),
+            position: (0, 0),
         }
     }
 
     pub fn captured(&self) -> bool {
         self.captured
+    }
+
+    pub fn absolute(&self) -> bool {
+        self.sink.absolute()
     }
 
     /// A key went down or up.
@@ -86,6 +118,31 @@ impl<I: Input> Translator<I> {
         if self.captured && held(CONTROL) && held(COMMAND) {
             self.release_all();
             return Some(Action::ReleaseMouse);
+        }
+        if held(CONTROL) && held(COMMAND) {
+            let action = match usage {
+                KEY_F => Some(Action::FullScreen),
+                KEY_C => Some(Action::CopyScreen),
+                KEY_BACKSPACE => None,
+                _ => None,
+            };
+            if action.is_some() || usage == KEY_BACKSPACE {
+                // The guest must not see the shortcut: let go of what it was told is down.
+                self.pending_command = None;
+                for held in std::mem::take(&mut self.sent) {
+                    self.sink.key(held, false);
+                }
+            }
+            if usage == KEY_BACKSPACE {
+                for down in [true, false] {
+                    for key in [CONTROL[0], ALT, DELETE] {
+                        self.sink.key(key, down);
+                    }
+                }
+            }
+            if action.is_some() || usage == KEY_BACKSPACE {
+                return action;
+            }
         }
         if usage == KEY_V && held(COMMAND) {
             self.pending_command = None;
@@ -128,6 +185,15 @@ impl<I: Input> Translator<I> {
 
     /// A mouse button (mask bit) went down or up. Returns true if this captured the mouse.
     pub fn button(&mut self, bit: u8, down: bool) -> bool {
+        if self.sink.absolute() {
+            let buttons = if down { self.buttons | bit } else { self.buttons & !bit };
+            if buttons != self.buttons {
+                self.flush_command();
+                self.buttons = buttons;
+                self.point(self.position, 0, 0);
+            }
+            return false;
+        }
         if !self.captured {
             self.captured = down;
             return down; // the capturing click is not passed on
@@ -155,15 +221,35 @@ impl<I: Input> Translator<I> {
         }
     }
 
-    pub fn scroll(&mut self, steps: f64) {
-        if !self.captured {
+    /// The Mac's pointer is now over this place of the guest's screen.
+    pub fn moved(&mut self, position: (u16, u16)) {
+        if self.sink.absolute() && position != self.position {
+            self.position = position;
+            self.point(position, 0, 0);
+        }
+    }
+
+    fn point(&self, (x, y): (u16, u16), wheel: i8, pan: i8) {
+        self.sink.pointer(x, y, self.buttons, wheel, pan);
+    }
+
+    /// Scrolling, in wheel steps: positive `steps` scrolls up, positive `sideways` to the right.
+    pub fn scroll(&mut self, sideways: f64, steps: f64) {
+        let absolute = self.sink.absolute();
+        if !self.captured && !absolute {
             return;
         }
-        self.scroll += steps;
-        let whole = self.scroll.trunc().clamp(-127.0, 127.0);
-        self.scroll -= whole;
-        if whole != 0.0 {
-            self.sink.mouse(0, 0, self.buttons, whole as i8);
+        self.scroll = (self.scroll.0 + sideways, self.scroll.1 + steps);
+        let take = |left: &mut f64| {
+            let whole = left.trunc().clamp(-127.0, 127.0);
+            *left -= whole;
+            whole as i8
+        };
+        let (pan, wheel) = (take(&mut self.scroll.0), take(&mut self.scroll.1));
+        if absolute && (pan, wheel) != (0, 0) {
+            self.point(self.position, wheel, pan);
+        } else if wheel != 0 {
+            self.sink.mouse(0, 0, self.buttons, wheel);
         }
     }
 
@@ -175,16 +261,25 @@ impl<I: Input> Translator<I> {
         self.held.clear();
         self.pending_command = None;
         if std::mem::take(&mut self.buttons) != 0 {
-            self.sink.mouse(0, 0, 0, 0);
+            if self.sink.absolute() {
+                self.point(self.position, 0, 0);
+            } else {
+                self.sink.mouse(0, 0, 0, 0);
+            }
         }
         self.captured = false;
         self.motion = (0.0, 0.0);
-        self.scroll = 0.0;
+        self.scroll = (0.0, 0.0);
     }
 }
 
 const CAPS_LOCK: u8 = 57;
 const KEY_V: u8 = 25;
+const KEY_C: u8 = 6;
+const KEY_F: u8 = 9;
+const KEY_BACKSPACE: u8 = 42;
+const DELETE: u8 = 76;
+const ALT: u8 = 0xe2;
 const CONTROL: [u8; 2] = [0xe0, 0xe4];
 const COMMAND: [u8; 2] = [0xe3, 0xe7];
 
@@ -267,8 +362,8 @@ mod tests {
         t.motion(200.5, -1.0);
         t.motion(0.5, 0.0);
         t.button(1, true);
-        t.scroll(0.6);
-        t.scroll(0.6);
+        t.scroll(0.0, 0.6);
+        t.scroll(0.0, 0.6);
         assert_eq!(
             taken(&log),
             ["mouse 127 -1 0 0", "mouse 73 0 0 0", "mouse 1 0 0 0", "mouse 0 0 1 0", "mouse 0 0 1 1"]
@@ -310,5 +405,72 @@ mod tests {
         assert_eq!(t.key(KeyCode::SuperLeft, true), Some(Action::ReleaseMouse));
         assert!(!t.captured());
         assert_eq!(taken(&log), ["key 224 false", "mouse 0 0 0 0"]);
+    }
+
+    /// A tablet: the log, and a pointer that is told where it is.
+    struct Tablet<'a>(&'a Log);
+
+    impl Input for Tablet<'_> {
+        fn key(&self, usage: u8, down: bool) {
+            self.0 .0.borrow_mut().push(format!("key {usage} {down}"));
+        }
+        fn mouse(&self, _: i8, _: i8, _: u8, _: i8) {
+            panic!("a tablet is not a mouse");
+        }
+        fn absolute(&self) -> bool {
+            true
+        }
+        fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i8, pan: i8) {
+            self.0 .0.borrow_mut().push(format!("at {x} {y} {buttons} {wheel} {pan}"));
+        }
+        fn type_keys(&self, _: Vec<Stroke>) {}
+    }
+
+    #[test]
+    fn a_tablet_follows_the_pointer_without_capturing_it() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        t.moved((10, 20));
+        t.moved((10, 20));
+        assert!(!t.button(1, true), "nothing is captured");
+        t.scroll(1.0, -2.5);
+        t.button(1, false);
+        t.motion(5.0, 5.0);
+        assert_eq!(taken(&log), ["at 10 20 0 0 0", "at 10 20 1 0 0", "at 10 20 1 -2 1", "at 10 20 0 0 0"]);
+    }
+
+    #[test]
+    fn host_shortcuts_stay_on_the_mac() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        t.key(KeyCode::ControlLeft, true);
+        t.key(KeyCode::SuperLeft, true);
+        assert_eq!(t.key(KeyCode::KeyF, true), Some(Action::FullScreen));
+        t.key(KeyCode::KeyF, false);
+        t.key(KeyCode::SuperLeft, false);
+        t.key(KeyCode::ControlLeft, false);
+        assert_eq!(taken(&log), ["key 224 true", "key 224 false"]);
+    }
+
+    #[test]
+    fn control_command_delete_is_control_alt_delete() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        t.key(KeyCode::ControlLeft, true);
+        t.key(KeyCode::SuperLeft, true);
+        t.key(KeyCode::Backspace, true);
+        let sent = taken(&log);
+        assert_eq!(sent[2..5], ["key 224 true", "key 226 true", "key 76 true"]);
+        assert_eq!(sent[5..], ["key 224 false", "key 226 false", "key 76 false"]);
+    }
+
+    #[test]
+    fn places_in_the_window_are_places_on_the_picture() {
+        let middle = guest_position((800.0, 600.0), (1600.0, 1200.0), (400.0, 300.0));
+        assert_eq!(middle, (16384, 16384));
+        // A window wider than the picture has bars at the sides.
+        assert_eq!(guest_position((1000.0, 500.0), (500.0, 500.0), (250.0, 0.0)), (0, 0));
+        assert_eq!(guest_position((1000.0, 500.0), (500.0, 500.0), (100.0, 600.0)), (0, POINTER_MAX));
+        assert_eq!(guest_position((1000.0, 500.0), (500.0, 500.0), (750.0, 250.0)), (POINTER_MAX, 16384));
     }
 }

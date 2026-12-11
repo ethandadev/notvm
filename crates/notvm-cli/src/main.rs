@@ -45,6 +45,8 @@ struct Args {
     /// (host port, guest port) pairs forwarded to the guest.
     forwards: Vec<(u16, u16)>,
     usb: bool,
+    /// The pointer is a tablet, which follows the Mac's, rather than a mouse that has to be captured.
+    tablet: bool,
     /// The network adapter is a USB one rather than the Intel card.
     usb_nic: bool,
     audio: bool,
@@ -79,12 +81,12 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
     eprintln!("       notvm ps");
-    eprintln!("       notvm ctl <disk> status|shutdown|stop|resize <width>x<height>");
+    eprintln!("       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|type|key|move|click|screenshot …");
     std::process::exit(2);
 }
 
@@ -133,6 +135,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         net: true,
         forwards: Vec::new(),
         usb: true,
+        tablet: true,
         usb_nic: false,
         audio: true,
         share: None,
@@ -165,6 +168,11 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--nic" => match val().as_str() {
                 "intel" => a.usb_nic = false,
                 "usb" => a.usb_nic = true,
+                _ => usage(),
+            },
+            "--pointer" => match val().as_str() {
+                "tablet" => a.tablet = true,
+                "mouse" => a.tablet = false,
                 _ => usage(),
             },
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| usage())),
@@ -452,6 +460,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("no free USB port for another device".into());
             }
         }
+        if args.tablet {
+            xhci.use_tablet();
+        }
         host.add(boot::PCIE_XHCI_DEV as u8, Box::new(xhci));
         window_input = UsbInput(Some(input.clone()));
         let _ = MOUSE.set(input.clone());
@@ -490,22 +501,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::thread::sleep(std::time::Duration::from_millis(5));
         flush_uart.lock().unwrap().flush();
     });
-
-    // Requests from `notvm ctl` and the app.
-    if let Some(disk) = &args.disk {
-        let resizable = screen.clone();
-        let actions = control::Actions {
-            resize: Box::new(move |width, height| resizable.as_ref().is_some_and(|fb| fb.resize(width, height))),
-            shut_down: Box::new(press_power_button),
-            stop: Box::new(|| {
-                restore_terminal();
-                std::process::exit(0);
-            }),
-        };
-        if let Err(e) = control::listen(disk.as_ref(), actions) {
-            eprintln!("notvm: no control socket: {e}");
-        }
-    }
 
     // Host stdin -> guest UART. Ctrl-A x quits.
     raw_mode();
@@ -563,6 +558,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }),
     ));
+    // Requests from `notvm ctl` and the app.
+    if let Some(disk) = &args.disk {
+        if let Err(e) = control::listen(disk.as_ref(), actions(&machine, screen.clone(), window_input.0.clone())) {
+            eprintln!("notvm: no control socket: {e}");
+        }
+    }
     if let Some(fb) = screen.filter(|_| args.window) {
         // The window needs the main thread; the VM gets its own.
         let (cpus, entry, dtb) = (args.cpus, info.entry, info.dtb);
@@ -592,16 +593,107 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// What `notvm ctl` and the app can ask of the running machine.
+fn actions(
+    machine: &Arc<Machine>,
+    screen: Option<Arc<Framebuffer>>,
+    usb: Option<notvm_devices::xhci::XhciInput>,
+) -> control::Actions {
+    use control::Request;
+    let paused = machine.clone();
+    let machine = machine.clone();
+    let perform = move |request| {
+        let screen = || screen.as_ref().ok_or("this machine has no screen");
+        let usb = || usb.as_ref().ok_or("this machine has no USB keyboard or pointer");
+        match request {
+            Request::Shutdown => {
+                // A held system cannot hear the button.
+                machine.resume();
+                press_power_button();
+            }
+            Request::Stop => {
+                restore_terminal();
+                std::process::exit(0);
+            }
+            Request::Pause => machine.pause(),
+            Request::Resume => machine.resume(),
+            Request::Resize(width, height) => {
+                if !screen()?.resize(width, height) {
+                    return Err("this machine's screen cannot change size".into());
+                }
+            }
+            Request::Type(text) => {
+                let usb = usb()?.clone();
+                let (strokes, skipped) = notvm_display::keystrokes(&text);
+                if skipped > 0 {
+                    return Err(format!("{skipped} characters are not on a US keyboard; nothing was typed"));
+                }
+                std::thread::spawn(move || type_strokes(&usb, &strokes));
+            }
+            Request::Key(chord) => {
+                let usb = usb()?;
+                let keys = notvm_display::chord(&chord).ok_or("no such key")?;
+                keys.iter().for_each(|&key| usb.key(key, true));
+                keys.iter().rev().for_each(|&key| usb.key(key, false));
+            }
+            Request::Move { x, y } => point(screen()?, usb()?, (x, y), 0, 0)?,
+            Request::Click { x, y, button, count } => point(screen()?, usb()?, (x, y), button, count)?,
+            Request::Screenshot { path, width } => {
+                let png = screen()?.to_png_within(width.unwrap_or(u32::MAX));
+                write_whole(&path, &png).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            }
+        }
+        Ok(())
+    };
+    control::Actions { perform: Box::new(perform), paused: Box::new(move || paused.paused()) }
+}
+
+/// Put the pointer on a pixel of the guest's screen, and click there `count` times.
+fn point(
+    screen: &Framebuffer,
+    usb: &notvm_devices::xhci::XhciInput,
+    (x, y): (u32, u32),
+    button: u8,
+    count: u8,
+) -> Result<(), String> {
+    if !usb.absolute() {
+        return Err("this machine has a mouse, which cannot be told where to go (--pointer tablet)".into());
+    }
+    let (width, height) = screen.picture_size();
+    if x >= width || y >= height {
+        return Err(format!("the screen is {width}x{height}"));
+    }
+    // The middle of the pixel, so that rounding in the guest lands on it.
+    let along = |at: u32, size: u32| {
+        ((u64::from(at) * 2 + 1) * u64::from(notvm_display::POINTER_MAX) / (u64::from(size) * 2)) as u16
+    };
+    let (x, y) = (along(x, width), along(y, height));
+    usb.pointer(x, y, 0, 0, 0);
+    let pause = std::time::Duration::from_millis(30);
+    for _ in 0..count {
+        std::thread::sleep(pause);
+        usb.pointer(x, y, button, 0, 0);
+        std::thread::sleep(pause);
+        usb.pointer(x, y, 0, 0, 0);
+    }
+    Ok(())
+}
+
+/// Write a file in one step, so that readers never see half of it.
+fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
 /// Press and release the guest's power button, which its operating system takes as a request to shut down.
 fn press_power_button() {
     // A system that has switched its display off takes the next press as "wake up" and does nothing more, so it is
     // woken first, as a person would, by moving the mouse.
     if let Some(usb) = MOUSE.get().cloned() {
         std::thread::spawn(move || {
-            for dx in [4, -4] {
-                usb.mouse(dx, 0, 0, 0);
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
+            usb.nudge();
             std::thread::sleep(std::time::Duration::from_secs(2));
             pulse_power_button();
         });
@@ -631,6 +723,16 @@ impl notvm_display::Input for UsbInput {
     fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8) {
         if let Some(usb) = &self.0 {
             usb.mouse(dx, dy, buttons, wheel);
+        }
+    }
+
+    fn absolute(&self) -> bool {
+        self.0.as_ref().is_some_and(|usb| usb.absolute())
+    }
+
+    fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i8, pan: i8) {
+        if let Some(usb) = &self.0 {
+            usb.pointer(x, y, buttons, wheel, pan);
         }
     }
 
