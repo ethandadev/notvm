@@ -17,6 +17,8 @@ pub const UART_BASE: u64 = 0x2_0100_0000;
 pub const RTC_BASE: u64 = 0x9000_0000;
 /// Registers behind the ACPI battery and adapter (see `acpi/dsdt.asl`, which has the same address).
 pub const BATTERY_BASE: u64 = 0x9001_0000;
+/// TPM 2.0 registers (see `acpi/tpm.asl`).
+pub const TPM_BASE: u64 = 0x9004_0000;
 pub const RTC_SPI: u32 = 2; // GIC INTID 34
 pub const UART_SPI: u32 = 1; // GIC INTID 33
 pub const PCIE_ECAM_BASE: u64 = 0x2_8000_0000;
@@ -66,6 +68,10 @@ pub struct BootConfig<'a> {
     pub screen: Option<(u32, u32)>,
     /// There is a variable flash at [`NVRAM_BASE`] (firmware boots).
     pub nvram: bool,
+    /// There is a TPM at [`TPM_BASE`].
+    pub tpm: bool,
+    /// The firmware should enroll its keys and turn Secure Boot on.
+    pub secure_boot: bool,
 }
 
 /// Load a position-independent, device-tree-driven UEFI image (EDK2 `ArmVirtKvmTool`) at the
@@ -134,6 +140,10 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
     if let Some((s, e)) = initrd {
         f.prop_u64("linux,initrd-start", s);
         f.prop_u64("linux,initrd-end", e);
+    }
+    // Asks the firmware to enroll its keys (NotvmSecureBootDxe).
+    if cfg.secure_boot {
+        f.prop_empty("notvm,secure-boot");
     }
     if let Some((width, height)) = cfg.screen {
         // Linux drives this directly; the firmware's NotvmDisplayDxe turns it into UEFI graphics output.
@@ -207,6 +217,13 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
         f.prop_strs("label", &["System-firmware"]);
         f.prop_cells("reg", &[(NVRAM_BASE >> 32) as u32, NVRAM_BASE as u32, 0, NVRAM_SIZE as u32]);
         f.prop_u32("bank-width", 4);
+        f.end_node();
+    }
+
+    if cfg.tpm {
+        f.begin_node(&format!("tpm@{TPM_BASE:x}"));
+        f.prop_strs("compatible", &["tcg,tpm-crb"]);
+        f.prop_cells("reg", &[(TPM_BASE >> 32) as u32, TPM_BASE as u32, 0, 0x1000]);
         f.end_node();
     }
 

@@ -12,6 +12,8 @@ use notvm_devices::hda::Hda;
 use notvm_devices::nvme::Nvme;
 use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO_BASE, MMIO_SIZE};
 use notvm_devices::pl011::Pl011;
+use notvm_devices::tpm::libtpms::Libtpms;
+use notvm_devices::tpm::Tpm;
 use notvm_devices::virtio_gpu::VirtioGpu;
 use notvm_devices::virtiofs::VirtioFs;
 use notvm_devices::xhci::Xhci;
@@ -30,6 +32,8 @@ struct Args {
     disposable: bool,
     firmware: Option<String>,
     nvram: Option<String>,
+    tpm: bool,
+    secure_boot: bool,
     net: bool,
     /// (host port, guest port) pairs forwarded to the guest.
     forwards: Vec<(u16, u16)>,
@@ -64,7 +68,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>]] [--no-net] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|list [name]");
     std::process::exit(2);
 }
@@ -85,6 +89,8 @@ fn parse_args() -> Args {
         disposable: false,
         firmware: None,
         nvram: None,
+        tpm: true,
+        secure_boot: false,
         net: true,
         forwards: Vec::new(),
         usb: true,
@@ -112,6 +118,8 @@ fn parse_args() -> Args {
             "--disposable" => a.disposable = true,
             "--firmware" => a.firmware = Some(val()),
             "--nvram" => a.nvram = Some(val()),
+            "--no-tpm" => a.tpm = false,
+            "--secure-boot" => a.secure_boot = true,
             "--no-net" => a.net = false,
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| usage())),
             "--gpu" => a.gpu = true,
@@ -177,6 +185,19 @@ fn raw_mode() {
         libc::cfmakeraw(&mut t);
         t.c_oflag |= libc::OPOST; // keep \n -> \r\n on output
         libc::tcsetattr(0, libc::TCSANOW, &t);
+    }
+}
+
+/// The TPM, with its state beside the disk (`<disk>.tpm`). None, with a note, where libtpms is not installed.
+fn open_tpm(args: &Args) -> Result<Option<Tpm>, Box<dyn std::error::Error>> {
+    let file = args.disk.as_ref().map(|d| format!("{d}.tpm").into());
+    match Libtpms::open(file, !args.disposable) {
+        Ok(engine) => Ok(Some(Tpm::new(boot::TPM_BASE, Box::new(engine)))),
+        Err(e) if e.contains("not installed") => {
+            eprintln!("[notvm] no TPM: {e}");
+            Ok(None)
+        }
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -266,9 +287,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     notvm_core::timing::mark("RAM mapped");
     // Firmware boots get our ACPI tables and SMBIOS data through a table pack in RAM (see `tablepack`).
+    // The TPM is for firmware boots: something has to start it before the OS looks.
+    let tpm = match &args.firmware {
+        Some(_) if args.tpm => open_tpm(&args)?,
+        _ => None,
+    };
     let pack = args.firmware.as_ref().map(|_| {
         let base = boot::RAM_BASE + boot::TABLES_OFFSET;
-        notvm_core::tablepack::build(&notvm_core::acpi::tables(args.cpus), &args.profile, base)
+        notvm_core::tablepack::build(&notvm_core::acpi::tables(args.cpus, tpm.is_some()), &args.profile, base)
     });
     let bootcfg = boot::BootConfig {
         kernel: &kernel,
@@ -281,6 +307,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tables: pack.as_deref(),
         screen: args.screen,
         nvram: args.firmware.is_some(),
+        tpm: tpm.is_some(),
+        secure_boot: args.secure_boot,
     };
     let info = if let Some(fw) = &args.firmware {
         let img = std::fs::read(fw)?;
@@ -299,6 +327,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.firmware.is_some() {
         let nvram = nvram_flash(&args)?;
         bus.add(boot::NVRAM_BASE, boot::NVRAM_SIZE, Arc::new(Mutex::new(nvram)));
+    }
+
+    if let Some(tpm) = tpm {
+        bus.add(boot::TPM_BASE, notvm_devices::tpm::SIZE, Arc::new(Mutex::new(tpm)));
     }
 
     let mut host = PciHost::default();

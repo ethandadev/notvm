@@ -19,9 +19,9 @@
 #define NOTVM_PCI_MMIO_BASE  0xA0000000ULL
 #define NOTVM_PCI_MMIO_SIZE  0x40000000ULL
 
-// Device window 0: low platform devices (the PL031 RTC at 0x9000_0000).
+// Device window 0: low platform devices (the PL031 RTC at 0x9000_0000, the TPM at 0x9004_0000).
 #define NOTVM_LOW_DEVICE_BASE  0x90000000ULL
-#define NOTVM_LOW_DEVICE_SIZE  0x00010000ULL
+#define NOTVM_LOW_DEVICE_SIZE  0x00050000ULL
 
 // The NOR flash holding the UEFI variables.
 #define NOTVM_NVRAM_BASE  0x04000000ULL

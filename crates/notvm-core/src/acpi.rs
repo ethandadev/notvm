@@ -6,6 +6,7 @@ use crate::boot;
 use crate::topology::{Cache, CLUSTER_CPUS, L1D, L1I, L2};
 
 const DSDT_AML: &[u8] = include_bytes!("../acpi/dsdt.aml");
+const TPM_AML: &[u8] = include_bytes!("../acpi/tpm.aml");
 const OEM_ID: &[u8; 6] = b"LENOVO";
 const OEM_TABLE_ID: &[u8; 8] = b"TP-N3H  ";
 const CREATOR_ID: &[u8; 4] = b"INTL";
@@ -237,8 +238,22 @@ fn align8(v: &mut Vec<u8>) {
 
 /// The individual tables (FADT, MADT, GTDT, MCFG, SPCR, PPTT, SSDT, DSDT) without RSDP/XSDT, for firmware that installs them
 /// through the ACPI table protocol (which rebuilds the XSDT and patches the FADT's DSDT pointer itself).
-pub fn tables(cpus: u32) -> Vec<Vec<u8>> {
-    vec![fadt(0), madt(cpus), gtdt(), mcfg(), spcr(), pptt(cpus), cpu_ssdt(cpus), dsdt()]
+pub fn tables(cpus: u32, tpm: bool) -> Vec<Vec<u8>> {
+    let mut all = vec![fadt(0), madt(cpus), gtdt(), mcfg(), spcr(), pptt(cpus), cpu_ssdt(cpus), dsdt()];
+    if tpm {
+        all.extend([tpm2(), TPM_AML.to_vec()]);
+    }
+    all
+}
+
+/// The TPM2 table: where the command buffer registers are, and that they are started through them.
+fn tpm2() -> Vec<u8> {
+    let mut t = header(b"TPM2", 52, 4);
+    t.extend_from_slice(&0u16.to_le_bytes()); // platform class: client
+    t.extend_from_slice(&0u16.to_le_bytes()); // reserved
+    t.extend_from_slice(&(boot::TPM_BASE + 0x40).to_le_bytes()); // control area
+    t.extend_from_slice(&7u32.to_le_bytes()); // start method: command response buffer
+    finish(t)
 }
 
 /// Build the complete table set. Returns the blob and the guest-physical address of the RSDP inside it

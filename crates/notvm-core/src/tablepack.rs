@@ -99,7 +99,7 @@ mod tests {
     const BASE: u64 = 0x8_0900_0000;
 
     fn pack() -> Vec<u8> {
-        build(&acpi::tables(4), &HardwareProfile::default(), BASE)
+        build(&acpi::tables(4, false), &HardwareProfile::default(), BASE)
     }
 
     fn u32_at(b: &[u8], o: usize) -> u32 {
@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn firmware_identity_follows_the_profile() {
         let prof = HardwareProfile { bios_vendor: "ACME".into(), ..Default::default() };
-        let p = build(&acpi::tables(1), &prof, BASE);
+        let p = build(&acpi::tables(1, false), &prof, BASE);
         let (kind, off, len) = (u32_at(&p, 16 + 12 * 8), u32_at(&p, 20 + 12 * 8), u32_at(&p, 24 + 12 * 8));
         assert_eq!(kind, KIND_FIRMWARE_ID);
         let b = &p[off as usize..(off + len) as usize];

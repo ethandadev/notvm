@@ -3,3 +3,4 @@
 set -e
 cd "$(dirname "$0")/../crates/notvm-core/acpi"
 iasl -p dsdt dsdt.asl
+iasl -p tpm tpm.asl
