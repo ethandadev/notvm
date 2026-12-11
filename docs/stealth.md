@@ -34,8 +34,10 @@ ACPI OEM IDs and the EFI vendor.
 - The SMBIOS identity is a Lenovo laptop, but the processor reports itself as Apple's. Real machines do not. Calling it a Mac instead would not help:
   no Apple-processor Mac starts through UEFI and ACPI.
 - Direct boot has no DMI or ACPI at all, which a physical PC would have; use the UEFI path.
-- A laptop identity with no fan. (Battery, lid and thermal zone are there.)
-- The screen is a bare framebuffer with no PCI display adapter and no monitor EDID, unlike a physical machine.
+- The battery follows the Mac's, but the temperature is fixed and the fan only reports the level it is set to. (Lid,
+  fan, battery and thermal zone are there.)
+- Without `--gpu` the screen is a bare framebuffer with no PCI display adapter and no monitor EDID, unlike a physical
+  machine.
 
 ## Regenerating the DSDT
 

@@ -25,7 +25,8 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] Port forwarding (SSH into the guest), pasting into the window
 - [x] Linear framebuffer: UEFI graphics output, `efifb`/`simplefb` in Linux, PNG screenshots
 - [x] Native window with keyboard and captured-mouse input (software presentation)
-- [ ] Metal presentation, guest resolution that follows the window, two-way clipboard
+- [x] Guest resolution that follows the window (Linux with `--gpu`)
+- [ ] Metal presentation, two-way clipboard
 - [ ] Vulkan: blob resources, Venus to MoltenVK
 - [ ] Vsync-paced zero-copy present
 
@@ -42,8 +43,10 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 ## Pro features
 - [x] Snapshots and clones (APFS copies, with UEFI variables and TPM state)
 - [ ] Own copy-on-write disk format
-- [ ] TOML config + `notvm` subcommands + control socket
+- [x] Machine files (`notvm run`), `notvm ps` and `notvm ctl` over a control socket
 - [x] macOS app: machines, snapshots, installer images, shared folders, developer options
+- [x] The app carries notvm and the firmware, has a disk image, menus, and finds machines already running
+- [ ] A signed and notarized app, which needs a paid Apple developer account
 - [x] Opt-in shared folders (Linux) and USB passthrough
 - [ ] Ballooning
 - [x] Audio output (Intel HDA)
@@ -54,5 +57,4 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [ ] H3 Intel device IDs on an Apple CPU (needs a consistent hardware story)
 - [x] L2 DMI/ACPI visible to the guest through our firmware
 - [ ] L1 timing
-- [x] Thermal zone, battery and lid ACPI devices
-- [ ] Fan
+- [x] Thermal zone, battery, lid and fan ACPI devices

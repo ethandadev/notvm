@@ -56,8 +56,11 @@ Windows, Linux or **Custom**, where you pick the network card, Secure Boot, TPM,
 for systems such as FreeBSD (not tested). **Advanced** has port forwarding, network capture, boot timings, the MAC
 address, a hardware profile, USB passthrough, any other option, and the command that Start runs. The console takes
 typing.
+Machines can be started, shut down and snapshotted from the menu bar; disk images and installers can be dropped on
+the window; and a machine left running when the app quit shows as running when it opens again.
 It also shows the Mac's Wi-Fi networks and paired Bluetooth devices: machines use the Mac's connections, so nothing
-has to be installed inside them. Needs macOS 26 and Xcode.
+has to be installed inside them. Needs macOS 26 and Xcode. The app is signed only for the Mac that built it: on
+another, macOS will refuse it until it is allowed in Privacy & Security.
 
 ### The command line
 
