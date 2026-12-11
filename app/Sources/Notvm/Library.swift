@@ -292,10 +292,11 @@ final class Library {
     }
 
     /// Ask a running machine for something, and say so if it cannot.
-    @discardableResult
-    func ask(_ request: String, of id: UUID, within milliseconds: Int32 = 2000) -> Bool {
+    /// The question goes away from the main thread, so a machine that is slow to answer cannot freeze the app.
+    func ask(_ request: String, of id: UUID, within milliseconds: Int32 = 2000) async -> Bool {
         guard let machine = machines.first(where: { $0.id == id }) else { return false }
-        let answer = Control.ask(machine.disk, request, within: milliseconds)
+        let disk = machine.disk
+        let answer = await Task.detached { Control.ask(disk, request, within: milliseconds) }.value
         if answer == "ok" { return true }
         problem = "\(machine.name): \(answer ?? "does not answer")."
         return false
@@ -303,10 +304,10 @@ final class Library {
 
     func togglePause(_ id: UUID) {
         guard let status = statuses[id] else { return }
-        if ask(status.paused ? "resume" : "pause", of: id) { refresh() }
+        Task { if await ask(status.paused ? "resume" : "pause", of: id) { refresh() } }
     }
 
-    func sendControlAltDelete(_ id: UUID) { ask("key ctrl+alt+delete", of: id) }
+    func sendControlAltDelete(_ id: UUID) { Task { _ = await ask("key ctrl+alt+delete", of: id) } }
 
     /// Type what the Mac's clipboard holds into the machine.
     func typeClipboard(into id: UUID) {
@@ -321,7 +322,7 @@ final class Library {
             problem = "The clipboard holds too much to type."
             return
         }
-        ask("type \(line)", of: id)
+        Task { _ = await ask("type \(line)", of: id) }
     }
 
     /// Save the screen at full size where the user says.
@@ -333,12 +334,14 @@ final class Library {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         // The machine writes it, to the library's folder, from where it is moved to where it was asked for.
         let temporary = store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).shot.png")
-        guard ask("screenshot 0 \(temporary.path)", of: id, within: 5000) else { return }
-        do {
-            try? FileManager.default.removeItem(at: url)
-            try FileManager.default.moveItem(at: temporary, to: url)
-        } catch {
-            problem = "Could not save the picture: \(error.localizedDescription)"
+        Task {
+            guard await ask("screenshot 0 \(temporary.path)", of: id, within: 5000) else { return }
+            do {
+                try? FileManager.default.removeItem(at: url)
+                try FileManager.default.moveItem(at: temporary, to: url)
+            } catch {
+                problem = "Could not save the picture: \(error.localizedDescription)"
+            }
         }
     }
 
