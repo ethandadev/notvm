@@ -86,6 +86,13 @@ fn madt(cpus: u32) -> Vec<u8> {
     t.extend_from_slice(&boot::GIC_DIST_BASE.to_le_bytes());
     t.extend_from_slice(&0u32.to_le_bytes()); // system vector base
     t.extend_from_slice(&[3, 0, 0, 0]); // GICv3
+                                        // The message frame, which PCI devices write to for their MSI-X interrupts.
+    t.extend_from_slice(&[0x0d, 24, 0, 0]);
+    t.extend_from_slice(&0u32.to_le_bytes()); // frame ID
+    t.extend_from_slice(&boot::GIC_MSI_BASE.to_le_bytes());
+    t.extend_from_slice(&1u32.to_le_bytes()); // flags: take the interrupt range from here
+    t.extend_from_slice(&(boot::MSI_INTID_COUNT as u16).to_le_bytes());
+    t.extend_from_slice(&(boot::MSI_INTID_BASE as u16).to_le_bytes());
     t.extend_from_slice(&[0x0e, 16, 0, 0]);
     t.extend_from_slice(&boot::GIC_REDIST_BASE.to_le_bytes());
     t.extend_from_slice(&(0x20000 * cpus).to_le_bytes());
@@ -360,17 +367,18 @@ mod tests {
         let xsdt = table_at(&b, u64::from_le_bytes(b[24..32].try_into().unwrap()));
         let madt = table_at(&b, u64::from_le_bytes(xsdt[44..52].try_into().unwrap()));
         let mut i = 44;
-        let (mut giccs, mut gicd, mut gicr) = (0, 0, 0);
+        let (mut giccs, mut gicd, mut gicr, mut frames) = (0, 0, 0, 0);
         while i < madt.len() {
             match madt[i] {
                 0x0b => giccs += 1,
                 0x0c => gicd += 1,
+                0x0d => frames += 1,
                 0x0e => gicr += 1,
                 t => panic!("unexpected type {t}"),
             }
             i += madt[i + 1] as usize;
         }
-        assert_eq!((giccs, gicd, gicr), (4, 1, 1));
+        assert_eq!((giccs, gicd, gicr, frames), (4, 1, 1, 1));
     }
 
     #[test]

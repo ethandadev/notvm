@@ -129,6 +129,7 @@ pub fn load(ram: &GuestRam, cfg: &BootConfig) -> Result<BootInfo, String> {
 
 fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Vec<u8> {
     const GIC_PHANDLE: u32 = 1;
+    const MSI_PHANDLE: u32 = 3;
     const CLK_PHANDLE: u32 = 2;
     const L2_PHANDLE: u32 = 0x10; // + cluster number
     const CPU_PHANDLE: u32 = 0x100; // + CPU number
@@ -265,6 +266,16 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
         ],
     );
     f.prop_u32("phandle", GIC_PHANDLE);
+    // The message frame (GICv2m registers) for MSI.
+    f.prop_empty("ranges");
+    f.begin_node(&format!("v2m@{:x}", GIC_MSI_BASE));
+    f.prop_strs("compatible", &["arm,gic-v2m-frame"]);
+    f.prop_empty("msi-controller");
+    f.prop_cells("reg", &[(GIC_MSI_BASE >> 32) as u32, GIC_MSI_BASE as u32, 0, 0x1000]);
+    f.prop_u32("arm,msi-base-spi", MSI_INTID_BASE);
+    f.prop_u32("arm,msi-num-spis", MSI_INTID_COUNT);
+    f.prop_u32("phandle", MSI_PHANDLE);
+    f.end_node();
     f.end_node();
 
     f.begin_node("apb-pclk");
@@ -303,6 +314,7 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
     if !cfg.pcie_irqs.is_empty() {
         f.begin_node(&format!("pcie@{:x}", PCIE_ECAM_BASE));
         f.prop_strs("compatible", &["pci-host-ecam-generic"]);
+        f.prop_u32("msi-parent", MSI_PHANDLE);
         f.prop_strs("device_type", &["pci"]);
         f.prop_u32("#address-cells", 3);
         f.prop_u32("#size-cells", 2);
