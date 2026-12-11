@@ -30,7 +30,9 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [ ] Vsync-paced zero-copy present
 
 ## Stage D: Windows 11 ARM
-- [ ] TPM 2.0 (CRB), Secure Boot variables
+- [x] TPM 2.0 (CRB), Secure Boot variables
+- [x] MSI-X for the NVMe disk (Setup crashed on the shared-line interrupt)
+- [ ] First-run setup and desktop
 - [ ] Complete ACPI (IORT, battery, thermal, lid)
 - [ ] Inbox-driver-only install
 
