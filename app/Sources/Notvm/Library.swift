@@ -1,0 +1,189 @@
+import Foundation
+import Observation
+
+/// The list of machines and the ones that are running.
+@MainActor
+@Observable
+final class Library {
+    private(set) var machines: [Machine] = []
+    /// What each machine last printed.
+    private(set) var consoles: [UUID: String] = [:]
+    private(set) var running: Set<UUID> = []
+    var problem: String?
+
+    private var processes: [UUID: Process] = [:]
+    private var inputs: [UUID: Pipe] = [:]
+    private var timer: Timer?
+
+    /// The checkout of notvm that holds the binary and the firmware.
+    let root: URL
+    private let store: URL
+
+    init() {
+        let environment = ProcessInfo.processInfo.environment
+        let configured = environment["NOTVM_ROOT"] ?? Bundle.main.object(forInfoDictionaryKey: "NotvmRoot") as? String
+        root = URL(fileURLWithPath: configured ?? FileManager.default.currentDirectoryPath)
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let directory = environment["NOTVM_LIBRARY"].map { URL(fileURLWithPath: $0) }
+            ?? support.appendingPathComponent("notvm")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        store = directory.appendingPathComponent("machines.json")
+        load()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    private func load() {
+        if let data = try? Data(contentsOf: store) {
+            do {
+                machines = try JSONDecoder().decode([Machine].self, from: data)
+            } catch {
+                // Keep the file: saving over it would lose the list.
+                problem = "Could not read \(store.path): \(error.localizedDescription)"
+            }
+            return
+        }
+        let found: [(String, Machine.System, String)] = [
+            ("Windows 11", .windows, "artifacts/win11.img"),
+            ("Arch Linux", .linux, "artifacts/arch-uefi.img"),
+        ]
+        machines = found.compactMap { name, system, path in
+            let disk = root.appendingPathComponent(path).path
+            return FileManager.default.fileExists(atPath: disk) ? Machine(name: name, system: system, disk: disk) : nil
+        }
+        save()
+    }
+
+    private func save() {
+        guard problem == nil else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            try encoder.encode(machines).write(to: store, options: .atomic)
+        } catch {
+            problem = "Could not save the list of machines: \(error.localizedDescription)"
+        }
+    }
+
+    func update(_ machine: Machine) {
+        guard let index = machines.firstIndex(where: { $0.id == machine.id }), machines[index] != machine else { return }
+        machines[index] = machine
+        save()
+    }
+
+    @discardableResult
+    func add(disk: URL) -> UUID {
+        let name = disk.deletingPathExtension().lastPathComponent
+        let system: Machine.System = name.lowercased().contains("win") ? .windows : .linux
+        let machine = Machine(name: name, system: system, disk: disk.path)
+        machines.append(machine)
+        save()
+        return machine.id
+    }
+
+    /// Take a machine off the list. Its disk stays where it is.
+    func remove(_ id: UUID) {
+        machines.removeAll { $0.id == id }
+        save()
+    }
+
+    private func log(of id: UUID) -> URL {
+        store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).log")
+    }
+
+    /// Whether any notvm, started from here or not, holds the disk.
+    static func inUse(_ disk: String) -> Bool {
+        let descriptor = open(disk, O_RDONLY)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        if flock(descriptor, LOCK_SH | LOCK_NB) != 0 { return true }
+        flock(descriptor, LOCK_UN)
+        return false
+    }
+
+    func start(_ machine: Machine) {
+        guard processes[machine.id] == nil else { return }
+        guard FileManager.default.fileExists(atPath: machine.disk) else {
+            problem = "The disk \(machine.disk) is not there."
+            return
+        }
+        guard !Self.inUse(machine.disk) else {
+            problem = "\(machine.name) is already running."
+            return
+        }
+        let binary = root.appendingPathComponent("target/release/notvm")
+        let firmware = root.appendingPathComponent("artifacts/notvm-efi.fd")
+        for needed in [binary, firmware] where !FileManager.default.fileExists(atPath: needed.path) {
+            problem = "\(needed.path) is missing. Build notvm first (see the README)."
+            return
+        }
+        // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
+        let log = log(of: machine.id)
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        guard let output = try? FileHandle(forWritingTo: log) else {
+            problem = "Cannot write \(log.path)."
+            return
+        }
+        let process = Process()
+        let input = Pipe()
+        process.executableURL = binary
+        process.currentDirectoryURL = root
+        process.arguments = machine.arguments(firmware: firmware.path)
+        var environment = ProcessInfo.processInfo.environment
+        if machine.system == .linux && machine.graphics && machine.acceleration { environment["NOTVM_3D"] = "1" }
+        process.environment = environment
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = output
+        let id = machine.id
+        process.terminationHandler = { [weak self] ended in
+            let status = ended.terminationStatus
+            Task { @MainActor in self?.ended(id, status: status) }
+        }
+        do {
+            try process.run()
+        } catch {
+            problem = "Could not start \(machine.name): \(error.localizedDescription)"
+            return
+        }
+        processes[id] = process
+        inputs[id] = input
+        running.insert(id)
+    }
+
+    private func ended(_ id: UUID, status: Int32) {
+        refresh()
+        processes[id] = nil
+        inputs[id] = nil
+        running.remove(id)
+        if status != 0 {
+            let name = machines.first { $0.id == id }?.name ?? "The machine"
+            problem = "\(name) stopped with an error. Its console says why."
+        }
+    }
+
+    /// Press the power button: the system in the machine shuts itself down.
+    func shutDown(_ id: UUID) { send("\u{1}p", to: id) }
+
+    /// Cut the power, as holding the button of a real computer would.
+    func forceStop(_ id: UUID) { send("\u{1}x", to: id) }
+
+    private func send(_ keys: String, to id: UUID) {
+        try? inputs[id]?.fileHandleForWriting.write(contentsOf: Data(keys.utf8))
+    }
+
+    private func refresh() {
+        for id in running {
+            guard let file = try? FileHandle(forReadingFrom: log(of: id)) else { continue }
+            defer { try? file.close() }
+            let size = (try? file.seekToEnd()) ?? 0
+            try? file.seek(toOffset: size > 20_000 ? size - 20_000 : 0)
+            let text = String(decoding: (try? file.readToEnd()) ?? Data(), as: UTF8.self)
+            let plain = text.replacingOccurrences(
+                of: "\u{1B}\\[[0-9;?=]*[A-Za-z]", with: "", options: .regularExpression
+            ).replacingOccurrences(of: "\r", with: "")
+            if consoles[id] != plain { consoles[id] = plain }
+        }
+    }
+}

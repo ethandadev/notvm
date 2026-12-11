@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>Notvm</string>
+    <key>CFBundleIdentifier</key>
+    <string>dev.ethanda.notvm</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
+    <key>CFBundleName</key>
+    <string>notvm</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>26.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>notvm lists your paired Bluetooth devices so that you can connect them.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>macOS only shows the names of Wi-Fi networks to apps that may use your location. notvm does not read it.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>A running machine may record sound.</string>
+</dict>
+</plist>

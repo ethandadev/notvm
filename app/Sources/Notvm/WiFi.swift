@@ -1,0 +1,197 @@
+import CoreLocation
+import CoreWLAN
+import Observation
+import SwiftUI
+
+/// The Mac's Wi-Fi. Machines reach the network through the Mac, so what is chosen here is what they use.
+@MainActor
+@Observable
+final class WiFi: NSObject, CLLocationManagerDelegate {
+    struct Network: Identifiable {
+        let name: String
+        let signal: Int
+        let secured: Bool
+        let handle: CWNetwork
+        var id: String { name }
+    }
+
+    private(set) var available = true
+    private(set) var on = false
+    private(set) var current: String?
+    private(set) var networks: [Network] = []
+    private(set) var busy = false
+    /// macOS only tells network names to apps that may know the location.
+    private(set) var namesAllowed = false
+    var problem: String?
+
+    private let location = CLLocationManager()
+    private var interface: CWInterface? { CWWiFiClient.shared().interface() }
+
+    override init() {
+        super.init()
+        location.delegate = self
+    }
+
+    func appear() {
+        if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
+        refresh()
+        scan()
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor in
+            self.refresh()
+            self.scan()
+        }
+    }
+
+    func refresh() {
+        let status = location.authorizationStatus
+        namesAllowed = status == .authorizedAlways
+        available = interface != nil
+        on = interface?.powerOn() ?? false
+        current = interface?.ssid()
+    }
+
+    func scan() {
+        guard on, !busy else { return }
+        busy = true
+        Task.detached {
+            let result = Result { try CWWiFiClient.shared().interface()?.scanForNetworks(withName: nil) ?? [] }
+            await self.scanned(result)
+        }
+    }
+
+    private func scanned(_ result: Result<Set<CWNetwork>, Error>) {
+        busy = false
+        refresh()
+        switch result {
+        case .success(let found):
+            // One row for a name, with its strongest access point.
+            var best: [String: CWNetwork] = [:]
+            for network in found {
+                guard let name = network.ssid, !name.isEmpty else { continue }
+                if best[name].map({ $0.rssiValue < network.rssiValue }) ?? true { best[name] = network }
+            }
+            networks = best.map {
+                Network(name: $0.key, signal: $0.value.rssiValue, secured: !$0.value.supportsSecurity(.none),
+                        handle: $0.value)
+            }.sorted { $0.signal > $1.signal }
+        case .failure(let error):
+            problem = error.localizedDescription
+        }
+    }
+
+    func setPower(_ wanted: Bool) {
+        do {
+            try interface?.setPower(wanted)
+        } catch {
+            problem = error.localizedDescription
+        }
+        refresh()
+        if wanted { scan() } else { networks = [] }
+    }
+
+    func join(_ network: Network, password: String) {
+        busy = true
+        let handle = network.handle
+        Task.detached {
+            let result = Result {
+                try CWWiFiClient.shared().interface()?.associate(to: handle, password: password.isEmpty ? nil : password)
+            }
+            await self.joined(result)
+        }
+    }
+
+    private func joined(_ result: Result<Void?, Error>) {
+        busy = false
+        if case .failure(let error) = result { problem = error.localizedDescription }
+        refresh()
+    }
+}
+
+struct WiFiView: View {
+    @Environment(WiFi.self) private var wifi
+    @State private var joining: WiFi.Network?
+    @State private var password = ""
+
+    var body: some View {
+        @Bindable var wifi = wifi
+        Form {
+            Section {
+                Toggle("Wi-Fi", isOn: Binding(get: { wifi.on }, set: { wifi.setPower($0) }))
+                    .disabled(!wifi.available)
+                LabeledContent("Connected to", value: wifi.current ?? "—")
+            } footer: {
+                Text("This is your Mac's Wi-Fi. Running machines use the Mac's connection and show it as wired Ethernet.")
+                    .foregroundStyle(.secondary)
+            }
+            if !wifi.namesAllowed {
+                Section {
+                    Label("Allow location access for notvm to see network names.", systemImage: "location.slash")
+                    Button("Open Privacy Settings") {
+                        open("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
+                    }
+                }
+            }
+            Section {
+                ForEach(wifi.networks) { network in
+                    HStack {
+                        Image(systemName: "wifi", variableValue: strength(network.signal)).frame(width: 22)
+                        Text(network.name)
+                        if network.secured { Image(systemName: "lock.fill").foregroundStyle(.secondary) }
+                        Spacer()
+                        if network.name == wifi.current {
+                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                        } else {
+                            Button("Join") {
+                                password = ""
+                                if network.secured { joining = network } else { wifi.join(network, password: "") }
+                            }
+                        }
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Networks")
+                    if wifi.busy { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Button("Scan", systemImage: "arrow.clockwise") { wifi.scan() }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(wifi.busy || !wifi.on)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Wi-Fi")
+        .onAppear { wifi.appear() }
+        .sheet(item: $joining) { network in
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Password for “\(network.name)”").font(.headline)
+                SecureField("Password", text: $password)
+                HStack {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { joining = nil }
+                    Button("Join") {
+                        wifi.join(network, password: password)
+                        password = ""
+                        joining = nil
+                    }
+                    .keyboardShortcut(.defaultAction).disabled(password.isEmpty)
+                }
+            }
+            .padding(20).frame(width: 340)
+        }
+        .alert("Wi-Fi", isPresented: Binding(get: { wifi.problem != nil }, set: { if !$0 { wifi.problem = nil } })) {
+        } message: {
+            Text(wifi.problem ?? "")
+        }
+    }
+
+    private func strength(_ signal: Int) -> Double {
+        min(1, max(0.2, Double(signal + 90) / 40))
+    }
+}
+
+func open(_ address: String) {
+    if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+}
