@@ -1,6 +1,7 @@
 //! Snapshots: copies of the disk image, kept beside it, that can be gone back to. On APFS a copy takes no time and no
 //! space until one side changes. With the disk go the UEFI variables and the TPM's state, which are all else that
 //! outlives a machine that is off: an encrypted disk does not unlock with another TPM's.
+use notvm_devices::image;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -122,9 +123,12 @@ pub fn duplicate(disk: &Path, to: &Path) -> io::Result<()> {
     if to.exists() {
         return Err(io::Error::other(format!("{} already exists", to.display())));
     }
+    if image::is_cow(disk) != image::is_cow(to) {
+        return Err(io::Error::other("a copy keeps the disk's kind: .ndisk for .ndisk, another name for a raw disk"));
+    }
     carry_state(disk, to)?;
     fs::copy(disk, to)?;
-    Ok(())
+    image::follow_copy(disk, to)
 }
 
 pub fn delete(disk: &Path, name: &str) -> io::Result<()> {

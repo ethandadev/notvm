@@ -483,6 +483,19 @@ impl Drop for Cow {
     }
 }
 
+/// `to` is a copy of the image at `from`: have it find the same image underneath. A name that was found beside `from`
+/// is made a whole path when `to` is somewhere else.
+pub fn follow_copy(from: &Path, to: &Path) -> io::Result<()> {
+    if !is_cow(from) {
+        return Ok(());
+    }
+    let mut header = Header::read(&File::open(from)?)?;
+    let Some(name) = header.backing.as_deref().filter(|name| name.is_relative()) else { return Ok(()) };
+    let under = beside(from, name).canonicalize()?;
+    header.backing = Some(under);
+    header.write(&File::options().write(true).open(to)?)
+}
+
 /// Copy the disk in `from` into a new image at `to`, in the format `to`'s name asks for, leaving out what is zeros.
 /// A new `.ndisk` is at least `size` bytes.
 pub fn convert(from: &Path, to: &Path, size: u64) -> io::Result<()> {
@@ -682,6 +695,21 @@ mod tests {
         convert(&top, &flat, 0).unwrap();
         assert_eq!(bytes(&open(&flat).unwrap(), 1 << 39, 10), [4, 4, 4, 4, 4, 4, 4, 4, 0, 0]);
         assert!(std::fs::metadata(&flat).unwrap().blocks() * 512 < 1 << 24);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_copy_elsewhere_finds_the_same_image_underneath() {
+        let dir = directory("copy");
+        std::fs::write(dir.join("base.img"), [1; 512]).unwrap();
+        let top = dir.join("top.ndisk");
+        create(&top, 1 << 20, Some(Path::new("base.img"))).unwrap();
+        std::fs::create_dir(dir.join("away")).unwrap();
+        let copy = dir.join("away/copy.ndisk");
+        std::fs::copy(&top, &copy).unwrap();
+        assert!(open(&copy).is_err());
+        follow_copy(&top, &copy).unwrap();
+        assert_eq!(bytes(&open(&copy).unwrap(), 0, 4), [1; 4]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

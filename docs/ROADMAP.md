@@ -42,7 +42,7 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 
 ## Pro features
 - [x] Snapshots and clones (APFS copies, with UEFI variables and TPM state)
-- [ ] Own copy-on-write disk format
+- [x] Own copy-on-write disk format (`.ndisk`): disks stacked on a shared base, `notvm img`
 - [x] Machine files (`notvm run`), `notvm ps` and `notvm ctl` over a control socket
 - [x] macOS app: machines, snapshots, installer images, shared folders, developer options
 - [x] The app carries notvm and the firmware, has a disk image, menus, and finds machines already running

@@ -170,7 +170,9 @@ final class Library {
         var twin = machine
         twin.id = UUID()
         twin.name = "\(machine.name) copy"
-        twin.disk = disks.appendingPathComponent("\(twin.id.uuidString).img").path
+        // The kind of a disk is told by its name, so the copy keeps the ending.
+        let kind = URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" ? "ndisk" : "img"
+        twin.disk = disks.appendingPathComponent("\(twin.id.uuidString).\(kind)").path
         try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
         guard await snapshot([machine.disk, "duplicate", twin.disk]) != nil else { return nil }
         machines.append(twin)
@@ -223,7 +225,7 @@ final class Library {
                     page = .machine(id)
                     taken = true
                 }
-            } else if ["img", "raw"].contains(url.pathExtension.lowercased()) {
+            } else if ["img", "raw", "ndisk"].contains(url.pathExtension.lowercased()) {
                 page = .machine(add(disk: url))
                 taken = true
             }

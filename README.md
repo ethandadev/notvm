@@ -62,6 +62,19 @@ It also shows the Mac's Wi-Fi networks and paired Bluetooth devices: machines us
 has to be installed inside them. Needs macOS 26 and Xcode. The app is signed only for the Mac that built it: on
 another, macOS will refuse it until it is allowed in Privacy & Security.
 
+### Disk images
+
+A disk is a raw file, or a `.ndisk`: notvm's own copy-on-write format, which holds only what was written and can sit
+on top of another disk without changing it.
+
+```sh
+./target/release/notvm img create work.ndisk --backing base.img
+```
+
+`work.ndisk` starts as `base.img` and keeps its own changes, so several machines can share one installation.
+`img convert` turns a disk from one format into the other, and `img info` describes it. The disk underneath must not
+be written to afterwards (running it counts); notvm refuses to open an image whose base has changed.
+
 ### Memory
 
 With `--balloon`, memory that Linux frees goes back to the Mac a couple of seconds later (in a test, a machine that
