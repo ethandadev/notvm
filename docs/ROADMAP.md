@@ -36,7 +36,7 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] ACPI battery, thermal zone and lid
 - [ ] ACPI IORT
 - [x] Install and network with the drivers Windows comes with (`--nic usb`)
-- [ ] Sound: Windows sets the card up but never plays through it
+- [x] Sound
 - [ ] 3D graphics (there is no arm64 Windows driver for virtio-gpu)
 
 ## Pro features
@@ -46,7 +46,7 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] macOS app: machines, snapshots, installer images, shared folders, developer options
 - [x] Opt-in shared folders (Linux) and USB passthrough
 - [ ] Ballooning
-- [x] Audio output in Linux (Intel HDA)
+- [x] Audio output (Intel HDA)
 - [ ] Benchmarks against Virtualization.framework
 
 ## Stealth backlog (see docs/stealth.md)
