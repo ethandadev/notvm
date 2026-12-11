@@ -7,7 +7,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-const LIBRARY: &CStr = c"/opt/homebrew/opt/libtpms/lib/libtpms.0.dylib";
+const LIBRARY: (&str, &str) = ("libtpms.0.dylib", "/opt/homebrew/opt/libtpms/lib/libtpms.0.dylib");
 
 const TPM_SUCCESS: u32 = 0;
 const TPM_FAIL: u32 = 9;
@@ -112,7 +112,7 @@ impl Libtpms {
         }
         // SAFETY: loading a library and looking up symbols whose signatures are those of libtpms 0.10.
         unsafe {
-            let lib = libc::dlopen(LIBRARY.as_ptr(), libc::RTLD_NOW);
+            let lib = crate::dylib::open(LIBRARY.0, LIBRARY.1);
             if lib.is_null() {
                 return Err("libtpms is not installed (brew install libtpms)".into());
             }
@@ -172,7 +172,7 @@ mod tests {
     /// Needs the library, so it is skipped where there is none (CI).
     #[test]
     fn a_real_tpm_starts_saves_and_answers() {
-        if !std::path::Path::new(LIBRARY.to_str().unwrap()).exists() {
+        if !std::path::Path::new(LIBRARY.1).exists() {
             return;
         }
         let file = std::env::temp_dir().join(format!("notvm-tpm-test-{}", std::process::id()));

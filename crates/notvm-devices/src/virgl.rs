@@ -11,7 +11,8 @@ use std::marker::PhantomData;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-const LIBRARY: &CStr = c"/opt/homebrew/opt/virglrenderer/lib/libvirglrenderer.1.dylib";
+const LIBRARY: (&str, &str) =
+    ("libvirglrenderer.1.dylib", "/opt/homebrew/opt/virglrenderer/lib/libvirglrenderer.1.dylib");
 
 type CglObject = *mut c_void;
 type Sync = *mut c_void;
@@ -307,7 +308,7 @@ impl Virgl {
         static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         // SAFETY: loading a library and creating a GL context; the library keeps global state, so only once.
         unsafe {
-            let lib = libc::dlopen(LIBRARY.as_ptr(), libc::RTLD_NOW);
+            let lib = crate::dylib::open(LIBRARY.0, LIBRARY.1);
             if lib.is_null() || STARTED.swap(true, Ordering::SeqCst) {
                 return None;
             }

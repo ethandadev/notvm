@@ -3,11 +3,11 @@
 //! The library is loaded at run time, so notvm builds and runs without it (`brew install libusb`). A device that macOS
 //! has a driver for (drives, keyboards, serial adapters) is only to be had as root, after ejecting it.
 use crate::xhci::host::{HostDevice, Outcome, Speed};
-use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
+use std::ffi::{c_char, c_int, c_uint, c_void};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
-const LIBRARY: &CStr = c"/opt/homebrew/opt/libusb/lib/libusb-1.0.0.dylib";
+const LIBRARY: (&str, &str) = ("libusb-1.0.0.dylib", "/opt/homebrew/opt/libusb/lib/libusb-1.0.0.dylib");
 
 type Context = *mut c_void;
 type Device = *mut c_void;
@@ -116,8 +116,7 @@ unsafe impl Sync for Library {}
 fn library() -> Result<&'static Library, String> {
     static LOADED: OnceLock<Result<Library, String>> = OnceLock::new();
     let loaded = LOADED.get_or_init(|| {
-        // SAFETY: a constant, null-terminated path.
-        let lib = unsafe { libc::dlopen(LIBRARY.as_ptr(), libc::RTLD_NOW) };
+        let lib = crate::dylib::open(LIBRARY.0, LIBRARY.1);
         let f =
             (!lib.is_null()).then(|| Functions::load(lib)).flatten().ok_or("libusb is missing: brew install libusb")?;
         let mut context = std::ptr::null_mut();

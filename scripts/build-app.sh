@@ -24,7 +24,11 @@ cp app/Info.plist "$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"
 xcrun actool app/AppIcon.icon --compile "$APP/Contents/Resources" --app-icon AppIcon --platform macosx \
     --minimum-deployment-target 26.0 --output-partial-info-plist build/icon-info.plist --errors --warnings >/dev/null
-plutil -replace NotvmRoot -string "$ROOT" "$APP/Contents/Info.plist"
+# A checkout's path is for running from the checkout; an app that others are given has no use for it, and it names the
+# user.
+if [ "$IDENTITY" = - ]; then
+    plutil -replace NotvmRoot -string "$ROOT" "$APP/Contents/Info.plist"
+fi
 # The app carries the program and the firmware, so that it works wherever it is put. The program is signed by itself,
 # with the right to use the hypervisor; signing the app afterwards leaves that signature alone.
 mkdir -p "$APP/Contents/Helpers"
@@ -41,6 +45,43 @@ sign() {
         codesign --force --sign - "$3"
     fi
 }
+# The libraries the program loads on demand (the TPM, USB drives of the Mac, 3D graphics) go in with it, so that the
+# app works on a Mac that has none of them. They come from Homebrew: brew install libtpms libusb virglrenderer.
+FRAMEWORKS="$APP/Contents/Frameworks"
+rm -rf "$FRAMEWORKS"
+mkdir -p "$FRAMEWORKS"
+bundle() {
+    local name; name=$(basename "$1")
+    [ -f "$FRAMEWORKS/$name" ] && return
+    cp -L "$1" "$FRAMEWORKS/$name"
+    chmod u+w "$FRAMEWORKS/$name"
+    install_name_tool -id "@loader_path/$name" "$FRAMEWORKS/$name" 2>/dev/null
+    for dependency in $(otool -L "$1" | awk 'NR > 1 { print $1 }' | grep '^/opt/homebrew/'); do
+        bundle "$dependency"
+        install_name_tool -change "$dependency" "@loader_path/$(basename "$dependency")" "$FRAMEWORKS/$name" 2>/dev/null
+    done
+}
+for library in libtpms/lib/libtpms.0.dylib libusb/lib/libusb-1.0.0.dylib virglrenderer/lib/libvirglrenderer.1.dylib; do
+    if [ -f "/opt/homebrew/opt/$library" ]; then
+        bundle "/opt/homebrew/opt/$library"
+    else
+        echo "warning: /opt/homebrew/opt/$library is missing; the app will not have it" >&2
+    fi
+done
+# Their licences.
+mkdir -p "$APP/Contents/Resources/Licenses"
+for notice in libtpms/LICENSE libusb/COPYING virglrenderer/COPYING libepoxy/COPYING openssl@4/LICENSE.txt; do
+    [ -f "/opt/homebrew/opt/$notice" ] && cp "/opt/homebrew/opt/$notice" "$APP/Contents/Resources/Licenses/$(dirname "$notice")-$(basename "$notice")"
+done
+cp NOTICE.md "$APP/Contents/Resources/Licenses/notvm-NOTICE.md" 2>/dev/null || true
+for library in "$FRAMEWORKS"/*.dylib; do
+    [ -f "$library" ] || continue
+    if [ "$IDENTITY" != - ]; then
+        codesign --force --sign "$IDENTITY" --timestamp --options runtime "$library"
+    else
+        codesign --force --sign - "$library"
+    fi
+done
 sign entitlements.plist app/Helper.entitlements "$APP/Contents/Helpers/notvm"
 if [ -f artifacts/notvm-efi.fd ]; then
     cp artifacts/notvm-efi.fd "$APP/Contents/Resources/notvm-efi.fd"

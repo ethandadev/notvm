@@ -1,6 +1,7 @@
 //! Device models exposed to the guest.
 pub mod balloon;
 pub mod battery;
+pub mod dylib;
 pub mod e1000;
 pub mod flash;
 #[cfg(test)]
