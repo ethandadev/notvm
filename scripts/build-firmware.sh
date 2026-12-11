@@ -11,7 +11,8 @@ ROOT=$PWD
 TARGET=${1:-RELEASE}
 EDK2_DIR=${EDK2_DIR:-$ROOT/artifacts/edk2-src}
 [ -f "$EDK2_DIR/edksetup.sh" ] || { echo "EDK2 not found at $EDK2_DIR (set EDK2_DIR)"; exit 1; }
-export PATH=/opt/homebrew/opt/llvm/bin:$PATH
+# LLVM_BIN: where clang (and a matching ld.lld) come from, if Homebrew's current pair do not match.
+export PATH=${LLVM_BIN:-/opt/homebrew/opt/llvm/bin}:$PATH
 export WORKSPACE=$EDK2_DIR
 export PACKAGES_PATH=$EDK2_DIR:$ROOT/firmware
 cd "$EDK2_DIR"
