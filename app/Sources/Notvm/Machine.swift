@@ -31,6 +31,12 @@ struct Machine: Identifiable, Codable, Equatable {
     var disposable: Bool?
     /// Let Linux give memory it has freed back to the Mac.
     var returnMemory: Bool?
+    /// Give the machine a mouse, which has to be captured, rather than a pointer that follows the Mac's.
+    var captureMouse: Bool?
+    var fullScreen: Bool?
+    /// Start this machine when the app opens.
+    var startWithApp: Bool?
+    var notes: String?
     /// The hardware of a custom machine.
     var custom: Hardware?
 
@@ -78,8 +84,10 @@ struct Machine: Identifiable, Codable, Equatable {
     func arguments(firmware: String, capture: String) -> [String] {
         var args = [
             "--firmware", firmware, "--disk", disk, "--cpus", String(cpus), "--mem", String(memoryGB * 1024),
-            "--screen", "\(width)x\(height)", "--window",
+            "--screen", "\(width)x\(height)", "--window", "--title", name,
         ]
+        if captureMouse == true { args += ["--pointer", "mouse"] }
+        if fullScreen == true { args.append("--fullscreen") }
         switch system {
         case .windows:
             // Windows on arm64 has a driver for the USB adapter and none for the Intel card.

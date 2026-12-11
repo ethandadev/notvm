@@ -68,3 +68,31 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(Control.socketName("/tmp/a.img") == "48c497b38b6d3742.sock")
     #expect(Control.ask("/nowhere/at/all", "status") == nil)
 }
+
+@Test func theWindowIsNamedAndThePointerFollowsUnlessAskedNot() {
+    var machine = Machine(name: "My box", system: .linux, disk: "b.img")
+    var args = arguments(machine)
+    #expect(args.firstIndex(of: "--title").map { args[$0 + 1] } == "My box")
+    #expect(!args.contains("--pointer"))
+    #expect(!args.contains("--fullscreen"))
+    machine.captureMouse = true
+    machine.fullScreen = true
+    args = arguments(machine)
+    #expect(args.firstIndex(of: "--pointer").map { args[$0 + 1] } == "mouse")
+    #expect(args.contains("--fullscreen"))
+}
+
+@Test func statusAnswersAreRead() {
+    #expect(Control.Status("running 42 /tmp/a disk.img")?.pid == 42)
+    #expect(Control.Status("paused 7 /d.img")?.paused == true)
+    #expect(Control.Status("unknown request") == nil)
+    #expect(Control.Status("") == nil)
+}
+
+@Test func theMeterReadsThisProcess() throws {
+    var meter = Meter()
+    let read = meter.read(getpid())
+    let first = try #require(read)
+    #expect(first.memory > 1 << 20)
+    #expect(meter.read(-1) == nil)
+}

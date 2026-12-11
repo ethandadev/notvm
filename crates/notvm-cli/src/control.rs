@@ -6,6 +6,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The directory of the sockets. It is under `/tmp` because the path of a socket may be only about a hundred bytes.
@@ -76,8 +77,8 @@ const LONGEST: u64 = 64 << 10;
 /// How a running machine answers.
 pub struct Actions {
     /// Do what is asked, or say why not.
-    pub perform: Box<dyn Fn(Request) -> Result<(), String> + Send>,
-    pub paused: Box<dyn Fn() -> bool + Send>,
+    pub perform: Box<dyn Fn(Request) -> Result<(), String> + Send + Sync>,
+    pub paused: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 fn parse(line: &str) -> Option<Request> {
@@ -153,9 +154,14 @@ pub fn listen(disk: &Path, actions: Actions) -> io::Result<()> {
     let _ = fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket)?;
     let disk = fs::canonicalize(disk)?;
+    let (disk, actions) = (Arc::new(disk), Arc::new(actions));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let _ = answer(stream, &disk, &actions);
+            // A slow request (a screenshot) must not keep the next one, such as a question about the state, waiting.
+            let (disk, actions) = (disk.clone(), actions.clone());
+            std::thread::spawn(move || {
+                let _ = answer(stream, &disk, &actions);
+            });
         }
     });
     Ok(())
@@ -272,7 +278,7 @@ pub fn command(args: &[String]) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     #[test]
     fn requests_are_read_and_nothing_else_is() {

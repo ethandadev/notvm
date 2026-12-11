@@ -9,8 +9,28 @@ enum Control {
         return String(repeating: "0", count: max(0, 16 - String(hash, radix: 16).count)) + String(hash, radix: 16) + ".sock"
     }
 
+    /// What a running machine says of itself.
+    struct Status: Equatable, Sendable {
+        var pid: Int32
+        var paused: Bool
+
+        /// From the answer to `status`: `running <process> <disk>`, or `paused` in place of `running`.
+        init?(_ answer: String) {
+            let words = answer.split(separator: " ", maxSplits: 2)
+            guard words.count == 3, words[0] == "running" || words[0] == "paused", let pid = Int32(words[1]) else {
+                return nil
+            }
+            self.pid = pid
+            paused = words[0] == "paused"
+        }
+    }
+
+    static func status(_ disk: String, within milliseconds: Int32 = 200) -> Status? {
+        ask(disk, "status", within: milliseconds).flatMap(Status.init)
+    }
+
     /// Send one request to the machine running `disk`. Nil when none is.
-    static func ask(_ disk: String, _ request: String) -> String? {
+    static func ask(_ disk: String, _ request: String, within milliseconds: Int32 = 200) -> String? {
         guard let real = realpath(disk, nil) else { return nil }
         defer { free(real) }
         let path = "/tmp/notvm-\(getuid())/" + socketName(String(cString: real))
@@ -25,7 +45,7 @@ enum Control {
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
         // A machine that has hung must not take the app with it. One that has gone must not kill the app by signal.
-        var wait = timeval(tv_sec: 0, tv_usec: 200_000)
+        var wait = timeval(tv_sec: Int(milliseconds / 1000), tv_usec: (milliseconds % 1000) * 1000)
         setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
         var on: Int32 = 1
         setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))

@@ -11,6 +11,10 @@ struct MachineView: View {
     private enum Choice { case installer, share, profile }
 
     private var running: Bool { library.running.contains(machine.id) }
+    private var paused: Bool { library.statuses[machine.id]?.paused == true }
+    private var notes: Binding<String> {
+        Binding { machine.notes ?? "" } set: { machine.notes = $0.isEmpty ? nil : $0 }
+    }
     private let cores = ProcessInfo.processInfo.processorCount
     private let memory = Int(ProcessInfo.processInfo.physicalMemory >> 30)
 
@@ -18,6 +22,24 @@ struct MachineView: View {
         VStack(spacing: 0) {
             header
             Form {
+                if running || library.pictures[machine.id] != nil {
+                    Section {
+                        ScreenPreview(machine: machine).frame(maxWidth: .infinity, maxHeight: 300)
+                        if running {
+                            UsageLine(machine: machine)
+                            HStack {
+                                Button("Show Window", systemImage: "macwindow") { library.showWindow(of: machine.id) }
+                                Button("Type Clipboard", systemImage: "keyboard") {
+                                    library.typeClipboard(into: machine.id)
+                                }
+                                .disabled(paused)
+                                Button("Control-Alt-Delete") { library.sendControlAltDelete(machine.id) }
+                                    .disabled(paused)
+                                Button("Screenshot…", systemImage: "camera") { library.saveScreenshot(of: machine.id) }
+                            }
+                        }
+                    }
+                }
                 Section("Performance") {
                     Stepper(value: $machine.cpus, in: 1...cores) {
                         LabeledContent("Processor cores", value: "\(machine.cpus) of \(cores)")
@@ -34,6 +56,8 @@ struct MachineView: View {
                         ForEach(ScreenSize.all) { Text($0.label).tag($0) }
                     }
                     Toggle("Sound", isOn: $machine.sound)
+                    Toggle("Start in full screen", isOn: flag(\.fullScreen))
+                    Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
                     if machine.system != .windows {
                         Toggle("Graphics adapter (needed for a desktop)", isOn: $machine.graphics)
                         Toggle("3D acceleration (experimental)", isOn: $machine.acceleration)
@@ -60,6 +84,11 @@ struct MachineView: View {
                     LabeledContent("Disk") {
                         Text(machine.disk).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     }
+                    if let space = DiskSpace(machine.disk) {
+                        LabeledContent("Space", value: space.label)
+                    }
+                    Toggle("Start when notvm opens", isOn: flag(\.startWithApp))
+                    TextField("Notes", text: notes, axis: .vertical).lineLimit(1...6)
                     HStack {
                         Button("Duplicate") {
                             Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
@@ -130,14 +159,18 @@ struct MachineView: View {
                              in: .rect(cornerRadius: 14))
             VStack(alignment: .leading, spacing: 2) {
                 Text(machine.name).font(.title2.bold())
-                Text(running ? "Running. Changes apply at the next start." : "Stopped")
-                    .foregroundStyle(running ? Color.green : Color.secondary)
+                Text(running ? (paused ? "Paused" : "Running. Changes apply at the next start.") : "Stopped")
+                    .foregroundStyle(running ? (paused ? Color.orange : Color.green) : Color.secondary)
             }
             Spacer()
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
                     if running {
                         Button("Force stop") { library.stopping = machine.id }.buttonStyle(.glass)
+                        Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
+                            library.togglePause(machine.id)
+                        }
+                        .buttonStyle(.glass)
                         Button("Shut down", systemImage: "power") { library.shutDown(machine.id) }
                             .buttonStyle(.glassProminent)
                     } else {

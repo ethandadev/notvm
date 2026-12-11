@@ -7,6 +7,7 @@ struct NotvmApp: App {
     @State private var library = Library()
     @State private var wifi = WiFi()
     @State private var bluetooth = Bluetooth()
+    @AppStorage(Settings.menuBar) private var menuBar = true
 
     var body: some Scene {
         Window("notvm", id: "main") {
@@ -19,6 +20,12 @@ struct NotvmApp: App {
         }
         .defaultSize(width: 940, height: 660)
         .commands { MachineCommands(library: library) }
+
+        SwiftUI.Settings { SettingsView() }
+
+        MenuBarExtra("notvm", systemImage: "notequal", isInserted: $menuBar) {
+            MenuBarMenu().environment(library)
+        }
     }
 }
 
@@ -53,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 enum Page: Hashable {
+    case overview
     case machine(UUID)
     case wifi
     case bluetooth
@@ -63,6 +71,7 @@ struct MachineCommands: Commands {
 
     private var selected: Machine? { library.selected }
     private var running: Bool { selected.map { library.running.contains($0.id) } ?? false }
+    private var paused: Bool { selected.flatMap { library.statuses[$0.id]?.paused } ?? false }
     private var busy: Bool { selected.map { library.busy.contains($0.id) } ?? false }
 
     var body: some Commands {
@@ -78,6 +87,21 @@ struct MachineCommands: Commands {
                 .keyboardShortcut(".")
                 .disabled(!running)
             Button("Force Stop…") { library.stopping = selected?.id }.disabled(!running)
+            Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
+                .keyboardShortcut("p")
+                .disabled(!running)
+            Divider()
+            Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
+                .keyboardShortcut("w", modifiers: [.command, .shift])
+                .disabled(!running)
+            Button("Type Clipboard into Machine") { if let selected { library.typeClipboard(into: selected.id) } }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+                .disabled(!running || paused)
+            Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
+                .disabled(!running || paused)
+            Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(!running)
             Divider()
             Button("Take Snapshot") {
                 if let machine = selected { Task { await library.takeSnapshot(of: machine) } }
@@ -102,13 +126,16 @@ struct ContentView: View {
         @Bindable var library = library
         NavigationSplitView {
             List(selection: $library.page) {
+                Label("All Machines", systemImage: "square.grid.2x2").tag(Page.overview)
                 Section("Machines") {
                     ForEach(library.machines) { machine in
                         HStack {
                             Label(machine.name, systemImage: symbol(machine.system))
                             Spacer()
                             if library.running.contains(machine.id) {
-                                Circle().fill(.green).frame(width: 7, height: 7).accessibilityLabel("Running")
+                                let paused = library.statuses[machine.id]?.paused == true
+                                Circle().fill(paused ? .orange : .green).frame(width: 7, height: 7)
+                                    .accessibilityLabel(paused ? "Paused" : "Running")
                             }
                         }
                         .tag(Page.machine(machine.id))
@@ -136,6 +163,7 @@ struct ContentView: View {
                 } else {
                     empty
                 }
+            case .overview: OverviewView()
             case .wifi: WiFiView()
             case .bluetooth: BluetoothView()
             case nil: empty

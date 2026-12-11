@@ -10,6 +10,13 @@ final class Library {
     /// What each machine last printed.
     private(set) var consoles: [UUID: String] = [:]
     private(set) var running: Set<UUID> = []
+    /// What each running machine says of itself, and what it is using.
+    private(set) var statuses: [UUID: Control.Status] = [:]
+    private(set) var usage: [UUID: Usage] = [:]
+    /// When the app first saw each running machine.
+    private(set) var since: [UUID: Date] = [:]
+    /// The last picture of each machine's screen.
+    private(set) var pictures: [UUID: NSImage] = [:]
     /// The snapshots of each machine's disk, and the machines whose disk is being copied.
     private(set) var snapshots: [UUID: [String]] = [:]
     private(set) var busy: Set<UUID> = []
@@ -30,6 +37,13 @@ final class Library {
     private var processes: [UUID: Process] = [:]
     private var inputs: [UUID: Pipe] = [:]
     private var timer: Timer?
+    private var meter = Meter()
+    /// Views showing a picture: while there are any, pictures of the running machines are taken.
+    private var watchers = 0
+    private var picturing = false
+    private var ticks = 0
+    /// Holds the Mac awake while machines run, if asked for.
+    private var awake: NSObjectProtocol?
 
     /// The checkout of notvm that holds the binary and the firmware.
     let root: URL
@@ -45,7 +59,15 @@ final class Library {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         store = directory.appendingPathComponent("machines.json")
         load()
-        refresh()
+        for machine in machines {
+            pictures[machine.id] = NSImage(contentsOf: picture(of: machine.id))
+        }
+        Task {
+            await poll()
+            for machine in machines where machine.startWithApp == true && !running.contains(machine.id) {
+                start(machine)
+            }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
@@ -186,6 +208,7 @@ final class Library {
         if trash && owns(machine) {
             do {
                 // The disk, and what is kept beside it.
+                try? FileManager.default.removeItem(at: picture(of: id))
                 for suffix in ["", ".nvram", ".tpm", ".snapshots"] {
                     let file = URL(fileURLWithPath: machine.disk + suffix)
                     if FileManager.default.fileExists(atPath: file.path) {
@@ -231,6 +254,102 @@ final class Library {
             }
         }
         return taken
+    }
+
+    // MARK: - A running machine's screen and controls
+
+    private func picture(of id: UUID) -> URL {
+        store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).png")
+    }
+
+    func watch(_ on: Bool) {
+        watchers = max(0, watchers + (on ? 1 : -1))
+        if on { takePictures() }
+    }
+
+    /// Ask each running machine for a small picture of its screen, away from the main thread.
+    private func takePictures() {
+        let wanted = machines.filter { statuses[$0.id] != nil }.map { ($0.id, $0.disk, picture(of: $0.id)) }
+        guard !wanted.isEmpty, !picturing else { return }
+        picturing = true
+        Task {
+            let taken = await Task.detached {
+                wanted.compactMap { id, disk, file in
+                    Control.ask(disk, "screenshot 960 \(file.path)", within: 2000) == "ok" ? (id, file) : nil
+                }
+            }.value
+            for (id, file) in taken {
+                pictures[id] = NSImage(contentsOf: file)
+            }
+            picturing = false
+        }
+    }
+
+    /// Ask a running machine for something, and say so if it cannot.
+    @discardableResult
+    func ask(_ request: String, of id: UUID, within milliseconds: Int32 = 2000) -> Bool {
+        guard let machine = machines.first(where: { $0.id == id }) else { return false }
+        let answer = Control.ask(machine.disk, request, within: milliseconds)
+        if answer == "ok" { return true }
+        problem = "\(machine.name): \(answer ?? "does not answer")."
+        return false
+    }
+
+    func togglePause(_ id: UUID) {
+        guard let status = statuses[id] else { return }
+        if ask(status.paused ? "resume" : "pause", of: id) { refresh() }
+    }
+
+    func sendControlAltDelete(_ id: UUID) { ask("key ctrl+alt+delete", of: id) }
+
+    /// Type what the Mac's clipboard holds into the machine.
+    func typeClipboard(into id: UUID) {
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        // As `notvm ctl` writes it: one line, with breaks and tabs spelled out.
+        let line = text.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\n")
+            .replacingOccurrences(of: "\t", with: "\\t")
+        guard line.utf8.count < 60_000 else {
+            problem = "The clipboard holds too much to type."
+            return
+        }
+        ask("type \(line)", of: id)
+    }
+
+    /// Save the screen at full size where the user says.
+    func saveScreenshot(of id: UUID) {
+        guard let machine = machines.first(where: { $0.id == id }) else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "\(machine.name) \(Date.now.formatted(.iso8601.year().month().day())).png"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        // The machine writes it, to the library's folder, from where it is moved to where it was asked for.
+        let temporary = store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).shot.png")
+        guard ask("screenshot 0 \(temporary.path)", of: id, within: 5000) else { return }
+        do {
+            try? FileManager.default.removeItem(at: url)
+            try FileManager.default.moveItem(at: temporary, to: url)
+        } catch {
+            problem = "Could not save the picture: \(error.localizedDescription)"
+        }
+    }
+
+    /// Bring the machine's own window to the front.
+    func showWindow(of id: UUID) {
+        guard let pid = statuses[id]?.pid ?? processes[id]?.processIdentifier else { return }
+        NSRunningApplication(processIdentifier: pid)?.activate()
+    }
+
+    private func keepAwake(_ wanted: Bool) {
+        if wanted, awake == nil {
+            awake = ProcessInfo.processInfo.beginActivity(
+                options: .idleSystemSleepDisabled, reason: "A virtual machine is running")
+        } else if !wanted, let activity = awake {
+            ProcessInfo.processInfo.endActivity(activity)
+            awake = nil
+        }
     }
 
     /// A snapshot named for the time.
@@ -333,11 +452,12 @@ final class Library {
         processes[id] = process
         inputs[id] = input
         running.insert(id)
+        since[id] = .now
     }
 
     private func ended(_ id: UUID, status: Int32) {
         // The last of what it printed, while it still counts as running.
-        refresh()
+        readConsoles()
         processes[id] = nil
         inputs[id] = nil
         refresh()
@@ -372,10 +492,57 @@ final class Library {
         try? inputs[id]?.fileHandleForWriting.write(contentsOf: Data(keys.utf8))
     }
 
+    private var polling = false
+
     private func refresh() {
-        // Machines started here are known from their processes; the others answer on their sockets.
-        let found = Set(machines.filter { processes[$0.id] != nil || Control.ask($0.disk, "status") != nil }.map(\.id))
-        if running != found { running = found }
+        Task { await poll() }
+    }
+
+    /// Ask every machine whether it is running, away from the main thread: one that has hung must not freeze the app.
+    private func poll() async {
+        guard !polling else { return }
+        polling = true
+        defer { polling = false }
+        let asked = machines.map { ($0.id, $0.disk) }
+        let found = await Task.detached {
+            var answers: [UUID: Control.Status] = [:]
+            for (id, disk) in asked { answers[id] = Control.status(disk, within: 1000) }
+            return answers
+        }.value
+        apply(found)
+    }
+
+    private func apply(_ asked: [UUID: Control.Status]) {
+        // Machines started here are known from their processes; the others answer on their sockets. One that is slow
+        // to answer is not taken for a stopped one.
+        var answers = asked
+        for machine in machines where answers[machine.id] == nil && processes[machine.id]?.isRunning == true {
+            answers[machine.id] = statuses[machine.id]
+        }
+        // Two machines on one disk (disposable ones) would both be given the answer of the first.
+        let found = Set(machines.filter { processes[$0.id] != nil || answers[$0.id] != nil }.map(\.id))
+        if statuses != answers { statuses = answers }
+        if running != found {
+            for id in found.subtracting(running) { since[id] = .now }
+            for id in running.subtracting(found) {
+                since[id] = nil
+                usage[id] = nil
+            }
+            running = found
+        }
+        for id in running {
+            // Only the machine's own process: the one this app started may be a supervisor around it.
+            guard let pid = answers[id]?.pid else { continue }
+            usage[id] = meter.read(pid)
+        }
+        keepAwake(!running.isEmpty && UserDefaults.standard.bool(forKey: Settings.keepAwake))
+        ticks += 1
+        if watchers > 0 && ticks % 2 == 0 { takePictures() }
+        readConsoles()
+    }
+
+    /// What each running machine has printed on its serial console.
+    private func readConsoles() {
         for id in running {
             guard let file = try? FileHandle(forReadingFrom: log(of: id)) else { continue }
             defer { try? file.close() }
