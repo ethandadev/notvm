@@ -54,6 +54,10 @@ Running machines show a live picture of their screen in the app, with the proces
 paused, sent Control-Alt-Delete, typed the clipboard and photographed from the app or the menu bar; **All Machines**
 shows them side by side, and a machine can start when the app opens or fill the screen.
 
+The first time the app opens it walks you through what it does, what the system you want to run needs, and a few
+choices (menu bar, keeping the Mac awake, notices when a machine stops); **Help ▸ Welcome to notvm** shows it again.
+A stopped machine's raw disk can be made bigger from its page, and the dock icon shows how many machines run.
+
 A native macOS app that makes and lists your machines, starts and shuts them down, and sets their cores, memory and
 screen. It takes snapshots, duplicates machines, and attaches installer images and shared folders. A machine is
 Windows, Linux or **Custom**, where you pick the network card, Secure Boot, TPM, USB and any other options yourself,
