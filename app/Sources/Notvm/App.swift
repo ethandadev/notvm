@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 enum Page: Hashable {
     case overview
+    case installers
     case machine(UUID)
     case wifi
     case bluetooth
@@ -148,6 +149,7 @@ struct ContentView: View {
                     }
                     .onMove { library.move($0, to: $1) }
                 }
+                Label("Get an Installer", systemImage: "arrow.down.circle").tag(Page.installers)
                 Section("Connections") {
                     Label("Wi-Fi", systemImage: "wifi").tag(Page.wifi)
                     Label("Bluetooth", systemImage: "dot.radiowaves.left.and.right").tag(Page.bluetooth)
@@ -169,6 +171,7 @@ struct ContentView: View {
                     empty
                 }
             case .overview: OverviewView()
+            case .installers: InstallersView()
             case .wifi: WiFiView()
             case .bluetooth: BluetoothView()
             case nil: empty
@@ -245,6 +248,7 @@ struct ContentView: View {
         } actions: {
             Button("New Machine…") { library.creating = true }
             Button("Use an Existing Disk…") { library.adding = true }
+            Button("Get an Installer…") { library.page = .installers }
         }
     }
 }

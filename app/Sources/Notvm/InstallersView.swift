@@ -1,0 +1,68 @@
+import SwiftUI
+
+/// Where to get an operating system to put in a machine.
+struct InstallersView: View {
+    @Environment(Library.self) private var library
+    @State private var downloads = Downloads()
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(Installer.all) { installer in
+                    row(installer)
+                }
+            } header: {
+                Text("Linux")
+            } footer: {
+                Text("Fetched from the distribution's own server, checked against its published checksum where it gives one, and made into a machine ready to install.")
+            }
+            Section {
+                LabeledContent {
+                    Link("Open Microsoft's page", destination: Installer.windowsPage)
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text("Windows 11 (ARM64)")
+                        Text("Microsoft hands this out itself and needs a licence of yours. Drop the .iso on this window when it has downloaded.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("Windows")
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Installers")
+    }
+
+    @ViewBuilder
+    private func row(_ installer: Installer) -> some View {
+        let state = downloads.states[installer.id]
+        LabeledContent {
+            switch state {
+            case nil:
+                Button("Download and Make a Machine") { downloads.start(installer, into: library) }
+            case .failed:
+                Button("Try Again") { downloads.start(installer, into: library) }
+            case .finding:
+                ProgressView().controlSize(.small)
+            case .fetching(let done):
+                HStack {
+                    ProgressView(value: done).frame(width: 140)
+                    Button("Cancel", systemImage: "xmark.circle") { downloads.cancel(installer) }
+                        .labelStyle(.iconOnly).buttonStyle(.plain)
+                }
+            case .checking:
+                Label("Checking", systemImage: "checkmark.shield").foregroundStyle(.secondary)
+            }
+        } label: {
+            VStack(alignment: .leading) {
+                Text(installer.name)
+                if case .failed(let why) = state {
+                    Text(why).font(.caption).foregroundStyle(.red)
+                } else {
+                    Text(installer.size).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
