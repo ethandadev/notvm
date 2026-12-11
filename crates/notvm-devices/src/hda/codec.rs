@@ -72,8 +72,10 @@ impl Codec {
             (FUNCTION_GROUP, 0x04) => CONVERTER << 16 | 2,
             // An audio function group.
             (FUNCTION_GROUP, 0x05) => 1,
-            // Widgets: a stereo output converter with a volume control, and a pin with one input.
-            (CONVERTER, 0x09) => 0x0000_040d,
+            // Widgets: a stereo output converter with a volume control and formats of its own, and a pin with one input.
+            (CONVERTER, 0x09) => 0x0000_041d,
+            // Power states D0 to D3, which a function group has to report.
+            (FUNCTION_GROUP | CONVERTER, 0x0f) => 0x0000_000f,
             (SPEAKER, 0x09) => 0x0040_0101,
             // 44.1 and 48 kHz, 16 bits, PCM.
             (FUNCTION_GROUP | CONVERTER, 0x0a) => 0x0002_0060,
