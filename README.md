@@ -40,6 +40,18 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 ./target/release/notvm --kernel artifacts/Image --initrd artifacts/initramfs-virt --cpus 4
 ```
 
+### The app
+
+```sh
+./scripts/build-app.sh && open build/notvm.app
+```
+
+A native macOS app that lists your machines, starts and shuts them down, and sets their cores, memory and screen.
+It also shows the Mac's Wi-Fi networks and paired Bluetooth devices: machines use the Mac's connections, so nothing
+has to be installed inside them. Needs macOS 26 and Xcode.
+
+### The command line
+
 Press `Ctrl-A x` to quit. Add `--timings` to print boot phase times and VM exit counts.
 
 Arch Linux ARM from an NVMe disk:
