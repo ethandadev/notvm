@@ -68,6 +68,14 @@ for library in libtpms/lib/libtpms.0.dylib libusb/lib/libusb-1.0.0.dylib virglre
         echo "warning: /opt/homebrew/opt/$library is missing; the app will not have it" >&2
     fi
 done
+# Nothing in the app may still point outside it, or it would work only on a Mac that has Homebrew.
+for library in "$FRAMEWORKS"/*.dylib; do
+    [ -f "$library" ] || continue
+    if otool -L "$library" | tail -n +2 | awk '{ print $1 }' | grep -v -E '^(@loader_path/|/usr/lib/|/System/)' | grep .; then
+        echo "error: $library depends on a library outside the app (listed above)" >&2
+        exit 1
+    fi
+done
 # Their licences.
 mkdir -p "$APP/Contents/Resources/Licenses"
 for notice in libtpms/LICENSE libusb/COPYING virglrenderer/COPYING libepoxy/COPYING openssl@4/LICENSE.txt; do
