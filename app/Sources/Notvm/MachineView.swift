@@ -6,11 +6,7 @@ struct MachineView: View {
     @State private var showingConsole = false
     @State private var showingAdvanced = false
     @State private var typed = ""
-    @State private var removing = false
-    @State private var stopping = false
     @State private var choosing: Choice?
-    /// Shows the machine that was just made from this one.
-    var open: (UUID) -> Void = { _ in }
 
     private enum Choice { case installer, share, profile }
 
@@ -63,10 +59,10 @@ struct MachineView: View {
                     }
                     HStack {
                         Button("Duplicate") {
-                            Task { if let id = await library.duplicate(machine) { open(id) } }
+                            Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
                         }
                         .disabled(running || library.busy.contains(machine.id))
-                        Button("Remove from list…", role: .destructive) { removing = true }.disabled(running)
+                        Button("Remove…", role: .destructive) { library.removing = machine }.disabled(running)
                     }
                 }
                 Section("Extras") {
@@ -119,16 +115,6 @@ struct MachineView: View {
         }
         .navigationTitle(machine.name)
         .onChange(of: machine) { _, changed in library.update(changed) }
-        .confirmationDialog("Remove “\(machine.name)” from the list?", isPresented: $removing) {
-            Button("Remove", role: .destructive) { library.remove(machine.id) }
-        } message: {
-            Text("The disk image stays where it is.")
-        }
-        .confirmationDialog("Cut the power of “\(machine.name)”?", isPresented: $stopping) {
-            Button("Force stop", role: .destructive) { library.forceStop(machine.id) }
-        } message: {
-            Text("Work that is not saved is lost, as on a real computer.")
-        }
     }
 
     private var header: some View {
@@ -148,7 +134,7 @@ struct MachineView: View {
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
                     if running {
-                        Button("Force stop") { stopping = true }.buttonStyle(.glass)
+                        Button("Force stop") { library.stopping = machine.id }.buttonStyle(.glass)
                         Button("Shut down", systemImage: "power") { library.shutDown(machine.id) }
                             .buttonStyle(.glassProminent)
                     } else {

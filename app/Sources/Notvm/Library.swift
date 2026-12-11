@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// The list of machines and the ones that are running.
 @MainActor
@@ -13,6 +14,18 @@ final class Library {
     private(set) var snapshots: [UUID: [String]] = [:]
     private(set) var busy: Set<UUID> = []
     var problem: String?
+
+    /// What the window shows, and the sheets and questions that menus open.
+    var page: Page?
+    var adding = false
+    var creating = false
+    var removing: Machine?
+    var stopping: UUID?
+
+    var selected: Machine? {
+        guard case .machine(let id) = page else { return nil }
+        return machines.first { $0.id == id }
+    }
 
     private var processes: [UUID: Process] = [:]
     private var inputs: [UUID: Pipe] = [:]
@@ -164,10 +177,64 @@ final class Library {
         return twin.id
     }
 
-    /// Take a machine off the list. Its disk stays where it is.
-    func remove(_ id: UUID) {
+    /// Take a machine off the list. Its disk stays where it is, unless the app made it and `trash` is asked for.
+    func remove(_ id: UUID, trash: Bool = false) {
+        guard !running.contains(id), let machine = machines.first(where: { $0.id == id }) else { return }
+        if trash && owns(machine) {
+            do {
+                // The disk, and what is kept beside it.
+                for suffix in ["", ".nvram", ".tpm", ".snapshots"] {
+                    let file = URL(fileURLWithPath: machine.disk + suffix)
+                    if FileManager.default.fileExists(atPath: file.path) {
+                        try FileManager.default.trashItem(at: file, resultingItemURL: nil)
+                    }
+                }
+            } catch {
+                problem = "Could not move the disk to the Trash: \(error.localizedDescription)"
+                return
+            }
+        }
         machines.removeAll { $0.id == id }
+        if page == .machine(id) { page = machines.first.map { .machine($0.id) } }
         save()
+    }
+
+    /// Whether the app made the disk, rather than being pointed at it.
+    func owns(_ machine: Machine) -> Bool {
+        URL(fileURLWithPath: machine.disk).deletingLastPathComponent().standardizedFileURL == disks.standardizedFileURL
+            && machines.filter { $0.disk == machine.disk }.count == 1
+    }
+
+    func move(_ from: IndexSet, to: Int) {
+        machines.move(fromOffsets: from, toOffset: to)
+        save()
+    }
+
+    /// Files dropped on the window: an installer gets a new machine made for it, anything else is a disk.
+    @discardableResult
+    func accept(_ urls: [URL]) -> Bool {
+        var taken = false
+        for url in urls where !url.hasDirectoryPath {
+            if url.pathExtension.lowercased() == "iso" {
+                let name = url.deletingPathExtension().lastPathComponent
+                let system: Machine.System = name.lowercased().contains("win") ? .windows : .linux
+                if let id = create(name: name, system: system, gigabytes: 64, installer: url) {
+                    page = .machine(id)
+                    taken = true
+                }
+            } else if ["img", "raw"].contains(url.pathExtension.lowercased()) {
+                page = .machine(add(disk: url))
+                taken = true
+            }
+        }
+        return taken
+    }
+
+    /// A snapshot named for the time.
+    func takeSnapshot(of machine: Machine) async {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd_HH.mm.ss"
+        await snapshot("save", formatter.string(from: .now), of: machine)
     }
 
     func log(of id: UUID) -> URL {

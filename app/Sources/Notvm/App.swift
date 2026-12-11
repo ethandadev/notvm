@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 @main
 struct NotvmApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var library = Library()
     @State private var wifi = WiFi()
     @State private var bluetooth = Bluetooth()
@@ -14,8 +15,40 @@ struct NotvmApp: App {
                 .environment(wifi)
                 .environment(bluetooth)
                 .frame(minWidth: 780, minHeight: 520)
+                .onAppear { delegate.library = library }
         }
         .defaultSize(width: 940, height: 660)
+        .commands { MachineCommands(library: library) }
+    }
+}
+
+/// Asks before quitting leaves machines on their own.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var library: Library?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let library, !library.running.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = library.running.count == 1 ? "A machine is running" : "Machines are running"
+        alert.informativeText = "Shut down asks the system inside to turn itself off, and quits once it has."
+        alert.addButton(withTitle: "Shut Down and Quit")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Leave Running")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            library.running.forEach { library.shutDown($0) }
+            Task {
+                // A system may refuse, or ask its user first; the app then stays.
+                for _ in 0..<90 where !library.running.isEmpty { try? await Task.sleep(for: .seconds(1)) }
+                sender.reply(toApplicationShouldTerminate: library.running.isEmpty)
+            }
+            return .terminateLater
+        case .alertThirdButtonReturn:
+            return .terminateNow
+        default:
+            return .terminateCancel
+        }
     }
 }
 
@@ -25,16 +58,50 @@ enum Page: Hashable {
     case bluetooth
 }
 
+struct MachineCommands: Commands {
+    let library: Library
+
+    private var selected: Machine? { library.selected }
+    private var running: Bool { selected.map { library.running.contains($0.id) } ?? false }
+    private var busy: Bool { selected.map { library.busy.contains($0.id) } ?? false }
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Machine…") { library.creating = true }.keyboardShortcut("n")
+            Button("Use an Existing Disk…") { library.adding = true }.keyboardShortcut("o")
+        }
+        CommandMenu("Machine") {
+            Button("Start") { if let selected { library.start(selected) } }
+                .keyboardShortcut("r")
+                .disabled(selected == nil || running || busy)
+            Button("Shut Down") { if let selected { library.shutDown(selected.id) } }
+                .keyboardShortcut(".")
+                .disabled(!running)
+            Button("Force Stop…") { library.stopping = selected?.id }.disabled(!running)
+            Divider()
+            Button("Take Snapshot") {
+                if let machine = selected { Task { await library.takeSnapshot(of: machine) } }
+            }
+            .keyboardShortcut("s")
+            .disabled(selected == nil || running || busy)
+            Button("Duplicate") {
+                if let machine = selected {
+                    Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+                }
+            }
+            .keyboardShortcut("d")
+            .disabled(selected == nil || running || busy)
+        }
+    }
+}
+
 struct ContentView: View {
     @Environment(Library.self) private var library
-    @State private var page: Page?
-    @State private var adding = false
-    @State private var creating = false
 
     var body: some View {
         @Bindable var library = library
         NavigationSplitView {
-            List(selection: $page) {
+            List(selection: $library.page) {
                 Section("Machines") {
                     ForEach(library.machines) { machine in
                         HStack {
@@ -45,7 +112,9 @@ struct ContentView: View {
                             }
                         }
                         .tag(Page.machine(machine.id))
+                        .contextMenu { menu(for: machine) }
                     }
+                    .onMove { library.move($0, to: $1) }
                 }
                 Section("Connections") {
                     Label("Wi-Fi", systemImage: "wifi").tag(Page.wifi)
@@ -55,15 +124,15 @@ struct ContentView: View {
             .navigationSplitViewColumnWidth(min: 190, ideal: 220)
             .toolbar {
                 Menu("Add a machine", systemImage: "plus") {
-                    Button("New machine…") { creating = true }
-                    Button("Use an existing disk…") { adding = true }
+                    Button("New Machine…") { library.creating = true }
+                    Button("Use an Existing Disk…") { library.adding = true }
                 }
             }
         } detail: {
-            switch page {
+            switch library.page {
             case .machine(let id):
                 if let machine = library.machines.first(where: { $0.id == id }) {
-                    MachineView(machine: machine) { page = .machine($0) }.id(id)
+                    MachineView(machine: machine).id(id)
                 } else {
                     empty
                 }
@@ -72,12 +141,36 @@ struct ContentView: View {
             case nil: empty
             }
         }
-        .onAppear { page = page ?? library.machines.first.map { .machine($0.id) } }
-        .fileImporter(isPresented: $adding, allowedContentTypes: [.data, .diskImage]) { result in
-            if case .success(let url) = result { page = .machine(library.add(disk: url)) }
+        .onAppear { library.page = library.page ?? library.machines.first.map { .machine($0.id) } }
+        .dropDestination(for: URL.self) { urls, _ in
+            library.accept(urls)
         }
-        .sheet(isPresented: $creating) {
-            NewMachineView { page = .machine($0) }
+        .fileImporter(isPresented: $library.adding, allowedContentTypes: [.data, .diskImage]) { result in
+            if case .success(let url) = result { library.page = .machine(library.add(disk: url)) }
+        }
+        .sheet(isPresented: $library.creating) {
+            NewMachineView { library.page = .machine($0) }
+        }
+        .confirmationDialog(
+            "Remove “\(library.removing?.name ?? "")” from the list?",
+            isPresented: Binding(get: { library.removing != nil }, set: { if !$0 { library.removing = nil } }),
+            presenting: library.removing
+        ) { machine in
+            Button("Remove") { library.remove(machine.id) }
+            if library.owns(machine) {
+                Button("Remove and Move Disk to Trash", role: .destructive) { library.remove(machine.id, trash: true) }
+            }
+        } message: { machine in
+            Text(library.owns(machine) ? "A disk in the Trash can be taken back out." : "The disk image stays where it is.")
+        }
+        .confirmationDialog(
+            "Cut the power?",
+            isPresented: Binding(get: { library.stopping != nil }, set: { if !$0 { library.stopping = nil } }),
+            presenting: library.stopping
+        ) { id in
+            Button("Force stop", role: .destructive) { library.forceStop(id) }
+        } message: { _ in
+            Text("Work that is not saved is lost, as on a real computer.")
         }
         .alert("notvm", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
         } message: {
@@ -85,14 +178,35 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
+    private func menu(for machine: Machine) -> some View {
+        let running = library.running.contains(machine.id)
+        if running {
+            Button("Shut Down") { library.shutDown(machine.id) }
+            Button("Force Stop…") { library.stopping = machine.id }
+        } else {
+            Button("Start") { library.start(machine) }
+        }
+        Divider()
+        Button("Duplicate") {
+            Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+        }
+        .disabled(running)
+        Button("Show Disk in Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: machine.disk)])
+        }
+        Divider()
+        Button("Remove…", role: .destructive) { library.removing = machine }.disabled(running)
+    }
+
     private var empty: some View {
         ContentUnavailableView {
             Label("No machine", systemImage: "desktopcomputer")
         } description: {
-            Text("Make a new machine, or add a disk image that holds an arm64 system.")
+            Text("Make a new machine, or drop a disk image or an installer here.")
         } actions: {
-            Button("New machine…") { creating = true }
-            Button("Use an existing disk…") { adding = true }
+            Button("New Machine…") { library.creating = true }
+            Button("Use an Existing Disk…") { library.adding = true }
         }
     }
 }

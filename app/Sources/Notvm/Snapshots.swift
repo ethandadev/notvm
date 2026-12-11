@@ -46,11 +46,14 @@ struct SnapshotsView: View {
     /// Spaces become dashes; without a name, the time is one.
     private func take() {
         guard !locked else { return }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd_HH.mm.ss"
         let wanted = name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "-")
-        let chosen = wanted.isEmpty ? formatter.string(from: .now) : wanted
         name = ""
-        Task { await library.snapshot("save", chosen, of: machine) }
+        Task {
+            if wanted.isEmpty {
+                await library.takeSnapshot(of: machine)
+            } else {
+                await library.snapshot("save", wanted, of: machine)
+            }
+        }
     }
 }
