@@ -42,6 +42,13 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
             }
         }
 
+        // A laptop has a lid. This one is open whenever the machine can be seen.
+        Device (LID0)
+        {
+            Name (_HID, EisaId ("PNP0C0D"))
+            Method (_LID, 0, NotSerialized) { Return (One) }
+        }
+
         Device (ADP1)
         {
             Name (_HID, "ACPI0003")

@@ -31,9 +31,10 @@ ACPI OEM IDs and the EFI vendor.
   run in hardware or in the kernel (no exits for ticks).
 - The MIDR part number is an M2 Max value; the host is an M3 Max, so ID-register feature bits and MIDR disagree slightly.
 - Intel NIC/xHCI under an Apple CPU is an unusual pairing (report finding H3).
-- The SMBIOS identity is a Lenovo laptop, but the processor reports itself as Apple's. Real machines do not.
+- The SMBIOS identity is a Lenovo laptop, but the processor reports itself as Apple's. Real machines do not. Calling it a Mac instead would not help:
+  no Apple-processor Mac starts through UEFI and ACPI.
 - Direct boot has no DMI or ACPI at all, which a physical PC would have; use the UEFI path.
-- A laptop identity with no battery, lid, thermal zone or fan.
+- A laptop identity with no fan. (Battery, lid and thermal zone are there.)
 - UEFI variables do not persist across reboots.
 - The screen is a bare framebuffer with no PCI display adapter and no monitor EDID, unlike a physical machine.
 
