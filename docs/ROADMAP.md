@@ -38,7 +38,9 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [ ] ACPI IORT
 - [x] Install and network with the drivers Windows comes with (`--nic usb`)
 - [x] Sound
-- [ ] 3D graphics (there is no arm64 Windows driver for virtio-gpu)
+- [ ] 3D graphics. Microsoft and virtio-win ship no arm64 driver for virtio-gpu. A community one
+  ([viogpu3d](https://github.com/milesbuckton/kvm-guest-drivers-windows), alpha) needs blob resources and Venus, which
+  notvm does not have, and a Windows with Secure Boot off and test signing on
 
 ## Pro features
 - [x] Snapshots and clones (APFS copies, with UEFI variables and TPM state)
