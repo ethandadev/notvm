@@ -75,6 +75,9 @@ struct MachineCommands: Commands {
     private var busy: Bool { selected.map { library.busy.contains($0.id) } ?? false }
 
     var body: some Commands {
+        CommandGroup(after: .help) {
+            Button("Welcome to notvm") { NotificationCenter.default.post(name: .welcome, object: nil) }
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Machine…") { library.creating = true }.keyboardShortcut("n")
             Button("Use an Existing Disk…") { library.adding = true }.keyboardShortcut("o")
@@ -121,6 +124,8 @@ struct MachineCommands: Commands {
 
 struct ContentView: View {
     @Environment(Library.self) private var library
+    @AppStorage(Settings.onboarded) private var onboarded = false
+    @State private var welcoming = false
 
     var body: some View {
         @Bindable var library = library
@@ -169,7 +174,12 @@ struct ContentView: View {
             case nil: empty
             }
         }
-        .onAppear { library.page = library.page ?? library.machines.first.map { .machine($0.id) } }
+        .onAppear {
+            library.page = library.page ?? library.machines.first.map { .machine($0.id) }
+            welcoming = !onboarded
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .welcome)) { _ in welcoming = true }
+        .sheet(isPresented: $welcoming) { OnboardingView() }
         .dropDestination(for: URL.self) { urls, _ in
             library.accept(urls)
         }
@@ -245,4 +255,8 @@ func symbol(_ system: Machine.System) -> String {
     case .linux: "terminal"
     case .custom: "cpu"
     }
+}
+
+extension Notification.Name {
+    static let welcome = Notification.Name("notvm.welcome")
 }
