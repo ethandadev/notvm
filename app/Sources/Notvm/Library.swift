@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 import Observation
 import SwiftUI
 
@@ -494,6 +495,21 @@ final class Library {
 
     private var polling = false
 
+    /// Tell the user a machine has stopped, if they asked to be told and are not looking at the app.
+    private func announceStop(_ id: UUID) {
+        guard Bundle.main.bundleIdentifier != nil, !(NSApp?.isActive ?? true),
+              UserDefaults.standard.object(forKey: Settings.notify) as? Bool ?? true,
+              let name = machines.first(where: { $0.id == id })?.name else { return }
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = name
+            content.body = "The machine has stopped."
+            center.add(UNNotificationRequest(identifier: id.uuidString, content: content, trigger: nil))
+        }
+    }
+
     /// Make a raw disk bigger. The system inside must then be told to use the room.
     func grow(_ machine: Machine, toGigabytes size: Int) {
         guard !running.contains(machine.id), URL(fileURLWithPath: machine.disk).pathExtension != "ndisk" else { return }
@@ -543,6 +559,7 @@ final class Library {
             for id in running.subtracting(found) {
                 since[id] = nil
                 usage[id] = nil
+                announceStop(id)
             }
             running = found
         }
