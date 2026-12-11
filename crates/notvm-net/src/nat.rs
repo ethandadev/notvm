@@ -30,6 +30,8 @@ struct TcpState {
     our_seq: u32,
     acked: u32,
     win: u32,
+    /// How far the guest's window field is shifted: zero unless both ends agreed to scale.
+    shift: u8,
     connected: bool,
     /// Opened from the host through a forwarded port, so the guest answers our SYN.
     inbound: bool,
@@ -69,6 +71,29 @@ fn host_resolver() -> Ipv4Addr {
 }
 
 const MSS_OPTION: [u8; 4] = [2, 4, (MSS >> 8) as u8, MSS as u8];
+/// By how many bits our window is scaled, for a guest that offers to scale: about a megabyte.
+const WINDOW_SHIFT: u8 = 4;
+/// The most sent to the guest without its acknowledgement. Some adapters and drivers hold acknowledgements back, so
+/// more than 64 KiB has to be on the way for a fast download.
+const MAX_IN_FLIGHT: u32 = 512 << 10;
+
+/// The window scale a SYN offers, from its options.
+fn offered_scale(mut options: &[u8]) -> Option<u8> {
+    while let [kind, rest @ ..] = options {
+        match (kind, rest) {
+            (0, _) => break,
+            (1, _) => options = rest,
+            (_, [length, ..]) if (2..=options.len()).contains(&(*length as usize)) => {
+                if let (3, 3) = (kind, length) {
+                    return Some(options[2].min(14));
+                }
+                options = &options[*length as usize..];
+            }
+            _ => break,
+        }
+    }
+    None
+}
 
 fn initial_seq() -> u32 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()
@@ -327,7 +352,7 @@ impl Nat {
 
         let Some(flow) = flow else {
             if flags & TCP_SYN != 0 && flags & TCP_ACK == 0 {
-                self.tcp_connect(key, seq);
+                self.tcp_connect(key, seq, offered_scale(&p[20..doff]));
             } else if flags & TCP_RST == 0 {
                 let adv = payload.len() as u32 + (flags & (TCP_SYN | TCP_FIN) != 0) as u32;
                 self.emit_tcp(
@@ -343,6 +368,8 @@ impl Nat {
         };
 
         let mut st = flow.st.lock().unwrap();
+        // A SYN's own window is never scaled.
+        let win = if flags & TCP_SYN == 0 { win << st.shift } else { win };
         if !st.connected {
             if !st.inbound {
                 return; // SYN retransmit while connecting
@@ -428,13 +455,14 @@ impl Nat {
         }
     }
 
-    fn tcp_connect(&self, key: TcpKey, guest_isn: u32) {
+    fn tcp_connect(&self, key: TcpKey, guest_isn: u32, scale: Option<u8>) {
         let flow = Arc::new(Flow {
             st: Mutex::new(TcpState {
                 g_next: guest_isn.wrapping_add(1),
                 our_seq: 0,
                 acked: 0,
                 win: 65535,
+                shift: scale.unwrap_or(0),
                 connected: false,
                 inbound: false,
                 fin_sent: false,
@@ -466,7 +494,11 @@ impl Nat {
                 st.our_seq = isn.wrapping_add(1);
                 st.acked = st.our_seq;
                 st.connected = true;
-                me.emit_tcp(&key, isn, st.g_next, TCP_SYN | TCP_ACK, &MSS_OPTION, &[]);
+                let mut options = MSS_OPTION.to_vec();
+                if scale.is_some() {
+                    options.extend_from_slice(&[1, 3, 3, WINDOW_SHIFT]);
+                }
+                me.emit_tcp(&key, isn, st.g_next, TCP_SYN | TCP_ACK, &options, &[]);
             }
             me.tcp_reader(key, flow, stream);
         });
@@ -485,6 +517,7 @@ impl Nat {
                 our_seq: isn.wrapping_add(1),
                 acked: isn,
                 win: 0,
+                shift: 0,
                 connected: false,
                 inbound: true,
                 fin_sent: false,
@@ -534,15 +567,20 @@ impl Nat {
                         return;
                     }
                     let in_flight = st.our_seq.wrapping_sub(st.acked);
-                    let room = st.win.saturating_sub(in_flight) as usize;
+                    let room = st.win.min(MAX_IN_FLIGHT).saturating_sub(in_flight) as usize;
                     if room == 0 {
                         st = flow.cv.wait(st).unwrap();
                         continue;
                     }
                     let (now, later) = data.split_at(room.min(data.len()));
-                    self.emit_tcp(&key, st.our_seq, st.g_next, TCP_PSH | TCP_ACK, &[], now);
-                    st.our_seq = st.our_seq.wrapping_add(now.len() as u32);
+                    let (seq, g_next) = (st.our_seq, st.g_next);
+                    st.our_seq = seq.wrapping_add(now.len() as u32);
                     data = later;
+                    // Sending can wait for the adapter, which can wait for the guest, whose acknowledgements need
+                    // this lock.
+                    drop(st);
+                    self.emit_tcp(&key, seq, g_next, TCP_PSH | TCP_ACK, &[], now);
+                    st = flow.st.lock().unwrap();
                 }
             } else {
                 if !st.closed {
@@ -676,6 +714,15 @@ mod tests {
         assert_eq!(b[0], 2);
         assert_eq!(&b[16..20], &GUEST_IP.octets());
         assert_eq!(&b[4..8], &[1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn window_scale_is_read_from_the_options() {
+        assert_eq!(offered_scale(&[2, 4, 5, 0xb4, 1, 3, 3, 7]), Some(7));
+        assert_eq!(offered_scale(&[3, 3, 20]), Some(14));
+        for none in [&[][..], &[2, 4, 5, 0xb4], &[0, 3, 3, 7], &[3, 3], &[8, 0, 3, 3, 7], &[8, 200]] {
+            assert_eq!(offered_scale(none), None, "{none:?}");
+        }
     }
 
     #[test]
