@@ -113,3 +113,34 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(DiskSpace(disk.path)?.size == 2 << 30)
     #expect(library.problem != nil)
 }
+
+@Test @MainActor func droppedFilesBecomeMachinesAndRemovingTrashesWhatTheAppMade() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("drop-\(getpid())")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let iso = dir.appendingPathComponent("Windows11.iso")
+    let img = dir.appendingPathComponent("old.img")
+    let note = dir.appendingPathComponent("notes.txt")
+    for file in [iso, img, note] { try Data(count: 4).write(to: file) }
+    #expect(library.accept([note]) == false)
+    #expect(library.accept([dir]) == false)
+    #expect(library.accept([iso]))
+    #expect(library.machines.last?.system == .windows)
+    #expect(library.machines.last?.installer == iso.path)
+    let made = try #require(library.machines.last)
+    #expect(library.owns(made))
+    #expect(library.accept([img]))
+    let pointed = try #require(library.machines.last)
+    #expect(!library.owns(pointed))
+    // Removing a disk that was only pointed at leaves the file alone, even when asked to trash it.
+    library.remove(pointed.id, trash: true)
+    #expect(FileManager.default.fileExists(atPath: img.path))
+    // One the app made goes to the Trash with what sits beside it.
+    try Data(count: 1).write(to: URL(fileURLWithPath: made.disk + ".nvram"))
+    library.remove(made.id, trash: true)
+    #expect(!FileManager.default.fileExists(atPath: made.disk))
+    #expect(!FileManager.default.fileExists(atPath: made.disk + ".nvram"))
+    #expect(library.machines.isEmpty)
+}
