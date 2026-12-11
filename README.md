@@ -56,6 +56,8 @@ shows them side by side, and a machine can start when the app opens or fill the 
 
 The first time the app opens it walks you through what it does, what the system you want to run needs, and a few
 choices (menu bar, keeping the Mac awake, notices when a machine stops); **Help ▸ Welcome to notvm** shows it again.
+**Get an Installer** fetches Debian, Ubuntu Server or Fedora Server for arm64 from their own servers, checks the
+checksum where one is published, and makes a machine ready to install (Windows: it links to Microsoft's page).
 A stopped machine's raw disk can be made bigger from its page, and the dock icon shows how many machines run.
 
 A native macOS app that makes and lists your machines, starts and shuts them down, and sets their cores, memory and
