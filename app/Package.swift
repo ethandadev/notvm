@@ -5,7 +5,8 @@ let package = Package(
     name: "Notvm",
     platforms: [.macOS(.v26)],
     targets: [
-        .executableTarget(name: "Notvm", path: "Sources/Notvm")
+        .executableTarget(name: "Notvm", path: "Sources/Notvm"),
+        .testTarget(name: "NotvmTests", dependencies: ["Notvm"], path: "Tests/NotvmTests"),
     ],
     swiftLanguageModes: [.v5]
 )
