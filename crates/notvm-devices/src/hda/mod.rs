@@ -34,6 +34,7 @@ const SDSTS: usize = SD + 0x03;
 const SDLPIB: usize = SD + 0x04;
 const SDCBL: usize = SD + 0x08;
 const SDLVI: usize = SD + 0x0c;
+const SDFIFOS: usize = SD + 0x10;
 const SDFMT: usize = SD + 0x12;
 const SDBDPL: usize = SD + 0x18;
 const REGISTERS: usize = 0xa0;
@@ -95,6 +96,8 @@ impl State {
         self.regs[0x03] = 1;
         self.set16(0x04, 0x3c);
         self.set16(0x06, 0x1d);
+        // The stream's FIFO. Windows does not start a stream that has none.
+        self.set16(SDFIFOS, 0x100);
         // 256 entries, the only size.
         self.regs[CORBSIZE] = 0x42;
         self.regs[RIRBSIZE] = 0x42;
@@ -263,7 +266,7 @@ impl State {
             // Read-only.
             0x00..=0x07 | CORBSIZE | RIRBSIZE => {}
             _ if (INTSTS..INTSTS + 4).contains(&at) => {}
-            _ if (SDLPIB..SDLPIB + 4).contains(&at) => {}
+            _ if (SDLPIB..SDLPIB + 4).contains(&at) || (SDFIFOS..SDFIFOS + 2).contains(&at) => {}
             // Setting the top bit sets the write pointer back to the start.
             _ if at == RIRBWP + 1 && value & 0x80 != 0 => self.set16(RIRBWP, 0),
             RIRBWP => {}
