@@ -4,6 +4,7 @@ pub mod e1000;
 #[cfg(test)]
 mod fuzz;
 pub mod hda;
+pub mod irqline;
 pub mod libusb;
 pub mod nvme;
 pub mod pci;

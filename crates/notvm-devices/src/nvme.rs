@@ -1,6 +1,7 @@
 //! NVMe 1.4 controller backed by a raw disk image file.
 //!
 //! Single namespace, 512-byte LBAs, PRP transfers, admin + I/O queues, legacy INTx interrupts.
+use crate::irqline::Line;
 use crate::pci::{PciConfig, PciFunction};
 use notvm_core::mem::GuestRam;
 use notvm_hv::Gic;
@@ -51,7 +52,6 @@ pub struct Nvme {
     ram: Arc<GuestRam>,
     disk: File,
     blocks: u64,
-    intid: u32,
     serial: String,
     model: String,
     // registers
@@ -63,7 +63,7 @@ pub struct Nvme {
     intms: u32,
     sqs: [Sq; MAX_QUEUES],
     cqs: [Cq; MAX_QUEUES],
-    irq_level: bool,
+    line: Line,
 }
 
 impl Nvme {
@@ -145,7 +145,6 @@ impl Nvme {
             ram,
             disk,
             blocks,
-            intid,
             serial: serial.into(),
             model: model.into(),
             cc: 0,
@@ -156,7 +155,7 @@ impl Nvme {
             intms: 0,
             sqs: [Sq::default(); MAX_QUEUES],
             cqs: [Cq::default(); MAX_QUEUES],
-            irq_level: false,
+            line: Line::new(move |level| Gic::set_spi(intid, level)),
         })
     }
 
@@ -178,10 +177,7 @@ impl Nvme {
     fn update_irq(&mut self) {
         let pending = self.cqs.iter().any(|c| c.active && c.ien && c.head != c.tail);
         let level = pending && self.intms == 0;
-        if level != self.irq_level {
-            self.irq_level = level;
-            Gic::set_spi(self.intid, level);
-        }
+        self.line.set(level);
     }
 
     // ---- PRP helpers ----
@@ -515,6 +511,7 @@ impl PciFunction for Nvme {
             }
             0x10 => {
                 self.intms &= !(val as u32);
+                self.line.unmasked();
                 self.update_irq();
             }
             0x14 => {
@@ -634,7 +631,7 @@ mod tests {
         ram.write(0x4000_0000, &[0x0c]); // asynchronous event request; nothing ever happens to this drive
         n.bar_write(0, 0x1000, 4, 1);
         assert_eq!(n.cqs[0].tail, 0);
-        assert!(!n.irq_level);
+        assert!(!n.line.level());
     }
 
     #[test]
@@ -649,11 +646,11 @@ mod tests {
         n.bar_write(0, 0x30, 8, 0x4000_1000);
         n.bar_write(0, 0x14, 4, 1);
         n.bar_write(0, 0x1000, 4, 1); // one admin command, so one completion waits
-        assert!(n.irq_level);
+        assert!(n.line.level());
         n.bar_write(0, 0x0c, 4, 1); // an interrupt handler masks before it deals with the queue
-        assert!(!n.irq_level);
+        assert!(!n.line.level());
         n.bar_write(0, 0x10, 4, 1);
-        assert!(n.irq_level);
+        assert!(n.line.level());
     }
 
     #[test]
