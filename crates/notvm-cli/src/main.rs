@@ -1,5 +1,6 @@
 mod config;
 mod control;
+mod img;
 mod snapshot;
 mod supervisor;
 
@@ -12,6 +13,7 @@ use notvm_devices::balloon;
 use notvm_devices::e1000::E1000;
 use notvm_devices::flash::Flash;
 use notvm_devices::hda::Hda;
+use notvm_devices::image::Image;
 use notvm_devices::nvme::Nvme;
 use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO_BASE, MMIO_SIZE};
 use notvm_devices::pl011::Pl011;
@@ -77,9 +79,10 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
+    eprintln!("       notvm img create|convert|info ...");
     eprintln!("       notvm ps");
     eprintln!("       notvm ctl <disk> status|shutdown|stop|resize <width>x<height>");
     std::process::exit(2);
@@ -295,6 +298,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("snapshot") => snapshot::command(&arguments[1..]),
         Some("ps") => control::list(),
         Some("ctl") => control::command(&arguments[1..]),
+        Some("img") => img::command(&arguments[1..]),
         // The file's options come first, so that those after it on the command line override them.
         Some("run") => {
             let path = arguments.get(1).cloned().unwrap_or_else(|| usage());
@@ -401,7 +405,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let file = if args.disposable { supervisor::inherited_disk()? } else { snapshot::open_locked(path.as_ref())? };
         let nvme = Nvme::new(
             ram.clone(),
-            file,
+            Image::open(file, path.as_ref()).map_err(|e| format!("{path}: {e}"))?,
             32 + boot::PCIE_NVME_SPI,
             Gic::send_msi,
             &args.profile.disk_model,

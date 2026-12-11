@@ -1,14 +1,12 @@
-//! NVMe 1.4 controller backed by a raw disk image file.
+//! NVMe 1.4 controller backed by a disk image (see `image`).
 //!
 //! Single namespace, 512-byte LBAs, PRP transfers, admin + I/O queues, legacy INTx interrupts.
+use crate::image::Image;
 use crate::irqline::Line;
 use crate::msix::Msix;
 use crate::pci::{PciConfig, PciFunction};
 use notvm_core::mem::GuestRam;
 use notvm_hv::Gic;
-use std::fs::File;
-use std::os::unix::fs::FileExt;
-use std::os::unix::io::AsRawFd;
 use std::sync::Arc;
 
 const PAGE: u64 = 4096;
@@ -58,7 +56,7 @@ const CSTS_SHST_COMPLETE: u32 = 2 << 2;
 pub struct Nvme {
     cfg: PciConfig,
     ram: Arc<GuestRam>,
-    disk: File,
+    disk: Image,
     blocks: u64,
     serial: String,
     model: String,
@@ -78,54 +76,6 @@ pub struct Nvme {
 }
 
 impl Nvme {
-    /// Read from the backing file; anything past its end reads as zeros.
-    fn read_sparse(&self, buf: &mut [u8], off: u64) -> bool {
-        let mut done = 0;
-        while done < buf.len() {
-            match self.disk.read_at(&mut buf[done..], off + done as u64) {
-                Ok(0) => {
-                    buf[done..].fill(0);
-                    return true;
-                }
-                Ok(n) => done += n,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(_) => return false,
-            }
-        }
-        true
-    }
-
-    /// Have what was written so far reach the drive before anything written later, so that a guest's filesystem
-    /// is whole after the Mac crashes or loses power. A guest that flushes expects at least this. Waiting for the
-    /// drive's own cache too (`F_FULLFSYNC`) takes tens of milliseconds each time; macOS offers the barrier for this.
-    fn barrier(&self) -> bool {
-        // SAFETY: an open descriptor, and a command that takes no argument.
-        if unsafe { libc::fcntl(self.disk.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
-            return true;
-        }
-        // Not every filesystem has barriers.
-        self.disk.sync_all().is_ok()
-    }
-
-    /// Give the space of `len` bytes at `off` back to the host (TRIM). Only whole host blocks can be freed, and
-    /// the guest does not rely on the rest reading as anything in particular.
-    fn punch(&self, off: u64, len: u64) -> bool {
-        let Ok(file_len) = self.disk.metadata().map(|m| m.len()) else { return false };
-        let start = off.next_multiple_of(PAGE);
-        let end = (off + len).min(file_len) / PAGE * PAGE;
-        if start >= end {
-            return true;
-        }
-        let hole = libc::fpunchhole_t {
-            fp_flags: 0,
-            reserved: 0,
-            fp_offset: start as libc::off_t,
-            fp_length: (end - start) as libc::off_t,
-        };
-        // SAFETY: the structure is the one this request takes, and the descriptor is open.
-        unsafe { libc::fcntl(self.disk.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 }
-    }
-
     /// Dataset management: only deallocation does anything, the other hints may be ignored.
     fn manage_dataset(&mut self, cmd: &[u8; 64]) -> (u16, u16, u32) {
         if Self::dw(cmd, 1) != 1 {
@@ -145,7 +95,7 @@ impl Nvme {
                 return (0, SC_LBA_RANGE, 0);
             }
             // A host file system that cannot free space is no reason to fail the guest.
-            let _ = self.punch(slba * LBA, nlb * LBA);
+            self.disk.discard(slba * LBA, nlb * LBA);
         }
         (0, SC_OK, 0)
     }
@@ -154,14 +104,17 @@ impl Nvme {
     /// unwritten blocks read as zeros and writes extend it.
     pub fn new(
         ram: Arc<GuestRam>,
-        disk: File,
+        disk: impl Into<Image>,
         intid: u32,
         send_message: impl Fn(u64, u32) + Send + 'static,
         model: &str,
         serial: &str,
         nominal_bytes: u64,
     ) -> std::io::Result<Nvme> {
-        let blocks = disk.metadata()?.len().max(nominal_bytes) / LBA;
+        let disk = disk.into();
+        // A raw file grows as it is written to, so it can pass for a larger disk than it is yet.
+        let size = disk.size()?;
+        let blocks = if disk.grows() { size.max(nominal_bytes) } else { size } / LBA;
         let mut cfg = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
         cfg.add_bar64(0, 0x4000);
         cfg.add_msix(MAX_QUEUES as u16, 0, MSIX_TABLE as u32, MSIX_PENDING as u32);
@@ -450,7 +403,7 @@ impl Nvme {
 
     fn io(&mut self, cmd: &[u8; 64]) -> (u16, u16, u32) {
         match cmd[0] {
-            0x00 => (0, if self.barrier() { SC_OK } else { SC_INTERNAL }, 0), // flush
+            0x00 => (0, if self.disk.flush().is_ok() { SC_OK } else { SC_INTERNAL }, 0), // flush
             op @ (0x01 | 0x02) => {
                 let slba = Self::qw(cmd, 10);
                 let nlb = (Self::dw(cmd, 12) & 0xffff) as u64 + 1;
@@ -461,16 +414,16 @@ impl Nvme {
                 let (prp1, prp2) = (Self::qw(cmd, 6), Self::qw(cmd, 8));
                 if op == 0x02 {
                     let mut buf = vec![0u8; len];
-                    if !self.read_sparse(&mut buf, slba * LBA) || !self.copy_to_guest(prp1, prp2, &buf) {
+                    if self.disk.read(&mut buf, slba * LBA).is_err() || !self.copy_to_guest(prp1, prp2, &buf) {
                         return (0, 0x04, 0); // data transfer error
                     }
                 } else {
                     let Some(buf) = self.copy_from_guest(prp1, prp2, len) else { return (0, 0x04, 0) };
-                    if self.disk.write_all_at(&buf, slba * LBA).is_err() {
+                    if self.disk.write(&buf, slba * LBA).is_err() {
                         return (0, 0x04, 0);
                     }
                     // Force Unit Access: this write itself is to be on the drive, as a journal's commit record is.
-                    if Self::dw(cmd, 12) & FUA != 0 && !self.barrier() {
+                    if Self::dw(cmd, 12) & FUA != 0 && self.disk.flush().is_err() {
                         return (0, SC_INTERNAL, 0);
                     }
                 }
@@ -587,7 +540,7 @@ impl PciFunction for Nvme {
                 }
                 // CC.SHN: shutdown notification. Make the data durable, then report CSTS.SHST = complete.
                 if self.cc & CC_SHN != 0 {
-                    let _ = self.disk.sync_data();
+                    let _ = self.disk.flush();
                     self.csts |= CSTS_SHST_COMPLETE;
                 }
             }
@@ -633,6 +586,13 @@ impl PciFunction for Nvme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
+    use std::os::unix::fs::FileExt;
+
+    fn sync(n: &Nvme) {
+        let Image::Raw(file) = &n.disk else { unreachable!() };
+        file.sync_all().unwrap();
+    }
 
     #[test]
     fn deallocated_blocks_are_given_back_to_the_host() {
@@ -656,10 +616,10 @@ mod tests {
         cmd[24..32].copy_from_slice(&0x4000_0000u64.to_le_bytes());
         cmd[44] = 1 << 2; // deallocate
         assert_eq!(n.io(&cmd), (0, SC_OK, 0));
-        n.disk.sync_all().unwrap();
+        sync(&n);
         assert!(used() < before);
         let mut back = vec![0u8; 1 << 20];
-        assert!(n.read_sparse(&mut back, 0));
+        n.disk.read(&mut back, 0).unwrap();
         assert!(back[..256 << 10].iter().all(|&b| b == 0xab));
         assert!(back[256 << 10..768 << 10].iter().all(|&b| b == 0));
         assert!(back[768 << 10..].iter().all(|&b| b == 0xab));

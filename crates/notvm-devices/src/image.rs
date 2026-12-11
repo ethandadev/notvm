@@ -1,0 +1,720 @@
+//! Disk images: raw files, and notvm's own copy-on-write format (`.ndisk`), which holds only what was written and
+//! may sit on top of another image that it never changes.
+//!
+//! The format, little-endian: a header in the first cluster, then a table with one 64-bit entry for each cluster of
+//! the disk, then the clusters. An entry is the file offset of the cluster's data, or [`ABSENT`] (read from the image
+//! underneath, or zeros), or [`ZEROS`] (discarded).
+//!
+//! Like a drive with a write cache, an image keeps its new table entries in memory until a flush, which puts the data
+//! on the disk first and the entries after it. What a crash loses had not been flushed.
+//!
+//! The format is picked by the file's name, never by looking inside: a guest can write anything it likes to a raw
+//! disk, including a header that names a file of the host's.
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::{self, Error, ErrorKind};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{FileExt, MetadataExt};
+use std::path::{Path, PathBuf};
+
+pub const EXTENSION: &str = "ndisk";
+const MAGIC: &[u8; 8] = b"NOTVMDSK";
+const VERSION: u32 = 1;
+const CLUSTER: u64 = 64 << 10;
+const ABSENT: u64 = 0;
+const ZEROS: u64 = 1;
+/// The table starts after the header's cluster.
+const TABLE: u64 = CLUSTER;
+/// Entries written to the table together.
+const PAGE_ENTRIES: usize = 512;
+const MAX_SIZE: u64 = 8 << 40;
+/// Images under images.
+const MAX_DEPTH: usize = 8;
+const HOST_PAGE: u64 = 4096;
+
+pub enum Image {
+    Raw(File),
+    Cow(Box<Cow>),
+}
+
+impl From<File> for Image {
+    fn from(file: File) -> Image {
+        Image::Raw(file)
+    }
+}
+
+pub struct Cow {
+    file: File,
+    size: u64,
+    table: Vec<u64>,
+    /// Pages of the table that differ from the file's.
+    dirty: BTreeSet<usize>,
+    /// Where the next cluster goes if none is free.
+    end: u64,
+    free: Vec<u64>,
+    /// Freed, but the table on disk may still point at them until the next flush.
+    freed: Vec<u64>,
+    under: Option<Box<Image>>,
+}
+
+/// What an image says about itself.
+pub struct Info {
+    pub size: u64,
+    pub backing: Option<PathBuf>,
+}
+
+pub fn is_cow(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
+}
+
+/// Read until `buf` is full; anything past the end of the file reads as zeros.
+fn read_zero_filled(file: &File, buf: &mut [u8], off: u64) -> io::Result<()> {
+    let mut done = 0;
+    while done < buf.len() {
+        match file.read_at(&mut buf[done..], off + done as u64) {
+            Ok(0) => break,
+            Ok(n) => done += n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    buf[done..].fill(0);
+    Ok(())
+}
+
+/// The next offset at or after `off` that is not in a hole of the file.
+fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
+    let Ok(from) = libc::off_t::try_from(off) else { return Ok(None) };
+    // SAFETY: an open descriptor. Every other access to the file is at an explicit offset, so moving it is harmless.
+    let at = unsafe { libc::lseek(file.as_raw_fd(), from, libc::SEEK_DATA) };
+    if at >= 0 {
+        return Ok(Some(at as u64));
+    }
+    match Error::last_os_error() {
+        e if e.raw_os_error() == Some(libc::ENXIO) => Ok(None),
+        // A filesystem that cannot tell: everything up to the end may be data.
+        e if e.raw_os_error() == Some(libc::EINVAL) => Ok((off < file.metadata()?.len()).then_some(off)),
+        e => Err(e),
+    }
+}
+
+/// Have what was written so far reach the drive before anything written later. Waiting for the drive's own cache too
+/// (`F_FULLFSYNC`) takes tens of milliseconds each time; macOS offers the barrier for this.
+fn barrier(file: &File) -> io::Result<()> {
+    // SAFETY: an open descriptor, and a command that takes no argument.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
+        return Ok(());
+    }
+    // Not every filesystem has barriers.
+    file.sync_all()
+}
+
+/// Give the whole host blocks inside `[off, off+len)` back to the host, where its filesystem can.
+fn punch(file: &File, off: u64, len: u64) {
+    let Ok(file_len) = file.metadata().map(|m| m.len()) else { return };
+    let start = off.next_multiple_of(HOST_PAGE);
+    let end = off.saturating_add(len).min(file_len) / HOST_PAGE * HOST_PAGE;
+    if start >= end {
+        return;
+    }
+    let hole = libc::fpunchhole_t {
+        fp_flags: 0,
+        reserved: 0,
+        fp_offset: start as libc::off_t,
+        fp_length: (end - start) as libc::off_t,
+    };
+    // SAFETY: the structure is the one this request takes, and the descriptor is open.
+    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) };
+}
+
+fn invalid(what: &str) -> Error {
+    Error::new(ErrorKind::InvalidData, what.to_string())
+}
+
+/// The backing file's length and time of last change, to notice that it was written to since.
+fn stamp(path: &Path) -> io::Result<(u64, i64)> {
+    let meta = std::fs::metadata(path)?;
+    Ok((meta.len(), meta.mtime()))
+}
+
+struct Header {
+    size: u64,
+    backing: Option<PathBuf>,
+    backing_stamp: (u64, i64),
+}
+
+impl Header {
+    fn read(file: &File) -> io::Result<Header> {
+        let mut h = vec![0; HOST_PAGE as usize];
+        read_zero_filled(file, &mut h, 0)?;
+        let u32_at = |at: usize| u32::from_le_bytes(h[at..at + 4].try_into().unwrap());
+        let u64_at = |at: usize| u64::from_le_bytes(h[at..at + 8].try_into().unwrap());
+        if &h[..8] != MAGIC || u32_at(8) != VERSION || u32_at(12) as u64 != CLUSTER {
+            return Err(invalid("not a notvm disk image of a version this notvm reads"));
+        }
+        let size = u64_at(16);
+        if size == 0 || size > MAX_SIZE || !size.is_multiple_of(512) {
+            return Err(invalid("the image's size is not believable"));
+        }
+        let length = u32_at(40) as usize;
+        let backing = match h.get(44..44 + length) {
+            Some([]) => None,
+            Some(name) => Some(PathBuf::from(std::str::from_utf8(name).map_err(|_| invalid("bad backing name"))?)),
+            None => return Err(invalid("bad backing name")),
+        };
+        Ok(Header { size, backing, backing_stamp: (u64_at(24), u64_at(32) as i64) })
+    }
+
+    fn write(&self, file: &File) -> io::Result<()> {
+        let name = self.backing.as_ref().map_or("", |p| p.to_str().unwrap_or(""));
+        if self.backing.is_some() && name.is_empty() || 44 + name.len() > HOST_PAGE as usize {
+            return Err(invalid("the backing file's path is too long or not text"));
+        }
+        let mut h = Vec::with_capacity(44 + name.len());
+        h.extend_from_slice(MAGIC);
+        h.extend_from_slice(&VERSION.to_le_bytes());
+        h.extend_from_slice(&(CLUSTER as u32).to_le_bytes());
+        h.extend_from_slice(&self.size.to_le_bytes());
+        h.extend_from_slice(&self.backing_stamp.0.to_le_bytes());
+        h.extend_from_slice(&self.backing_stamp.1.to_le_bytes());
+        h.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        h.extend_from_slice(name.as_bytes());
+        file.write_all_at(&h, 0)
+    }
+}
+
+/// A backing file named in an image is found from the image's own directory.
+fn beside(image: &Path, name: &Path) -> PathBuf {
+    image.parent().map_or_else(|| name.to_path_buf(), |dir| dir.join(name))
+}
+
+pub fn info(path: &Path) -> io::Result<Info> {
+    let file = File::open(path)?;
+    if !is_cow(path) {
+        return Ok(Info { size: file.metadata()?.len(), backing: None });
+    }
+    let header = Header::read(&file)?;
+    Ok(Info { size: header.size, backing: header.backing })
+}
+
+/// Make a new, empty image of `size` bytes at `path`, on top of `backing` if one is given. `backing` is stored as it
+/// is written, so a relative one is found from `path`'s directory.
+pub fn create(path: &Path, size: u64, backing: Option<&Path>) -> io::Result<()> {
+    if !is_cow(path) {
+        return Err(invalid("the name of a notvm disk image ends in .ndisk"));
+    }
+    if size == 0 || size > MAX_SIZE {
+        return Err(invalid("the size must be between 1 byte and 8 TiB"));
+    }
+    let backing_stamp = match backing {
+        Some(b) => stamp(&beside(path, b))?,
+        None => (0, 0),
+    };
+    let size = size.next_multiple_of(CLUSTER);
+    let file = File::options().write(true).create_new(true).open(path)?;
+    let header = Header { size, backing: backing.map(Path::to_path_buf), backing_stamp };
+    let written = header.write(&file).and_then(|()| file.set_len(data_start(size)));
+    if written.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    written
+}
+
+fn clusters(size: u64) -> usize {
+    size.div_ceil(CLUSTER) as usize
+}
+
+fn data_start(size: u64) -> u64 {
+    (TABLE + clusters(size) as u64 * 8).next_multiple_of(CLUSTER)
+}
+
+impl Image {
+    /// Open `path` for reading and writing. `file` is the open (and locked) file, which may be a copy of the one at
+    /// `path`; a backing file is looked for beside `path`.
+    pub fn open(file: File, path: &Path) -> io::Result<Image> {
+        Image::open_at_depth(file, path, 0)
+    }
+
+    fn open_at_depth(file: File, path: &Path, depth: usize) -> io::Result<Image> {
+        if !is_cow(path) {
+            return Ok(Image::Raw(file));
+        }
+        let header = Header::read(&file)?;
+        let under = match &header.backing {
+            None => None,
+            Some(_) if depth >= MAX_DEPTH => return Err(invalid("too many images on top of each other")),
+            Some(name) => {
+                let at = beside(path, name);
+                let fail = |e: Error| Error::new(e.kind(), format!("the image underneath, {}: {e}", at.display()));
+                if stamp(&at).map_err(fail)? != header.backing_stamp {
+                    return Err(invalid(&format!(
+                        "{} was changed after {} was put on top of it, which no longer fits it",
+                        at.display(),
+                        path.display()
+                    )));
+                }
+                let below = File::open(&at).map_err(fail)?;
+                // Shared with other images on top of it, and not with a machine that would write to it.
+                below.try_lock_shared().map_err(|_| invalid(&format!("{} is in use", at.display())))?;
+                Some(Box::new(Image::open_at_depth(below, &at, depth + 1)?))
+            }
+        };
+        let mut bytes = vec![0; clusters(header.size) * 8];
+        read_zero_filled(&file, &mut bytes, TABLE)?;
+        let table: Vec<u64> = bytes.as_chunks::<8>().0.iter().map(|&e| u64::from_le_bytes(e)).collect();
+        let start = data_start(header.size);
+        let end = file.metadata()?.len().max(start).next_multiple_of(CLUSTER);
+        let mut used = BTreeSet::new();
+        for &entry in table.iter().filter(|&&e| e != ABSENT && e != ZEROS) {
+            if entry < start || entry >= end || !entry.is_multiple_of(CLUSTER) || !used.insert(entry) {
+                return Err(invalid("the image's table is damaged"));
+            }
+        }
+        // Whatever nothing points at is free, including what a crash left behind.
+        let free = (start..end).step_by(CLUSTER as usize).filter(|at| !used.contains(at)).collect();
+        Ok(Image::Cow(Box::new(Cow {
+            file,
+            size: header.size,
+            table,
+            dirty: BTreeSet::new(),
+            end,
+            free,
+            freed: Vec::new(),
+            under,
+        })))
+    }
+
+    /// The size of the disk this holds.
+    pub fn size(&self) -> io::Result<u64> {
+        match self {
+            Image::Raw(file) => Ok(file.metadata()?.len()),
+            Image::Cow(cow) => Ok(cow.size),
+        }
+    }
+
+    /// Whether the disk can be larger than [`Image::size`] says: a raw file grows as it is written to.
+    pub fn grows(&self) -> bool {
+        matches!(self, Image::Raw(_))
+    }
+
+    /// Where the next byte at or after `off` is that may not be zero, if there is one: what lets a mostly empty disk
+    /// be copied without reading all of it.
+    pub fn next_data(&self, off: u64) -> io::Result<Option<u64>> {
+        match self {
+            Image::Raw(file) => next_in_file(file, off),
+            Image::Cow(cow) => cow.next_data(off),
+        }
+    }
+
+    /// Read from the disk; anything never written reads as zeros.
+    pub fn read(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
+        match self {
+            Image::Raw(file) => read_zero_filled(file, buf, off),
+            Image::Cow(cow) => cow.read(buf, off),
+        }
+    }
+
+    pub fn write(&mut self, buf: &[u8], off: u64) -> io::Result<()> {
+        match self {
+            Image::Raw(file) => file.write_all_at(buf, off),
+            Image::Cow(cow) => cow.write(buf, off),
+        }
+    }
+
+    /// Everything written so far reaches the drive before anything written from now on.
+    pub fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Image::Raw(file) => barrier(file),
+            Image::Cow(cow) => cow.flush(),
+        }
+    }
+
+    /// The guest no longer needs `len` bytes at `off`: free what can be freed. It does not rely on what they read as.
+    pub fn discard(&mut self, off: u64, len: u64) {
+        match self {
+            Image::Raw(file) => punch(file, off, len),
+            Image::Cow(cow) => cow.discard(off, len),
+        }
+    }
+}
+
+/// The parts of `[off, off+len)` in each cluster it touches: (cluster, offset within it, offset in the range, length).
+fn pieces(off: u64, len: usize) -> impl Iterator<Item = (usize, u64, usize, usize)> {
+    let mut done = 0;
+    std::iter::from_fn(move || {
+        if done >= len {
+            return None;
+        }
+        let at = off + done as u64;
+        let within = at % CLUSTER;
+        let n = (len - done).min((CLUSTER - within) as usize);
+        let piece = ((at / CLUSTER) as usize, within, done, n);
+        done += n;
+        Some(piece)
+    })
+}
+
+impl Cow {
+    fn next_data(&self, off: u64) -> io::Result<Option<u64>> {
+        // What is underneath is only asked again once past the last answer.
+        let mut below = None;
+        for cluster in (off / CLUSTER) as usize..self.table.len() {
+            let start = (cluster as u64 * CLUSTER).max(off);
+            let end = (cluster as u64 + 1) * CLUSTER;
+            match self.table[cluster] {
+                ZEROS => {}
+                ABSENT => {
+                    let Some(under) = &self.under else { continue };
+                    let next: u64 = match below {
+                        Some(at) if at >= start => at,
+                        _ => under.next_data(start)?.unwrap_or(u64::MAX),
+                    };
+                    below = Some(next);
+                    if next < end {
+                        return Ok(Some(next.max(start)));
+                    }
+                }
+                _ => return Ok(Some(start)),
+            }
+        }
+        Ok(None)
+    }
+
+    fn check(&self, off: u64, len: usize) -> io::Result<()> {
+        match off.checked_add(len as u64) {
+            Some(end) if end <= self.size => Ok(()),
+            _ => Err(Error::new(ErrorKind::InvalidInput, "past the end of the disk")),
+        }
+    }
+
+    fn read_under(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
+        let Some(under) = &self.under else {
+            buf.fill(0);
+            return Ok(());
+        };
+        // An image underneath may be a smaller disk.
+        let have = under.size()?.saturating_sub(off).min(buf.len() as u64) as usize;
+        under.read(&mut buf[..have], off)?;
+        buf[have..].fill(0);
+        Ok(())
+    }
+
+    fn read(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
+        self.check(off, buf.len())?;
+        for (cluster, within, from, n) in pieces(off, buf.len()) {
+            let into = &mut buf[from..from + n];
+            match self.table[cluster] {
+                ABSENT => self.read_under(into, off + from as u64)?,
+                ZEROS => into.fill(0),
+                at => read_zero_filled(&self.file, into, at + within)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn set(&mut self, cluster: usize, entry: u64) {
+        self.table[cluster] = entry;
+        self.dirty.insert(cluster / PAGE_ENTRIES);
+    }
+
+    fn write(&mut self, buf: &[u8], off: u64) -> io::Result<()> {
+        self.check(off, buf.len())?;
+        for (cluster, within, from, n) in pieces(off, buf.len()) {
+            let data = &buf[from..from + n];
+            let entry = self.table[cluster];
+            if entry != ABSENT && entry != ZEROS {
+                self.file.write_all_at(data, entry + within)?;
+                continue;
+            }
+            // A new cluster is written whole: what is around the new data comes from underneath, and nothing of a
+            // reused cluster's old contents shows.
+            let mut whole = vec![0; CLUSTER as usize];
+            if entry == ABSENT && n < CLUSTER as usize {
+                self.read_under(&mut whole, cluster as u64 * CLUSTER)?;
+            }
+            whole[within as usize..within as usize + n].copy_from_slice(data);
+            let at = self.free.pop().unwrap_or_else(|| {
+                self.end += CLUSTER;
+                self.end - CLUSTER
+            });
+            self.file.write_all_at(&whole, at)?;
+            self.set(cluster, at);
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        barrier(&self.file)?;
+        if self.dirty.is_empty() {
+            return Ok(());
+        }
+        for &page in &self.dirty {
+            let first = page * PAGE_ENTRIES;
+            let last = self.table.len().min(first + PAGE_ENTRIES);
+            let bytes: Vec<u8> = self.table[first..last].iter().flat_map(|e| e.to_le_bytes()).collect();
+            self.file.write_all_at(&bytes, TABLE + first as u64 * 8)?;
+        }
+        barrier(&self.file)?;
+        self.dirty.clear();
+        self.free.append(&mut self.freed);
+        Ok(())
+    }
+
+    fn discard(&mut self, off: u64, len: u64) {
+        let first = off.div_ceil(CLUSTER);
+        let last = off.saturating_add(len).min(self.size) / CLUSTER;
+        for cluster in first as usize..last as usize {
+            let entry = self.table[cluster];
+            if entry == ZEROS || entry == ABSENT && self.under.is_none() {
+                continue;
+            }
+            if entry != ABSENT {
+                punch(&self.file, entry, CLUSTER);
+                self.freed.push(entry);
+            }
+            self.set(cluster, ZEROS);
+        }
+    }
+}
+
+impl Drop for Cow {
+    fn drop(&mut self) {
+        let _ = self.flush();
+    }
+}
+
+/// Copy the disk in `from` into a new image at `to`, in the format `to`'s name asks for, leaving out what is zeros.
+/// A new `.ndisk` is at least `size` bytes.
+pub fn convert(from: &Path, to: &Path, size: u64) -> io::Result<()> {
+    let source = Image::open(File::open(from)?, from)?;
+    let length = source.size()?;
+    if is_cow(to) {
+        create(to, size.max(length), None)?;
+    } else {
+        File::options().write(true).create_new(true).open(to)?.set_len(length)?;
+    }
+    let copy = || -> io::Result<()> {
+        let mut target = Image::open(File::options().read(true).write(true).open(to)?, to)?;
+        let mut buf = vec![0; 1 << 20];
+        let mut at = 0;
+        while let Some(data) = source.next_data(at)?.filter(|&d| d < length) {
+            at = data / CLUSTER * CLUSTER;
+            let n = (length - at).min(buf.len() as u64) as usize;
+            source.read(&mut buf[..n], at)?;
+            for (i, chunk) in buf[..n].chunks(CLUSTER as usize).enumerate() {
+                if chunk.iter().any(|&b| b != 0) {
+                    target.write(chunk, at + i as u64 * CLUSTER)?;
+                }
+            }
+            at += n as u64;
+        }
+        target.flush()
+    };
+    let copied = copy();
+    if copied.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    copied
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fuzz::Rng;
+
+    fn directory(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("notvm-image-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn open(path: &Path) -> io::Result<Image> {
+        Image::open(File::options().read(true).write(true).open(path)?, path)
+    }
+
+    fn bytes(image: &Image, off: u64, len: usize) -> Vec<u8> {
+        let mut buf = vec![0xee; len];
+        image.read(&mut buf, off).unwrap();
+        buf
+    }
+
+    #[test]
+    fn holds_what_was_written_and_nothing_else() {
+        let dir = directory("plain");
+        let path = dir.join("a.ndisk");
+        create(&path, 1 << 30, None).unwrap();
+        assert!(create(&path, 1 << 30, None).is_err(), "an image is never made over another");
+        let mut image = open(&path).unwrap();
+        image.write(&[7; 100_000], CLUSTER - 10).unwrap();
+        assert_eq!(bytes(&image, CLUSTER - 12, 4), [0, 0, 7, 7]);
+        assert_eq!(bytes(&image, 1 << 29, 8), [0; 8]);
+        assert!(image.write(&[1], 1 << 30).is_err());
+        image.flush().unwrap();
+        drop(image);
+        assert_eq!(bytes(&open(&path).unwrap(), CLUSTER - 10, 100_000), vec![7; 100_000]);
+        assert!(std::fs::metadata(&path).unwrap().blocks() * 512 < 1 << 20);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn leaves_the_image_underneath_alone() {
+        let dir = directory("under");
+        let base = dir.join("base.img");
+        std::fs::write(&base, vec![1; 3 * CLUSTER as usize]).unwrap();
+        let top = dir.join("top.ndisk");
+        create(&top, 1 << 20, Some(Path::new("base.img"))).unwrap();
+        let mut image = open(&top).unwrap();
+        assert_eq!(bytes(&image, 0, 2), [1, 1]);
+        image.write(&[2; 4], 4).unwrap();
+        assert_eq!(bytes(&image, 2, 8), [1, 1, 2, 2, 2, 2, 1, 1]);
+        // Discarded means gone, not "what was underneath".
+        image.discard(CLUSTER, CLUSTER);
+        assert_eq!(bytes(&image, CLUSTER, 2), [0, 0]);
+        // Past the end of the smaller disk underneath.
+        assert_eq!(bytes(&image, 3 * CLUSTER - 1, 2), [1, 0]);
+        image.flush().unwrap();
+        drop(image);
+        assert_eq!(std::fs::read(&base).unwrap(), vec![1; 3 * CLUSTER as usize]);
+        // Written to since: the two no longer belong together.
+        std::fs::write(&base, vec![3; CLUSTER as usize]).unwrap();
+        assert!(open(&top).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_was_flushed_survives_without_a_goodbye() {
+        let dir = directory("crash");
+        let path = dir.join("a.ndisk");
+        create(&path, 1 << 24, None).unwrap();
+        let mut image = open(&path).unwrap();
+        image.write(&[5; 8], 0).unwrap();
+        image.flush().unwrap();
+        image.write(&[6; 8], 1 << 20).unwrap();
+        std::mem::forget(image); // the machine stops here
+        let image = open(&path).unwrap();
+        assert_eq!(bytes(&image, 0, 8), [5; 8]);
+        assert_eq!(bytes(&image, 1 << 20, 8), [0; 8]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_freed_cluster_is_not_reused_before_a_flush() {
+        let dir = directory("reuse");
+        let path = dir.join("a.ndisk");
+        create(&path, 1 << 24, None).unwrap();
+        let mut image = open(&path).unwrap();
+        image.write(&[1; 8], 0).unwrap();
+        image.flush().unwrap();
+        let length = || std::fs::metadata(&path).unwrap().len();
+        let before = length();
+        image.discard(0, CLUSTER);
+        image.write(&[2; 8], CLUSTER).unwrap();
+        assert_eq!(length(), before + CLUSTER);
+        image.flush().unwrap();
+        image.write(&[3; 8], 2 * CLUSTER).unwrap();
+        assert_eq!(length(), before + CLUSTER);
+        assert_eq!(bytes(&image, 2 * CLUSTER, 10), [3, 3, 3, 3, 3, 3, 3, 3, 0, 0]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn behaves_like_a_disk_under_random_use() {
+        let dir = directory("random");
+        let path = dir.join("a.ndisk");
+        const SIZE: usize = 1 << 21;
+        create(&path, SIZE as u64, None).unwrap();
+        let mut model = vec![0u8; SIZE];
+        let mut image = open(&path).unwrap();
+        let mut rng = Rng::new(7);
+        for _ in 0..4000 {
+            let at = rng.below(SIZE as u64) as usize;
+            let len = (rng.below(200_000) as usize + 1).min(SIZE - at);
+            match rng.below(10) {
+                0..4 => {
+                    let data = rng.bytes(len);
+                    image.write(&data, at as u64).unwrap();
+                    model[at..at + len].copy_from_slice(&data);
+                }
+                4..8 => assert_eq!(bytes(&image, at as u64, len), &model[at..at + len]),
+                8 => {
+                    image.discard(at as u64, len as u64);
+                    let (a, b) =
+                        (at.next_multiple_of(CLUSTER as usize), (at + len) / CLUSTER as usize * CLUSTER as usize);
+                    if a < b {
+                        model[a..b].fill(0);
+                    }
+                }
+                _ => {
+                    image.flush().unwrap();
+                    if rng.below(4) == 0 {
+                        drop(image);
+                        image = open(&path).unwrap();
+                    }
+                }
+            }
+        }
+        drop(image);
+        // To raw and back, the contents are the same.
+        let raw = dir.join("b.img");
+        convert(&path, &raw, 0).unwrap();
+        assert!(std::fs::read(&raw).unwrap() == model);
+        let again = dir.join("c.ndisk");
+        convert(&raw, &again, 0).unwrap();
+        assert!(bytes(&open(&again).unwrap(), 0, SIZE) == model);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn copying_a_mostly_empty_disk_skips_what_is_empty() {
+        let dir = directory("sparse");
+        let raw = dir.join("a.img");
+        let file = File::create_new(&raw).unwrap();
+        file.set_len(1 << 40).unwrap();
+        file.write_all_at(&[4; 8], 1 << 39).unwrap();
+        drop(file);
+        // A terabyte read through would take minutes.
+        let cow = dir.join("b.ndisk");
+        convert(&raw, &cow, 0).unwrap();
+        let top = dir.join("c.ndisk");
+        create(&top, 1 << 40, Some(Path::new("b.ndisk"))).unwrap();
+        let flat = dir.join("d.img");
+        convert(&top, &flat, 0).unwrap();
+        assert_eq!(bytes(&open(&flat).unwrap(), 1 << 39, 10), [4, 4, 4, 4, 4, 4, 4, 4, 0, 0]);
+        assert!(std::fs::metadata(&flat).unwrap().blocks() * 512 < 1 << 24);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn refuses_damaged_images() {
+        let dir = directory("damaged");
+        let path = dir.join("a.ndisk");
+        create(&path, 1 << 24, None).unwrap();
+        for entry in [2u64, 123, CLUSTER, 1 << 60] {
+            let file = File::options().write(true).open(&path).unwrap();
+            file.write_all_at(&entry.to_le_bytes(), TABLE).unwrap();
+            assert!(open(&path).is_err(), "entry {entry}");
+        }
+        let mut rng = Rng::new(1);
+        for _ in 0..200 {
+            let mut header = rng.bytes(64);
+            if rng.below(2) == 0 {
+                header[..8].copy_from_slice(MAGIC);
+            }
+            std::fs::write(&path, header).unwrap();
+            let _ = open(&path);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_raw_disk_is_never_taken_for_an_image() {
+        let dir = directory("probe");
+        let path = dir.join("a.img");
+        let mut header = MAGIC.to_vec();
+        header.resize(4096, 0xff);
+        std::fs::write(&path, &header).unwrap();
+        assert!(matches!(open(&path).unwrap(), Image::Raw(_)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

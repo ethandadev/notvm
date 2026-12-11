@@ -1,0 +1,107 @@
+//! `notvm img`: make, convert and describe disk images.
+use crate::snapshot;
+use notvm_core::smbios::HardwareProfile;
+use notvm_devices::image;
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+
+const USAGE: &str = "usage: notvm img create <new.ndisk> [--size <GB>] [--backing <disk>]
+       notvm img convert <disk> <new disk>    (raw or .ndisk, by their names)
+       notvm img info <disk>";
+
+/// Hold `disk` so that no machine writes to it while it is read.
+fn hold(disk: &Path) -> io::Result<File> {
+    let file = File::open(disk).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", disk.display())))?;
+    file.try_lock_shared().map_err(|_| io::Error::other(format!("{} is in use by a machine", disk.display())))?;
+    Ok(file)
+}
+
+/// How a new image at `top` is to name the image underneath: by name alone when the two are side by side, so that
+/// they can be moved together.
+fn backing_name(top: &Path, under: &Path) -> io::Result<PathBuf> {
+    let directory = |p: &Path| match p.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.canonicalize(),
+        _ => Path::new(".").canonicalize(),
+    };
+    let under = under.canonicalize()?;
+    Ok(match under.file_name() {
+        Some(name) if directory(top)? == directory(&under)? => name.into(),
+        _ => under,
+    })
+}
+
+fn create(new: &Path, size: Option<u64>, backing: Option<&Path>) -> io::Result<()> {
+    // As large as the disk a machine is told it has, unless asked otherwise.
+    let usual = HardwareProfile::default().disk_bytes;
+    match backing {
+        None => image::create(new, size.unwrap_or(usual), None),
+        Some(under) => {
+            let _held = hold(under)?;
+            let size = size.unwrap_or(usual).max(image::info(under)?.size);
+            image::create(new, size, Some(&backing_name(new, under)?))?;
+            // The new machine starts with the UEFI variables and TPM of the one underneath.
+            snapshot::carry_state(under, new)
+        }
+    }
+}
+
+fn convert(from: &Path, to: &Path) -> io::Result<()> {
+    let _held = hold(from)?;
+    image::convert(from, to, HardwareProfile::default().disk_bytes)?;
+    snapshot::carry_state(from, to)
+}
+
+fn describe(disk: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let info = image::info(disk)?;
+    println!("format:   {}", if image::is_cow(disk) { "notvm copy-on-write" } else { "raw" });
+    println!("size:     {:.1} GB", info.size as f64 / 1e9);
+    println!("takes up: {:.1} GB", std::fs::metadata(disk)?.blocks() as f64 * 512.0 / 1e9);
+    if let Some(under) = info.backing {
+        println!("on top of: {}", under.display());
+    }
+    Ok(())
+}
+
+/// The options of `create`, after the new image's name.
+fn options<'a>(mut rest: &[&'a str]) -> Option<(Option<u64>, Option<&'a str>)> {
+    let (mut size, mut backing) = (None, None);
+    loop {
+        match rest {
+            [] => return Some((size, backing)),
+            ["--size", gigabytes, tail @ ..] => {
+                size = Some(gigabytes.parse::<u64>().ok()?.checked_mul(1_000_000_000)?);
+                rest = tail;
+            }
+            ["--backing", disk, tail @ ..] => {
+                backing = Some(*disk);
+                rest = tail;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn usage() -> ! {
+    eprintln!("{USAGE}");
+    std::process::exit(2);
+}
+
+pub fn command(args: &[String]) -> ! {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let done = match &args[..] {
+        ["create", new, rest @ ..] => {
+            let Some((size, backing)) = options(rest) else { usage() };
+            create(Path::new(new), size, backing.map(Path::new))
+        }
+        ["convert", from, to] => convert(Path::new(from), Path::new(to)),
+        ["info", disk] => describe(Path::new(disk)),
+        _ => usage(),
+    };
+    if let Err(e) = done {
+        eprintln!("notvm: {e}");
+        std::process::exit(1);
+    }
+    std::process::exit(0);
+}

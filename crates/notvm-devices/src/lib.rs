@@ -6,6 +6,7 @@ pub mod flash;
 #[cfg(test)]
 mod fuzz;
 pub mod hda;
+pub mod image;
 pub mod irqline;
 pub mod libusb;
 pub mod msix;

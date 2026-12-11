@@ -111,15 +111,18 @@ pub fn restore(disk: &Path, name: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Give the machine whose disk is at `to` the UEFI variables and TPM of the one at `from`.
+pub fn carry_state(from: &Path, to: &Path) -> io::Result<()> {
+    STATE.into_iter().try_for_each(|kind| carry(&beside(from, kind), &beside(to, kind)))
+}
+
 /// A second machine like this one: its disk, UEFI variables and TPM, at `to`.
 pub fn duplicate(disk: &Path, to: &Path) -> io::Result<()> {
     let _lock = open_locked(disk)?;
     if to.exists() {
         return Err(io::Error::other(format!("{} already exists", to.display())));
     }
-    for kind in STATE {
-        carry(&beside(disk, kind), &beside(to, kind))?;
-    }
+    carry_state(disk, to)?;
     fs::copy(disk, to)?;
     Ok(())
 }
