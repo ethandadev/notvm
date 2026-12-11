@@ -92,7 +92,7 @@ struct MachineView: View {
                         TextField("Type into the serial console", text: $typed, prompt: Text("Press Return to send"))
                             .labelsHidden()
                             .font(.system(.body, design: .monospaced))
-                            .disabled(!running)
+                            .disabled(!library.hasConsole(machine.id))
                             .onSubmit {
                                 library.type(typed, into: machine.id)
                                 typed = ""

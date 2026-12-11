@@ -45,6 +45,7 @@ final class Library {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         store = directory.appendingPathComponent("machines.json")
         load()
+        refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
@@ -333,10 +334,11 @@ final class Library {
     }
 
     private func ended(_ id: UUID, status: Int32) {
+        // The last of what it printed, while it still counts as running.
         refresh()
         processes[id] = nil
         inputs[id] = nil
-        running.remove(id)
+        refresh()
         if status != 0 {
             let name = machines.first { $0.id == id }?.name ?? "The machine"
             problem = "\(name) stopped with an error. Its console says why."
@@ -344,16 +346,34 @@ final class Library {
     }
 
     /// Press the power button: the system in the machine shuts itself down.
-    func shutDown(_ id: UUID) { send("\u{1}p", to: id) }
+    func shutDown(_ id: UUID) { request("shutdown", else: "\u{1}p", of: id) }
 
     /// Cut the power, as holding the button of a real computer would.
-    func forceStop(_ id: UUID) { send("\u{1}x", to: id) }
+    func forceStop(_ id: UUID) { request("stop", else: "\u{1}x", of: id) }
+
+    /// Whether the serial console can be typed into: only that of a machine this run of the app started.
+    func hasConsole(_ id: UUID) -> Bool { inputs[id] != nil }
+
+    /// Ask over the control socket; a disposable machine beside another on the same disk has none, and is asked
+    /// through its console.
+    private func request(_ request: String, else keys: String, of id: UUID) {
+        if processes[id] != nil && machines.first(where: { $0.id == id })?.disposable == true {
+            send(keys, to: id)
+        } else if let machine = machines.first(where: { $0.id == id }), Control.ask(machine.disk, request) != nil {
+            return
+        } else {
+            send(keys, to: id)
+        }
+    }
 
     private func send(_ keys: String, to id: UUID) {
         try? inputs[id]?.fileHandleForWriting.write(contentsOf: Data(keys.utf8))
     }
 
     private func refresh() {
+        // Machines started here are known from their processes; the others answer on their sockets.
+        let found = Set(machines.filter { processes[$0.id] != nil || Control.ask($0.disk, "status") != nil }.map(\.id))
+        if running != found { running = found }
         for id in running {
             guard let file = try? FileHandle(forReadingFrom: log(of: id)) else { continue }
             defer { try? file.close() }

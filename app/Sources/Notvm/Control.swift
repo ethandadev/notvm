@@ -1,0 +1,46 @@
+import Foundation
+
+/// The socket every running machine listens on (see `crates/notvm-cli/src/control.rs`). With it the app sees and
+/// stops machines it did not start itself: one left running when the app quit, or one started in a terminal.
+enum Control {
+    /// FNV-1a of the disk's real path, as notvm names the socket.
+    static func socketName(_ path: String) -> String {
+        let hash = path.utf8.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
+        return String(repeating: "0", count: max(0, 16 - String(hash, radix: 16).count)) + String(hash, radix: 16) + ".sock"
+    }
+
+    /// Send one request to the machine running `disk`. Nil when none is.
+    static func ask(_ disk: String, _ request: String) -> String? {
+        guard let real = realpath(disk, nil) else { return nil }
+        defer { free(real) }
+        let path = "/tmp/notvm-\(getuid())/" + socketName(String(cString: real))
+
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        // A machine that has hung must not take the app with it. One that has gone must not kill the app by signal.
+        var wait = timeval(tv_sec: 0, tv_usec: 200_000)
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+        var on: Int32 = 1
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else { return nil }
+
+        let line = Array((request + "\n").utf8)
+        guard write(descriptor, line, line.count) == line.count else { return nil }
+        var answer = [UInt8](repeating: 0, count: 2048)
+        let length = read(descriptor, &answer, answer.count)
+        guard length > 0 else { return nil }
+        return String(decoding: answer[..<length], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
