@@ -1,11 +1,13 @@
 mod snapshot;
 mod supervisor;
 
+use notvm_core::boot;
 use notvm_core::bus::Bus;
 use notvm_core::fb::Framebuffer;
 use notvm_core::machine::Machine;
-use notvm_core::{boot, mem};
+use notvm_core::mem::{self, GuestRam};
 use notvm_devices::e1000::E1000;
+use notvm_devices::flash::Flash;
 use notvm_devices::hda::Hda;
 use notvm_devices::nvme::Nvme;
 use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO_BASE, MMIO_SIZE};
@@ -27,6 +29,7 @@ struct Args {
     /// Run on a copy of the disk that is thrown away.
     disposable: bool,
     firmware: Option<String>,
+    nvram: Option<String>,
     net: bool,
     /// (host port, guest port) pairs forwarded to the guest.
     forwards: Vec<(u16, u16)>,
@@ -61,7 +64,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd>] [--no-net] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>]] [--no-net] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--screen <W>x<H>] [--screenshot <file.png>] [--window] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|list [name]");
     std::process::exit(2);
 }
@@ -81,6 +84,7 @@ fn parse_args() -> Args {
         disk: None,
         disposable: false,
         firmware: None,
+        nvram: None,
         net: true,
         forwards: Vec::new(),
         usb: true,
@@ -107,6 +111,7 @@ fn parse_args() -> Args {
             "--disk" => a.disk = Some(val()),
             "--disposable" => a.disposable = true,
             "--firmware" => a.firmware = Some(val()),
+            "--nvram" => a.nvram = Some(val()),
             "--no-net" => a.net = false,
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| usage())),
             "--gpu" => a.gpu = true,
@@ -175,6 +180,40 @@ fn raw_mode() {
     }
 }
 
+/// The flash holding the UEFI variables. It is kept in `--nvram`, by default beside the disk, so that boot entries
+/// and keys survive a power cycle. A disposable VM starts from that file and leaves it alone.
+fn nvram_flash(args: &Args) -> Result<Flash, Box<dyn std::error::Error>> {
+    let path = args.nvram.clone().or_else(|| args.disk.as_ref().map(|d| format!("{d}.nvram")));
+    let open = |p: &str, create: bool| std::fs::File::options().read(true).write(true).create(create).open(p);
+    let file = match &path {
+        Some(p) if args.disposable => {
+            let copy = format!("{p}.disposable-{}", std::process::id());
+            if std::path::Path::new(p).exists() {
+                std::fs::copy(p, &copy)?;
+            }
+            let file = open(&copy, true)?;
+            std::fs::remove_file(&copy)?;
+            Some(file)
+        }
+        Some(p) => Some(open(p, true).map_err(|e| format!("{p}: {e}"))?),
+        None => None,
+    };
+    let mem = GuestRam::new(boot::NVRAM_BASE, boot::NVRAM_SIZE as usize);
+    let (host, ipa, size) = (mem.host_ptr() as usize, mem.base, mem.size);
+    let map = move |readable: bool| {
+        // `Vm` is a handle to this process's only VM; it must not be dropped here.
+        let vm = std::mem::ManuallyDrop::new(Vm);
+        let done = if readable {
+            // SAFETY: the flash owns `mem` for as long as it can be mapped, which is the life of the process.
+            unsafe { vm.map(host as *mut u8, ipa, size, HV_MEMORY_READ | HV_MEMORY_EXEC) }
+        } else {
+            vm.unmap(ipa, size)
+        };
+        done.expect("remapping the variable flash");
+    };
+    Ok(Flash::new(mem, file, Box::new(map))?)
+}
+
 fn restore_terminal() {
     if let Some(t) = SAVED_TERMIOS.lock().unwrap().as_ref() {
         unsafe { libc::tcsetattr(0, libc::TCSANOW, t) };
@@ -241,6 +280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         redist_size: gic.redist_size as u64,
         tables: pack.as_deref(),
         screen: args.screen,
+        nvram: args.firmware.is_some(),
     };
     let info = if let Some(fw) = &args.firmware {
         let img = std::fs::read(fw)?;
@@ -255,6 +295,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bus.add(boot::UART_BASE, 0x1000, uart.clone());
     bus.add(boot::RTC_BASE, 0x1000, Arc::new(Mutex::new(notvm_devices::pl031::Pl031::new())));
     bus.add(boot::BATTERY_BASE, 0x1000, Arc::new(Mutex::new(notvm_devices::battery::Battery::of_host())));
+
+    if args.firmware.is_some() {
+        let nvram = nvram_flash(&args)?;
+        bus.add(boot::NVRAM_BASE, boot::NVRAM_SIZE, Arc::new(Mutex::new(nvram)));
+    }
 
     let mut host = PciHost::default();
     if let Some(path) = &args.disk {

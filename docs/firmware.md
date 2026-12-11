@@ -47,3 +47,11 @@ the boot loader and the OS console appear on screen before any OS graphics drive
 - UEFI variables are kept in RAM: boot entries and settings are lost at power-off and reboot.
 - No Secure Boot or TPM yet (needed for Windows 11).
 - The serial console still shows a generic EDK2 banner before the OS starts. Guest software cannot read it.
+
+If the build dies in the linker with `Symbol not found` or `Library not loaded`, Homebrew's `llvm` and `lld` are out
+of step. Upgrade both, or point `LLVM_BIN` at a directory with a `clang` and `ld.lld` that match.
+
+## UEFI variables
+
+Boot entries and Secure Boot keys live in a 1 MiB NOR flash, saved to the file given with `--nvram` (by default
+`<disk>.nvram`). A `--disposable` VM starts from that file and leaves it unchanged.

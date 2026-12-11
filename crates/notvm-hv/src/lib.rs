@@ -38,6 +38,11 @@ impl Vm {
     pub unsafe fn map(&self, host: *mut u8, ipa: u64, size: usize, flags: u64) -> Result<(), HvError> {
         check(hv_vm_map(host as *mut _, ipa, size, flags), "hv_vm_map")
     }
+
+    /// Take memory out of the guest physical address space again, so that accesses to it trap.
+    pub fn unmap(&self, ipa: u64, size: usize) -> Result<(), HvError> {
+        check(unsafe { hv_vm_unmap(ipa, size) }, "hv_vm_unmap")
+    }
 }
 
 impl Drop for Vm {

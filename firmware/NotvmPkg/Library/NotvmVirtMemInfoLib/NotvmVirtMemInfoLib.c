@@ -23,7 +23,11 @@
 #define NOTVM_LOW_DEVICE_BASE  0x90000000ULL
 #define NOTVM_LOW_DEVICE_SIZE  0x00010000ULL
 
-#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS  6
+// The NOR flash holding the UEFI variables.
+#define NOTVM_NVRAM_BASE  0x04000000ULL
+#define NOTVM_NVRAM_SIZE  0x00100000ULL
+
+#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS  7
 
 VOID
 ArmVirtGetMemoryMap (
@@ -64,6 +68,12 @@ ArmVirtGetMemoryMap (
   Table[++Idx].PhysicalBase = NOTVM_LOW_DEVICE_BASE;
   Table[Idx].VirtualBase    = NOTVM_LOW_DEVICE_BASE;
   Table[Idx].Length         = NOTVM_LOW_DEVICE_SIZE;
+  Table[Idx].Attributes     = ARM_MEMORY_REGION_ATTRIBUTE_DEVICE;
+
+  // UEFI variable flash
+  Table[++Idx].PhysicalBase = NOTVM_NVRAM_BASE;
+  Table[Idx].VirtualBase    = NOTVM_NVRAM_BASE;
+  Table[Idx].Length         = NOTVM_NVRAM_SIZE;
   Table[Idx].Attributes     = ARM_MEMORY_REGION_ATTRIBUTE_DEVICE;
 
   // PCI MMIO window

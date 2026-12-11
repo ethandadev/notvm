@@ -6,6 +6,9 @@ use crate::topology::{CLUSTER_CPUS, L1D, L1I, L2};
 
 pub const FLASH_BASE: u64 = 0x0;
 pub const FLASH_SIZE: u64 = 0x0400_0000; // 64 MiB code flash; the variable store follows at 0x0400_0000
+/// NOR flash holding the UEFI variables: variable store, write journal and spare, 256 KiB each, rounded up.
+pub const NVRAM_BASE: u64 = FLASH_BASE + FLASH_SIZE;
+pub const NVRAM_SIZE: u64 = 0x10_0000;
 pub const RAM_BASE: u64 = 0x8_0000_0000;
 pub const GIC_DIST_BASE: u64 = 0x2_0000_0000;
 pub const GIC_REDIST_BASE: u64 = 0x2_0010_0000;
@@ -61,6 +64,8 @@ pub struct BootConfig<'a> {
     pub tables: Option<&'a [u8]>,
     /// Framebuffer size in pixels (see `fb`); advertised in the device tree when present.
     pub screen: Option<(u32, u32)>,
+    /// There is a variable flash at [`NVRAM_BASE`] (firmware boots).
+    pub nvram: bool,
 }
 
 /// Load a position-independent, device-tree-driven UEFI image (EDK2 `ArmVirtKvmTool`) at the
@@ -192,6 +197,16 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
         f.prop_u32("cache-line-size", L2.line as u32);
         f.prop_u32("cache-sets", L2.sets());
         f.prop_u32("phandle", L2_PHANDLE + cluster);
+        f.end_node();
+    }
+
+    // The firmware looks its variable store up by this label (and hides it from the OS it boots).
+    if cfg.nvram {
+        f.begin_node(&format!("flash@{NVRAM_BASE:x}"));
+        f.prop_strs("compatible", &["cfi-flash"]);
+        f.prop_strs("label", &["System-firmware"]);
+        f.prop_cells("reg", &[(NVRAM_BASE >> 32) as u32, NVRAM_BASE as u32, 0, NVRAM_SIZE as u32]);
+        f.prop_u32("bank-width", 4);
         f.end_node();
     }
 

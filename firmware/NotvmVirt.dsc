@@ -28,9 +28,9 @@
   FLASH_DEFINITION            = NotvmVirt.fdf
 
   DEFINE PLAT_KVMTOOL            = TRUE
-  # RAM-backed UEFI variables until the VMM models a NOR flash (this only selects that, see ArmVirt.dsc.inc).
-  DEFINE PLAT_CLOUD_HV           = TRUE
   DEFINE ACPIVIEW_ENABLE         = TRUE
+  DEFINE SECURE_BOOT_ENABLE            = TRUE
+  DEFINE SECURE_BOOT_ENABLE_SUPPORTED  = TRUE
 
 # This comes at the beginning of includes to pick all relevant defines early on.
 !include ArmVirtPkg/ArmVirtStackCookies.dsc.inc
@@ -54,8 +54,6 @@
   # BDS Libraries
   PlatformBootManagerLib|ArmPkg/Library/PlatformBootManagerLib/PlatformBootManagerLib.inf
   PciHostBridgeUtilityLib|ArmVirtPkg/Library/ArmVirtPciHostBridgeUtilityLib/ArmVirtPciHostBridgeUtilityLib.inf
-
-  AuthVariableLib|MdeModulePkg/Library/AuthVariableLibNull/AuthVariableLibNull.inf
 
   PlatformPeiLib|NotvmPkg/Library/NotvmPlatformPeiLib/NotvmPlatformPeiLib.inf
 
@@ -99,7 +97,7 @@
 [PcdsFixedAtBuild.common]
   gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x8000004F
 
-  gEfiMdeModulePkgTokenSpaceGuid.PcdMaxVariableSize|0x2000
+  gEfiMdeModulePkgTokenSpaceGuid.PcdMaxVariableSize|0x8400
 
   # OEM identity stamped into the RSDP/XSDT that the ACPI table driver builds (matches acpi.rs).
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemId|"LENOVO"
@@ -110,7 +108,7 @@
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemRevision|0x00000001
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultCreatorId|0x4C544E49
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultCreatorRevision|0x00000001
-  gEfiMdeModulePkgTokenSpaceGuid.PcdMaxAuthVariableSize|0x2800
+  gEfiMdeModulePkgTokenSpaceGuid.PcdMaxAuthVariableSize|0x8400
 
   #
   # TTY Terminal Type
@@ -152,6 +150,8 @@
   gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|L"Timeout"|gEfiGlobalVariableGuid|0x0|1
 
 [PcdsDynamicDefault.common]
+  # UEFI variables live in the NOR flash the VMM models. Dynamic, as the flash library turns it on without one.
+  gEfiMdeModulePkgTokenSpaceGuid.PcdEmuVariableNvModeEnable|FALSE
   #
   # 0: use the highest mode the display offers (the VMM picks the size).
   #
@@ -189,6 +189,14 @@
   EmbeddedPkg/RealTimeClockRuntimeDxe/RealTimeClockRuntimeDxe.inf {
     <LibraryClasses>
       NULL|ArmVirtPkg/Library/ArmVirtPL031FdtClientLib/ArmVirtPL031FdtClientLib.inf
+  }
+
+  #
+  # Fault tolerant writes for the variable flash (VirtNorFlashDxe itself comes from ArmVirt.dsc.inc).
+  #
+  MdeModulePkg/Universal/FaultTolerantWriteDxe/FaultTolerantWriteDxe.inf {
+    <LibraryClasses>
+      NULL|ArmVirtPkg/Library/NorFlashKvmtoolLib/NorFlashKvmtoolLib.inf
   }
 
   #
