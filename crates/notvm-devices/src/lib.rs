@@ -16,6 +16,7 @@ pub mod tpm;
 pub mod usb_disk;
 pub mod usb_net;
 pub mod virgl;
+pub mod virtio;
 pub mod virtio_gpu;
 pub mod virtiofs;
 pub mod xhci;

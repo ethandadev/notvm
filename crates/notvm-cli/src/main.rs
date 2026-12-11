@@ -18,7 +18,7 @@ use notvm_devices::tpm::libtpms::Libtpms;
 use notvm_devices::tpm::Tpm;
 use notvm_devices::usb_net::UsbNet;
 use notvm_devices::virtio_gpu::VirtioGpu;
-use notvm_devices::virtiofs::VirtioFs;
+use notvm_devices::virtiofs;
 use notvm_devices::xhci::Xhci;
 use notvm_hv::{ffi::*, Gic, Vm};
 use notvm_net::nat::Nat;
@@ -453,7 +453,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some((dir, read_only)) = &args.share {
         let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_SHARE_SPI, level));
-        match VirtioFs::new(ram.clone(), dir.as_ref(), *read_only, line) {
+        match virtiofs::new(ram.clone(), dir.as_ref(), *read_only, line) {
             Ok(fs) => host.add(boot::PCIE_SHARE_DEV as u8, Box::new(fs)),
             Err(e) => {
                 eprintln!("[notvm] cannot share {dir}: {e}");

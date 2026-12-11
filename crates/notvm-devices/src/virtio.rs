@@ -1,0 +1,336 @@
+//! Modern virtio over PCI, for the devices that need nothing unusual of it: the registers, the split queues and the
+//! interrupt. A device supplies its features, its configuration block and a thread that serves the queues.
+use crate::pci::{PciConfig, PciFunction};
+use notvm_core::mem::GuestRam;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+
+// BAR0 layout.
+const COMMON: u64 = 0x0000;
+const ISR: u64 = 0x1000;
+const DEVICE_CFG: u64 = 0x2000;
+const NOTIFY: u64 = 0x3000;
+const BAR_SIZE: u64 = 0x4000;
+const NOTIFY_MULTIPLIER: u32 = 4;
+
+const QUEUE_MAX: u16 = 1024;
+const F_VERSION_1: u64 = 1 << 32;
+const DESC_NEXT: u16 = 1;
+const DESC_WRITE: u16 = 2;
+
+#[derive(Clone, Copy)]
+pub struct Queue {
+    size: u16,
+    ready: bool,
+    desc: u64,
+    avail: u64,
+    used: u64,
+    next_avail: u16,
+    next_used: u16,
+}
+
+const EMPTY_QUEUE: Queue =
+    Queue { size: QUEUE_MAX, ready: false, desc: 0, avail: 0, used: 0, next_avail: 0, next_used: 0 };
+
+/// A request taken off a queue.
+pub struct Request {
+    pub head: u16,
+    pub bytes: Vec<u8>,
+    /// Guest buffers the reply goes into.
+    pub reply: Vec<(u64, u32)>,
+}
+
+/// What the registers and the worker both see.
+pub struct Shared {
+    pub ram: Arc<GuestRam>,
+    queues: Vec<Queue>,
+    /// The longest request a queue is read for.
+    max_request: usize,
+    isr: u8,
+    line: Box<dyn Fn(bool) + Send>,
+}
+
+impl Shared {
+    fn u16_at(&self, addr: u64) -> u16 {
+        let mut b = [0; 2];
+        self.ram.read(addr, &mut b);
+        u16::from_le_bytes(b)
+    }
+
+    /// The next request the guest has put on queue `q`.
+    pub fn take(&mut self, q: usize) -> Option<Request> {
+        let queue = *self.queues.get(q)?;
+        if !queue.ready || queue.size == 0 || !self.ram.contains(queue.avail, 4 + queue.size as usize * 2) {
+            return None;
+        }
+        if self.u16_at(queue.avail + 2) == queue.next_avail {
+            return None;
+        }
+        let head = self.u16_at(queue.avail + 4 + (queue.next_avail % queue.size) as u64 * 2);
+        self.queues[q].next_avail = queue.next_avail.wrapping_add(1);
+        let (mut bytes, mut reply) = (Vec::new(), Vec::new());
+        let mut i = head;
+        for _ in 0..queue.size {
+            let at = queue.desc.wrapping_add((i % queue.size) as u64 * 16);
+            if !self.ram.contains(at, 16) {
+                break;
+            }
+            let mut d = [0; 16];
+            self.ram.read(at, &mut d);
+            let address = u64::from_le_bytes(d[..8].try_into().unwrap());
+            let len = u32::from_le_bytes(d[8..12].try_into().unwrap());
+            let flags = u16::from_le_bytes([d[12], d[13]]);
+            if flags & DESC_WRITE != 0 {
+                reply.push((address, len));
+            } else if self.ram.contains(address, len as usize) && bytes.len() + len as usize <= self.max_request {
+                let start = bytes.len();
+                bytes.resize(start + len as usize, 0);
+                self.ram.read(address, &mut bytes[start..]);
+            }
+            if flags & DESC_NEXT == 0 {
+                break;
+            }
+            i = u16::from_le_bytes([d[14], d[15]]);
+        }
+        Some(Request { head, bytes, reply })
+    }
+
+    /// Give request `head` of queue `q` back to the guest, with its reply, and interrupt it.
+    pub fn complete(&mut self, q: usize, head: u16, buffers: &[(u64, u32)], mut data: &[u8]) {
+        let queue = self.queues[q];
+        let total = data.len();
+        for &(address, len) in buffers {
+            let n = data.len().min(len as usize);
+            if n > 0 && self.ram.contains(address, n) {
+                self.ram.write(address, &data[..n]);
+            }
+            data = &data[n..];
+        }
+        let written = (total - data.len()) as u32;
+        let slot = queue.used.wrapping_add(4 + (queue.next_used % queue.size) as u64 * 8);
+        if self.ram.contains(slot, 8) && self.ram.contains(queue.used, 4) {
+            self.ram.write(slot, &(head as u32).to_le_bytes());
+            self.ram.write(slot.wrapping_add(4), &written.to_le_bytes());
+            // The entry must be visible before the index that publishes it.
+            std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+            self.ram.write(queue.used.wrapping_add(2), &queue.next_used.wrapping_add(1).to_le_bytes());
+        }
+        self.queues[q].next_used = queue.next_used.wrapping_add(1);
+        self.isr |= 1;
+        (self.line)(true);
+    }
+}
+
+/// What a device's thread is told.
+pub enum Work {
+    /// The guest has put something on this queue.
+    Queue(usize),
+    Reset,
+}
+
+#[derive(Default)]
+struct Regs {
+    device_feature_select: u32,
+    status: u8,
+    queue_select: u16,
+}
+
+/// What makes one device different from another.
+pub struct Device {
+    /// The virtio device number is `pci_device - 0x1040`.
+    pub pci_device: u16,
+    pub class: u32,
+    /// Features offered, besides the version.
+    pub features: u64,
+    pub queues: usize,
+    pub max_request: usize,
+    /// The device-specific configuration block, which the guest only reads.
+    pub config: Vec<u8>,
+}
+
+pub struct VirtioPci {
+    cfg: PciConfig,
+    regs: Regs,
+    features: u64,
+    config: Vec<u8>,
+    queues: usize,
+    shared: Arc<Mutex<Shared>>,
+    kick: Sender<Work>,
+}
+
+impl VirtioPci {
+    /// The registers of `device`, and what its thread needs: the queues and the news of them. `line` drives the
+    /// interrupt.
+    pub fn new(
+        device: Device,
+        ram: Arc<GuestRam>,
+        line: Box<dyn Fn(bool) + Send>,
+    ) -> (VirtioPci, Arc<Mutex<Shared>>, Receiver<Work>) {
+        let mut cfg = PciConfig::new(0x1af4, device.pci_device, device.class, 0x17aa, 0x2315, 1);
+        cfg.add_bar64(0, BAR_SIZE);
+        // Vendor capabilities locate the virtio register blocks: (type, offset, length).
+        let config_length = device.config.len() as u64;
+        for (kind, offset, length) in
+            [(1, COMMON, 0x38), (3, ISR, 1), (4, DEVICE_CFG, config_length), (2, NOTIFY, 0x1000)]
+        {
+            let mut cap = vec![kind, 0, 0, 0, 0]; // type, BAR, id, padding
+            cap.extend_from_slice(&(offset as u32).to_le_bytes());
+            cap.extend_from_slice(&(length as u32).to_le_bytes());
+            if kind == 2 {
+                cap.extend_from_slice(&NOTIFY_MULTIPLIER.to_le_bytes());
+            }
+            cfg.add_vendor_capability(&cap);
+        }
+        let shared = Arc::new(Mutex::new(Shared {
+            ram,
+            queues: vec![EMPTY_QUEUE; device.queues],
+            max_request: device.max_request,
+            isr: 0,
+            line,
+        }));
+        let (kick, doorbell) = channel();
+        let pci = VirtioPci {
+            cfg,
+            regs: Regs::default(),
+            features: F_VERSION_1 | device.features,
+            config: device.config,
+            queues: device.queues,
+            shared: shared.clone(),
+            kick,
+        };
+        (pci, shared, doorbell)
+    }
+
+    fn reset(&mut self) {
+        let mut shared = self.shared.lock().unwrap();
+        shared.queues.fill(EMPTY_QUEUE);
+        shared.isr = 0;
+        (shared.line)(false);
+        drop(shared);
+        self.regs = Regs::default();
+        let _ = self.kick.send(Work::Reset);
+    }
+
+    /// The common configuration block as bytes, so any access width reads correctly.
+    fn common(&self) -> [u8; 0x38] {
+        let mut b = [0u8; 0x38];
+        let mut put = |at: usize, v: &[u8]| b[at..at + v.len()].copy_from_slice(v);
+        let r = &self.regs;
+        let features = match r.device_feature_select {
+            0 => self.features as u32,
+            1 => (self.features >> 32) as u32,
+            _ => 0,
+        };
+        put(0x00, &r.device_feature_select.to_le_bytes());
+        put(0x04, &features.to_le_bytes());
+        put(0x10, &0xffffu16.to_le_bytes()); // no MSI-X
+        put(0x12, &(self.queues as u16).to_le_bytes());
+        put(0x14, &[r.status]);
+        put(0x16, &r.queue_select.to_le_bytes());
+        put(0x1a, &0xffffu16.to_le_bytes());
+        if let Some(q) = self.shared.lock().unwrap().queues.get(r.queue_select as usize) {
+            put(0x18, &q.size.to_le_bytes());
+            put(0x1c, &(q.ready as u16).to_le_bytes());
+            put(0x1e, &r.queue_select.to_le_bytes()); // notify offset
+            put(0x20, &q.desc.to_le_bytes());
+            put(0x28, &q.avail.to_le_bytes());
+            put(0x30, &q.used.to_le_bytes());
+        }
+        b
+    }
+
+    fn write_common(&mut self, off: u64, size: usize, val: u64) {
+        match off {
+            0x00 => self.regs.device_feature_select = val as u32,
+            0x14 if val == 0 => self.reset(),
+            0x14 => self.regs.status = val as u8,
+            0x16 => self.regs.queue_select = val as u16,
+            0x18..=0x37 => {
+                let mut shared = self.shared.lock().unwrap();
+                let Some(q) = shared.queues.get_mut(self.regs.queue_select as usize) else { return };
+                // The 64-bit addresses may be written whole or as two halves.
+                let set = |field: &mut u64, base: u64| {
+                    let shift = (off - base) * 8;
+                    let mask = if size >= 8 { u64::MAX } else { 0xffff_ffff << shift };
+                    *field = (*field & !mask) | (val << shift) & mask;
+                };
+                match off {
+                    0x18 if val <= QUEUE_MAX as u64 && (val as u16).is_power_of_two() => q.size = val as u16,
+                    0x1c => q.ready = val & 1 != 0,
+                    0x20..=0x27 => set(&mut q.desc, 0x20),
+                    0x28..=0x2f => set(&mut q.avail, 0x28),
+                    0x30..=0x37 => set(&mut q.used, 0x30),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn extract(block: &[u8], off: u64, size: usize) -> u64 {
+    (0..size.min(8)).fold(0, |v, i| v | (block.get(off as usize + i).copied().unwrap_or(0) as u64) << (8 * i))
+}
+
+impl PciFunction for VirtioPci {
+    fn config(&mut self) -> &mut PciConfig {
+        &mut self.cfg
+    }
+
+    fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {
+        match off {
+            COMMON..ISR => extract(&self.common(), off, size),
+            ISR => {
+                // Reading acknowledges the interrupt.
+                let mut shared = self.shared.lock().unwrap();
+                let v = std::mem::take(&mut shared.isr);
+                (shared.line)(false);
+                v as u64
+            }
+            DEVICE_CFG..NOTIFY => extract(&self.config, off - DEVICE_CFG, size),
+            _ => 0,
+        }
+    }
+
+    fn bar_write(&mut self, _bar: usize, off: u64, size: usize, val: u64) {
+        match off {
+            COMMON..ISR => self.write_common(off, size, val),
+            NOTIFY..BAR_SIZE => {
+                let q = ((off - NOTIFY) / NOTIFY_MULTIPLIER as u64) as usize;
+                if q < self.queues {
+                    let _ = self.kick.send(Work::Queue(q));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fuzz::Rng;
+
+    #[test]
+    fn survives_any_queue() {
+        for seed in 0..500 {
+            let mut rng = Rng::new(seed);
+            let mut shared = Shared {
+                ram: rng.ram(),
+                queues: vec![EMPTY_QUEUE; 2],
+                max_request: 1 << 16,
+                isr: 0,
+                line: Box::new(|_| {}),
+            };
+            let size = 1 << rng.below(11);
+            let (desc, avail, used) = (rng.value(), rng.value(), rng.value());
+            shared.queues[1] = Queue { size, ready: true, desc, avail, used, ..EMPTY_QUEUE };
+            for _ in 0..64 {
+                let Some(request) = shared.take(1) else { break };
+                let length = rng.below(4096) as usize;
+                let reply = rng.bytes(length);
+                shared.complete(1, request.head, &request.reply, &reply);
+            }
+        }
+    }
+}
