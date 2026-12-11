@@ -159,7 +159,7 @@ impl VirtioFs {
         line: Box<dyn Fn(bool) + Send>,
     ) -> std::io::Result<VirtioFs> {
         let mut server = Server::new(root, read_only)?;
-        let mut cfg = PciConfig::new(0x1af4, 0x105a, 0x018000, 0x1af4, 0x1100, 1);
+        let mut cfg = PciConfig::new(0x1af4, 0x105a, 0x018000, 0x17aa, 0x2315, 1);
         cfg.add_bar64(0, BAR_SIZE);
         // Vendor capabilities locate the virtio register blocks: (type, offset, length).
         for (kind, offset, length) in [(1, COMMON, 0x38), (3, ISR, 1), (4, DEVICE_CFG, 40), (2, NOTIFY, 0x1000)] {

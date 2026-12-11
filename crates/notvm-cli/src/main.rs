@@ -77,6 +77,14 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
+/// The address of the USB adapter. The profile's default is one of Intel's, which a TP-Link adapter would not have.
+fn usb_mac(configured: [u8; 6]) -> [u8; 6] {
+    match configured {
+        [0x00, 0x1b, 0x21, a, b, c] => [0x50, 0xc7, 0xbf, a, b, c],
+        other => other,
+    }
+}
+
 /// Open the forwarded ports into the guest.
 fn forward(nat: &Nat, forwards: &[(u16, u16)]) {
     for &(from, to) in forwards {
@@ -401,7 +409,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if args.net && args.usb_nic {
-            let nic = UsbNet::new(args.profile.nic_mac);
+            let nic = UsbNet::new(usb_mac(args.profile.nic_mac));
             forward(nic.nat(), &args.forwards);
             if let Some(path) = &args.pcap {
                 capture(nic.nat(), path)?;

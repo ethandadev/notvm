@@ -504,7 +504,7 @@ impl VirtioGpu {
         want_3d: bool,
     ) -> VirtioGpu {
         // VGA class, so Linux replaces the firmware's framebuffer console with this adapter.
-        let mut cfg = PciConfig::new(0x1af4, 0x1050, 0x030000, 0x1af4, 0x1100, 1);
+        let mut cfg = PciConfig::new(0x1af4, 0x1050, 0x030000, 0x17aa, 0x2315, 1);
         cfg.add_bar64(0, BAR_SIZE);
         // Vendor capabilities locate the virtio register blocks: (type, offset, length).
         for (kind, offset, length) in [(1, COMMON, 0x38), (3, ISR, 1), (4, DEVICE_CFG, 16), (2, NOTIFY, 0x1000)] {
