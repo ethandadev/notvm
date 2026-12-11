@@ -1,7 +1,7 @@
 //! A native window showing the guest's framebuffer.
 //!
 //! The framebuffer says when its picture changes. Frames made by the GPU are shown as they are, others are copied;
-//! before the guest has a display driver, nothing can be noticed, so it is copied about 60 times a second. macOS only
+//! before the guest has a display driver, nothing can be noticed, so it is copied about 120 times a second. macOS only
 //! allows windows on the main thread, so [`run`] must be called there, with the VM running on other threads.
 
 mod input;
@@ -25,7 +25,7 @@ use winit::keyboard::PhysicalKey;
 use winit::platform::macos::EventLoopBuilderExtMacOS;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-const FRAME: Duration = Duration::from_millis(16);
+const FRAME: Duration = Duration::from_micros(8_333);
 
 struct App<I> {
     input: Translator<I>,
