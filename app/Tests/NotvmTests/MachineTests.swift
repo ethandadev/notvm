@@ -144,3 +144,24 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!FileManager.default.fileExists(atPath: made.disk + ".nvram"))
     #expect(library.machines.isEmpty)
 }
+
+@Test func theNewestInstallerIsPickedFromAListing() {
+    let listing = #"<a href="ubuntu-24.04.3-live-server-arm64.iso">x</a> <a href="ubuntu-24.04.10-live-server-arm64.iso">y</a> <a href="ubuntu-24.04.5-live-server-arm64+largemem.iso">z</a> <a href="ubuntu-24.04.9-desktop-arm64.iso">d</a>"#
+    #expect(Installer.newest(in: listing, matching: #"ubuntu-[0-9.]+-live-server-arm64\.iso"#) == "ubuntu-24.04.10-live-server-arm64.iso")
+    #expect(Installer.newest(in: listing, matching: #"nothing"#) == nil)
+}
+
+@Test func aChecksumIsFoundByFileName() {
+    let hash = String(repeating: "ab", count: 32)
+    let sums = "\(hash)  debian-13-arm64-netinst.iso\n\(String(repeating: "cd", count: 32)) *other.iso\n"
+    #expect(Installer.checksum(of: "debian-13-arm64-netinst.iso", in: sums) == hash)
+    #expect(Installer.checksum(of: "other.iso", in: sums) == String(repeating: "cd", count: 32))
+    #expect(Installer.checksum(of: "missing.iso", in: sums) == nil)
+}
+
+@Test func aFilesChecksumIsComputed() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("sha-\(getpid())")
+    try Data("abc".utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    #expect(try Installer.sha256(of: file) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+}
