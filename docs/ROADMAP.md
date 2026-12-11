@@ -47,7 +47,7 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] Opt-in shared folders (Linux) and USB passthrough
 - [ ] Ballooning
 - [x] Audio output (Intel HDA)
-- [ ] Benchmarks against Virtualization.framework
+- [x] Benchmarks against Virtualization.framework
 
 ## Stealth backlog (see docs/stealth.md)
 - [x] H1 memory map, H2 disk identity, M1 MIDR, M2 RTC/RNG, M3 board identity

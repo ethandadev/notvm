@@ -145,6 +145,26 @@ Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode c
 Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
 Elsewhere the picture is scaled to the window.
 
+## Speed
+
+The same Linux, kernel, 4 cores and 4 GiB, on an M3 Max with macOS 26, against Apple's Virtualization.framework
+(`scripts/bench/run.py <disk>`, median of three runs). Both cache the disk in the Mac's memory.
+
+| Test | notvm | Virtualization.framework |
+|---|---|---|
+| Start to login prompt | 7.0 s | 7.0 s |
+| SHA-256, one core | 2,742 MB/s | 2,744 MB/s |
+| AES-256-GCM, four cores | 28.0 GB/s | 28.0 GB/s |
+| Python loop | 1.29 s | 1.29 s |
+| 2000 process starts | 0.49 s | 0.49 s |
+| Disk write, 1 GiB | 1.5 GB/s | 1.6 GB/s |
+| Disk read, 1 GiB | 5.0 GB/s | 5.7 GB/s |
+| 4 KiB disk reads, one at a time | 117,000 /s | 24,000 /s |
+| 4 KiB disk writes, each flushed | 2,000 /s | 5,000 /s |
+
+Flushed writes are slower because notvm ends each in a write barrier (`F_BARRIERFSYNC`), which keeps the guest's
+filesystem whole if the Mac crashes; the other side was set to `fsync`, which does not promise that.
+
 ## Sound
 
 The guest has an Intel HD Audio card that plays through the Mac's current output. There is no microphone yet, and
