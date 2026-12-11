@@ -31,6 +31,7 @@ struct NewMachineView: View {
         }
         .formStyle(.grouped)
         .frame(width: 460)
+        .onAppear { system = library.preferredSystem }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") { dismiss() }

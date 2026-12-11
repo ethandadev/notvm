@@ -55,6 +55,7 @@ struct OnboardingView: View {
 
     private func finish(creating: Bool) {
         onboarded = true
+        library.preferredSystem = system
         dismiss()
         if creating { library.creating = true }
     }

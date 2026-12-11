@@ -22,6 +22,8 @@ final class Library {
     private(set) var snapshots: [UUID: [String]] = [:]
     private(set) var busy: Set<UUID> = []
     var problem: String?
+    /// The system the welcome was told, for the form that makes a machine.
+    var preferredSystem: Machine.System = .linux
 
     /// What the window shows, and the sheets and questions that menus open.
     var page: Page?
