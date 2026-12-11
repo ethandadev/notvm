@@ -11,6 +11,7 @@ struct MachineView: View {
     private enum Choice { case installer, share, profile }
 
     private var running: Bool { library.running.contains(machine.id) }
+    @State private var biggerDisk = 0
     private var paused: Bool { library.statuses[machine.id]?.paused == true }
     private var notes: Binding<String> {
         Binding { machine.notes ?? "" } set: { machine.notes = $0.isEmpty ? nil : $0 }
@@ -86,6 +87,14 @@ struct MachineView: View {
                     }
                     if let space = DiskSpace(machine.disk) {
                         LabeledContent("Space", value: space.label)
+                        if !running, URL(fileURLWithPath: machine.disk).pathExtension != "ndisk" {
+                            Stepper("Make the disk bigger", value: Binding(get: { biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk }, set: { biggerDisk = $0 }), in: 1...4096, step: 16)
+                            if biggerDisk > Int(space.size >> 30) {
+                                Button("Grow to \(biggerDisk) GB") { library.grow(machine, toGigabytes: biggerDisk) }
+                                Text("Then tell the system inside to use the room (for example with its disk tool).")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                     Toggle("Start when notvm opens", isOn: flag(\.startWithApp))
                     TextField("Notes", text: notes, axis: .vertical).lineLimit(1...6)

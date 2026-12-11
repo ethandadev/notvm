@@ -494,6 +494,22 @@ final class Library {
 
     private var polling = false
 
+    /// Make a raw disk bigger. The system inside must then be told to use the room.
+    func grow(_ machine: Machine, toGigabytes size: Int) {
+        guard !running.contains(machine.id), URL(fileURLWithPath: machine.disk).pathExtension != "ndisk" else { return }
+        do {
+            let file = try FileHandle(forWritingTo: URL(fileURLWithPath: machine.disk))
+            defer { try? file.close() }
+            guard UInt64(size) << 30 > (try file.seekToEnd()) else {
+                problem = "A disk can only be made bigger."
+                return
+            }
+            try file.truncate(atOffset: UInt64(size) << 30)
+        } catch {
+            problem = "Could not grow the disk: \(error.localizedDescription)"
+        }
+    }
+
     private func refresh() {
         Task { await poll() }
     }

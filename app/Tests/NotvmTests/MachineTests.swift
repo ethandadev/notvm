@@ -96,3 +96,20 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(first.memory > 1 << 20)
     #expect(meter.read(-1) == nil)
 }
+
+@Test @MainActor func aDiskGrowsButNeverShrinks() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("grow-\(getpid())")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let disk = dir.appendingPathComponent("d.img")
+    try Data(count: 10).write(to: disk)
+    // A library of its own, so that nothing of the user's is read or started.
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let machine = Machine(name: "g", system: .linux, disk: disk.path)
+    library.grow(machine, toGigabytes: 2)
+    #expect(DiskSpace(disk.path)?.size == 2 << 30)
+    library.grow(machine, toGigabytes: 1)
+    #expect(DiskSpace(disk.path)?.size == 2 << 30)
+    #expect(library.problem != nil)
+}
