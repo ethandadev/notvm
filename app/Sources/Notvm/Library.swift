@@ -562,6 +562,7 @@ final class Library {
                 announceStop(id)
             }
             running = found
+            NSApp?.dockTile.badgeLabel = running.isEmpty ? nil : String(running.count)
         }
         for id in running {
             // Only the machine's own process: the one this app started may be a supervisor around it.
