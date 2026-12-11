@@ -146,7 +146,7 @@ mod identity {
             return;
         }
         let count = word(response, 15).unwrap_or(0) as usize;
-        for entry in response.get_mut(19..).unwrap_or_default().chunks_exact_mut(8).take(count) {
+        for entry in response.get_mut(19..).unwrap_or_default().as_chunks_mut::<8>().0.iter_mut().take(count) {
             if let Some(v) = replacement(u32::from_be_bytes(entry[..4].try_into().unwrap())) {
                 entry[4..].copy_from_slice(&v.to_be_bytes());
             }
