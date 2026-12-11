@@ -1,6 +1,7 @@
 //! Device models exposed to the guest.
 pub mod battery;
 pub mod e1000;
+pub mod flash;
 #[cfg(test)]
 mod fuzz;
 pub mod hda;

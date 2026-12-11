@@ -1,0 +1,257 @@
+//! CFI NOR flash (Intel P30 command set, two x16 chips side by side), which holds the UEFI variables.
+//!
+//! Like the real part it has two faces. In read-array mode it is plain memory and the guest reads it with any
+//! instruction it likes; a command write puts it into a mode where every access has to be seen. So the owner
+//! maps it into the guest for the first and unmaps it for the second ([`Flash::new`]'s `map` callback). Writes
+//! always trap. Programming can only clear bits; erasing a block sets them again.
+use notvm_core::bus::Device;
+use notvm_core::mem::GuestRam;
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+
+extern "C" {
+    fn sys_dcache_flush(start: *mut libc::c_void, len: usize);
+}
+
+pub const BLOCK_SIZE: u64 = 0x1_0000;
+
+const STATUS_READY: u32 = 0x0080_0080;
+const STATUS_PROGRAM_ERROR: u32 = 0x0010_0010;
+const STATUS_ERASE_ERROR: u32 = 0x0020_0020;
+/// Manufacturer code answered by "read device id" (Intel/Micron).
+const MANUFACTURER: u32 = 0x0089_0089;
+
+#[derive(Debug, PartialEq)]
+enum Mode {
+    Array,
+    Status,
+    Id,
+    LockSetup,
+    EraseSetup,
+    WordSetup,
+    /// Buffered program: waiting for the word count.
+    BufferCount,
+    BufferData(usize),
+    BufferConfirm,
+}
+
+pub struct Flash {
+    mem: GuestRam,
+    base: u64,
+    file: Option<File>,
+    mode: Mode,
+    status: u32,
+    buffer: Vec<(u64, u32)>,
+    /// Called with `true` to make the array directly readable by the guest, `false` to trap its reads.
+    map: Box<dyn FnMut(bool) + Send>,
+}
+
+impl Flash {
+    /// A flash of `mem.size` bytes at `mem`'s address, kept in `file` (nothing is saved without one).
+    /// An empty or short file reads as erased.
+    pub fn new(mem: GuestRam, file: Option<File>, map: Box<dyn FnMut(bool) + Send>) -> std::io::Result<Flash> {
+        let mut image = vec![0xffu8; mem.size];
+        if let Some(f) = &file {
+            let have = (f.metadata()?.len() as usize).min(mem.size);
+            f.read_exact_at(&mut image[..have], 0)?;
+            if have < mem.size {
+                f.write_all_at(&image[have..], have as u64)?;
+            }
+        }
+        mem.write(mem.base, &image);
+        let mut flash =
+            Flash { base: mem.base, mem, file, mode: Mode::Array, status: STATUS_READY, buffer: Vec::new(), map };
+        (flash.map)(true);
+        Ok(flash)
+    }
+
+    fn enter(&mut self, mode: Mode) {
+        if (self.mode == Mode::Array) != (mode == Mode::Array) {
+            (self.map)(mode == Mode::Array);
+        }
+        self.mode = mode;
+    }
+
+    /// Replace `data.len()` bytes at `off` and save them.
+    fn store(&mut self, off: u64, data: &[u8], error: u32) {
+        self.mem.write(self.base + off, data);
+        // The guest maps the flash uncached, so what we wrote has to leave the host's caches.
+        unsafe { sys_dcache_flush(self.mem.host_ptr().add(off as usize).cast(), data.len()) };
+        if let Some(f) = &self.file {
+            if let Err(e) = f.write_all_at(data, off) {
+                eprintln!("flash: cannot save: {e}");
+                self.status |= error;
+            }
+        }
+    }
+
+    fn program(&mut self, off: u64, value: u32) {
+        if off + 4 > self.mem.size as u64 {
+            self.status |= STATUS_PROGRAM_ERROR;
+            return;
+        }
+        let mut old = [0u8; 4];
+        self.mem.read(self.base + off, &mut old);
+        let new = u32::from_le_bytes(old) & value;
+        self.store(off, &new.to_le_bytes(), STATUS_PROGRAM_ERROR);
+    }
+
+    fn erase(&mut self, off: u64) {
+        let start = off & !(BLOCK_SIZE - 1);
+        if start + BLOCK_SIZE > self.mem.size as u64 {
+            self.status |= STATUS_ERASE_ERROR;
+            return;
+        }
+        self.store(start, &vec![0xff; BLOCK_SIZE as usize], STATUS_ERASE_ERROR);
+    }
+
+    fn command(&mut self, cmd: u32) {
+        match cmd {
+            0xff => self.enter(Mode::Array),
+            0x70 => self.enter(Mode::Status),
+            0x50 => {
+                self.status = STATUS_READY;
+                self.enter(Mode::Status);
+            }
+            0x90 | 0x98 => self.enter(Mode::Id),
+            0x60 => self.enter(Mode::LockSetup),
+            0x20 => self.enter(Mode::EraseSetup),
+            0x40 | 0x10 => self.enter(Mode::WordSetup),
+            0xe8 => self.enter(Mode::BufferCount),
+            _ => {}
+        }
+    }
+}
+
+impl Device for Flash {
+    fn read(&mut self, off: u64, size: usize) -> u64 {
+        match self.mode {
+            Mode::Array => {
+                let mut b = [0u8; 8];
+                self.mem.read(self.base + off, &mut b[..size]);
+                u64::from_le_bytes(b)
+            }
+            // Offset 8 in a block is its lock status: never locked.
+            Mode::Id if off % BLOCK_SIZE == 8 => 0,
+            Mode::Id => MANUFACTURER as u64,
+            _ => self.status as u64,
+        }
+    }
+
+    fn write(&mut self, off: u64, _size: usize, value: u64) {
+        let value = value as u32;
+        let cmd = value & 0xffff;
+        match self.mode {
+            Mode::WordSetup => {
+                self.program(off, value);
+                self.mode = Mode::Status;
+            }
+            Mode::EraseSetup if cmd == 0xd0 => {
+                self.erase(off);
+                self.mode = Mode::Status;
+            }
+            Mode::EraseSetup => {
+                self.status |= STATUS_ERASE_ERROR;
+                self.mode = Mode::Status;
+            }
+            // Lock or unlock: nothing is ever locked.
+            Mode::LockSetup => self.mode = Mode::Status,
+            Mode::BufferCount => {
+                self.buffer.clear();
+                self.mode = Mode::BufferData(cmd as usize + 1);
+            }
+            Mode::BufferData(left) => {
+                self.buffer.push((off, value));
+                self.mode = if left > 1 { Mode::BufferData(left - 1) } else { Mode::BufferConfirm };
+            }
+            Mode::BufferConfirm => {
+                let words = std::mem::take(&mut self.buffer);
+                if cmd == 0xd0 {
+                    words.into_iter().for_each(|(at, v)| self.program(at, v));
+                } else {
+                    self.status |= STATUS_PROGRAM_ERROR;
+                }
+                self.mode = Mode::Status;
+            }
+            Mode::Array | Mode::Status | Mode::Id => self.command(cmd),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    const SIZE: usize = 4 * BLOCK_SIZE as usize;
+
+    fn flash(file: Option<File>) -> (Flash, Arc<Mutex<Vec<bool>>>) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let l = log.clone();
+        let f = Flash::new(GuestRam::new(0x400_0000, SIZE), file, Box::new(move |m| l.lock().unwrap().push(m)));
+        (f.unwrap(), log)
+    }
+
+    fn cmd(f: &mut Flash, off: u64, c: u64) {
+        f.write(off, 4, c << 16 | c);
+    }
+
+    fn array(f: &mut Flash, off: u64) -> u32 {
+        cmd(f, 0, 0xff);
+        f.read(off, 4) as u32
+    }
+
+    #[test]
+    fn is_mapped_only_in_array_mode() {
+        let (mut f, log) = flash(None);
+        cmd(&mut f, 0, 0x70);
+        assert_eq!(f.read(0, 4), 0x0080_0080);
+        cmd(&mut f, 0, 0x50);
+        cmd(&mut f, 0, 0xff);
+        assert_eq!(*log.lock().unwrap(), [true, false, true]);
+    }
+
+    #[test]
+    fn programming_only_clears_bits_until_erased() {
+        let (mut f, _) = flash(None);
+        cmd(&mut f, 0x10004, 0x40);
+        f.write(0x10004, 4, 0x1234_5678);
+        assert_eq!(array(&mut f, 0x10004), 0x1234_5678);
+        cmd(&mut f, 0x10004, 0x40);
+        f.write(0x10004, 4, 0xffff_0000);
+        assert_eq!(array(&mut f, 0x10004), 0x1234_0000);
+        cmd(&mut f, 0x10000, 0x20);
+        cmd(&mut f, 0x10000, 0xd0);
+        assert_eq!(f.read(0, 4), 0x0080_0080);
+        assert_eq!(array(&mut f, 0x10004), 0xffff_ffff);
+    }
+
+    #[test]
+    fn buffered_data_that_looks_like_a_command_is_data() {
+        let (mut f, _) = flash(None);
+        cmd(&mut f, 0x80, 0xe8);
+        assert_eq!(f.read(0x80, 4), 0x0080_0080);
+        cmd(&mut f, 0x80, 1); // two words
+        f.write(0x80, 4, 0x00ff_00ff);
+        f.write(0x84, 4, 0x0020_0020);
+        cmd(&mut f, 0, 0xd0);
+        assert_eq!(f.read(0, 4), 0x0080_0080);
+        assert_eq!(array(&mut f, 0x80), 0x00ff_00ff);
+        assert_eq!(array(&mut f, 0x84), 0x0020_0020);
+    }
+
+    #[test]
+    fn contents_survive_in_the_file() {
+        let path = std::env::temp_dir().join(format!("notvm-flash-test-{}", std::process::id()));
+        let open = || std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path);
+        let (mut f, _) = flash(Some(open().unwrap()));
+        cmd(&mut f, 0, 0x40);
+        f.write(0, 4, 0xcafe_f00d);
+        drop(f);
+        let (mut f, _) = flash(Some(open().unwrap()));
+        assert_eq!(array(&mut f, 0), 0xcafe_f00d);
+        assert_eq!(array(&mut f, 4), 0xffff_ffff);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), SIZE as u64);
+        std::fs::remove_file(path).unwrap();
+    }
+}
