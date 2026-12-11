@@ -88,6 +88,8 @@ struct Job {
     setup: Option<Trb>,
     data: Vec<Trb>,
     status: Option<Trb>,
+    /// All of them, in ring order, with the Event Data TRBs among them.
+    all: Vec<Trb>,
     /// What the ring looks like after this.
     after: Ring,
     /// OUT: what to send. IN: room for what comes.
@@ -152,7 +154,7 @@ impl Inner {
             return None;
         }
         let control = dci == 1;
-        let (mut setup, mut data, mut status) = (None, Vec::new(), None);
+        let (mut setup, mut data, mut status, mut all) = (None, Vec::new(), None, Vec::new());
         for count in 0.. {
             // Not all written yet: the guest will ring again.
             let (addr, d) = self.fetch(&mut ring)?;
@@ -162,23 +164,16 @@ impl Inner {
             if count >= MAX_TRBS {
                 return None;
             }
+            all.push(trb);
             match trb.kind() {
                 TRB_SETUP if control => setup = Some(trb),
-                TRB_STATUS if control => {
-                    status = Some(trb);
-                    break;
-                }
-                TRB_NORMAL | TRB_DATA | TRB_NOOP => {
-                    data.push(trb);
-                    if !control && !chained {
-                        break;
-                    }
-                }
-                _ => {
-                    if !control && !chained {
-                        break;
-                    }
-                }
+                TRB_STATUS if control => status = Some(trb),
+                TRB_NORMAL | TRB_DATA | TRB_NOOP => data.push(trb),
+                _ => {}
+            }
+            // A transfer ends where the chain does; a control transfer, only after its status stage.
+            if !chained && (!control || status.is_some()) {
+                break;
             }
         }
         let input = match &setup {
@@ -211,18 +206,18 @@ impl Inner {
             kind == 3 || kind == 7
         };
         let endpoint = (dci / 2) as u8 | if dci & 1 == 1 { 0x80 } else { 0 };
-        Some(Job { device, setup, data, status, after: ring, buffer, endpoint, interrupt })
+        Some(Job { device, setup, data, status, all, after: ring, buffer, endpoint, interrupt })
     }
 
     /// Report what became of a job to the guest.
     fn finish(&mut self, slot: usize, dci: usize, job: Job, outcome: Outcome) {
-        if let Some(t) = job.setup.filter(|t| t.d[3] & INTERRUPT_ON_COMPLETION != 0) {
-            self.xfer_event(t.addr, CC_SUCCESS, 0, dci, slot, false);
-        }
         let moved = match outcome {
             Outcome::Done(n) => n,
             Outcome::Stall | Outcome::Failed => {
                 let code = if outcome == Outcome::Stall { CC_STALL } else { CC_USB_TRANSACTION };
+                if let Some(t) = job.setup.filter(|t| t.d[3] & INTERRUPT_ON_COMPLETION != 0) {
+                    self.xfer_event(t.addr, CC_SUCCESS, 0, dci, slot, false);
+                }
                 // The ring stays here; the guest resets the endpoint and says where to go on.
                 if let Some(t) = job.data.first().or(job.status.as_ref()) {
                     self.xfer_event(t.addr, code, t.len() as u32, dci, slot, false);
@@ -235,27 +230,48 @@ impl Inner {
             Some(t) => t.d[0] & 0x80 != 0,
             None => dci & 1 == 1,
         };
-        let (mut at, mut short) = (0, false);
-        for (i, t) in job.data.iter().enumerate() {
-            let used = t.len().min(moved - at);
-            if input && used != 0 {
-                self.mwrite(t.pointer(), &job.buffer[at..at + used]);
-            }
-            at += used;
-            let residual = (t.len() - used) as u32;
+        // `at` bytes of the buffer are used up, `since` of them after the last Event Data TRB; `stage` counts the
+        // data TRBs seen.
+        let (mut at, mut since, mut stage, mut short) = (0, 0, 0, false);
+        for t in &job.all {
             let flags = t.d[3];
-            if !short && used < t.len() {
-                short = true;
-                if flags & (INTERRUPT_ON_SHORT | INTERRUPT_ON_COMPLETION) != 0 {
-                    self.xfer_event(t.addr, CC_SHORT, residual, dci, slot, false);
+            let on_completion = flags & INTERRUPT_ON_COMPLETION != 0;
+            match t.kind() {
+                TRB_NORMAL | TRB_DATA | TRB_NOOP => {
+                    stage += 1;
+                    let used = t.len().min(moved - at);
+                    if input && used != 0 {
+                        self.mwrite(t.pointer(), &job.buffer[at..at + used]);
+                    }
+                    at += used;
+                    since += used as u32;
+                    let residual = (t.len() - used) as u32;
+                    if !short && used < t.len() {
+                        short = true;
+                        if flags & (INTERRUPT_ON_SHORT | INTERRUPT_ON_COMPLETION) != 0 {
+                            self.xfer_event(t.addr, CC_SHORT, residual, dci, slot, false);
+                        }
+                    } else if on_completion && (!short || stage == job.data.len()) {
+                        let code = if short { CC_SHORT } else { CC_SUCCESS };
+                        self.xfer_event(t.addr, code, residual, dci, slot, false);
+                    }
                 }
-            } else if flags & INTERRUPT_ON_COMPLETION != 0 && (!short || i + 1 == job.data.len()) {
-                let code = if short { CC_SHORT } else { CC_SUCCESS };
-                self.xfer_event(t.addr, code, residual, dci, slot, false);
+                TRB_EVDATA => {
+                    if on_completion {
+                        let code = if short { CC_SHORT } else { CC_SUCCESS };
+                        self.xfer_event(t.pointer(), code, since, dci, slot, true);
+                    }
+                    since = 0;
+                }
+                kind => {
+                    if kind == TRB_STATUS {
+                        (since, short) = (0, false);
+                    }
+                    if on_completion {
+                        self.xfer_event(t.addr, CC_SUCCESS, 0, dci, slot, false);
+                    }
+                }
             }
-        }
-        if let Some(t) = job.status.filter(|t| t.d[3] & INTERRUPT_ON_COMPLETION != 0) {
-            self.xfer_event(t.addr, CC_SUCCESS, 0, dci, slot, false);
         }
         self.slots[slot].eps[dci] = job.after;
     }

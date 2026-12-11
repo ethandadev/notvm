@@ -506,6 +506,8 @@ impl Inner {
         if !ring.valid {
             return;
         }
+        // Bytes moved since the last Event Data TRB, and whether that was fewer than asked.
+        let (mut moved, mut cut) = (0, false);
         while let Some((addr, d)) = self.fetch(&mut ring) {
             let ioc = d[3] & (1 << 5) != 0;
             match (d[3] >> 10) & 63 {
@@ -534,6 +536,7 @@ impl Inner {
                         }
                     }
                     let short = n < len;
+                    (moved, cut) = (moved + n as u32, cut || short);
                     if short && d[3] & (1 << 2) != 0 {
                         self.xfer_event(addr, CC_SHORT, (len - n) as u32, 1, slot, false);
                     } else if ioc {
@@ -541,6 +544,7 @@ impl Inner {
                     }
                 }
                 TRB_STATUS => {
+                    (moved, cut) = (0, false);
                     let failed = matches!(self.slots[slot].res, Some(Err(())));
                     if failed {
                         self.xfer_event(addr, CC_STALL, 0, 1, slot, false);
@@ -554,9 +558,12 @@ impl Inner {
                     }
                     self.slots[slot].res = None;
                 }
-                TRB_EVDATA if ioc => {
-                    let p = d[0] as u64 | (d[1] as u64) << 32;
-                    self.xfer_event(p, CC_SUCCESS, 0, 1, slot, true);
+                TRB_EVDATA => {
+                    if ioc {
+                        let code = if cut { CC_SHORT } else { CC_SUCCESS };
+                        self.xfer_event(d[0] as u64 | (d[1] as u64) << 32, code, moved, 1, slot, true);
+                    }
+                    moved = 0;
                 }
                 _ => {}
             }
@@ -583,9 +590,20 @@ impl Inner {
             self.mwrite(d[0] as u64 | (d[1] as u64) << 32, &rep[..n]);
             ring.deq += 16;
             let short = n < len;
-            if d[3] & (1 << 5) != 0 || short {
-                let code = if short { CC_SHORT } else { CC_SUCCESS };
+            let code = if short { CC_SHORT } else { CC_SUCCESS };
+            if d[3] & (1 << 5) != 0 || (short && d[3] & (1 << 2) != 0) {
                 self.xfer_event(addr, code, (len - n) as u32, dci, slot, false);
+            }
+            // An Event Data TRB chained to the buffer belongs to this transfer.
+            if d[3] & (1 << 4) != 0 {
+                let mut next = ring;
+                if let Some((_, e)) = self.fetch(&mut next).filter(|(_, e)| (e[3] >> 10) & 63 == TRB_EVDATA) {
+                    if e[3] & (1 << 5) != 0 {
+                        self.xfer_event(e[0] as u64 | (e[1] as u64) << 32, code, n as u32, dci, slot, true);
+                    }
+                    next.deq += 16;
+                    ring = next;
+                }
             }
         }
         self.slots[slot].eps[dci] = ring;
@@ -1006,6 +1024,89 @@ mod tests {
         x.bar_write(0, DB + 4, 4, 1);
         assert_eq!(event(ep0 + 32), (CC_SUCCESS, 0));
         assert_eq!(get(&ram, buf + 64), 0x0100_0680);
+    }
+
+    /// Wait for the transfer event whose first word is `param`: completion code, length and whether it is event data.
+    fn transfer_event(ram: &GuestRam, ev: u64, param: u32) -> (u32, u32, bool) {
+        for _ in 0..2000 {
+            let found = (0..64).map(|i| ev + 16 * i).find(|&a| {
+                get(ram, a + 12) & 1 == 1 && get(ram, a + 12) >> 10 & 63 == EV_TRANSFER && get(ram, a) == param
+            });
+            if let Some(a) = found {
+                return (get(ram, a + 8) >> 24, get(ram, a + 8) & 0xff_ffff, get(ram, a + 12) & 4 != 0);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("no event for {param:#x}");
+    }
+
+    /// As Windows does it: no interrupt on the data TRBs, but an Event Data TRB chained to each stage, whose event
+    /// carries the number of bytes moved.
+    #[test]
+    fn event_data_trbs_report_what_moved() {
+        const ED: u32 = EV_DATA_TYPE | 1 << 5 | 1;
+        const EV_DATA_TYPE: u32 = TRB_EVDATA << 10;
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let (mut x, input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        assert!(x.attach(Arc::new(Echo { held: Mutex::default() })));
+        let at = |n: u64| BASE + 0x1000 * n;
+        let (dcbaa, cmd, ev, erst, inp, buf) = (at(1), at(2), at(3), at(4), at(5), at(11));
+        let (out1, kbd_ep0, kbd_int) = (at(6), at(7), at(8));
+        let (out2, drive_ep0, drive_in) = (at(12), at(13), at(14));
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        x.bar_write(0, OP + 0x18, 8, cmd | 1);
+        put(&ram, erst, &[ev as u32, (ev >> 32) as u32, 64, 0]);
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, ev);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP, 4, 1 | 4);
+        // Slot 1 is the keyboard (port 1), slot 2 the drive (port 3); each gets EP0 and one IN endpoint.
+        let mut next = cmd;
+        let mut command = |x: &mut Xhci, words: [u32; 4]| {
+            put(&ram, next, &words);
+            next += 16;
+            x.bar_write(0, DB, 4, 0);
+        };
+        for (slot, port, out, ep0, ring, kind) in
+            [(1, 1, out1, kbd_ep0, kbd_int, 7), (2, 3, out2, drive_ep0, drive_in, 6)]
+        {
+            command(&mut x, [0, 0, 0, 9 << 10 | 1]);
+            put(&ram, dcbaa + 8 * slot, &[out as u32, (out >> 32) as u32]);
+            put(&ram, inp, &[0, 3]);
+            put(&ram, inp + 0x24, &[port << 16]);
+            put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, (ep0 >> 32) as u32]);
+            command(&mut x, [inp as u32, (inp >> 32) as u32, 0, 11 << 10 | (slot as u32) << 24 | 1]);
+            put(&ram, inp, &[0, 1 | 1 << 3]);
+            put(&ram, inp + 0x20 * 4, &[0, kind << 3, ring as u32 | 1, (ring >> 32) as u32]);
+            command(&mut x, [inp as u32, (inp >> 32) as u32, 0, 12 << 10 | (slot as u32) << 24 | 1]);
+        }
+        // GET_DESCRIPTOR(device) on both: setup, data + event data, status + event data.
+        for (slot, ep0, tag) in [(1, kbd_ep0, 0x100u32), (2, drive_ep0, 0x200)] {
+            put(&ram, ep0, &[0x0100_0680, 18 << 16, 8, 2 << 10 | 1 << 6 | 3 << 16 | 1]);
+            put(&ram, ep0 + 16, &[buf as u32, (buf >> 32) as u32, 18, 3 << 10 | 1 << 16 | 1 << 4 | 1]);
+            put(&ram, ep0 + 32, &[tag + 1, 0, 0, ED]);
+            put(&ram, ep0 + 48, &[0, 0, 0, 4 << 10 | 1 << 4 | 1]);
+            put(&ram, ep0 + 64, &[tag + 2, 0, 0, ED]);
+            x.bar_write(0, DB + 4 * slot, 4, 1);
+        }
+        assert_eq!(transfer_event(&ram, ev, 0x101), (CC_SUCCESS, 18, true));
+        assert_eq!(transfer_event(&ram, ev, 0x102), (CC_SUCCESS, 0, true));
+        // The echo answers with the 8 bytes of the setup packet.
+        assert_eq!(transfer_event(&ram, ev, 0x201), (CC_SHORT, 8, true));
+        assert_eq!(transfer_event(&ram, ev, 0x202), (CC_SUCCESS, 0, true));
+        // A bulk or interrupt transfer, likewise. First the drive's, short by all 64 bytes.
+        put(&ram, drive_in, &[buf as u32, (buf >> 32) as u32, 64, 1 << 10 | 1 << 4 | 1 << 2 | 1]);
+        put(&ram, drive_in + 16, &[0x203, 0, 0, ED]);
+        x.bar_write(0, DB + 8, 4, 3);
+        assert_eq!(transfer_event(&ram, ev, 0x203), (CC_SHORT, 0, true));
+        // Then the keyboard's report, 8 bytes into an 8-byte buffer, twice to see that the ring moves past both TRBs.
+        for (i, tag) in [(0, 0x103u32), (1, 0x104)] {
+            put(&ram, kbd_int + 32 * i, &[buf as u32, (buf >> 32) as u32, 8, 1 << 10 | 1 << 4 | 1]);
+            put(&ram, kbd_int + 32 * i + 16, &[tag, 0, 0, ED]);
+            x.bar_write(0, DB + 4, 4, 3);
+            input.key(0x04, i == 0);
+            assert_eq!(transfer_event(&ram, ev, tag), (CC_SUCCESS, 8, true));
+        }
     }
 
     #[test]
