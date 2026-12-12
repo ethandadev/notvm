@@ -4,6 +4,7 @@
 //! `accel`); otherwise the guest renders with its CPU.
 //!
 //! virtio is recognisably virtual hardware, so this device is optional (`--gpu`).
+use crate::dylib::renderer_environment;
 use crate::pci::{PciConfig, PciFunction};
 use crate::shared_memory::MemoryPort;
 use crate::virgl::Virgl;
@@ -575,6 +576,11 @@ impl VirtioGpu {
             // The renderer process is started by the library and finds us by this. No other thread of ours reads
             // the environment this early.
             std::env::set_var("NOTVM_MEMORY_PORT", port.name());
+            for (name, path) in std::env::current_exe().map(|p| renderer_environment(&p)).unwrap_or_default() {
+                if std::env::var_os(name).is_none() {
+                    std::env::set_var(name, path);
+                }
+            }
             cfg.add_bar64(blob::WINDOW_BAR, blob::WINDOW_SIZE);
             cfg.add_vendor_capability(&blob::window_capability());
         }

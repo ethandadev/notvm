@@ -20,6 +20,8 @@ pub(super) const WINDOW_BAR: usize = 2;
 /// All the blob memory a guest can have mapped at once.
 pub(super) const WINDOW_SIZE: u64 = 0x1000_0000;
 
+/// Blobs a guest can have at once, so that it cannot use up the host's mappings.
+const MAX_BLOBS: usize = 4096;
 /// `VIRTIO_GPU_BLOB_MEM_GUEST` and `..._HOST3D`.
 const IN_GUEST: u32 = 1;
 const ON_HOST: u32 = 2;
@@ -113,6 +115,9 @@ impl Engine {
         }
         if id == 0 || self.hosted.contains_key(&id) || self.blobs.contains_key(&id) {
             return Err(ERR_RESOURCE);
+        }
+        if self.blobs.len() >= MAX_BLOBS {
+            return Err(ERR_NO_MEMORY);
         }
         if size == 0 || size > WINDOW_SIZE || size % PAGE != 0 {
             return Err(ERR_PARAMETER);
