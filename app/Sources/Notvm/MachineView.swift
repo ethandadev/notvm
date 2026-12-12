@@ -14,6 +14,7 @@ struct MachineView: View {
     private var running: Bool { library.running.contains(machine.id) }
     @State private var biggerDisk = 0
     private var paused: Bool { library.statuses[machine.id]?.paused == true }
+    private var suspended: Bool { library.isSuspended(machine) }
     private var notes: Binding<String> {
         Binding { machine.notes ?? "" } set: { machine.notes = $0.isEmpty ? nil : $0 }
     }
@@ -182,7 +183,8 @@ struct MachineView: View {
                              in: .rect(cornerRadius: 14))
             VStack(alignment: .leading, spacing: 2) {
                 Text(machine.name).font(.title2.bold())
-                Text(running ? (paused ? "Paused" : "Running. Changes apply at the next start.") : "Stopped")
+                Text(running ? (paused ? "Paused" : "Running. Changes apply at the next start.")
+                     : suspended ? "Suspended. Start carries on where it was." : "Stopped")
                     .foregroundStyle(running ? (paused ? Color.orange : Color.green) : Color.secondary)
             }
             Spacer()
@@ -194,10 +196,19 @@ struct MachineView: View {
                             library.togglePause(machine.id)
                         }
                         .buttonStyle(.glass)
+                        Button("Suspend", systemImage: "moon.zzz") { library.suspend(machine.id) }
+                            .buttonStyle(.glass)
+                            .disabled(machine.disposable == true)
+                            .help("Save the machine as it is and stop it")
                         Button("Shut down", systemImage: "power") { library.shutDown(machine.id) }
                             .buttonStyle(.glassProminent)
                     } else {
-                        Button("Start", systemImage: "play.fill") { library.start(machine) }
+                        if suspended {
+                            Button("Discard saved state") { library.discardSavedState(of: machine) }
+                                .buttonStyle(.glass)
+                                .help("Start afresh next time, losing what was not saved in the machine")
+                        }
+                        Button(suspended ? "Resume" : "Start", systemImage: "play.fill") { library.start(machine) }
                             .buttonStyle(.glassProminent)
                             .disabled(library.busy.contains(machine.id))
                     }
