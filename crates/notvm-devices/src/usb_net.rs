@@ -1,8 +1,10 @@
 //! A USB network adapter of the standard CDC-NCM class, wired to the user-mode NAT. Windows 11, macOS and Linux
 //! drive it with their own drivers, also on arm64, where Windows has none for the Intel card.
 use crate::xhci::host::{HostDevice, Outcome, Speed};
+use notvm_core::state::{Reader, Writer};
 use notvm_net::nat::Nat;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -27,7 +29,6 @@ struct Down {
     frames: Receiver<Vec<u8>>,
     /// A frame that did not fit into the last block.
     held: Option<Vec<u8>>,
-    sequence: u16,
 }
 
 struct Control {
@@ -42,6 +43,8 @@ pub struct UsbNet {
     mac: [u8; 6],
     down: Mutex<Down>,
     control: Mutex<Control>,
+    /// The number of the next block to the host. Apart from `down`, which is held while waiting for the network.
+    sequence: AtomicU16,
 }
 
 fn le16(b: &[u8], at: usize) -> Option<usize> {
@@ -120,9 +123,10 @@ fn packed_len(lengths: impl Iterator<Item = usize>) -> usize {
 impl UsbNet {
     pub fn new(mac: [u8; 6]) -> UsbNet {
         let (tx, frames) = sync_channel(1024);
-        let down = Down { frames, held: None, sequence: 0 };
+        let down = Down { frames, held: None };
         let control = Control { ntb_in: NTB_MAX, notices: VecDeque::new() };
-        UsbNet { nat: Nat::new(tx), mac, down: Mutex::new(down), control: Mutex::new(control) }
+        let (down, control, sequence) = (Mutex::new(down), Mutex::new(control), AtomicU16::new(0));
+        UsbNet { nat: Nat::new(tx), mac, down, control, sequence }
     }
 
     /// The network behind the adapter, to forward ports or record traffic.
@@ -215,8 +219,7 @@ impl UsbNet {
             }
             frames.push(next);
         }
-        let block = pack(&frames, down.sequence);
-        down.sequence = down.sequence.wrapping_add(1);
+        let block = pack(&frames, self.sequence.fetch_add(1, Ordering::Relaxed));
         data[..block.len()].copy_from_slice(&block);
         Outcome::Done(block.len())
     }
@@ -225,6 +228,26 @@ impl UsbNet {
 impl HostDevice for UsbNet {
     fn speed(&self) -> Speed {
         Speed::High
+    }
+
+    // The settings, and what is still to be told. Frames on their way are lost, and connections with them.
+    fn save(&self) -> Option<Vec<u8>> {
+        let control = self.control.lock().unwrap();
+        let mut w = Writer::default();
+        w.u64(control.ntb_in as u64);
+        w.u16(self.sequence.load(Ordering::Relaxed));
+        w.u32(control.notices.len() as u32);
+        control.notices.iter().for_each(|notice| w.bytes(notice));
+        Some(w.0)
+    }
+
+    fn restore(&self, state: &[u8]) -> Result<(), String> {
+        let mut r = Reader::new(state);
+        let mut control = self.control.lock().unwrap();
+        control.ntb_in = (r.u64()? as usize).clamp(NTB_MIN, NTB_MAX);
+        self.sequence.store(r.u16()?, Ordering::Relaxed);
+        control.notices = (0..r.u32()?).map(|_| Ok(r.bytes()?.to_vec())).collect::<Result<_, String>>()?;
+        r.finish()
     }
 
     fn control(&self, setup: [u8; 8], data: &mut [u8]) -> Outcome {
@@ -326,6 +349,17 @@ mod tests {
         assert_eq!(net.control([0xa1, 0x80, 0, 0, 0, 0, 28, 0], &mut parameters), Outcome::Done(28));
         assert_eq!(le16(&parameters, 4), Some(NTB_MAX));
         assert_eq!(le16(&parameters, 16), Some(NTB_MAX));
+    }
+
+    #[test]
+    fn the_settings_survive_a_suspend() {
+        let before = UsbNet::new([0, 0x1b, 0x21, 0x3a, 0x5c, 0x7e]);
+        before.control([0x21, 0x86, 0, 0, 0, 0, 4, 0], &mut 4096u32.to_le_bytes());
+        before.control([0x01, 11, 1, 0, 1, 0, 0, 0], &mut []);
+        let after = UsbNet::new([0, 0x1b, 0x21, 0x3a, 0x5c, 0x7e]);
+        after.restore(&before.save().unwrap()).unwrap();
+        assert_eq!(after.save(), before.save());
+        assert_eq!(after.control.lock().unwrap().ntb_in, 4096);
     }
 
     #[test]
