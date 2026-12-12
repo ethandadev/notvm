@@ -223,25 +223,25 @@ struct MachineView: View {
                              in: .rect(cornerRadius: 14))
             VStack(alignment: .leading, spacing: 2) {
                 Text(machine.name).font(.title2.bold())
-                Text(running ? (paused ? "Paused" : "Running. Changes apply at the next start.")
-                     : suspended ? "Suspended. Start carries on where it was." : "Stopped")
-                    .foregroundStyle(running ? (paused ? Color.orange : Color.green) : Color.secondary)
+                status
             }
             Spacer()
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
                     if running {
-                        Button("Force stop") { library.stopping = machine.id }.buttonStyle(.glass)
+                        Button("Force Stop") { library.stopping = machine.id }.buttonStyle(.glass)
                         Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
                             library.togglePause(machine.id)
                         }
                         .buttonStyle(.glass)
+                        .disabled(library.suspending.contains(machine.id))
                         Button("Suspend", systemImage: "moon.zzz") { library.suspend(machine.id) }
                             .buttonStyle(.glass)
-                            .disabled(machine.disposable == true)
+                            .disabled(machine.disposable == true || library.suspending.contains(machine.id))
                             .help("Save the machine as it is and stop it")
-                        Button("Shut down", systemImage: "power") { library.shutDown(machine.id) }
+                        Button("Shut Down", systemImage: "power") { library.shutDown(machine.id) }
                             .buttonStyle(.glassProminent)
+                            .disabled(library.suspending.contains(machine.id))
                     } else {
                         if suspended {
                             Button("Discard Saved State…") { discarding = true }
@@ -263,6 +263,27 @@ struct MachineView: View {
         }
         .controlSize(.large)
         .padding(20)
+    }
+
+    /// What the machine is doing. The colour is on the symbol only, where it need not be read.
+    @ViewBuilder private var status: some View {
+        HStack(spacing: 5) {
+            if library.suspending.contains(machine.id) {
+                ProgressView().controlSize(.small)
+                Text("Suspending…")
+            } else if library.busy.contains(machine.id) {
+                ProgressView().controlSize(.small)
+                Text("Copying the disk…")
+            } else if running {
+                Image(systemName: paused ? "pause.fill" : "play.fill")
+                    .foregroundStyle(paused ? .orange : .green)
+                    .accessibilityHidden(true)
+                Text(paused ? "Paused" : "Running. Changes apply at the next start.")
+            } else {
+                Text(suspended ? "Suspended. Start carries on where it was." : "Stopped")
+            }
+        }
+        .foregroundStyle(.secondary)
     }
 
     private func speed(_ label: String, _ limit: Binding<Int?>) -> some View {

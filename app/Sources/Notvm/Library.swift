@@ -374,10 +374,17 @@ final class Library {
         Task { if await ask(status.paused ? "resume" : "pause", of: id) { refresh() } }
     }
 
+    /// Machines being written out, which takes a while for one with much memory.
+    private(set) var suspending: Set<UUID> = []
+
     /// Save a running machine beside its disk and end it; the next start carries on from there.
     func suspend(_ id: UUID) {
-        // The answer comes once the machine's memory has been written, which takes a while for a large one.
-        Task { if await ask("suspend", of: id, within: 600_000) { refresh() } }
+        guard suspending.insert(id).inserted else { return }
+        // The answer comes once the machine's memory has been written.
+        Task {
+            if await ask("suspend", of: id, within: 600_000) { refresh() }
+            suspending.remove(id)
+        }
     }
 
     static func savedState(of disk: String) -> String { disk + ".suspend" }
