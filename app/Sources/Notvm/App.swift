@@ -147,6 +147,18 @@ struct MachineCommands: Commands {
             }
             .keyboardShortcut("d")
             .disabled(selected == nil || running || busy)
+            Divider()
+            Button("Show Disk in Finder") {
+                if let selected {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: selected.disk)])
+                }
+            }
+            .disabled(selected == nil)
+            Button("Remove…") {
+                openWindow(id: "main")
+                library.removing = selected
+            }
+            .disabled(selected == nil || running || busy)
         }
     }
 }
@@ -185,6 +197,11 @@ struct ContentView: View {
                 Section("Connections") {
                     Label("Wi-Fi", systemImage: "wifi").tag(Page.wifi)
                     Label("Bluetooth", systemImage: "dot.radiowaves.left.and.right").tag(Page.bluetooth)
+                }
+            }
+            .onDeleteCommand {
+                if let selected = library.selected, !library.running.contains(selected.id) {
+                    library.removing = selected
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 220)
