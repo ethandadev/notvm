@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div class="band">
 <header>
   <a class="name" href="/"><img src="img/icon.png" alt="" width="28" height="28">notvm</a>
   <nav>
@@ -20,28 +21,45 @@
     <a href="https://github.com/ethandadev/notvm">GitHub</a>
   </nav>
 </header>
+<div class="hero">
+  <h1>A virtual machine that thinks it's a laptop.</h1>
+  <p class="lede">notvm runs Linux and Windows on your Mac. Inside, there's a laptop with an ordinary drive, network card and USB, and nothing extra to install.</p>
+  <p class="get">
+    <a class="button" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a>
+    <span>Free and open source. Needs macOS 26 on Apple silicon.</span>
+  </p>
+</div>
+</div>
 
 <main>
-  <section class="hero">
-    <h1>A virtual machine that thinks it's a laptop.</h1>
-    <p class="lede">notvm runs Linux and Windows on your Mac. Inside, there's a ThinkPad with an ordinary drive, network card and USB, and nothing extra to install.</p>
-    <p class="get">
-      <a class="button" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a>
-      <span>Free and open source. Needs macOS 26 on Apple silicon.</span>
-    </p>
+  <section class="gallery">
+    <div class="tabs" role="tablist" aria-label="Screenshots">
+      <button role="tab" aria-selected="true" data-shot="app.png" data-alt="The notvm app showing a running Linux machine">The app</button>
+      <button role="tab" aria-selected="false" data-shot="linux-desktop.jpg" data-alt="A KDE Plasma desktop running in notvm">Linux</button>
+      <button role="tab" aria-selected="false" data-shot="windows-setup.jpg" data-alt="Windows 11 first-run setup running in notvm">Windows</button>
+    </div>
+    <div class="frame"><img id="shot" src="img/app.png" alt="The notvm app showing a running Linux machine"></div>
   </section>
-
-  <img class="shot" src="img/app.png" width="1400" height="983" alt="The notvm app showing a running Linux machine">
 
   <section class="views">
     <h2>One machine, two points of view</h2>
+    <p class="pick">
+      <label for="model">It can pretend to be a</label>
+      <select id="model">
+        <option value="LENOVO ThinkPad X1 Carbon Gen 11">ThinkPad X1 Carbon</option>
+        <option value="Dell Inc. XPS 15 9530">Dell XPS 15</option>
+        <option value="HP EliteBook 840 14 inch G10 Notebook PC">HP EliteBook 840</option>
+        <option value="ASUSTeK COMPUTER INC. Zenbook UX3405MA">ASUS Zenbook 14</option>
+        <option value="Framework Laptop 13 (AMD Ryzen 7040Series)">Framework Laptop 13</option>
+      </select>
+    </p>
     <fieldset>
       <legend class="hidden">Whose view to show</legend>
       <label><input type="radio" name="view" id="inside" checked> What the machine sees</label>
       <label><input type="radio" name="view" id="outside"> What your Mac sees</label>
     </fieldset>
     <table>
-      <tr><th scope="row">Computer</th><td><span class="in">LENOVO ThinkPad X1 Carbon Gen 11</span><span class="out">A Mac running one app</span></td></tr>
+      <tr><th scope="row">Computer</th><td><span class="in" id="computer" aria-live="polite">LENOVO ThinkPad X1 Carbon Gen 11</span><span class="out">A Mac running one app</span></td></tr>
       <tr><th scope="row">Drive</th><td><span class="in">Samsung SSD 970 EVO Plus, 500 GB</span><span class="out">A file that takes only the space used</span></td></tr>
       <tr><th scope="row">Network</th><td><span class="in">Intel 82540EM gigabit card</span><span class="out">Your Mac's own connection</span></td></tr>
       <tr><th scope="row">Keyboard and pointer</th><td><span class="in">Logitech keyboard, USB pointer</span><span class="out">Your keyboard and trackpad</span></td></tr>
@@ -62,24 +80,53 @@
     </dl>
   </section>
 
-  <section class="pictures">
-    <figure><img src="img/linux-desktop.jpg" width="1280" height="800" alt="A KDE Plasma desktop" loading="lazy"><figcaption>Arch Linux with KDE Plasma</figcaption></figure>
-    <figure><img src="img/windows-setup.jpg" width="1280" height="800" alt="Windows 11 first-run setup" loading="lazy"><figcaption>Windows 11 ARM setup</figcaption></figure>
-  </section>
-
   <section id="speed">
     <h2>Speed</h2>
-    <p>The same Linux on the same M3 Max, with 4 cores and 4 GiB, next to Apple's Virtualization.framework. Median of three runs.</p>
-    <table class="numbers">
-      <tr><td></td><th scope="col">notvm</th><th scope="col">Apple</th></tr>
-      <tr><th scope="row">Start to login prompt</th><td>6.9 s</td><td>7.0 s</td></tr>
-      <tr><th scope="row">SHA-256, one core</th><td>2,916 MB/s</td><td>2,949 MB/s</td></tr>
-      <tr><th scope="row">Disk write, 1 GiB</th><td>1.7 GB/s</td><td>1.7 GB/s</td></tr>
-      <tr><th scope="row">Disk read, 1 GiB</th><td>8.2 GB/s</td><td>6.0 GB/s</td></tr>
-      <tr><th scope="row">Small disk reads</th><td>118,000 /s</td><td>23,000 /s</td></tr>
-      <tr><th scope="row">Small flushed writes</th><td>1,700 /s</td><td>6,700 /s</td></tr>
-    </table>
-    <p class="note">Flushed writes are slower on purpose, so the machine's files survive if the Mac crashes. <a href="https://github.com/ethandadev/notvm#speed">All the numbers</a>.</p>
+    <div class="tabs" role="tablist" aria-label="Compare with">
+      <button role="tab" aria-selected="true" data-chart="vs-apple">Against Apple's virtualization</button>
+      <button role="tab" aria-selected="false" data-chart="vs-mac">Against the Mac itself</button>
+    </div>
+    <div class="chart" id="vs-apple">
+      <div class="row"><h3>Start to login prompt</h3>
+        <p class="bar ours" style="--w:1.000"><span>notvm</span><b>6.9 s</b></p>
+        <p class="bar theirs" style="--w:0.986"><span>Apple</span><b>7.0 s</b></p></div>
+      <div class="row"><h3>SHA-256, one core</h3>
+        <p class="bar ours" style="--w:0.989"><span>notvm</span><b>2,916 MB/s</b></p>
+        <p class="bar theirs" style="--w:1.000"><span>Apple</span><b>2,949 MB/s</b></p></div>
+      <div class="row"><h3>Disk write, 1 GiB</h3>
+        <p class="bar ours" style="--w:1.000"><span>notvm</span><b>1.7 GB/s</b></p>
+        <p class="bar theirs" style="--w:1.000"><span>Apple</span><b>1.7 GB/s</b></p></div>
+      <div class="row"><h3>Disk read, 1 GiB</h3>
+        <p class="bar ours" style="--w:1.000"><span>notvm</span><b>8.2 GB/s</b></p>
+        <p class="bar theirs" style="--w:0.732"><span>Apple</span><b>6.0 GB/s</b></p></div>
+      <div class="row"><h3>Small disk reads</h3>
+        <p class="bar ours" style="--w:1.000"><span>notvm</span><b>118,000 /s</b></p>
+        <p class="bar theirs" style="--w:0.195"><span>Apple</span><b>23,000 /s</b></p></div>
+      <div class="row"><h3>Small flushed writes</h3>
+        <p class="bar ours" style="--w:0.254"><span>notvm</span><b>1,700 /s</b></p>
+        <p class="bar theirs" style="--w:1.000"><span>Apple</span><b>6,700 /s</b></p></div>
+    </div>
+    <div class="chart" id="vs-mac" hidden>
+      <div class="row"><h3>Integer, four cores</h3>
+        <p class="bar ours" style="--w:0.992"><span>notvm</span><b>1,588 M/s</b></p>
+        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>1,601 M/s</b></p></div>
+      <div class="row"><h3>Floating point</h3>
+        <p class="bar ours" style="--w:0.970"><span>notvm</span><b>26.3 GFLOPS</b></p>
+        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>27.1 GFLOPS</b></p></div>
+      <div class="row"><h3>Memory copy</h3>
+        <p class="bar ours" style="--w:0.923"><span>notvm</span><b>48 GB/s</b></p>
+        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>52 GB/s</b></p></div>
+      <div class="row"><h3>Random memory latency</h3>
+        <p class="bar ours" style="--w:0.737"><span>notvm</span><b>152 ns</b></p>
+        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>112 ns</b></p></div>
+      <div class="row"><h3>GPU compute</h3>
+        <p class="bar ours" style="--w:0.968"><span>notvm</span><b>6,523 GFLOPS</b></p>
+        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>6,742 GFLOPS</b></p></div>
+      <div class="row"><h3>GPU round trips</h3>
+        <p class="bar ours" style="--w:0.455"><span>notvm</span><b>5,600 /s</b></p>
+        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>12,300 /s</b></p></div>
+    </div>
+    <p class="note">On an M3 Max with 4 cores and 4 GiB, median of three runs. A longer bar is faster. Flushed writes are slower on purpose, so the machine's files survive if the Mac crashes. <a href="https://github.com/ethandadev/notvm#speed">All the numbers</a>.</p>
   </section>
 
   <section id="limits">
@@ -96,5 +143,6 @@
 <footer>
   <p><a href="https://github.com/ethandadev/notvm">Source code</a>, MIT licence. Made by <a href="https://github.com/ethandadev">ethandadev</a>.</p>
 </footer>
+<script src="app.js"></script>
 </body>
 </html>
