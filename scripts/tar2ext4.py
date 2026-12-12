@@ -16,12 +16,18 @@ hard = {}
 def norm(name):
     return "/" + name.lstrip("./").rstrip("/")
 
+
+def unsafe(text):
+    """debugfs reads one command a line, split at blanks and double quotes: a name or link target holding any of those could
+    say more than was meant, and debugfs can read and write the Mac's files."""
+    return any(c.isspace() or c == '"' or not c.isprintable() for c in text)
+
 with tarfile.open(tar_path, "r|*") as tf:
     for m in tf:
         p = norm(m.name)
         if p == "/":
             continue
-        if " " in p or "\n" in p:
+        if unsafe(p) or (m.issym() or m.islnk()) and unsafe(m.linkname):
             skipped += 1
             continue
         meta = (m.uid, m.gid, m.mode & 0o7777)
