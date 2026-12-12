@@ -51,10 +51,14 @@ FRAMEWORKS="$APP/Contents/Frameworks"
 rm -rf "$FRAMEWORKS"
 mkdir -p "$FRAMEWORKS"
 bundle() {
-    local name; name=$(basename "$1")
+    local name dependency; name=$(basename "$1")
     [ -f "$FRAMEWORKS/$name" ] && return
     cp -L "$1" "$FRAMEWORKS/$name"
     chmod u+w "$FRAMEWORKS/$name"
+    # notvm is arm64 only, and `otool` lists a two-architecture file in a way the check below would misread.
+    if [ "$(lipo -archs "$FRAMEWORKS/$name")" != arm64 ]; then
+        lipo "$FRAMEWORKS/$name" -thin arm64 -output "$FRAMEWORKS/$name"
+    fi
     install_name_tool -id "@loader_path/$name" "$FRAMEWORKS/$name" 2>/dev/null
     for dependency in $(otool -L "$1" | awk 'NR > 1 { print $1 }' | grep '^/opt/homebrew/'); do
         bundle "$dependency"
