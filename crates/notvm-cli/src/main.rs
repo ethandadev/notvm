@@ -55,6 +55,7 @@ struct Args {
     /// Download and upload speed limits, in megabits a second.
     net_down: Option<u32>,
     net_up: Option<u32>,
+    background: bool,
     camera: bool,
     /// A folder of the Mac for the guest, and whether it may only be read.
     share: Option<(String, bool)>,
@@ -90,7 +91,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -150,6 +151,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         microphone: false,
         net_down: None,
         net_up: None,
+        background: false,
         camera: false,
         share: None,
         usb_devices: Vec::new(),
@@ -196,6 +198,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--no-usb" => a.usb = false,
             "--no-audio" => a.audio = false,
             "--microphone" => a.microphone = true,
+            "--background" => a.background = true,
             "--net-down" => a.net_down = Some(val().parse().unwrap_or_else(|_| usage())),
             "--net-up" => a.net_up = Some(val().parse().unwrap_or_else(|_| usage())),
             "--camera" => a.camera = true,
@@ -569,6 +572,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             save_screenshot(&fb, &path);
         });
     }
+    notvm_core::machine::BACKGROUND.store(args.background, std::sync::atomic::Ordering::Relaxed);
     let machine = Arc::new(Machine::new(
         bus,
         ram.clone(),

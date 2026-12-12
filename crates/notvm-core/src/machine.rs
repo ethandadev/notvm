@@ -40,6 +40,9 @@ extern "C" {
     fn mach_absolute_time() -> u64;
 }
 
+/// Set before a machine runs, to run it at low priority.
+pub static BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub struct Machine {
     pub bus: Bus,
     /// For reading the guest's page tables and instructions (see [`crate::emulate`]).
@@ -135,8 +138,13 @@ impl Machine {
     }
 
     fn vcpu_thread(self: Arc<Self>, idx: u32, start: Receiver<(u64, u64)>, ready: Sender<()>) {
-        // Run vCPU threads on the performance cores.
-        unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
+        // Run vCPU threads on the performance cores, unless the machine is to stay out of the way of the Mac.
+        let class = if BACKGROUND.load(Ordering::Relaxed) {
+            libc::qos_class_t::QOS_CLASS_UTILITY
+        } else {
+            libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE
+        };
+        unsafe { libc::pthread_set_qos_class_self_np(class, 0) };
         let vcpu = Vcpu::new().expect("hv_vcpu_create");
         vcpu.set_sys_reg(HV_SYS_REG_MPIDR_EL1, idx as u64).expect("set MPIDR");
         // Present a real Apple core identity (implementer 0x61, part 0x039 = M2 Max "Avalanche") instead of part 0.
