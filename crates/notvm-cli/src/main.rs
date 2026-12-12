@@ -7,7 +7,7 @@ mod supervisor;
 use notvm_core::boot;
 use notvm_core::bus::Bus;
 use notvm_core::fb::Framebuffer;
-use notvm_core::machine::Machine;
+use notvm_core::machine::{Boot, Machine};
 use notvm_core::mem::{self, GuestRam};
 use notvm_devices::balloon;
 use notvm_devices::e1000::E1000;
@@ -601,7 +601,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (cpus, entry, dtb) = (args.cpus, info.entry, info.dtb);
         let close_machine = machine.clone();
         std::thread::spawn(move || {
-            machine.run(cpus, entry, dtb);
+            if let Err(e) = machine.run(cpus, Boot::Fresh { entry, x0: dtb }) {
+                eprintln!("notvm: {e}");
+            }
             restore_terminal();
             std::process::exit(0);
         });
@@ -623,7 +625,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(0);
         })?;
     } else {
-        machine.run(args.cpus, info.entry, info.dtb);
+        machine.run(args.cpus, Boot::Fresh { entry: info.entry, x0: info.dtb })?;
     }
     restore_terminal();
     drop(vm);

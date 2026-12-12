@@ -1,10 +1,12 @@
 //! vCPU threads, exit handling and PSCI.
 use crate::bus::Bus;
+use crate::cpus::Processors;
 use crate::emulate::{self, Translation};
 use crate::mem::GuestRam;
 use crate::pause::Pause;
 use notvm_hv::ffi::*;
 use notvm_hv::ffi::{HV_SYS_REG_SCTLR_EL1, HV_SYS_REG_TCR_EL1, HV_SYS_REG_TTBR0_EL1, HV_SYS_REG_TTBR1_EL1};
+use notvm_hv::state::CpuState;
 use notvm_hv::Vcpu;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -34,7 +36,23 @@ const PSCI_ALREADY_ON: u64 = -4i64 as u64;
 /// Process exit status meaning "the guest asked for a reset".
 pub const RESET_EXIT_CODE: i32 = 64;
 
-type CpuStarter = Option<Sender<(u64, u64)>>;
+/// How a processor's thread is told to begin.
+enum Start {
+    /// As PSCI's CPU_ON does: at an address, with one argument.
+    On(u64, u64),
+    /// Where a suspended machine left it.
+    Carry(Box<CpuState>),
+}
+
+type CpuStarter = Option<Sender<Start>>;
+
+/// How the machine begins.
+pub enum Boot {
+    /// Power on: the first processor starts at `entry` with `x0`.
+    Fresh { entry: u64, x0: u64 },
+    /// Carry on where a suspended machine stopped.
+    Saved(Processors),
+}
 
 extern "C" {
     fn mach_absolute_time() -> u64;
@@ -56,6 +74,9 @@ pub struct Machine {
     pause: Pause,
     /// The processors, to be made to exit when they are to be held.
     vcpus: Mutex<Vec<hv_vcpu_t>>,
+    /// Set while the machine is being suspended: held processors are to hand in what they hold.
+    capture: std::sync::atomic::AtomicBool,
+    captured: Mutex<Vec<Option<CpuState>>>,
 }
 
 impl Machine {
@@ -70,6 +91,8 @@ impl Machine {
             on_exit,
             pause: Pause::default(),
             vcpus: Mutex::new(Vec::new()),
+            capture: Default::default(),
+            captured: Mutex::new(Vec::new()),
         }
     }
 
@@ -91,22 +114,76 @@ impl Machine {
         self.pause.is_held()
     }
 
-    /// Create all vCPU threads (in order, so GIC redistributors line up) and boot CPU 0.
-    pub fn run(self: Arc<Self>, ncpus: u32, entry: u64, x0: u64) {
+    /// Hold the machine and take what its processors and interrupt controller hold. It stays held: the caller saves
+    /// the rest and ends the process, or calls [`Machine::resume`] to carry on as before.
+    pub fn suspend(&self) -> Result<Processors, String> {
+        let count = self.starters.lock().unwrap().len();
+        *self.captured.lock().unwrap() = vec![None; count];
+        self.capture.store(true, Ordering::Release);
+        self.pause();
+        let result = self.collect();
+        self.capture.store(false, Ordering::Release);
+        result
+    }
+
+    fn collect(&self) -> Result<Processors, String> {
+        for _ in 0..2000 {
+            {
+                // Both at once: a processor still running could switch another one on.
+                let captured = self.captured.lock().unwrap();
+                let starters = self.starters.lock().unwrap();
+                if captured.iter().zip(starters.iter()).all(|(state, off)| state.is_some() || off.is_some()) {
+                    let cpus = captured.clone();
+                    drop((captured, starters));
+                    let interrupts = notvm_hv::state::save_interrupts().map_err(|e| e.to_string())?;
+                    let counter = self.pause.counter().ok_or("the machine was resumed while it was being suspended")?;
+                    return Ok(Processors { cpus, interrupts, counter });
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Err("a processor did not stop".into())
+    }
+
+    /// Create all vCPU threads (in order, so GIC redistributors line up) and boot CPU 0, or set them all going where
+    /// they were. Returns when the last processor has stopped, or at once if a saved state is refused.
+    pub fn run(self: Arc<Self>, ncpus: u32, boot: Boot) -> Result<(), String> {
         let mut handles = Vec::new();
         for idx in 0..ncpus {
-            let (tx, rx) = channel::<(u64, u64)>();
+            let (tx, rx) = channel::<Start>();
             let (ready_tx, ready_rx) = channel::<()>();
             self.starters.lock().unwrap().push(Some(tx));
             let m = self.clone();
             handles.push(std::thread::spawn(move || m.vcpu_thread(idx, rx, ready_tx)));
             ready_rx.recv().expect("vcpu failed to initialise");
         }
-        // Start the boot CPU.
-        self.cpu_on(0, entry, x0);
+        match boot {
+            Boot::Fresh { entry, x0 } => {
+                self.cpu_on(0, entry, x0);
+            }
+            Boot::Saved(saved) => {
+                if saved.cpus.len() != ncpus as usize {
+                    return Err("the machine was suspended with another number of processors".into());
+                }
+                // Every processor exists and none has run: the only time the interrupt controller can be put back.
+                notvm_hv::state::restore_interrupts(&saved.interrupts)
+                    .map_err(|e| format!("this macOS does not take the saved interrupt controller ({e})"))?;
+                // SAFETY: always succeeds.
+                self.pause.set_counter(saved.counter, unsafe { mach_absolute_time() });
+                let mut starters = self.starters.lock().unwrap();
+                for (slot, cpu) in starters.iter_mut().zip(saved.cpus) {
+                    if let Some(cpu) = cpu {
+                        if let Some(tx) = slot.take() {
+                            let _ = tx.send(Start::Carry(Box::new(cpu)));
+                        }
+                    }
+                }
+            }
+        }
         for h in handles {
             let _ = h.join();
         }
+        Ok(())
     }
 
     fn cpu_on(&self, idx: usize, pc: u64, ctx: u64) -> u64 {
@@ -115,7 +192,7 @@ impl Machine {
             None => PSCI_INVALID_PARAMS,
             Some(slot) => match slot.take() {
                 Some(tx) => {
-                    let _ = tx.send((pc, ctx));
+                    let _ = tx.send(Start::On(pc, ctx));
                     PSCI_SUCCESS
                 }
                 None => PSCI_ALREADY_ON,
@@ -137,7 +214,7 @@ impl Machine {
         eprintln!("[stats]   {:<16} {}", "other", self.exits[63].load(Ordering::Relaxed));
     }
 
-    fn vcpu_thread(self: Arc<Self>, idx: u32, start: Receiver<(u64, u64)>, ready: Sender<()>) {
+    fn vcpu_thread(self: Arc<Self>, idx: u32, start: Receiver<Start>, ready: Sender<()>) {
         // Run vCPU threads on the performance cores, unless the machine is to stay out of the way of the Mac.
         let class = if BACKGROUND.load(Ordering::Relaxed) {
             libc::qos_class_t::QOS_CLASS_UTILITY
@@ -170,12 +247,17 @@ impl Machine {
         // PSCI starts a core with the MMU and caches off: remember that state for a CPU_ON after CPU_OFF.
         let reset_sctlr = vcpu.get_sys_reg(HV_SYS_REG_SCTLR_EL1).expect("read SCTLR_EL1");
         let mut start = start;
-        while let Ok((pc, ctx)) = start.recv() {
-            vcpu.set_sys_reg(HV_SYS_REG_SCTLR_EL1, reset_sctlr).unwrap();
-            vcpu.set_sys_reg(HV_SYS_REG_CNTV_CTL_EL0, 0).unwrap();
-            vcpu.set_reg(HV_REG_PC, pc).unwrap();
-            vcpu.set_reg(HV_REG_X0, ctx).unwrap();
-            vcpu.set_reg(HV_REG_CPSR, 0x3c5).unwrap(); // EL1h, DAIF masked
+        while let Ok(how) = start.recv() {
+            match how {
+                Start::On(pc, ctx) => {
+                    vcpu.set_sys_reg(HV_SYS_REG_SCTLR_EL1, reset_sctlr).unwrap();
+                    vcpu.set_sys_reg(HV_SYS_REG_CNTV_CTL_EL0, 0).unwrap();
+                    vcpu.set_reg(HV_REG_PC, pc).unwrap();
+                    vcpu.set_reg(HV_REG_X0, ctx).unwrap();
+                    vcpu.set_reg(HV_REG_CPSR, 0x3c5).unwrap(); // EL1h, DAIF masked
+                }
+                Start::Carry(state) => state.write(&vcpu).expect("put the processor back as it was"),
+            }
             self.run_loop(&vcpu, idx);
             // The guest powered this core off (CPU_OFF): park the thread until the next CPU_ON.
             let (tx, rx) = channel();
@@ -188,7 +270,13 @@ impl Machine {
         let mut idle_streak = 0u32;
         let mut offset = 0;
         loop {
-            if self.pause.is_held() {
+            let mut handed_in = false;
+            while self.pause.is_held() {
+                if !handed_in && self.capture.load(Ordering::Acquire) {
+                    let state = CpuState::read(vcpu).expect("read the processor");
+                    self.captured.lock().unwrap()[idx as usize] = Some(state);
+                    handed_in = true;
+                }
                 self.pause.wait();
             }
             if self.pause.offset() != offset {
