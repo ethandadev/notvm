@@ -9,12 +9,17 @@ struct MachineView: View {
     @State private var typed = ""
     @State private var choosing: Choice?
 
+    @State private var discarding = false
+    @State private var growing = false
+
     private enum Choice { case installer, share, profile }
 
     private var running: Bool { library.running.contains(machine.id) }
     @State private var biggerDisk = 0
     private var paused: Bool { library.statuses[machine.id]?.paused == true }
     private var suspended: Bool { library.isSuspended(machine) }
+    /// A saved machine can only be resumed with the hardware and disk it was saved with.
+    private var frozen: Bool { !running && suspended }
     private var notes: Binding<String> {
         Binding { machine.notes ?? "" } set: { machine.notes = $0.isEmpty ? nil : $0 }
     }
@@ -48,6 +53,13 @@ struct MachineView: View {
                         }
                     }
                 }
+                if frozen {
+                    Section {
+                        Label("This machine is suspended. To change its hardware or disk, first resume it and shut it "
+                              + "down, or discard its saved state.", systemImage: "moon.zzz")
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Section("Performance") {
                     Stepper(value: $machine.cpus, in: 1...cores) {
                         LabeledContent("Processor cores", value: "\(machine.cpus) of \(cores)")
@@ -60,35 +72,44 @@ struct MachineView: View {
                     }
                     Toggle("Run quietly (slower, leaves the Mac responsive)", isOn: flag(\.background))
                 }
+                .disabled(frozen)
                 Section("Network") {
                     Toggle("Offline", isOn: flag(\.offline))
                     speed("Download limit", $machine.downloadLimit)
                     speed("Upload limit", $machine.uploadLimit)
                 }
+                .disabled(frozen)
                 Section("Display and sound") {
-                    Picker("Resolution", selection: size) {
-                        ForEach(ScreenSize.all) { Text($0.label).tag($0) }
+                    Group {
+                        Picker("Resolution", selection: size) {
+                            ForEach(ScreenSize.all) { Text($0.label).tag($0) }
+                        }
+                        Toggle("Sound", isOn: $machine.sound)
+                        Toggle("Microphone (the machine can hear you)", isOn: flag(\.microphone))
+                            .disabled(!machine.sound)
+                        Toggle("Camera (the machine can see you)", isOn: flag(\.camera))
+                            .disabled(!machine.hasUSB)
                     }
-                    Toggle("Sound", isOn: $machine.sound)
-                    Toggle("Microphone (the machine can hear you)", isOn: flag(\.microphone))
-                        .disabled(!machine.sound)
-                    Toggle("Camera (the machine can see you)", isOn: flag(\.camera))
-                        .disabled(!machine.hasUSB)
+                    .disabled(frozen)
                     Toggle("Start in full screen", isOn: flag(\.fullScreen))
                     Toggle("Start in immersive mode", isOn: flag(\.immersive))
                         .help("The whole display and keyboard go to the machine. \(Shortcut.stored(.immersive).label) gets out.")
                     Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
-                    if machine.system != .windows {
-                        Toggle("Graphics adapter (needed for a desktop)", isOn: $machine.graphics)
-                        Toggle("3D acceleration (experimental)", isOn: $machine.acceleration)
-                            .disabled(!machine.graphics)
-                        Toggle("Vulkan (experimental, Linux)", isOn: flag(\.vulkan))
-                            .disabled(!machine.graphics || !machine.acceleration)
-                    } else {
-                        LabeledContent("3D acceleration", value: "No Windows driver")
+                    Group {
+                        if machine.system != .windows {
+                            Toggle("Graphics adapter (needed for a desktop)", isOn: $machine.graphics)
+                            Toggle("3D acceleration (experimental)", isOn: $machine.acceleration)
+                                .disabled(!machine.graphics)
+                            Toggle("Vulkan (experimental, Linux)", isOn: flag(\.vulkan))
+                                .disabled(!machine.graphics || !machine.acceleration)
+                        } else {
+                            LabeledContent("3D acceleration", value: "No Windows driver")
+                        }
                     }
+                    .disabled(frozen)
                 }
                 identitySection
+                    .disabled(frozen)
                 if machine.system == .custom {
                     Section("Hardware") {
                         Picker("Network", selection: $machine.hardware.network) {
@@ -98,21 +119,31 @@ struct MachineView: View {
                         Toggle("Security chip (TPM 2.0)", isOn: $machine.hardware.tpm)
                         Toggle("USB, with keyboard and mouse", isOn: $machine.hardware.usb)
                     }
+                    .disabled(frozen)
                 }
                 Section("Machine") {
                     TextField("Name", text: $machine.name)
                     Picker("System", selection: $machine.system) {
                         ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    .disabled(frozen)
                     LabeledContent("Disk") {
                         Text(machine.disk).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     }
                     if let space = DiskSpace(machine.disk) {
                         LabeledContent("Space", value: space.label)
-                        if !running, URL(fileURLWithPath: machine.disk).pathExtension != "ndisk" {
+                        if !running, !suspended, URL(fileURLWithPath: machine.disk).pathExtension != "ndisk" {
                             Stepper("Make the disk bigger", value: Binding(get: { biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk }, set: { biggerDisk = $0 }), in: 1...4096, step: 16)
                             if biggerDisk > Int(space.size >> 30) {
-                                Button("Grow to \(biggerDisk) GB") { library.grow(machine, toGigabytes: biggerDisk) }
+                                Button("Grow to \(biggerDisk) GB…") { growing = true }
+                                    .confirmationDialog("Make the disk \(biggerDisk) GB?", isPresented: $growing) {
+                                        Button("Grow") {
+                                            library.grow(machine, toGigabytes: biggerDisk)
+                                            biggerDisk = 0
+                                        }
+                                    } message: {
+                                        Text("A disk cannot be made smaller again.")
+                                    }
                                 Text("Then tell the system inside to use the room (for example with its disk tool).")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
@@ -140,8 +171,10 @@ struct MachineView: View {
                     }
                     Toggle("Throw away changes at power off", isOn: flag(\.disposable))
                 }
+                .disabled(frozen)
                 SnapshotsView(machine: machine)
                 developerSection
+                    .disabled(frozen)
                 Section {
                     DisclosureGroup("Console", isExpanded: $showingConsole) {
                         ScrollView {
@@ -211,9 +244,15 @@ struct MachineView: View {
                             .buttonStyle(.glassProminent)
                     } else {
                         if suspended {
-                            Button("Discard saved state") { library.discardSavedState(of: machine) }
+                            Button("Discard Saved State…") { discarding = true }
                                 .buttonStyle(.glass)
                                 .help("Start afresh next time, losing what was not saved in the machine")
+                                .confirmationDialog("Discard the saved state of “\(machine.name)”?",
+                                                    isPresented: $discarding) {
+                                    Button("Discard", role: .destructive) { library.discardSavedState(of: machine) }
+                                } message: {
+                                    Text("Anything not saved inside the machine is lost. This cannot be undone.")
+                                }
                         }
                         Button(suspended ? "Resume" : "Start", systemImage: "play.fill") { library.start(machine) }
                             .buttonStyle(.glassProminent)
