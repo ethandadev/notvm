@@ -2,9 +2,10 @@
 //! systems use on it. An `.iso` file is a read-only CD drive; anything else is a disk. Both are standard classes that
 //! firmware, Linux and Windows drive without help.
 use crate::xhci::host::{HostDevice, Outcome, Speed};
+use notvm_core::state::{damaged, Reader, Writer};
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
@@ -360,9 +361,99 @@ enum Answer {
     Nothing,
 }
 
+impl UsbDisk {
+    /// What tells whether the image has been written to by others: its length and when it last changed.
+    fn stamp(&self) -> io::Result<[u64; 3]> {
+        let m = self.image.metadata()?;
+        Ok([m.len(), m.mtime() as u64, m.mtime_nsec() as u64])
+    }
+}
+
 impl HostDevice for UsbDisk {
     fn speed(&self) -> Speed {
         Speed::High
+    }
+
+    // The command in hand. An image changed while the machine was suspended makes the drive come back as a new one.
+    fn save(&self) -> Option<Vec<u8>> {
+        let state = self.state.lock().unwrap();
+        if !self.read_only {
+            self.image.sync_data().ok()?;
+        }
+        let mut w = Writer::default();
+        w.bytes(b"disk");
+        self.stamp().ok()?.iter().for_each(|&v| w.u64(v));
+        w.u32(state.tag);
+        w.u32(state.residue);
+        w.bool(state.failed);
+        w.u8(state.sense.0);
+        w.u8(state.sense.1);
+        let data = match &state.phase {
+            Phase::Command => {
+                w.u8(0);
+                None
+            }
+            Phase::Status => {
+                w.u8(1);
+                None
+            }
+            Phase::In { data, left } => {
+                w.u8(2);
+                Some((data, *left))
+            }
+            Phase::Out { data, left } => {
+                w.u8(3);
+                Some((data, *left))
+            }
+        };
+        if let Some((data, left)) = data {
+            w.u64(left);
+            match data {
+                Data::Bytes(b) => {
+                    w.u8(0);
+                    w.bytes(b);
+                }
+                Data::Image(at) => {
+                    w.u8(1);
+                    w.u64(*at);
+                }
+                Data::Nowhere => w.u8(2),
+            }
+        }
+        Some(w.0)
+    }
+
+    fn restore(&self, state: &[u8]) -> Result<(), String> {
+        let mut r = Reader::new(state);
+        let same =
+            r.bytes()? == b"disk" && [r.u64()?, r.u64()?, r.u64()?] == self.stamp().map_err(|e| e.to_string())?;
+        if !same {
+            return Err("this is not the image that was suspended".into());
+        }
+        let (tag, residue, failed, sense) = (r.u32()?, r.u32()?, r.bool()?, (r.u8()?, r.u8()?));
+        let data = |r: &mut Reader| {
+            let left = r.u64()?;
+            let data = match r.u8()? {
+                0 => Data::Bytes(r.bytes()?.to_vec()),
+                1 => Data::Image(r.u64()?),
+                2 => Data::Nowhere,
+                _ => return Err(damaged()),
+            };
+            if matches!(&data, Data::Bytes(b) if (b.len() as u64) < left) {
+                return Err(damaged());
+            }
+            Ok((data, left))
+        };
+        let phase = match r.u8()? {
+            0 => Phase::Command,
+            1 => Phase::Status,
+            2 => data(&mut r).map(|(data, left)| Phase::In { data, left })?,
+            3 => data(&mut r).map(|(data, left)| Phase::Out { data, left })?,
+            _ => return Err(damaged()),
+        };
+        r.finish()?;
+        *self.state.lock().unwrap() = State { phase, tag, residue, failed, sense };
+        Ok(())
     }
 
     fn control(&self, setup: [u8; 8], data: &mut [u8]) -> Outcome {
@@ -504,5 +595,33 @@ mod tests {
             assert_eq!(std::fs::metadata(&path).unwrap().len(), bytes as u64);
             std::fs::remove_file(path).unwrap();
         }
+    }
+
+    #[test]
+    fn a_read_half_done_goes_on_after_a_suspend() {
+        let path = std::env::temp_dir().join(format!("notvm-usb-suspend-{}.img", std::process::id()));
+        let image: Vec<u8> = (0..4096u32).map(|i| (i / 7) as u8).collect();
+        std::fs::write(&path, &image).unwrap();
+        let before = UsbDisk::open(&path).unwrap();
+        // READ (10) of two blocks, of which the first is taken before the suspend.
+        let mut cbw = [0; CBW_LEN];
+        cbw[..4].copy_from_slice(b"USBC");
+        cbw[8..12].copy_from_slice(&1024u32.to_le_bytes());
+        cbw[12] = 0x80;
+        cbw[15] = 0x28;
+        cbw[23] = 2;
+        assert_eq!(before.bulk_out(&cbw), Outcome::Done(CBW_LEN));
+        let mut block = vec![0; 512];
+        assert_eq!(before.bulk_in(&mut block, &|| false), Outcome::Done(512));
+        let state = before.save().unwrap();
+        drop(before);
+        let after = UsbDisk::open(&path).unwrap();
+        after.restore(&state).unwrap();
+        assert_eq!(after.bulk_in(&mut block, &|| false), Outcome::Done(512));
+        assert_eq!(block, image[512..1024]);
+        // Another image in its place is another drive.
+        std::fs::write(&path, &image[..2048]).unwrap();
+        assert!(after.restore(&state).is_err());
+        std::fs::remove_file(path).unwrap();
     }
 }
