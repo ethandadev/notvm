@@ -66,6 +66,18 @@ impl Vm {
     }
 }
 
+/// Put memory into the running machine's address space from any thread, as device memory windows need.
+///
+/// # Safety
+/// As `Vm::map`.
+pub unsafe fn map_memory(host: *mut u8, ipa: u64, size: usize, flags: u64) -> Result<(), HvError> {
+    check(unsafe { hv_vm_map(host as *mut _, ipa, size, flags) }, "hv_vm_map")
+}
+
+pub fn unmap_memory(ipa: u64, size: usize) -> Result<(), HvError> {
+    check(unsafe { hv_vm_unmap(ipa, size) }, "hv_vm_unmap")
+}
+
 impl Drop for Vm {
     fn drop(&mut self) {
         unsafe { hv_vm_destroy() };
