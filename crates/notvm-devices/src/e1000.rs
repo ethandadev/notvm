@@ -110,6 +110,9 @@ impl Eeprom {
     }
 }
 
+/// The most frames taken from the network at once. The card's lock is held while they go into the ring.
+const RX_BATCH: usize = 64;
+
 /// The most bytes gathered for one transmitted frame.
 const MAX_TX: usize = 256 << 10;
 
@@ -211,21 +214,23 @@ impl State {
             return false;
         }
         let base = self.reg(RDBAL) as u64 | (self.reg(RDBAH) as u64) << 32;
-        let mut data = frame.to_vec();
-        data.resize(total, 0);
         let mut h = head;
-        for (i, chunk) in data.chunks(bsz).enumerate() {
+        for i in 0..need as usize {
+            // The frame, and after it the four bytes of the checksum of the wire where the guest has it kept.
+            let (from, len) = (i * bsz, bsz.min(total - i * bsz));
+            let chunk = &frame[from.min(frame.len())..(from + len).min(frame.len())];
             let da = base.wrapping_add(h as u64 * 16);
             if !self.ram.contains(da, 16) {
                 return true;
             }
             let buf = self.ram.read_u64(da);
-            if self.ram.contains(buf, chunk.len()) {
+            if self.ram.contains(buf, len) {
                 self.ram.write(buf, chunk);
+                self.ram.write(buf.wrapping_add(chunk.len() as u64), &[0; 4][..len - chunk.len()]);
             }
             let last = i as u32 == need - 1;
             let mut d = [0u8; 8];
-            d[0..2].copy_from_slice(&(chunk.len() as u16).to_le_bytes());
+            d[0..2].copy_from_slice(&(len as u16).to_le_bytes());
             self.ram.write(da + 8, &d);
             // The status last: it is what says that the rest is there.
             self.ram.publish(da + 12, &[1 | if last { 2 } else { 0 }]); // DD | EOP
@@ -348,6 +353,8 @@ fn rx_loop(sh: Arc<Shared>, rx: Receiver<Vec<u8>>) {
                 Err(_) => return,
             }
         }
+        // All that is waiting goes in together: one turn at the card, not one for every packet.
+        backlog.extend(rx.try_iter().take(RX_BATCH));
         let mut st = sh.st.lock().unwrap();
         while let Some(f) = backlog.front() {
             if st.try_receive(f) {
