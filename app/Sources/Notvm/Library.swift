@@ -345,6 +345,21 @@ final class Library {
         }
     }
 
+    /// Do what a `notvm://` address says. Stopping is a polite shutdown, never a forced one, because any web page
+    /// can open an address.
+    func follow(_ link: MachineLink) {
+        guard let machine = machines.first(where: { $0.name.caseInsensitiveCompare(link.machine) == .orderedSame }) else {
+            problem = "No machine is called \"\(link.machine)\"."
+            return
+        }
+        switch link.verb {
+        case .start: if !running.contains(machine.id) { start(machine) }
+        case .stop: if running.contains(machine.id) { shutDown(machine.id) }
+        case .pause: if running.contains(machine.id) { togglePause(machine.id) }
+        case .show: page = .machine(machine.id)
+        }
+    }
+
     /// Bring the machine's own window to the front.
     func showWindow(of id: UUID) {
         guard let pid = statuses[id]?.pid ?? processes[id]?.processIdentifier else { return }

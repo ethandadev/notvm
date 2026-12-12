@@ -17,6 +17,7 @@ struct NotvmApp: App {
                 .environment(bluetooth)
                 .frame(minWidth: 780, minHeight: 520)
                 .onAppear { delegate.library = library }
+                .onOpenURL { url in if let link = MachineLink(url) { library.follow(link) } }
         }
         .defaultSize(width: 940, height: 660)
         .commands { MachineCommands(library: library) }
