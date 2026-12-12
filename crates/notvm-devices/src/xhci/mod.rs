@@ -31,6 +31,8 @@ const TRB_SETUP: u32 = 2;
 const TRB_DATA: u32 = 3;
 const TRB_STATUS: u32 = 4;
 const TRB_LINK: u32 = 6;
+/// The most entries of a ring handled at one ringing of its doorbell.
+const RING_MOST: usize = 1 << 16;
 const TRB_EVDATA: u32 = 7;
 const EV_TRANSFER: u32 = 32;
 const EV_CMD: u32 = 33;
@@ -474,7 +476,9 @@ impl Inner {
         if self.usbcmd & 1 == 0 {
             return;
         }
-        loop {
+        // No more than any ring a driver makes holds: one linked back on itself would otherwise be walked for ever,
+        // with the controller locked.
+        for _ in 0..RING_MOST {
             let mut ring = Ring { deq: self.cmd_deq, cycle: self.cmd_cycle, valid: true };
             let found = self.fetch(&mut ring);
             let Some((addr, d)) = found else {
@@ -681,7 +685,8 @@ impl Inner {
         }
         // Bytes moved since the last Event Data TRB, and whether that was fewer than asked.
         let (mut moved, mut cut) = (0, false);
-        while let Some((addr, d)) = self.fetch(&mut ring) {
+        for _ in 0..RING_MOST {
+            let Some((addr, d)) = self.fetch(&mut ring) else { break };
             let ioc = d[3] & (1 << 5) != 0;
             match (d[3] >> 10) & 63 {
                 TRB_SETUP => {
