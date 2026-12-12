@@ -118,10 +118,3 @@ final class Downloads {
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo _: URL) {}
     }
 }
-
-private extension Optional {
-    func asyncMap<T>(_ transform: (Wrapped) async throws -> T) async rethrows -> T? {
-        if let self { return try await transform(self) }
-        return nil
-    }
-}
