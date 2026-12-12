@@ -43,6 +43,16 @@ pub trait HostDevice: Send + Sync {
     /// Move data on a bulk or interrupt endpoint, whose address has bit 7 set for IN. Blocks until done, or until
     /// `cancelled` says to give up.
     fn transfer(&self, endpoint: u8, interrupt: bool, data: &mut [u8], cancelled: &dyn Fn() -> bool) -> Outcome;
+
+    /// What the guest has set, for a device that is wholly ours and so can be suspended. `None`, the default, stops
+    /// the machine from being suspended: a real device cannot be put back in the middle of what it was doing.
+    fn save(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// Carry on from what [`HostDevice::save`] returned.
+    fn restore(&self, _state: &[u8]) -> Result<(), String> {
+        Err("this USB device cannot be suspended".into())
+    }
 }
 
 /// The thread of one endpoint.
@@ -112,6 +122,17 @@ impl Inner {
         let _ = worker.doorbell.send(());
     }
 
+    /// Ring every endpoint of a host device: after a suspend nothing remembers that the guest is waiting on one, and
+    /// it will not ring again for what it has already queued.
+    pub(super) fn rouse(&mut self) {
+        let waiting: Vec<(usize, usize)> = (1..self.slots.len())
+            .filter(|&s| self.slots[s].enabled && matches!(self.devs[self.slots[s].port], Some(Attached::Host(_))))
+            .flat_map(|s| (1..self.slots[s].eps.len()).map(move |dci| (s, dci)))
+            .filter(|&(s, dci)| self.slots[s].eps[dci].valid)
+            .collect();
+        waiting.into_iter().for_each(|(slot, dci)| self.wake(slot, dci));
+    }
+
     /// Make an endpoint's thread forget what it is doing.
     pub(super) fn cancel(&mut self, slot: usize, dci: usize) {
         if let Some(w) = self.workers.get(&(slot, dci)) {
@@ -144,7 +165,7 @@ impl Inner {
     /// Take the next complete transfer off an endpoint's ring, if there is one.
     fn next_job(&mut self, slot: usize, dci: usize) -> Option<Job> {
         let s = &self.slots[slot];
-        if !s.enabled || self.usbcmd & 1 == 0 {
+        if !s.enabled || self.usbcmd & 1 == 0 || self.frozen {
             return None;
         }
         let mut ring = s.eps[dci];
@@ -303,7 +324,9 @@ fn run(inner: Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, slo
             let Some(mut job) = job else { break };
             let outcome = perform(&mut job, dci, &|| epoch.load(Ordering::SeqCst) != began);
             let mut s = inner.lock().unwrap();
-            if epoch.load(Ordering::SeqCst) != began {
+            // Nothing is told to a guest that is being saved: its ring stays as it was, and the transfer is made
+            // again afterwards.
+            if epoch.load(Ordering::SeqCst) != began || s.frozen {
                 continue;
             }
             let outcome = match outcome {

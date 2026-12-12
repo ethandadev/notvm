@@ -196,12 +196,8 @@ impl Inner {
         self.update_irq();
     }
 
-    /// The controller as the guest set it up, and the keyboard and pointer. A device of the Mac's cannot be put
-    /// back in the middle of what it was doing.
+    /// The controller as the guest set it up, and what is plugged into it.
     fn save(&self, w: &mut Writer) -> Result<(), String> {
-        if self.devs.iter().any(|d| matches!(d, Some(Attached::Host(_)))) {
-            return Err("a machine with a USB device, drive, network adapter or camera cannot be suspended".into());
-        }
         for v in [self.usbcmd, self.usbsts, self.dnctrl, self.config, self.iman, self.imod, self.erstsz] {
             w.u32(v);
         }
@@ -243,8 +239,16 @@ impl Inner {
             }
         }
         for device in &self.devs {
-            if let Some(Attached::Hid(hid)) = device {
-                hid.save(w);
+            match device {
+                None => w.u8(0),
+                Some(Attached::Hid(hid)) => {
+                    w.u8(1);
+                    hid.save(w);
+                }
+                Some(Attached::Host(host)) => {
+                    w.u8(2);
+                    w.bytes(&host.save().ok_or("a machine with a USB device, drive or camera cannot be suspended")?);
+                }
             }
         }
         Ok(())
@@ -296,8 +300,11 @@ impl Inner {
             };
         }
         for device in &mut self.devs {
-            if let Some(Attached::Hid(hid)) = device {
-                hid.restore(r)?;
+            match (r.u8()?, device) {
+                (0, None) => {}
+                (1, Some(Attached::Hid(hid))) => hid.restore(r)?,
+                (2, Some(Attached::Host(host))) => host.restore(r.bytes()?)?,
+                _ => return Err("the machine was suspended with other USB devices".into()),
             }
         }
         Ok(())
@@ -978,6 +985,7 @@ impl PciFunction for Xhci {
         let mut inner = self.inner.lock().unwrap();
         inner.frozen = false;
         (0..NPORTS).for_each(|port| inner.poll_port(port));
+        inner.rouse();
     }
 
     fn save(&mut self, w: &mut Writer) -> Result<(), String> {
