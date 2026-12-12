@@ -35,20 +35,15 @@ struct MachineView: View {
                         ScreenPreview(machine: machine).frame(maxWidth: .infinity, maxHeight: 300)
                         if running {
                             UsageLine(machine: machine)
-                            HStack {
-                                Button("Show Window", systemImage: "macwindow") { library.showWindow(of: machine.id) }
-                                Button("Immersive", systemImage: "arrow.up.left.and.arrow.down.right") {
-                                    library.enterImmersive(machine.id)
+                            ViewThatFits(in: .horizontal) {
+                                HStack {
+                                    windowActions
+                                    machineActions
                                 }
-                                .disabled(paused)
-                                .help("Fill the display. \(Shortcut.stored(.immersive).label) brings the Mac back.")
-                                Button("Type Clipboard", systemImage: "keyboard") {
-                                    library.typeClipboard(into: machine.id)
+                                VStack(alignment: .leading) {
+                                    HStack { windowActions }
+                                    HStack { machineActions }
                                 }
-                                .disabled(paused)
-                                Button("Control-Alt-Delete") { library.sendControlAltDelete(machine.id) }
-                                    .disabled(paused)
-                                Button("Screenshot…", systemImage: "camera") { library.saveScreenshot(of: machine.id) }
                             }
                         }
                     }
@@ -218,55 +213,89 @@ struct MachineView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol(machine.system))
-                .font(.system(size: 26))
-                .foregroundStyle(.white)
-                .frame(width: 54, height: 54)
-                .glassEffect(.regular.tint(tint),
-                             in: .rect(cornerRadius: 14))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(machine.name).font(.title2.bold())
-                status
+        // The buttons go under the name where the window has no room for both side by side.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                identity
+                Spacer()
+                actions
             }
-            Spacer()
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    if running {
-                        Button("Force Stop") { library.stopping = machine.id }.buttonStyle(.glass)
-                        Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
-                            library.togglePause(machine.id)
-                        }
-                        .buttonStyle(.glass)
-                        .disabled(library.suspending.contains(machine.id))
-                        Button("Suspend", systemImage: "moon.zzz") { library.suspend(machine.id) }
-                            .buttonStyle(.glass)
-                            .disabled(machine.disposable == true || library.suspending.contains(machine.id))
-                            .help("Save the machine as it is and stop it")
-                        Button("Shut Down", systemImage: "power") { library.shutDown(machine.id) }
-                            .buttonStyle(.glassProminent)
-                            .disabled(library.suspending.contains(machine.id))
-                    } else {
-                        if suspended {
-                            Button("Discard Saved State…") { discarding = true }
-                                .buttonStyle(.glass)
-                                .help("Start afresh next time, losing what was not saved in the machine")
-                                .confirmationDialog("Discard the saved state of “\(machine.name)”?",
-                                                    isPresented: $discarding) {
-                                    Button("Discard", role: .destructive) { library.discardSavedState(of: machine) }
-                                } message: {
-                                    Text("Anything not saved inside the machine is lost. This cannot be undone.")
-                                }
-                        }
-                        Button(suspended ? "Resume" : "Start", systemImage: "play.fill") { library.start(machine) }
-                            .buttonStyle(.glassProminent)
-                            .disabled(library.busy.contains(machine.id))
-                    }
-                }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 14) { identity }
+                actions
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .controlSize(.large)
         .padding(20)
+        .confirmationDialog("Discard the saved state of “\(machine.name)”?", isPresented: $discarding) {
+            Button("Discard", role: .destructive) { library.discardSavedState(of: machine) }
+        } message: {
+            Text("Anything not saved inside the machine is lost. This cannot be undone.")
+        }
+    }
+
+    @ViewBuilder private var identity: some View {
+        Image(systemName: symbol(machine.system))
+            .font(.system(size: 26))
+            .foregroundStyle(.white)
+            .frame(width: 54, height: 54)
+            .glassEffect(.regular.tint(tint),
+                         in: .rect(cornerRadius: 14))
+        VStack(alignment: .leading, spacing: 2) {
+            Text(machine.name).font(.title2.bold())
+            status
+        }
+    }
+
+    private var actions: some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                if running {
+                    Button("Force Stop") { library.stopping = machine.id }.buttonStyle(.glass)
+                    Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
+                        library.togglePause(machine.id)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(library.suspending.contains(machine.id))
+                    Button("Suspend", systemImage: "moon.zzz") { library.suspend(machine.id) }
+                        .buttonStyle(.glass)
+                        .disabled(machine.disposable == true || library.suspending.contains(machine.id))
+                        .help("Save the machine as it is and stop it")
+                    Button("Shut Down", systemImage: "power") { library.shutDown(machine.id) }
+                        .buttonStyle(.glassProminent)
+                        .disabled(library.suspending.contains(machine.id))
+                } else {
+                    if suspended {
+                        Button("Discard Saved State…") { discarding = true }
+                            .buttonStyle(.glass)
+                            .help("Start afresh next time, losing what was not saved in the machine")
+                    }
+                    Button(suspended ? "Resume" : "Start", systemImage: "play.fill") { library.start(machine) }
+                        .buttonStyle(.glassProminent)
+                        .disabled(library.busy.contains(machine.id))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var windowActions: some View {
+        Button("Show Window", systemImage: "macwindow") { library.showWindow(of: machine.id) }
+        Button("Immersive", systemImage: "arrow.up.left.and.arrow.down.right") {
+            library.enterImmersive(machine.id)
+        }
+        .disabled(paused)
+        .help("Fill the display. \(Shortcut.stored(.immersive).label) brings the Mac back.")
+    }
+
+    @ViewBuilder private var machineActions: some View {
+        Button("Type Clipboard", systemImage: "keyboard") {
+            library.typeClipboard(into: machine.id)
+        }
+        .disabled(paused)
+        Button("Control-Alt-Delete") { library.sendControlAltDelete(machine.id) }
+            .disabled(paused)
+        Button("Screenshot…", systemImage: "camera") { library.saveScreenshot(of: machine.id) }
     }
 
     /// What the machine is doing. The colour is on the symbol only, where it need not be read.
