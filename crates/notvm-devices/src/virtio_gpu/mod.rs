@@ -10,6 +10,7 @@ use crate::shared_memory::MemoryPort;
 use crate::virgl::Virgl;
 use notvm_core::fb::{Cursor, Framebuffer, CURSOR_SIZE};
 use notvm_core::mem::GuestRam;
+use notvm_core::state::{Reader, Writer};
 use notvm_core::surface::Surface;
 use notvm_hv::Gic;
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ use std::time::Duration;
 mod accel;
 mod blob;
 mod edid;
+mod state;
 
 // BAR0 layout.
 const COMMON: u64 = 0x0000;
@@ -112,6 +114,8 @@ struct Queue {
 struct Engine {
     ram: Arc<GuestRam>,
     screen: Arc<Framebuffer>,
+    /// The machine is being saved: commands wait.
+    frozen: bool,
     queues: [Queue; QUEUES],
     resources: HashMap<u32, Resource>,
     /// Resources on the host GPU (3D mode).
@@ -201,7 +205,11 @@ impl Engine {
         let mut any = false;
         loop {
             let queue = self.queues[q];
-            if !queue.ready || queue.size == 0 || !self.ram.contains(queue.avail, 4 + queue.size as usize * 2) {
+            if self.frozen
+                || !queue.ready
+                || queue.size == 0
+                || !self.ram.contains(queue.avail, 4 + queue.size as usize * 2)
+            {
                 return any;
             }
             if self.u16_at(queue.avail + 2) == queue.next_avail {
@@ -590,6 +598,7 @@ impl VirtioGpu {
         let engine = Arc::new(Mutex::new(Engine {
             wanted,
             ram,
+            frozen: false,
             screen,
             queues: [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES],
             resources: HashMap::new(),
@@ -661,7 +670,7 @@ impl VirtioGpu {
             let Some(engine) = resized.upgrade() else { return };
             {
                 let mut engine = engine.lock().unwrap();
-                if engine.wanted == (width, height) {
+                if engine.frozen || engine.wanted == (width, height) {
                     return;
                 }
                 engine.wanted = (width, height);
@@ -771,6 +780,23 @@ fn extract(block: &[u8], off: u64, size: usize) -> u64 {
 impl PciFunction for VirtioGpu {
     fn config(&mut self) -> &mut PciConfig {
         &mut self.cfg
+    }
+
+    fn freeze(&mut self) {
+        self.engine.lock().unwrap().frozen = true;
+    }
+
+    fn thaw(&mut self) {
+        self.engine.lock().unwrap().frozen = false;
+        Self::kick_all(&self.kick);
+    }
+
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        self.save_state(w)
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        self.restore_state(r)
     }
 
     fn bar_read(&mut self, bar: usize, off: u64, size: usize) -> u64 {
