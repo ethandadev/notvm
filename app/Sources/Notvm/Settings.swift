@@ -17,6 +17,7 @@ struct SettingsView: View {
             Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
             Toggle("Tell me when a machine stops", isOn: $notify)
             Button("Show the Welcome Again") { NotificationCenter.default.post(name: .welcome, object: nil) }
+            ImmersiveSettings()
         }
         .formStyle(.grouped)
         .frame(width: 440)
