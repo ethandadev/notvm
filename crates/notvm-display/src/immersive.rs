@@ -1,0 +1,482 @@
+//! Immersive mode's hold on the Mac: a borderless window over the whole of one display, menu bar and Dock hidden,
+//! the keyboard taken before macOS can act on its shortcuts, the pointer kept on the display, and no sleeping.
+//!
+//! All of it belongs to this process, so however the process ends, the Mac is as it was.
+
+use objc2::encode::{Encode, Encoding};
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{class, msg_send};
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::Mutex;
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winit::window::Window;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Size {
+    pub width: f64,
+    pub height: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Rect {
+    pub origin: Point,
+    pub size: Size,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Insets {
+    top: f64,
+    left: f64,
+    bottom: f64,
+    right: f64,
+}
+
+// SAFETY: these are how the Objective-C runtime encodes the structures, whose layouts they have.
+unsafe impl Encode for Point {
+    const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+}
+unsafe impl Encode for Size {
+    const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+}
+unsafe impl Encode for Rect {
+    const ENCODING: Encoding = Encoding::Struct("CGRect", &[Point::ENCODING, Size::ENCODING]);
+}
+unsafe impl Encode for Insets {
+    const ENCODING: Encoding =
+        Encoding::Struct("NSEdgeInsets", &[f64::ENCODING, f64::ENCODING, f64::ENCODING, f64::ENCODING]);
+}
+
+type Ref = *const c_void;
+type TapCallback = extern "C" fn(Ref, u32, Ref, *mut c_void) -> Ref;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventTapCreate(tap: u32, place: u32, options: u32, mask: u64, callback: TapCallback, data: *mut c_void)
+        -> Ref;
+    fn CGEventTapEnable(tap: Ref, enable: bool);
+    fn CGEventGetIntegerValueField(event: Ref, field: u32) -> i64;
+    fn CGEventSetIntegerValueField(event: Ref, field: u32, value: i64);
+    fn CGEventGetFlags(event: Ref) -> u64;
+    fn CGEventGetLocation(event: Ref) -> Point;
+    fn CGEventSetLocation(event: Ref, location: Point);
+    fn CGEventPostToPid(pid: i32, event: Ref);
+    fn CGWarpMouseCursorPosition(location: Point) -> i32;
+    fn CGDisplayBounds(display: u32) -> Rect;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    static kCFRunLoopCommonModes: Ref;
+    static kCFBooleanTrue: Ref;
+    static kCFTypeDictionaryKeyCallBacks: c_void;
+    static kCFTypeDictionaryValueCallBacks: c_void;
+    fn CFRunLoopGetMain() -> Ref;
+    fn CFMachPortCreateRunLoopSource(allocator: Ref, port: Ref, order: isize) -> Ref;
+    fn CFRunLoopAddSource(run_loop: Ref, source: Ref, mode: Ref);
+    fn CFRunLoopRemoveSource(run_loop: Ref, source: Ref, mode: Ref);
+    fn CFMachPortInvalidate(port: Ref);
+    fn CFRelease(object: Ref);
+    fn CFStringCreateWithCString(allocator: Ref, text: *const c_char, encoding: u32) -> Ref;
+    fn CFDictionaryCreate(a: Ref, keys: *const Ref, values: *const Ref, n: isize, k: Ref, v: Ref) -> Ref;
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    static kAXTrustedCheckOptionPrompt: Ref;
+    fn AXIsProcessTrustedWithOptions(options: Ref) -> u8;
+}
+
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    fn IOPMAssertionCreateWithName(kind: Ref, level: u32, name: Ref, id: *mut u32) -> i32;
+    fn IOPMAssertionRelease(id: u32) -> i32;
+}
+
+/// Above the menu bar (`NSStatusWindowLevel`).
+const LEVEL: isize = 25;
+/// Join all Spaces and stay put as they are swiped between; no part in window cycling.
+const BEHAVIOR: usize = 1 << 0 | 1 << 4 | 1 << 6 | 1 << 8;
+/// Hide the Dock, the menu bar and the Apple menu, and keep Command+Tab from switching away.
+const PRESENTATION: usize = 1 << 1 | 1 << 3 | 1 << 4 | 1 << 5;
+
+/// What the window was like before.
+pub struct Immersive {
+    window: Retained<AnyObject>,
+    view: *mut AnyObject,
+    frame: Rect,
+    style: usize,
+    level: isize,
+    behavior: usize,
+    presentation: usize,
+    /// The display asked for by name.
+    display: Option<String>,
+    /// The frame, scale and notch last fitted to.
+    fitted: Option<(Rect, f64, f64)>,
+    /// Holds off display sleep.
+    awake: Option<u32>,
+    tap: Option<Tap>,
+}
+
+/// The size for the guest's screen, and the height in points of the strip beside a notch, which stays black.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fit {
+    pub width: u32,
+    pub height: u32,
+    pub top: f64,
+    pub scale: f64,
+}
+
+fn app() -> Retained<AnyObject> {
+    // SAFETY: the shared application, on the main thread.
+    unsafe { msg_send![class!(NSApplication), sharedApplication] }
+}
+
+pub(crate) fn string(text: &str) -> Retained<AnyObject> {
+    let text = CString::new(text.replace('\0', "")).unwrap_or_default();
+    // SAFETY: a NUL-terminated string, which is copied.
+    unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] }
+}
+
+/// The screen called `name`, or else the one `window` is on.
+fn screen_of(window: &AnyObject, name: Option<&str>) -> Option<Retained<AnyObject>> {
+    // SAFETY: AppKit's screen list and a live window, on the main thread.
+    unsafe {
+        if let Some(name) = name {
+            let screens: Retained<AnyObject> = msg_send![class!(NSScreen), screens];
+            let count: usize = msg_send![&*screens, count];
+            for i in 0..count {
+                let screen: Retained<AnyObject> = msg_send![&*screens, objectAtIndex: i];
+                let its: Retained<AnyObject> = msg_send![&*screen, localizedName];
+                let utf8: *const c_char = msg_send![&*its, UTF8String];
+                if !utf8.is_null() && CStr::from_ptr(utf8).to_bytes() == name.as_bytes() {
+                    return Some(screen);
+                }
+            }
+        }
+        let on: Option<Retained<AnyObject>> = msg_send![window, screen];
+        // A window whose display has just gone is on none.
+        on.or_else(|| msg_send![class!(NSScreen), mainScreen])
+    }
+}
+
+impl Immersive {
+    /// Take over the display for `window`. `None` if it has no display or is not a window of AppKit's.
+    pub fn enter(window: &Window, display: Option<&str>) -> Option<Immersive> {
+        let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else { return None };
+        let view = handle.ns_view.as_ptr() as *mut AnyObject;
+        // SAFETY: the window's live view, on the main thread; the messages match AppKit's methods.
+        let mut held = unsafe {
+            let window: Option<Retained<AnyObject>> = msg_send![view, window];
+            let window = window?;
+            let frame: Rect = msg_send![&*window, frame];
+            let style: usize = msg_send![&*window, styleMask];
+            let level: isize = msg_send![&*window, level];
+            let behavior: usize = msg_send![&*window, collectionBehavior];
+            let presentation: usize = msg_send![&*app(), presentationOptions];
+            let display = display.map(str::to_owned);
+            Immersive {
+                window,
+                view,
+                frame,
+                style,
+                level,
+                behavior,
+                presentation,
+                display,
+                fitted: None,
+                awake: keep_awake(),
+                tap: None,
+            }
+        };
+        // SAFETY: as above. A borderless window of winit's can still take the keyboard.
+        unsafe {
+            let _: () = msg_send![&*held.window, setStyleMask: 0usize];
+            let _: () = msg_send![&*held.window, setCollectionBehavior: BEHAVIOR];
+        }
+        held.focus(true);
+        held.tap = Tap::new(held.bounds()?);
+        Some(held)
+    }
+
+    /// Cover the display, if it or its size has changed, and say what the guest's screen should now be.
+    pub fn fit(&mut self) -> Option<Fit> {
+        let screen = screen_of(&self.window, self.display.as_deref())?;
+        // SAFETY: a live screen and window, on the main thread.
+        let (frame, scale, top) = unsafe {
+            let frame: Rect = msg_send![&*screen, frame];
+            let scale: f64 = msg_send![&*screen, backingScaleFactor];
+            let insets: Insets = msg_send![&*screen, safeAreaInsets];
+            (frame, scale, insets.top)
+        };
+        if self.fitted == Some((frame, scale, top)) {
+            return None;
+        }
+        self.fitted = Some((frame, scale, top));
+        // SAFETY: as above.
+        unsafe {
+            let _: () = msg_send![&*self.window, setFrame: frame, display: true];
+        }
+        if let (Some(tap), Some(bounds)) = (&self.tap, self.bounds()) {
+            tap.set_bounds(bounds);
+        }
+        Some(Fit {
+            width: (frame.size.width * scale).round() as u32,
+            height: ((frame.size.height - top) * scale).round() as u32,
+            top,
+            scale,
+        })
+    }
+
+    /// The display's place as events count it, from the top left of the main one.
+    fn bounds(&self) -> Option<Rect> {
+        let screen = screen_of(&self.window, self.display.as_deref())?;
+        // SAFETY: a live screen; its description is a dictionary with its display number.
+        unsafe {
+            let description: Retained<AnyObject> = msg_send![&*screen, deviceDescription];
+            let key = string("NSScreenNumber");
+            let number: Option<Retained<AnyObject>> = msg_send![&*description, objectForKey: &*key];
+            let id: u32 = msg_send![&*number?, unsignedIntValue];
+            Some(CGDisplayBounds(id))
+        }
+    }
+
+    /// Take the screen and keyboard when the window has them, and leave macOS alone when it does not (a permission
+    /// prompt, Force Quit).
+    pub fn focus(&mut self, focused: bool) {
+        // SAFETY: a live window and the shared application, on the main thread.
+        unsafe {
+            if focused {
+                let _: () = msg_send![&*app(), setPresentationOptions: PRESENTATION];
+                let _: () = msg_send![&*app(), activateIgnoringOtherApps: true];
+                let _: () = msg_send![&*self.window, setLevel: LEVEL];
+                let _: () = msg_send![&*self.window, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+                let _: bool = msg_send![&*self.window, makeFirstResponder: self.view];
+            } else {
+                let _: () = msg_send![&*self.window, setLevel: self.level];
+            }
+        }
+        if let Some(tap) = &self.tap {
+            tap.enable(focused);
+        }
+    }
+
+    /// Try again for the keyboard, which may have been allowed since.
+    pub fn retry_keyboard(&mut self) {
+        if self.tap.is_none() {
+            self.tap = self.bounds().and_then(Tap::new);
+        }
+    }
+
+    /// Whether macOS let us take the keyboard.
+    pub fn has_keyboard(&self) -> bool {
+        self.tap.is_some()
+    }
+
+    /// Put the window, the Dock and the menu bar back.
+    pub fn exit(mut self) {
+        self.tap = None;
+        // SAFETY: a live window and the shared application, on the main thread.
+        unsafe {
+            let _: () = msg_send![&*app(), setPresentationOptions: self.presentation];
+            let _: () = msg_send![&*self.window, setLevel: self.level];
+            let _: () = msg_send![&*self.window, setCollectionBehavior: self.behavior];
+            let _: () = msg_send![&*self.window, setStyleMask: self.style];
+            let _: () = msg_send![&*self.window, setFrame: self.frame, display: true];
+            let _: () = msg_send![&*self.window, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+            let _: bool = msg_send![&*self.window, makeFirstResponder: self.view];
+        }
+        if let Some(id) = self.awake.take() {
+            // SAFETY: an assertion of ours.
+            unsafe { IOPMAssertionRelease(id) };
+        }
+    }
+}
+
+fn cf_string(text: &CStr) -> Ref {
+    const UTF8: u32 = 0x0800_0100;
+    // SAFETY: a NUL-terminated string, which is copied.
+    unsafe { CFStringCreateWithCString(std::ptr::null(), text.as_ptr(), UTF8) }
+}
+
+/// Keep the display on and the Mac from sleeping while idle.
+fn keep_awake() -> Option<u32> {
+    let kind = cf_string(c"PreventUserIdleDisplaySleep");
+    let name = cf_string(c"notvm is in immersive mode");
+    let mut id = 0;
+    // SAFETY: two strings of ours, released afterwards.
+    unsafe {
+        let made = IOPMAssertionCreateWithName(kind, 255, name, &mut id) == 0;
+        CFRelease(kind);
+        CFRelease(name);
+        made.then_some(id)
+    }
+}
+
+/// Ask macOS, once a run, to let the person allow this program under Accessibility.
+fn ask_for_accessibility() {
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ASKED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    // SAFETY: a dictionary of one constant key and value, released afterwards.
+    unsafe {
+        let (keys, values) = ([kAXTrustedCheckOptionPrompt], [kCFBooleanTrue]);
+        let options = CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            std::ptr::addr_of!(kCFTypeDictionaryKeyCallBacks),
+            std::ptr::addr_of!(kCFTypeDictionaryValueCallBacks),
+        );
+        AXIsProcessTrustedWithOptions(options);
+        CFRelease(options);
+    }
+}
+
+const KEY_DOWN: u32 = 10;
+const KEY_UP: u32 = 11;
+const FLAGS_CHANGED: u32 = 12;
+/// Moved, and dragged with each button.
+const MOVES: [u32; 4] = [5, 6, 7, 27];
+const DISABLED_BY_TIMEOUT: u32 = 0xffff_fffe;
+const DISABLED_BY_INPUT: u32 = 0xffff_ffff;
+const KEYCODE_FIELD: u32 = 9;
+const USER_DATA_FIELD: u32 = 42;
+/// Marks an event as one we have passed on ourselves.
+const OURS: i64 = 0x006e_6f74_766d;
+const ESCAPE_KEY: i64 = 53;
+const OPTION_AND_COMMAND: u64 = 1 << 19 | 1 << 20;
+
+static PORT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static BOUNDS: Mutex<Option<Rect>> = Mutex::new(None);
+
+/// An event tap, ahead of macOS's own shortcuts.
+struct Tap {
+    port: Ref,
+    source: Ref,
+}
+
+/// Where the pointer may be: on the display, and a point in from its edges so that no hot corner is touched.
+fn confine(at: Point, bounds: Rect) -> Point {
+    let inside = |v: f64, from: f64, length: f64| v.clamp(from + 1.0, (from + length - 2.0).max(from + 1.0));
+    Point { x: inside(at.x, bounds.origin.x, bounds.size.width), y: inside(at.y, bounds.origin.y, bounds.size.height) }
+}
+
+extern "C" fn tapped(_: Ref, kind: u32, event: Ref, _: *mut c_void) -> Ref {
+    // SAFETY (here and below): the event the tap was called with, valid during the call.
+    match kind {
+        DISABLED_BY_TIMEOUT | DISABLED_BY_INPUT => {
+            let port = PORT.load(Ordering::SeqCst);
+            if !port.is_null() {
+                unsafe { CGEventTapEnable(port, true) };
+            }
+        }
+        KEY_DOWN | KEY_UP | FLAGS_CHANGED => unsafe {
+            if CGEventGetIntegerValueField(event, USER_DATA_FIELD) == OURS {
+                return event;
+            }
+            // Force Quit stays with the Mac: the way out if this program itself hangs.
+            if CGEventGetIntegerValueField(event, KEYCODE_FIELD) == ESCAPE_KEY
+                && CGEventGetFlags(event) & OPTION_AND_COMMAND == OPTION_AND_COMMAND
+            {
+                return event;
+            }
+            // Straight to our own queue, past everything that would act on it first.
+            CGEventSetIntegerValueField(event, USER_DATA_FIELD, OURS);
+            CGEventPostToPid(std::process::id() as i32, event);
+            return std::ptr::null();
+        },
+        kind if MOVES.contains(&kind) => {
+            if let Some(bounds) = BOUNDS.lock().ok().and_then(|b| *b) {
+                unsafe {
+                    let at = CGEventGetLocation(event);
+                    let kept = confine(at, bounds);
+                    if kept != at {
+                        CGEventSetLocation(event, kept);
+                        CGWarpMouseCursorPosition(kept);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    event
+}
+
+impl Tap {
+    fn new(bounds: Rect) -> Option<Tap> {
+        const SESSION: u32 = 1;
+        const HEAD: u32 = 0;
+        const ACTIVE: u32 = 0;
+        let mask = [KEY_DOWN, KEY_UP, FLAGS_CHANGED].iter().chain(&MOVES).fold(0u64, |m, &kind| m | 1 << kind);
+        // SAFETY: a callback of the right shape that keeps no state of its caller's.
+        let port = unsafe { CGEventTapCreate(SESSION, HEAD, ACTIVE, mask, tapped, std::ptr::null_mut()) };
+        if port.is_null() {
+            ask_for_accessibility();
+            return None;
+        }
+        PORT.store(port.cast_mut(), Ordering::SeqCst);
+        if let Ok(mut b) = BOUNDS.lock() {
+            *b = Some(bounds);
+        }
+        // SAFETY: the port just made, on the main run loop, which winit runs.
+        let source = unsafe {
+            let source = CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0);
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+            source
+        };
+        Some(Tap { port, source })
+    }
+
+    fn set_bounds(&self, bounds: Rect) {
+        if let Ok(mut b) = BOUNDS.lock() {
+            *b = Some(bounds);
+        }
+    }
+
+    fn enable(&self, on: bool) {
+        // SAFETY: our own tap.
+        unsafe { CGEventTapEnable(self.port, on) };
+    }
+}
+
+impl Drop for Tap {
+    fn drop(&mut self) {
+        PORT.store(std::ptr::null_mut(), Ordering::SeqCst);
+        // SAFETY: our own tap and its source, taken off the run loop before they are released.
+        unsafe {
+            CGEventTapEnable(self.port, false);
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), self.source, kCFRunLoopCommonModes);
+            CFMachPortInvalidate(self.port);
+            CFRelease(self.source);
+            CFRelease(self.port);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pointer_stays_on_the_display_and_off_its_corners() {
+        let bounds = Rect { origin: Point { x: -1920.0, y: 0.0 }, size: Size { width: 1920.0, height: 1080.0 } };
+        let at = |x, y| confine(Point { x, y }, bounds);
+        assert!(at(-1000.0, 500.0) == Point { x: -1000.0, y: 500.0 });
+        assert!(at(50.0, -3.0) == Point { x: -2.0, y: 1.0 });
+        assert!(at(-9999.0, 9999.0) == Point { x: -1919.0, y: 1078.0 });
+    }
+}
