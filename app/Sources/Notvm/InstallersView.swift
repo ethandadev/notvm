@@ -17,7 +17,7 @@ struct InstallersView: View {
             }
             Section {
                 LabeledContent {
-                    Link("Open Microsoft's page", destination: Installer.windowsPage)
+                    Link("Open Microsoft's Page", destination: Installer.windowsPage)
                 } label: {
                     VStack(alignment: .leading) {
                         Text("Windows 11 (ARM64)")

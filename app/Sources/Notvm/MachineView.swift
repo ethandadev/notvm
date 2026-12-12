@@ -133,7 +133,11 @@ struct MachineView: View {
                     if let space = DiskSpace(machine.disk) {
                         LabeledContent("Space", value: space.label)
                         if !running, !suspended, URL(fileURLWithPath: machine.disk).pathExtension != "ndisk" {
-                            Stepper("Make the disk bigger", value: Binding(get: { biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk }, set: { biggerDisk = $0 }), in: 1...4096, step: 16)
+                            Stepper(value: Binding(get: { biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk },
+                                                   set: { biggerDisk = $0 }), in: 1...4096, step: 16) {
+                                LabeledContent("Make the disk bigger",
+                                               value: "\(biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk) GB")
+                            }
                             if biggerDisk > Int(space.size >> 30) {
                                 Button("Grow to \(biggerDisk) GB…") { growing = true }
                                     .confirmationDialog("Make the disk \(biggerDisk) GB?", isPresented: $growing) {
@@ -333,7 +337,7 @@ struct MachineView: View {
             name("GPU maker", \.gpuMaker)
         }
         LabeledContent("To rename it") {
-            Button("Copy command") {
+            Button("Copy Command") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(machine.names.renameGraphics, forType: .string)
             }
@@ -380,10 +384,10 @@ struct MachineView: View {
                         .textSelection(.enabled)
                 }
                 HStack {
-                    Button("Copy command") { library.copyCommandLine(machine) }
-                    Button("Show disk in Finder") { reveal(URL(fileURLWithPath: machine.disk)) }
-                    Button("Show log") { reveal(library.log(of: machine.id)) }
-                    Button("Show capture") { reveal(library.capture(of: machine.id)) }
+                    Button("Copy Command") { library.copyCommandLine(machine) }
+                    Button("Show Disk in Finder") { reveal(URL(fileURLWithPath: machine.disk)) }
+                    Button("Show Log") { reveal(library.log(of: machine.id)) }
+                    Button("Show Capture") { reveal(library.capture(of: machine.id)) }
                         .disabled(!machine.advanced.capture)
                 }
             }

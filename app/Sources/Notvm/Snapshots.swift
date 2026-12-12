@@ -29,7 +29,7 @@ struct SnapshotsView: View {
                 TextField("Name", text: $name, prompt: Text("before-update"))
                     .labelsHidden()
                     .onSubmit(take)
-                Button("Take snapshot", action: take)
+                Button("Take Snapshot", action: take)
             }
             .disabled(locked)
         }

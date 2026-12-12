@@ -242,7 +242,7 @@ struct ContentView: View {
             isPresented: Binding(get: { library.stopping != nil }, set: { if !$0 { library.stopping = nil } }),
             presenting: library.stopping
         ) { id in
-            Button("Force stop", role: .destructive) { library.forceStop(id) }
+            Button("Force Stop", role: .destructive) { library.forceStop(id) }
         } message: { _ in
             Text("Work that is not saved is lost, as on a real computer.")
         }
