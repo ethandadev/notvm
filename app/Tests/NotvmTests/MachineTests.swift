@@ -146,11 +146,15 @@ private func arguments(_ machine: Machine) -> [String] {
 }
 
 @Test @MainActor func droppedFilesBecomeMachinesAndRemovingTrashesWhatTheAppMade() throws {
+    let trashed = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: trashed, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: trashed) }
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("drop-\(getpid())")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
     let library = Library()
+    library.moveToTrash = { try FileManager.default.moveItem(at: $0, to: trashed.appendingPathComponent($0.lastPathComponent)) }
     let iso = dir.appendingPathComponent("Windows11.iso")
     let img = dir.appendingPathComponent("old.img")
     let note = dir.appendingPathComponent("notes.txt")

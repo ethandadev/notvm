@@ -1,5 +1,5 @@
 import Foundation
-import UserNotifications
+@preconcurrency import UserNotifications
 import Observation
 import SwiftUI
 
@@ -59,6 +59,10 @@ final class Library {
     /// The checkout of notvm that holds the binary and the firmware.
     let root: URL
     private let store: URL
+    /// How a file is put in the Trash; tests keep theirs out of the user's.
+    @ObservationIgnored var moveToTrash: (URL) throws -> Void = {
+        try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+    }
     /// The list on disk could be neither read nor set aside, so saving would write over it.
     private var listIsKept = false
 
@@ -286,7 +290,7 @@ final class Library {
             do {
                 // The disk, and what is kept beside it.
                 if FileManager.default.fileExists(atPath: machine.disk) {
-                    try FileManager.default.trashItem(at: URL(fileURLWithPath: machine.disk), resultingItemURL: nil)
+                    try moveToTrash(URL(fileURLWithPath: machine.disk))
                 }
             } catch {
                 problem = "Could not move the disk to the Trash: \(error.localizedDescription)"
@@ -296,8 +300,7 @@ final class Library {
         if trash && owns(machine) {
             // With the disk gone, what was kept beside it follows. One that will not go is no reason to stay listed.
             for suffix in [".nvram", ".tpm", ".suspend", ".snapshots"] {
-                try? FileManager.default.trashItem(
-                    at: URL(fileURLWithPath: machine.disk + suffix), resultingItemURL: nil)
+                try? moveToTrash(URL(fileURLWithPath: machine.disk + suffix))
             }
         }
         // What the app itself kept about it: its screen, console, traffic and names.
