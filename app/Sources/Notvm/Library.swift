@@ -524,9 +524,19 @@ final class Library {
             identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options)
     }
 
+    /// Put the command on the clipboard, with what it needs to work when pasted into a terminal.
+    func copyCommandLine(_ machine: Machine) {
+        do {
+            try writeIdentity(of: machine)
+        } catch {
+            problem = "Cannot write the machine's hardware names: \(error.localizedDescription)"
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(commandLine(machine), forType: .string)
+    }
+
     func commandLine(_ machine: Machine) -> String {
-        // So that the line works when pasted into a terminal.
-        try? writeIdentity(of: machine)
         let words = [binary.path] + arguments(machine)
         return words.map { word in
             word.allSatisfy { $0.isLetter || $0.isNumber || "-_./:".contains($0) }

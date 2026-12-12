@@ -359,10 +359,7 @@ struct MachineView: View {
                         .textSelection(.enabled)
                 }
                 HStack {
-                    Button("Copy command") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(library.commandLine(machine), forType: .string)
-                    }
+                    Button("Copy command") { library.copyCommandLine(machine) }
                     Button("Show disk in Finder") { reveal(URL(fileURLWithPath: machine.disk)) }
                     Button("Show log") { reveal(library.log(of: machine.id)) }
                     Button("Show capture") { reveal(library.capture(of: machine.id)) }
