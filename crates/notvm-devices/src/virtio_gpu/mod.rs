@@ -844,6 +844,10 @@ mod tests {
     }
 
     fn rig() -> Rig {
+        rig_with(false)
+    }
+
+    fn rig_with(want_3d: bool) -> Rig {
         let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
         let screen = Arc::new(Framebuffer::new(4, 2));
         let (tx, irq) = channel();
@@ -853,7 +857,7 @@ mod tests {
             Box::new(move |l| {
                 let _ = tx.send(l);
             }),
-            false,
+            want_3d,
         );
         for (off, v) in [(0x18, 8), (0x20, DESC), (0x28, AVAIL), (0x30, USED), (0x1c, 1)] {
             let size = if off < 0x20 { 2 } else { 8 };
@@ -868,7 +872,11 @@ mod tests {
             let mut req = vec![0u8; 24];
             req[..4].copy_from_slice(&kind.to_le_bytes());
             words.iter().for_each(|w| req.extend_from_slice(&w.to_le_bytes()));
-            self.ram.write(REQ, &req);
+            self.send(&req)
+        }
+
+        fn send(&mut self, req: &[u8]) -> u32 {
+            self.ram.write(REQ, req);
             for (i, (addr, len, flags, next)) in
                 [(REQ, req.len() as u32, DESC_NEXT, 1u16), (RESP, 2048, DESC_WRITE, 0)].into_iter().enumerate()
             {
@@ -934,6 +942,67 @@ mod tests {
         assert_eq!(t.command(CMD_GET_EDID, &[0, 0]), RESP_EDID);
         t.ram.read(RESP + 24, &mut size);
         assert_eq!(le32(&size, 0), 128);
+    }
+
+    /// The blob and Vulkan context commands against the real renderer, which `cargo test` does not have:
+    /// `NOTVM_VULKAN=1 NOTVM_VIRGL_LIBRARY=$PWD/build/virgl/lib/libvirglrenderer.1.dylib \
+    /// VK_DRIVER_FILES=…/kosmickrisp_mesa_icd.aarch64.json cargo test -p notvm-devices renderer -- --ignored`
+    #[test]
+    #[ignore]
+    fn survives_anything_with_the_renderer() {
+        use crate::fuzz::Rng;
+        let mut t = rig_with(true);
+        let (context_create, context_destroy) = (0x200u32, 0x201u32);
+        let kinds = [context_create, context_destroy, CMD_UNREF, blob::CMD_CREATE_BLOB, blob::CMD_MAP_BLOB];
+        let kinds = [&kinds[..], &[blob::CMD_UNMAP_BLOB]].concat();
+        let mut rng = Rng::new(1);
+        let (mut blobs, mut contexts) = (0, 0);
+        for _ in 0..20_000 {
+            let kind = kinds[rng.below(kinds.len() as u64) as usize];
+            let mut req = vec![0u8; 24];
+            req[..4].copy_from_slice(&kind.to_le_bytes());
+            req[16..20].copy_from_slice(&(rng.below(6) as u32).to_le_bytes());
+            let mut word = |value: u64| req.extend_from_slice(&(value as u32).to_le_bytes());
+            let often = |rng: &mut Rng, usual: u64| if rng.below(8) == 0 { rng.value() } else { usual };
+            if kind == context_create {
+                let speaks = 2 + 2 * rng.below(2);
+                word(often(&mut rng, 4));
+                word(often(&mut rng, speaks));
+                word(0x74736574);
+            } else if kind == blob::CMD_CREATE_BLOB {
+                let count = rng.below(3);
+                let (id, memory, flags) = (rng.below(12), 1 + rng.below(2), rng.below(2));
+                word(often(&mut rng, id));
+                word(often(&mut rng, memory));
+                word(often(&mut rng, flags));
+                word(often(&mut rng, count));
+                word(rng.below(4));
+                word(0);
+                word(often(&mut rng, 4096 * (1 + id % 4)));
+                word(0);
+                for _ in 0..count {
+                    let at = often(&mut rng, PIXELS);
+                    word(at);
+                    word(at >> 32);
+                    word(often(&mut rng, 4096));
+                    word(0);
+                }
+            } else {
+                let id = rng.below(12);
+                word(often(&mut rng, id));
+                word(0);
+                let place = 4096 * rng.below(4);
+                word(often(&mut rng, place));
+                word(0);
+            }
+            let answer = t.send(&req);
+            blobs += u32::from(kind == blob::CMD_CREATE_BLOB && answer == RESP_OK);
+            contexts += u32::from(kind == context_create && answer == RESP_OK);
+        }
+        // Nothing was fuzzed if the renderer refused everything.
+        assert!(blobs > 0 && contexts > 0, "{blobs} blobs and {contexts} contexts were made");
+        eprintln!("{blobs} blobs and {contexts} contexts were made");
+        assert_eq!(t.command(CMD_GET_DISPLAY_INFO, &[]), RESP_DISPLAY_INFO);
     }
 
     #[test]
