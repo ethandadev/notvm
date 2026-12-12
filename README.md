@@ -169,6 +169,7 @@ notvm ctl disk.img key ctrl+alt+f2
 notvm ctl disk.img click 640 400          # also doubleclick, rightclick, move
 notvm ctl disk.img screenshot screen.png  # add a width for a smaller one
 notvm ctl disk.img pause                  # and resume
+notvm ctl disk.img suspend                # save it to disk; the next start carries on
 ```
 
 While paused the guest's clock stands still too, so it sees no gap; its time of day is that much behind until it next
@@ -331,6 +332,16 @@ The guest cannot reach anything outside the folder. Symbolic links it makes are 
 careful following them there. Files appear to belong to user 1000. A Mac's disk usually ignores capitals, so two
 names that differ only in case (Linux source trees have some) cannot both exist in the folder.
 
+## Suspend and resume
+
+`notvm ctl <disk> suspend`, or **Suspend** in the app, saves the running machine to `<disk>.suspend` and ends it.
+The next start carries on where it was, with programs and windows open. The file holds the guest's memory, so it is as
+private as that memory and only your user can read it. It is used once, and removed before the guest runs again.
+
+It needs the same processors, memory and devices, and a disk nobody has written to since; `--discard-state` starts
+afresh instead. Machines with 3D acceleration, a shared folder, USB devices or drives, the USB network adapter or the
+camera cannot be suspended yet, and disposable ones never. Open network connections may not survive.
+
 ## Snapshots
 
 With the VM shut down, save its disk and go back to it later. A snapshot is instant and takes space only as the two
@@ -343,8 +354,8 @@ drift apart.
 ```
 
 `restore` keeps what the disk was as the snapshot `before-restore`. The UEFI variables (`<disk>.nvram`) and the TPM
-state (`<disk>.tpm`) are saved and restored with the disk, so an encrypted Windows disk still unlocks. A running VM
-cannot be saved yet.
+state (`<disk>.tpm`) are saved and restored with the disk, so an encrypted Windows disk still unlocks. A snapshot is of
+a machine that is shut down; to put a running one away, suspend it.
 
 `notvm snapshot <disk> duplicate <new disk>` makes a second machine like the first, just as quickly.
 
