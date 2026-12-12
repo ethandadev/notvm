@@ -44,6 +44,16 @@ impl GuestRam {
         self.ptr
     }
 
+    /// All of it, as bytes.
+    ///
+    /// # Safety
+    /// Nothing else may be touching it: the processors held and every device's own work stopped.
+    #[allow(clippy::mut_from_ref)]
+    pub unsafe fn bytes(&self) -> &mut [u8] {
+        // SAFETY: the mapping is `size` bytes long and lives as long as `self`; the caller has it to itself.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.size) }
+    }
+
     /// Copy `data` into guest physical address `ipa`.
     pub fn write(&self, ipa: u64, data: &[u8]) {
         assert!(self.contains(ipa, data.len()), "write outside guest RAM");
