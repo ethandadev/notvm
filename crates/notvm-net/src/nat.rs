@@ -3,14 +3,15 @@
 //! Guest network: 10.0.2.0/24, guest 10.0.2.15, gateway 10.0.2.2 (also reaches the host's loopback),
 //! DNS 10.0.2.3 (forwarded to the host's resolver). Host ports can be forwarded to the guest (e.g. for SSH); the
 //! guest sees those connections coming from the gateway.
+use crate::limit::Limit;
 use crate::pcap::Pcap;
 use crate::pkt::*;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
-use std::sync::mpsc::SyncSender;
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::mpsc::{channel, Sender, SyncSender};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const GUEST_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
 pub const GW_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
@@ -53,6 +54,11 @@ struct Inner {
     udp: Mutex<HashMap<UdpKey, Arc<UdpSocket>>>,
     /// Where every frame in either direction is recorded, if anywhere.
     capture: Mutex<Option<Pcap>>,
+    /// Speed limits towards the guest and from it.
+    down: OnceLock<Limit>,
+    up: OnceLock<Limit>,
+    /// Acknowledgements held back to keep uploads to their speed: when each is due, whose, and up to where.
+    later: OnceLock<Sender<(Instant, TcpKey, u32)>>,
 }
 
 #[derive(Clone)]
@@ -119,12 +125,54 @@ impl Nat {
             tcp: Mutex::new(HashMap::new()),
             udp: Mutex::new(HashMap::new()),
             capture: Mutex::new(None),
+            down: OnceLock::new(),
+            up: OnceLock::new(),
+            later: OnceLock::new(),
         }))
     }
 
     /// Record the guest's traffic from now on.
     pub fn capture(&self, to: Pcap) {
         *self.0.capture.lock().unwrap() = Some(to);
+    }
+
+    /// Hold the guest to these speeds, in megabits a second. Set once, before there is traffic.
+    pub fn limit(&self, down: Option<u32>, up: Option<u32>) {
+        if let Some(speed) = down {
+            let _ = self.0.down.set(Limit::new(speed));
+        }
+        if let Some(speed) = up {
+            let _ = self.0.up.set(Limit::new(speed));
+            let (later, held) = channel::<(Instant, TcpKey, u32)>();
+            if self.0.later.set(later).is_ok() {
+                let inner = Arc::downgrade(&self.0);
+                // They fall due in the order they are held, the line carrying one thing after another.
+                std::thread::spawn(move || {
+                    for (due, key, ack) in held {
+                        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                        let Some(inner) = inner.upgrade() else { return };
+                        let nat = Nat(inner);
+                        let flow = nat.0.tcp.lock().unwrap().get(&key).cloned();
+                        if let Some(flow) = flow {
+                            let seq = flow.st.lock().unwrap().our_seq;
+                            nat.emit_tcp(&key, seq, ack, TCP_ACK, &[], &[]);
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    /// Wait until `bytes` for the guest fit its download speed.
+    fn pace(&self, bytes: usize) {
+        if let Some(limit) = self.0.down.get() {
+            limit.pace(bytes);
+        }
+    }
+
+    /// Whether `bytes` from the guest fit its upload speed.
+    fn admit(&self, bytes: usize) -> bool {
+        self.0.up.get().is_none_or(|limit| limit.admit(bytes, Instant::now()))
     }
 
     fn record(&self, frame: &[u8]) {
@@ -262,6 +310,7 @@ impl Nat {
                     std::thread::spawn(move || {
                         let mut buf = vec![0u8; 65536];
                         while let Ok((n, _)) = rs.recv_from(&mut buf) {
+                            me.pace(n);
                             let d = udp_datagram(dst, GUEST_IP, dport, sport, &buf[..n]);
                             me.send_ip(dst, PROTO_UDP, &d);
                         }
@@ -271,6 +320,9 @@ impl Nat {
                 }
             }
         };
+        if !self.admit(data.len()) {
+            return;
+        }
         let _ = sock.send_to(data, SocketAddr::V4(SocketAddrV4::new(real_dst(ip.dst), dport)));
     }
 
@@ -447,8 +499,18 @@ impl Nat {
                 let _ = w.shutdown(Shutdown::Write);
             }
         }
-        if need_ack {
-            self.emit_tcp(&key, our_seq, g_next, TCP_ACK, &[], &[]);
+        // Over the upload speed the acknowledgement waits, and the guest, with only so much it may send ahead of
+        // it, slows to match.
+        let wait = match self.0.up.get() {
+            Some(limit) if !data.is_empty() => limit.reserve(data.len(), Instant::now()),
+            _ => Duration::ZERO,
+        };
+        match self.0.later.get() {
+            Some(later) if !wait.is_zero() && !fin_rcvd_now => {
+                let _ = later.send((Instant::now() + wait, key, g_next));
+            }
+            _ if need_ack => self.emit_tcp(&key, our_seq, g_next, TCP_ACK, &[], &[]),
+            _ => {}
         }
         if done {
             self.0.tcp.lock().unwrap().remove(&key);
@@ -579,6 +641,7 @@ impl Nat {
                     // Sending can wait for the adapter, which can wait for the guest, whose acknowledgements need
                     // this lock.
                     drop(st);
+                    self.pace(now.len());
                     self.emit_tcp(&key, seq, g_next, TCP_PSH | TCP_ACK, &[], now);
                     st = flow.st.lock().unwrap();
                 }
