@@ -11,3 +11,4 @@ notvm-hv.workspace = true
 notvm-core.workspace = true
 notvm-net.workspace = true
 libc.workspace = true
+objc2 = "0.6"

@@ -584,6 +584,7 @@ dependencies = [
  "notvm-core",
  "notvm-hv",
  "notvm-net",
+ "objc2 0.6.5",
 ]
 
 [[package]]
