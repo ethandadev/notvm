@@ -29,11 +29,21 @@ enum Control {
         ask(disk, "status", within: milliseconds).flatMap(Status.init)
     }
 
+    /// Whether the folder is ours and ours alone, as notvm makes it. Anyone may make folders in /tmp, and what is
+    /// sent to a machine can be private: the clipboard is typed into it through here.
+    static func isPrivate(_ folder: String) -> Bool {
+        var found = stat()
+        return lstat(folder, &found) == 0 && found.st_mode & S_IFMT == S_IFDIR && found.st_uid == getuid()
+            && found.st_mode & 0o077 == 0
+    }
+
     /// Send one request to the machine running `disk`. Nil when none is.
     static func ask(_ disk: String, _ request: String, within milliseconds: Int32 = 200) -> String? {
         guard let real = realpath(disk, nil) else { return nil }
         defer { free(real) }
-        let path = "/tmp/notvm-\(getuid())/" + socketName(String(cString: real))
+        let folder = "/tmp/notvm-\(getuid())"
+        guard isPrivate(folder) else { return nil }
+        let path = folder + "/" + socketName(String(cString: real))
 
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
