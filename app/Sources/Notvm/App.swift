@@ -64,6 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task {
                 // A system may refuse, or ask its user first; the app then stays.
                 for _ in 0..<90 where !library.running.isEmpty { try? await Task.sleep(for: .seconds(1)) }
+                if !library.running.isEmpty {
+                    library.problem = String(localized: """
+                        A machine has not shut down, so notvm is still open. Look at its window, or use Force Stop.
+                        """)
+                }
                 sender.reply(toApplicationShouldTerminate: library.running.isEmpty)
             }
             return .terminateLater
@@ -138,7 +143,11 @@ struct MachineCommands: Commands {
             Button("Shut Down") { if let selected { library.shutDown(selected.id) } }
                 .keyboardShortcut(".")
                 .disabled(!running)
-            Button("Force Stop…") { library.stopping = selected?.id }.disabled(!running)
+            Button("Force Stop…") {
+                openWindow(id: "main")
+                library.stopping = selected?.id
+            }
+            .disabled(!running)
             Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
                 .keyboardShortcut("p")
                 .disabled(!running)
@@ -304,6 +313,7 @@ struct ContentView: View {
             Button("Force Stop…") { library.stopping = machine.id }
         } else {
             Button("Start") { library.start(machine) }
+                .disabled(library.busy.contains(machine.id))
         }
         Divider()
         Button("Duplicate") {
@@ -314,7 +324,8 @@ struct ContentView: View {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: machine.disk)])
         }
         Divider()
-        Button("Remove…", role: .destructive) { library.removing = machine }.disabled(running)
+        Button("Remove…", role: .destructive) { library.removing = machine }
+            .disabled(running || library.busy.contains(machine.id))
     }
 
     private var empty: some View {

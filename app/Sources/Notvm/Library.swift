@@ -52,6 +52,12 @@ final class Library {
     }
 
     private var processes: [UUID: Process] = [:]
+    /// Which machines are already running is only known after this.
+    @ObservationIgnored private var firstLook: Task<Void, Never>?
+    /// Machines whose power was cut on purpose, which is not an error.
+    @ObservationIgnored private var forced: Set<UUID> = []
+    /// Raised when something on disk that the views show has changed.
+    private(set) var stateRevision = 0
     private var inputs: [UUID: Pipe] = [:]
     private var timer: Timer?
     private var meter = Meter()
@@ -87,7 +93,7 @@ final class Library {
         for machine in machines {
             pictures[machine.id] = NSImage(contentsOf: picture(of: machine.id))
         }
-        Task {
+        firstLook = Task {
             await poll()
             for machine in machines where machine.startWithApp == true && !running.contains(machine.id) {
                 start(machine)
@@ -320,7 +326,7 @@ final class Library {
             }
         }
         // What the app itself kept about it: its screen, console, traffic and names.
-        for kept in [picture(of: id), log(of: id), capture(of: id), identityFile(of: id)] {
+        for kept in [picture(of: id), log(of: id), capture(of: id), identityFile(of: id), launched(id)] {
             try? FileManager.default.removeItem(at: kept)
         }
         machines.removeAll { $0.id == id }
@@ -412,15 +418,42 @@ final class Library {
         guard suspending.insert(id).inserted else { return }
         // The answer comes once the machine's memory has been written.
         Task {
-            if await ask("suspend", of: id, within: 600_000) { refresh() }
+            if await ask("suspend", of: id, within: 600_000) {
+                keepLaunchedHardware(of: id)
+                refresh()
+            }
             suspending.remove(id)
         }
+    }
+
+    private func launched(_ id: UUID) -> URL {
+        store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).launched.json")
+    }
+
+    /// Settings changed while the machine ran do not fit its saved state, which only the hardware it was started
+    /// with can carry on from: put that hardware back.
+    private func keepLaunchedHardware(of id: UUID) {
+        guard let index = machines.firstIndex(where: { $0.id == id }),
+              let data = try? Data(contentsOf: launched(id)),
+              let started = try? JSONDecoder().decode(Machine.self, from: data) else { return }
+        let now = machines[index]
+        var kept = started
+        kept.name = now.name
+        kept.notes = now.notes
+        kept.startWithApp = now.startWithApp
+        kept.fullScreen = now.fullScreen
+        kept.immersive = now.immersive
+        kept.disk = now.disk
+        guard kept != now else { return }
+        machines[index] = kept
+        save()
     }
 
     static func savedState(of disk: String) -> String { disk + ".suspend" }
 
     func isSuspended(_ machine: Machine) -> Bool {
-        !running.contains(machine.id) && machine.disposable != true
+        _ = stateRevision
+        return !running.contains(machine.id) && machine.disposable != true
             && FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk))
     }
 
@@ -431,7 +464,7 @@ final class Library {
         } catch {
             problem = String(localized: "Could not discard the saved state: \(error.localizedDescription)")
         }
-        refresh()
+        stateRevision += 1
     }
 
     /// The machine's window takes over its display and the keyboard; its own shortcut brings the Mac back.
@@ -472,7 +505,13 @@ final class Library {
             do {
                 // Replaced in one step, so that a failure leaves what was there.
                 if FileManager.default.fileExists(atPath: url.path) {
-                    _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+                    // The two have to be on the same volume for that.
+                    let near = try FileManager.default.url(
+                        for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+                    defer { try? FileManager.default.removeItem(at: near) }
+                    let staged = near.appendingPathComponent(url.lastPathComponent)
+                    try FileManager.default.moveItem(at: temporary, to: staged)
+                    _ = try FileManager.default.replaceItemAt(url, withItemAt: staged)
                 } else {
                     try FileManager.default.moveItem(at: temporary, to: url)
                 }
@@ -485,6 +524,13 @@ final class Library {
     /// Do what a `notvm://` address says. Stopping is a polite shutdown, never a forced one, because any web page
     /// can open an address.
     func follow(_ link: MachineLink) {
+        Task {
+            await firstLook?.value
+            act(on: link)
+        }
+    }
+
+    private func act(on link: MachineLink) {
         guard let machine = machines.first(where: { $0.name.caseInsensitiveCompare(link.machine) == .orderedSame }) else {
             problem = String(localized: "No machine is called \"\(link.machine)\".")
             return
@@ -573,9 +619,15 @@ final class Library {
         NSPasteboard.general.setString(commandLine(machine), forType: .string)
     }
 
+    private static func environment(for machine: Machine) -> [String: String] {
+        guard machine.system != .windows && machine.graphics && machine.acceleration else { return [:] }
+        return machine.vulkan == true ? ["NOTVM_3D": "1", "NOTVM_VULKAN": "1"] : ["NOTVM_3D": "1"]
+    }
+
     func commandLine(_ machine: Machine) -> String {
+        let set = Self.environment(for: machine).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value) " }.joined()
         let words = [binary.path] + arguments(machine)
-        return words.map { word in
+        return set + words.map { word in
             word.allSatisfy { $0.isLetter || $0.isNumber || "-_./:".contains($0) }
                 ? word : "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
         }.joined(separator: " ")
@@ -630,12 +682,7 @@ final class Library {
             return
         }
         process.arguments = arguments(machine)
-        var environment = ProcessInfo.processInfo.environment
-        if machine.system != .windows && machine.graphics && machine.acceleration {
-            environment["NOTVM_3D"] = "1"
-            if machine.vulkan == true { environment["NOTVM_VULKAN"] = "1" }
-        }
-        process.environment = environment
+        process.environment = ProcessInfo.processInfo.environment.merging(Self.environment(for: machine)) { $1 }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = output
@@ -644,6 +691,9 @@ final class Library {
             let status = ended.terminationStatus
             Task { @MainActor in self?.ended(id, status: status) }
         }
+        // A resumed machine keeps the record of what it was first started with.
+        if !isSuspended(machine) { try? JSONEncoder().encode(machine).write(to: launched(machine.id)) }
+        forced.remove(machine.id)
         do {
             try process.run()
         } catch {
@@ -665,6 +715,8 @@ final class Library {
         processes[id] = nil
         inputs[id] = nil
         refresh()
+        stateRevision += 1
+        if forced.remove(id) != nil { return }
         if status != 0 {
             let name = machines.first { $0.id == id }?.name ?? "The machine"
             problem = String(localized: "\(name) stopped with an error. ") + (why ?? String(localized: "Its console, at the bottom of its page, says why."))
@@ -685,7 +737,10 @@ final class Library {
     func shutDown(_ id: UUID) { request("shutdown", else: "\u{1}p", of: id) }
 
     /// Cut the power, as holding the button of a real computer would.
-    func forceStop(_ id: UUID) { request("stop", else: "\u{1}x", of: id) }
+    func forceStop(_ id: UUID) {
+        forced.insert(id)
+        request("stop", else: "\u{1}x", of: id)
+    }
 
     /// Whether the serial console can be typed into: only that of a machine this run of the app started.
     func hasConsole(_ id: UUID) -> Bool { inputs[id] != nil }
@@ -737,7 +792,8 @@ final class Library {
 
     /// Make a raw disk bigger. The system inside must then be told to use the room.
     func grow(_ machine: Machine, toGigabytes size: Int) {
-        guard !running.contains(machine.id), URL(fileURLWithPath: machine.disk).pathExtension != "ndisk" else { return }
+        guard !running.contains(machine.id), !busy.contains(machine.id),
+              URL(fileURLWithPath: machine.disk).pathExtension != "ndisk" else { return }
         do {
             let file = try FileHandle(forWritingTo: URL(fileURLWithPath: machine.disk))
             defer { try? file.close() }

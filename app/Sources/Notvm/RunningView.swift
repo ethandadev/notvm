@@ -138,7 +138,7 @@ struct MenuBarMenu: View {
                     Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
                     Button("Shut Down") { library.shutDown(machine.id) }
                 } else {
-                    Button("Start") { library.start(machine) }
+                    Button("Start") { library.start(machine) }.disabled(library.busy.contains(machine.id))
                 }
             }
         }

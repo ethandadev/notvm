@@ -155,7 +155,8 @@ struct MachineView: View {
                             Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
                         }
                         .disabled(running || library.busy.contains(machine.id))
-                        Button("Remove…", role: .destructive) { library.removing = machine }.disabled(running)
+                        Button("Remove…", role: .destructive) { library.removing = machine }
+                            .disabled(running || library.busy.contains(machine.id))
                     }
                 }
                 Section("Extras") {
