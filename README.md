@@ -185,7 +185,10 @@ brew install virglrenderer
 NOTVM_3D=1 NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 ```
 
-The guest gets OpenGL ES 3.0; there is no Vulkan yet. It also hands guest-controlled drawing commands to the Mac's
+The guest gets OpenGL ES 3.0; there is no Vulkan yet. Measured with glmark2 (OpenGL ES 2, 800×600, Arch with
+KDE Plasma, M3 Max, 4 cores): score 1974 with 3D (`virgl (Apple M3 Max)`) against 683 for the CPU renderer
+(llvmpipe), 2.9 times as much. Most tests run at about 2,000 to 2,500 frames a second whatever they draw, so the
+limit is a fixed cost for each frame (the guest waiting for the Mac), not the GPU; that is what to work on next. It also hands guest-controlled drawing commands to the Mac's
 graphics stack, so only use it with a guest you trust.
 
 The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 2222 alarm@127.0.0.1`, `scp -P 2222` and
