@@ -79,6 +79,10 @@ account), this makes an image that opens anywhere:
 SIGN_IDENTITY="Developer ID Application: Your Name (TEAM)" NOTARY_PROFILE=notvm ./scripts/build-app.sh --dmg
 ```
 
+What goes wrong in the app is also in the Mac's log:
+`log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d`. Its words are all in
+`app/Localizable.xcstrings`, ready to be translated; run `./scripts/make-strings.sh` after changing any.
+
 ### Disk images
 
 A disk is a raw file, or a `.ndisk`: notvm's own copy-on-write format, which holds only what was written and can sit
