@@ -38,11 +38,11 @@ You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 
 <table>
 <tr>
 <td width="50%"><img src="docs/images/linux-desktop.jpg" alt="A KDE Plasma desktop running in notvm"></td>
-<td width="50%"><img src="docs/images/windows-setup.jpg" alt="Windows 11 setup running in notvm"></td>
+<td width="50%"><img src="docs/images/windows-desktop.jpg" alt="The Windows 11 desktop running in notvm"></td>
 </tr>
 <tr>
 <td align="center">Arch Linux with KDE Plasma</td>
-<td align="center">Windows 11 ARM setup</td>
+<td align="center">Windows 11 ARM</td>
 </tr>
 </table>
 
@@ -119,7 +119,7 @@ The benchmarks are `run.py`, `host.py` and `net.py` in [scripts/bench](scripts/b
 
 - **Hide completely.** A text-mode Linux passes the usual checks (`systemd-detect-virt` says `none`), but timing is never quite like real hardware, and the display adapter a desktop needs, shared folders and 3D are virtual devices that say so. More in [docs/stealth.md](docs/stealth.md).
 - **Run x86.** ARM guests on Apple silicon only.
-- **Promise a Windows desktop yet.** Windows 11 installs with TPM and Secure Boot and reaches first-run setup. Nothing past that has been tested.
+- **Promise much about Windows yet.** Windows 11 installs with TPM and Secure Boot and runs to the desktop. Little beyond that has been tested.
 - **Accelerate Windows graphics.** 3D (OpenGL and Vulkan, experimental, off by default) is for Linux only. Use it only with a machine you trust.
 - **Take over your Wi-Fi or Bluetooth.** macOS doesn't allow it. The machine shares your Mac's connection.
 
