@@ -1,5 +1,6 @@
 //! Safe wrappers around Hypervisor.framework.
 pub mod ffi;
+pub mod state;
 
 use ffi::*;
 use std::ffi::c_void;
