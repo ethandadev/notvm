@@ -8,6 +8,10 @@
 //! Command is the guest's Super key, but its press is held back until another key or button needs it, so that
 //! Command+V never reaches the guest (a lone Super press opens menus on many desktops).
 
+//!
+//! In immersive mode the whole keyboard is the guest's: none of the above, only the [`Shortcuts`].
+
+use crate::shortcuts::{modifier, Shortcuts};
 use crate::text::{keystrokes, Stroke};
 use std::collections::BTreeSet;
 use winit::keyboard::KeyCode;
@@ -49,6 +53,10 @@ pub enum Action {
     Paste,
     FullScreen,
     CopyScreen,
+    /// Enter immersive mode, or leave it.
+    Immersive,
+    Pause,
+    ShutDown,
 }
 
 pub struct Translator<I> {
@@ -65,6 +73,8 @@ pub struct Translator<I> {
     scroll: (f64, f64),
     /// Where an absolute pointer is.
     position: (u16, u16),
+    shortcuts: Shortcuts,
+    immersive: bool,
 }
 
 impl<I: Input> Translator<I> {
@@ -79,7 +89,20 @@ impl<I: Input> Translator<I> {
             motion: (0.0, 0.0),
             scroll: (0.0, 0.0),
             position: (0, 0),
+            shortcuts: Shortcuts::default(),
+            immersive: false,
         }
+    }
+
+    pub fn set_shortcuts(&mut self, shortcuts: Shortcuts) {
+        self.shortcuts = shortcuts;
+    }
+
+    /// Give the guest the whole keyboard and hold the mouse, or stop doing so. Nothing stays pressed across.
+    pub fn set_immersive(&mut self, on: bool) {
+        self.release_all();
+        self.immersive = on;
+        self.captured = on && !self.sink.absolute();
     }
 
     pub fn captured(&self) -> bool {
@@ -114,12 +137,32 @@ impl<I: Input> Translator<I> {
         if !self.held.insert(usage) {
             return None; // auto-repeat, which the guest does itself
         }
+        let modifiers = self.held.iter().fold(0, |all, &u| all | modifier(u));
+        let Shortcuts { immersive, pause, shut_down } = self.shortcuts;
+        let pressed = [(immersive, Action::Immersive), (pause, Action::Pause), (shut_down, Action::ShutDown)]
+            .into_iter()
+            .find(|(chord, _)| chord.key == usage && chord.modifiers == modifiers);
+        if let Some((_, action)) = pressed {
+            // The guest must not see the shortcut: let go of what it was told is down.
+            self.let_go();
+            return Some(action);
+        }
         let held = |keys: [u8; 2]| keys.iter().any(|u| self.held.contains(u));
-        if self.captured && held(CONTROL) && held(COMMAND) {
+        let (control, command) = (held(CONTROL), held(COMMAND));
+        if self.immersive {
+            if COMMAND.contains(&usage) {
+                self.pending_command = Some(usage);
+            } else {
+                self.flush_command();
+                self.send(usage, true);
+            }
+            return None;
+        }
+        if self.captured && control && command {
             self.release_all();
             return Some(Action::ReleaseMouse);
         }
-        if held(CONTROL) && held(COMMAND) {
+        if control && command {
             let action = match usage {
                 KEY_F => Some(Action::FullScreen),
                 KEY_C => Some(Action::CopyScreen),
@@ -127,11 +170,7 @@ impl<I: Input> Translator<I> {
                 _ => None,
             };
             if action.is_some() || usage == KEY_BACKSPACE {
-                // The guest must not see the shortcut: let go of what it was told is down.
-                self.pending_command = None;
-                for held in std::mem::take(&mut self.sent) {
-                    self.sink.key(held, false);
-                }
+                self.let_go();
             }
             if usage == KEY_BACKSPACE {
                 for down in [true, false] {
@@ -144,7 +183,7 @@ impl<I: Input> Translator<I> {
                 return action;
             }
         }
-        if usage == KEY_V && held(COMMAND) {
+        if usage == KEY_V && command {
             self.pending_command = None;
             return Some(Action::Paste);
         }
@@ -166,6 +205,14 @@ impl<I: Input> Translator<I> {
         let (strokes, skipped) = keystrokes(text);
         self.sink.type_keys(strokes);
         skipped
+    }
+
+    /// Tell the guest that no key is down.
+    fn let_go(&mut self) {
+        self.pending_command = None;
+        for usage in std::mem::take(&mut self.sent) {
+            self.sink.key(usage, false);
+        }
     }
 
     fn send(&mut self, usage: u8, down: bool) {
@@ -462,6 +509,32 @@ mod tests {
         let sent = taken(&log);
         assert_eq!(sent[2..5], ["key 224 true", "key 226 true", "key 76 true"]);
         assert_eq!(sent[5..], ["key 224 false", "key 226 false", "key 76 false"]);
+    }
+
+    #[test]
+    fn immersive_gives_the_guest_every_shortcut_but_its_own() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        t.set_immersive(true);
+        // Command+V and Control+Command+F are the guest's now.
+        t.key(KeyCode::SuperLeft, true);
+        assert_eq!(t.key(KeyCode::KeyV, true), None);
+        t.key(KeyCode::KeyV, false);
+        t.key(KeyCode::ControlLeft, true);
+        assert_eq!(t.key(KeyCode::KeyF, true), None);
+        t.set_immersive(true);
+        taken(&log);
+        t.key(KeyCode::ControlLeft, true);
+        t.key(KeyCode::AltLeft, true);
+        assert_eq!(t.key(KeyCode::Enter, true), Some(Action::Immersive));
+        t.key(KeyCode::Enter, false);
+        assert_eq!(t.key(KeyCode::KeyP, true), Some(Action::Pause));
+        assert_eq!(t.key(KeyCode::KeyQ, true), Some(Action::ShutDown));
+        let sent = taken(&log);
+        assert!(
+            !sent.iter().any(|s| s.contains("key 40") || s.contains("key 19 ") || s.contains("key 20 ")),
+            "{sent:?}"
+        );
     }
 
     #[test]

@@ -6,9 +6,11 @@
 
 mod input;
 mod layer;
+mod shortcuts;
 mod text;
 
 pub use input::{Input, POINTER_MAX};
+pub use shortcuts::{Chord, Shortcuts};
 pub use text::{chord, keystrokes, Stroke};
 
 use input::{guest_position, Action, Translator};
@@ -80,6 +82,7 @@ impl<I: Input> App<I> {
                     window.set_fullscreen(full);
                 }
             }
+            Action::Immersive | Action::Pause | Action::ShutDown => {}
             Action::CopyScreen => {
                 if let Err(e) = copy_picture(&self.fb) {
                     eprintln!("notvm: cannot copy the screen: {e}");
