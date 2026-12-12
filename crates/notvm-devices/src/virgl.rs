@@ -5,14 +5,21 @@
 //! display adapter is then 2D only. Everything here must be used from the one thread that created it, because GL
 //! contexts belong to a thread.
 use notvm_core::surface::Surface;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const LIBRARY: (&str, &str) =
     ("libvirglrenderer.1.dylib", "/opt/homebrew/opt/virglrenderer/lib/libvirglrenderer.1.dylib");
+
+/// `virgl_renderer_init` flags for Vulkan: the Venus protocol, in a separate renderer process.
+const USE_VENUS: c_int = 1 << 6;
+const USE_RENDER_SERVER: c_int = 1 << 9;
+/// The capability set, and kind of context, that carries Vulkan.
+pub const CAPSET_VENUS: u32 = 4;
 
 type CglObject = *mut c_void;
 type Sync = *mut c_void;
@@ -96,7 +103,23 @@ struct Callbacks {
     create_gl_context: extern "C" fn(*mut c_void, c_int, *const GlContextParam) -> CglObject,
     destroy_gl_context: extern "C" fn(*mut c_void, CglObject),
     make_current: extern "C" fn(*mut c_void, c_int, CglObject) -> c_int,
-    unused: [usize; 4],
+    get_drm_fd: usize,
+    write_context_fence: extern "C" fn(*mut c_void, u32, u32, u64),
+    get_server_fd: usize,
+    get_egl_display: usize,
+}
+
+/// `struct virgl_renderer_resource_create_blob_args`.
+#[repr(C)]
+pub struct BlobArgs {
+    pub handle: u32,
+    pub context: u32,
+    pub memory: u32,
+    pub flags: u32,
+    pub id: u64,
+    pub size: u64,
+    pub iov: *const libc::iovec,
+    pub count: u32,
 }
 
 /// `struct virgl_box`.
@@ -195,6 +218,11 @@ library! {
     transfer_read_iov: fn(u32, u32, u32, u32, u32, *mut Box3, u64, *mut libc::iovec, c_int) -> c_int;
     create_fence: fn(c_int, u32) -> c_int;
     resource_get_info: fn(c_int, *mut ResourceInfo) -> c_int;
+    context_create_with_flags: fn(u32, u32, u32, *const c_char) -> c_int;
+    context_create_fence: fn(u32, u32, u32, u64) -> c_int;
+    resource_create_blob: fn(*const BlobArgs) -> c_int;
+    resource_get_map_info: fn(u32, *mut u32) -> c_int;
+    resource_export_blob: fn(u32, *mut u32, *mut c_int) -> c_int;
 }
 
 /// Directives virglrenderer emits for features that are part of core OpenGL 4.1, which Apple's compiler rejects
@@ -272,8 +300,26 @@ extern "C" fn make_current(_: *mut c_void, _: c_int, context: CglObject) -> c_in
     unsafe { -CGLSetCurrentContext(context) }
 }
 
-static mut CALLBACKS: Callbacks =
-    Callbacks { version: 1, write_fence, create_gl_context, destroy_gl_context, make_current, unused: [0; 4] };
+/// Fences of Vulkan contexts the renderer has reported as finished: context, timeline, fence.
+static CONTEXT_FENCES: Mutex<Vec<(u32, u32, u64)>> = Mutex::new(Vec::new());
+
+extern "C" fn write_context_fence(_: *mut c_void, context: u32, timeline: u32, fence: u64) {
+    if let Ok(mut done) = CONTEXT_FENCES.lock() {
+        done.push((context, timeline, fence));
+    }
+}
+
+static mut CALLBACKS: Callbacks = Callbacks {
+    version: 3,
+    write_fence,
+    create_gl_context,
+    destroy_gl_context,
+    make_current,
+    get_drm_fd: 0,
+    write_context_fence,
+    get_server_fd: 0,
+    get_egl_display: 0,
+};
 
 pub struct Virgl {
     f: Functions,
@@ -290,6 +336,9 @@ pub struct Virgl {
     /// The context of the drawing submitted last.
     drawing: u32,
     presenter: Presenter,
+    /// Whether Vulkan was asked for and started, and the contexts that speak it.
+    vulkan: bool,
+    venus: HashSet<u32>,
 }
 
 /// A context of our own, in the same share group as the renderer's, for copying frames into IOSurfaces without
@@ -308,7 +357,12 @@ impl Virgl {
         static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         // SAFETY: loading a library and creating a GL context; the library keeps global state, so only once.
         unsafe {
-            let lib = crate::dylib::open(LIBRARY.0, LIBRARY.1);
+            // Vulkan needs a renderer built with our patches, and somewhere for it to send GPU memory.
+            let vulkan = std::env::var_os("NOTVM_MEMORY_PORT").is_some();
+            let lib = match std::env::var("NOTVM_VIRGL_LIBRARY") {
+                Ok(path) => crate::dylib::open(&path, &path),
+                Err(_) => crate::dylib::open(LIBRARY.0, LIBRARY.1),
+            };
             if lib.is_null() || STARTED.swap(true, Ordering::SeqCst) {
                 return None;
             }
@@ -332,7 +386,8 @@ impl Virgl {
                     ROOT.store(context, Ordering::SeqCst);
                     false
                 }
-                || (f.init)(format, 0, std::ptr::addr_of_mut!(CALLBACKS)) != 0
+                || (f.init)(format, if vulkan { USE_VENUS | USE_RENDER_SERVER } else { 0 }, std::ptr::addr_of_mut!(CALLBACKS))
+                    != 0
             {
                 return None;
             }
@@ -344,7 +399,22 @@ impl Virgl {
             let pending = VecDeque::new();
             let attached = HashMap::new();
             let thread_bound = PhantomData;
-            Some(Virgl { f, fence: 0, attached, thread_bound, pending, issued: 0, passed: 0, drawing: 0, presenter })
+            let venus = HashSet::new();
+            let mut gl = Virgl {
+                f,
+                fence: 0,
+                attached,
+                thread_bound,
+                pending,
+                issued: 0,
+                passed: 0,
+                drawing: 0,
+                presenter,
+                vulkan,
+                venus,
+            };
+            gl.vulkan = vulkan && !gl.caps(CAPSET_VENUS).1.is_empty();
+            Some(gl)
         }
     }
 
@@ -353,6 +423,7 @@ impl Virgl {
         // SAFETY (here and below): called on the renderer's thread with arguments it validates.
         unsafe { (self.f.reset)() }
         self.attached.clear();
+        self.venus.clear();
     }
 
     /// Version and contents of capability set `set` (1 = virgl, 2 = virgl2).
@@ -366,17 +437,89 @@ impl Virgl {
         (version, data)
     }
 
+    /// Whether guests can be offered Vulkan.
+    pub fn has_vulkan(&self) -> bool {
+        self.vulkan
+    }
+
+    pub fn is_vulkan(&self, context: u32) -> bool {
+        self.venus.contains(&context)
+    }
+
+    pub fn vulkan_context_create(&mut self, id: u32, name: &[u8]) -> bool {
+        // SAFETY: a name of the length given.
+        let ok = self.vulkan
+            && unsafe {
+                (self.f.context_create_with_flags)(id, CAPSET_VENUS, name.len() as u32, name.as_ptr().cast()) == 0
+            };
+        if ok {
+            self.venus.insert(id);
+        }
+        ok
+    }
+
+    /// Ask to be told, through `finished_fences`, when a Vulkan context's timeline reaches this point.
+    pub fn context_fence(&mut self, context: u32, timeline: u32, fence: u64) -> bool {
+        unsafe { (self.f.context_create_fence)(context, 0, timeline, fence) == 0 }
+    }
+
+    /// The context fences that have been passed since the last call.
+    pub fn finished_fences(&mut self) -> Vec<(u32, u32, u64)> {
+        unsafe { (self.f.poll)() };
+        CONTEXT_FENCES.lock().map_or_else(|_| Vec::new(), |mut done| std::mem::take(&mut *done))
+    }
+
+    /// Make a blob resource: memory the guest can reach directly.
+    ///
+    /// # Safety
+    /// As `attach`, for `iov`.
+    pub unsafe fn blob_create(&mut self, mut args: BlobArgs, iov: Vec<libc::iovec>) -> bool {
+        args.iov = if iov.is_empty() { std::ptr::null() } else { iov.as_ptr() };
+        args.count = iov.len() as u32;
+        // SAFETY: the entries outlive the resource: the vector's buffer is kept in `attached`.
+        let ok = unsafe { (self.f.resource_create_blob)(&args) == 0 };
+        if ok && !iov.is_empty() {
+            self.attached.insert(args.handle, iov);
+        }
+        ok
+    }
+
+    /// How the guest should cache a blob's memory.
+    pub fn map_info(&mut self, id: u32) -> Option<u32> {
+        let mut info = 0;
+        (unsafe { (self.f.resource_get_map_info)(id, &mut info) } == 0).then_some(info)
+    }
+
+    /// The shared memory file behind a blob, if it has one.
+    pub fn blob_file(&mut self, id: u32) -> Option<std::fs::File> {
+        const SHARED_MEMORY: u32 = 3;
+        let (mut kind, mut fd) = (0, -1);
+        // SAFETY: the library fills both; the descriptor it returns is ours.
+        unsafe {
+            if (self.f.resource_export_blob)(id, &mut kind, &mut fd) != 0 || fd < 0 {
+                return None;
+            }
+            let file = <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd);
+            (kind == SHARED_MEMORY).then_some(file)
+        }
+    }
+
     pub fn context_create(&mut self, id: u32, name: &[u8]) -> bool {
         unsafe { (self.f.context_create)(id, name.len() as u32, name.as_ptr() as *const c_char) == 0 }
     }
 
     pub fn context_destroy(&mut self, id: u32) {
         self.wait();
+        self.venus.remove(&id);
         unsafe { (self.f.context_destroy)(id) }
     }
 
     pub fn submit(&mut self, context: u32, commands: &mut [u32]) -> bool {
         let n = commands.len() as c_int;
+        // Vulkan is drawn by the renderer process; there is no GL work of ours to mark.
+        if self.venus.contains(&context) {
+            return unsafe { (self.f.submit_cmd)(commands.as_mut_ptr() as *mut c_void, context as c_int, n) == 0 };
+        }
         // One context does not see another's unfinished work.
         if context != self.drawing {
             self.wait();
