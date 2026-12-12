@@ -569,6 +569,7 @@ mod tests {
                 icr: 0,
                 ims: 0, // masked, so that no interrupt is raised outside a VM
                 irq_level: false,
+                frozen: false,
             };
             for _ in 0..50 {
                 for reg in [RCTL, RDBAL, RDBAH, RDLEN, RDH, RDT, TDBAL, TDBAH, TDLEN, TDH, TDT] {
