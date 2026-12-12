@@ -111,6 +111,12 @@ for notice in libtpms/LICENSE libusb/COPYING virglrenderer/COPYING libepoxy/COPY
     [ -f "/opt/homebrew/opt/$notice" ] && cp "/opt/homebrew/opt/$notice" "$APP/Contents/Resources/Licenses/$(dirname "$notice")-$(basename "$notice")"
 done
 cp NOTICE.md "$APP/Contents/Resources/Licenses/notvm-NOTICE.md" 2>/dev/null || true
+# The Vulkan loader may come from LunarG's SDK, which installs no licence file: it is Apache-2.0, as SPIRV-Tools is.
+if [ -f "$FRAMEWORKS/libvulkan.1.dylib" ]; then
+    { echo "The Vulkan loader, https://github.com/KhronosGroup/Vulkan-Loader, is under this licence:"
+      echo
+      cat /opt/homebrew/opt/spirv-tools/LICENSE; } >"$APP/Contents/Resources/Licenses/vulkan-loader-LICENSE.txt"
+fi
 for library in "$FRAMEWORKS"/*.dylib; do
     [ -f "$library" ] || continue
     if [ "$IDENTITY" != - ]; then
