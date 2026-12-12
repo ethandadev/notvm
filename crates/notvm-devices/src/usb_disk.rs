@@ -82,6 +82,12 @@ fn be64(b: &[u8], at: usize) -> u64 {
 impl UsbDisk {
     /// A drive holding the image at `path`. A writable image is locked, so that nothing else writes to it meanwhile.
     pub fn open(path: &Path) -> io::Result<UsbDisk> {
+        if crate::image::is_cow(path) {
+            return Err(io::Error::other(format!(
+                "{} is a notvm disk, not a plain image; make one with `notvm img convert`",
+                path.display()
+            )));
+        }
         let cdrom = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"));
         let writable = if cdrom { None } else { File::options().read(true).write(true).open(path).ok() };
         let read_only = writable.is_none();
@@ -565,6 +571,14 @@ mod tests {
         let written = std::fs::read(&path).unwrap();
         assert_eq!(written.len(), 4 * 512);
         assert_eq!((written[2 * 512], written[3 * 512]), (0x5a, 0xab));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_notvm_image_is_not_handed_over_as_it_lies() {
+        // Its bytes are tables and pieces, not a disk: a guest writing to them would ruin it.
+        let path = image("cow.ndisk", 4096);
+        assert!(UsbDisk::open(&path).is_err());
         std::fs::remove_file(path).unwrap();
     }
 
