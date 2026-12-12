@@ -27,7 +27,11 @@ const DISK_ENV: &str = "NOTVM_DISK_FD";
 fn disposable_copy(disk: &Path) -> io::Result<File> {
     let mut name = disk.as_os_str().to_owned();
     name.push(format!(".disposable-{}", std::process::id()));
-    std::fs::copy(disk, &name)?;
+    if let Err(e) = std::fs::copy(disk, &name) {
+        // A half-made copy, on a full disk for one, is not left behind.
+        let _ = std::fs::remove_file(&name);
+        return Err(e);
+    }
     let file = File::options().read(true).write(true).open(&name);
     std::fs::remove_file(&name)?;
     inheritable(file?)
