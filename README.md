@@ -339,8 +339,12 @@ The next start carries on where it was, with programs and windows open. The file
 private as that memory and only your user can read it. It is used once, and removed before the guest runs again.
 
 It needs the same processors, memory and devices, and a disk nobody has written to since; `--discard-state` starts
-afresh instead. Machines with 3D acceleration, a shared folder, USB devices or drives or the camera cannot be
-suspended yet, and disposable ones never. Open network connections may not survive.
+afresh instead. 3D acceleration, shared folders, the camera and USB drives all carry over, with these limits:
+
+- A real USB device handed through cannot be saved: on resume the guest sees it unplugged and plugged in again.
+  Eject a real drive in the guest before suspending.
+- Quit programs that use Vulkan first. Suspend says so if one is running.
+- Disposable machines cannot be suspended. Open network connections may not survive.
 
 ## Snapshots
 

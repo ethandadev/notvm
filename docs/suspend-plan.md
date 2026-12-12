@@ -22,8 +22,18 @@ Each device says how it is saved. One that does not say refuses, so a new device
 First: processors, timers, interrupt controller, memory, serial port, clock, firmware variables, TPM, disk, network
 adapter, USB keyboard and pointer, the screen without 3D, sound, balloon.
 
-Refused, with a message saying which: 3D acceleration (the picture lives in the Mac's GPU), a shared folder (open
-files), USB devices and drives handed through, the camera, disposable machines.
+Later additions:
+
+- **Shared folder.** The files the guest has open are recorded and opened again; deleted files still open keep their
+  contents, up to 256 MiB.
+- **USB.** A virtual drive saves the command in hand, and comes back as a new drive if its image changed. The camera
+  saves how it was set up. A real device is shown to the guest as unplugged and plugged in again.
+- **3D.** virglrenderer has no way to save itself. The adapter keeps each resource's arguments and, per OpenGL
+  context, the commands that would make its objects and current state again; contents are read back from the GPU. On
+  resume they are all made again under the same numbers. Multisampled contents are not kept.
+
+Refused, with a message saying which: a running Vulkan program (its state is in the renderer's own process), and
+disposable machines.
 
 Network connections that were open are lost, as when a laptop sleeps for long.
 
@@ -40,7 +50,12 @@ On copies of the Arch Linux ARM disks, on an M3 Max with macOS 26:
   the sign-in screen: the same picture back, mouse and keyboard working, and network traffic after resuming. The
   file was 7 GB and took about 6 seconds to write. Windows was not signed in to, so open programs were not checked.
 
-Not tested yet: a signed-in Windows desktop, playing sound across a suspend, and the app's buttons by hand.
+- KDE Plasma with 3D, with Konsole, Dolphin and a running OpenGL program, two suspends in a row: the same picture,
+  the program still drawing, menus and typing working.
+- The same with the Vulkan switch on and no Vulkan program running.
+
+Not tested yet: a signed-in Windows desktop, playing sound across a suspend, a shared folder or virtual USB drive in a
+running guest, refusing a running Vulkan program, and the app's buttons by hand.
 
 ## Approaches
 
