@@ -257,7 +257,9 @@ impl Nvme {
         entry[12..16].copy_from_slice(&dw3.to_le_bytes());
         let addr = cq.base.wrapping_add(cq.tail as u64 * 16);
         if self.ram.contains(addr, 16) {
-            self.ram.write(addr, &entry);
+            self.ram.write(addr, &entry[..12]);
+            // The word with the phase bit last: the guest takes the entry for new by it.
+            self.ram.publish(addr + 12, &entry[12..]);
         }
         self.posted |= 1 << cqid;
         cq.tail += 1;
