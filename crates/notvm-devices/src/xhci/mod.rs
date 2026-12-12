@@ -200,7 +200,7 @@ impl Inner {
     /// back in the middle of what it was doing.
     fn save(&self, w: &mut Writer) -> Result<(), String> {
         if self.devs.iter().any(|d| matches!(d, Some(Attached::Host(_)))) {
-            return Err("unplug USB devices and drives, and turn the camera off, before suspending".into());
+            return Err("a machine with a USB device, drive, network adapter or camera cannot be suspended".into());
         }
         for v in [self.usbcmd, self.usbsts, self.dnctrl, self.config, self.iman, self.imod, self.erstsz] {
             w.u32(v);
