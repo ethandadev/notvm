@@ -56,8 +56,9 @@ Reported by others, not checked here:
   app carries the renderer, its process, the loader and KosmicKrisp with their licences, has a per-machine Vulkan
   switch, and was notarized. Run from the app's copy, no process loaded a library from outside it. The render server runs in a
   sandbox: macOS reports it cannot read the user's files, use the network, run a program or reach the pasteboard.
-  In the app it cannot read Homebrew or `/usr/local` either, and `vkmark` still runs. **Not done:** a run on a second
-  Mac that never had Homebrew.
+  In the app it cannot read Homebrew or `/usr/local` either, and `vkmark` still runs. Standing in for a Mac without Homebrew:
+  the app's `notvm` also ran OpenGL with Homebrew, `/usr/local` and the checkout's renderer blocked from outside. **Not
+  done:** a run on a second Mac that never had Homebrew.
 - **OpenGL does not gain from this.** Zink (OpenGL on Vulkan) in the guest offers compatibility 2.1 and ES 2.0 on the
   GPU, and was slower than virgl (glmark2 `terrain` 16 against 116 frames a second). KosmicKrisp has no geometry
   shaders, which is the likely reason it stops there. Turning Vulkan on does not slow virgl.
