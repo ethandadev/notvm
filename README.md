@@ -29,7 +29,7 @@ No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and
 |-------|------|-------|
 | A | Boot a Linux kernel | **done** - Alpine boots to a shell, 4 vCPUs, PSCI, GICv3 |
 | B | Arch Linux ARM with real devices + UEFI | **in progress** - Arch boots through our UEFI firmware, ACPI and systemd-boot from a PCIe NVMe disk; Intel e1000 NIC with built-in NAT (DHCP, ping, HTTPS work); xHCI USB keyboard and mouse; SMBIOS, RTC, hardware RNG; guest reboot and CPU hotplug |
-| C | Arch + KDE Plasma with GPU acceleration | **in progress** - Plasma 6.8 runs on virtio-gpu; experimental OpenGL acceleration, no Vulkan yet |
+| C | Arch + KDE Plasma with GPU acceleration | **in progress** - Plasma 6.8 runs on virtio-gpu; experimental OpenGL and Vulkan acceleration |
 | D | Windows 11 ARM | **in progress** - Windows 11 Home installs with TPM 2.0 and Secure Boot and reaches its first-run setup screens; the desktop is not tested yet |
 
 ## Quick start
@@ -185,13 +185,29 @@ brew install virglrenderer
 NOTVM_3D=1 NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 ```
 
-The guest gets OpenGL ES 3.0; there is no Vulkan yet. Measured with glmark2 (OpenGL ES 2, 800×600, Arch with
+The guest gets OpenGL ES 3.0 (compatibility 2.1), not the latest OpenGL, which is 4.6. Measured with glmark2 (OpenGL ES 2, 800×600, Arch with
 KDE Plasma, M3 Max, 4 cores): score 1974 with 3D (`virgl (Apple M3 Max)`) against 683 for the CPU renderer
 (llvmpipe), 2.9 times as much. Most tests run at about 2,000 to 2,500 frames a second whatever they draw. Traced,
 that is about 0.44 ms a frame, of which some 0.38 ms is waiting for the GPU to report it is done; a Mac program with no
 virtual machine waits about 0.32 ms for the same, with OpenGL or with Metal. That floor is macOS's, and a screen at
 120 Hz gives each frame 8 ms, so it matters to benchmarks more than to a desktop. It also hands guest-controlled drawing commands to the Mac's
 graphics stack, so only use it with a guest you trust.
+
+**Vulkan** (experimental, Linux guests) is a second switch on top of 3D: the guest's Vulkan 1.4 runs on the Mac's GPU
+through Mesa's Venus and KosmicKrisp. The app carries everything it needs on the Mac's side; turn on "3D acceleration"
+and "Vulkan" for the machine. The guest needs Mesa's driver (on Arch, `pacman -S vulkan-virtio`). Programs then see
+`Virtio-GPU Venus (Apple …)`, which says plainly that this is a virtual machine. From a checkout:
+
+```sh
+brew install mesa libepoxy vulkan-loader
+./scripts/build-virgl.sh   # also needs meson, ninja, pkg-config and a python3 with PyYAML
+NOTVM_3D=1 NOTVM_VULKAN=1 NOTVM_VIRGL_LIBRARY=$PWD/build/virgl/lib/libvirglrenderer.1.dylib \
+    VK_DRIVER_FILES=/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json \
+    NOTVM_ARGS="--window" ./scripts/run-uefi.sh
+```
+
+It does not make OpenGL newer, and there is no Vulkan for Windows guests, which have no driver for this adapter.
+Details and what has not been checked are in [docs/vulkan-plan.md](docs/vulkan-plan.md).
 
 The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 2222 alarm@127.0.0.1`, `scp -P 2222` and
 editors' remote-SSH modes work (`--forward <host port>:<guest port>` does the same for any TCP port). The port only
