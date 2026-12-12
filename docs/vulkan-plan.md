@@ -1,6 +1,6 @@
 # Vulkan in the guest: plan
 
-Status: **in progress**. Steps 1 and 2 pass (see Results).
+Status: **works, experimental, off by default**. Steps 1 to 4 pass; 5 and 6 pass in part (see Results).
 
 ## Goal
 
@@ -42,6 +42,21 @@ Reported by others, not checked here:
 - **What works instead.** Let the driver allocate as usual. A `vkMapMemory` pointer turns into a Mach memory entry
   (`mach_make_memory_entry_64`), which maps a second time, coherent both ways, and into a 4 KiB-granule VM. So the
   render server sends notvm the entry (a Mach port, over a port notvm gives it at spawn), not a file descriptor.
+
+- **Steps 3 and 4.** In an Arch guest with `vulkan-virtio`, `vulkaninfo` reports
+  `Virtio-GPU Venus (Apple M3 Max)`, Vulkan 1.4. `vkmark` runs (headless `vertex` 1,694 frames a second; in a window on
+  Plasma, 1,353 to 1,369). One bug on the way: once the guest creates contexts with a type, an OpenGL error left over
+  from reading the capability sets was blamed on KWin's first commands. It is cleared before a context is created.
+- **Step 5.** `vkcube` ran 300 frames and is drawn, animating, in a window on the Plasma desktop. No scanout from a
+  blob was needed for that. Whether the frames are copied through the CPU on the way was **not checked**; with no blob
+  scanout, they probably are.
+- **Step 6.** A test (ignored by default, as it needs the renderer) sends 20,000 random blob and context commands. The
+  app carries the renderer, its process, the loader and KosmicKrisp with their licences, has a per-machine Vulkan
+  switch, and was notarized. Run from the app's copy, no process loaded a library from outside it. **Not done:** trying
+  it on a Mac that has no Homebrew, and sandboxing the render server.
+- **OpenGL does not gain from this.** Zink (OpenGL on Vulkan) in the guest offers compatibility 2.1 and ES 2.0 on the
+  GPU, and was slower than virgl (glmark2 `terrain` 16 against 116 frames a second). KosmicKrisp has no geometry
+  shaders, which is the likely reason it stops there. Turning Vulkan on does not slow virgl.
 
 ## Approaches
 
