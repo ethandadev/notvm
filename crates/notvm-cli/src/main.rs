@@ -3,6 +3,7 @@ mod control;
 mod img;
 mod snapshot;
 mod supervisor;
+mod suspend;
 
 use notvm_core::boot;
 use notvm_core::bus::Bus;
@@ -38,6 +39,8 @@ struct Args {
     disk: Option<String>,
     /// Run on a copy of the disk that is thrown away.
     disposable: bool,
+    /// Throw away a suspended machine's saved state and start it afresh.
+    discard_state: bool,
     firmware: Option<String>,
     nvram: Option<String>,
     tpm: bool,
@@ -91,7 +94,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -138,6 +141,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         cpus: 1,
         disk: None,
         disposable: false,
+        discard_state: false,
         firmware: None,
         nvram: None,
         tpm: true,
@@ -177,6 +181,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--mem" => a.mem_mb = val().parse().unwrap_or_else(|_| usage()),
             "--disk" => a.disk = Some(val()),
             "--disposable" => a.disposable = true,
+            "--discard-state" => a.discard_state = true,
             "--firmware" => a.firmware = Some(val()),
             "--nvram" => a.nvram = Some(val()),
             "--no-tpm" => a.tpm = false,
@@ -411,11 +416,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tpm: tpm.is_some(),
         secure_boot: args.secure_boot,
     };
-    let info = if let Some(fw) = &args.firmware {
-        let img = std::fs::read(fw)?;
-        boot::load_firmware(&ram, &img, &bootcfg)?
-    } else {
-        boot::load(&ram, &bootcfg)?
+    // A suspended machine's state is beside its disk. One run on a throwaway copy of the disk leaves it alone.
+    let disk = args.disk.as_deref().filter(|_| !args.disposable).map(std::path::Path::new);
+    let shape = suspend::Shape {
+        cpus: args.cpus,
+        memory_mb: args.mem_mb as u64,
+        screen: args.screen.unwrap_or_default(),
+        firmware: args.firmware.is_some(),
+        tpm: bootcfg.tpm,
+    };
+    let saved = match disk {
+        Some(disk) if args.discard_state => match std::fs::remove_file(suspend::file_of(disk)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => None,
+        },
+        Some(disk) => suspend::open(disk, &shape)?,
+        None => None,
+    };
+    // Memory that is to be filled from a saved state must not be touched first.
+    let entry = match (&saved, &args.firmware) {
+        (Some(_), _) => (0, 0),
+        (None, Some(fw)) => {
+            let img = std::fs::read(fw)?;
+            let info = boot::load_firmware(&ram, &img, &bootcfg)?;
+            (info.entry, info.dtb)
+        }
+        (None, None) => {
+            let info = boot::load(&ram, &bootcfg)?;
+            (info.entry, info.dtb)
+        }
     };
 
     notvm_core::timing::mark("kernel + DTB loaded");
@@ -590,19 +619,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }),
     ));
+    let how = match saved {
+        None => Boot::Fresh { entry: entry.0, x0: entry.1 },
+        Some(saved) => {
+            let path = suspend::file_of(disk.expect("a saved state belongs to a disk"));
+            // SAFETY: nothing runs yet, so the memory is ours alone.
+            let processors = unsafe {
+                let mut memories = vec![ram.bytes()];
+                memories.extend(screen.as_ref().map(|fb| fb.mem.bytes()));
+                saved.restore(&machine.bus, &mut memories)?
+            };
+            // Given up before the guest runs: it must never be used twice.
+            Boot::Saved(processors, Box::new(move || std::fs::remove_file(path).map_err(|e| e.to_string())))
+        }
+    };
+    // What `notvm ctl … suspend` needs.
+    let suspender = disk.map(|disk| Suspender {
+        disk: disk.to_path_buf(),
+        shape: shape.clone(),
+        ram: ram.clone(),
+        screen: screen.clone(),
+        // What lives outside this process cannot be written down.
+        refused: (std::env::var_os("NOTVM_3D").is_some_and(|v| v == "1") || fine)
+            .then_some("turn 3D acceleration and Vulkan off before suspending"),
+    });
     // Requests from `notvm ctl` and the app.
     if let Some(disk) = &args.disk {
-        if let Err(e) = control::listen(disk.as_ref(), actions(&machine, screen.clone(), window_input.0.clone())) {
+        let actions = actions(&machine, screen.clone(), window_input.0.clone(), suspender);
+        if let Err(e) = control::listen(disk.as_ref(), actions) {
             eprintln!("notvm: no control socket: {e}");
         }
     }
     if let Some(fb) = screen.filter(|_| args.window) {
         // The window needs the main thread; the VM gets its own.
-        let (cpus, entry, dtb) = (args.cpus, info.entry, info.dtb);
+        let cpus = args.cpus;
         let close_machine = machine.clone();
         std::thread::spawn(move || {
-            if let Err(e) = machine.run(cpus, Boot::Fresh { entry, x0: dtb }) {
+            if let Err(e) = machine.run(cpus, how) {
+                restore_terminal();
                 eprintln!("notvm: {e}");
+                std::process::exit(1);
             }
             restore_terminal();
             std::process::exit(0);
@@ -625,11 +681,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(0);
         })?;
     } else {
-        machine.run(args.cpus, Boot::Fresh { entry: info.entry, x0: info.dtb })?;
+        machine.run(args.cpus, how)?;
     }
     restore_terminal();
     drop(vm);
     Ok(())
+}
+
+/// What is needed to write the running machine down.
+struct Suspender {
+    disk: std::path::PathBuf,
+    shape: suspend::Shape,
+    ram: Arc<mem::GuestRam>,
+    screen: Option<Arc<Framebuffer>>,
+    refused: Option<&'static str>,
+}
+
+impl Suspender {
+    /// Stop the machine and write it to its file. On failure it carries on as it was.
+    fn suspend(&self, machine: &Machine) -> Result<(), String> {
+        if let Some(why) = self.refused {
+            return Err(why.into());
+        }
+        let processors = match machine.suspend() {
+            Ok(p) => p,
+            Err(e) => {
+                machine.abandon_suspend();
+                return Err(e);
+            }
+        };
+        machine.bus.freeze();
+        // SAFETY: the processors are held and the devices frozen.
+        let written = unsafe {
+            let mut memories: Vec<&[u8]> = vec![self.ram.bytes()];
+            memories.extend(self.screen.as_ref().map(|fb| &*fb.mem.bytes()));
+            suspend::write(&self.disk, &self.shape, &processors, &machine.bus, &memories)
+        };
+        if written.is_err() {
+            machine.bus.thaw();
+            machine.abandon_suspend();
+        }
+        written
+    }
 }
 
 /// What `notvm ctl` and the app can ask of the running machine.
@@ -637,6 +730,7 @@ fn actions(
     machine: &Arc<Machine>,
     screen: Option<Arc<Framebuffer>>,
     usb: Option<notvm_devices::xhci::XhciInput>,
+    suspender: Option<Suspender>,
 ) -> control::Actions {
     use control::Request;
     let paused = machine.clone();
@@ -653,6 +747,15 @@ fn actions(
             Request::Stop => {
                 restore_terminal();
                 std::process::exit(0);
+            }
+            Request::Suspend => {
+                suspender.as_ref().ok_or("a disposable machine cannot be suspended")?.suspend(&machine)?;
+                // Once the answer has gone out. The machine stays held, and its disk as the file says.
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    restore_terminal();
+                    std::process::exit(0);
+                });
             }
             Request::Pause => machine.pause(),
             Request::Resume => machine.resume(),

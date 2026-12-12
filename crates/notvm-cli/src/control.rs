@@ -46,6 +46,8 @@ pub enum Request {
     Stop,
     Pause,
     Resume,
+    /// Save the machine to the disk and end it, to be carried on from at the next start.
+    Suspend,
     /// Change the size of the screen.
     Resize(u32, u32),
     /// Type this text on the keyboard.
@@ -93,6 +95,7 @@ fn parse(line: &str) -> Option<Request> {
         "stop" if rest.is_empty() => Request::Stop,
         "pause" if rest.is_empty() => Request::Pause,
         "resume" if rest.is_empty() => Request::Resume,
+        "suspend" if rest.is_empty() => Request::Suspend,
         "resize" => {
             let (width, height) = size(rest)?;
             Request::Resize(width, height)
@@ -200,7 +203,9 @@ fn size(text: &str) -> Option<(u32, u32)> {
 
 fn ask(socket: &Path, request: &str) -> io::Result<String> {
     let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    // Suspending writes the whole of the machine's memory before it answers.
+    let patience = if request == "suspend" { 600 } else { 10 };
+    stream.set_read_timeout(Some(Duration::from_secs(patience)))?;
     writeln!(stream, "{request}")?;
     let mut answer = String::new();
     BufReader::new(stream).read_line(&mut answer)?;
@@ -230,7 +235,7 @@ pub fn list() -> ! {
     }
 }
 
-const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume
+const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|suspend
        notvm ctl <disk> resize <width>x<height>
        notvm ctl <disk> type <text> | key <ctrl+alt+delete> | move <x> <y>
        notvm ctl <disk> click|doubleclick|rightclick <x> <y>
