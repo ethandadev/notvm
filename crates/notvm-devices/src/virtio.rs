@@ -348,9 +348,6 @@ impl PciFunction for VirtioPci {
             (q.desc, q.avail, q.used) = (r.u64()?, r.u64()?, r.u64()?);
             q.next_used = r.u16()?;
         }
-        shared.rewind();
-        drop(shared);
-        self.kick_all();
         Ok(())
     }
 
