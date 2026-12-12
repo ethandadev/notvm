@@ -1,0 +1,15 @@
+render server: threads.h from c11 on macOS
+
+diff --git a/server/render_worker.c b/server/render_worker.c
+index 1e9bc59..375b93c 100644
+--- a/server/render_worker.c
++++ b/server/render_worker.c
+@@ -29,7 +29,7 @@
+ #endif
+ #include <sys/types.h>
+ #include <sys/wait.h>
+-#include <threads.h>
++#include "c11/threads.h" /* the C library of macOS has none */
+ #include <unistd.h>
+ 
+ struct minijail;
