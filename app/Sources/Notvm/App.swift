@@ -102,6 +102,9 @@ struct MachineCommands: Commands {
             Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
                 .disabled(!running)
+            Button("Enter Immersive Mode") { if let selected { library.enterImmersive(selected.id) } }
+                .keyboardShortcut(.return, modifiers: [.control, .option])
+                .disabled(!running || paused)
             Button("Type Clipboard into Machine") { if let selected { library.typeClipboard(into: selected.id) } }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
                 .disabled(!running || paused)

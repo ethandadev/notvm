@@ -330,6 +330,12 @@ final class Library {
         refresh()
     }
 
+    /// The machine's window takes over its display and the keyboard; its own shortcut brings the Mac back.
+    func enterImmersive(_ id: UUID) {
+        showWindow(of: id)
+        Task { _ = await ask("immersive on", of: id) }
+    }
+
     func sendControlAltDelete(_ id: UUID) { Task { _ = await ask("key ctrl+alt+delete", of: id) } }
 
     /// Type what the Mac's clipboard holds into the machine.

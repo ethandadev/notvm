@@ -133,6 +133,7 @@ struct MenuBarMenu: View {
             Menu(running ? "\(machine.name) — \(paused ? "paused" : "running")" : machine.name) {
                 if running {
                     Button("Show Window") { library.showWindow(of: machine.id) }
+                    Button("Enter Immersive Mode") { library.enterImmersive(machine.id) }.disabled(paused)
                     Button(paused ? "Resume" : "Pause") { library.togglePause(machine.id) }
                     Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
                     Button("Shut Down") { library.shutDown(machine.id) }
