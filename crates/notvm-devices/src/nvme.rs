@@ -6,6 +6,7 @@ use crate::irqline::Line;
 use crate::msix::Msix;
 use crate::pci::{PciConfig, PciFunction};
 use notvm_core::mem::GuestRam;
+use notvm_core::state::{damaged, Reader, Writer};
 use notvm_hv::Gic;
 use std::sync::Arc;
 
@@ -509,6 +510,66 @@ impl PciFunction for Nvme {
         } else {
             shifted & ((1u64 << (size * 8)) - 1)
         }
+    }
+
+    // Commands are carried out as their doorbells are written, so none is ever half done.
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        self.disk.flush().map_err(|e| format!("cannot write the disk out: {e}"))?;
+        w.u64(self.blocks);
+        for v in [self.cc, self.csts, self.aqa, self.intms] {
+            w.u32(v);
+        }
+        w.u64(self.asq);
+        w.u64(self.acq);
+        for sq in &self.sqs {
+            w.u64(sq.base);
+            [sq.size, sq.head, sq.tail].iter().for_each(|&v| w.u32(v));
+            w.u16(sq.cqid);
+            w.bool(sq.active);
+        }
+        for cq in &self.cqs {
+            w.u64(cq.base);
+            [cq.size, cq.head, cq.tail].iter().for_each(|&v| w.u32(v));
+            w.bool(cq.phase);
+            w.bool(cq.ien);
+            w.u16(cq.vector);
+            w.bool(cq.active);
+        }
+        w.u16(self.posted);
+        w.bool(self.line.level());
+        self.msix.save(w);
+        Ok(())
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        if r.u64()? != self.blocks {
+            return Err("the machine was suspended with another disk".into());
+        }
+        for v in [&mut self.cc, &mut self.csts, &mut self.aqa, &mut self.intms] {
+            *v = r.u32()?;
+        }
+        self.asq = r.u64()?;
+        self.acq = r.u64()?;
+        for sq in &mut self.sqs {
+            sq.base = r.u64()?;
+            (sq.size, sq.head, sq.tail) = (r.u32()?, r.u32()?, r.u32()?);
+            sq.cqid = r.u16()?;
+            sq.active = r.bool()?;
+        }
+        for cq in &mut self.cqs {
+            cq.base = r.u64()?;
+            (cq.size, cq.head, cq.tail) = (r.u32()?, r.u32()?, r.u32()?);
+            (cq.phase, cq.ien) = (r.bool()?, r.bool()?);
+            cq.vector = r.u16()?;
+            cq.active = r.bool()?;
+        }
+        // Queue numbers index the arrays.
+        if self.sqs.iter().any(|sq| sq.cqid as usize >= MAX_QUEUES) {
+            return Err(damaged());
+        }
+        self.posted = r.u16()?;
+        self.line.restore(r.bool()?);
+        self.msix.restore(r)
     }
 
     fn config_written(&mut self) {
