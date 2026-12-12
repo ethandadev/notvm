@@ -1,0 +1,39 @@
+venus: open the Vulkan loader by its macOS name
+
+diff --git a/src/venus/vkr_library.c b/src/venus/vkr_library.c
+index 5cd3996..d46b8ca 100644
+--- a/src/venus/vkr_library.c
++++ b/src/venus/vkr_library.c
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <stdlib.h>
+ #include "vkr_common.h"
+ #include "vkr_library.h"
+ 
+@@ -41,9 +42,24 @@ vkr_library_load(struct vulkan_library *lib)
+    if (lib->handle)
+       return true;
+ 
++#ifdef __APPLE__
++   /* The Khronos loader, which finds the driver through VK_DRIVER_FILES. VKR_VULKAN_LIBRARY names one; otherwise
++    * the copy beside the program, then the usual places. */
++   const char *paths[] = {
++      getenv("VKR_VULKAN_LIBRARY"),
++      "@executable_path/../Frameworks/libvulkan.1.dylib",
++      "/opt/homebrew/lib/libvulkan.1.dylib",
++      "/usr/local/lib/libvulkan.1.dylib",
++   };
++   for (unsigned i = 0; !lib->handle && i < sizeof(paths) / sizeof(paths[0]); i++) {
++      if (paths[i])
++         lib->handle = dlopen(paths[i], RTLD_NOW | RTLD_LOCAL);
++   }
++#else
+    lib->handle = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (lib->handle == NULL)
+       lib->handle = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
++#endif
+    if (lib->handle == NULL) {
+       vkr_log("failed to open libvulkan: %s", dlerror());
+       return false;
