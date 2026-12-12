@@ -13,7 +13,7 @@
 <script>document.documentElement.className = 'js';</script>
 </head>
 <body>
-<header class="bar">
+<header class="bar glass" data-depth="12" data-strength="60" data-blur="12">
   <a class="name" href="#top"><img src="img/icon.png" alt="" width="26" height="26">notvm</a>
   <nav class="glide">
     <a href="#disguise">The disguise</a>
@@ -25,7 +25,6 @@
 
 <main id="top">
   <section class="hero">
-    <canvas class="aurora" aria-hidden="true"></canvas>
     <h1><span><i>It thinks it&rsquo;s</i></span><span><i>a laptop.</i></span></h1>
     <p class="lede rise">Linux and Windows on your Mac, in a virtual machine that tries not to look like one.</p>
     <p class="rise"><a class="button magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
@@ -42,7 +41,7 @@
         <div class="base"></div>
       </div>
     </div>
-    <div class="switch" role="group" aria-label="What the laptop is showing">
+    <div class="switch dock glass" role="group" aria-label="What the laptop is showing">
       <span class="pill" aria-hidden="true"></span>
       <button aria-pressed="true" data-shot="linux-desktop.jpg" data-alt="A Linux desktop running in notvm">Linux</button>
       <button aria-pressed="false" data-shot="windows-setup.jpg" data-alt="Windows 11 setup running in notvm">Windows</button>
@@ -75,6 +74,7 @@
         <div><dt>Keyboard</dt><dd>Your own keys and trackpad</dd></div>
         <div><dt><code>systemd-detect-virt</code></dt><dd>It is one, really</dd></div>
       </dl>
+      <div class="droplet glass" data-depth="22" data-strength="80" data-blur="0" aria-hidden="true"></div>
     </div>
     <p class="under"><button class="flip" aria-pressed="false">Show everything underneath</button></p>
     <p class="fine">Defaults for a text-mode Linux started through UEFI. A desktop adds a display adapter that the machine can tell is virtual.</p>
@@ -115,15 +115,18 @@
   </section>
 
   <section class="finale">
-    <canvas class="aurora" data-strong aria-hidden="true"></canvas>
-    <h2 class="reveal">Give your Mac<br>a second laptop.</h2>
-    <p class="reveal"><a class="button light magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
+    <img class="paper" src="img/linux-desktop.jpg" alt="" loading="lazy">
+    <div class="pane glass reveal" data-depth="28" data-strength="110" data-blur="4">
+      <h2>Give your Mac<br>a second laptop.</h2>
+      <p><a class="button light magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
+    </div>
   </section>
 </main>
 
 <footer class="wrap">
   <p><a href="https://github.com/ethandadev/notvm">Source code</a>, MIT licence. Made by <a href="https://github.com/ethandadev">ethandadev</a>.</p>
 </footer>
+<script src="glass.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

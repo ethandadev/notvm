@@ -23,3 +23,6 @@ renderer work on macOS and run it in a sandbox. The loader is from the Khronos G
 
 libusb is loaded as a separate library, so it can be replaced with another build of it: put one at
 `Contents/Frameworks/libusb-1.0.0.dylib` and sign the app again. Its source is at https://libusb.info.
+
+The website's glass effect (site/glass.js) is adapted from nikdelvin/liquid-glass,
+Copyright (c) 2025 Nikita Stadnik, MIT licence. The full notice is at the top of that file.
