@@ -2,6 +2,7 @@
 pub mod ffi;
 
 use ffi::*;
+use std::ffi::c_void;
 use std::fmt;
 
 #[derive(Debug)]
@@ -28,6 +29,26 @@ pub struct Vm;
 impl Vm {
     pub fn new() -> Result<Vm, HvError> {
         check(unsafe { hv_vm_create(std::ptr::null_mut()) }, "hv_vm_create")?;
+        Ok(Vm)
+    }
+
+    /// A machine whose memory is mapped in 4 KiB pieces, not the Mac's 16 KiB, so that graphics memory can be put
+    /// wherever the guest asks. Needs macOS 26; the calls are looked up so that older systems still start notvm.
+    pub fn with_fine_pages() -> Result<Vm, HvError> {
+        type Create = unsafe extern "C" fn() -> *mut c_void;
+        type SetGranule = unsafe extern "C" fn(*mut c_void, u32) -> hv_return_t;
+        // SAFETY: the names are those of Hypervisor.framework's functions, with their documented signatures.
+        unsafe {
+            let create = libc::dlsym(libc::RTLD_DEFAULT, c"hv_vm_config_create".as_ptr());
+            let set = libc::dlsym(libc::RTLD_DEFAULT, c"hv_vm_config_set_ipa_granule".as_ptr());
+            if create.is_null() || set.is_null() {
+                return Err(HvError(-1, "4 KiB pages (macOS 26 or later)"));
+            }
+            let config = std::mem::transmute::<*mut c_void, Create>(create)();
+            const GRANULE_4KB: u32 = 0;
+            check(std::mem::transmute::<*mut c_void, SetGranule>(set)(config, GRANULE_4KB), "4 KiB pages")?;
+            check(hv_vm_create(config), "hv_vm_create")?;
+        }
         Ok(Vm)
     }
 

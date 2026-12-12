@@ -598,6 +598,9 @@ dependencies = [
 [[package]]
 name = "notvm-hv"
 version = "0.1.1"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "notvm-net"
