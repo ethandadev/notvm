@@ -52,6 +52,9 @@ struct Args {
     usb_nic: bool,
     audio: bool,
     microphone: bool,
+    /// Download and upload speed limits, in megabits a second.
+    net_down: Option<u32>,
+    net_up: Option<u32>,
     camera: bool,
     /// A folder of the Mac for the guest, and whether it may only be read.
     share: Option<(String, bool)>,
@@ -87,7 +90,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -145,6 +148,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
         usb_nic: false,
         audio: true,
         microphone: false,
+        net_down: None,
+        net_up: None,
         camera: false,
         share: None,
         usb_devices: Vec::new(),
@@ -191,6 +196,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--no-usb" => a.usb = false,
             "--no-audio" => a.audio = false,
             "--microphone" => a.microphone = true,
+            "--net-down" => a.net_down = Some(val().parse().unwrap_or_else(|_| usage())),
+            "--net-up" => a.net_up = Some(val().parse().unwrap_or_else(|_| usage())),
             "--camera" => a.camera = true,
             "--share" => a.share = Some((val(), false)),
             "--share-ro" => a.share = Some((val(), true)),
@@ -441,6 +448,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.net && !args.usb_nic {
         let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
         forward(nic.nat(), &args.forwards);
+        nic.nat().limit(args.net_down, args.net_up);
         if let Some(path) = &args.pcap {
             capture(nic.nat(), path)?;
         }
@@ -463,6 +471,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if args.net && args.usb_nic {
             let nic = UsbNet::new(usb_mac(args.profile.nic_mac));
             forward(nic.nat(), &args.forwards);
+            nic.nat().limit(args.net_down, args.net_up);
             if let Some(path) = &args.pcap {
                 capture(nic.nat(), path)?;
             }
