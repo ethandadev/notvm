@@ -50,8 +50,9 @@ type CpuStarter = Option<Sender<Start>>;
 pub enum Boot {
     /// Power on: the first processor starts at `entry` with `x0`.
     Fresh { entry: u64, x0: u64 },
-    /// Carry on where a suspended machine stopped.
-    Saved(Processors),
+    /// Carry on where a suspended machine stopped. The last thing before the guest runs again is to call `ready`,
+    /// which gives the saved state up; if it fails, the machine does not start.
+    Saved(Processors, Box<dyn FnOnce() -> Result<(), String> + Send>),
 }
 
 extern "C" {
@@ -77,6 +78,8 @@ pub struct Machine {
     /// Set while the machine is being suspended: held processors are to hand in what they hold.
     capture: std::sync::atomic::AtomicBool,
     captured: Mutex<Vec<Option<CpuState>>>,
+    /// From the moment a suspend begins until it is given up: the machine must not be set going under it.
+    suspending: std::sync::atomic::AtomicBool,
 }
 
 impl Machine {
@@ -93,6 +96,7 @@ impl Machine {
             vcpus: Mutex::new(Vec::new()),
             capture: Default::default(),
             captured: Mutex::new(Vec::new()),
+            suspending: Default::default(),
         }
     }
 
@@ -106,6 +110,9 @@ impl Machine {
     }
 
     pub fn resume(&self) {
+        if self.suspending.load(Ordering::Acquire) {
+            return;
+        }
         // SAFETY: always succeeds.
         self.pause.release(unsafe { mach_absolute_time() });
     }
@@ -115,8 +122,11 @@ impl Machine {
     }
 
     /// Hold the machine and take what its processors and interrupt controller hold. It stays held: the caller saves
-    /// the rest and ends the process, or calls [`Machine::resume`] to carry on as before.
+    /// the rest and ends the process, or calls [`Machine::abandon_suspend`] to carry on as before.
     pub fn suspend(&self) -> Result<Processors, String> {
+        if self.suspending.swap(true, Ordering::AcqRel) {
+            return Err("the machine is already being suspended".into());
+        }
         let count = self.starters.lock().unwrap().len();
         *self.captured.lock().unwrap() = vec![None; count];
         self.capture.store(true, Ordering::Release);
@@ -124,6 +134,12 @@ impl Machine {
         let result = self.collect();
         self.capture.store(false, Ordering::Release);
         result
+    }
+
+    /// The suspend did not happen after all: carry on.
+    pub fn abandon_suspend(&self) {
+        self.suspending.store(false, Ordering::Release);
+        self.resume();
     }
 
     fn collect(&self) -> Result<Processors, String> {
@@ -161,13 +177,14 @@ impl Machine {
             Boot::Fresh { entry, x0 } => {
                 self.cpu_on(0, entry, x0);
             }
-            Boot::Saved(saved) => {
+            Boot::Saved(saved, ready) => {
                 if saved.cpus.len() != ncpus as usize {
                     return Err("the machine was suspended with another number of processors".into());
                 }
                 // Every processor exists and none has run: the only time the interrupt controller can be put back.
                 notvm_hv::state::restore_interrupts(&saved.interrupts)
                     .map_err(|e| format!("this macOS does not take the saved interrupt controller ({e})"))?;
+                ready()?;
                 // SAFETY: always succeeds.
                 self.pause.set_counter(saved.counter, unsafe { mach_absolute_time() });
                 let mut starters = self.starters.lock().unwrap();
