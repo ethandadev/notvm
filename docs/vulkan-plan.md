@@ -35,8 +35,13 @@ Reported by others, not checked here:
   `scripts/build-virgl.sh`). It offers a 160-byte Venus capability set and creates a context.
 - **Step 2.** With `HV_IPA_GRANULE_4KB` a guest reads and writes shared memory mapped at a 4 KiB boundary; the
   default 16 KiB granule refuses that mapping. On KosmicKrisp, `VK_EXT_external_memory_host` imports shared memory
-  (16 KiB aligned) and what the GPU writes there is visible through a second mapping. So: the renderer allocates
-  shared memory, imports it, and passes its descriptor to notvm, which maps it into the guest.
+  (16 KiB aligned) and what the GPU writes there is visible through a second mapping.
+- **Importing does not work for images.** KosmicKrisp has one memory type, so every Vulkan allocation would be
+  imported, and clearing a tiled image bound to imported memory crashes Metal's shader compiler. The same image in
+  ordinary memory is fine.
+- **What works instead.** Let the driver allocate as usual. A `vkMapMemory` pointer turns into a Mach memory entry
+  (`mach_make_memory_entry_64`), which maps a second time, coherent both ways, and into a 4 KiB-granule VM. So the
+  render server sends notvm the entry (a Mach port, over a port notvm gives it at spawn), not a file descriptor.
 
 ## Approaches
 
