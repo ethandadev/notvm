@@ -282,6 +282,12 @@ extern "C" fn log(level: c_int, message: *const c_char, _: *mut c_void) {
     }
 }
 
+/// The most bytes a pixel, or a block of a compressed format, takes.
+const WIDEST_PIXEL: usize = 16;
+
+/// The largest buffer made to hold a level of a resource.
+const MOST_CONTENTS: usize = 1 << 31;
+
 /// The newest fence the renderer has reported as finished.
 static FENCE_DONE: AtomicU32 = AtomicU32::new(0);
 
@@ -668,6 +674,50 @@ impl Virgl {
                 iov,
                 n,
             ) == 0
+        }
+    }
+
+    /// Whether any context speaks Vulkan.
+    pub fn vulkan_in_use(&self) -> bool {
+        !self.venus.is_empty()
+    }
+
+    /// The contents of one layer of a level of a resource, in the renderer's own tight layout. `size` is the
+    /// level's width, height and number of layers. `None` if it cannot be read.
+    pub fn read_layer(&mut self, id: u32, level: u32, layer: u32, size: (u32, u32, u32)) -> Option<Vec<u8>> {
+        // The library takes what the format needs, which for no format is more than this; some formats it can only
+        // read a whole level of at once.
+        let bytes = (size.0 as usize).checked_mul(size.1 as usize)?.checked_mul(size.2 as usize * WIDEST_PIXEL)?;
+        if bytes > MOST_CONTENTS {
+            return None;
+        }
+        let mut buffer = vec![0; bytes];
+        let mut iov = libc::iovec { iov_base: buffer.as_mut_ptr() as *mut c_void, iov_len: bytes };
+        let mut area = Box3 { x: 0, y: 0, z: layer, width: size.0, height: size.1, depth: 1 };
+        self.wait();
+        // SAFETY: one buffer of the length given, which the library checks the transfer against.
+        let done = unsafe {
+            (self.f.force_ctx_0)();
+            (self.f.transfer_read_iov)(id, 0, level, 0, 0, &mut area, 0, &mut iov, 1) == 0
+        };
+        done.then_some(buffer)
+    }
+
+    /// Put back what `read_layer` returned, of which trailing zeros may have been left off.
+    pub fn write_layer(&mut self, id: u32, level: u32, layer: u32, size: (u32, u32, u32), contents: &[u8]) -> bool {
+        let bytes = (size.0 as usize).saturating_mul(size.1 as usize).saturating_mul(size.2 as usize * WIDEST_PIXEL);
+        if bytes > MOST_CONTENTS || contents.len() > bytes {
+            return false;
+        }
+        let mut buffer = contents.to_vec();
+        buffer.resize(bytes, 0);
+        let mut iov = libc::iovec { iov_base: buffer.as_mut_ptr() as *mut c_void, iov_len: bytes };
+        let mut area = Box3 { x: 0, y: 0, z: layer, width: size.0, height: size.1, depth: 1 };
+        self.wait();
+        // SAFETY: as above.
+        unsafe {
+            (self.f.force_ctx_0)();
+            (self.f.transfer_write_iov)(id, 0, level as c_int, 0, 0, &mut area, 0, &mut iov, 1) == 0
         }
     }
 

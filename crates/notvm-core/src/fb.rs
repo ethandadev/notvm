@@ -21,6 +21,7 @@ pub const MIN_SIZE: (u32, u32) = (640, 480);
 pub const MAX_SIZE: (u32, u32) = (3840, 2400);
 
 /// A hardware cursor, drawn over the picture.
+#[derive(Clone)]
 pub struct Cursor {
     pub x: u32,
     pub y: u32,
@@ -220,6 +221,11 @@ impl Framebuffer {
     }
 
     /// Where the cursor is and its hot spot, if one is shown.
+    /// The cursor shown, if one is.
+    pub fn cursor(&self) -> Option<Cursor> {
+        self.scanout.lock().unwrap().cursor.clone()
+    }
+
     pub fn cursor_at(&self) -> Option<(u32, u32, u32, u32)> {
         self.scanout.lock().unwrap().cursor.as_ref().map(|c| (c.x, c.y, c.hot_x, c.hot_y))
     }
