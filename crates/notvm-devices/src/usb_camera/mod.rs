@@ -6,6 +6,7 @@
 mod avf;
 
 use crate::xhci::host::{HostDevice, Outcome, Speed};
+use notvm_core::state::{damaged, Reader, Writer};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -240,6 +241,31 @@ impl Default for UsbCamera {
 impl HostDevice for UsbCamera {
     fn speed(&self) -> Speed {
         Speed::High
+    }
+
+    // How the guest set it up. The Mac's camera is opened again when the guest next asks for a picture.
+    fn save(&self) -> Option<Vec<u8>> {
+        let stream = self.stream.lock().unwrap();
+        let mut w = Writer::default();
+        w.bytes(b"camera");
+        w.u8(stream.size as u8);
+        w.bool(stream.odd);
+        Some(w.0)
+    }
+
+    fn restore(&self, state: &[u8]) -> Result<(), String> {
+        let mut r = Reader::new(state);
+        if r.bytes()? != b"camera" {
+            return Err(damaged());
+        }
+        let (size, odd) = (r.u8()? as usize, r.bool()?);
+        r.finish()?;
+        if size >= SIZES.len() {
+            return Err(damaged());
+        }
+        let mut stream = self.stream.lock().unwrap();
+        (stream.size, stream.odd) = (size, odd);
+        Ok(())
     }
 
     fn control(&self, setup: [u8; 8], data: &mut [u8]) -> Outcome {

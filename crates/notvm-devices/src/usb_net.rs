@@ -234,6 +234,7 @@ impl HostDevice for UsbNet {
     fn save(&self) -> Option<Vec<u8>> {
         let control = self.control.lock().unwrap();
         let mut w = Writer::default();
+        w.bytes(b"ncm");
         w.u64(control.ntb_in as u64);
         w.u16(self.sequence.load(Ordering::Relaxed));
         w.u32(control.notices.len() as u32);
@@ -243,6 +244,9 @@ impl HostDevice for UsbNet {
 
     fn restore(&self, state: &[u8]) -> Result<(), String> {
         let mut r = Reader::new(state);
+        if r.bytes()? != b"ncm" {
+            return Err("this is not a network adapter's state".into());
+        }
         let mut control = self.control.lock().unwrap();
         control.ntb_in = (r.u64()? as usize).clamp(NTB_MIN, NTB_MAX);
         self.sequence.store(r.u16()?, Ordering::Relaxed);
