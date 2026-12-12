@@ -137,6 +137,15 @@ pub fn carry_state(from: &Path, to: &Path) -> io::Result<()> {
     STATE.into_iter().try_for_each(|kind| carry(&beside(from, kind), &beside(to, kind)))
 }
 
+/// Another machine's state, left behind when its disk was moved, is not to be written over by a new disk at `to`:
+/// an encrypted disk may not open without its TPM.
+pub fn unused_state(to: &Path) -> io::Result<()> {
+    match STATE.into_iter().map(|kind| beside(to, kind)).find(|file| file.exists()) {
+        Some(found) => Err(io::Error::other(format!("{} already exists; move it away first", found.display()))),
+        None => Ok(()),
+    }
+}
+
 /// A second machine like this one: its disk, UEFI variables and TPM, at `to`.
 pub fn duplicate(disk: &Path, to: &Path) -> io::Result<()> {
     let _lock = open_locked(disk)?;
@@ -146,10 +155,7 @@ pub fn duplicate(disk: &Path, to: &Path) -> io::Result<()> {
     if image::is_cow(disk) != image::is_cow(to) {
         return Err(io::Error::other("a copy keeps the disk's kind: .ndisk for .ndisk, another name for a raw disk"));
     }
-    // Another machine's, left behind when its disk was moved: an encrypted disk may not open without its TPM.
-    if let Some(found) = STATE.into_iter().map(|kind| beside(to, kind)).find(|file| file.exists()) {
-        return Err(io::Error::other(format!("{} already exists; move it away first", found.display())));
-    }
+    unused_state(to)?;
     carry_state(disk, to)?;
     whole(to, |part| {
         fs::copy(disk, part)?;

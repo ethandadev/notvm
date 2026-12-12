@@ -39,6 +39,7 @@ fn create(new: &Path, size: Option<u64>, backing: Option<&Path>) -> io::Result<(
         Some(under) => {
             let _held = hold(under)?;
             let size = size.unwrap_or(usual).max(image::info(under)?.size);
+            snapshot::unused_state(new)?;
             image::create(new, size, Some(&backing_name(new, under)?))?;
             // The new machine starts with the UEFI variables and TPM of the one underneath.
             snapshot::carry_state(under, new)
@@ -48,6 +49,7 @@ fn create(new: &Path, size: Option<u64>, backing: Option<&Path>) -> io::Result<(
 
 fn convert(from: &Path, to: &Path) -> io::Result<()> {
     let _held = hold(from)?;
+    snapshot::unused_state(to)?;
     image::convert(from, to, HardwareProfile::default().disk_bytes)?;
     snapshot::carry_state(from, to)
 }
@@ -104,4 +106,29 @@ pub fn command(args: &[String]) -> ! {
         std::process::exit(1);
     }
     std::process::exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn another_machines_tpm_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("notvm-img-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let under = dir.join("under.img");
+        fs::write(&under, vec![0u8; 4096]).unwrap();
+        // The disk that was here is gone, but its keys are not.
+        for name in ["over.ndisk", "converted.ndisk"] {
+            fs::write(dir.join(format!("{name}.tpm")), "someone's keys").unwrap();
+        }
+        assert!(create(&dir.join("over.ndisk"), Some(1 << 20), Some(&under)).is_err());
+        assert!(convert(&under, &dir.join("converted.ndisk")).is_err());
+        for name in ["over.ndisk", "converted.ndisk"] {
+            assert!(!dir.join(name).exists());
+            assert_eq!(fs::read_to_string(dir.join(format!("{name}.tpm"))).unwrap(), "someone's keys");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
