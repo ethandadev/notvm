@@ -10,6 +10,8 @@ pub struct State {
     pub masked: bool,
 }
 
+use notvm_core::state::{damaged, Reader, Writer};
+
 type Sender = Box<dyn Fn(u64, u32) + Send>;
 
 #[derive(Clone, Copy)]
@@ -31,6 +33,27 @@ impl Msix {
     pub fn new(vectors: usize, send: impl Fn(u64, u32) + Send + 'static) -> Msix {
         assert!(vectors <= 64);
         Msix { table: vec![Entry { address: 0, data: 0, control: 1 }; vectors], pending: 0, send: Box::new(send) }
+    }
+
+    pub fn save(&self, w: &mut Writer) {
+        w.u32(self.table.len() as u32);
+        for e in &self.table {
+            w.u64(e.address);
+            w.u32(e.data);
+            w.u32(e.control);
+        }
+        w.u64(self.pending);
+    }
+
+    pub fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        if r.u32()? as usize != self.table.len() {
+            return Err(damaged());
+        }
+        for e in &mut self.table {
+            (e.address, e.data, e.control) = (r.u64()?, r.u32()?, r.u32()?);
+        }
+        self.pending = r.u64()?;
+        Ok(())
     }
 
     /// Size of the table in a BAR.

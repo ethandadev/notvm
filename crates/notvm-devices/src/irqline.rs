@@ -50,6 +50,12 @@ impl Line {
         Line { wire, state, late, settle }
     }
 
+    /// Take the level a saved device had. The interrupt controller was saved with the wire as it was, so the wire
+    /// is left alone.
+    pub fn restore(&self, level: bool) {
+        self.state.lock().unwrap().level = level;
+    }
+
     /// The driver has just unmasked the interrupt.
     pub fn unmasked(&self) {
         self.state.lock().unwrap().unmasked = Some(Instant::now());
