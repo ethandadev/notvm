@@ -7,6 +7,7 @@ mod coreaudio;
 use crate::pci::{PciConfig, PciFunction};
 use codec::Codec;
 use notvm_core::mem::GuestRam;
+use notvm_core::state::{damaged, Reader, Writer};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -68,6 +69,8 @@ pub struct State {
     playback: Stream,
     /// The microphone's stream, on a machine that has one.
     capture: Option<Stream>,
+    /// The machine is being saved: the samples stay where they are.
+    frozen: bool,
 }
 
 /// One direction of sound: the stream's place among the descriptors, and where in its buffer list it is.
@@ -107,6 +110,7 @@ impl State {
             started: Instant::now(),
             playback: Stream::new(capture.is_some() as usize, output),
             capture,
+            frozen: false,
         };
         state.reset();
         state
@@ -234,7 +238,7 @@ impl State {
         out.fill(0);
         let sd = self.playback.at();
         let (mut entry, mut offset) = (self.playback.entry, self.playback.offset);
-        if !self.playback.running {
+        if !self.playback.running || self.frozen {
             return;
         }
         self.walk(sd, &mut entry, &mut offset, out.len(), |ram, from, at, n| ram.read(from, &mut out[at..at + n]));
@@ -249,7 +253,7 @@ impl State {
         let Some(capture) = &self.capture else { return };
         let (number, sd, running) = (capture.number, capture.at(), capture.running);
         let (mut entry, mut offset) = (capture.entry, capture.offset);
-        if !running {
+        if !running || self.frozen {
             return;
         }
         self.codec.apply_capture_volume(samples);
@@ -310,6 +314,32 @@ impl State {
         if positions & 1 != 0 && self.ram.contains(at, 4) {
             self.ram.write(at, &self.get32(sd + SDLPIB).to_le_bytes());
         }
+    }
+
+    fn save(&self, w: &mut Writer) {
+        w.bytes(&self.regs);
+        w.bool(self.level);
+        // The wall clock the guest reads, which carries on from where it was.
+        w.u64(self.started.elapsed().as_nanos() as u64);
+        self.codec.save(w);
+        for stream in [Some(&self.playback), self.capture.as_ref()].into_iter().flatten() {
+            w.u32(stream.entry);
+            w.u32(stream.offset);
+        }
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        self.regs = r.bytes()?.try_into().map_err(|_| damaged())?;
+        self.level = r.bool()?;
+        let ran = std::time::Duration::from_nanos(r.u64()?);
+        self.started = Instant::now().checked_sub(ran).unwrap_or_else(Instant::now);
+        self.codec.restore(r)?;
+        for stream in [Some(&mut self.playback), self.capture.as_mut()].into_iter().flatten() {
+            (stream.entry, stream.offset) = (r.u32()?, r.u32()?);
+        }
+        // Start the Mac's sound again for whatever was playing.
+        self.follow_run();
+        Ok(())
     }
 
     fn read(&mut self, offset: usize, size: usize) -> u64 {
@@ -408,6 +438,23 @@ impl PciFunction for Hda {
         &mut self.cfg
     }
 
+    fn freeze(&mut self) {
+        self.state.lock().unwrap().frozen = true;
+    }
+
+    fn thaw(&mut self) {
+        self.state.lock().unwrap().frozen = false;
+    }
+
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        self.state.lock().unwrap().save(w);
+        Ok(())
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        self.state.lock().unwrap().restore(r)
+    }
+
     fn bar_read(&mut self, _bar: usize, offset: u64, size: usize) -> u64 {
         self.state.lock().unwrap().read(offset as usize, size)
     }
@@ -423,6 +470,24 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     const BASE: u64 = 0x4000_0000;
+
+    #[test]
+    fn a_saved_card_starts_its_sound_again() {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 16));
+        let (output, _commands) = std::sync::mpsc::channel();
+        let mut before = State::new(ram.clone(), Box::new(|_| {}), output, None);
+        before.write(GCTL, 4, 1);
+        before.write(SD + SDFMT, 2, 0x0011);
+        before.write(SD + SDCTL, 1, RUN as u64);
+        let mut w = Writer::default();
+        before.save(&mut w);
+
+        let (output, commands) = std::sync::mpsc::channel();
+        let mut after = State::new(ram, Box::new(|_| {}), output, None);
+        after.restore(&mut Reader::new(&w.0)).unwrap();
+        assert!(matches!(commands.try_recv(), Ok(Command::Start(Format { rate: 48000, channels: 2 }))));
+        assert_eq!(after.regs, before.regs);
+    }
 
     #[test]
     fn answers_verbs_and_plays_a_buffer_list() {

@@ -1,6 +1,8 @@
 //! The codec behind the controller: one converter feeding one built-in speaker and, if the machine has one, a
 //! built-in microphone feeding another. It identifies itself as a Realtek ALC269, the usual part in a laptop.
 
+use notvm_core::state::{damaged, Reader, Writer};
+
 const ROOT: u32 = 0;
 const FUNCTION_GROUP: u32 = 1;
 const CONVERTER: u32 = 2;
@@ -39,6 +41,30 @@ impl Codec {
     pub fn new(microphone: bool) -> Codec {
         let capture = Capture { gain: [FULL; 2], format: 0x11, stream: 0, pin_control: 0 };
         Codec { microphone: microphone.then_some(capture), ..Codec::default() }
+    }
+
+    /// What the guest has set: the volumes, formats and pins.
+    pub fn save(&self, w: &mut Writer) {
+        w.bytes(&self.gain);
+        w.u16(self.format);
+        w.u8(self.stream);
+        w.u8(self.pin_control);
+        if let Some(capture) = &self.microphone {
+            w.bytes(&capture.gain);
+            w.u16(capture.format);
+            w.u8(capture.stream);
+            w.u8(capture.pin_control);
+        }
+    }
+
+    pub fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        self.gain = r.bytes()?.try_into().map_err(|_| damaged())?;
+        (self.format, self.stream, self.pin_control) = (r.u16()?, r.u8()?, r.u8()?);
+        if let Some(capture) = &mut self.microphone {
+            capture.gain = r.bytes()?.try_into().map_err(|_| damaged())?;
+            (capture.format, capture.stream, capture.pin_control) = (r.u16()?, r.u8()?, r.u8()?);
+        }
+        Ok(())
     }
 
     /// The verbs of the capture side's two widgets; `None` for any other.
