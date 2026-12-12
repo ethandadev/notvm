@@ -48,6 +48,8 @@ pub enum Request {
     Resume,
     /// Save the machine to the disk and end it, to be carried on from at the next start.
     Suspend,
+    /// Have the window take over its display, or give it back.
+    Immersive(bool),
     /// Change the size of the screen.
     Resize(u32, u32),
     /// Type this text on the keyboard.
@@ -96,6 +98,7 @@ fn parse(line: &str) -> Option<Request> {
         "pause" if rest.is_empty() => Request::Pause,
         "resume" if rest.is_empty() => Request::Resume,
         "suspend" if rest.is_empty() => Request::Suspend,
+        "immersive" if rest == "on" || rest == "off" => Request::Immersive(rest == "on"),
         "resize" => {
             let (width, height) = size(rest)?;
             Request::Resize(width, height)
@@ -239,7 +242,8 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
        notvm ctl <disk> resize <width>x<height>
        notvm ctl <disk> type <text> | key <ctrl+alt+delete> | move <x> <y>
        notvm ctl <disk> click|doubleclick|rightclick <x> <y>
-       notvm ctl <disk> screenshot <file.png> [<widest>]";
+       notvm ctl <disk> screenshot <file.png> [<widest>]
+       notvm ctl <disk> immersive on|off";
 
 /// The line to send for the words after `notvm ctl <disk>`.
 fn line_for(words: &[String]) -> Option<String> {

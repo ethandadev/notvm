@@ -28,6 +28,7 @@ use notvm_devices::xhci::Xhci;
 use notvm_hv::{ffi::*, Gic, Vm};
 use notvm_net::nat::Nat;
 use std::io::Read;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 struct Args {
@@ -78,6 +79,10 @@ struct Args {
     /// What the window is called, and whether it starts filling the screen.
     title: String,
     fullscreen: bool,
+    /// Open in immersive mode, on the display of this name, with these host shortcuts.
+    immersive: bool,
+    immersive_display: Option<String>,
+    shortcuts: notvm_display::Shortcuts,
     profile: notvm_core::smbios::HardwareProfile,
 }
 
@@ -94,7 +99,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -169,6 +174,9 @@ fn parse_args(arguments: Vec<String>) -> Args {
         window: false,
         title: "notvm".into(),
         fullscreen: false,
+        immersive: false,
+        immersive_display: None,
+        shortcuts: notvm_display::Shortcuts::default(),
         profile: notvm_core::smbios::HardwareProfile::default(),
     };
     let mut it = arguments.into_iter();
@@ -228,6 +236,14 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--window" => a.window = true,
             "--title" => a.title = val(),
             "--fullscreen" => a.fullscreen = true,
+            "--immersive" => a.immersive = true,
+            "--immersive-display" => a.immersive_display = Some(val()),
+            "--shortcuts" => {
+                a.shortcuts = notvm_display::Shortcuts::parse(&val()).unwrap_or_else(|e| {
+                    eprintln!("notvm: {e}");
+                    std::process::exit(2)
+                });
+            }
             "--mac" => {
                 let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
                 a.profile.nic_mac = parts.try_into().unwrap_or_else(|_| usage());
@@ -655,6 +671,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     // What `notvm ctl … suspend` needs.
+    let remote = Arc::new(AtomicU8::new(0));
     let suspender = disk.map(|disk| Suspender {
         disk: disk.to_path_buf(),
         shape: shape.clone(),
@@ -663,7 +680,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     // Requests from `notvm ctl` and the app.
     if let Some(disk) = &args.disk {
-        let actions = actions(&machine, screen.clone(), window_input.0.clone(), suspender);
+        let window = args.window.then(|| remote.clone());
+        let actions = actions(&machine, screen.clone(), window_input.0.clone(), suspender, window);
         if let Err(e) = control::listen(disk.as_ref(), actions) {
             eprintln!("notvm: no control socket: {e}");
         }
@@ -672,6 +690,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The window needs the main thread; the VM gets its own.
         let cpus = args.cpus;
         let close_machine = machine.clone();
+        let pause_machine = machine.clone();
         std::thread::spawn(move || {
             if let Err(e) = machine.run(cpus, how) {
                 restore_terminal();
@@ -684,8 +703,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let close_uart = uart.clone();
         let mut asked = false;
         let title = args.title.clone();
-        let looks = notvm_display::Looks { title: args.title.clone(), fullscreen: args.fullscreen };
-        notvm_display::run(fb, looks, window_input, move || {
+        let looks = notvm_display::Looks {
+            title: args.title.clone(),
+            fullscreen: args.fullscreen,
+            immersive: args.immersive,
+            display: args.immersive_display.clone(),
+            shortcuts: args.shortcuts,
+            remote,
+        };
+        let on_close = move || {
             // The first close presses the power button. A guest that does not answer is closed the second time,
             // which is like cutting the power.
             if !std::mem::replace(&mut asked, true) {
@@ -697,6 +723,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             close_uart.lock().unwrap().flush();
             restore_terminal();
             std::process::exit(0);
+        };
+        // Asked of the machine, which `notvm ctl` may have paused.
+        notvm_display::run(fb, looks, window_input, on_close, move || {
+            if pause_machine.paused() {
+                pause_machine.resume();
+            } else {
+                pause_machine.pause();
+            }
+            pause_machine.paused()
         })?;
     } else {
         machine.run(args.cpus, how)?;
@@ -745,6 +780,7 @@ fn actions(
     screen: Option<Arc<Framebuffer>>,
     usb: Option<notvm_devices::xhci::XhciInput>,
     suspender: Option<Suspender>,
+    window: Option<Arc<AtomicU8>>,
 ) -> control::Actions {
     use control::Request;
     let paused = machine.clone();
@@ -753,6 +789,10 @@ fn actions(
         let screen = || screen.as_ref().ok_or("this machine has no screen");
         let usb = || usb.as_ref().ok_or("this machine has no USB keyboard or pointer");
         match request {
+            Request::Immersive(on) => {
+                let what = if on { notvm_display::IMMERSIVE_ON } else { notvm_display::IMMERSIVE_OFF };
+                window.as_ref().ok_or("this machine has no window")?.store(what, Ordering::SeqCst);
+            }
             Request::Shutdown => {
                 // A held system cannot hear the button.
                 machine.resume();

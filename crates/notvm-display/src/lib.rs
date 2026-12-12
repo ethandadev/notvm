@@ -4,6 +4,7 @@
 //! before the guest has a display driver, nothing can be noticed, so it is copied about 120 times a second. macOS only
 //! allows windows on the main thread, so [`run`] must be called there, with the VM running on other threads.
 
+mod immersive;
 mod input;
 mod layer;
 mod shortcuts;
@@ -13,10 +14,12 @@ pub use input::{Input, POINTER_MAX};
 pub use shortcuts::{Chord, Shortcuts};
 pub use text::{chord, keystrokes, Stroke};
 
+use immersive::{Fit, Immersive};
 use input::{guest_position, Action, Translator};
 use layer::Layer;
 use notvm_core::fb::Framebuffer;
 use std::process::Command;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -30,6 +33,14 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 const FRAME: Duration = Duration::from_micros(8_333);
 /// How long a window has to keep its size before the guest is asked to take it on.
 const SETTLE: Duration = Duration::from_millis(400);
+/// How long the words about the shortcuts stay.
+const HINT: Duration = Duration::from_secs(5);
+/// How often immersive mode looks whether the display has changed or the keyboard has been allowed.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// What can be asked of the window from another thread, through [`Looks::remote`].
+pub const IMMERSIVE_ON: u8 = 1;
+pub const IMMERSIVE_OFF: u8 = 2;
 
 struct App<I> {
     input: Translator<I>,
@@ -37,7 +48,20 @@ struct App<I> {
     title: String,
     fullscreen: bool,
     on_close: Box<dyn FnMut() -> String>,
+    /// Pause the guest, or let it run again, and say whether it is now paused.
+    on_pause: Box<dyn FnMut() -> bool>,
     window: Option<(Window, Layer)>,
+    immersive: Option<Immersive>,
+    /// Enter immersive mode once this time has come.
+    enter_at: Option<Instant>,
+    shortcuts: Shortcuts,
+    display: Option<String>,
+    remote: Arc<AtomicU8>,
+    /// What immersive mode last fitted to.
+    fit: Option<Fit>,
+    hint_until: Option<Instant>,
+    looked: Instant,
+    ticked: Instant,
     /// The picture being read and the one last shown.
     frame: Vec<u32>,
     shown: Vec<u32>,
@@ -82,12 +106,136 @@ impl<I: Input> App<I> {
                     window.set_fullscreen(full);
                 }
             }
-            Action::Immersive | Action::Pause | Action::ShutDown => {}
+            Action::Immersive if self.immersive.is_some() => self.leave(),
+            Action::Immersive => self.enter(),
+            Action::Pause => {
+                let paused = (self.on_pause)();
+                self.hint_until = None;
+                let resume = format!("Paused. {} carries on.", self.shortcuts.pause.symbols());
+                self.say(paused.then_some(resume));
+            }
+            Action::ShutDown => {
+                self.title = (self.on_close)();
+                self.update_capture();
+                let again = format!("Shutting down. {} again cuts the power.", self.shortcuts.shut_down.symbols());
+                self.hint(again);
+            }
             Action::CopyScreen => {
                 if let Err(e) = copy_picture(&self.fb) {
                     eprintln!("notvm: cannot copy the screen: {e}");
                 }
             }
+        }
+    }
+
+    fn say(&self, text: Option<String>) {
+        if let Some((window, layer)) = &self.window {
+            layer.say(text.as_deref(), window.scale_factor());
+        }
+    }
+
+    /// Say something for a few seconds.
+    fn hint(&mut self, text: String) {
+        self.hint_until = Some(Instant::now() + HINT);
+        self.say(Some(text));
+    }
+
+    fn enter(&mut self) {
+        let Some((window, _)) = &self.window else { return };
+        if self.immersive.is_some() {
+            return;
+        }
+        // macOS's own full screen has to be left first, which takes it a moment.
+        if window.fullscreen().is_some() {
+            window.set_fullscreen(None);
+            self.enter_at = Some(Instant::now() + Duration::from_secs(1));
+            return;
+        }
+        self.immersive = Immersive::enter(window, self.display.as_deref());
+        if self.immersive.is_none() {
+            eprintln!("notvm: cannot enter immersive mode: no display");
+            return;
+        }
+        self.input.set_immersive(true);
+        self.update_capture();
+        self.resized = None;
+        self.refit();
+        self.explain();
+    }
+
+    /// The words shown on the way in.
+    fn explain(&mut self) {
+        let Shortcuts { immersive, pause, shut_down } = self.shortcuts;
+        let mut text = format!(
+            "{} leaves immersive mode\n{} pauses · {} shuts down",
+            immersive.symbols(),
+            pause.symbols(),
+            shut_down.symbols()
+        );
+        if self.immersive.as_ref().is_some_and(|i| !i.has_keyboard()) {
+            text.push_str(
+                "\n\nFor macOS shortcuts to reach the machine too, allow notvm in\n\
+                 System Settings › Privacy & Security › Accessibility.",
+            );
+        }
+        self.hint(text);
+    }
+
+    fn leave(&mut self) {
+        self.enter_at = None;
+        let Some(immersive) = self.immersive.take() else { return };
+        immersive.exit();
+        self.fit = None;
+        self.input.set_immersive(false);
+        if let Some((_, layer)) = &self.window {
+            layer.arrange(0.0);
+        }
+        self.hint_until = None;
+        self.say(None);
+        self.update_capture();
+    }
+
+    /// Follow the display: its size, scale and notch.
+    fn refit(&mut self) {
+        let Some(fit) = self.immersive.as_mut().and_then(Immersive::fit) else { return };
+        self.fit = Some(fit);
+        if let Some((_, layer)) = &self.window {
+            layer.arrange(fit.top);
+        }
+        // At once: there is no dragging of a window's edge to wait out.
+        self.fb.resize(fit.width, fit.height);
+    }
+
+    /// The things to do as time passes.
+    fn tend(&mut self, now: Instant) {
+        // A long gap is the Mac having slept: whatever was held down then is not any more.
+        if now - self.ticked > Duration::from_secs(5) {
+            self.input.release_all();
+            if self.immersive.is_some() {
+                self.input.set_immersive(true);
+                self.update_capture();
+            }
+        }
+        self.ticked = now;
+        match self.remote.swap(0, Ordering::SeqCst) {
+            IMMERSIVE_ON => self.enter(),
+            IMMERSIVE_OFF => self.leave(),
+            _ => {}
+        }
+        if self.enter_at.is_some_and(|at| now >= at) {
+            self.enter_at = None;
+            self.enter();
+        }
+        if self.immersive.is_some() && now - self.looked >= LOOK {
+            self.looked = now;
+            self.refit();
+            if let Some(immersive) = &mut self.immersive {
+                immersive.retry_keyboard();
+            }
+        }
+        if self.hint_until.is_some_and(|until| now >= until) {
+            self.hint_until = None;
+            self.say(None);
         }
     }
 
@@ -159,18 +307,25 @@ impl<I: Input> ApplicationHandler for App<I> {
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some((window, _)) = &self.window {
                     let size = window.inner_size();
+                    // The picture starts below the strip beside a notch.
+                    let top = self.fit.map_or(0.0, |f| f.top * f.scale);
                     self.input.moved(guest_position(
-                        (f64::from(size.width), f64::from(size.height)),
+                        (f64::from(size.width), f64::from(size.height) - top),
                         (f64::from(self.picture.0), f64::from(self.picture.1)),
-                        (position.x, position.y),
+                        (position.x, position.y - top),
                     ));
                 }
             }
-            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+            // In immersive mode the display says what size the guest should be, not the window.
+            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 && self.immersive.is_none() => {
                 self.resized = Some((size, Instant::now()));
             }
-            WindowEvent::Focused(false) => {
+            WindowEvent::Focused(focused) => {
                 self.input.release_all();
+                if let Some(immersive) = &mut self.immersive {
+                    immersive.focus(focused);
+                    self.input.set_immersive(focused);
+                }
                 self.update_capture();
             }
             _ => {}
@@ -185,6 +340,7 @@ impl<I: Input> ApplicationHandler for App<I> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        self.tend(now);
         if let Some((size, _)) = self.resized.filter(|(_, at)| now - *at >= SETTLE) {
             self.resized = None;
             // Without an adapter that can change, the picture is scaled to the window, as before.
@@ -245,15 +401,24 @@ fn clipboard() -> Result<String, String> {
 pub struct Looks {
     pub title: String,
     pub fullscreen: bool,
+    /// Open in immersive mode.
+    pub immersive: bool,
+    /// The name of the display for immersive mode, as macOS shows it; otherwise the window's.
+    pub display: Option<String>,
+    pub shortcuts: Shortcuts,
+    /// Set to [`IMMERSIVE_ON`] or [`IMMERSIVE_OFF`] by whoever wants that.
+    pub remote: Arc<AtomicU8>,
 }
 
 /// Show `fb` in a window until the process exits, sending keyboard and mouse input to `input`. `on_close` is called
-/// when the user closes the window; if it returns, what it returns becomes the window's title.
+/// when the user closes the window or presses the shortcut to shut down; if it returns, what it returns becomes the
+/// window's title. `on_pause` is called for the shortcut to pause.
 pub fn run(
     fb: Arc<Framebuffer>,
     looks: Looks,
     input: impl Input,
     on_close: impl FnMut() -> String + 'static,
+    on_pause: impl FnMut() -> bool + 'static,
 ) -> Result<(), String> {
     // No application menu: its shortcuts (Command+Q and friends) belong to the guest.
     let event_loop = EventLoop::builder().with_default_menu(false).build().map_err(|e| e.to_string())?;
@@ -261,11 +426,25 @@ pub fn run(
     fb.listen(Box::new(move || {
         let _ = wake.send_event(());
     }));
+    let mut translator = Translator::new(input);
+    translator.set_shortcuts(looks.shortcuts);
+    let now = Instant::now();
     let mut app = App {
-        input: Translator::new(input),
+        input: translator,
+        on_pause: Box::new(on_pause),
+        immersive: None,
+        // Once the window has had a moment to appear.
+        enter_at: looks.immersive.then(|| now + Duration::from_millis(300)),
+        shortcuts: looks.shortcuts,
+        display: looks.display,
+        remote: looks.remote,
+        fit: None,
+        hint_until: None,
+        looked: now,
+        ticked: now,
         fb,
         title: looks.title,
-        fullscreen: looks.fullscreen,
+        fullscreen: looks.fullscreen && !looks.immersive,
         on_close: Box::new(on_close),
         window: None,
         frame: Vec::new(),
