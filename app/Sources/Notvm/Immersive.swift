@@ -68,6 +68,26 @@ struct Shortcut: Equatable {
         return held + (Self.symbols[key] ?? key.uppercased())
     }
 
+    /// The chord as a menu item takes it. Function keys have no such form.
+    var menuEquivalent: KeyboardShortcut? {
+        var parts = text.split(separator: "+").map(String.init)
+        let name = parts.popLast() ?? ""
+        let named: [String: KeyEquivalent] = [
+            "return": .return, "tab": .tab, "space": .space, "backspace": .delete, "delete": .deleteForward,
+            "escape": .escape, "home": .home, "end": .end, "pageup": .pageUp, "pagedown": .pageDown,
+            "left": .leftArrow, "right": .rightArrow, "up": .upArrow, "down": .downArrow,
+        ]
+        guard let key = named[name] ?? (name.count == 1 ? name.first.map { KeyEquivalent($0) } : nil) else {
+            return nil
+        }
+        var modifiers: EventModifiers = []
+        if parts.contains("ctrl") { modifiers.insert(.control) }
+        if parts.contains("option") { modifiers.insert(.option) }
+        if parts.contains("shift") { modifiers.insert(.shift) }
+        if parts.contains("cmd") { modifiers.insert(.command) }
+        return KeyboardShortcut(key, modifiers: modifiers)
+    }
+
     static func stored(_ purpose: Purpose) -> Shortcut {
         Shortcut(text: UserDefaults.standard.string(forKey: purpose.setting) ?? purpose.standard)
     }
@@ -116,6 +136,8 @@ private struct ShortcutRecorder: View {
             .accessibilityHint("Records a new shortcut. Escape cancels.")
         }
         .onDisappear(perform: stop)
+        // Or every key pressed elsewhere in the app would go on being taken.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stop() }
     }
 
     private func record() {

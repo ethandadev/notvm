@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Notvm
@@ -276,4 +277,12 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(why?.hasPrefix("cannot resume") == true)
     #expect(why?.contains("Discard Saved State") == true)
     #expect(Library.reason(in: "nothing of ours") == nil)
+}
+
+@Test func theMenuShowsTheChosenShortcut() {
+    let chosen = Shortcut(text: "ctrl+cmd+f").menuEquivalent
+    #expect(chosen?.key == "f")
+    #expect(chosen?.modifiers == [.control, .command])
+    #expect(Shortcut(text: "ctrl+option+return").menuEquivalent?.key == .return)
+    #expect(Shortcut(text: "ctrl+option+f5").menuEquivalent == nil)
 }
