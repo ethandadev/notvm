@@ -52,20 +52,23 @@ function paint(a, t, dt) {
   });
 }
 
-// The laptop leans toward the pointer and stands up straighter as you scroll to it.
-// It is measured on the stage around it, which does not move, so it cannot chase itself.
-const stage = $('.stage'), laptop = $('.laptop'), screen = $('.screen');
-const tiltX = spring(20, 90, 19), tiltY = spring(0, 90, 19), size = spring(0.9, 90, 19);
+// The first laptop opens as the page arrives, then turns toward the pointer and levels out as
+// you scroll to it. It is measured on the stage around it, which does not move.
+const stage = $('.stage'), laptop = $('.stage .mac'), screen = $('.stage .screen');
+const tilt = spring(-24, 60, 15), turn = spring(-26, 45, 13), hinge = spring(-90, 34, 10.5);
+const began = performance.now();
 function lean(dt) {
   const box = stage.getBoundingClientRect();
   if (box.bottom < -50 || box.top > innerHeight + 50) return;
   const dx = pointer.seen ? (pointer.x - (box.left + box.width / 2)) / innerWidth : 0;
   const dy = pointer.seen ? (pointer.y - (box.top + box.height / 2)) / innerHeight : 0;
   const near = Math.min(1, Math.max(0, (innerHeight - box.top) / (innerHeight * 0.85)));
-  tiltX.to = -dy * 6 + (1 - near) * 20;
-  tiltY.to = dx * 9;
-  size.to = 0.9 + near * 0.1;
-  laptop.style.transform = `rotateX(${tiltX.step(dt)}deg) rotateY(${tiltY.step(dt)}deg) scale(${size.step(dt)})`;
+  if (performance.now() - began > 350) hinge.to = 0;
+  tilt.to = -10 - dy * 10 - (1 - near) * 12;
+  turn.to = dx * 18;
+  laptop.style.setProperty('--lid', `${hinge.step(dt)}deg`);
+  laptop.style.setProperty('--pitch', `${tilt.step(dt)}deg`);
+  laptop.style.setProperty('--yaw', `${turn.step(dt)}deg`);
   screen.style.setProperty('--gx', `${pointer.x - box.left}px`);
   screen.style.setProperty('--gy', `${pointer.y - box.top}px`);
 }
@@ -211,7 +214,7 @@ for (const button of $$('button', shots)) {
     picture.alt = button.dataset.alt;
     picture.className = 'coming';
     picture.style.setProperty('--from', `${20 + index * 30}%`);
-    screen.insertBefore(picture, $('.glare'));
+    screen.insertBefore(picture, $('.glare', screen));
     const settle = () => { for (const old of $$('img', screen)) { if (old === picture) break; old.remove(); } };
     if (calm) settle(); else picture.addEventListener('animationend', settle, { once: true });
   });

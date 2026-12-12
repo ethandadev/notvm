@@ -32,21 +32,45 @@
     <p class="fine rise">Free and open source. macOS 26 on Apple silicon.</p>
 
     <div class="stage">
-      <div class="laptop">
-        <div class="lid">
-          <div class="screen">
-            <img src="img/linux-desktop.jpg" alt="A Linux desktop running in notvm">
-            <div class="glare"></div>
+        <div class="mac">
+          <div class="lid">
+            <div class="front"><div class="screen">
+          <img src="img/linux-desktop.jpg" alt="A Linux desktop running in notvm">
+          <div class="glare"></div></div></div>
+            <div class="back"><img src="img/icon.png" alt=""></div>
           </div>
         </div>
-        <div class="base"></div>
-      </div>
     </div>
     <div class="switch dock glass" data-bezel="20" data-strength="44" data-blur="3" role="group" aria-label="What the laptop is showing">
       <span class="pill" aria-hidden="true"></span>
       <button aria-pressed="true" data-shot="linux-desktop.jpg" data-alt="A Linux desktop running in notvm">Linux</button>
       <button aria-pressed="false" data-shot="windows-desktop.jpg" data-alt="The Windows 11 desktop running in notvm">Windows</button>
       <button aria-pressed="false" data-shot="app.png" data-alt="The notvm app">The app</button>
+    </div>
+  </section>
+
+  <section class="wrap statement">
+    <p class="lit">No guest tools. No agent. Nothing to install inside. As far as it knows, it&rsquo;s a laptop.</p>
+  </section>
+
+  <section class="film" aria-label="The machine, closed, opened and filling the screen">
+    <div class="pin">
+      <div class="set">
+        <div class="mac">
+          <div class="lid">
+            <div class="front"><div class="screen">
+          <img src="img/linux-desktop.jpg" alt="A Linux desktop running in notvm" loading="lazy">
+          <img class="second" src="img/windows-desktop.jpg" alt="The Windows 11 desktop running in notvm" loading="lazy"></div></div>
+            <div class="back"><img src="img/icon.png" alt=""></div>
+          </div>
+        </div>
+      </div>
+      <div class="words">
+        <p>Closed, it&rsquo;s a laptop.</p>
+        <p>Open it. Still a laptop.</p>
+        <p>Linux, or Windows 11.</p>
+        <p class="on">Or give it your whole screen.</p>
+      </div>
     </div>
   </section>
 
@@ -61,19 +85,19 @@
       <button aria-pressed="false" data-parts="Framework|Laptop 13 (AMD Ryzen 7040)|FRANMDCP07|INSYDE 03.05">Framework</button>
     </div>
     <div class="parts reveal">
-      <label>Drive
+      <label class="field"><span>Drive</span>
         <select data-part-for="disk"><option value="Samsung SSD 970 EVO Plus 500GB">Samsung 970 EVO Plus</option><option value="Samsung SSD 990 PRO">Samsung 990 PRO</option><option value="WD_BLACK SN850X">WD Black SN850X</option><option value="CT1000P3PSSD8">Crucial P3 Plus</option><option value="">Type your own</option></select>
         <input type="text" maxlength="64" hidden aria-label="Your own drive" placeholder="Your own name" spellcheck="false">
       </label>
-      <label>Processor
+      <label class="field"><span>Processor</span>
         <select data-part-for="cpu"><option value="Apple M2 Max">Apple M2 Max</option><option value="13th Gen Intel(R) Core(TM) i7-1365U">Intel Core i7</option><option value="AMD Ryzen 7 7840U">AMD Ryzen 7</option><option value="">Type your own</option></select>
         <input type="text" maxlength="64" hidden aria-label="Your own processor" placeholder="Your own name" spellcheck="false">
       </label>
-      <label>Memory maker
+      <label class="field"><span>Memory maker</span>
         <select data-part-for="memory"><option value="Samsung">Samsung</option><option value="SK Hynix">SK Hynix</option><option value="Micron">Micron</option><option value="Kingston">Kingston</option><option value="">Type your own</option></select>
         <input type="text" maxlength="64" hidden aria-label="Your own memory maker" placeholder="Your own name" spellcheck="false">
       </label>
-      <label>Serial number
+      <label class="field"><span>Serial number</span>
         <input type="text" maxlength="64" data-part-for="serial" value="PF3K7RQ2" spellcheck="false">
       </label>
     </div>
@@ -108,14 +132,31 @@
 
   <section id="features" class="wrap">
     <h2 class="reveal">Made to live in.</h2>
-    <ul class="features glide">
-      <li class="reveal" style="--tint: #5e5ce6"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></svg><h3>Suspend it</h3><p>Close a running machine. Come back to every window where you left it.</p></li>
-      <li class="reveal" style="--tint: #ff9500"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6M4 4v4.6h4.6"/><path pathLength="1" d="M12 8v4.5l3 2"/></svg><h3>Turn back time</h3><p>Snapshot a disk before an update, or clone a whole machine.</p></li>
-      <li class="reveal" style="--tint: #0071e3"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5"/></svg><h3>Dive in</h3><p>Immersive mode gives it your whole screen and keyboard, &#8984;Tab included.</p></li>
-      <li class="reveal" style="--tint: #00a39b"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><h3>Share a folder</h3><p>Hand it a folder from your Mac, read-only if you like.</p></li>
-      <li class="reveal" style="--tint: #28a745"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M12 3v12m-5-5 5 5 5-5"/><path pathLength="1" d="M5 20h14"/></svg><h3>Get an installer</h3><p>Debian, Ubuntu Server and Fedora Server, downloaded from inside the app.</p></li>
-      <li class="reveal" style="--tint: #ff2d55"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M4 17a8 8 0 1 1 16 0"/><path pathLength="1" d="m12 17-4-5"/></svg><h3>Keep it quiet</h3><p>Cap its network, or keep it on the efficiency cores while you work.</p></li>
+    <ul class="features">
+      <li class="reveal tilt" style="--tint: #5e5ce6"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></svg><h3>Suspend it</h3><p>Close a running machine. Come back to every window where you left it.</p></li>
+      <li class="reveal tilt" style="--tint: #ff9500"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6M4 4v4.6h4.6"/><path pathLength="1" d="M12 8v4.5l3 2"/></svg><h3>Turn back time</h3><p>Snapshot a disk before an update, or clone a whole machine.</p></li>
+      <li class="reveal tilt" style="--tint: #0071e3"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5"/></svg><h3>Dive in</h3><p>Immersive mode gives it your whole screen and keyboard, &#8984;Tab included.</p></li>
+      <li class="reveal tilt" style="--tint: #00a39b"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><h3>Share a folder</h3><p>Hand it a folder from your Mac, read-only if you like.</p></li>
+      <li class="reveal tilt" style="--tint: #28a745"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M12 3v12m-5-5 5 5 5-5"/><path pathLength="1" d="M5 20h14"/></svg><h3>Get an installer</h3><p>Debian, Ubuntu Server and Fedora Server, downloaded from inside the app.</p></li>
+      <li class="reveal tilt" style="--tint: #ff2d55"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M4 17a8 8 0 1 1 16 0"/><path pathLength="1" d="m12 17-4-5"/></svg><h3>Keep it quiet</h3><p>Cap its network, or keep it on the efficiency cores while you work.</p></li>
     </ul>
+  </section>
+
+  <section class="wrap nap">
+    <h2 class="reveal">Close it. It waits.</h2>
+    <p class="sub reveal">Suspend a running machine and every window is still there next time. Try it.</p>
+    <div class="set">
+        <div class="mac">
+          <div class="lid">
+            <div class="front"><div class="screen">
+          <img src="img/windows-desktop.jpg" alt="A running Windows machine" loading="lazy"></div></div>
+            <div class="back"><img src="img/icon.png" alt=""></div>
+          </div>
+        </div>
+    </div>
+    <p><button class="button">Suspend</button></p>
+    <p class="said" aria-live="polite">Running.</p>
+    <p class="fine">Measured on an M3 Max with the current source: an idle machine resumes in 0.4 seconds, one using 2 GB in 1.2.</p>
   </section>
 
   <section id="speed" class="wrap">
@@ -128,6 +169,16 @@
     </div>
     <div class="chart reveal" id="chart"></div>
     <p class="fine">4 cores and 4 GiB, median of three runs. Flushed writes are slower on purpose, so files survive if the Mac crashes. <a href="https://github.com/ethandadev/notvm#speed">All the numbers</a></p>
+  </section>
+
+  <section class="wrap steps">
+    <h2 class="reveal">Running in three steps.</h2>
+    <ol>
+      <li class="reveal tilt"><h3>Drag it in</h3><p>Open the download and drag notvm to Applications.</p></li>
+      <li class="reveal tilt"><h3>Pick a system</h3><p>Get Debian, Ubuntu or Fedora from inside the app, or bring your own Windows 11 ARM.</p></li>
+      <li class="reveal tilt"><h3>Press Start</h3><p>Your new laptop is booting.</p></li>
+    </ol>
+    <p class="reveal"><a class="button magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
   </section>
 
   <section class="wrap limits">
@@ -154,5 +205,6 @@
 </footer>
 <script src="glass.js"></script>
 <script src="app.js"></script>
+<script src="story.js"></script>
 </body>
 </html>
