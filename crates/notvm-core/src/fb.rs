@@ -219,6 +219,11 @@ impl Framebuffer {
         self.changed();
     }
 
+    /// Where the cursor is and its hot spot, if one is shown.
+    pub fn cursor_at(&self) -> Option<(u32, u32, u32, u32)> {
+        self.scanout.lock().unwrap().cursor.as_ref().map(|c| (c.x, c.y, c.hot_x, c.hot_y))
+    }
+
     pub fn move_cursor(&self, x: u32, y: u32) {
         if let Some(c) = &mut self.scanout.lock().unwrap().cursor {
             (c.x, c.y) = (x, y);
