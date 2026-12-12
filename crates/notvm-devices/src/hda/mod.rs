@@ -165,7 +165,8 @@ impl State {
     /// Start or stop the threads of the streams whose run bit has changed.
     fn follow_run(&mut self) {
         let run = |regs: &[u8], stream: &Stream| regs[stream.at() + SDCTL] & RUN != 0;
-        let format = [self.format(self.playback.at()), self.capture.as_ref().map_or(Format::default(), |c| self.format(c.at()))];
+        let format =
+            [self.format(self.playback.at()), self.capture.as_ref().map_or(Format::default(), |c| self.format(c.at()))];
         let streams = [Some(&mut self.playback), self.capture.as_mut()];
         for (stream, format) in streams.into_iter().zip(format) {
             let Some(stream) = stream else { continue };

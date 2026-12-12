@@ -135,8 +135,7 @@ impl Engine {
             let base = unsafe { self.ram.host_ptr().add((addr - self.ram.base) as usize) };
             iov.push(libc::iovec { iov_base: base as *mut libc::c_void, iov_len: len });
         }
-        let args =
-            BlobArgs { handle: id, context, memory, flags, id: blob_id, size, iov: std::ptr::null(), count: 0 };
+        let args = BlobArgs { handle: id, context, memory, flags, id: blob_id, size, iov: std::ptr::null(), count: 0 };
         // SAFETY: the entries are in guest RAM, which outlives the resource.
         if !unsafe { gl.blob_create(args, iov) } {
             return Err(ERR_UNSPEC);

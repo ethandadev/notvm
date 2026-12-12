@@ -129,11 +129,7 @@ impl MemoryPort {
         let mut random = [0u8; 8];
         // SAFETY: the buffer is as long as said.
         unsafe { libc::arc4random_buf(random.as_mut_ptr().cast(), random.len()) };
-        let name = format!(
-            "com.ethandadev.notvm.memory.{}.{:x}",
-            std::process::id(),
-            u64::from_ne_bytes(random)
-        );
+        let name = format!("com.ethandadev.notvm.memory.{}.{:x}", std::process::id(), u64::from_ne_bytes(random));
         let service = CString::new(name.as_str()).ok()?;
         let mut port = 0;
         // SAFETY: a NUL-terminated name and a place for the port.

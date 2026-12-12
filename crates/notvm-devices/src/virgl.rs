@@ -387,8 +387,11 @@ impl Virgl {
                     ROOT.store(context, Ordering::SeqCst);
                     false
                 }
-                || (f.init)(format, if vulkan { USE_VENUS | USE_RENDER_SERVER } else { 0 }, std::ptr::addr_of_mut!(CALLBACKS))
-                    != 0
+                || (f.init)(
+                    format,
+                    if vulkan { USE_VENUS | USE_RENDER_SERVER } else { 0 },
+                    std::ptr::addr_of_mut!(CALLBACKS),
+                ) != 0
             {
                 return None;
             }

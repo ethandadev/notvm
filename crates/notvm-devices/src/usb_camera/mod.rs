@@ -190,7 +190,10 @@ impl UsbCamera {
                         break;
                     }
                     frames.put(bars(width as usize, height as usize, number as usize * 8));
-                    std::thread::sleep((start + Duration::from_nanos(INTERVAL as u64 * 100) * number).saturating_duration_since(Instant::now()));
+                    std::thread::sleep(
+                        (start + Duration::from_nanos(INTERVAL as u64 * 100) * number)
+                            .saturating_duration_since(Instant::now()),
+                    );
                 }
             });
             Some(Source::Test(alive))

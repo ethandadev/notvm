@@ -168,13 +168,16 @@ impl Codec {
 }
 
 fn scale(gain: [u8; 2], samples: &mut [u8]) {
-    let scale = gain.map(|g| {
-        if g & MUTE != 0 {
-            0.0
-        } else {
-            10f32.powf((g & 0x7f).min(FULL) as f32 / 20.0 - FULL as f32 / 20.0)
-        }
-    });
+    let scale =
+        gain.map(
+            |g| {
+                if g & MUTE != 0 {
+                    0.0
+                } else {
+                    10f32.powf((g & 0x7f).min(FULL) as f32 / 20.0 - FULL as f32 / 20.0)
+                }
+            },
+        );
     if scale == [1.0; 2] {
         return;
     }

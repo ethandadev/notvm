@@ -791,7 +791,13 @@ impl PciFunction for VirtioGpu {
                 let mut c = [0u8; 16];
                 c[..4].copy_from_slice(&self.events.lock().unwrap().0.to_le_bytes()); // events to read
                 c[8..12].copy_from_slice(&1u32.to_le_bytes()); // scanouts
-                let sets = if self.vulkan { 3 } else if self.accelerated { 2 } else { 0 };
+                let sets = if self.vulkan {
+                    3
+                } else if self.accelerated {
+                    2
+                } else {
+                    0
+                };
                 c[12..16].copy_from_slice(&u32::to_le_bytes(sets)); // capability sets
                 extract(&c, off - DEVICE_CFG, size)
             }
