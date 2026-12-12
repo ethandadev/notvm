@@ -258,6 +258,28 @@ The same Linux, kernel, 4 cores and 4 GiB, on an M3 Max with macOS 26, against A
 Flushed writes are slower because notvm ends each in a write barrier (`F_BARRIERFSYNC`), which keeps the guest's
 filesystem whole if the Mac crashes; the other side was set to `fsync`, which does not promise that.
 
+### Against the Mac itself
+
+The same programs, built by clang on each side, run on the Mac and in an Arch Linux guest with 4 cores and 4 GiB
+(`scripts/bench/host.py <disk>`, M3 Max, macOS 26, on battery, median of three runs).
+
+| Test | Mac | notvm | notvm reaches |
+|---|---|---|---|
+| Integer, one core | 407 million/s | 405 million/s | 99% |
+| Integer, four cores | 1,601 million/s | 1,588 million/s | 99% |
+| Floating point, one core | 27.1 GFLOPS | 26.3 GFLOPS | 97% |
+| Memory copy | 52 GB/s | 48 GB/s | 92% |
+| Memory latency, random | 112 ns | 152 ns | 74% |
+| GPU compute (Vulkan) | 6,742 GFLOPS | 6,523 GFLOPS | 97% |
+| GPU memory copy | 124 GB/s | 118 GB/s | 95% |
+| GPU round trips, empty work | 12,300 /s | 5,600 /s | 46% |
+
+Computing runs at nearly the Mac's speed. What costs is going back and forth: waiting on the GPU many times a second
+takes more than twice as long, and reaching memory at random is about a third slower.
+
+Disk numbers are left out of the table, because they do not compare like with like: the guest's disk is a file the
+Mac caches in memory, so the guest "reads" 8.2 GB/s where the Mac, reading past its cache, got 2.2 GB/s.
+
 ## Sound, microphone and camera
 
 The guest has an Intel HD Audio card that plays through the Mac's current output, and `--no-audio` leaves it out.
