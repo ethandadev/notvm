@@ -1,6 +1,7 @@
 //! A minimal PCIe host: ECAM config space plus a memory window that routes BAR accesses to functions.
 use crate::msix;
-use notvm_core::bus::Device;
+use notvm_core::bus::{Device, UNSAVED};
+use notvm_core::state::{damaged, Reader, Writer};
 use std::sync::{Arc, Mutex};
 
 pub use notvm_core::boot::{PCIE_ECAM_BASE as ECAM_BASE, PCIE_ECAM_SIZE as ECAM_SIZE};
@@ -175,6 +176,17 @@ pub trait PciFunction: Send {
     fn bar_write(&mut self, bar: usize, offset: u64, size: usize, value: u64);
     /// The driver has written to configuration space.
     fn config_written(&mut self) {}
+
+    /// As on [`Device`]: stop and restart the function's own work, and save and restore everything but its
+    /// configuration space, which the host sees to.
+    fn freeze(&mut self) {}
+    fn thaw(&mut self) {}
+    fn save(&mut self, _w: &mut Writer) -> Result<(), String> {
+        Err(UNSAVED.into())
+    }
+    fn restore(&mut self, _r: &mut Reader) -> Result<(), String> {
+        Err(UNSAVED.into())
+    }
 }
 
 #[derive(Default)]
@@ -189,6 +201,37 @@ impl PciHost {
 
     fn func(&mut self, dev: u8) -> Option<&mut Box<dyn PciFunction>> {
         self.slots.iter_mut().find(|(d, _)| *d == dev).map(|(_, f)| f)
+    }
+
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        w.u32(self.slots.len() as u32);
+        for (dev, function) in &mut self.slots {
+            let mut own = Writer::default();
+            function.save(&mut own)?;
+            w.u8(*dev);
+            w.bytes(&function.config().data);
+            w.bytes(&own.0);
+        }
+        Ok(())
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        const OTHER: &str = "the machine was suspended with other devices";
+        if r.u32()? as usize != self.slots.len() {
+            return Err(OTHER.into());
+        }
+        for (dev, function) in &mut self.slots {
+            if r.u8()? != *dev {
+                return Err(OTHER.into());
+            }
+            let config = r.bytes()?;
+            function.config().data = config.try_into().map_err(|_| damaged())?;
+            function.config_written();
+            let mut own = Reader::new(r.bytes()?);
+            function.restore(&mut own)?;
+            own.finish()?;
+        }
+        Ok(())
     }
 }
 
@@ -212,6 +255,23 @@ impl Device for Ecam {
             f.config().write(reg, size, val);
             f.config_written();
         }
+    }
+
+    // The functions are reached through this and both windows; they are saved here, once.
+    fn freeze(&mut self) {
+        self.0.lock().unwrap().slots.iter_mut().for_each(|(_, f)| f.freeze());
+    }
+
+    fn thaw(&mut self) {
+        self.0.lock().unwrap().slots.iter_mut().for_each(|(_, f)| f.thaw());
+    }
+
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        self.0.lock().unwrap().save(w)
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        self.0.lock().unwrap().restore(r)
     }
 }
 
@@ -266,6 +326,15 @@ impl Device for MmioWindow {
             // SAFETY: as above.
             unsafe { (*f).bar_write(bar, o, size, val) }
         }
+    }
+
+    // A window holds nothing: see `Ecam`.
+    fn save(&mut self, _w: &mut Writer) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn restore(&mut self, _r: &mut Reader) -> Result<(), String> {
+        Ok(())
     }
 }
 
