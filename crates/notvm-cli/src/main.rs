@@ -345,7 +345,21 @@ fn restore_terminal() {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() {
+    if let Err(e) = run() {
+        // As every other complaint is written, which is how the app finds it among the console's lines.
+        eprintln!("notvm: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// Whether the files a machine is made from can be read, so that a mistyped name is said at once, by name, before
+/// anything is made beside it.
+fn readable(what: &str, path: &str) -> Result<(), String> {
+    std::fs::File::open(path).map(drop).map_err(|e| format!("cannot open the {what} {path}: {e}"))
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1).collect::<Vec<_>>();
     match arguments.first().map(String::as_str) {
         Some("snapshot") => snapshot::command(&arguments[1..]),
@@ -363,6 +377,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => {}
     }
     let args = parse_args(arguments);
+    if !(1..=64).contains(&args.cpus) {
+        return Err("--cpus takes 1 to 64".into());
+    }
+    if args.mem_mb < 128 {
+        return Err("--mem is in MiB, and takes 128 or more".into());
+    }
+    let kernel = Some(&args.kernel).filter(|k| !k.is_empty());
+    let files = [("disk", args.disk.as_ref()), ("firmware", args.firmware.as_ref()), ("kernel", kernel)];
+    for (what, path) in files.into_iter().chain([("initramfs", args.initrd.as_ref())]) {
+        if let Some(path) = path {
+            readable(what, path)?;
+        }
+    }
     // Returns only in the process that runs the VM.
     supervisor::enter(args.disk.as_deref().filter(|_| args.disposable).map(std::path::Path::new));
     notvm_core::timing::init(args.timings);
@@ -702,7 +729,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(0);
         });
         let close_uart = uart.clone();
-        let mut asked = false;
+        let mut asked: Option<std::time::Instant> = None;
         let title = args.title.clone();
         let looks = notvm_display::Looks {
             title: args.title.clone(),
@@ -713,9 +740,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             remote,
         };
         let on_close = move || {
-            // The first close presses the power button. A guest that does not answer is closed the second time,
-            // which is like cutting the power.
-            if !std::mem::replace(&mut asked, true) {
+            // The first close presses the power button. A guest that does not answer is closed by a second close
+            // soon after, which is like cutting the power. Much later, a close is a first one again: the system may
+            // have asked whether to shut down and been told no.
+            if asked.is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(120)) {
+                asked = Some(std::time::Instant::now());
                 // A paused system cannot hear the button.
                 close_machine.resume();
                 press_power_button();
@@ -972,7 +1001,14 @@ fn save_screenshot(fb: &Framebuffer, path: &str) {
     static LOCK: Mutex<()> = Mutex::new(()); // the periodic writer and the exit handler share the temporary file
     let _guard = LOCK.lock().unwrap();
     let tmp = format!("{path}.tmp");
-    if let Err(e) = std::fs::write(&tmp, fb.to_png()).and_then(|()| std::fs::rename(&tmp, path)) {
+    // Made anew: a link left under that name, in a folder others can write to, is not followed.
+    let _ = std::fs::remove_file(&tmp);
+    let write = || {
+        let mut file = std::fs::File::options().write(true).create_new(true).open(&tmp)?;
+        std::io::Write::write_all(&mut file, &fb.to_png())?;
+        std::fs::rename(&tmp, path)
+    };
+    if let Err(e) = write() {
         eprintln!("notvm: cannot write {path}: {e}");
     }
 }
