@@ -290,7 +290,7 @@ struct MachineView: View {
         .foregroundStyle(.secondary)
     }
 
-    private func speed(_ label: String, _ limit: Binding<Int?>) -> some View {
+    private func speed(_ label: LocalizedStringKey, _ limit: Binding<Int?>) -> some View {
         Picker(label, selection: limit) {
             Text("None").tag(Int?.none)
             ForEach([1, 5, 10, 25, 50, 100, 500], id: \.self) { Text("\($0) Mbit/s").tag(Int?.some($0)) }
@@ -355,7 +355,7 @@ struct MachineView: View {
         }
     }
 
-    private func name(_ label: String, _ key: WritableKeyPath<Identity, String?>) -> some View {
+    private func name(_ label: LocalizedStringKey, _ key: WritableKeyPath<Identity, String?>) -> some View {
         TextField(
             label,
             text: Binding {
@@ -407,7 +407,7 @@ struct MachineView: View {
     }
 
     private func attachment(
-        _ title: String, path: String?, choose: Choice, remove: @escaping () -> Void
+        _ title: LocalizedStringKey, path: String?, choose: Choice, remove: @escaping () -> Void
     ) -> some View {
         LabeledContent(title) {
             if let path {

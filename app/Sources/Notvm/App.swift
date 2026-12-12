@@ -39,21 +39,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let library else { return .terminateNow }
         if !library.busy.isEmpty || !library.downloads.active.isEmpty {
             let alert = NSAlert()
-            alert.messageText = library.busy.isEmpty ? "A download is not finished" : "A disk is still being copied"
+            alert.messageText = library.busy.isEmpty
+                ? String(localized: "A download is not finished") : String(localized: "A disk is still being copied")
             alert.informativeText = library.busy.isEmpty
-                ? "Quitting stops it, and it starts from the beginning next time."
-                : "Quitting now can leave a copy that is not listed, or a machine that is half restored."
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Quit Anyway")
+                ? String(localized: "Quitting stops it, and it starts from the beginning next time.")
+                : String(localized: "Quitting now can leave a copy that is not listed, or a machine that is half restored.")
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            alert.addButton(withTitle: String(localized: "Quit Anyway"))
             if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
         }
         guard !library.running.isEmpty else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = library.running.count == 1 ? "A machine is running" : "Machines are running"
-        alert.informativeText = "Shut down asks the system inside to turn itself off, and quits once it has."
-        alert.addButton(withTitle: "Shut Down and Quit")
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Leave Running")
+        alert.messageText = library.running.count == 1
+            ? String(localized: "A machine is running") : String(localized: "Machines are running")
+        alert.informativeText = String(localized: """
+            Shut down asks the system inside to turn itself off, and quits once it has.
+            """)
+        alert.addButton(withTitle: String(localized: "Shut Down and Quit"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Leave Running"))
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             library.running.forEach { library.shutDown($0) }

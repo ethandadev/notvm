@@ -95,9 +95,13 @@ final class Downloads {
         case refused(String), notListed, corrupt
         var errorDescription: String? {
             switch self {
-            case .refused(let host): "\(host) did not answer."
-            case .notListed: "The image is no longer where it was. Try the distribution's own page."
-            case .corrupt: "The download did not match its checksum, so it was thrown away. Try again."
+            case .refused(let host): String(localized: "\(host) did not answer.")
+            case .notListed: String(localized: """
+                The image is no longer where it was. Try the distribution's own page.
+                """)
+            case .corrupt: String(localized: """
+                The download did not match its checksum, so it was thrown away. Try again.
+                """)
             }
         }
     }

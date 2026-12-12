@@ -105,9 +105,11 @@ final class Library {
             findMachines()
         } catch {
             listIsKept = true
-            problem = "Could not read the list of machines at \(store.path): \(error.localizedDescription) "
-                + "Changes will not be saved until notvm can read it. Check the file's permissions, then open "
-                + "notvm again."
+            problem = String(localized: """
+                Could not read the list of machines at \(store.path): \(error.localizedDescription) \
+                Changes will not be saved until notvm can read it. Check the file's permissions, then \
+                open notvm again.
+                """)
         }
     }
 
@@ -119,13 +121,17 @@ final class Library {
             try FileManager.default.moveItem(at: store, to: copy)
         } catch {
             listIsKept = true
-            problem = "The list of machines at \(store.path) is damaged and could not be moved aside: "
-                + "\(error.localizedDescription) Changes will not be saved."
+            problem = String(localized: """
+                The list of machines at \(store.path) is damaged and could not be moved aside: \
+                \(error.localizedDescription) Changes will not be saved.
+                """)
             return
         }
         save()
-        problem = "The list of machines was damaged, so notvm started a new one. The old list is at \(copy.path). "
-            + "Your disks are untouched: add them again with File ▸ Use an Existing Disk."
+        problem = String(localized: """
+            The list of machines was damaged, so notvm started a new one. The old list is at \
+            \(copy.path). Your disks are untouched: add them again with File ▸ Use an Existing Disk.
+            """)
     }
 
     /// On the first run: the disks the scripts in the checkout make.
@@ -148,7 +154,7 @@ final class Library {
         do {
             try encoder.encode(machines).write(to: store, options: .atomic)
         } catch {
-            problem = "Could not save the list of machines: \(error.localizedDescription)"
+            problem = String(localized: "Could not save the list of machines: \(error.localizedDescription)")
         }
     }
 
@@ -172,8 +178,10 @@ final class Library {
         if let listed = machines.first(where: { $0.disk == disk.path }) { return listed.id }
         // A machine writes over its disk, so only what is plainly a raw disk image is taken for one.
         guard Self.diskEndings.contains(disk.pathExtension.lowercased()), !Self.isPacked(disk) else {
-            problem = "\(disk.lastPathComponent) is not a raw disk image. notvm uses .img, .raw and .ndisk files; "
-                + "other kinds, such as qcow2 or VMDK, have to be converted first."
+            problem = String(localized: """
+                \(disk.lastPathComponent) is not a raw disk image. notvm uses .img, .raw and .ndisk \
+                files; other kinds, such as qcow2 or VMDK, have to be converted first.
+                """)
             return nil
         }
         let name = disk.deletingPathExtension().lastPathComponent
@@ -207,7 +215,7 @@ final class Library {
             defer { try? file.close() }
             try file.truncate(atOffset: UInt64(gigabytes) << 30)
         } catch {
-            problem = "Could not make the disk: \(error.localizedDescription)"
+            problem = String(localized: "Could not make the disk: \(error.localizedDescription)")
             return nil
         }
         machine.disk = disk.path
@@ -239,7 +247,7 @@ final class Library {
             return (process.terminationStatus, String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self))
         }.value
         guard let (status, out, err) = result else {
-            problem = "Could not run \(binary.path). Build notvm first (see the README)."
+            problem = String(localized: "Could not run \(binary.path). Build notvm first (see the README).")
             return nil
         }
         if status != 0 {
@@ -293,7 +301,7 @@ final class Library {
                     try moveToTrash(URL(fileURLWithPath: machine.disk))
                 }
             } catch {
-                problem = "Could not move the disk to the Trash: \(error.localizedDescription)"
+                problem = String(localized: "Could not move the disk to the Trash: \(error.localizedDescription)")
                 return
             }
         }
@@ -379,7 +387,7 @@ final class Library {
         let disk = machine.disk
         let answer = await Task.detached { Control.ask(disk, request, within: milliseconds) }.value
         if answer == "ok" { return true }
-        problem = "\(machine.name): \(answer ?? "does not answer")."
+        problem = String(localized: "\(machine.name): \(answer ?? String(localized: "does not answer")).")
         return false
     }
 
@@ -413,7 +421,7 @@ final class Library {
         do {
             try FileManager.default.removeItem(atPath: Self.savedState(of: machine.disk))
         } catch {
-            problem = "Could not discard the saved state: \(error.localizedDescription)"
+            problem = String(localized: "Could not discard the saved state: \(error.localizedDescription)")
         }
         refresh()
     }
@@ -436,7 +444,7 @@ final class Library {
             .replacingOccurrences(of: "\r", with: "\\n")
             .replacingOccurrences(of: "\t", with: "\\t")
         guard line.utf8.count < 60_000 else {
-            problem = "The clipboard holds too much to type."
+            problem = String(localized: "The clipboard holds too much to type.")
             return
         }
         Task { _ = await ask("type \(line)", of: id) }
@@ -461,7 +469,7 @@ final class Library {
                     try FileManager.default.moveItem(at: temporary, to: url)
                 }
             } catch {
-                problem = "Could not save the picture: \(error.localizedDescription)"
+                problem = String(localized: "Could not save the picture: \(error.localizedDescription)")
             }
         }
     }
@@ -470,7 +478,7 @@ final class Library {
     /// can open an address.
     func follow(_ link: MachineLink) {
         guard let machine = machines.first(where: { $0.name.caseInsensitiveCompare(link.machine) == .orderedSame }) else {
-            problem = "No machine is called \"\(link.machine)\"."
+            problem = String(localized: "No machine is called \"\(link.machine)\".")
             return
         }
         switch link.verb {
@@ -550,7 +558,7 @@ final class Library {
         do {
             try writeIdentity(of: machine)
         } catch {
-            problem = "Cannot write the machine's hardware names: \(error.localizedDescription)"
+            problem = String(localized: "Cannot write the machine's hardware names: \(error.localizedDescription)")
             return
         }
         NSPasteboard.general.clearContents()
@@ -584,22 +592,22 @@ final class Library {
     func start(_ machine: Machine) {
         guard processes[machine.id] == nil, !busy.contains(machine.id) else { return }
         guard FileManager.default.fileExists(atPath: machine.disk) else {
-            problem = "The disk \(machine.disk) is not there."
+            problem = String(localized: "The disk \(machine.disk) is not there.")
             return
         }
         guard !Self.inUse(machine.disk) else {
-            problem = "\(machine.name) is already running."
+            problem = String(localized: "\(machine.name) is already running.")
             return
         }
         for needed in [binary, firmware] where !FileManager.default.fileExists(atPath: needed.path) {
-            problem = "\(needed.path) is missing. Build notvm first (see the README)."
+            problem = String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
             return
         }
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
         let log = log(of: machine.id)
         FileManager.default.createFile(atPath: log.path, contents: nil)
         guard let output = try? FileHandle(forWritingTo: log) else {
-            problem = "Cannot write \(log.path)."
+            problem = String(localized: "Cannot write \(log.path).")
             return
         }
         let process = Process()
@@ -610,7 +618,7 @@ final class Library {
         do {
             try writeIdentity(of: machine)
         } catch {
-            problem = "Cannot write the machine's hardware names: \(error.localizedDescription)"
+            problem = String(localized: "Cannot write the machine's hardware names: \(error.localizedDescription)")
             return
         }
         process.arguments = arguments(machine)
@@ -631,7 +639,7 @@ final class Library {
         do {
             try process.run()
         } catch {
-            problem = "Could not start \(machine.name): \(error.localizedDescription)"
+            problem = String(localized: "Could not start \(machine.name): \(error.localizedDescription)")
             return
         }
         processes[id] = process
@@ -649,7 +657,7 @@ final class Library {
         refresh()
         if status != 0 {
             let name = machines.first { $0.id == id }?.name ?? "The machine"
-            problem = "\(name) stopped with an error. " + (why ?? "Its console, at the bottom of its page, says why.")
+            problem = String(localized: "\(name) stopped with an error. ") + (why ?? String(localized: "Its console, at the bottom of its page, says why."))
         }
     }
 
@@ -660,7 +668,7 @@ final class Library {
         }
         return line.dropFirst("notvm: ".count)
             .replacingOccurrences(of: "--discard-state starts the machine afresh",
-                                  with: "To start afresh, use Discard Saved State on the machine's page")
+                                  with: String(localized: "To start afresh, use Discard Saved State on the machine's page"))
     }
 
     /// Press the power button: the system in the machine shuts itself down.
@@ -690,7 +698,7 @@ final class Library {
             } else if inputs[id] != nil {
                 send(keys, to: id)
             } else {
-                problem = "\(machine.name) does not answer. Force Stop cuts its power."
+                problem = String(localized: "\(machine.name) does not answer. Force Stop cuts its power.")
             }
         }
     }
@@ -712,7 +720,7 @@ final class Library {
             guard granted else { return }
             let content = UNMutableNotificationContent()
             content.title = name
-            content.body = "The machine has stopped."
+            content.body = String(localized: "The machine has stopped.")
             center.add(UNNotificationRequest(identifier: id.uuidString, content: content, trigger: nil))
         }
     }
@@ -724,12 +732,12 @@ final class Library {
             let file = try FileHandle(forWritingTo: URL(fileURLWithPath: machine.disk))
             defer { try? file.close() }
             guard UInt64(size) << 30 > (try file.seekToEnd()) else {
-                problem = "A disk can only be made bigger."
+                problem = String(localized: "A disk can only be made bigger.")
                 return
             }
             try file.truncate(atOffset: UInt64(size) << 30)
         } catch {
-            problem = "Could not grow the disk: \(error.localizedDescription)"
+            problem = String(localized: "Could not grow the disk: \(error.localizedDescription)")
         }
     }
 

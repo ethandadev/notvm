@@ -51,7 +51,7 @@ final class Bluetooth {
 
     private func done(_ id: String, name: String, failed: Bool) {
         busy.remove(id)
-        if failed { problem = "“\(name)” did not answer." }
+        if failed { problem = String(localized: "“\(name)” did not answer.") }
         refresh()
     }
 }

@@ -119,7 +119,7 @@ struct OnboardingView: View {
         }
     }
 
-    private func row(_ symbol: String, _ title: String, _ text: String) -> some View {
+    private func row(_ symbol: String, _ title: LocalizedStringKey, _ text: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: symbol).font(.title2).foregroundStyle(.tint).frame(width: 34)
             VStack(alignment: .leading, spacing: 2) {
