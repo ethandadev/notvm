@@ -423,7 +423,11 @@ impl Inner {
         t[0..8].copy_from_slice(&param.to_le_bytes());
         t[8..12].copy_from_slice(&status.to_le_bytes());
         t[12..16].copy_from_slice(&(control | self.er_pcs as u32).to_le_bytes());
-        self.mwrite(a, &t);
+        // The word with the cycle bit last: the guest takes the event for new by it.
+        if self.ram.contains(a, 16) {
+            self.ram.write(a, &t[..12]);
+            self.ram.publish(a + 12, &t[12..]);
+        }
         self.er_idx += 1;
         if self.er_idx >= size {
             self.er_idx = 0;
