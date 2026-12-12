@@ -271,6 +271,19 @@ so its orange and green indicators mean what they say.
 Both have been tried in Linux with a test tone and test colour bars in place of the real devices
 (`NOTVM_TEST_CAPTURE=1`), not yet with a real microphone and camera, and not yet in Windows.
 
+## Names
+
+A machine calls itself a ThinkPad X1 Carbon. In the app, under Names, it can be a Dell XPS 15, HP EliteBook 840,
+ASUS Zenbook 14 or Framework Laptop 13 instead, and the maker, model, serial numbers, processor, memory maker, disk
+and MAC address can each be typed. On the command line, the same is `--profile <file>`, a file of `key = "value"`
+lines.
+
+The GPU is named by the drivers inside a Linux machine, which put their own words around whatever the Mac says:
+`virgl (…)` for OpenGL and `Virtio-GPU Venus (…)` for Vulkan. Nothing the Mac sends removes them, so the app copies a
+command to run once in the machine that sets the name those drivers report, to the Mac's chip or any other name you
+pick. It changes the name only, not what the GPU can do, and a tool that lists PCI devices (`lspci`) still shows a
+virtio GPU.
+
 ## Shared folders
 
 ```bash
