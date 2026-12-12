@@ -230,3 +230,22 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(Shortcut(keyCode: 35, flags: [.control, .option])?.text == "ctrl+option+p")
     #expect(Shortcut(text: "ctrl+option+return").label == "⌃⌥↩")
 }
+
+@Test @MainActor func aDamagedListIsSetAsideAndNeverWrittenOver() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let list = dir.appendingPathComponent("machines.json")
+    try Data("[{half a list".utf8).write(to: list)
+    setenv("NOTVM_LIBRARY", dir.path, 1)
+
+    let library = Library()
+    #expect(library.machines.isEmpty)
+    #expect(library.problem != nil)
+    library.add(disk: dir.appendingPathComponent("new.img"))
+
+    let kept = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        .first { $0.hasPrefix("machines-unreadable-") }
+    #expect(try String(contentsOf: dir.appendingPathComponent(try #require(kept)), encoding: .utf8) == "[{half a list")
+    #expect(try JSONDecoder().decode([Machine].self, from: Data(contentsOf: list)).count == 1)
+}

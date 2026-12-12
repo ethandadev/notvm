@@ -51,6 +51,8 @@ final class Library {
     /// The checkout of notvm that holds the binary and the firmware.
     let root: URL
     private let store: URL
+    /// The list on disk could be neither read nor set aside, so saving would write over it.
+    private var listIsKept = false
 
     init() {
         let environment = ProcessInfo.processInfo.environment
@@ -77,15 +79,42 @@ final class Library {
     }
 
     private func load() {
-        if let data = try? Data(contentsOf: store) {
+        do {
+            let data = try Data(contentsOf: store)
             do {
                 machines = try JSONDecoder().decode([Machine].self, from: data)
             } catch {
-                // Keep the file: saving over it would lose the list.
-                problem = "Could not read \(store.path): \(error.localizedDescription)"
+                setListAside()
             }
+        } catch CocoaError.fileReadNoSuchFile {
+            findMachines()
+        } catch {
+            listIsKept = true
+            problem = "Could not read the list of machines at \(store.path): \(error.localizedDescription) "
+                + "Changes will not be saved until notvm can read it. Check the file's permissions, then open "
+                + "notvm again."
+        }
+    }
+
+    /// Move a list that makes no sense out of the way, so that it can be repaired, and start an empty one.
+    private func setListAside() {
+        let copy = store.deletingLastPathComponent()
+            .appendingPathComponent("machines-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+        do {
+            try FileManager.default.moveItem(at: store, to: copy)
+        } catch {
+            listIsKept = true
+            problem = "The list of machines at \(store.path) is damaged and could not be moved aside: "
+                + "\(error.localizedDescription) Changes will not be saved."
             return
         }
+        save()
+        problem = "The list of machines was damaged, so notvm started a new one. The old list is at \(copy.path). "
+            + "Your disks are untouched: add them again with File ▸ Use an Existing Disk."
+    }
+
+    /// On the first run: the disks the scripts in the checkout make.
+    private func findMachines() {
         let found: [(String, Machine.System, String)] = [
             ("Windows 11", .windows, "artifacts/win11.img"),
             ("Arch Linux", .linux, "artifacts/arch-uefi.img"),
@@ -98,7 +127,7 @@ final class Library {
     }
 
     private func save() {
-        guard problem == nil else { return }
+        guard !listIsKept else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
