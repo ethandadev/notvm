@@ -23,7 +23,7 @@ First: processors, timers, interrupt controller, memory, serial port, clock, fir
 adapter, USB keyboard and pointer, the screen without 3D, sound, balloon.
 
 Refused, with a message saying which: 3D acceleration (the picture lives in the Mac's GPU), a shared folder (open
-files), USB devices and drives handed through, the USB network adapter, the camera, disposable machines.
+files), USB devices and drives handed through, the camera, disposable machines.
 
 Network connections that were open are lost, as when a laptop sleeps for long.
 
@@ -36,7 +36,11 @@ On copies of the Arch Linux ARM disks, on an M3 Max with macOS 26:
 - A firmware boot with screen, sound, TPM and balloon: the same TPM measurements, the KDE login screen back pixel
   for pixel, and typing into it worked.
 
-Not tested yet: Windows, playing sound across a suspend, and the app's buttons by hand.
+- A copy of a Windows 11 machine (6 processors, 8 GB, Secure Boot, USB network adapter), three suspends in a row at
+  the sign-in screen: the same picture back, mouse and keyboard working, and network traffic after resuming. The
+  file was 7 GB and took about 6 seconds to write. Windows was not signed in to, so open programs were not checked.
+
+Not tested yet: a signed-in Windows desktop, playing sound across a suspend, and the app's buttons by hand.
 
 ## Approaches
 
