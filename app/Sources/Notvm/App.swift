@@ -70,6 +70,7 @@ enum Page: Hashable {
 
 struct MachineCommands: Commands {
     let library: Library
+    @Environment(\.openWindow) private var openWindow
 
     private var selected: Machine? { library.selected }
     private var running: Bool { selected.map { library.running.contains($0.id) } ?? false }
@@ -81,8 +82,16 @@ struct MachineCommands: Commands {
             Button("Welcome to notvm") { NotificationCenter.default.post(name: .welcome, object: nil) }
         }
         CommandGroup(replacing: .newItem) {
-            Button("New Machine…") { library.creating = true }.keyboardShortcut("n")
-            Button("Use an Existing Disk…") { library.adding = true }.keyboardShortcut("o")
+            Button("New Machine…") {
+                openWindow(id: "main")
+                library.creating = true
+            }
+            .keyboardShortcut("n")
+            Button("Use an Existing Disk…") {
+                openWindow(id: "main")
+                library.adding = true
+            }
+            .keyboardShortcut("o")
         }
         CommandMenu("Machine") {
             Button("Start") { if let selected { library.start(selected) } }
@@ -134,6 +143,7 @@ struct ContentView: View {
     @Environment(Library.self) private var library
     @AppStorage(Settings.onboarded) private var onboarded = false
     @State private var welcoming = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         @Bindable var library = library
@@ -185,6 +195,7 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            library.showMainWindow = { openWindow(id: "main") }
             library.page = library.page ?? library.machines.first.map { .machine($0.id) }
             welcoming = !onboarded
         }

@@ -21,7 +21,11 @@ final class Library {
     /// The snapshots of each machine's disk, and the machines whose disk is being copied.
     private(set) var snapshots: [UUID: [String]] = [:]
     private(set) var busy: Set<UUID> = []
-    var problem: String?
+    var problem: String? {
+        didSet { if problem != nil { showMainWindow?() } }
+    }
+    /// Brings the main window back, which is where problems and questions are shown.
+    @ObservationIgnored var showMainWindow: (() -> Void)?
     /// The system the welcome was told, for the form that makes a machine.
     var preferredSystem: Machine.System = .linux
 
