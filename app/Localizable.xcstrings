@@ -1,0 +1,855 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@ (not connected)" : {
+
+    },
+    "%@ did not answer." : {
+
+    },
+    "%@ does not answer. Force Stop cuts its power." : {
+
+    },
+    "%@ is already in use." : {
+
+    },
+    "%@ is already running." : {
+
+    },
+    "%@ is missing. Build notvm first (see the README)." : {
+
+    },
+    "%@ is not a raw disk image. notvm uses .img, .raw and .ndisk files; other kinds, such as qcow2 or VMDK, have to be converted first." : {
+
+    },
+    "%@ stopped with an error. " : {
+
+    },
+    "%@ · %lld cores · %lld GB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$lld cores · %3$lld GB"
+          }
+        }
+      }
+    },
+    "%@: %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@: %2$@."
+          }
+        }
+      }
+    },
+    "%lld Mbit/s" : {
+
+    },
+    "%lld%% of %lld cores" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld%% of %2$lld cores"
+          }
+        }
+      }
+    },
+    "--no-audio" : {
+
+    },
+    "2222:22, 8080:80" : {
+
+    },
+    "3D acceleration" : {
+
+    },
+    "3D acceleration (experimental)" : {
+
+    },
+    "A disk can only be made bigger." : {
+
+    },
+    "A disk cannot be made smaller again." : {
+
+    },
+    "A disk in the Trash can be taken back out." : {
+
+    },
+    "A disk is still being copied" : {
+
+    },
+    "A download is not finished" : {
+
+    },
+    "A few choices" : {
+
+    },
+    "A machine is running" : {
+
+    },
+    "A pointer that just moves" : {
+
+    },
+    "A snapshot of a suspended machine holds its disk only, as after cutting the power." : {
+
+    },
+    "Add a machine" : {
+
+    },
+    "Advanced" : {
+
+    },
+    "All Machines" : {
+
+    },
+    "Allow location access for notvm to see network names." : {
+
+    },
+    "Allowed" : {
+
+    },
+    "An arm64 .iso. The disk takes up space on the Mac only as the machine fills it." : {
+
+    },
+    "Anything not saved inside the machine is lost. This cannot be undone." : {
+
+    },
+    "Back" : {
+
+    },
+    "Bluetooth" : {
+
+    },
+    "Boot timings and exit counts" : {
+
+    },
+    "Camera (the machine can see you)" : {
+
+    },
+    "Cancel" : {
+
+    },
+    "Cannot write %@." : {
+
+    },
+    "Cannot write the machine's hardware names: %@" : {
+
+    },
+    "Capture network traffic (.pcap)" : {
+
+    },
+    "Capture the mouse (for games and old systems)" : {
+
+    },
+    "Checking" : {
+
+    },
+    "Choose…" : {
+
+    },
+    "Command" : {
+
+    },
+    "Connect" : {
+
+    },
+    "Connected" : {
+
+    },
+    "Connected to" : {
+
+    },
+    "Connections" : {
+
+    },
+    "Console" : {
+
+    },
+    "Continue" : {
+
+    },
+    "Control-Alt-Delete" : {
+
+    },
+    "Copy Command" : {
+
+    },
+    "Copying the disk…" : {
+
+    },
+    "Could not discard the saved state: %@" : {
+
+    },
+    "Could not grow the disk: %@" : {
+
+    },
+    "Could not make the disk: %@" : {
+
+    },
+    "Could not move the disk to the Trash: %@" : {
+
+    },
+    "Could not read the list of machines at %@: %@ Changes will not be saved until notvm can read it. Check the file's permissions, then open notvm again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Could not read the list of machines at %1$@: %2$@ Changes will not be saved until notvm can read it. Check the file's permissions, then open notvm again."
+          }
+        }
+      }
+    },
+    "Could not run %@. Build notvm first (see the README)." : {
+
+    },
+    "Could not save the list of machines: %@" : {
+
+    },
+    "Could not save the picture: %@" : {
+
+    },
+    "Could not start %@: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Could not start %1$@: %2$@"
+          }
+        }
+      }
+    },
+    "Create" : {
+
+    },
+    "Cut the power?" : {
+
+    },
+    "Delete" : {
+
+    },
+    "Delete the snapshot “%@”?" : {
+
+    },
+    "Delete this snapshot" : {
+
+    },
+    "Discard" : {
+
+    },
+    "Discard Saved State…" : {
+
+    },
+    "Discard the saved state of “%@”?" : {
+
+    },
+    "Disconnect" : {
+
+    },
+    "Disk" : {
+
+    },
+    "Disk model" : {
+
+    },
+    "Disk serial number" : {
+
+    },
+    "Disk size" : {
+
+    },
+    "Display" : {
+
+    },
+    "Display and sound" : {
+
+    },
+    "Download and Make a Machine" : {
+
+    },
+    "Download limit" : {
+
+    },
+    "Downloading %@" : {
+
+    },
+    "Duplicate" : {
+
+    },
+    "Enter Immersive Mode" : {
+
+    },
+    "Enter or leave immersive mode" : {
+
+    },
+    "Extras" : {
+
+    },
+    "Fetched from the distribution's own server, checked against its published checksum where it gives one, and made into a machine ready to install." : {
+
+    },
+    "Fill the display. %@ brings the Mac back." : {
+
+    },
+    "Force Stop" : {
+
+    },
+    "Force Stop…" : {
+
+    },
+    "Freeze a machine, with its clock, and resume it where it was." : {
+
+    },
+    "From the hardware profile" : {
+
+    },
+    "From the model" : {
+
+    },
+    "GPU" : {
+
+    },
+    "GPU maker" : {
+
+    },
+    "GPU name" : {
+
+    },
+    "Get an Installer" : {
+
+    },
+    "Get an Installer…" : {
+
+    },
+    "Give unused memory back to the Mac (Linux)" : {
+
+    },
+    "Go back to how a machine was, or copy it in a moment." : {
+
+    },
+    "Go back to “%@”?" : {
+
+    },
+    "Graphics adapter (needed for a desktop)" : {
+
+    },
+    "Grow" : {
+
+    },
+    "Grow to %lld GB…" : {
+
+    },
+    "Hardware" : {
+
+    },
+    "Hardware of the Mac" : {
+
+    },
+    "Hardware profile" : {
+
+    },
+    "Hold two of Control, Option and Command with another key." : {
+
+    },
+    "Immersive" : {
+
+    },
+    "Immersive mode" : {
+
+    },
+    "In the machine, open a terminal, press Command+V and Return, then restart it." : {
+
+    },
+    "Installer image" : {
+
+    },
+    "Installers" : {
+
+    },
+    "Its console, at the bottom of its page, says why." : {
+
+    },
+    "Join" : {
+
+    },
+    "Keep the Mac awake while a machine runs" : {
+
+    },
+    "Keyboard capture" : {
+
+    },
+    "Laptop model" : {
+
+    },
+    "Last screen of %@" : {
+
+    },
+    "Leave Running" : {
+
+    },
+    "Linux" : {
+
+    },
+    "Live pictures of every running machine, in the app and the menu bar." : {
+
+    },
+    "MAC address" : {
+
+    },
+    "Machine" : {
+
+    },
+    "Machines" : {
+
+    },
+    "Machines are running" : {
+
+    },
+    "Make a Machine" : {
+
+    },
+    "Make a new machine, or drop a disk image or an installer here." : {
+
+    },
+    "Make the disk %lld GB?" : {
+
+    },
+    "Make the disk bigger" : {
+
+    },
+    "Make your first machine now, or drop a disk image or an installer on the window whenever you like. Help ▸ Welcome brings this back." : {
+
+    },
+    "Maker" : {
+
+    },
+    "Memory" : {
+
+    },
+    "Memory maker" : {
+
+    },
+    "Microphone (the machine can hear you)" : {
+
+    },
+    "Microsoft hands this out itself and needs a licence of yours. Drop the .iso on this window when it has downloaded." : {
+
+    },
+    "Model name" : {
+
+    },
+    "More options" : {
+
+    },
+    "Name" : {
+
+    },
+    "Names" : {
+
+    },
+    "Network" : {
+
+    },
+    "Networks" : {
+
+    },
+    "New Machine…" : {
+
+    },
+    "No capturing the mouse: it follows the Mac's, in and out of the window." : {
+
+    },
+    "No machine" : {
+
+    },
+    "No machine is called \"%@\"." : {
+
+    },
+    "None" : {
+
+    },
+    "Not now" : {
+
+    },
+    "Notes" : {
+
+    },
+    "Offline" : {
+
+    },
+    "Open Bluetooth Settings" : {
+
+    },
+    "Open Microsoft's Page" : {
+
+    },
+    "Open Privacy Settings" : {
+
+    },
+    "Open System Settings…" : {
+
+    },
+    "Open notvm" : {
+
+    },
+    "Paired devices" : {
+
+    },
+    "Password" : {
+
+    },
+    "Password for “%@”" : {
+
+    },
+    "Pause" : {
+
+    },
+    "Pause and pick up" : {
+
+    },
+    "Pause or resume" : {
+
+    },
+    "Paused" : {
+
+    },
+    "Performance" : {
+
+    },
+    "Port forwarding" : {
+
+    },
+    "Press Return to send" : {
+
+    },
+    "Press keys…" : {
+
+    },
+    "Processor" : {
+
+    },
+    "Processor cores" : {
+
+    },
+    "Quit Anyway" : {
+
+    },
+    "Quit notvm" : {
+
+    },
+    "Quitting now can leave a copy that is not listed, or a machine that is half restored." : {
+
+    },
+    "Quitting stops it, and it starts from the beginning next time." : {
+
+    },
+    "Records a new shortcut. Escape cancels." : {
+
+    },
+    "Remove" : {
+
+    },
+    "Remove and Move Disk to Trash" : {
+
+    },
+    "Remove “%@” from the list?" : {
+
+    },
+    "Remove…" : {
+
+    },
+    "Resolution" : {
+
+    },
+    "Restore" : {
+
+    },
+    "Restore…" : {
+
+    },
+    "Resume" : {
+
+    },
+    "Run Windows and Linux on your Apple silicon Mac, as machines that look as little like virtual ones as they can." : {
+
+    },
+    "Run quietly (slower, leaves the Mac responsive)" : {
+
+    },
+    "Running" : {
+
+    },
+    "Running. Changes apply at the next start." : {
+
+    },
+    "Save Screenshot…" : {
+
+    },
+    "Save the machine as it is and stop it" : {
+
+    },
+    "Scan" : {
+
+    },
+    "Screenshot…" : {
+
+    },
+    "Secure Boot" : {
+
+    },
+    "Security chip (TPM 2.0)" : {
+
+    },
+    "See them all" : {
+
+    },
+    "Send Control-Alt-Delete" : {
+
+    },
+    "Serial number" : {
+
+    },
+    "Shared folder" : {
+
+    },
+    "Show Capture" : {
+
+    },
+    "Show Disk in Finder" : {
+
+    },
+    "Show Log" : {
+
+    },
+    "Show Window" : {
+
+    },
+    "Show developer options" : {
+
+    },
+    "Show every name" : {
+
+    },
+    "Show machines in the menu bar" : {
+
+    },
+    "Show running machines in the menu bar" : {
+
+    },
+    "Show the Welcome Again" : {
+
+    },
+    "Show the machine's window" : {
+
+    },
+    "Show the window of %@" : {
+
+    },
+    "Shut Down" : {
+
+    },
+    "Shut Down and Quit" : {
+
+    },
+    "Shut down" : {
+
+    },
+    "Shut down asks the system inside to turn itself off, and quits once it has." : {
+
+    },
+    "Snapshots" : {
+
+    },
+    "Snapshots and clones" : {
+
+    },
+    "Sound" : {
+
+    },
+    "Space" : {
+
+    },
+    "Start" : {
+
+    },
+    "Start afresh next time, losing what was not saved in the machine" : {
+
+    },
+    "Start in full screen" : {
+
+    },
+    "Start in immersive mode" : {
+
+    },
+    "Start when notvm opens" : {
+
+    },
+    "Stopped" : {
+
+    },
+    "Suspend" : {
+
+    },
+    "Suspended. Start carries on where it was." : {
+
+    },
+    "Suspending…" : {
+
+    },
+    "System" : {
+
+    },
+    "Take Snapshot" : {
+
+    },
+    "Tell me when a machine stops" : {
+
+    },
+    "The clipboard holds too much to type." : {
+
+    },
+    "The disk %@ is not there." : {
+
+    },
+    "The disk image stays where it is." : {
+
+    },
+    "The download did not match its checksum, so it was thrown away. Try again." : {
+
+    },
+    "The image is no longer where it was. Try the distribution's own page." : {
+
+    },
+    "The list of machines at %@ is damaged and could not be moved aside: %@ Changes will not be saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The list of machines at %1$@ is damaged and could not be moved aside: %2$@ Changes will not be saved."
+          }
+        }
+      }
+    },
+    "The list of machines was damaged, so notvm started a new one. The old list is at %@. Your disks are untouched: add them again with File ▸ Use an Existing Disk." : {
+
+    },
+    "The machine has stopped." : {
+
+    },
+    "The machine may change the folder" : {
+
+    },
+    "The one the window is on" : {
+
+    },
+    "The screen as it was last seen" : {
+
+    },
+    "The whole display and keyboard go to the machine. %@ gets out." : {
+
+    },
+    "Then tell the system inside to use the room (for example with its disk tool)." : {
+
+    },
+    "ThinkPad X1 Carbon" : {
+
+    },
+    "This cannot be undone." : {
+
+    },
+    "This is your Mac's Wi-Fi. Running machines use the Mac's connection and show it as wired Ethernet." : {
+
+    },
+    "Throw away changes at power off" : {
+
+    },
+    "To rename it" : {
+
+    },
+    "To start afresh, use Discard Saved State on the machine's page" : {
+
+    },
+    "Try Again" : {
+
+    },
+    "Type Clipboard" : {
+
+    },
+    "Type Clipboard into Machine" : {
+
+    },
+    "Type into the serial console" : {
+
+    },
+    "USB device" : {
+
+    },
+    "USB devices, Wi-Fi, Bluetooth, shared folders and sound." : {
+
+    },
+    "USB, with keyboard and mouse" : {
+
+    },
+    "Unchanged" : {
+
+    },
+    "Upload limit" : {
+
+    },
+    "Use an Existing Disk…" : {
+
+    },
+    "Vulkan (experimental, Linux)" : {
+
+    },
+    "Welcome to notvm" : {
+
+    },
+    "What will you run?" : {
+
+    },
+    "What you can do" : {
+
+    },
+    "Wi-Fi" : {
+
+    },
+    "Windows" : {
+
+    },
+    "Windows 11 (ARM64)" : {
+
+    },
+    "Windows may ask to be activated again after its hardware changes names." : {
+
+    },
+    "Work that is not saved is lost, as on a real computer." : {
+
+    },
+    "You are ready" : {
+
+    },
+    "You can change these later in Settings." : {
+
+    },
+    "before-update" : {
+
+    },
+    "does not answer" : {
+
+    },
+    "notvm" : {
+
+    },
+    "vendor:product, as 1050:0407" : {
+
+    },
+    "“%@” did not answer." : {
+
+    }
+  },
+  "version" : "1.0"
+}
