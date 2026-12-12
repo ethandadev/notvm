@@ -296,3 +296,10 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(pages.allSatisfy { Page(stored: $0.stored) == $0 })
     #expect(Page(stored: "no such page") == nil)
 }
+
+/// A watched setting with a dot in its name has the app redraw without end.
+@Test func noSettingHasADotInItsName() {
+    let names = [Settings.menuBar, Settings.keepAwake, Settings.page, Settings.onboarded, Settings.notify,
+                 Immersion.display] + Shortcut.Purpose.allCases.map(\.setting)
+    #expect(names.allSatisfy { !$0.contains(".") })
+}

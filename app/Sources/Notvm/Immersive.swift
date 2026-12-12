@@ -10,7 +10,9 @@ struct Shortcut: Equatable {
         case immersive, pause, shutdown
 
         var id: String { rawValue }
-        var setting: String { "shortcut.\(rawValue)" }
+        // No dot: the settings are watched by key-value observing, which reads one as the start of a property's
+        // name. A menu watching such a setting rebuilds itself without end.
+        var setting: String { "shortcut-\(rawValue)" }
         var standard: String {
             switch self {
             case .immersive: "ctrl+option+return"
