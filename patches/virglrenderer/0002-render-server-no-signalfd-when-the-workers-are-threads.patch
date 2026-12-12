@@ -1,0 +1,36 @@
+render server: no signalfd when the workers are threads
+
+diff --git a/server/render_worker.c b/server/render_worker.c
+index 24d2c36..1e9bc59 100644
+--- a/server/render_worker.c
++++ b/server/render_worker.c
+@@ -24,7 +24,9 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <signal.h>
++#ifndef ENABLE_RENDER_SERVER_WORKER_THREAD
+ #include <sys/signalfd.h>
++#endif
+ #include <sys/types.h>
+ #include <sys/wait.h>
+ #include <threads.h>
+@@ -318,6 +320,11 @@ render_worker_jail_get_sigchld_fd(const struct render_worker_jail *jail)
+ static bool
+ render_worker_jail_drain_sigchld_fd(struct render_worker_jail *jail)
+ {
++#ifdef ENABLE_RENDER_SERVER_WORKER_THREAD
++   /* threads raise no SIGCHLD, so there is no signalfd, which macOS does not have */
++   (void)jail;
++   return true;
++#else
+    if (jail->sigchld_fd < 0)
+       return true;
+ 
+@@ -334,6 +341,7 @@ render_worker_jail_drain_sigchld_fd(struct render_worker_jail *jail)
+    } while (true);
+ 
+    return true;
++#endif
+ }
+ 
+ bool
