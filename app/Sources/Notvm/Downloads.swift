@@ -50,7 +50,14 @@ final class Downloads {
     private func fetch(_ installer: Installer, into folder: URL) async throws -> URL {
         let listing = try await text(installer.folder)
         guard let name = Installer.newest(in: listing, matching: installer.pattern) else { throw Failure.notListed }
-        let wanted = try await installer.sums.asyncMap { Installer.checksum(of: name, in: try await text(installer.folder.appendingPathComponent($0))) }.flatMap { $0 }
+        var wanted: String?
+        if let pattern = installer.sums {
+            // An installer that has checksums is not taken without one.
+            guard let sums = Installer.newest(in: listing, matching: pattern),
+                let found = Installer.checksum(of: name, in: try await text(installer.folder.appendingPathComponent(sums)))
+            else { throw Failure.notListed }
+            wanted = found
+        }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let destination = folder.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: destination.path) {

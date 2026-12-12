@@ -187,6 +187,7 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(Installer.checksum(of: "debian-13-arm64-netinst.iso", in: sums) == hash)
     #expect(Installer.checksum(of: "other.iso", in: sums) == String(repeating: "cd", count: 32))
     #expect(Installer.checksum(of: "missing.iso", in: sums) == nil)
+    #expect(Installer.checksum(of: "f.iso", in: "# f.iso: 3 bytes\nSHA256 (f.iso) = \(hash)\n") == hash)
 }
 
 @Test func aFilesChecksumIsComputed() throws {

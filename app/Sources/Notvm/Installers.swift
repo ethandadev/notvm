@@ -9,7 +9,7 @@ struct Installer: Identifiable, Equatable, Sendable {
     let folder: URL
     /// Matches the names of the files in the folder that are this installer.
     let pattern: String
-    /// The file in the folder that lists checksums, if there is one.
+    /// Matches the name of the file in the folder that lists checksums, if there is one.
     let sums: String?
     let size: String
 
@@ -22,7 +22,8 @@ struct Installer: Identifiable, Equatable, Sendable {
                   pattern: #"ubuntu-[0-9.]+-live-server-arm64\.iso"#, sums: "SHA256SUMS", size: "about 2 GB"),
         Installer(name: "Fedora Server (network install)", system: .linux,
                   folder: URL(string: "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Server/aarch64/iso/")!,
-                  pattern: #"Fedora-Server-netinst-aarch64-[0-9.-]+\.iso"#, sums: nil, size: "about 1 GB"),
+                  pattern: #"Fedora-Server-netinst-aarch64-[0-9.-]+\.iso"#, sums: #"Fedora-Server-[0-9.-]+-aarch64-CHECKSUM"#,
+                  size: "about 1 GB"),
     ]
 
     /// Where Microsoft gives out its ARM64 Windows 11 disk image: it asks for a click, so notvm cannot fetch it.
@@ -36,10 +37,13 @@ struct Installer: Identifiable, Equatable, Sendable {
             .max { $0.compare($1, options: .numeric) == .orderedAscending }
     }
 
-    /// The checksum of `file` in a `SHA256SUMS` list: lines of `hash  name` or `hash *name`.
+    /// The checksum of `file` in a list of them: lines of `hash  name` or `hash *name`, or `SHA256 (name) = hash`.
     static func checksum(of file: String, in sums: String) -> String? {
         for line in sums.split(separator: "\n") {
             let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            if parts.count == 4, parts[0] == "SHA256", parts[1] == "(\(file))", parts[2] == "=", parts[3].count == 64 {
+                return String(parts[3]).lowercased()
+            }
             if parts.count == 2, parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "*")) == file,
                parts[0].count == 64 {
                 return String(parts[0]).lowercased()
