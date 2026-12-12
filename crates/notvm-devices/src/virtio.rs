@@ -77,6 +77,8 @@ impl Shared {
         if self.u16_at(queue.avail + 2) == queue.next_avail {
             return None;
         }
+        // Not before the index has been read may the entry it announces be: the guest wrote that one first.
+        std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
         let head = self.u16_at(queue.avail + 4 + (queue.next_avail % queue.size) as u64 * 2);
         self.queues[q].next_avail = queue.next_avail.wrapping_add(1);
         let (mut bytes, mut reply) = (Vec::new(), Vec::new());
