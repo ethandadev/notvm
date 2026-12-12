@@ -210,15 +210,15 @@ The same Linux, kernel, 4 cores and 4 GiB, on an M3 Max with macOS 26, against A
 
 | Test | notvm | Virtualization.framework |
 |---|---|---|
-| Start to login prompt | 7.0 s | 7.0 s |
-| SHA-256, one core | 2,742 MB/s | 2,744 MB/s |
-| AES-256-GCM, four cores | 28.0 GB/s | 28.0 GB/s |
-| Python loop | 1.29 s | 1.29 s |
-| 2000 process starts | 0.49 s | 0.49 s |
-| Disk write, 1 GiB | 1.5 GB/s | 1.6 GB/s |
-| Disk read, 1 GiB | 5.0 GB/s | 5.7 GB/s |
-| 4 KiB disk reads, one at a time | 117,000 /s | 24,000 /s |
-| 4 KiB disk writes, each flushed | 2,000 /s | 5,000 /s |
+| Start to login prompt | 6.9 s | 7.0 s |
+| SHA-256, one core | 2,916 MB/s | 2,949 MB/s |
+| AES-256-GCM, four cores | 28.0 GB/s | 27.8 GB/s |
+| Python loop | 1.28 s | 1.29 s |
+| 2000 process starts | 0.47 s | 0.48 s |
+| Disk write, 1 GiB | 1.7 GB/s | 1.7 GB/s |
+| Disk read, 1 GiB | 8.2 GB/s | 6.0 GB/s |
+| 4 KiB disk reads, one at a time | 118,000 /s | 23,000 /s |
+| 4 KiB disk writes, each flushed | 1,700 /s | 6,700 /s |
 
 Flushed writes are slower because notvm ends each in a write barrier (`F_BARRIERFSYNC`), which keeps the guest's
 filesystem whole if the Mac crashes; the other side was set to `fsync`, which does not promise that.
