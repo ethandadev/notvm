@@ -26,8 +26,6 @@
       for (const width of widths) make('key', row).style.flexGrow = width;
     }
     make('pad', top);
-    make('speaker left', top);
-    make('speaker right', top);
     make('side left', deck);
     make('side right', deck);
     make('edge', deck);
