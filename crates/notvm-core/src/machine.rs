@@ -80,6 +80,8 @@ pub struct Machine {
     captured: Mutex<Vec<Option<CpuState>>>,
     /// From the moment a suspend begins until it is given up: the machine must not be set going under it.
     suspending: std::sync::atomic::AtomicBool,
+    /// Whether it was already held when the suspend began, and so has to stay held if the suspend is given up.
+    paused_before: std::sync::atomic::AtomicBool,
 }
 
 impl Machine {
@@ -97,6 +99,7 @@ impl Machine {
             capture: Default::default(),
             captured: Mutex::new(Vec::new()),
             suspending: Default::default(),
+            paused_before: Default::default(),
         }
     }
 
@@ -129,6 +132,7 @@ impl Machine {
         if self.suspending.swap(true, Ordering::AcqRel) {
             return Err("the machine is already being suspended".into());
         }
+        self.paused_before.store(self.paused(), Ordering::Release);
         let count = self.starters.lock().unwrap().len();
         *self.captured.lock().unwrap() = vec![None; count];
         self.capture.store(true, Ordering::Release);
@@ -138,10 +142,12 @@ impl Machine {
         result
     }
 
-    /// The suspend did not happen after all: carry on.
+    /// The suspend did not happen after all: carry on as before, which for a paused machine is staying paused.
     pub fn abandon_suspend(&self) {
         self.suspending.store(false, Ordering::Release);
-        self.resume();
+        if !self.paused_before.load(Ordering::Acquire) {
+            self.resume();
+        }
     }
 
     fn collect(&self, freeze: &dyn Fn()) -> Result<Processors, String> {
