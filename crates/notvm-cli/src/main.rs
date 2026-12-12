@@ -402,7 +402,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     // Returns only in the process that runs the VM.
-    supervisor::enter(args.disk.as_deref().filter(|_| args.disposable).map(std::path::Path::new));
+    supervisor::enter(args.disk.as_deref().map(std::path::Path::new), args.disposable);
     notvm_core::timing::init(args.timings);
     let kernel = if args.kernel.is_empty() { Vec::new() } else { std::fs::read(&args.kernel)? };
     let initrd = args.initrd.as_ref().map(std::fs::read).transpose()?;
@@ -521,7 +521,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut host = PciHost::default();
     if let Some(path) = &args.disk {
-        let file = if args.disposable { supervisor::inherited_disk()? } else { snapshot::open_locked(path.as_ref())? };
+        let file = supervisor::inherited_disk()?;
         let nvme = Nvme::new(
             ram.clone(),
             Image::open(file, path.as_ref()).map_err(|e| format!("{path}: {e}"))?,
@@ -721,7 +721,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(disk) = &args.disk {
         let window = args.window.then(|| remote.clone());
         let actions = actions(&machine, screen.clone(), window_input.0.clone(), suspender, window);
-        if let Err(e) = control::listen(disk.as_ref(), actions) {
+        if let Err(e) = control::listen(disk.as_ref(), actions, !args.disposable) {
             eprintln!("notvm: no control socket: {e}");
         }
     }

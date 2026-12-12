@@ -149,14 +149,16 @@ fn unescape(text: &str) -> String {
     out
 }
 
-/// Answer requests about the machine running `disk` until the process ends. A second machine on the same disk (a
-/// disposable one) is left without a socket rather than taking over the first one's.
-pub fn listen(disk: &Path, actions: Actions) -> io::Result<()> {
+/// Answer requests about the machine running `disk` until the process ends.
+///
+/// The socket belongs to the machine that owns the disk, the one holding its lock, and it takes it from whoever has
+/// it. A disposable machine on the same disk only borrows it while nobody owns the disk and no one else answers.
+pub fn listen(disk: &Path, actions: Actions, owner: bool) -> io::Result<()> {
     let socket = socket_of(disk)?;
-    if UnixStream::connect(&socket).is_ok() {
+    if !owner && (UnixStream::connect(&socket).is_ok() || crate::snapshot::open_locked(disk).is_err()) {
         return Ok(());
     }
-    // What an earlier machine left behind.
+    // What an earlier machine, or a disposable one, left behind.
     let _ = fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket)?;
     let disk = fs::canonicalize(disk)?;
@@ -332,7 +334,7 @@ mod tests {
             }),
             paused: Box::new(move || paused.lock().unwrap().contains(&Request::Pause)),
         };
-        listen(&disk, actions).unwrap();
+        listen(&disk, actions, true).unwrap();
         let socket = socket_of(&disk).unwrap();
         assert!(ask(&socket, "status").unwrap().starts_with(&format!("running {} ", std::process::id())));
         assert_eq!(ask(&socket, "shutdown").unwrap(), "ok");

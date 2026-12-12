@@ -5,7 +5,8 @@
 //! The old VM is always gone, through the ordinary process exit, before the next one is created. (Restarting a
 //! process in place while it held a VM coincided with host kernel panics; do not do that.)
 //!
-//! It also holds the copy of the disk that a disposable VM runs on, which has to outlive the guest's reboots.
+//! It also holds the disk open and locked, so that nothing else can take it while the guest reboots, and the copy
+//! that a disposable VM runs on, which has to outlive those reboots.
 
 use notvm_core::machine::RESET_EXIT_CODE;
 use std::fs::File;
@@ -18,7 +19,7 @@ use std::time::Duration;
 /// Set for the child to the supervisor's process id.
 const VMM_ENV: &str = "NOTVM_VMM";
 
-/// Set for the child of a disposable VM to the descriptor of the disk it runs on.
+/// Set for the child to the descriptor of the disk it runs on.
 const DISK_ENV: &str = "NOTVM_DISK_FD";
 
 /// A copy of `disk` that has no name, so it is gone when the last process holding it is, however that ends. On APFS
@@ -29,8 +30,11 @@ fn disposable_copy(disk: &Path) -> io::Result<File> {
     std::fs::copy(disk, &name)?;
     let file = File::options().read(true).write(true).open(&name);
     std::fs::remove_file(&name)?;
-    let file = file?;
-    // The children are to inherit it.
+    inheritable(file?)
+}
+
+/// Let the children have the file too. A lock on it stays for as long as any of us has it open.
+fn inheritable(file: File) -> io::Result<File> {
     // SAFETY: an open descriptor of ours.
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, 0) } < 0 {
         return Err(io::Error::last_os_error());
@@ -41,22 +45,27 @@ fn disposable_copy(disk: &Path) -> io::Result<File> {
 /// The disk the supervisor prepared for this process.
 pub fn inherited_disk() -> io::Result<File> {
     let fd = std::env::var(DISK_ENV).ok().and_then(|v| v.parse().ok());
-    let fd = fd.ok_or_else(|| io::Error::other("the copy of the disk is missing"))?;
+    let fd = fd.ok_or_else(|| io::Error::other("the disk was not passed on"))?;
     // SAFETY: the supervisor left this descriptor open for us, and nothing else here takes it.
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
 /// In the supervising process, run the VMM children and exit with the last one's status. In a child, return.
-/// `disposable` is a disk the children are to get a throwaway copy of.
-pub fn enter(disposable: Option<&Path>) {
+/// The children get `disk` already open: locked, or if `disposable`, a throwaway copy of it.
+pub fn enter(disk: Option<&Path>, disposable: bool) {
     let parent = unsafe { libc::getppid() };
     if std::env::var(VMM_ENV).ok().and_then(|v| v.parse().ok()) == Some(parent) {
         exit_with(parent);
         return;
     }
-    let copy = disposable.map(|disk| {
-        disposable_copy(disk).unwrap_or_else(|e| {
-            eprintln!("notvm: cannot copy {}: {e}", disk.display());
+    let held = disk.map(|disk| {
+        let opened = if disposable {
+            disposable_copy(disk).map_err(|e| io::Error::other(format!("cannot copy {}: {e}", disk.display())))
+        } else {
+            crate::snapshot::open_locked(disk).and_then(inheritable)
+        };
+        opened.unwrap_or_else(|e| {
+            eprintln!("notvm: {e}");
             std::process::exit(1);
         })
     });
@@ -64,8 +73,8 @@ pub fn enter(disposable: Option<&Path>) {
         let status = std::env::current_exe().and_then(|exe| {
             let mut child = Command::new(exe);
             child.args(std::env::args_os().skip(1)).env(VMM_ENV, std::process::id().to_string());
-            if let Some(copy) = &copy {
-                child.env(DISK_ENV, copy.as_raw_fd().to_string());
+            if let Some(disk) = &held {
+                child.env(DISK_ENV, disk.as_raw_fd().to_string());
             }
             child.status()
         });
