@@ -209,6 +209,17 @@ NOTVM_3D=1 NOTVM_VULKAN=1 NOTVM_VIRGL_LIBRARY=$PWD/build/virgl/lib/libvirglrende
 It does not make OpenGL newer, and there is no Vulkan for Windows guests, which have no driver for this adapter.
 Details and what has not been checked are in [docs/vulkan-plan.md](docs/vulkan-plan.md).
 
+The graphics device's name comes from the guest's own driver, so the Mac cannot change it. The guest can, with Mesa's
+overrides, for example in its `/etc/environment`:
+
+```sh
+force_vk_devicename="Apple M3 Max"
+force_gl_renderer="Apple M3 Max"
+force_gl_vendor="Apple"
+```
+
+That changes only the names programs show. The driver is still Venus or virgl, and the adapter is still virtio-gpu.
+
 The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 2222 alarm@127.0.0.1`, `scp -P 2222` and
 editors' remote-SSH modes work (`--forward <host port>:<guest port>` does the same for any TCP port). The port only
 listens on your Mac's loopback address. The guest still has the distribution's default passwords: change them.
