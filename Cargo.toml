@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/notvm-hv", "crates/notvm-core", "crates/notvm-devices", "crates/notvm-net", "crates/notvm-display", "crates/notvm-cli"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/ethandadev/notvm"
