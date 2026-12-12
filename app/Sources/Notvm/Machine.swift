@@ -10,12 +10,21 @@ struct Machine: Identifiable, Codable, Equatable {
         var id: String { rawValue }
     }
 
+    /// What a new machine gets: no more than leaves the Mac working, however small the Mac.
+    static let defaultCPUs = min(6, ProcessInfo.processInfo.processorCount)
+    static let defaultMemoryGB = min(8, mostMemoryGB)
+    /// The most memory a machine can be given.
+    static let mostMemoryGB: Int = {
+        let host = Int(ProcessInfo.processInfo.physicalMemory >> 30)
+        return max(host / 2, host - 8)
+    }()
+
     var id = UUID()
     var name: String
     var system: System
     var disk: String
-    var cpus = 6
-    var memoryGB = 8
+    var cpus = Machine.defaultCPUs
+    var memoryGB = Machine.defaultMemoryGB
     var width = 1920
     var height = 1200
     var sound = true

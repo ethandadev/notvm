@@ -64,7 +64,7 @@ struct MachineView: View {
                     Stepper(value: $machine.cpus, in: 1...cores) {
                         LabeledContent("Processor cores", value: "\(machine.cpus) of \(cores)")
                     }
-                    Stepper(value: $machine.memoryGB, in: 2...max(2, memory - 8), step: 2) {
+                    Stepper(value: $machine.memoryGB, in: 2...max(2, Machine.mostMemoryGB), step: 2) {
                         LabeledContent("Memory", value: "\(machine.memoryGB) GB of \(memory) GB")
                     }
                     if machine.system != .windows {
