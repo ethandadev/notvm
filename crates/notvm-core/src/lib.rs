@@ -9,6 +9,7 @@ pub mod machine;
 pub mod mem;
 pub mod pause;
 pub mod smbios;
+pub mod state;
 pub mod surface;
 pub mod tablepack;
 pub mod timing;
