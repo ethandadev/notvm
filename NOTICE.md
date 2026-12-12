@@ -3,7 +3,7 @@
 notvm is licensed under Apache-2.0 or MIT, at your option (see `LICENSE`).
 
 The app carries these libraries, which it loads when a machine asks for the feature they give. They are used as they
-come, unmodified, and each licence is in the app under `Contents/Resources/Licenses`.
+come, unmodified (except virglrenderer, see below), and each licence is in the app under `Contents/Resources/Licenses`.
 
 | Library | For | Licence |
 | --- | --- | --- |
@@ -12,6 +12,14 @@ come, unmodified, and each licence is in the app under `Contents/Resources/Licen
 | libusb | Handing a USB device of the Mac to a machine | LGPL-2.1 |
 | virglrenderer | 3D graphics | MIT |
 | libepoxy | Used by virglrenderer | MIT |
+| Mesa (KosmicKrisp) | Vulkan on Metal | MIT |
+| Vulkan loader | Finds the driver | Apache-2.0 |
+| SPIRV-Tools | Used by the driver | Apache-2.0 |
+| Zstandard | Used by the driver | BSD-3-Clause |
+| libxcb, libX11, libXau, libXdmcp, xcb-util-keysyms | Used by the driver | MIT |
+
+virglrenderer is built from its released source with the patches in `patches/virglrenderer`, which make its Vulkan
+renderer work on macOS. The loader is from the Khronos Group: https://github.com/KhronosGroup/Vulkan-Loader.
 
 libusb is loaded as a separate library, so it can be replaced with another build of it: put one at
 `Contents/Frameworks/libusb-1.0.0.dylib` and sign the app again. Its source is at https://libusb.info.
