@@ -1,8 +1,8 @@
 {
   "fill": {
     "linear-gradient": [
-      "display-p3:0.33,0.27,0.92,1.00000",
-      "display-p3:0.05,0.04,0.16,1.00000"
+      "display-p3:0.20,0.21,0.27,1",
+      "display-p3:0.05,0.05,0.08,1"
     ],
     "orientation": {
       "start": {
@@ -19,36 +19,42 @@
     {
       "layers": [
         {
-          "image-name": "slash.svg",
-          "name": "slash",
+          "image-name": "mark.svg",
+          "name": "mark",
           "glass": true
         }
       ],
       "shadow": {
-        "kind": "layer-color",
-        "opacity": 0.6
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.35
+        "kind": "neutral",
+        "opacity": 0.45
       },
       "specular": true
     },
     {
       "layers": [
         {
-          "image-name": "bars.svg",
-          "name": "bars",
+          "image-name": "screen.svg",
+          "name": "screen",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "specular": false
+    },
+    {
+      "layers": [
+        {
+          "image-name": "body.svg",
+          "name": "body",
           "glass": true
         }
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.4
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.2
+        "opacity": 0.6
       },
       "specular": true
     }
