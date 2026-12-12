@@ -45,7 +45,7 @@
     <div class="switch dock glass" data-bezel="20" data-strength="44" data-blur="3" role="group" aria-label="What the laptop is showing">
       <span class="pill" aria-hidden="true"></span>
       <button aria-pressed="true" data-shot="linux-desktop.jpg" data-alt="A Linux desktop running in notvm">Linux</button>
-      <button aria-pressed="false" data-shot="windows-setup.jpg" data-alt="Windows 11 setup running in notvm">Windows</button>
+      <button aria-pressed="false" data-shot="windows-desktop.jpg" data-alt="The Windows 11 desktop running in notvm">Windows</button>
       <button aria-pressed="false" data-shot="app.png" data-alt="The notvm app">The app</button>
     </div>
   </section>
@@ -60,12 +60,33 @@
       <button aria-pressed="false" data-parts="ASUSTeK COMPUTER INC.|Zenbook UX3405MA|UX3405MA|UX3405MA.305">Zenbook</button>
       <button aria-pressed="false" data-parts="Framework|Laptop 13 (AMD Ryzen 7040)|FRANMDCP07|INSYDE 03.05">Framework</button>
     </div>
+    <div class="parts reveal">
+      <label>Drive
+        <select data-part-for="disk"><option value="Samsung SSD 970 EVO Plus 500GB">Samsung 970 EVO Plus</option><option value="Samsung SSD 990 PRO">Samsung 990 PRO</option><option value="WD_BLACK SN850X">WD Black SN850X</option><option value="CT1000P3PSSD8">Crucial P3 Plus</option><option value="">Type your own</option></select>
+        <input type="text" maxlength="64" hidden aria-label="Your own drive" placeholder="Your own name" spellcheck="false">
+      </label>
+      <label>Processor
+        <select data-part-for="cpu"><option value="Apple M2 Max">Apple M2 Max</option><option value="13th Gen Intel(R) Core(TM) i7-1365U">Intel Core i7</option><option value="AMD Ryzen 7 7840U">AMD Ryzen 7</option><option value="">Type your own</option></select>
+        <input type="text" maxlength="64" hidden aria-label="Your own processor" placeholder="Your own name" spellcheck="false">
+      </label>
+      <label>Memory maker
+        <select data-part-for="memory"><option value="Samsung">Samsung</option><option value="SK Hynix">SK Hynix</option><option value="Micron">Micron</option><option value="Kingston">Kingston</option><option value="">Type your own</option></select>
+        <input type="text" maxlength="64" hidden aria-label="Your own memory maker" placeholder="Your own name" spellcheck="false">
+      </label>
+      <label>Serial number
+        <input type="text" maxlength="64" data-part-for="serial" value="PF3K7RQ2" spellcheck="false">
+      </label>
+    </div>
     <div class="lens reveal" aria-live="polite">
       <dl class="face machine">
         <div><dt>Maker</dt><dd data-part="0">LENOVO</dd></div>
         <div><dt>Model</dt><dd data-part="1">ThinkPad X1 Carbon Gen 11</dd></div>
         <div><dt>Motherboard</dt><dd data-part="2">21HMCTO1WW</dd></div>
         <div><dt>BIOS</dt><dd data-part="3">N3XET52W (1.27)</dd></div>
+        <div><dt>Drive</dt><dd data-name="disk">Samsung SSD 970 EVO Plus 500GB</dd></div>
+        <div><dt>Processor</dt><dd data-name="cpu">Apple M2 Max</dd></div>
+        <div><dt>Memory</dt><dd data-name="memory">Samsung</dd></div>
+        <div><dt>Serial number</dt><dd data-name="serial">PF3K7RQ2</dd></div>
         <div><dt><code>systemd-detect-virt</code></dt><dd><code>none</code></dd></div>
       </dl>
       <dl class="face truth" aria-hidden="true">
@@ -73,12 +94,16 @@
         <div><dt>Model</dt><dd>A window on your Mac</dd></div>
         <div><dt>Motherboard</dt><dd>There isn&rsquo;t one</dd></div>
         <div><dt>BIOS</dt><dd>Firmware that comes with notvm</dd></div>
+        <div><dt>Drive</dt><dd>A file on your Mac</dd></div>
+        <div><dt>Processor</dt><dd>Your Mac&rsquo;s own chip</dd></div>
+        <div><dt>Memory</dt><dd>Borrowed from your Mac</dd></div>
+        <div><dt>Serial number</dt><dd>Made up</dd></div>
         <div><dt><code>systemd-detect-virt</code></dt><dd>It is one, really</dd></div>
       </dl>
       <div class="droplet" aria-hidden="true"></div>
     </div>
     <p class="under"><button class="flip" aria-pressed="false">Show everything underneath</button></p>
-    <p class="fine">Each laptop has its own serial numbers too. The drive (Samsung SSD 970 EVO Plus), network card (Intel) and keyboard (Logitech) stay the same whichever you pick. Shown for a text-mode Linux started through UEFI; a desktop adds a display adapter that the machine can tell is virtual.</p>
+    <p class="fine">These are names the machine&rsquo;s firmware and drive report, and the app lets you change them under Names. The chip itself still identifies as Apple&rsquo;s. The network card and keyboard stay as they are. Shown for a text-mode Linux started through UEFI; a desktop adds a display adapter that the machine can tell is virtual.</p>
   </section>
 
   <section id="features" class="wrap">
@@ -110,7 +135,7 @@
     <ul>
       <li class="reveal">Hide completely. Timing is never quite like real hardware, and desktop graphics, shared folders and 3D use virtual devices.</li>
       <li class="reveal">Run Intel (x86) systems.</li>
-      <li class="reveal">Promise a Windows desktop yet. Windows 11 installs and reaches first-run setup; nothing past that has been tested.</li>
+      <li class="reveal">Promise much about Windows yet. Windows 11 installs and runs to the desktop; little beyond that has been tested.</li>
       <li class="reveal">Accelerate Windows graphics. 3D is experimental and for Linux only.</li>
     </ul>
   </section>

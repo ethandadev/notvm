@@ -96,13 +96,19 @@ main > section.wrap { padding-top: 150px; }
 .chips button { border: 0; background: var(--card); padding: 9px 18px; border-radius: 99px; font-size: 15px; transition: background-color .3s, color .3s, scale .3s var(--spring); }
 .chips button:hover { scale: 1.07; }
 .chips button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.parts label { display: grid; align-content: start; gap: 2px; background: var(--card); border-radius: 18px; padding: 10px 16px 12px; font-size: 13px; color: var(--muted); }
+.parts select, .parts input { font: inherit; font-size: 15px; font-weight: 600; color: var(--ink); background: none; border: 0; border-radius: 6px; width: 100%; min-width: 0; padding: 2px 0; }
+.parts select { cursor: pointer; margin-left: -4px; }
+.parts input[type="text"] { border-bottom: 1px solid #d8d8de; border-radius: 0; }
+.parts input[hidden] { display: none; }
 .lens { display: grid; border-radius: 28px; overflow: hidden; touch-action: pan-y; box-shadow: 0 40px 80px -50px rgb(0 0 0 / .4); }
 .lens { position: relative; }
 .face { grid-area: 1 / 1; min-width: 0; padding: clamp(14px, 3vw, 34px); }
-.face div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; align-items: center; min-height: 76px; border-bottom: 1px solid var(--rule); }
+.face div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; align-items: center; height: 58px; border-bottom: 1px solid var(--rule); }
 .face div:last-child { border-bottom: 0; }
 .face dt { color: var(--label); font-size: 15px; overflow-wrap: anywhere; }
-.face dd { font-size: clamp(1.05rem, 2.6vw, 1.7rem); font-weight: 650; letter-spacing: -.02em; line-height: 1.2; }
+.face dd { font-size: clamp(.95rem, 2.1vw, 1.35rem); font-weight: 650; letter-spacing: -.02em; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .machine { background: var(--card); --rule: #ececf0; --label: var(--muted); }
 .truth { background: var(--ink); color: #fff; --rule: rgb(255 255 255 / .16); --label: rgb(255 255 255 / .65); clip-path: circle(0 at 50% 50%); }
 /* the rim of the drop: the view inside it is magnified real text, so it stays sharp */
@@ -159,7 +165,7 @@ footer { padding-block: 44px; font-size: 14px; color: var(--muted); text-align: 
   main > section.wrap { padding-top: 100px; }
   .lid { padding: 7px 7px 10px; border-radius: 12px 12px 2px 2px; }
   .base { height: 10px; }
-  .face div { min-height: 68px; gap: 10px; }
+  .face div { height: 62px; gap: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

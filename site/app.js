@@ -217,26 +217,42 @@ for (const button of $$('button', shots)) {
   });
 }
 
-// The laptop it pretends to be: everything that changes shuffles into place together.
+// The names it goes by. Whatever changes shuffles into place.
+function shuffle(el, text) {
+  clearInterval(el.shuffling);
+  if (calm) { el.textContent = text; return; }
+  let shown = 0;
+  el.shuffling = setInterval(() => {
+    shown += 2;
+    const rest = [...text.slice(shown)].map((c) => (c === ' ' ? ' ' : 'ABCDEFGHKMNPRSTXZ0123456789'[Math.random() * 27 | 0]));
+    el.textContent = text.slice(0, shown) + rest.join('');
+    if (shown >= text.length) clearInterval(el.shuffling);
+  }, 28);
+}
 const parts = $$('.machine dd[data-part]');
-let shuffle;
 for (const chip of $$('.chips button')) {
   chip.addEventListener('click', () => {
     for (const other of $$('.chips button')) other.setAttribute('aria-pressed', other === chip);
-    const next = chip.dataset.parts.split('|');
-    clearInterval(shuffle);
-    if (calm) { parts.forEach((el, i) => { el.textContent = next[i]; }); return; }
-    let shown = 0;
-    lens.setAttribute('aria-busy', 'true');
-    shuffle = setInterval(() => {
-      shown += 2;
-      parts.forEach((el, i) => {
-        const rest = [...next[i].slice(shown)].map((c) => (c === ' ' ? ' ' : 'ABCDEFGHKMNPRSTXZ0123456789'[Math.random() * 27 | 0]));
-        el.textContent = next[i].slice(0, shown) + rest.join('');
-      });
-      if (shown >= Math.max(...next.map((n) => n.length))) { clearInterval(shuffle); lens.removeAttribute('aria-busy'); }
-    }, 28);
+    chip.dataset.parts.split('|').forEach((text, i) => shuffle(parts[i], text));
   });
+}
+// The same characters the app accepts in a name.
+const clean = (text) => text.replace(/[^ -~]|["'\\#]/g, '').trim().slice(0, 64);
+for (const control of $$('[data-part-for]')) {
+  const out = $(`.machine dd[data-name="${control.dataset.partFor}"]`);
+  const fallback = out.textContent;
+  const type = (input) => () => { clearInterval(out.shuffling); out.textContent = clean(input.value) || fallback; };
+  if (control.tagName === 'INPUT') {
+    control.addEventListener('input', type(control));
+    continue;
+  }
+  const own = control.parentElement.querySelector('input');
+  control.addEventListener('change', () => {
+    own.hidden = control.value !== '';
+    if (control.value) shuffle(out, control.value);
+    else { own.focus(); type(own)(); }
+  });
+  own.addEventListener('input', type(own));
 }
 
 // Speed bars. Each row: what it measures, ours, theirs, and whether less is better.

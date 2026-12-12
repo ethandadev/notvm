@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 rm -rf build/site
 mkdir -p build/site/img
 cp site/index.html site/style.css site/app.js site/glass.js build/site/
-cp docs/images/icon.png docs/images/app.png docs/images/linux-desktop.jpg docs/images/windows-setup.jpg build/site/img/
+cp docs/images/icon.png docs/images/app.png docs/images/linux-desktop.jpg docs/images/windows-desktop.jpg build/site/img/
 if [ $# -gt 0 ]; then
   rsync -az --delete build/site/ "$1:${SITE_ROOT:-/var/www/notvm}/"
 fi
