@@ -77,19 +77,23 @@ h1 i { display: block; font-style: normal; }
 @keyframes pour { from { clip-path: circle(0% at var(--from, 50%) 100%); scale: 1.08; } to { clip-path: circle(160% at var(--from, 50%) 100%); scale: 1; } }
 .glare { position: absolute; inset: 0; z-index: 2; pointer-events: none; background: radial-gradient(600px circle at var(--gx, 30%) var(--gy, 0%), rgb(255 255 255 / .16), transparent 55%); }
 .deck { position: absolute; left: 0; top: 100%; width: 100%; height: 0; }
-.deck .top, .deck .floor { position: absolute; left: 0; top: 0; width: 100%; height: var(--d); transform-origin: top; transform: rotateX(90deg); border-radius: .6% .6% 3% 3% / 1% 1% 4.6% 4.6%; }
+.deck .top, .deck .floor { position: absolute; left: 0; top: 0; width: 100%; height: var(--d); transform-origin: top; transform: rotateX(90deg); border-radius: .6% .6% 1.6% 1.6% / 1% 1% 2.5% 2.5%; }
 .deck .top { background: linear-gradient(#bfc1ca, #e6e7ec 30%, #d3d5dc); }
-.deck .floor { transform: translateY(calc(var(--t) * 2.6)) rotateX(90deg); background: rgb(0 0 0 / .16); box-shadow: 0 0 calc(var(--w) * .07) calc(var(--w) * .02) rgb(0 0 0 / .16); }
-.keys { position: absolute; left: 8%; right: 8%; top: 6%; height: 52%; display: flex; flex-direction: column; gap: 2.4%; padding: 1%; border-radius: 2%; background: #1a1a1d; }
+.deck .floor { left: -7%; width: 114%; height: calc(var(--d) * 1.16); border-radius: 0; transform: translateY(calc(var(--t) * 2.4)) rotateX(90deg); background: radial-gradient(closest-side, rgb(0 0 0 / .3), rgb(0 0 0 / .16) 62%, transparent); }
+.deck .top::before { content: ""; position: absolute; left: 13%; width: 74%; top: 0; height: 2.2%; border-radius: 0 0 1% 1% / 0 0 60% 60%; background: linear-gradient(#2a2a2e, #55565d); }
+.speaker { position: absolute; top: 7%; height: 50%; width: 4.6%; left: 2.6%; background: radial-gradient(circle, rgb(40 40 46 / .55) 32%, transparent 40%) 0 0 / 25% 2.6%; }
+.speaker.right { left: auto; right: 2.6%; }
+.keys { position: absolute; left: 9.5%; right: 9.5%; top: 6%; height: 52%; display: flex; flex-direction: column; gap: 2.4%; padding: 1%; border-radius: 2%; background: #1a1a1d; }
 .keyrow { flex: 1; display: flex; gap: .7%; }
 .key { flex-basis: 0; border-radius: 12% / 18%; background: linear-gradient(#35353b, #232327); box-shadow: inset 0 1px 0 rgb(255 255 255 / .12); }
+.keyrow:first-child .key:last-child { background: radial-gradient(circle closest-side, #151518 52%, #6a6b73 60%, #6a6b73 70%, transparent 78%) #2a2a2e; }
 .pad { position: absolute; left: 30%; width: 40%; top: 62%; height: 33%; border-radius: 3% / 6%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .16), inset 0 1px 6px rgb(255 255 255 / .6); }
-.deck .edge { position: absolute; left: .6%; right: .6%; top: 0; height: var(--t); transform: translateZ(var(--d)); background: linear-gradient(#f1f2f6, #a0a2ac); border-radius: 0 0 2% 2% / 0 0 90% 90%; }
+.deck .edge { position: absolute; left: .5%; right: .5%; top: 0; height: var(--t); transform: translateZ(var(--d)); background: linear-gradient(#f4f5f8, #c4c6ce 45%, #92949e); border-radius: 0 0 1.4% 1.4% / 0 0 90% 90%; }
 .deck .edge::after { content: ""; position: absolute; left: 43%; width: 14%; top: 0; height: 45%; border-radius: 0 0 40% 40% / 0 0 100% 100%; background: #a9abb5; }
-.deck .side { position: absolute; top: 0; width: var(--d); height: var(--t); transform-origin: left; transform: rotateY(-90deg); background: linear-gradient(#cfd1d9, #94969f); }
+.deck .side { position: absolute; top: 0; width: calc(var(--d) * .976); height: var(--t); transform-origin: left; transform: rotateY(-90deg); background: linear-gradient(#cfd1d9, #94969f); }
 .deck .side.right { left: 100%; }
 
-.stage { --w: min(860px, 80vw); perspective: 2200px; margin-top: 72px; padding-bottom: calc(var(--w) * .2); }
+.stage { --w: min(860px, 80vw); perspective: 2200px; margin-top: 72px; padding-bottom: calc(var(--w) * .25); }
 
 /* the segmented control: its pill stretches as it travels */
 .switch { position: relative; display: inline-flex; margin-top: 44px; padding: 5px; border-radius: 99px; }
@@ -98,7 +102,7 @@ h1 i { display: block; font-style: normal; }
 .switch.to-right .pill { transition: right .38s var(--ease), left .6s var(--spring); }
 .switch.to-left .pill { transition: left .38s var(--ease), right .6s var(--spring); }
 /* this one floats over the laptop's screen, so the wallpaper shows through it */
-.switch.dock { z-index: 3; margin-top: -26px; margin-bottom: 40px; }
+.switch.dock { z-index: 3; margin-top: 22px; margin-bottom: 24px; }
 .switch.small { background: rgb(0 0 0 / .06); }
 
 h2 { font-size: clamp(2.4rem, 6vw, 4.4rem); line-height: 1.02; letter-spacing: -.04em; font-weight: 720; }
@@ -201,8 +205,8 @@ footer { padding-block: 44px; font-size: 14px; color: var(--muted); text-align: 
 /* a machine you can put to sleep */
 .nap { text-align: center; }
 .nap .sub { margin-inline: auto; }
-.nap .set { --w: min(680px, 74vw); perspective: 1900px; padding-block: 56px calc(var(--w) * .18); }
-.nap .button { border: 0; cursor: pointer; min-width: 180px; }
+.nap .set { --w: min(680px, 74vw); perspective: 1900px; padding-block: 56px calc(var(--w) * .31); }
+.nap .button { position: relative; z-index: 2; border: 0; cursor: pointer; min-width: 180px; }
 .said { margin-top: 18px; font-size: 1.15rem; font-weight: 600; }
 .nap.asleep .deck .edge::after { background: #fff; box-shadow: 0 0 14px 3px rgb(255 255 255 / .95), 0 0 30px 8px rgb(80 170 255 / .7); animation: breathe 3s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: .25; } }
@@ -216,7 +220,7 @@ footer { padding-block: 44px; font-size: 14px; color: var(--muted); text-align: 
   nav a:not(:last-child) { display: none; }
   .hero { padding-top: 110px; }
   .switch button { padding: 9px 15px; }
-  .switch.dock { margin-top: -10px; margin-bottom: 20px; }
+  .switch.dock { margin-top: 8px; margin-bottom: 16px; }
   .switch.dock button { font-size: 13px; padding: 6px 13px; }
   .switch.small button { font-size: 13px; padding: 8px 11px; }
   main > section.wrap { padding-top: 100px; }
