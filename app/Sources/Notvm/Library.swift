@@ -153,13 +153,32 @@ final class Library {
     }
 
     @discardableResult
-    func add(disk: URL) -> UUID {
+    func add(disk: URL) -> UUID? {
+        if let listed = machines.first(where: { $0.disk == disk.path }) { return listed.id }
+        // A machine writes over its disk, so only what is plainly a raw disk image is taken for one.
+        guard Self.diskEndings.contains(disk.pathExtension.lowercased()), !Self.isPacked(disk) else {
+            problem = "\(disk.lastPathComponent) is not a raw disk image. notvm uses .img, .raw and .ndisk files; "
+                + "other kinds, such as qcow2 or VMDK, have to be converted first."
+            return nil
+        }
         let name = disk.deletingPathExtension().lastPathComponent
         let system: Machine.System = name.lowercased().contains("win") ? .windows : .linux
         let machine = Machine(name: name, system: system, disk: disk.path)
         machines.append(machine)
         save()
         return machine.id
+    }
+
+    private static let diskEndings = ["img", "raw", "ndisk"]
+
+    /// Whether the file is another program's kind of disk, whatever it is called: qcow2, VMDK, VHD or VHDX.
+    private static func isPacked(_ disk: URL) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: disk) else { return false }
+        defer { try? file.close() }
+        let head = (try? file.read(upToCount: 8)) ?? Data()
+        return ["QFI\u{FB}", "KDMV", "conectix", "vhdxfile"].contains { magic in
+            head.starts(with: magic.unicodeScalars.map { UInt8($0.value) })
+        }
     }
 
     /// A machine with an empty disk of `gigabytes`, which takes up space only as it is written to.
@@ -292,8 +311,8 @@ final class Library {
                     page = .machine(id)
                     taken = true
                 }
-            } else if ["img", "raw", "ndisk"].contains(url.pathExtension.lowercased()) {
-                page = .machine(add(disk: url))
+            } else if let id = add(disk: url) {
+                page = .machine(id)
                 taken = true
             }
         }

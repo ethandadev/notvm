@@ -249,3 +249,23 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(try String(contentsOf: dir.appendingPathComponent(try #require(kept)), encoding: .utf8) == "[{half a list")
     #expect(try JSONDecoder().decode([Machine].self, from: Data(contentsOf: list)).count == 1)
 }
+
+@Test @MainActor func onlyRawDisksAreAttachedAndOnlyOnce() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+
+    let packed = dir.appendingPathComponent("packed.img")
+    try Data([0x51, 0x46, 0x49, 0xfb, 0, 0, 0, 3]).write(to: packed)
+    #expect(library.add(disk: packed) == nil)
+    #expect(library.add(disk: dir.appendingPathComponent("letter.txt")) == nil)
+    #expect(library.problem != nil)
+
+    let disk = dir.appendingPathComponent("disk.img")
+    try Data(count: 512).write(to: disk)
+    let first = try #require(library.add(disk: disk))
+    #expect(library.add(disk: disk) == first)
+    #expect(library.machines.filter { $0.disk == disk.path }.count == 1)
+}

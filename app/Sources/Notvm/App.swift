@@ -205,7 +205,7 @@ struct ContentView: View {
             library.accept(urls)
         }
         .fileImporter(isPresented: $library.adding, allowedContentTypes: [.data, .diskImage]) { result in
-            if case .success(let url) = result { library.page = .machine(library.add(disk: url)) }
+            if case .success(let url) = result, let id = library.add(disk: url) { library.page = .machine(id) }
         }
         .sheet(isPresented: $library.creating) {
             NewMachineView { library.page = .machine($0) }
