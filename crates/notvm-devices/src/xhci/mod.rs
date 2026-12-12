@@ -463,6 +463,12 @@ impl Inner {
                 } else {
                     self.cancel(slot, dci);
                     self.slots[slot].eps[dci] = Ring { deq: param & !0xf, cycle: param & 1 != 0, valid: true };
+                    // Linux reads the new position back out of the context to check that it took.
+                    if out != 0 {
+                        let deq = param & !0xe;
+                        self.mwrite32(out + 0x20 * dci as u64 + 8, deq as u32);
+                        self.mwrite32(out + 0x20 * dci as u64 + 12, (deq >> 32) as u32);
+                    }
                     CC_SUCCESS
                 }
             }
