@@ -47,16 +47,35 @@ fn kept(disk: &Path, name: &str, kind: &str) -> PathBuf {
     directory(disk).join(STATE_DIRECTORY).join(format!("{name}.{kind}"))
 }
 
+/// Make `to` with `write`, under another name until it is whole and on the disk: a full disk or a power cut leaves
+/// what was at `to` before, and never a part of the new that could be taken for all of it.
+fn whole(to: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    let mut name = std::ffi::OsString::from(".");
+    name.push(to.file_name().ok_or_else(|| io::Error::other(format!("{} is not a file", to.display())))?);
+    name.push(".part");
+    let part = to.with_file_name(name);
+    let _ = fs::remove_file(&part);
+    let done = write(&part).and_then(|()| File::open(&part)?.sync_all()).and_then(|()| fs::rename(&part, to));
+    if done.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    done
+}
+
+/// On APFS this shares the space until one side changes.
+fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
+    whole(to, |part| fs::copy(from, part).map(drop))
+}
+
 /// Copy `from` over `to`, if there is a `from`; otherwise there is to be no `to` either.
 fn carry(from: &Path, to: &Path) -> io::Result<()> {
-    match fs::remove_file(to) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
     if from.exists() {
-        fs::copy(from, to)?;
+        return copy_whole(from, to);
     }
-    Ok(())
+    match fs::remove_file(to) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 fn save_state(disk: &Path, name: &str) -> io::Result<()> {
@@ -82,9 +101,9 @@ pub fn save(disk: &Path, name: &str) -> io::Result<()> {
         return Err(io::Error::other(format!("there already is a snapshot {name:?}")));
     }
     fs::create_dir_all(directory(disk))?;
+    // The disk last: it is what makes the snapshot one that is listed.
     save_state(disk, name)?;
-    fs::copy(disk, to)?;
-    Ok(())
+    copy_whole(disk, &to)
 }
 
 pub fn restore(disk: &Path, name: &str) -> io::Result<()> {
@@ -98,8 +117,7 @@ pub fn restore(disk: &Path, name: &str) -> io::Result<()> {
     let previous = dir.join(BEFORE_RESTORE);
     // The state is read before it is set aside: it may be `before-restore` that is gone back to.
     let state = STATE.map(|kind| fs::read(kept(disk, name, kind)).ok());
-    let _ = fs::remove_file(&previous);
-    fs::copy(disk, previous)?;
+    copy_whole(disk, &previous)?;
     save_state(disk, BEFORE_RESTORE)?;
     // A suspended machine's memory belongs to the disk being replaced.
     let _ = fs::remove_file(crate::suspend::file_of(disk));
@@ -108,7 +126,7 @@ pub fn restore(disk: &Path, name: &str) -> io::Result<()> {
     // A snapshot made before state was kept has none, and leaves the machine's as it is.
     for (kind, bytes) in STATE.into_iter().zip(state) {
         if let Some(bytes) = bytes {
-            fs::write(beside(disk, kind), bytes)?;
+            whole(&beside(disk, kind), |part| fs::write(part, bytes))?;
         }
     }
     Ok(())
@@ -128,9 +146,15 @@ pub fn duplicate(disk: &Path, to: &Path) -> io::Result<()> {
     if image::is_cow(disk) != image::is_cow(to) {
         return Err(io::Error::other("a copy keeps the disk's kind: .ndisk for .ndisk, another name for a raw disk"));
     }
+    // Another machine's, left behind when its disk was moved: an encrypted disk may not open without its TPM.
+    if let Some(found) = STATE.into_iter().map(|kind| beside(to, kind)).find(|file| file.exists()) {
+        return Err(io::Error::other(format!("{} already exists; move it away first", found.display())));
+    }
     carry_state(disk, to)?;
-    fs::copy(disk, to)?;
-    image::follow_copy(disk, to)
+    whole(to, |part| {
+        fs::copy(disk, part)?;
+        image::follow_copy(disk, part)
+    })
 }
 
 pub fn delete(disk: &Path, name: &str) -> io::Result<()> {
@@ -217,6 +241,15 @@ mod tests {
         assert!(duplicate(&disk, &twin).is_err());
         assert_eq!(fs::read_to_string(beside(&twin, "tpm")).unwrap(), "new keys");
         assert!(!beside(&twin, "nvram").exists());
+        // What is left of another machine where the copy is to go is not written over.
+        let stray = dir.join("stray.img");
+        fs::write(beside(&stray, "tpm"), "someone's keys").unwrap();
+        assert!(duplicate(&disk, &stray).is_err());
+        assert_eq!(fs::read_to_string(beside(&stray, "tpm")).unwrap(), "someone's keys");
+        assert!(!stray.exists());
+        // Nothing half made is left, or listed, when a copy fails.
+        assert!(copy_whole(&dir.join("not-there"), &dir.join("never.img")).is_err());
+        assert!(fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".part")));
         let running = open_locked(&disk).unwrap();
         assert!(save(&disk, "while-running").is_err());
         drop(running);
