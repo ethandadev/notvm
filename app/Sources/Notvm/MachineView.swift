@@ -32,6 +32,11 @@ struct MachineView: View {
                             UsageLine(machine: machine)
                             HStack {
                                 Button("Show Window", systemImage: "macwindow") { library.showWindow(of: machine.id) }
+                                Button("Immersive", systemImage: "arrow.up.left.and.arrow.down.right") {
+                                    library.enterImmersive(machine.id)
+                                }
+                                .disabled(paused)
+                                .help("Fill the display. \(Shortcut.stored(.immersive).label) brings the Mac back.")
                                 Button("Type Clipboard", systemImage: "keyboard") {
                                     library.typeClipboard(into: machine.id)
                                 }
