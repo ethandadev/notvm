@@ -6,6 +6,7 @@
 //! always trap. Programming can only clear bits; erasing a block sets them again.
 use notvm_core::bus::Device;
 use notvm_core::mem::GuestRam;
+use notvm_core::state::{damaged, Reader, Writer};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
@@ -136,6 +137,51 @@ impl Device for Flash {
             Mode::Id => MANUFACTURER as u64,
             _ => self.status as u64,
         }
+    }
+
+    // The contents are in the file, written as the guest writes them: only where a command stood is kept here.
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        let (mode, words) = match self.mode {
+            Mode::Array => (0, 0),
+            Mode::Status => (1, 0),
+            Mode::Id => (2, 0),
+            Mode::LockSetup => (3, 0),
+            Mode::EraseSetup => (4, 0),
+            Mode::WordSetup => (5, 0),
+            Mode::BufferCount => (6, 0),
+            Mode::BufferData(left) => (7, left as u64),
+            Mode::BufferConfirm => (8, 0),
+        };
+        w.u8(mode);
+        w.u64(words);
+        w.u32(self.status);
+        w.u32(self.buffer.len() as u32);
+        for &(at, value) in &self.buffer {
+            w.u64(at);
+            w.u32(value);
+        }
+        Ok(())
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        let (mode, words) = (r.u8()?, r.u64()? as usize);
+        let mode = match mode {
+            0 => Mode::Array,
+            1 => Mode::Status,
+            2 => Mode::Id,
+            3 => Mode::LockSetup,
+            4 => Mode::EraseSetup,
+            5 => Mode::WordSetup,
+            6 => Mode::BufferCount,
+            7 => Mode::BufferData(words),
+            8 => Mode::BufferConfirm,
+            _ => return Err(damaged()),
+        };
+        self.status = r.u32()?;
+        self.buffer = (0..r.u32()?).map(|_| Ok((r.u64()?, r.u32()?))).collect::<Result<_, String>>()?;
+        // Maps or unmaps the array, as the mode asks.
+        self.enter(mode);
+        Ok(())
     }
 
     fn write(&mut self, off: u64, _size: usize, value: u64) {
