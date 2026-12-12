@@ -299,7 +299,7 @@ fn tone(samples: &mut [u8], format: Format, from: u64) {
     for (i, samples) in samples.chunks_exact_mut(frame).enumerate() {
         let turns = (from + i as u64) as f64 * 440.0 / format.rate as f64;
         let value = ((turns * std::f64::consts::TAU).sin() * 8000.0) as i16;
-        samples.chunks_exact_mut(2).for_each(|s| s.copy_from_slice(&value.to_le_bytes()));
+        samples.as_chunks_mut::<2>().0.iter_mut().for_each(|s| *s = value.to_le_bytes());
     }
 }
 
