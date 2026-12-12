@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"notvmsus";
 /// Raised whenever what is written changes.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// The most a part other than memory can be: a damaged length must not make us allocate without end.
 const LARGEST_PART: u64 = 1 << 30;
 
@@ -28,6 +28,9 @@ pub struct Shape {
     pub screen: (u32, u32),
     pub firmware: bool,
     pub tpm: bool,
+    /// 3D acceleration and Vulkan, as asked for.
+    pub accelerated: bool,
+    pub vulkan: bool,
 }
 
 pub fn file_of(disk: &Path) -> PathBuf {
@@ -71,6 +74,8 @@ pub fn write(disk: &Path, shape: &Shape, processors: &Processors, bus: &Bus, mem
     header.u32(shape.screen.1);
     header.bool(shape.firmware);
     header.bool(shape.tpm);
+    header.bool(shape.accelerated);
+    header.bool(shape.vulkan);
     let mut cpus = Writer::default();
     processors.save(&mut cpus);
 
@@ -132,6 +137,8 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
             screen: (r.u32()?, r.u32()?),
             firmware: r.bool()?,
             tpm: r.bool()?,
+            accelerated: r.bool()?,
+            vulkan: r.bool()?,
         };
         Ok::<_, String>((shape, [r.u64()?, r.u64()?, r.u64()?]))
     })()
@@ -139,7 +146,7 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
     let (was, then) = saved;
     if was != *shape {
         return Err(refuse(&format!(
-            "the machine was suspended with {} processors and {} MiB, or another screen or firmware",
+            "the machine was suspended with {} processors and {} MiB, or another screen, firmware or 3D setting",
             was.cpus, was.memory_mb
         )));
     }
@@ -173,7 +180,15 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let disk = dir.join("disk.img");
         fs::write(&disk, "a disk").unwrap();
-        let shape = Shape { cpus: 1, memory_mb: 1, screen: (0, 0), firmware: true, tpm: false };
+        let shape = Shape {
+            cpus: 1,
+            memory_mb: 1,
+            screen: (0, 0),
+            firmware: true,
+            tpm: false,
+            accelerated: false,
+            vulkan: false,
+        };
         let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
         let memory = vec![7; 1 << 20];
         assert!(open(&disk, &shape).unwrap().is_none());

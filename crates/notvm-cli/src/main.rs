@@ -424,6 +424,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         screen: args.screen.unwrap_or_default(),
         firmware: args.firmware.is_some(),
         tpm: bootcfg.tpm,
+        accelerated: std::env::var_os("NOTVM_3D").is_some_and(|v| v == "1"),
+        vulkan: std::env::var_os("NOTVM_VULKAN").is_some(),
     };
     let saved = match disk {
         Some(disk) if args.discard_state => match std::fs::remove_file(suspend::file_of(disk)) {
@@ -658,9 +660,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shape: shape.clone(),
         ram: ram.clone(),
         screen: screen.clone(),
-        // What lives outside this process cannot be written down.
-        refused: (std::env::var_os("NOTVM_3D").is_some_and(|v| v == "1") || fine)
-            .then_some("turn 3D acceleration and Vulkan off before suspending"),
     });
     // Requests from `notvm ctl` and the app.
     if let Some(disk) = &args.disk {
@@ -713,15 +712,11 @@ struct Suspender {
     shape: suspend::Shape,
     ram: Arc<mem::GuestRam>,
     screen: Option<Arc<Framebuffer>>,
-    refused: Option<&'static str>,
 }
 
 impl Suspender {
     /// Stop the machine and write it to its file. On failure it carries on as it was.
     fn suspend(&self, machine: &Machine) -> Result<(), String> {
-        if let Some(why) = self.refused {
-            return Err(why.into());
-        }
         let processors = match machine.suspend(&|| machine.bus.freeze()) {
             Ok(p) => p,
             Err(e) => {
