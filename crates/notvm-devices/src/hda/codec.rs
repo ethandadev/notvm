@@ -70,6 +70,9 @@ impl Codec {
             // One function group at node 1; two widgets from node 2.
             (ROOT, 0x04) => FUNCTION_GROUP << 16 | 1,
             (FUNCTION_GROUP, 0x04) => CONVERTER << 16 | 2,
+            // The amplifier range for what has none of its own. Linux asks it for the PC beeper's slider, and without
+            // one the whole mixer fails to load.
+            (FUNCTION_GROUP, 0x0d) => 1 << 31 | 3 << 16 | (FULL as u32) << 8 | FULL as u32,
             // An audio function group.
             (FUNCTION_GROUP, 0x05) => 1,
             // Widgets: a stereo output converter with a volume control and formats of its own, and a pin with one input.
