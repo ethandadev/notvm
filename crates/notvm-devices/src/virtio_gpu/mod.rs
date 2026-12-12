@@ -13,6 +13,7 @@ use notvm_core::mem::GuestRam;
 use notvm_core::state::{Reader, Writer};
 use notvm_core::surface::Surface;
 use notvm_hv::Gic;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod accel;
+mod accel_state;
 mod blob;
 mod edid;
 mod journal;
@@ -121,6 +123,8 @@ struct Engine {
     resources: HashMap<u32, Resource>,
     /// Resources on the host GPU (3D mode).
     hosted: HashMap<u32, accel::HostResource>,
+    /// What the OpenGL contexts hold, for suspending.
+    contexts: BTreeMap<u32, journal::Context>,
     /// Failed 3D commands reported so far.
     failures: u32,
     /// Resource shown on the screen and the part of it that is shown.
@@ -153,6 +157,15 @@ enum Held {
     Reply { queue: usize, head: u16, response: Vec<(u64, u32)>, reply: Vec<u8> },
     /// Show a frame that is being copied.
     Frame(Arc<Surface>),
+}
+
+/// `value`, or the error for a state file that cannot be right if `wrong` says so.
+fn damaged_if<T>(value: T, wrong: impl Fn(&T) -> bool) -> Result<T, String> {
+    if wrong(&value) {
+        Err(notvm_core::state::damaged())
+    } else {
+        Ok(value)
+    }
 }
 
 fn le32(b: &[u8], at: usize) -> u32 {
@@ -538,6 +551,11 @@ struct Regs {
 enum Work {
     Queue(usize),
     Reset,
+    /// Finish everything the GPU is doing and answer what waits for it.
+    Quiesce(Sender<()>),
+    /// Say what the renderer holds, or take it back.
+    Save(Sender<Result<Vec<u8>, String>>),
+    Restore(Vec<u8>, Sender<Result<(), String>>),
 }
 
 pub struct VirtioGpu {
@@ -604,6 +622,7 @@ impl VirtioGpu {
             queues: [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES],
             resources: HashMap::new(),
             hosted: HashMap::new(),
+            contexts: BTreeMap::new(),
             failures: 0,
             scanout: None,
             cursor_resource: 0,
@@ -645,12 +664,47 @@ impl VirtioGpu {
                         }
                         let mut engine = worker.lock().unwrap();
                         engine.hosted.clear();
+                        engine.contexts.clear();
                         engine.held.clear();
                         engine.context_held.clear();
                         engine.blobs.clear();
                         false
                     }
                     Ok(Work::Queue(q)) => worker.lock().unwrap().run_queue(q, gl.as_mut()),
+                    Ok(Work::Quiesce(done)) => {
+                        let raise = gl.as_mut().is_some_and(|gl| {
+                            gl.finish();
+                            worker.lock().unwrap().settle(gl)
+                        });
+                        if raise {
+                            let mut irq = interrupt.lock().unwrap();
+                            irq.isr |= 1;
+                            (irq.line)(true);
+                        }
+                        let _ = done.send(());
+                        false
+                    }
+                    Ok(Work::Save(reply)) => {
+                        let mut w = Writer::default();
+                        let saved = match &mut gl {
+                            Some(gl) => worker.lock().unwrap().save_3d(gl, &mut w),
+                            None => Err("3D is not running".into()),
+                        };
+                        let _ = reply.send(saved.map(|()| w.0));
+                        false
+                    }
+                    Ok(Work::Restore(state, reply)) => {
+                        let restored = match &mut gl {
+                            Some(gl) => {
+                                let mut r = Reader::new(&state);
+                                let mut engine = worker.lock().unwrap();
+                                engine.restore_3d(gl, &mut r).and_then(|()| r.finish())
+                            }
+                            None => Err("this machine was suspended with 3D, which is not running".into()),
+                        };
+                        let _ = reply.send(restored);
+                        false
+                    }
                     Err(RecvTimeoutError::Timeout) => gl.as_mut().is_some_and(|gl| worker.lock().unwrap().settle(gl)),
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
@@ -785,6 +839,12 @@ impl PciFunction for VirtioGpu {
 
     fn freeze(&mut self) {
         self.engine.lock().unwrap().frozen = true;
+        // What waits for the GPU is answered now, while the guest's memory and interrupts are still to be saved.
+        if self.accelerated {
+            let (done, finished) = channel();
+            let _ = self.kick.send(Work::Quiesce(done));
+            let _ = finished.recv_timeout(Duration::from_secs(10));
+        }
     }
 
     fn thaw(&mut self) {

@@ -1,12 +1,15 @@
-//! Suspending the adapter in 2D: its registers, queues and the guest's pictures. What the Mac's GPU holds for a
-//! guest with 3D cannot be read back, so such a machine is not suspended.
+//! Suspending the adapter: its registers, queues and the guest's pictures. What the Mac's GPU holds for a guest
+//! with 3D is in `accel_state`.
 
 use super::{Engine, Rect, Resource, VirtioGpu, MAX_PIXELS_TOTAL, MAX_SIDE, QUEUES};
 use notvm_core::fb::{Cursor, CURSOR_SIZE};
 use notvm_core::state::{damaged, Reader, Writer};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{channel, Sender};
+use std::time::Duration;
 
-const NOT_3D: &str = "turn 3D acceleration and Vulkan off before suspending";
+/// How long the renderer is given to say what it holds, or to make it again.
+const PATIENCE: Duration = Duration::from_secs(120);
+const NO_ANSWER: &str = "the GPU did not answer";
 
 impl Engine {
     fn save(&self, w: &mut Writer) {
@@ -71,15 +74,17 @@ impl Engine {
         if r.bool()? {
             let id = r.u32()?;
             let view = Rect { x: r.u32()?, y: r.u32()?, w: r.u32()?, h: r.u32()? };
-            let shown = self.resources.get(&id).ok_or_else(damaged)?;
-            let (width, height) = (shown.width, shown.height);
-            if view.x as u64 + view.w as u64 > width as u64 || view.y as u64 + view.h as u64 > height as u64 {
-                return Err(damaged());
-            }
-            // Put the picture back: what the Mac showed is not part of the guest's memory.
             self.screen.set_picture_size(view.w, view.h);
             self.scanout = Some((id, view));
-            self.show(Rect { x: 0, y: 0, w: width, h: height }).map_err(|_| damaged())?;
+            // Put the picture back: what the Mac showed is not part of the guest's memory. One on the GPU is put
+            // back once it has been made again.
+            if let Some(shown) = self.resources.get(&id) {
+                let (width, height) = (shown.width, shown.height);
+                if view.x as u64 + view.w as u64 > width as u64 || view.y as u64 + view.h as u64 > height as u64 {
+                    return Err(damaged());
+                }
+                self.show(Rect { x: 0, y: 0, w: width, h: height }).map_err(|_| damaged())?;
+            }
         }
         self.cursor_resource = r.u32()?;
         if r.bool()? {
@@ -99,9 +104,6 @@ impl Engine {
 
 impl VirtioGpu {
     pub(super) fn save_state(&self, w: &mut Writer) -> Result<(), String> {
-        if self.accelerated || self.vulkan {
-            return Err(NOT_3D.into());
-        }
         let regs = &self.regs;
         w.u32(regs.device_feature_select);
         w.u32(regs.driver_feature_select);
@@ -115,13 +117,17 @@ impl VirtioGpu {
         let engine = self.engine.lock().unwrap();
         w.u8(self.irq.lock().unwrap().isr);
         engine.save(w);
+        drop(engine);
+        w.bool(self.accelerated);
+        if self.accelerated {
+            let (reply, saved) = channel();
+            let _ = self.kick.send(super::Work::Save(reply));
+            w.bytes(&saved.recv_timeout(PATIENCE).map_err(|_| NO_ANSWER)??);
+        }
         Ok(())
     }
 
     pub(super) fn restore_state(&mut self, r: &mut Reader) -> Result<(), String> {
-        if self.accelerated || self.vulkan {
-            return Err(NOT_3D.into());
-        }
         let regs = &mut self.regs;
         regs.device_feature_select = r.u32()?;
         regs.driver_feature_select = r.u32()?;
@@ -132,7 +138,17 @@ impl VirtioGpu {
         let isr = r.u8()?;
         let mut engine = self.engine.lock().unwrap();
         self.irq.lock().unwrap().isr = isr;
-        engine.restore(r)
+        engine.restore(r)?;
+        drop(engine);
+        if r.bool()? != self.accelerated {
+            return Err("turn 3D acceleration back to how it was when the machine was suspended".into());
+        }
+        if self.accelerated {
+            let (reply, restored) = channel();
+            let _ = self.kick.send(super::Work::Restore(r.bytes()?.to_vec(), reply));
+            restored.recv_timeout(PATIENCE).map_err(|_| NO_ANSWER)??;
+        }
+        Ok(())
     }
 
     /// Have the worker look at every queue.

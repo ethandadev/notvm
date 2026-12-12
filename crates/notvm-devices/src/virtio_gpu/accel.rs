@@ -1,6 +1,7 @@
 //! The command set when virglrenderer is available: resources live on the host GPU, and the guest's OpenGL command
 //! streams are replayed there. The 2D commands (console, cursor) go through the same resources.
 use super::blob::{CMD_CREATE_BLOB, CMD_MAP_BLOB, CMD_UNMAP_BLOB, RESP_MAP_INFO};
+use super::journal::Context;
 use super::*;
 use crate::virgl::{Box3, ResourceArgs, Transfer, Virgl, CAPSET_VENUS};
 use notvm_core::surface::Surface;
@@ -24,9 +25,11 @@ const BIND_RENDER_TARGET: u32 = 1 << 1;
 const Y_0_TOP: u32 = 1;
 const CAPSETS: [u32; 3] = [1, 2, CAPSET_VENUS];
 
+/// A resource on the Mac's GPU: how it was made and where the guest's side of it is, which is all it takes to make
+/// it again after a suspend.
 pub(super) struct HostResource {
-    width: u32,
-    height: u32,
+    pub(super) args: ResourceArgs,
+    pub(super) backing: Vec<(u64, u32)>,
 }
 
 fn box2d(r: Rect) -> Box3 {
@@ -125,6 +128,7 @@ impl Engine {
                     self.hosted.remove(&id).ok_or(ERR_RESOURCE)?;
                 }
                 gl.resource_unref(id);
+                self.contexts.values_mut().for_each(|c| c.forget(id));
                 if self.scanout.is_some_and(|(s, _)| s == id) {
                     self.blank();
                 }
@@ -135,24 +139,17 @@ impl Engine {
                 if count > MAX_BACKING_ENTRIES || req.len() < 32 + count as usize * 16 {
                     return Err(ERR_PARAMETER);
                 }
-                let mut iov = Vec::with_capacity(count as usize);
-                for i in 0..count as usize {
-                    let (addr, len) = (le64(req, 32 + i * 16), le32(req, 40 + i * 16) as usize);
-                    if !self.ram.contains(addr, len) {
-                        return Err(ERR_PARAMETER);
-                    }
-                    // SAFETY: the range was just checked to be inside guest RAM.
-                    let base = unsafe { self.ram.host_ptr().add((addr - self.ram.base) as usize) };
-                    iov.push(libc::iovec { iov_base: base as *mut libc::c_void, iov_len: len });
-                }
-                if !self.hosted.contains_key(&id) {
-                    return Err(ERR_RESOURCE);
-                }
+                let backing: Vec<(u64, u32)> =
+                    (0..count as usize).map(|i| (le64(req, 32 + i * 16), le32(req, 40 + i * 16))).collect();
+                let iov = self.iovecs(&backing).ok_or(ERR_PARAMETER)?;
+                let resource = self.hosted.get_mut(&id).ok_or(ERR_RESOURCE)?;
                 // SAFETY: the entries are in guest RAM, which outlives the renderer's thread's use of the device.
-                ok(unsafe { gl.attach(id, iov) }, ERR_UNSPEC)
+                ok(unsafe { gl.attach(id, iov) }, ERR_UNSPEC)?;
+                resource.backing = backing;
+                Ok(())
             }
             CMD_DETACH_BACKING => {
-                self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
+                self.hosted.get_mut(&id).ok_or(ERR_RESOURCE)?.backing.clear();
                 gl.detach(id);
                 Ok(())
             }
@@ -166,7 +163,7 @@ impl Engine {
                     return Ok(());
                 }
                 let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
-                let view = area.clip(r.width, r.height);
+                let view = area.clip(r.args.width, r.args.height);
                 // As in 2D: a page flip must not blank the screen first.
                 if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
                     self.blank();
@@ -198,7 +195,7 @@ impl Engine {
                     level: 0,
                     stride: 0,
                     layer_stride: 0,
-                    area: box2d(area.clip(r.width, r.height)),
+                    area: box2d(area.clip(r.args.width, r.args.height)),
                     offset,
                 };
                 ok(gl.upload(t), ERR_PARAMETER)
@@ -234,28 +231,41 @@ impl Engine {
                 if le32(req, 28) & 0xff == CAPSET_VENUS {
                     ok(gl.vulkan_context_create(context, name), ERR_CONTEXT)
                 } else {
-                    ok(gl.context_create(context, name), ERR_CONTEXT)
+                    ok(gl.context_create(context, name), ERR_CONTEXT)?;
+                    self.contexts.insert(context, Context::new(name));
+                    Ok(())
                 }
             }
             CMD_CTX_DESTROY => {
                 gl.context_destroy(context);
+                self.contexts.remove(&context);
                 // Its fences will never be reported now.
                 self.release(|held| held.0 == context);
                 Ok(())
             }
             CMD_CTX_ATTACH => {
                 gl.context_attach(context, id);
+                if let Some(c) = self.contexts.get_mut(&context) {
+                    c.attached.insert(id);
+                }
                 Ok(())
             }
             CMD_CTX_DETACH => {
                 gl.context_detach(context, id);
+                if let Some(c) = self.contexts.get_mut(&context) {
+                    c.attached.remove(&id);
+                }
                 Ok(())
             }
             CMD_SUBMIT_3D => {
                 let size = le32(req, 24) as usize;
                 let bytes = req.get(32..32 + size).ok_or(ERR_PARAMETER)?;
                 let mut words: Vec<u32> = bytes.chunks(4).map(|c| le32(c, 0)).collect();
-                ok(gl.submit(context, &mut words), ERR_UNSPEC)
+                ok(gl.submit(context, &mut words), ERR_UNSPEC)?;
+                if let Some(c) = self.contexts.get_mut(&context) {
+                    c.record(&words);
+                }
+                Ok(())
             }
             CMD_UPDATE_CURSOR => {
                 self.host_cursor(gl, req)?;
@@ -269,6 +279,20 @@ impl Engine {
             CMD_UNMAP_BLOB => self.unmap_blob(id),
             _ => Err(ERR_UNSPEC),
         }
+    }
+
+    /// The renderer's view of pieces of guest memory, if they are all inside it.
+    pub(super) fn iovecs(&self, backing: &[(u64, u32)]) -> Option<Vec<libc::iovec>> {
+        backing
+            .iter()
+            .map(|&(address, len)| {
+                self.ram.contains(address, len as usize).then(|| {
+                    // SAFETY: the range was just checked to be inside guest RAM.
+                    let base = unsafe { self.ram.host_ptr().add((address - self.ram.base) as usize) };
+                    libc::iovec { iov_base: base as *mut libc::c_void, iov_len: len as usize }
+                })
+            })
+            .collect()
     }
 
     /// Stop showing the scanout, including frames of it still on their way.
@@ -285,14 +309,14 @@ impl Engine {
         if !gl.resource_create(args) {
             return Err(ERR_PARAMETER);
         }
-        let r = HostResource { width: args.width, height: args.height };
+        let r = HostResource { args, backing: Vec::new() };
         self.hosted.insert(args.handle, r);
         Ok(())
     }
 
     /// Show the scanout resource as a whole frame, which stays on the GPU all the way to the window. False if the
     /// shown part is not the size of the window's picture, which that path does not do.
-    fn hand_over(&mut self, gl: &mut Virgl) -> Result<bool, u32> {
+    pub(super) fn hand_over(&mut self, gl: &mut Virgl) -> Result<bool, u32> {
         let Some((id, view)) = self.scanout else { return Ok(false) };
         if (view.w, view.h) != self.screen.picture_size() {
             return Ok(false);
@@ -331,10 +355,10 @@ impl Engine {
     }
 
     /// Read the changed part of the scanout resource back from the GPU into the window's picture.
-    fn present(&mut self, gl: &mut Virgl, area: Rect) -> Result<(), u32> {
+    pub(super) fn present(&mut self, gl: &mut Virgl, area: Rect) -> Result<(), u32> {
         let Some((id, view)) = self.scanout else { return Ok(()) };
         let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
-        let area = area.clip(r.width, r.height);
+        let area = area.clip(r.args.width, r.args.height);
         let (x0, y0) = (area.x.max(view.x), area.y.max(view.y));
         let (x1, y1) = ((area.x + area.w).min(view.x + view.w), (area.y + area.h).min(view.y + view.h));
         if x0 >= x1 || y0 >= y1 || (x1 - x0) > MAX_SIDE || (y1 - y0) > MAX_SIDE {
@@ -366,7 +390,7 @@ impl Engine {
             return Ok(());
         }
         let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
-        if r.width != CURSOR_SIZE || r.height != CURSOR_SIZE {
+        if r.args.width != CURSOR_SIZE || r.args.height != CURSOR_SIZE {
             return Err(ERR_PARAMETER);
         }
         let mut pixels = vec![0u32; (CURSOR_SIZE * CURSOR_SIZE) as usize];

@@ -2,9 +2,6 @@
 //! renderer cannot be asked for its state, and a suspended machine must get it back: the objects that still exist,
 //! and the newest of each thing that has been set. Drawing is not kept; its results are in the resources.
 
-// Wired into the adapter by the next commit.
-#![allow(dead_code)]
-
 use notvm_core::state::{damaged, Reader, Writer};
 use std::collections::{BTreeMap, BTreeSet};
 
