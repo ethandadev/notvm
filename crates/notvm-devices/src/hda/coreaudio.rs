@@ -1,6 +1,10 @@
 //! Playback through CoreAudio's Audio Queue. One thread takes samples from the sound card at the speed of the
 //! stream, by its own clock; another opens and closes the output, which can be slow; the queue's callback plays what
 //! has been taken. The guest therefore never waits for the Mac's output.
+//!
+//! Recording is the same the other way round: the queue's callback collects what the microphone hears, and a thread
+//! hands it to the card at the speed of the stream, silence where there is none. The input is only opened while the
+//! guest records, so the Mac's microphone indicator means what it says.
 use super::{Command, Format, State};
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -39,12 +43,22 @@ struct Buffer {
 }
 
 type Callback = extern "C" fn(*mut c_void, Queue, *mut Buffer);
+type InputCallback = extern "C" fn(*mut c_void, Queue, *mut Buffer, *const c_void, u32, *const c_void);
 
 #[link(name = "AudioToolbox", kind = "framework")]
 extern "C" {
     fn AudioQueueNewOutput(
         format: *const Description,
         callback: Callback,
+        user_data: *mut c_void,
+        run_loop: *const c_void,
+        mode: *const c_void,
+        flags: u32,
+        queue: *mut Queue,
+    ) -> i32;
+    fn AudioQueueNewInput(
+        format: *const Description,
+        callback: InputCallback,
         user_data: *mut c_void,
         run_loop: *const c_void,
         mode: *const c_void,
@@ -89,10 +103,9 @@ extern "C" fn fill(user_data: *mut c_void, queue: Queue, buffer: *mut Buffer) {
     }
 }
 
-/// An output playing from `ring`, or `None` if the Mac cannot play this.
-fn open(ring: &Arc<Ring>, format: Format) -> Option<Queue> {
+fn describe(format: Format) -> Description {
     let frame = format.channels * 2;
-    let description = Description {
+    Description {
         sample_rate: format.rate as f64,
         format_id: u32::from_be_bytes(*b"lpcm"),
         // Signed integers, packed.
@@ -103,7 +116,59 @@ fn open(ring: &Arc<Ring>, format: Format) -> Option<Queue> {
         channels_per_frame: format.channels,
         bits_per_channel: 16,
         reserved: 0,
-    };
+    }
+}
+
+extern "C" fn collect(
+    user_data: *mut c_void,
+    queue: Queue,
+    buffer: *mut Buffer,
+    _start: *const c_void,
+    _packets: u32,
+    _descriptions: *const c_void,
+) {
+    // SAFETY: `user_data` is the ring `listen` was given, which outlives the queue; the buffer is the queue's own,
+    // with `size` bytes heard.
+    unsafe {
+        let ring = &*(user_data as *const Ring);
+        let heard = std::slice::from_raw_parts((*buffer).data, (*buffer).size as usize);
+        ring.lock().unwrap().extend(heard);
+        AudioQueueEnqueueBuffer(queue, buffer, 0, std::ptr::null());
+    }
+}
+
+/// An input recording into `ring`, or `None` if the Mac cannot. macOS asks the user the first time.
+fn listen(ring: &Arc<Ring>, format: Format) -> Option<Queue> {
+    let description = describe(format);
+    let user_data = Arc::as_ptr(ring) as *mut c_void;
+    let mut queue = std::ptr::null_mut();
+    let null = std::ptr::null();
+    // SAFETY: the description is complete, and the queue is disposed of before `ring` can be dropped.
+    unsafe {
+        if AudioQueueNewInput(&description, collect, user_data, null, null, 0, &mut queue) != 0 {
+            return None;
+        }
+        for _ in 0..BUFFERS {
+            let mut buffer = std::ptr::null_mut();
+            if AudioQueueAllocateBuffer(queue, FRAMES * format.channels * 2, &mut buffer) != 0
+                || AudioQueueEnqueueBuffer(queue, buffer, 0, null) != 0
+            {
+                AudioQueueDispose(queue, 1);
+                return None;
+            }
+        }
+        if AudioQueueStart(queue, null) != 0 {
+            AudioQueueDispose(queue, 1);
+            return None;
+        }
+    }
+    Some(queue)
+}
+
+/// An output playing from `ring`, or `None` if the Mac cannot play this.
+fn open(ring: &Arc<Ring>, format: Format) -> Option<Queue> {
+    let frame = format.channels * 2;
+    let description = describe(format);
     let user_data = Arc::as_ptr(ring) as *mut c_void;
     let mut queue = std::ptr::null_mut();
     let null = std::ptr::null();
@@ -129,10 +194,7 @@ fn open(ring: &Arc<Ring>, format: Format) -> Option<Queue> {
 }
 
 fn close(output: &mut Option<(Queue, Format)>) {
-    if let Some((queue, _)) = output.take() {
-        // SAFETY: made by `open`, and disposed of once. Returns when the callback has stopped.
-        unsafe { AudioQueueDispose(queue, 1) };
-    }
+    close_queue(output.take().map(|(queue, _)| queue));
 }
 
 /// Open and close the output as streams come and go.
@@ -147,7 +209,7 @@ fn run_output(ring: Arc<Ring>, commands: Receiver<Command>) {
             None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match command {
-            Ok(Command::Play(format)) => {
+            Ok(Command::Start(format)) => {
                 stopped = None;
                 if output.is_none_or(|(_, open_as)| open_as != format) {
                     close(&mut output);
@@ -197,13 +259,13 @@ pub fn spawn(state: Arc<Mutex<State>>, commands: Receiver<Command>) {
                 None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match command {
-                Ok(Command::Play(format)) => {
+                Ok(Command::Start(format)) => {
                     let mut ring = ring.lock().unwrap();
                     if ring.is_empty() {
                         ring.resize(CUSHION * millisecond(format), 0);
                     }
                     playing = Some(Playing { format, since: Instant::now(), taken: 0 });
-                    let _ = to_output.send(Command::Play(format));
+                    let _ = to_output.send(Command::Start(format));
                 }
                 Ok(Command::Stop) => {
                     playing = None;
@@ -229,4 +291,78 @@ pub fn spawn(state: Arc<Mutex<State>>, commands: Receiver<Command>) {
             }
         }
     });
+}
+
+/// A tone in place of the microphone, for trying a guest without listening to the room.
+fn tone(samples: &mut [u8], format: Format, from: u64) {
+    let frame = format.channels as usize * 2;
+    for (i, samples) in samples.chunks_exact_mut(frame).enumerate() {
+        let turns = (from + i as u64) as f64 * 440.0 / format.rate as f64;
+        let value = ((turns * std::f64::consts::TAU).sin() * 8000.0) as i16;
+        samples.chunks_exact_mut(2).for_each(|s| s.copy_from_slice(&value.to_le_bytes()));
+    }
+}
+
+/// Start the thread that records what the card is told to.
+pub fn spawn_capture(state: Arc<Mutex<State>>, commands: Receiver<Command>) {
+    std::thread::spawn(move || {
+        let ring = Arc::new(Ring::default());
+        let test = std::env::var_os("NOTVM_TEST_CAPTURE").is_some();
+        let mut input: Option<Queue> = None;
+        let mut recording: Option<Playing> = None;
+        loop {
+            let command = match recording {
+                Some(_) => commands.recv_timeout(Duration::from_millis(5)),
+                None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match command {
+                Ok(Command::Start(format)) => {
+                    ring.lock().unwrap().clear();
+                    if !test {
+                        input = listen(&ring, format);
+                        if input.is_none() {
+                            eprintln!("[notvm] cannot record from this Mac");
+                        }
+                    }
+                    recording = Some(Playing { format, since: Instant::now(), taken: 0 });
+                }
+                Ok(Command::Stop) => {
+                    recording = None;
+                    close_queue(input.take());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            let Some(stream) = &mut recording else { continue };
+            let Format { rate, channels } = stream.format;
+            let due = (stream.since.elapsed().as_secs_f64() * rate as f64) as u64;
+            let frames = (due - stream.taken).min(rate as u64 / 10) as usize;
+            let mut samples = vec![0; frames * channels as usize * 2];
+            if test {
+                tone(&mut samples, stream.format, stream.taken);
+            } else {
+                let mut ring = ring.lock().unwrap();
+                // A CUSHION behind the microphone, so that its buffers arriving in lumps leaves no gaps.
+                let millisecond = millisecond(stream.format);
+                if ring.len() > MOST * millisecond {
+                    let excess = ring.len() - KEPT * millisecond;
+                    ring.drain(..excess / (channels as usize * 2) * (channels as usize * 2));
+                }
+                let ready = ring.len().min(samples.len());
+                for (to, from) in samples.iter_mut().zip(ring.drain(..ready)) {
+                    *to = from;
+                }
+            }
+            stream.taken = due;
+            state.lock().unwrap().push(&mut samples);
+        }
+        close_queue(input);
+    });
+}
+
+fn close_queue(queue: Option<Queue>) {
+    if let Some(queue) = queue {
+        // SAFETY: made by `open` or `listen`, and disposed of once. Returns when the callback has stopped.
+        unsafe { AudioQueueDispose(queue, 1) };
+    }
 }
