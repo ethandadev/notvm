@@ -1,10 +1,12 @@
-//! The codec behind the controller: one converter feeding one built-in speaker. It identifies itself as a Realtek
-//! ALC269, the usual part in a laptop.
+//! The codec behind the controller: one converter feeding one built-in speaker and, if the machine has one, a
+//! built-in microphone feeding another. It identifies itself as a Realtek ALC269, the usual part in a laptop.
 
 const ROOT: u32 = 0;
 const FUNCTION_GROUP: u32 = 1;
 const CONVERTER: u32 = 2;
 const SPEAKER: u32 = 3;
+const RECORDER: u32 = 4;
+const MICROPHONE: u32 = 5;
 
 /// The loudest gain step, which is 0 dB. Each step below is 1 dB.
 const FULL: u8 = 0x4a;
@@ -16,15 +18,62 @@ pub struct Codec {
     format: u16,
     stream: u8,
     pin_control: u8,
+    /// The capture side, on a machine that has a microphone.
+    microphone: Option<Capture>,
+}
+
+struct Capture {
+    gain: [u8; 2],
+    format: u16,
+    stream: u8,
+    pin_control: u8,
 }
 
 impl Default for Codec {
     fn default() -> Codec {
-        Codec { gain: [FULL; 2], format: 0x11, stream: 0, pin_control: 0 }
+        Codec { gain: [FULL; 2], format: 0x11, stream: 0, pin_control: 0, microphone: None }
     }
 }
 
 impl Codec {
+    pub fn new(microphone: bool) -> Codec {
+        let capture = Capture { gain: [FULL; 2], format: 0x11, stream: 0, pin_control: 0 };
+        Codec { microphone: microphone.then_some(capture), ..Codec::default() }
+    }
+
+    /// The verbs of the capture side's two widgets; `None` for any other.
+    fn capture_verb(&mut self, node: u32, command: u32) -> Option<u32> {
+        let capture = self.microphone.as_mut()?;
+        let (long, short) = ((command >> 8) & 0xfff, (command >> 16) & 0xf);
+        let (byte, word) = (command as u8, command as u16);
+        match (node, short) {
+            (RECORDER, 0x2) => capture.format = word,
+            (RECORDER, 0xa) => return Some(capture.format as u32),
+            // The amplifier is on the converter's input.
+            (RECORDER, 0x3) if word & 1 << 14 != 0 => {
+                for (side, bit) in [(0, 1 << 13), (1, 1 << 12)] {
+                    if word & bit != 0 {
+                        capture.gain[side] = byte;
+                    }
+                }
+            }
+            (RECORDER, 0xb) => return Some(capture.gain[(word & 1 << 13 == 0) as usize] as u32),
+            _ => match (node, long) {
+                // What the converter listens to.
+                (RECORDER, 0xf02) => return Some(MICROPHONE),
+                (RECORDER, 0xf06) => return Some(capture.stream as u32),
+                (RECORDER, 0x706) => capture.stream = byte,
+                (MICROPHONE, 0xf07) => return Some(capture.pin_control as u32),
+                (MICROPHONE, 0x707) => capture.pin_control = byte,
+                // A microphone fixed inside the machine.
+                (MICROPHONE, 0xf1c) => return Some(0x90a6_0130),
+                (RECORDER | MICROPHONE, 0xf00) => return Some(self.parameter(node, byte)),
+                _ => return None,
+            },
+        }
+        Some(0)
+    }
+
     /// Answer one command from the controller.
     pub fn verb(&mut self, command: u32) -> u32 {
         // Only codec 0 exists.
@@ -34,6 +83,9 @@ impl Codec {
         let node = (command >> 20) & 0x7f;
         let (long, short) = ((command >> 8) & 0xfff, (command >> 16) & 0xf);
         let (byte, word) = (command as u8, command as u16);
+        if let Some(answer) = self.capture_verb(node, command) {
+            return answer;
+        }
         // Verbs of four bits carry sixteen bits of payload, the others twelve and eight.
         match short {
             0x2 if node == CONVERTER => self.format = word,
@@ -67,9 +119,19 @@ impl Codec {
         match (node, id) {
             (ROOT, 0x00) => 0x10ec_0269,
             (ROOT, 0x02) => 0x0010_0100,
-            // One function group at node 1; two widgets from node 2.
+            // One function group at node 1; its widgets from node 2.
             (ROOT, 0x04) => FUNCTION_GROUP << 16 | 1,
-            (FUNCTION_GROUP, 0x04) => CONVERTER << 16 | 2,
+            (FUNCTION_GROUP, 0x04) => CONVERTER << 16 | if self.microphone.is_some() { 4 } else { 2 },
+            // A stereo input converter with a volume control, formats of its own and one input, and its pin.
+            (RECORDER, 0x09) => 0x0010_051b,
+            (RECORDER, 0x0a) => 0x0002_0060,
+            (RECORDER, 0x0b) => 1,
+            (RECORDER, 0x0d) => 1 << 31 | 3 << 16 | (FULL as u32) << 8 | FULL as u32,
+            (RECORDER, 0x0e) => 1,
+            (RECORDER, 0x0f) => 0x0000_000f,
+            (MICROPHONE, 0x09) => 0x0040_0001,
+            // The pin can take an input.
+            (MICROPHONE, 0x0c) => 0x20,
             // The amplifier range for what has none of its own. Linux asks it for the PC beeper's slider, and without
             // one the whole mixer fails to load.
             (FUNCTION_GROUP, 0x0d) => 1 << 31 | 3 << 16 | (FULL as u32) << 8 | FULL as u32,
@@ -92,21 +154,32 @@ impl Codec {
         }
     }
 
+    /// Apply the guest's recording level to 16-bit stereo samples from the microphone.
+    pub fn apply_capture_volume(&self, samples: &mut [u8]) {
+        if let Some(capture) = &self.microphone {
+            scale(capture.gain, samples);
+        }
+    }
+
     /// Apply the guest's volume to 16-bit stereo samples.
     pub fn apply_volume(&self, samples: &mut [u8]) {
-        let scale = self.gain.map(|g| {
-            if g & MUTE != 0 {
-                0.0
-            } else {
-                10f32.powf((g & 0x7f).min(FULL) as f32 / 20.0 - FULL as f32 / 20.0)
-            }
-        });
-        if scale == [1.0; 2] {
-            return;
+        scale(self.gain, samples);
+    }
+}
+
+fn scale(gain: [u8; 2], samples: &mut [u8]) {
+    let scale = gain.map(|g| {
+        if g & MUTE != 0 {
+            0.0
+        } else {
+            10f32.powf((g & 0x7f).min(FULL) as f32 / 20.0 - FULL as f32 / 20.0)
         }
-        for (i, sample) in samples.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-            let value = i16::from_le_bytes(*sample) as f32 * scale[i % 2];
-            *sample = (value as i16).to_le_bytes();
-        }
+    });
+    if scale == [1.0; 2] {
+        return;
+    }
+    for (i, sample) in samples.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let value = i16::from_le_bytes(*sample) as f32 * scale[i % 2];
+        *sample = (value as i16).to_le_bytes();
     }
 }
