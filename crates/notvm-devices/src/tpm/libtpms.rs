@@ -75,9 +75,15 @@ extern "C" fn nvram_store(data: *const u8, len: u32, _tpm: u32, name: *const c_c
     let blob = unsafe { std::slice::from_raw_parts(data, len as usize) }.to_vec();
     let mut state = STATE.lock().unwrap();
     if let Some(file) = &state.file {
-        // Written beside and renamed over, so that a crash leaves the old state or the new one.
+        // Written beside and renamed over, so that a crash or a power cut leaves the old state or the new one.
         let new = file.with_extension("tpm-new");
-        if let Err(e) = std::fs::write(&new, &blob).and_then(|()| std::fs::rename(&new, file)) {
+        let write = || {
+            let mut out = std::fs::File::create(&new)?;
+            std::io::Write::write_all(&mut out, &blob)?;
+            out.sync_all()?;
+            std::fs::rename(&new, file)
+        };
+        if let Err(e) = write() {
             eprintln!("tpm: cannot save {}: {e}", file.display());
             return TPM_FAIL;
         }

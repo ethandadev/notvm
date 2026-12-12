@@ -408,7 +408,7 @@ impl Nvme {
             op @ (0x01 | 0x02) => {
                 let slba = Self::qw(cmd, 10);
                 let nlb = (Self::dw(cmd, 12) & 0xffff) as u64 + 1;
-                if Self::dw(cmd, 1) != 1 || slba + nlb > self.blocks {
+                if Self::dw(cmd, 1) != 1 || slba.checked_add(nlb).is_none_or(|end| end > self.blocks) {
                     return (0, SC_LBA_RANGE, 0);
                 }
                 let len = (nlb * LBA) as usize;
@@ -601,7 +601,9 @@ impl PciFunction for Nvme {
                 }
                 // CC.SHN: shutdown notification. Make the data durable, then report CSTS.SHST = complete.
                 if self.cc & CC_SHN != 0 {
-                    let _ = self.disk.flush();
+                    if let Err(e) = self.disk.flush() {
+                        eprintln!("notvm: cannot write the disk out: {e}");
+                    }
                     self.csts |= CSTS_SHST_COMPLETE;
                 }
             }
