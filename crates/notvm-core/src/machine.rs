@@ -123,7 +123,9 @@ impl Machine {
 
     /// Hold the machine and take what its processors and interrupt controller hold. It stays held: the caller saves
     /// the rest and ends the process, or calls [`Machine::abandon_suspend`] to carry on as before.
-    pub fn suspend(&self) -> Result<Processors, String> {
+    /// `freeze` is called once the processors are held and before the interrupt controller is read: it has to stop
+    /// whatever else raises interrupts, or one raised after the reading would be lost.
+    pub fn suspend(&self, freeze: &dyn Fn()) -> Result<Processors, String> {
         if self.suspending.swap(true, Ordering::AcqRel) {
             return Err("the machine is already being suspended".into());
         }
@@ -131,7 +133,7 @@ impl Machine {
         *self.captured.lock().unwrap() = vec![None; count];
         self.capture.store(true, Ordering::Release);
         self.pause();
-        let result = self.collect();
+        let result = self.collect(freeze);
         self.capture.store(false, Ordering::Release);
         result
     }
@@ -142,7 +144,7 @@ impl Machine {
         self.resume();
     }
 
-    fn collect(&self) -> Result<Processors, String> {
+    fn collect(&self, freeze: &dyn Fn()) -> Result<Processors, String> {
         for _ in 0..2000 {
             {
                 // Both at once: a processor still running could switch another one on.
@@ -151,6 +153,7 @@ impl Machine {
                 if captured.iter().zip(starters.iter()).all(|(state, off)| state.is_some() || off.is_some()) {
                     let cpus = captured.clone();
                     drop((captured, starters));
+                    freeze();
                     let interrupts = notvm_hv::state::save_interrupts().map_err(|e| e.to_string())?;
                     let counter = self.pause.counter().ok_or("the machine was resumed while it was being suspended")?;
                     return Ok(Processors { cpus, interrupts, counter });

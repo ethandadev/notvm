@@ -623,6 +623,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => Boot::Fresh { entry: entry.0, x0: entry.1 },
         Some(saved) => {
             let path = suspend::file_of(disk.expect("a saved state belongs to a disk"));
+            // Devices stay quiet until the interrupt controller has been put back.
+            machine.bus.freeze();
             // SAFETY: nothing runs yet, so the memory is ours alone.
             let processors = unsafe {
                 let mut memories = vec![ram.bytes()];
@@ -630,7 +632,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 saved.restore(&machine.bus, &mut memories)?
             };
             // Given up before the guest runs: it must never be used twice.
-            Boot::Saved(processors, Box::new(move || std::fs::remove_file(path).map_err(|e| e.to_string())))
+            let devices = machine.clone();
+            Boot::Saved(
+                processors,
+                Box::new(move || {
+                    std::fs::remove_file(path).map_err(|e| e.to_string())?;
+                    devices.bus.thaw();
+                    Ok(())
+                }),
+            )
         }
     };
     // What `notvm ctl … suspend` needs.
@@ -703,14 +713,14 @@ impl Suspender {
         if let Some(why) = self.refused {
             return Err(why.into());
         }
-        let processors = match machine.suspend() {
+        let processors = match machine.suspend(&|| machine.bus.freeze()) {
             Ok(p) => p,
             Err(e) => {
+                machine.bus.thaw();
                 machine.abandon_suspend();
                 return Err(e);
             }
         };
-        machine.bus.freeze();
         // SAFETY: the processors are held and the devices frozen.
         let written = unsafe {
             let mut memories: Vec<&[u8]> = vec![self.ram.bytes()];
