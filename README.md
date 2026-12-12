@@ -1,12 +1,27 @@
-<img src="docs/images/icon.png" width="96" align="right" alt="">
+<div align="center">
+
+<img src="docs/images/icon.png" width="112" alt="">
 
 # notvm
 
-Run Linux and Windows on an Apple silicon Mac, in a virtual machine that tries not to look like one.
+**A virtual machine for your Mac that thinks it's a laptop.**
 
-**[Download for macOS](https://github.com/ethandadev/notvm/releases/latest)** (free, signed and notarized)
+Run Linux and Windows on Apple silicon, in a machine that tries not to look like one.
 
-![The notvm app running a Linux machine](docs/images/app.png)
+[![Latest release](https://img.shields.io/github/v/release/ethandadev/notvm?label=release&color=6d4aff)](https://github.com/ethandadev/notvm/releases/latest)
+![macOS 26](https://img.shields.io/badge/macOS-26-1c1650)
+![Apple silicon](https://img.shields.io/badge/Apple-silicon-1c1650)
+![MIT licence](https://img.shields.io/badge/licence-MIT-ff7a59)
+
+### [Download for macOS](https://github.com/ethandadev/notvm/releases/latest)
+
+[Getting started](#getting-started) &nbsp; [Features](#what-you-can-do-with-it) &nbsp; [Speed](#speed) &nbsp; [Limits](#what-it-cant-do) &nbsp; [Developers](#for-developers)
+
+<br>
+
+<img src="docs/images/app.png" width="860" alt="The notvm app running a Linux machine">
+
+</div>
 
 The aim is a virtual machine that the system inside it takes for a real laptop. notvm is written from scratch in Rust on Apple's `Hypervisor.framework`, without QEMU or Virtualization.framework.
 
@@ -33,22 +48,33 @@ You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 
 
 ## What you can do with it
 
-- Suspend a running machine and pick it up later with everything still open.
-- Snapshot a disk before an update, or duplicate a machine.
-- Share a folder from your Mac.
-- Go full screen with ⌃⌥↩ and give the machine the whole keyboard, ⌘Tab included ([Immersive mode](docs/immersive.md)).
-- Let it use your microphone and camera. Both are off until you turn them on.
-- Run a throwaway copy that's gone when you shut it down.
-- Limit its network speed, or keep it on the efficiency cores while you work.
+<table>
+<tr>
+<td width="50%" valign="top"><b>Suspend it</b><br>Close a running machine and pick it up later with everything still open.</td>
+<td width="50%" valign="top"><b>Go back</b><br>Snapshot a disk before an update, or duplicate a whole machine.</td>
+</tr>
+<tr>
+<td valign="top"><b>Fill the screen</b><br><kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>↩</kbd> hands over the display and the whole keyboard, ⌘Tab included. <a href="docs/immersive.md">Immersive mode</a></td>
+<td valign="top"><b>Share a folder</b><br>Give the machine a folder from your Mac, read-only if you like.</td>
+</tr>
+<tr>
+<td valign="top"><b>Use your camera and mic</b><br>Both are off until you turn them on.</td>
+<td valign="top"><b>Try something risky</b><br>Run a throwaway copy that's gone when you shut it down.</td>
+</tr>
+<tr>
+<td valign="top"><b>Keep it in its place</b><br>Limit its network, or keep it on the efficiency cores while you work.</td>
+<td valign="top"><b>Change its name</b><br>ThinkPad, Dell, HP, ASUS, Framework, or whatever you type.</td>
+</tr>
+</table>
 
 Keys inside a machine's window:
 
 | Keys | |
 | --- | --- |
-| ⌘V | type the Mac's clipboard into the machine (US layout, plain text) |
-| ⌃⌘F | full screen |
-| ⌃⌘C | copy a picture of the screen |
-| ⌃⌘⌫ | Control-Alt-Delete |
+| <kbd>⌘</kbd> <kbd>V</kbd> | type the Mac's clipboard into the machine (US layout, plain text) |
+| <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>F</kbd> | full screen |
+| <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>C</kbd> | copy a picture of the screen |
+| <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>⌫</kbd> | Control-Alt-Delete |
 
 ## Speed
 
