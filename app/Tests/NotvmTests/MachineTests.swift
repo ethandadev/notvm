@@ -165,3 +165,12 @@ private func arguments(_ machine: Machine) -> [String] {
     defer { try? FileManager.default.removeItem(at: file) }
     #expect(try Installer.sha256(of: file) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 }
+
+@Test func linksNameAVerbAndAMachine() {
+    #expect(MachineLink(URL(string: "notvm://start/Debian")!) == MachineLink(URL(string: "notvm://start/Debian")!))
+    #expect(MachineLink(URL(string: "notvm://pause/My%20Mac")!)?.machine == "My Mac")
+    #expect(MachineLink(URL(string: "notvm://stop/Debian")!)?.verb == .stop)
+    #expect(MachineLink(URL(string: "notvm://format/Debian")!) == nil)
+    #expect(MachineLink(URL(string: "notvm://start")!) == nil)
+    #expect(MachineLink(URL(string: "https://start/Debian")!) == nil)
+}
