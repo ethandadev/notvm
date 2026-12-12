@@ -46,8 +46,8 @@ fn extension(width: u32, height: u32, refresh: u32) -> [u8; 128] {
     t[..3].copy_from_slice(&((clock - 1) as u32).to_le_bytes()[..3]);
     t[3] = 0x80; // preferred
     let less_one = [width, HBLANK, HFRONT, HSYNC, height, vblank, VFRONT, VSYNC];
-    for (field, value) in t[4..].chunks_exact_mut(2).zip(less_one) {
-        field.copy_from_slice(&((value - 1) as u16).to_le_bytes());
+    for (field, value) in t[4..].as_chunks_mut::<2>().0.iter_mut().zip(less_one) {
+        *field = ((value - 1) as u16).to_le_bytes();
     }
     e[28] = 0u8.wrapping_sub(e[1..28].iter().fold(0u8, |sum, &b| sum.wrapping_add(b)));
     e[127] = 0u8.wrapping_sub(e.iter().fold(0u8, |sum, &b| sum.wrapping_add(b)));
