@@ -12,7 +12,7 @@ use std::sync::Arc;
 const PAGE: u64 = 4096;
 const LBA: u64 = 512;
 const MAX_QUEUES: usize = 16; // including the admin queue (id 0)
-const MDTS: u8 = 5; // max transfer 2^5 * 4 KiB = 128 KiB
+const MDTS: u8 = 8; // max transfer 2^8 * 4 KiB = 1 MiB: fewer commands for big transfers
                     // Where the MSI-X table and its pending bits sit in BAR 0, clear of the doorbells; one vector per queue.
 const MSIX_TABLE: u64 = 0x2000;
 const MSIX_PENDING: u64 = 0x3000;
