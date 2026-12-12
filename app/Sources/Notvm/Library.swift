@@ -215,7 +215,7 @@ final class Library {
             do {
                 // The disk, and what is kept beside it.
                 try? FileManager.default.removeItem(at: picture(of: id))
-                for suffix in ["", ".nvram", ".tpm", ".snapshots"] {
+                for suffix in ["", ".nvram", ".tpm", ".suspend", ".snapshots"] {
                     let file = URL(fileURLWithPath: machine.disk + suffix)
                     if FileManager.default.fileExists(atPath: file.path) {
                         try FileManager.default.trashItem(at: file, resultingItemURL: nil)
@@ -305,6 +305,29 @@ final class Library {
     func togglePause(_ id: UUID) {
         guard let status = statuses[id] else { return }
         Task { if await ask(status.paused ? "resume" : "pause", of: id) { refresh() } }
+    }
+
+    /// Save a running machine beside its disk and end it; the next start carries on from there.
+    func suspend(_ id: UUID) {
+        // The answer comes once the machine's memory has been written, which takes a while for a large one.
+        Task { if await ask("suspend", of: id, within: 600_000) { refresh() } }
+    }
+
+    static func savedState(of disk: String) -> String { disk + ".suspend" }
+
+    func isSuspended(_ machine: Machine) -> Bool {
+        !running.contains(machine.id) && machine.disposable != true
+            && FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk))
+    }
+
+    /// Forget where a suspended machine was: its next start is a fresh one, as after cutting the power.
+    func discardSavedState(of machine: Machine) {
+        do {
+            try FileManager.default.removeItem(atPath: Self.savedState(of: machine.disk))
+        } catch {
+            problem = "Could not discard the saved state: \(error.localizedDescription)"
+        }
+        refresh()
     }
 
     func sendControlAltDelete(_ id: UUID) { Task { _ = await ask("key ctrl+alt+delete", of: id) } }
