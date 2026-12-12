@@ -36,6 +36,8 @@
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>macOS only shows the names of Wi-Fi networks to apps that may use your location. notvm does not read it.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>A running machine may record sound.</string>
+    <string>A machine that you have given the microphone may record with it.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>A machine that you have given the camera may show what it sees.</string>
 </dict>
 </plist>

@@ -7,5 +7,10 @@
     <!-- libtpms, libusb and virglrenderer come from Homebrew, signed by nobody in particular. -->
     <key>com.apple.security.cs.disable-library-validation</key>
     <true/>
+    <!-- For the machines given the microphone or the camera. -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+    <key>com.apple.security.device.camera</key>
+    <true/>
 </dict>
 </plist>
