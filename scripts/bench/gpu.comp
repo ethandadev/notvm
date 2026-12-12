@@ -1,0 +1,11 @@
+#version 450
+// Arithmetic and nothing else: each invocation does 2048 multiply-adds on four numbers.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer Data { vec4 value[]; };
+
+void main() {
+    vec4 x = value[gl_GlobalInvocationID.x];
+    for (int i = 0; i < 2048; i++)
+        x = x * 0.999999 + 0.000001;
+    value[gl_GlobalInvocationID.x] = x;
+}
