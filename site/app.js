@@ -1,93 +1,85 @@
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
-const ease = (from, to, k) => from + (to - from) * k;
 
-// The pointer, in window coordinates. It starts off to one side.
-const pointer = { x: innerWidth * 0.7, y: innerHeight * 0.3 };
-addEventListener('pointermove', (e) => { pointer.x = e.clientX; pointer.y = e.clientY; }, { passive: true });
-
-// Colour that drifts behind the hero and the last panel, and leans toward the pointer.
-// Drawn very small and stretched, which makes it soft without an expensive blur.
-const auroras = $$('.aurora').map((canvas) => ({
-  canvas, pen: canvas.getContext('2d'), strong: 'strong' in canvas.dataset, x: 0.7, y: 0.3, visible: false,
-}));
-const colours = ['154,91,255', '255,122,89', '47,155,255', '255,95,162'];
-function paint(a, t) {
-  const box = a.canvas.getBoundingClientRect();
-  const w = Math.max(1, Math.round(box.width / 12)), h = Math.max(1, Math.round(box.height / 12));
-  if (a.canvas.width !== w || a.canvas.height !== h) { a.canvas.width = w; a.canvas.height = h; }
-  a.x = ease(a.x, (pointer.x - box.left) / box.width, 0.04);
-  a.y = ease(a.y, (pointer.y - box.top) / box.height, 0.04);
-  a.pen.clearRect(0, 0, w, h);
-  colours.forEach((colour, i) => {
-    const follow = i === 0;
-    const x = (follow ? a.x : 0.5 + 0.42 * Math.sin(t * (0.11 + i * 0.03) + i * 2)) * w;
-    const y = (follow ? a.y : 0.32 + 0.24 * Math.cos(t * (0.13 + i * 0.02) + i)) * h;
-    const r = Math.max(w, h) * (follow ? 0.3 : 0.38);
-    const glow = a.pen.createRadialGradient(x, y, 0, x, y, r);
-    glow.addColorStop(0, `rgba(${colour},${a.strong ? 0.85 : 0.5})`);
-    glow.addColorStop(1, `rgba(${colour},0)`);
-    a.pen.fillStyle = glow;
-    a.pen.fillRect(0, 0, w, h);
-  });
+// A value that is pulled toward its target like a weight on a spring, so it never starts or
+// stops abruptly. It is stepped in real time, so it moves the same at 60 Hz and 120 Hz.
+function spring(start = 0, stiffness = 170, damping = 24) {
+  return {
+    at: start, to: start, speed: 0,
+    step(dt) {
+      for (let left = dt; left > 0; left -= 0.004) {
+        const h = Math.min(left, 0.004);
+        this.speed += ((this.to - this.at) * stiffness - this.speed * damping) * h;
+        this.at += this.speed * h;
+      }
+      return this.at;
+    },
+    jump(value) { this.at = this.to = value; this.speed = 0; },
+  };
 }
 
+// The pointer, in window coordinates.
+const pointer = { x: innerWidth / 2, y: innerHeight * 0.4, seen: false };
+addEventListener('pointermove', (e) => { pointer.x = e.clientX; pointer.y = e.clientY; pointer.seen = true; }, { passive: true });
+
 // The laptop leans toward the pointer and stands up straighter as you scroll to it.
-const laptop = $('.laptop'), screen = $('.screen');
-const tilt = { x: 0, y: 0 };
-function lean() {
-  const box = screen.getBoundingClientRect();
-  if (box.bottom < 0 || box.top > innerHeight) return;
-  const dx = (pointer.x - (box.left + box.width / 2)) / innerWidth;
-  const dy = (pointer.y - (box.top + box.height / 2)) / innerHeight;
+// It is measured on the stage around it, which does not move, so it cannot chase itself.
+const stage = $('.stage'), laptop = $('.laptop'), screen = $('.screen');
+const tiltX = spring(20, 90, 19), tiltY = spring(0, 90, 19), size = spring(0.9, 90, 19);
+function lean(dt) {
+  const box = stage.getBoundingClientRect();
+  if (box.bottom < -50 || box.top > innerHeight + 50) return;
+  const dx = pointer.seen ? (pointer.x - (box.left + box.width / 2)) / innerWidth : 0;
+  const dy = pointer.seen ? (pointer.y - (box.top + box.height / 2)) / innerHeight : 0;
   const near = Math.min(1, Math.max(0, (innerHeight - box.top) / (innerHeight * 0.85)));
-  tilt.x = ease(tilt.x, -dy * 7 + (1 - near) * 22, 0.08);
-  tilt.y = ease(tilt.y, dx * 11, 0.08);
-  laptop.style.transform = `rotateX(${tilt.x}deg) rotateY(${tilt.y}deg) scale(${0.9 + near * 0.1})`;
+  tiltX.to = -dy * 6 + (1 - near) * 20;
+  tiltY.to = dx * 9;
+  size.to = 0.9 + near * 0.1;
+  laptop.style.transform = `rotateX(${tiltX.step(dt)}deg) rotateY(${tiltY.step(dt)}deg) scale(${size.step(dt)})`;
   screen.style.setProperty('--gx', `${pointer.x - box.left}px`);
   screen.style.setProperty('--gy', `${pointer.y - box.top}px`);
 }
 
-// The lens: a wobbling drop that follows the pointer and shows what is underneath.
-const lens = $('.lens'), truth = $('.truth'), flip = $('.flip');
-const drop = { x: 0, y: 0, r: 0, inside: false, everything: false, tx: 0, ty: 0 };
+// The lens: a drop of glass that follows the pointer and shows what is underneath. It
+// stretches the way it is moving, and swells into being rather than appearing.
+const lens = $('.lens'), truth = $('.truth'), droplet = $('.droplet'), flip = $('.flip');
+const dropX = spring(0, 210, 26), dropY = spring(0, 210, 26), dropR = spring(0, 150, 19);
+let inside = false, everything = false;
 function aim(e) {
   const box = lens.getBoundingClientRect();
-  drop.tx = e.clientX - box.left;
-  drop.ty = e.clientY - box.top;
-  if (!drop.inside && drop.r < 2) { drop.x = drop.tx; drop.y = drop.ty; }
-  drop.inside = true;
+  const x = e.clientX - box.left, y = e.clientY - box.top;
+  if (dropR.at < 4) { dropX.jump(x); dropY.jump(y); }
+  dropX.to = x;
+  dropY.to = y;
+  inside = true;
 }
 lens.addEventListener('pointermove', aim);
 lens.addEventListener('pointerdown', aim);
-lens.addEventListener('pointerleave', () => { drop.inside = false; });
-lens.addEventListener('pointercancel', () => { drop.inside = false; });
+for (const leaving of ['pointerleave', 'pointercancel']) lens.addEventListener(leaving, () => { inside = false; });
+lens.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') inside = false; });
 flip.addEventListener('click', () => {
-  drop.everything = !drop.everything;
-  flip.setAttribute('aria-pressed', drop.everything);
-  flip.textContent = drop.everything ? 'Put the disguise back on' : 'Show everything underneath';
-  truth.setAttribute('aria-hidden', !drop.everything);
-  $('.machine').setAttribute('aria-hidden', drop.everything);
-  if (calm) truth.style.clipPath = drop.everything ? 'none' : '';
-  else if (!drop.inside) { drop.x = drop.tx = lens.clientWidth / 2; drop.y = drop.ty = lens.clientHeight / 2; }
+  everything = !everything;
+  flip.setAttribute('aria-pressed', everything);
+  flip.textContent = everything ? 'Put the disguise back on' : 'Show everything underneath';
+  truth.setAttribute('aria-hidden', !everything);
+  $('.machine').setAttribute('aria-hidden', everything);
+  if (calm) truth.style.clipPath = everything ? 'none' : '';
+  else if (!inside && dropR.at < 4) { dropX.jump(lens.clientWidth / 2); dropY.jump(lens.clientHeight / 2); }
 });
-function ripple(t) {
-  const full = Math.hypot(lens.clientWidth, lens.clientHeight) * 1.1;
-  const target = drop.everything ? full : drop.inside ? Math.min(175, lens.clientWidth * 0.3) : 0;
-  const vx = drop.tx - drop.x, vy = drop.ty - drop.y;
-  drop.x += vx * 0.16;
-  drop.y += vy * 0.16;
-  drop.r = ease(drop.r, target, 0.11);
-  if (drop.r < 1) { truth.style.clipPath = 'circle(0 at 50% 50%)'; return; }
-  const speed = Math.min(0.35, Math.hypot(vx, vy) / 300), heading = Math.atan2(vy, vx);
-  const points = [];
-  for (let i = 0; i < 48; i++) {
-    const a = (i / 48) * Math.PI * 2;
-    const wobble = 1 + 0.05 * Math.sin(3 * a + t * 3) + 0.035 * Math.sin(5 * a - t * 4) + speed * Math.cos(2 * (a - heading));
-    points.push(`${drop.x + Math.cos(a) * drop.r * wobble}px ${drop.y + Math.sin(a) * drop.r * wobble}px`);
-  }
-  truth.style.clipPath = `polygon(${points.join(',')})`;
+function ripple(dt) {
+  const radius = Math.min(150, lens.clientWidth * 0.28);
+  dropR.to = everything ? Math.hypot(lens.clientWidth, lens.clientHeight) * 1.05 : inside ? radius : 0;
+  const x = dropX.step(dt), y = dropY.step(dt), r = Math.max(0, dropR.step(dt));
+  const stretchX = Math.min(0.22, Math.abs(dropX.speed) / 6000), stretchY = Math.min(0.22, Math.abs(dropY.speed) / 6000);
+  const wide = 1 + stretchX - stretchY * 0.5, tall = 1 + stretchY - stretchX * 0.5;
+  truth.style.clipPath = r < 1 ? 'circle(0 at 50% 50%)' : `ellipse(${r * wide}px ${r * tall}px at ${x}px ${y}px)`;
+  // The rim is one circle that is moved and scaled, so the glass is only shaped once. It
+  // fades away as the view underneath takes over the whole card.
+  const half = droplet.offsetWidth / 2;
+  droplet.style.translate = `${x - half}px ${y - half}px`;
+  droplet.style.scale = `${(r * wide) / half} ${(r * tall) / half}`;
+  droplet.style.opacity = r < 4 ? 0 : Math.max(0, 1 - Math.max(0, r - radius) / radius);
 }
 
 // One highlight per group that flows to whatever is pointed at or focused.
@@ -113,16 +105,32 @@ for (const group of $$('.glide')) {
   group.addEventListener('focusout', () => move(null));
 }
 
-// Buttons that are drawn toward the pointer and fill from where it enters.
-for (const button of $$('.magnet')) {
+// Buttons that are drawn a little toward the pointer, and spring back.
+const magnets = $$('.magnet').map((button) => {
+  const magnet = { button, x: spring(0, 200, 17), y: spring(0, 200, 17) };
   button.addEventListener('pointermove', (e) => {
+    // Measured from where the button rests, not where it has been pulled to.
     const box = button.getBoundingClientRect();
-    const x = e.clientX - box.left, y = e.clientY - box.top;
-    button.style.setProperty('--x', `${x}px`);
-    button.style.setProperty('--y', `${y}px`);
-    if (!calm) button.style.translate = `${(x - box.width / 2) * 0.18}px ${(y - box.height / 2) * 0.3}px`;
+    magnet.x.to = (e.clientX - (box.left + box.width / 2 - magnet.x.at)) * 0.18;
+    magnet.y.to = (e.clientY - (box.top + box.height / 2 - magnet.y.at)) * 0.28;
   });
-  button.addEventListener('pointerleave', () => { button.style.translate = ''; });
+  button.addEventListener('pointerleave', () => { magnet.x.to = magnet.y.to = 0; });
+  return magnet;
+});
+function pull(dt) {
+  for (const { button, x, y } of magnets) button.style.translate = `${x.step(dt)}px ${y.step(dt)}px`;
+}
+
+// A soft light on each pane of glass, where the pointer is.
+const panes = $$('.glass:not(.droplet)');
+function light() {
+  if (!pointer.seen) return;
+  for (const pane of panes) {
+    const box = pane.getBoundingClientRect();
+    if (box.bottom < 0 || box.top > innerHeight) continue;
+    pane.style.setProperty('--mx', `${pointer.x - box.left}px`);
+    pane.style.setProperty('--my', `${pointer.y - box.top}px`);
+  }
 }
 
 // The sliding pill: its two edges move at different speeds, so it stretches as it travels.
@@ -224,19 +232,15 @@ place();
 addEventListener('resize', place);
 document.fonts.ready.then(place);
 
-const watch = new IntersectionObserver((entries) => {
-  for (const e of entries) auroras.find((a) => a.canvas === e.target).visible = e.isIntersecting;
-});
-auroras.forEach((a) => watch.observe(a.canvas));
-
-if (calm) {
-  auroras.forEach((a) => paint(a, 4));
-} else {
-  const frame = (ms) => {
-    const t = ms / 1000;
-    for (const a of auroras) if (a.visible) paint(a, t);
-    lean();
-    ripple(t);
+if (!calm) {
+  let last = performance.now();
+  const frame = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    lean(dt);
+    ripple(dt);
+    pull(dt);
+    light();
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
