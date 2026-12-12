@@ -14,6 +14,9 @@ const TPM_FAIL: u32 = 9;
 /// What the load callback answers when there is nothing saved: manufacture a new TPM.
 const TPM_RETRY: u32 = 0x800;
 const VERSION_2: c_int = 1;
+/// Kinds of state, as `TPMLIB_GetState` and `TPMLIB_SetState` name them.
+const PERMANENT_STATE: c_int = 1 << 0;
+const VOLATILE_STATE: c_int = 1 << 1;
 /// The one of the library's blobs that outlives a power cycle.
 const PERMANENT: &[u8] = b"permall";
 
@@ -87,8 +90,15 @@ extern "C" fn nvram_delete(_tpm: u32, _name: *const c_char, _must_exist: u8) -> 
     TPM_SUCCESS
 }
 
+type GetState = unsafe extern "C" fn(c_int, *mut *mut u8, *mut u32) -> u32;
+type SetState = unsafe extern "C" fn(c_int, *const u8, u32) -> u32;
+
 pub struct Libtpms {
     process: Process,
+    get_state: GetState,
+    set_state: SetState,
+    init: unsafe extern "C" fn() -> u32,
+    terminate: unsafe extern "C" fn(),
     response: *mut u8,
     capacity: u32,
 }
@@ -125,6 +135,9 @@ impl Libtpms {
                 std::mem::transmute(sym(c"TPMLIB_RegisterCallbacks")?);
             let init: unsafe extern "C" fn() -> u32 = std::mem::transmute(sym(c"TPMLIB_MainInit")?);
             let process: Process = std::mem::transmute(sym(c"TPMLIB_Process")?);
+            let get_state: GetState = std::mem::transmute(sym(c"TPMLIB_GetState")?);
+            let set_state: SetState = std::mem::transmute(sym(c"TPMLIB_SetState")?);
+            let terminate: unsafe extern "C" fn() = std::mem::transmute(sym(c"TPMLIB_Terminate")?);
             // The library copies the table.
             let callbacks = Callbacks {
                 size: std::mem::size_of::<Callbacks>() as c_int,
@@ -143,12 +156,44 @@ impl Libtpms {
                     return Err(format!("libtpms: {what} failed with {result:#x}"));
                 }
             }
-            Ok(Libtpms { process, response: std::ptr::null_mut(), capacity: 0 })
+            Ok(Libtpms { process, get_state, set_state, init, terminate, response: std::ptr::null_mut(), capacity: 0 })
         }
     }
 }
 
 impl Engine for Libtpms {
+    fn save(&mut self) -> Result<Vec<u8>, String> {
+        let (mut data, mut len) = (std::ptr::null_mut(), 0);
+        // SAFETY: the library allocates the blob, which is ours to free.
+        unsafe {
+            let result = (self.get_state)(VOLATILE_STATE, &mut data, &mut len);
+            if result != TPM_SUCCESS || data.is_null() {
+                return Err(format!("libtpms: cannot save the TPM ({result:#x})"));
+            }
+            let state = std::slice::from_raw_parts(data, len as usize).to_vec();
+            libc::free(data.cast());
+            Ok(state)
+        }
+    }
+
+    fn restore(&mut self, state: &[u8]) -> Result<(), String> {
+        let permanent = STATE.lock().unwrap().permanent.clone().ok_or("the TPM's own file is missing")?;
+        // SAFETY: the TPM is stopped while it is given its state, the permanent one first, as the library asks. It
+        // copies both.
+        let results = unsafe {
+            (self.terminate)();
+            [
+                (self.set_state)(PERMANENT_STATE, permanent.as_ptr(), permanent.len() as u32),
+                (self.set_state)(VOLATILE_STATE, state.as_ptr(), state.len() as u32),
+                (self.init)(),
+            ]
+        };
+        match results.into_iter().find(|&r| r != TPM_SUCCESS) {
+            Some(result) => Err(format!("libtpms does not take the saved TPM ({result:#x})")),
+            None => Ok(()),
+        }
+    }
+
     fn process(&mut self, command: &[u8]) -> Vec<u8> {
         let mut command = command.to_vec();
         let mut len = 0u32;
@@ -183,6 +228,11 @@ mod tests {
         let random = tpm.process(&[0x80, 0x01, 0, 0, 0, 12, 0, 0, 0x01, 0x7b, 0, 16]);
         assert_eq!((random.len(), &random[6..10]), (28, &[0, 0, 0, 0][..]));
         assert!(std::fs::metadata(&file).unwrap().len() > 0);
+        // Saved and given back, it is still a started TPM: starting it again is refused, which a new one would not.
+        let saved = tpm.save().unwrap();
+        tpm.restore(&saved).unwrap();
+        let again = tpm.process(&[0x80, 0x01, 0, 0, 0, 12, 0, 0, 0x01, 0x44, 0, 0]);
+        assert_eq!(&again[6..10], &[0, 0, 0x01, 0x00], "TPM_RC_INITIALIZE");
         std::fs::remove_file(file).unwrap();
     }
 }

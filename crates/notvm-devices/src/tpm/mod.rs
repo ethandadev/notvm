@@ -5,6 +5,7 @@
 pub mod libtpms;
 
 use notvm_core::bus::Device;
+use notvm_core::state::{damaged, Reader, Writer};
 
 pub const SIZE: u64 = 0x1000;
 
@@ -29,6 +30,15 @@ const INTERFACE_ID: u64 = (0x0001 << 48) | (0x104a << 32) | (1 << 17) | (1 << 14
 /// Something that executes TPM 2.0 commands.
 pub trait Engine: Send {
     fn process(&mut self, command: &[u8]) -> Vec<u8>;
+
+    /// What the engine holds only while it is powered: sessions, the measurements in its registers, loaded keys.
+    fn save(&mut self) -> Result<Vec<u8>, String> {
+        Err("this TPM cannot be suspended".into())
+    }
+    /// Carry on from what [`Engine::save`] returned.
+    fn restore(&mut self, _state: &[u8]) -> Result<(), String> {
+        Err("this TPM cannot be suspended".into())
+    }
 }
 
 pub struct Tpm {
@@ -76,6 +86,20 @@ impl Tpm {
 }
 
 impl Device for Tpm {
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        w.bool(self.granted);
+        w.bool(self.idle);
+        w.bytes(&self.buffer);
+        w.bytes(&self.engine.save()?);
+        Ok(())
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        (self.granted, self.idle) = (r.bool()?, r.bool()?);
+        self.buffer = r.bytes()?.try_into().map_err(|_| damaged())?;
+        self.engine.restore(r.bytes()?)
+    }
+
     fn read(&mut self, off: u64, size: usize) -> u64 {
         if off >= DATA {
             let at = (off - DATA) as usize;
