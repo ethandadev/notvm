@@ -50,6 +50,7 @@ struct Args {
     /// The network adapter is a USB one rather than the Intel card.
     usb_nic: bool,
     audio: bool,
+    microphone: bool,
     /// A folder of the Mac for the guest, and whether it may only be read.
     share: Option<(String, bool)>,
     /// Devices of the Mac to give the guest, by vendor and product ID.
@@ -84,7 +85,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -141,6 +142,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         tablet: true,
         usb_nic: false,
         audio: true,
+        microphone: false,
         share: None,
         usb_devices: Vec::new(),
         usb_images: Vec::new(),
@@ -185,6 +187,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--balloon" => a.balloon = true,
             "--no-usb" => a.usb = false,
             "--no-audio" => a.audio = false,
+            "--microphone" => a.microphone = true,
             "--share" => a.share = Some((val(), false)),
             "--share-ro" => a.share = Some((val(), true)),
             "--usb" => match val().as_str() {
@@ -482,7 +485,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.audio {
         let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_AUDIO_SPI, level));
-        host.add(boot::PCIE_AUDIO_DEV as u8, Box::new(Hda::new(ram.clone(), line)));
+        host.add(boot::PCIE_AUDIO_DEV as u8, Box::new(Hda::new(ram.clone(), line, args.microphone)));
     }
     if let Some((dir, read_only)) = &args.share {
         let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_SHARE_SPI, level));
