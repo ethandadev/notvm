@@ -1,254 +1,149 @@
 <div align="center">
 
-# notvm
+<img src="docs/images/banner.svg" alt="notvm: Linux and Windows on your Mac, in a machine that doesn't look virtual" width="100%">
 
-**A fast, from-scratch virtual machine monitor for Apple Silicon that tries hard not to look like one.**
+<br>
 
+[![Download for Mac](https://img.shields.io/badge/⬇_Download_for_Mac-Apple_silicon-7c5cff?style=for-the-badge)](https://github.com/ethandadev/notvm/releases/latest)
+
+[![Latest release](https://img.shields.io/github/v/release/ethandadev/notvm?label=latest)](https://github.com/ethandadev/notvm/releases)
 [![CI](https://github.com/ethandadev/notvm/actions/workflows/ci.yml/badge.svg)](https://github.com/ethandadev/notvm/actions)
-![Rust](https://img.shields.io/badge/rust-2021-orange)
-![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-black)
+![macOS 26](https://img.shields.io/badge/macOS-26-black)
 ![License](https://img.shields.io/badge/license-MIT-blue)
-![Status](https://img.shields.io/badge/status-early%20development-yellow)
+
+**[See it](#see-it)** · **[Get started](#get-started)** · **[What it does](#what-it-does)** · **[Speed](#speed)** · **[Questions](#questions)** · **[For developers](#for-developers)**
 
 </div>
 
-notvm is a hypervisor written in Rust directly on top of Apple's `Hypervisor.framework`.
-No QEMU, no Virtualization.framework, no libkrun. Every device model, loader and firmware table is ours.
+## See it
 
-## What it is
+<p align="center">
+  <img src="docs/images/app.png" alt="The notvm app running a Linux machine" width="820">
+  <br><sub>Your machines, live, in a native Mac app</sub>
+</p>
 
-- **Fast** - native-speed arm64 guests, in-kernel GICv3, one thread per vCPU.
-- **Realistic** - presents plain hardware (PCIe, NVMe, xHCI, Intel NIC, ACPI, SMBIOS) instead of obvious virtual devices.
-- **Small** - one binary, one config file, no guest tools required.
-- **Laptop-like** - the guest's battery and charger are your Mac's (macOS does not let a VM take over Wi-Fi or built-in
-  Bluetooth; the guest gets networking through NAT).
+<table>
+<tr>
+<td width="50%"><img src="docs/images/linux-desktop.jpg" alt="A KDE Plasma desktop running in notvm"><br><div align="center"><sub>Linux with KDE Plasma</sub></div></td>
+<td width="50%"><img src="docs/images/windows-setup.jpg" alt="Windows 11 ARM's first-run setup running in notvm"><br><div align="center"><sub>Windows 11 ARM at first-run setup</sub></div></td>
+</tr>
+</table>
 
-## Status
+## Why notvm?
 
-| Stage | Goal | State |
-|-------|------|-------|
-| A | Boot a Linux kernel | **done** - Alpine boots to a shell, 4 vCPUs, PSCI, GICv3 |
-| B | Arch Linux ARM with real devices + UEFI | **in progress** - Arch boots through our UEFI firmware, ACPI and systemd-boot from a PCIe NVMe disk; Intel e1000 NIC with built-in NAT (DHCP, ping, HTTPS work); xHCI USB keyboard and mouse; SMBIOS, RTC, hardware RNG; guest reboot and CPU hotplug |
-| C | Arch + KDE Plasma with GPU acceleration | **in progress** - Plasma 6.8 runs on virtio-gpu; experimental OpenGL and Vulkan acceleration |
-| D | Windows 11 ARM | **in progress** - Windows 11 Home installs with TPM 2.0 and Secure Boot and reaches its first-run setup screens; the desktop is not tested yet |
+<table>
+<tr>
+<td width="33%" valign="top">
 
-## Quick start
+### 🕶️ Looks like a laptop
+Inside, it calls itself a ThinkPad X1 Carbon, with an ordinary disk, network card and USB. Pick a Dell, HP, ASUS or Framework instead, or type your own.
 
-```sh
-./build.sh                 # builds and codesigns with the hypervisor entitlement
-./scripts/fetch-alpine.sh  # downloads a kernel + initramfs into artifacts/
-./target/release/notvm --kernel artifacts/Image --initrd artifacts/initramfs-virt --cpus 4
-```
+</td>
+<td width="33%" valign="top">
 
-### The app
+### ⚡ Fast
+Computing runs at 92–99% of the Mac itself. It starts and reads disks as fast as Apple's own virtualization, or faster.
 
-```sh
-./scripts/build-app.sh && open build/notvm.app
-```
+</td>
+<td width="33%" valign="top">
 
-`./scripts/build-app.sh --dmg` also makes `build/notvm.dmg`, to drag the app into Applications from. The app carries
-notvm, the firmware and the libraries for the TPM, USB passthrough and 3D inside it, so it needs nothing else (building
-it takes `brew install libtpms libusb virglrenderer`; their licences are in the app and in `NOTICE.md`).
+### 🧳 Nothing to install inside
+No guest tools. Linux and Windows use drivers they already have.
 
-Running machines show a live picture of their screen in the app, with the processor and memory they use. They can be
-paused, sent Control-Alt-Delete, typed the clipboard and photographed from the app or the menu bar; **All Machines**
-shows them side by side, and a machine can start when the app opens or fill the screen.
+</td>
+</tr>
+</table>
 
-The first time the app opens it walks you through what it does, what the system you want to run needs, and a few
-choices (menu bar, keeping the Mac awake, notices when a machine stops); **Help ▸ Welcome to notvm** shows it again.
-**Get an Installer** fetches Debian, Ubuntu Server or Fedora Server for arm64 from their own servers, checks the
-checksum where one is published, and makes a machine ready to install (Windows: it links to Microsoft's page).
-A stopped machine's raw disk can be made bigger from its page, and the dock icon shows how many machines run.
+> [!NOTE]
+> "Doesn't look virtual" is a goal, not a promise. The screen adapter a desktop needs, shared folders and timing can all give a virtual machine away. [Details](#questions).
 
-A native macOS app that makes and lists your machines, starts and shuts them down, and sets their cores, memory and
-screen. It takes snapshots, duplicates machines, and attaches installer images and shared folders. A machine is
-Windows, Linux or **Custom**, where you pick the network card, Secure Boot, TPM, USB and any other options yourself,
-for systems such as FreeBSD (not tested). **Advanced** has port forwarding, network capture, boot timings, the MAC
-address, a hardware profile, USB passthrough, any other option, and the command that Start runs. The console takes
-typing.
-Machines can be started, shut down and snapshotted from the menu bar; disk images and installers can be dropped on
-the window; and a machine left running when the app quit shows as running when it opens again.
-Addresses start things from anywhere (Shortcuts, scripts, a launcher): `open notvm://start/Debian`, `stop` (a polite
-shutdown), `pause`, `resume`, `screenshot` (saved as the app's Save Screenshot does) and `show`, with the machine's name in any letter case.
-It also shows the Mac's Wi-Fi networks and paired Bluetooth devices: machines use the Mac's connections, so nothing
-has to be installed inside them. Needs macOS 26 and Xcode. The app is signed only for the Mac that built it: on
-another, macOS will refuse it until it is allowed in Privacy & Security. With a Developer ID (a paid Apple developer
-account), this makes an image that opens anywhere:
+## Get started
 
-```sh
-SIGN_IDENTITY="Developer ID Application: Your Name (TEAM)" NOTARY_PROFILE=notvm ./scripts/build-app.sh --dmg
-```
+**1.** [Download the latest `notvm.dmg`](https://github.com/ethandadev/notvm/releases/latest) and drag notvm into Applications. It's signed and notarized.
 
-What goes wrong in the app is also in the Mac's log:
-`log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d`. Its words are all in
-`app/Localizable.xcstrings`, ready to be translated; run `./scripts/make-strings.sh` after changing any.
+**2.** Open it. A short welcome shows you around.
 
-### Disk images
+**3.** Choose **Get an Installer**, pick Debian, Ubuntu Server or Fedora Server, and press Start.
 
-A disk is a raw file, or a `.ndisk`: notvm's own copy-on-write format, which holds only what was written and can sit
-on top of another disk without changing it.
+You need a Mac with Apple silicon (M1 or newer) and macOS 26.
 
-```sh
-./target/release/notvm img create work.ndisk --backing base.img
-```
+## What it does
 
-`work.ndisk` starts as `base.img` and keeps its own changes, so several machines can share one installation.
-`img convert` turns a disk from one format into the other, and `img info` describes it. The disk underneath must not
-be written to afterwards (running it counts); notvm refuses to open an image whose base has changed.
+Click to open any of these.
 
-### Memory
+<details>
+<summary><b>🖥️ A screen that feels native</b></summary>
+<br>
 
-With `--balloon`, memory that Linux frees goes back to the Mac a couple of seconds later (in a test, a machine that
-had freed 1.9 GB went from 2.5 GB of the Mac's memory to 0.6 GB). Windows has no driver for this. It is a virtio
-device, so software in the machine can tell; leave it off if that matters.
-
-### The command line
-
-Press `Ctrl-A x` to quit. Add `--timings` to print boot phase times and VM exit counts.
-
-Arch Linux ARM from an NVMe disk:
-
-```sh
-./scripts/fetch-arch.sh && ./scripts/make-arch-disk.sh   # one time, ~45 s
-./scripts/run-arch.sh                                    # login: root / root
-```
-
-Or boot it like a physical machine, through UEFI and ACPI (build steps in [docs/firmware.md](docs/firmware.md)):
-
-```sh
-./scripts/build-firmware.sh && ./scripts/make-uefi-disk.py && ./scripts/run-uefi.sh
-```
-
-Windows on arm64 has no driver for the Intel network card. Add `--nic usb` to give it a USB network adapter of the
-standard CDC-NCM class instead, which Windows 11 and Linux drive with their own drivers.
-
-A machine's options can be kept in a file, one `name = value` a line, with the long options' names. Options given
-after the file override it, and relative paths are looked for where notvm is run:
-
-```toml
-# windows.toml
-firmware = "artifacts/notvm-efi.fd"
-disk = "artifacts/win11.img"
-cpus = 6
-mem = 8192
-secure-boot = true
-window = true
-forward = ["2222:22"]
-```
-
-```sh
-./target/release/notvm run windows.toml
-./target/release/notvm ps                                  # the machines that are running
-./target/release/notvm ctl artifacts/win11.img shutdown    # press its power button (also: status, stop)
-./target/release/notvm ctl artifacts/arch-uefi.img resize 1600x1000
-```
-
-### With a screen
-
-Add a window to either boot path:
-
-```sh
-NOTVM_ARGS="--window" ./scripts/run-uefi.sh
-```
-
-Typing goes to the guest, and the guest's pointer follows the Mac's: there is nothing to capture or release.
+The guest's pointer follows your Mac's, with nothing to capture or release. Linux changes resolution as you resize the window.
 
 | Keys | What they do |
 | --- | --- |
-| Command+V | Types the Mac's clipboard into the guest (US layout, plain ASCII) |
-| Control+Command+F | Full screen, and back |
-| Control+Command+C | Copies a picture of the screen to the Mac's clipboard |
-| Control+Command+Delete | Sends Control+Alt+Delete |
+| ⌃⌥↩ | **Immersive mode**: the whole display and the whole keyboard, ⌘Tab included. Same keys to leave |
+| ⌘V | Types your Mac's clipboard into the machine (US layout, plain text) |
+| ⌃⌘F | Full screen, and back |
+| ⌃⌘C | Copies a picture of the screen |
+| ⌃⌘⌫ | Sends Control-Alt-Delete |
 
-To copy text out, use the serial console in your terminal, for example `dmesg > /dev/ttyAMA0`. With
-`--pointer mouse` the guest gets an ordinary mouse instead: click in the window to capture it and press
-Control+Command to release it.
+More about [Immersive mode](docs/immersive.md).
+</details>
 
-A running machine can also be driven from a script, by its disk:
+<details>
+<summary><b>⏸️ Suspend, pause and snapshots</b></summary>
+<br>
 
-```sh
-notvm ctl disk.img type 'uname -a
-'
-notvm ctl disk.img key ctrl+alt+f2
-notvm ctl disk.img click 640 400          # also doubleclick, rightclick, move
-notvm ctl disk.img screenshot screen.png  # add a width for a smaller one
-notvm ctl disk.img pause                  # and resume
-notvm ctl disk.img suspend                # save it to disk; the next start carries on
-```
+- **Suspend** saves the running machine and closes it. Start it again and your windows are still open.
+- **Pause** freezes it where it is.
+- **Snapshots** save a shut-down machine's disk in an instant, so you can go back after a bad update.
+- **Duplicate** makes a second machine just as quickly.
+- **Disposable** machines run on a throwaway copy.
 
-While paused the guest's clock stands still too, so it sees no gap; its time of day is that much behind until it next
-synchronises.
+Quit programs that use Vulkan before suspending. A real USB device appears unplugged and plugged in again.
+</details>
 
-`run-uefi.sh` adds `--gpu`, a virtio-gpu display adapter that desktops such as KDE Plasma (Wayland) need. It is
-recognisably virtual hardware: `GPU=0 ./scripts/run-uefi.sh` leaves it out.
+<details>
+<summary><b>📁 Files, sound, camera and USB</b></summary>
+<br>
 
-By default the adapter is 2D, so the guest renders with its CPU. Experimental 3D acceleration runs the guest's OpenGL
-on the Mac's GPU through [virglrenderer](https://gitlab.freedesktop.org/virgl/virglrenderer):
+- **Shared folders**: hand a Mac folder to the machine, read-only if you like.
+- **Sound** plays through your Mac.
+- **Microphone and camera** are off until you turn them on. Tried only with test sources so far, not on a real call.
+- **USB drives** from image files, and some real USB devices.
+- **Installers and disk images** can be dropped on the window.
+</details>
 
-```sh
-brew install virglrenderer
-NOTVM_3D=1 NOTVM_ARGS="--window" ./scripts/run-uefi.sh
-```
+<details>
+<summary><b>🎮 3D graphics (experimental)</b></summary>
+<br>
 
-The guest gets OpenGL ES 3.0 (compatibility 2.1), not the latest OpenGL, which is 4.6. Measured with glmark2 (OpenGL ES 2, 800×600, Arch with
-KDE Plasma, M3 Max, 4 cores): score 1974 with 3D (`virgl (Apple M3 Max)`) against 683 for the CPU renderer
-(llvmpipe), 2.9 times as much. Most tests run at about 2,000 to 2,500 frames a second whatever they draw. Traced,
-that is about 0.44 ms a frame, of which some 0.38 ms is waiting for the GPU to report it is done; a Mac program with no
-virtual machine waits about 0.32 ms for the same, with OpenGL or with Metal. That floor is macOS's, and a screen at
-120 Hz gives each frame 8 ms, so it matters to benchmarks more than to a desktop. It also hands guest-controlled drawing commands to the Mac's
-graphics stack, so only use it with a guest you trust. (Vulkan runs in a process of its own, in a sandbox; OpenGL
-does not.)
+Linux can draw with your Mac's GPU: OpenGL, and Vulkan 1.4. In glmark2 the 3D score was 2.9 times the processor-only one. It's off by default, programs can tell it is virtual, and you should only use it with a machine you trust. Windows has no 3D driver for it.
+</details>
 
-**Vulkan** (experimental, Linux guests) is a second switch on top of 3D: the guest's Vulkan 1.4 runs on the Mac's GPU
-through Mesa's Venus and KosmicKrisp. The app carries everything it needs on the Mac's side; turn on "3D acceleration"
-and "Vulkan" for the machine. The guest needs Mesa's driver (on Arch, `pacman -S vulkan-virtio`). Programs then see
-`Virtio-GPU Venus (Apple …)`, which says plainly that this is a virtual machine. From a checkout:
+<details>
+<summary><b>🕹️ Control from anywhere</b></summary>
+<br>
 
-```sh
-brew install mesa libepoxy vulkan-loader
-./scripts/build-virgl.sh   # also needs meson, ninja, pkg-config and a python3 with PyYAML
-NOTVM_3D=1 NOTVM_VULKAN=1 NOTVM_VIRGL_LIBRARY=$PWD/build/virgl/lib/libvirglrenderer.1.dylib \
-    VK_DRIVER_FILES=/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json \
-    NOTVM_ARGS="--window" ./scripts/run-uefi.sh
-```
+Start, stop and snapshot from the menu bar. See all machines side by side. Links such as `open notvm://start/Debian` work from Shortcuts and launchers, and everything can also be done from the [command line](docs/command-line.md).
+</details>
 
-It does not make OpenGL newer, and there is no Vulkan for Windows guests, which have no driver for this adapter.
-Details and what has not been checked are in [docs/vulkan-plan.md](docs/vulkan-plan.md).
+<details>
+<summary><b>🚦 Keep it in its place</b></summary>
+<br>
 
-The graphics device's name comes from the guest's own driver, so the Mac cannot change it. The guest can, with Mesa's
-overrides, for example in its `/etc/environment`:
-
-```sh
-force_vk_devicename="Apple M3 Max"
-force_gl_renderer="Apple M3 Max"
-force_gl_vendor="Apple"
-```
-
-That changes only the names programs show. The driver is still Venus or virgl, and the adapter is still virtio-gpu.
-
-The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 2222 alarm@127.0.0.1`, `scp -P 2222` and
-editors' remote-SSH modes work (`--forward <host port>:<guest port>` does the same for any TCP port). The port only
-listens on your Mac's loopback address. The guest still has the distribution's default passwords: change them.
-
-`--pcap traffic.pcap` records everything the guest sends and receives, for Wireshark or `tcpdump -r`. A capture that
-already exists is added to. Packets the guest left for its network card to finish show wrong checksums there. The
-file holds whatever the guest sent, passwords of unencrypted services included.
-
-Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
-(see [docs/stealth.md](docs/stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
-Override the identity (DMI, disk model, MAC) with `--profile docs/profile.example`.
-
-Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
-
-Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
-Elsewhere the picture is scaled to the window.
+Set processors and memory, cap the network speed or unplug it, and run a machine quietly in the background on the efficiency cores. The machine's battery and charger are your Mac's.
+</details>
 
 ## Speed
 
-The same Linux, kernel, 4 cores and 4 GiB, on an M3 Max with macOS 26, against Apple's Virtualization.framework
-(`scripts/bench/run.py <disk>`, median of three runs). Both cache the disk in the Mac's memory.
+<p align="center"><img src="docs/images/speed.svg" alt="notvm against Apple's Virtualization.framework; the same figures are in the table below" width="900"></p>
 
-| Test | notvm | Virtualization.framework |
+<details>
+<summary><b>All the numbers</b></summary>
+<br>
+
+The same Linux, kernel, 4 cores and 4 GiB, on an M3 Max with macOS 26, median of three runs. Both cache the disk in the Mac's memory.
+
+| Test | notvm | Apple's Virtualization.framework |
 |---|---|---|
 | Start to login prompt | 6.9 s | 7.0 s |
 | SHA-256, one core | 2,916 MB/s | 2,949 MB/s |
@@ -260,13 +155,9 @@ The same Linux, kernel, 4 cores and 4 GiB, on an M3 Max with macOS 26, against A
 | 4 KiB disk reads, one at a time | 118,000 /s | 23,000 /s |
 | 4 KiB disk writes, each flushed | 1,700 /s | 6,700 /s |
 
-Flushed writes are slower because notvm ends each in a write barrier (`F_BARRIERFSYNC`), which keeps the guest's
-filesystem whole if the Mac crashes; the other side was set to `fsync`, which does not promise that.
+Flushed writes are slower on purpose: notvm ends each in a write barrier, which keeps the machine's files whole if the Mac crashes.
 
-### Against the Mac itself
-
-The same programs, built by clang on each side, run on the Mac and in an Arch Linux guest with 4 cores and 4 GiB
-(`scripts/bench/host.py <disk>`, M3 Max, macOS 26, on battery, median of three runs).
+**Against the Mac itself** (on battery):
 
 | Test | Mac | notvm | notvm reaches |
 |---|---|---|---|
@@ -279,171 +170,70 @@ The same programs, built by clang on each side, run on the Mac and in an Arch Li
 | GPU memory copy | 124 GB/s | 118 GB/s | 95% |
 | GPU round trips, empty work | 12,300 /s | 5,600 /s | 46% |
 
-Computing runs at nearly the Mac's speed. What costs is going back and forth: waiting on the GPU many times a second
-takes more than twice as long, and reaching memory at random is about a third slower.
+**Network**, between the Mac and the machine, on the current source (newer than release 0.3.0): about 1.8 GB/s down and 1.7 GB/s up.
 
-Disk numbers are left out of the table, because they do not compare like with like: the guest's disk is a file the
-Mac caches in memory, so the guest "reads" 8.2 GB/s where the Mac, reading past its cache, got 2.2 GB/s.
+To run these yourself: `scripts/bench/run.py`, `scripts/bench/host.py` and `scripts/bench/net.py`.
+</details>
 
-## Sound, microphone and camera
+## Questions
 
-The guest has an Intel HD Audio card that plays through the Mac's current output, and `--no-audio` leaves it out.
+<details>
+<summary><b>Will software know it's a virtual machine?</b></summary>
+<br>
 
-`--microphone` gives the card a built-in microphone that records from the Mac's current input. `--camera` adds a USB
-webcam that shows what the Mac's camera sees, at 1280×720 or 640×480 and 30 frames a second. Both are off unless you
-ask (in the app, each machine has a switch for them), and both use drivers the guest already has: nothing is installed
-in it. macOS asks you for permission the first time, and the Mac only listens or looks while the guest is recording,
-so its orange and green indicators mean what they say.
+A plain text-mode Linux passes ordinary checks, such as `systemd-detect-virt`. A determined program can still tell: timing is never exactly like real hardware, and the screen adapter a desktop uses, shared folders and 3D graphics are virtual devices that say what they are. [What's been checked](docs/stealth.md).
+</details>
 
-Both have been tried in Linux with a test tone and test colour bars in place of the real devices
-(`NOTVM_TEST_CAPTURE=1`), not yet with a real microphone and camera, and not yet in Windows.
+<details>
+<summary><b>Does Windows work?</b></summary>
+<br>
 
-## Names
+Windows 11 ARM installs with TPM 2.0 and Secure Boot and reaches first-run setup. The desktop after that hasn't been tested yet. You bring the installer and licence from Microsoft.
+</details>
 
-A machine calls itself a ThinkPad X1 Carbon. In the app, under Names, it can be a Dell XPS 15, HP EliteBook 840,
-ASUS Zenbook 14 or Framework Laptop 13 instead, and the maker, model, serial numbers, processor, memory maker, disk
-and MAC address can each be typed. On the command line, the same is `--profile <file>`, a file of `key = "value"`
-lines.
+<details>
+<summary><b>Can it run Intel (x86) systems or Intel Macs?</b></summary>
+<br>
 
-The GPU is named by the drivers inside a Linux machine, which put their own words around whatever the Mac says:
-`virgl (…)` for OpenGL and `Virtio-GPU Venus (…)` for Vulkan. Nothing the Mac sends removes them, so the app copies a
-command to run once in the machine that sets the name those drivers report, to the Mac's chip or any other name you
-pick. It changes the name only, not what the GPU can do, and a tool that lists PCI devices (`lspci`) still shows a
-virtio GPU.
+No. ARM systems only, on Apple silicon.
+</details>
 
-## Limits
+<details>
+<summary><b>Can the machine use my Wi-Fi or Bluetooth directly?</b></summary>
+<br>
 
-`--net-down` and `--net-up` hold the machine's network to a speed in megabits a second, and `--no-net` unplugs it.
-`--background` runs the machine at low priority, mostly on the Mac's efficiency cores, so the Mac stays responsive.
-In the app these are under Performance and Network.
+No, macOS doesn't allow it. The machine gets the internet through your Mac's connection.
+</details>
 
-## Shared folders
+<details>
+<summary><b>Something went wrong. What now?</b></summary>
+<br>
 
-```bash
-NOTVM_ARGS="--window --share $HOME/shared" ./scripts/run-uefi.sh
-```
-
-In the guest, as root:
-
-```bash
-mount -t virtiofs host /mnt
-```
-
-To mount it at every boot, add `host /mnt virtiofs defaults,nofail 0 0` to `/etc/fstab`. `--share-ro` shares the
-folder read-only.
-
-The guest cannot reach anything outside the folder. Symbolic links it makes are real links on the Mac, so be
-careful following them there. Files appear to belong to user 1000. A Mac's disk usually ignores capitals, so two
-names that differ only in case (Linux source trees have some) cannot both exist in the folder.
-
-## Immersive mode
-
-⌃⌥↩ in the machine's window gives it the whole display, at the display's own resolution, and the whole keyboard,
-⌘Tab and all. The same keys give the Mac back. See [docs/immersive.md](docs/immersive.md) for the other shortcuts,
-the permission it asks for, and what it cannot do.
-
-## Suspend and resume
-
-`notvm ctl <disk> suspend`, or **Suspend** in the app, saves the running machine to `<disk>.suspend` and ends it.
-The next start carries on where it was, with programs and windows open. The file holds the guest's memory, so it is as
-private as that memory and only your user can read it. It is used once, and removed before the guest runs again.
-
-It needs the same processors, memory and devices, and a disk nobody has written to since; `--discard-state` starts
-afresh instead. 3D acceleration, shared folders, the camera and USB drives all carry over, with these limits:
-
-- A real USB device handed through cannot be saved: on resume the guest sees it unplugged and plugged in again.
-  Eject a real drive in the guest before suspending.
-- Quit programs that use Vulkan first. Suspend says so if one is running.
-- Disposable machines cannot be suspended. Open network connections may not survive.
-
-## Snapshots
-
-With the VM shut down, save its disk and go back to it later. A snapshot is instant and takes space only as the two
-drift apart.
+[Open an issue](https://github.com/ethandadev/notvm/issues/new/choose). The app's messages are in the Mac's log:
 
 ```sh
-./target/release/notvm snapshot artifacts/arch-uefi.img save before-update
-./target/release/notvm snapshot artifacts/arch-uefi.img list
-./target/release/notvm snapshot artifacts/arch-uefi.img restore before-update
+log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
 ```
+</details>
 
-`restore` keeps what the disk was as the snapshot `before-restore`. The UEFI variables (`<disk>.nvram`) and the TPM
-state (`<disk>.tpm`) are saved and restored with the disk, so an encrypted Windows disk still unlocks. A snapshot is of
-a machine that is shut down; to put a running one away, suspend it.
+## For developers
 
-`notvm snapshot <disk> duplicate <new disk>` makes a second machine like the first, just as quickly.
+notvm is a hypervisor written in Rust directly on Apple's `Hypervisor.framework`: no QEMU, no Virtualization.framework, no libkrun. Every device and firmware table is its own.
 
-To try something and throw it away, add `--disposable`: the VM runs on a copy of the disk that is gone when it
-exits. Reboots inside the guest keep the changes.
+| | |
+|---|---|
+| [Developing](docs/developing.md) | Build from source, project layout, checks |
+| [Command line](docs/command-line.md) | Every option, scripting, disk tools |
+| [Architecture](docs/architecture.md) | How it fits together |
+| [Firmware](docs/firmware.md) | UEFI, Secure Boot |
+| [Roadmap](ROADMAP.md) | What's next |
+| [Contributing](CONTRIBUTING.md) | How to help |
 
-```sh
-NOTVM_ARGS="--window --disposable" ./scripts/run-uefi.sh
-```
+<div align="center">
+<br>
 
-## Disk space
+**[⬇ Download notvm](https://github.com/ethandadev/notvm/releases/latest)**
 
-The disk file only takes the space the guest has written. To give back what the guest has since deleted, run this in
-the guest (Debian and Ubuntu already do it weekly):
+[MIT licence](LICENSE) · [Notices](NOTICE.md)
 
-```sh
-systemctl enable --now fstrim.timer   # as root; or once: fstrim -av
-```
-
-## Debian and Ubuntu
-
-```sh
-./scripts/fetch-distro.py debian && ./scripts/run-distro.sh debian
-./scripts/fetch-distro.py ubuntu && ./scripts/run-distro.sh ubuntu
-```
-
-These download the official arm64 cloud images (Debian 13, Ubuntu 26.04), check them and boot them. They are server
-systems without a desktop. The firmware is built as for Arch (`scripts/build-firmware.sh`).
-
-## TPM and Secure Boot
-
-`brew install libtpms` gives the VM a TPM 2.0. `--secure-boot` turns on Secure Boot with Microsoft's keys, as on a PC
-sold with Windows; see [docs/firmware.md](docs/firmware.md).
-
-## USB devices
-
-`--usb` hands a device of your Mac to the guest (`brew install libusb` first):
-
-```sh
-./target/release/notvm --usb list
-NOTVM_ARGS="--window --usb 1234:abcd" ./scripts/run-uefi.sh
-```
-
-Devices that macOS has a driver for (drives, serial adapters, keyboards) need to be ejected first and notvm run with
-`sudo`. Webcams and audio devices do not work yet, and devices must be plugged in before the guest starts.
-
-## Drives from image files
-
-```sh
-NOTVM_ARGS="--window --usb-image installer.iso --usb-image stick.img" ./scripts/run-uefi.sh
-```
-
-Each file appears as a USB drive: an `.iso` as a read-only CD, anything else as a disk the guest can write. The
-firmware can boot from them, and no guest needs a driver beyond what it ships with.
-
-## Project layout
-
-```
-crates/notvm-hv       Hypervisor.framework bindings
-crates/notvm-core     memory, bus, boot, vCPU runner
-crates/notvm-devices  device models
-crates/notvm-cli      the notvm binary
-firmware/             EDK2 platform and drivers
-scripts/  tests/  docs/
-```
-
-See [docs/architecture.md](docs/architecture.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Honest limits
-
-- arm64 guests only (Linux arm64, Windows 11 ARM). x86 would need emulation.
-- No perfect invisibility: any trap-and-emulate VMM has timing differences. notvm minimizes them and says so.
-- macOS has no GPU passthrough, so fast guest graphics will be paravirtual (virtio-gpu to Metal).
-
-## License
-
-MIT
+</div>
