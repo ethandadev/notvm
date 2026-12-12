@@ -501,13 +501,25 @@ pub fn follow_copy(from: &Path, to: &Path) -> io::Result<()> {
 pub fn convert(from: &Path, to: &Path, size: u64) -> io::Result<()> {
     let source = Image::open(File::open(from)?, from)?;
     let length = source.size()?;
-    if is_cow(to) {
-        create(to, size.max(length), None)?;
-    } else {
-        File::options().write(true).create_new(true).open(to)?.set_len(length)?;
+    let exists =
+        |path: &Path| io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", path.display()));
+    if to.exists() {
+        return Err(exists(to));
     }
+    // Made under another name, which keeps the ending that says its kind, so that a copy cut short by a crash or a
+    // power cut is never taken for a disk.
+    let name = to.file_name().ok_or_else(|| io::Error::other(format!("{} is not a file", to.display())))?;
+    let mut hidden = std::ffi::OsString::from(".part-");
+    hidden.push(name);
+    let part = to.with_file_name(hidden);
+    let _ = std::fs::remove_file(&part);
     let copy = || -> io::Result<()> {
-        let mut target = Image::open(File::options().read(true).write(true).open(to)?, to)?;
+        if is_cow(&part) {
+            create(&part, size.max(length), None)?;
+        } else {
+            File::options().write(true).create_new(true).open(&part)?.set_len(length)?;
+        }
+        let mut target = Image::open(File::options().read(true).write(true).open(&part)?, &part)?;
         let mut buf = vec![0; 1 << 20];
         let mut at = 0;
         while let Some(data) = source.next_data(at)?.filter(|&d| d < length) {
@@ -521,11 +533,16 @@ pub fn convert(from: &Path, to: &Path, size: u64) -> io::Result<()> {
             }
             at += n as u64;
         }
-        target.flush()
+        target.flush()?;
+        File::open(&part)?.sync_all()?;
+        if to.exists() {
+            return Err(exists(to));
+        }
+        std::fs::rename(&part, to)
     };
     let copied = copy();
     if copied.is_err() {
-        let _ = std::fs::remove_file(to);
+        let _ = std::fs::remove_file(&part);
     }
     copied
 }
