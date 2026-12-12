@@ -41,6 +41,8 @@ final class Library {
     private var inputs: [UUID: Pipe] = [:]
     private var timer: Timer?
     private var meter = Meter()
+    /// Kept here, not in the view, so that a download goes on being shown when the page is left and come back to.
+    @ObservationIgnored let downloads = Downloads()
     /// Views showing a picture: while there are any, pictures of the running machines are taken.
     private var watchers = 0
     private var picturing = false

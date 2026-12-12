@@ -24,7 +24,8 @@ final class Downloads {
                 states[installer.id] = nil
                 let name = installer.name.components(separatedBy: " (").first ?? installer.name
                 if let id = library.create(name: name, system: installer.system, gigabytes: 64, installer: file) {
-                    library.page = .machine(id)
+                    // Show the new machine, unless the user has since gone to look at something else.
+                    if library.page == .installers { library.page = .machine(id) }
                 }
             } catch {
                 // Stopping the transfer surfaces as a URL error, not always as a cancellation.
@@ -35,6 +36,12 @@ final class Downloads {
                 }
             }
         }
+    }
+
+    /// Note how far a download has got, unless word of it arrives after the download is over.
+    private func fetched(_ id: String, _ done: Double) {
+        guard tasks[id] != nil, states[id] != .checking else { return }
+        states[id] = .fetching(done)
     }
 
     func cancel(_ installer: Installer) {
@@ -69,16 +76,15 @@ final class Downloads {
         }
         let id = installer.id
         let temporary = try await Self.download(installer.folder.appendingPathComponent(name)) { [weak self] done in
-            Task { @MainActor in self?.states[id] = .fetching(done) }
+            Task { @MainActor in self?.fetched(id, done) }
         }
+        defer { try? FileManager.default.removeItem(at: temporary) }
         states[id] = .checking
         if let wanted {
             let actual = try await Task.detached { try Installer.sha256(of: temporary) }.value
-            guard actual == wanted else {
-                try? FileManager.default.removeItem(at: temporary)
-                throw Failure.corrupt
-            }
+            guard actual == wanted else { throw Failure.corrupt }
         }
+        try Task.checkCancellation()
         try FileManager.default.moveItem(at: temporary, to: destination)
         return destination
     }
@@ -94,27 +100,59 @@ final class Downloads {
         }
     }
 
-    private static func download(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        let (file, response) = try await URLSession.shared.download(from: url, delegate: Reporter(progress))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            try? FileManager.default.removeItem(at: file)
-            throw Failure.refused(url.host() ?? "the server")
+    /// Fetch `url` to a temporary file, telling `progress` how much of it has come.
+    nonisolated static func download(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        // A session of its own: the async `download(from:delegate:)` never says how far it has got.
+        let fetcher = Fetcher(progress)
+        let session = URLSession(configuration: .default, delegate: fetcher, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let task = session.downloadTask(with: url)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                fetcher.continuation = continuation
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
         }
-        // The system's copy goes when the call ends, so it is moved to one of ours.
-        let kept = FileManager.default.temporaryDirectory.appendingPathComponent("notvm-\(UUID().uuidString).part")
-        try FileManager.default.moveItem(at: file, to: kept)
-        return kept
     }
 
-    private final class Reporter: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-        let report: @Sendable (Double) -> Void
+    /// Its callbacks come one at a time, on the session's own queue.
+    private final class Fetcher: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+        var continuation: CheckedContinuation<URL, any Error>?
+        private var result: Result<URL, any Error>?
+        private var told = 0.0
+        private let report: @Sendable (Double) -> Void
+
         init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
 
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64,
                         totalBytesWritten written: Int64, totalBytesExpectedToWrite total: Int64) {
-            if total > 0 { report(Double(written) / Double(total)) }
+            guard total > 0 else { return }
+            let done = Double(written) / Double(total)
+            // Often enough to watch, and no more.
+            guard done - told >= 0.005 || done >= 1 else { return }
+            told = done
+            report(done)
         }
 
-        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo _: URL) {}
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo file: URL) {
+            result = Result {
+                guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200 else {
+                    throw Failure.refused(downloadTask.originalRequest?.url?.host() ?? "the server")
+                }
+                // The system's copy goes when this returns, so it is moved to one of ours.
+                let kept = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("notvm-\(UUID().uuidString).part")
+                try FileManager.default.moveItem(at: file, to: kept)
+                return kept
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+            if let error { result = .failure(error) }
+            continuation?.resume(with: result ?? .failure(URLError(.unknown)))
+            continuation = nil
+        }
     }
 }

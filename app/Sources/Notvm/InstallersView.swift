@@ -3,7 +3,6 @@ import SwiftUI
 /// Where to get an operating system to put in a machine.
 struct InstallersView: View {
     @Environment(Library.self) private var library
-    @State private var downloads = Downloads()
 
     var body: some View {
         Form {
@@ -36,6 +35,7 @@ struct InstallersView: View {
 
     @ViewBuilder
     private func row(_ installer: Installer) -> some View {
+        let downloads = library.downloads
         let state = downloads.states[installer.id]
         LabeledContent {
             switch state {
@@ -44,15 +44,21 @@ struct InstallersView: View {
             case .failed:
                 Button("Try Again") { downloads.start(installer, into: library) }
             case .finding:
-                ProgressView().controlSize(.small)
+                HStack {
+                    ProgressView().controlSize(.small)
+                    cancel(installer)
+                }
             case .fetching(let done):
                 HStack {
                     ProgressView(value: done).frame(width: 140)
-                    Button("Cancel", systemImage: "xmark.circle") { downloads.cancel(installer) }
-                        .labelStyle(.iconOnly).buttonStyle(.plain)
+                        .accessibilityLabel("Downloading \(installer.name)")
+                    cancel(installer)
                 }
             case .checking:
-                Label("Checking", systemImage: "checkmark.shield").foregroundStyle(.secondary)
+                HStack {
+                    Label("Checking", systemImage: "checkmark.shield").foregroundStyle(.secondary)
+                    cancel(installer)
+                }
             }
         } label: {
             VStack(alignment: .leading) {
@@ -64,5 +70,11 @@ struct InstallersView: View {
                 }
             }
         }
+    }
+
+    private func cancel(_ installer: Installer) -> some View {
+        Button("Cancel", systemImage: "xmark.circle") { library.downloads.cancel(installer) }
+            .labelStyle(.iconOnly).buttonStyle(.plain)
+            .help("Cancel")
     }
 }
