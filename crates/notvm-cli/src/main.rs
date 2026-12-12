@@ -19,6 +19,7 @@ use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BAS
 use notvm_devices::pl011::Pl011;
 use notvm_devices::tpm::libtpms::Libtpms;
 use notvm_devices::tpm::Tpm;
+use notvm_devices::usb_camera::UsbCamera;
 use notvm_devices::usb_net::UsbNet;
 use notvm_devices::virtio_gpu::VirtioGpu;
 use notvm_devices::virtiofs;
@@ -51,6 +52,7 @@ struct Args {
     usb_nic: bool,
     audio: bool,
     microphone: bool,
+    camera: bool,
     /// A folder of the Mac for the guest, and whether it may only be read.
     share: Option<(String, bool)>,
     /// Devices of the Mac to give the guest, by vendor and product ID.
@@ -85,7 +87,7 @@ fn list_usb() -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -143,6 +145,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         usb_nic: false,
         audio: true,
         microphone: false,
+        camera: false,
         share: None,
         usb_devices: Vec::new(),
         usb_images: Vec::new(),
@@ -188,6 +191,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--no-usb" => a.usb = false,
             "--no-audio" => a.audio = false,
             "--microphone" => a.microphone = true,
+            "--camera" => a.camera = true,
             "--share" => a.share = Some((val(), false)),
             "--share-ro" => a.share = Some((val(), true)),
             "--usb" => match val().as_str() {
@@ -465,6 +469,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if !xhci.attach(Arc::new(nic)) {
                 return Err("no free USB port for the network adapter".into());
             }
+        }
+        if args.camera && !xhci.attach(Arc::new(UsbCamera::new())) {
+            eprintln!("notvm: no USB port is free for the camera");
         }
         for path in &args.usb_images {
             let drive = notvm_devices::usb_disk::UsbDisk::open(path.as_ref()).map_err(|e| format!("{path}: {e}"))?;
