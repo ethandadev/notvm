@@ -8,6 +8,7 @@ pub mod usb;
 use crate::pci::{PciConfig, PciFunction};
 use host::{HostDevice, Speed, Worker};
 use notvm_core::mem::GuestRam;
+use notvm_core::state::{damaged, Reader, Writer};
 use notvm_hv::Gic;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -190,6 +191,113 @@ impl Inner {
             *p = Port { ccs: c, ped: c && speed == 4, pls, pp: true, csc: c, prc: false, speed };
         }
         self.update_irq();
+    }
+
+    /// The controller as the guest set it up, and the keyboard and pointer. A device of the Mac's cannot be put
+    /// back in the middle of what it was doing.
+    fn save(&self, w: &mut Writer) -> Result<(), String> {
+        if self.devs.iter().any(|d| matches!(d, Some(Attached::Host(_)))) {
+            return Err("unplug USB devices and drives, and turn the camera off, before suspending".into());
+        }
+        for v in [self.usbcmd, self.usbsts, self.dnctrl, self.config, self.iman, self.imod, self.erstsz] {
+            w.u32(v);
+        }
+        for v in [self.cmd_deq, self.dcbaap, self.erstba, self.erdp] {
+            w.u64(v);
+        }
+        w.bool(self.line);
+        w.bool(self.cmd_cycle);
+        w.bool(self.er_dirty);
+        w.u32(self.er_segs.len() as u32);
+        for &(base, size) in &self.er_segs {
+            w.u64(base);
+            w.u32(size);
+        }
+        w.u64(self.er_seg as u64);
+        w.u32(self.er_idx);
+        w.bool(self.er_pcs);
+        for p in &self.ports {
+            [p.ccs, p.ped, p.pp, p.csc, p.prc].iter().for_each(|&b| w.bool(b));
+            w.u32(p.pls);
+            w.u32(p.speed);
+        }
+        for slot in &self.slots {
+            w.bool(slot.enabled);
+            w.u64(slot.port as u64);
+            for ring in &slot.eps {
+                w.u64(ring.deq);
+                w.bool(ring.cycle);
+                w.bool(ring.valid);
+            }
+            // The answer to a control request whose status stage has not come yet.
+            w.u8(match &slot.res {
+                None => 0,
+                Some(Ok(_)) => 1,
+                Some(Err(())) => 2,
+            });
+            if let Some(Ok(data)) = &slot.res {
+                w.bytes(data);
+            }
+        }
+        for device in &self.devs {
+            if let Some(Attached::Hid(hid)) = device {
+                hid.save(w);
+            }
+        }
+        Ok(())
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        for v in [
+            &mut self.usbcmd,
+            &mut self.usbsts,
+            &mut self.dnctrl,
+            &mut self.config,
+            &mut self.iman,
+            &mut self.imod,
+            &mut self.erstsz,
+        ] {
+            *v = r.u32()?;
+        }
+        for v in [&mut self.cmd_deq, &mut self.dcbaap, &mut self.erstba, &mut self.erdp] {
+            *v = r.u64()?;
+        }
+        self.line = r.bool()?;
+        self.cmd_cycle = r.bool()?;
+        self.er_dirty = r.bool()?;
+        self.er_segs = (0..r.u32()?).map(|_| Ok((r.u64()?, r.u32()?))).collect::<Result<_, String>>()?;
+        self.er_seg = r.u64()? as usize;
+        self.er_idx = r.u32()?;
+        self.er_pcs = r.bool()?;
+        for p in &mut self.ports {
+            (p.ccs, p.ped, p.pp, p.csc, p.prc) = (r.bool()?, r.bool()?, r.bool()?, r.bool()?, r.bool()?);
+            p.pls = r.u32()?;
+            p.speed = r.u32()?;
+        }
+        for slot in &mut self.slots {
+            slot.enabled = r.bool()?;
+            slot.port = r.u64()? as usize;
+            if slot.port >= NPORTS {
+                return Err(damaged());
+            }
+            for ring in &mut slot.eps {
+                ring.deq = r.u64()?;
+                ring.cycle = r.bool()?;
+                ring.valid = r.bool()?;
+            }
+            slot.res = match r.u8()? {
+                0 => None,
+                1 => Some(Ok(r.bytes()?.to_vec())),
+                2 => Some(Err(())),
+                _ => return Err(damaged()),
+            };
+        }
+        for device in &mut self.devs {
+            if let Some(Attached::Hid(hid)) = device {
+                hid.restore(r)?;
+            }
+        }
+        Ok(())
     }
 
     // --- guest memory helpers (bounds-checked: the guest controls every address) ---
@@ -854,6 +962,14 @@ impl Xhci {
 impl PciFunction for Xhci {
     fn config(&mut self) -> &mut PciConfig {
         &mut self.cfg
+    }
+
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        self.inner.lock().unwrap().save(w)
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        self.inner.lock().unwrap().restore(r)
     }
 
     fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {

@@ -1,4 +1,5 @@
 //! Virtual USB HID devices (keyboard, mouse) as seen over control and interrupt endpoints.
+use notvm_core::state::{Reader, Writer};
 use std::collections::VecDeque;
 
 pub const KBD_REPORT_DESC: &[u8] = &[
@@ -150,6 +151,46 @@ impl HidDevice {
         Ok(out)
     }
 
+    pub fn save(&self, w: &mut Writer) {
+        w.u32(self.queue.len() as u32);
+        self.queue.iter().for_each(|report| w.bytes(report));
+        w.u8(self.modifiers);
+        w.bytes(&self.keys);
+        w.u8(self.buttons);
+        w.u16(self.position.0);
+        w.u16(self.position.1);
+    }
+
+    pub fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        self.queue = (0..r.u32()?).map(|_| Ok(r.bytes()?.to_vec())).collect::<Result<_, String>>()?;
+        self.modifiers = r.u8()?;
+        self.keys = r.bytes()?.to_vec();
+        self.buttons = r.u8()?;
+        self.position = (r.u16()?, r.u16()?);
+        self.release_all();
+        Ok(())
+    }
+
+    /// Let go of whatever is held down: the Mac's keys and buttons are no longer where they were when the machine
+    /// was suspended, and one left down would repeat for ever.
+    fn release_all(&mut self) {
+        for usage in self.keys.clone() {
+            self.key(usage, false);
+        }
+        for bit in 0..8 {
+            if self.modifiers & (1 << bit) != 0 {
+                self.key(0xe0 + bit, false);
+            }
+        }
+        if self.buttons != 0 {
+            match self.kind {
+                Kind::Keyboard => {}
+                Kind::Mouse => self.mouse(0, 0, 0, 0),
+                Kind::Tablet => self.pointer(self.position.0, self.position.1, 0, 0, 0),
+            }
+        }
+    }
+
     pub fn poll_in(&mut self) -> Option<Vec<u8>> {
         self.queue.pop_front()
     }
@@ -218,6 +259,19 @@ impl HidDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_held_at_suspend_is_let_go_after_resume() {
+        let mut keyboard = HidDevice::new(Kind::Keyboard);
+        keyboard.key(0xe1, true);
+        keyboard.key(4, true);
+        let mut w = Writer::default();
+        keyboard.save(&mut w);
+        let mut back = HidDevice::new(Kind::Keyboard);
+        back.restore(&mut Reader::new(&w.0)).unwrap();
+        let reports: Vec<_> = std::iter::from_fn(|| back.poll_in()).collect();
+        assert_eq!(reports.last(), Some(&vec![0; 8]));
+    }
 
     #[test]
     fn unread_mouse_motion_adds_up() {
