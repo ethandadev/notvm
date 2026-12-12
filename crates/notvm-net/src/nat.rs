@@ -9,7 +9,7 @@ use crate::pkt::*;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
-use std::sync::mpsc::{channel, Sender, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -59,6 +59,8 @@ struct Inner {
     up: OnceLock<Limit>,
     /// Acknowledgements held back to keep uploads to their speed: when each is due, whose, and up to where.
     later: OnceLock<Sender<(Instant, TcpKey, u32)>>,
+    /// Frames from the guest, waiting for the thread that handles them.
+    outbound: OnceLock<SyncSender<Vec<u8>>>,
 }
 
 #[derive(Clone)]
@@ -75,6 +77,9 @@ fn host_resolver() -> Ipv4Addr {
         })
         .unwrap_or(Ipv4Addr::new(1, 1, 1, 1))
 }
+
+/// How many of the guest's frames may wait to be handled.
+const OUTBOUND: usize = 1024;
 
 const MSS_OPTION: [u8; 4] = [2, 4, (MSS >> 8) as u8, MSS as u8];
 /// By how many bits our window is scaled, for a guest that offers to scale: about a megabyte.
@@ -128,6 +133,7 @@ impl Nat {
             down: OnceLock::new(),
             up: OnceLock::new(),
             later: OnceLock::new(),
+            outbound: OnceLock::new(),
         }))
     }
 
@@ -206,8 +212,25 @@ impl Nat {
         self.send_frame(ETH_IPV4, &ipv4_packet(src, GUEST_IP, proto, l4));
     }
 
-    /// Handle one Ethernet frame transmitted by the guest.
+    /// Take one Ethernet frame transmitted by the guest. This never waits: it is called by the guest's processors,
+    /// which the adapter may need in order to make room for the answers. With more waiting than [`OUTBOUND`], frames
+    /// are dropped, as a busy network drops them.
     pub fn from_guest(&self, frame: &[u8]) {
+        let queue = self.0.outbound.get_or_init(|| {
+            let (queue, frames) = sync_channel::<Vec<u8>>(OUTBOUND);
+            let inner = Arc::downgrade(&self.0);
+            std::thread::spawn(move || {
+                for frame in frames {
+                    let Some(inner) = inner.upgrade() else { return };
+                    Nat(inner).handle(&frame);
+                }
+            });
+            queue
+        });
+        let _ = queue.try_send(frame.to_vec());
+    }
+
+    fn handle(&self, frame: &[u8]) {
         self.record(frame);
         if frame.len() < 14 {
             return;
@@ -490,8 +513,17 @@ impl Nat {
         drop(st);
 
         if !data.is_empty() {
-            if let Some(w) = flow.writer.lock().unwrap().as_mut() {
-                let _ = w.write_all(data);
+            let failed = flow.writer.lock().unwrap().as_mut().is_some_and(|w| w.write_all(data).is_err());
+            if failed {
+                // The bytes are lost: the guest has to hear that the connection is broken, not that they arrived.
+                flow.st.lock().unwrap().closed = true;
+                flow.cv.notify_all();
+                if let Some(w) = flow.writer.lock().unwrap().take() {
+                    let _ = w.shutdown(Shutdown::Both);
+                }
+                self.0.tcp.lock().unwrap().remove(&key);
+                self.emit_tcp(&key, our_seq, g_next, TCP_RST | TCP_ACK, &[], &[]);
+                return;
             }
         }
         if fin_rcvd_now {
@@ -747,7 +779,7 @@ mod tests {
         a.extend_from_slice(&GUEST_IP.octets());
         a.extend_from_slice(&[0; 6]);
         a.extend_from_slice(&GW_IP.octets());
-        nat.from_guest(&eth_frame([0xff; 6], GMAC, ETH_ARP, &a));
+        nat.handle(&eth_frame([0xff; 6], GMAC, ETH_ARP, &a));
         let r = rx.recv_timeout(Duration::from_secs(1)).unwrap();
         assert_eq!(&r[0..6], &GMAC);
         assert_eq!(&r[22..28], &GW_MAC); // sender hardware address in the ARP reply
@@ -765,7 +797,7 @@ mod tests {
         d[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
         d.extend_from_slice(&[53, 1, 1, 255]);
         let udp = udp_datagram(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, 68, 67, &d);
-        nat.from_guest(&eth_frame(
+        nat.handle(&eth_frame(
             [0xff; 6],
             GMAC,
             ETH_IPV4,
@@ -801,11 +833,11 @@ mod tests {
         });
         let (nat, rx) = setup();
         let isn = 1000u32;
-        nat.from_guest(&tcp_from_guest(GW_IP, port, isn, 0, TCP_SYN, &[]));
+        nat.handle(&tcp_from_guest(GW_IP, port, isn, 0, TCP_SYN, &[]));
         let (flags, srv_isn, ack, _) = next_tcp(&rx);
         assert_eq!(flags, TCP_SYN | TCP_ACK);
         assert_eq!(ack, isn + 1);
-        nat.from_guest(&tcp_from_guest(GW_IP, port, isn + 1, srv_isn + 1, TCP_ACK | TCP_PSH, b"ping"));
+        nat.handle(&tcp_from_guest(GW_IP, port, isn + 1, srv_isn + 1, TCP_ACK | TCP_PSH, b"ping"));
         let mut got = Vec::new();
         while got.len() < 4 {
             let (_, _, _, data) = next_tcp(&rx);
@@ -830,12 +862,12 @@ mod tests {
 
         let (flags, isn, _, _) = next_tcp(&rx);
         assert_eq!(flags, TCP_SYN);
-        nat.from_guest(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 65535, &[]));
+        nat.handle(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 65535, &[]));
         let (flags, _, ack, _) = next_tcp(&rx);
         assert_eq!((flags, ack), (TCP_ACK, 501));
 
         // Guest speaks first, as an SSH server does.
-        nat.from_guest(&reply_from_guest(peer, 501, isn + 1, TCP_ACK | TCP_PSH, 65535, b"SSH-2.0"));
+        nat.handle(&reply_from_guest(peer, 501, isn + 1, TCP_ACK | TCP_PSH, 65535, b"SSH-2.0"));
         let mut banner = [0u8; 7];
         client.read_exact(&mut banner).unwrap();
         assert_eq!(&banner, b"SSH-2.0");
@@ -852,14 +884,14 @@ mod tests {
         let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let peer = client.local_addr().unwrap().port();
         let (_, isn, _, _) = next_tcp(&rx);
-        nat.from_guest(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 0, &[]));
+        nat.handle(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 0, &[]));
         next_tcp(&rx); // our ACK
 
         client.write_all(b"abcdef").unwrap();
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "sent into a closed window");
-        nat.from_guest(&reply_from_guest(peer, 501, isn + 1, TCP_ACK, 4, &[]));
+        nat.handle(&reply_from_guest(peer, 501, isn + 1, TCP_ACK, 4, &[]));
         assert_eq!(next_tcp(&rx).3, b"abcd");
-        nat.from_guest(&reply_from_guest(peer, 501, isn + 5, TCP_ACK, 4, &[]));
+        nat.handle(&reply_from_guest(peer, 501, isn + 5, TCP_ACK, 4, &[]));
         assert_eq!(next_tcp(&rx).3, b"ef");
     }
 
@@ -871,7 +903,7 @@ mod tests {
         client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let peer = client.local_addr().unwrap().port();
         let (_, isn, _, _) = next_tcp(&rx);
-        nat.from_guest(&reply_from_guest(peer, 0, isn + 1, TCP_RST | TCP_ACK, 0, &[]));
+        nat.handle(&reply_from_guest(peer, 0, isn + 1, TCP_RST | TCP_ACK, 0, &[]));
         assert_eq!(client.read(&mut [0u8; 1]).unwrap(), 0);
     }
 
@@ -908,7 +940,7 @@ mod tests {
                     _ => {}
                 }
             }
-            nat.from_guest(&f);
+            nat.handle(&f);
             while rx.try_recv().is_ok() {}
         }
         // The largest ping the network card passes on.
@@ -917,7 +949,22 @@ mod tests {
         let mut f = guest_ip_frame(GW_IP, PROTO_ICMP, &[]);
         f[16..18].copy_from_slice(&[0, 0]);
         f.extend_from_slice(&ping);
-        nat.from_guest(&f);
+        nat.handle(&f);
         assert!(rx.try_recv().is_ok());
+    }
+
+    #[test]
+    fn taking_a_frame_from_the_guest_never_waits_for_the_guest() {
+        let (tx, rx) = sync_channel(1);
+        let nat = Nat::new(tx);
+        let mut arp = [0u8; 42];
+        arp[12..14].copy_from_slice(&ETH_ARP.to_be_bytes());
+        arp[20..22].copy_from_slice(&1u16.to_be_bytes());
+        arp[38..42].copy_from_slice(&GW_IP.octets());
+        // Far more requests than the queues hold, with nothing taking the answers.
+        for _ in 0..OUTBOUND * 4 {
+            nat.from_guest(&arp);
+        }
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "they are handled all the same");
     }
 }
