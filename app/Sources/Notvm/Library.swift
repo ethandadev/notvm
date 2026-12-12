@@ -627,14 +627,25 @@ final class Library {
     func hasConsole(_ id: UUID) -> Bool { inputs[id] != nil }
 
     /// Ask over the control socket; a disposable machine beside another on the same disk has none, and is asked
-    /// through its console.
+    /// through its console. The question goes away from the main thread, and a machine that does not answer is said so.
     private func request(_ request: String, else keys: String, of id: UUID) {
-        if processes[id] != nil && machines.first(where: { $0.id == id })?.disposable == true {
+        guard let machine = machines.first(where: { $0.id == id }) else { return }
+        if processes[id] != nil && machine.disposable == true {
             send(keys, to: id)
-        } else if let machine = machines.first(where: { $0.id == id }), Control.ask(machine.disk, request) != nil {
             return
-        } else {
-            send(keys, to: id)
+        }
+        let disk = machine.disk
+        Task {
+            let answer = await Task.detached { Control.ask(disk, request, within: 2000) }.value
+            guard answer == nil, running.contains(id) else { return }
+            if request == "stop", let pid = processes[id]?.processIdentifier ?? statuses[id]?.pid {
+                // Cutting the power has to work on a machine that has hung.
+                kill(pid, SIGKILL)
+            } else if inputs[id] != nil {
+                send(keys, to: id)
+            } else {
+                problem = "\(machine.name) does not answer. Force Stop cuts its power."
+            }
         }
     }
 
