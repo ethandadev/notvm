@@ -75,9 +75,12 @@ final class Library {
                 start(machine)
             }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        // In every mode: while the app waits for machines to stop before quitting, the run loop is not in the usual one.
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     private func load() {
