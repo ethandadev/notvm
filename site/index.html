@@ -3,144 +3,125 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>notvm: a virtual machine for Mac that thinks it's a laptop</title>
-<meta name="description" content="Run Linux and Windows on an Apple silicon Mac, in a virtual machine that tries not to look like one. Free and open source.">
+<title>notvm: it thinks it's a laptop</title>
+<meta name="description" content="Run Linux and Windows on your Mac, in a virtual machine that tries not to look like one. Free and open source.">
 <link rel="icon" href="img/icon.png">
-<meta property="og:title" content="notvm">
-<meta property="og:description" content="A virtual machine for Mac that thinks it's a laptop.">
+<meta property="og:title" content="notvm: it thinks it's a laptop">
+<meta property="og:description" content="Run Linux and Windows on your Mac, in a virtual machine that tries not to look like one.">
 <meta property="og:image" content="https://notvm.ethandadev.com/img/app.png">
 <link rel="stylesheet" href="style.css">
+<script>document.documentElement.className = 'js';</script>
 </head>
 <body>
-<div class="band">
-<header>
-  <a class="name" href="/"><img src="img/icon.png" alt="" width="28" height="28">notvm</a>
-  <nav>
+<header class="bar">
+  <a class="name" href="#top"><img src="img/icon.png" alt="" width="26" height="26">notvm</a>
+  <nav class="glide">
+    <a href="#disguise">The disguise</a>
+    <a href="#features">Features</a>
     <a href="#speed">Speed</a>
-    <a href="#limits">Limits</a>
     <a href="https://github.com/ethandadev/notvm">GitHub</a>
   </nav>
 </header>
-<div class="hero">
-  <h1>A virtual machine that thinks it's a laptop.</h1>
-  <p class="lede">notvm runs Linux and Windows on your Mac. Inside, there's a laptop with an ordinary drive, network card and USB, and nothing extra to install.</p>
-  <p class="get">
-    <a class="button" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a>
-    <span>Free and open source. Needs macOS 26 on Apple silicon.</span>
-  </p>
-</div>
-</div>
 
-<main>
-  <section class="gallery">
-    <div class="tabs" role="tablist" aria-label="Screenshots">
-      <button role="tab" aria-selected="true" data-shot="app.png" data-alt="The notvm app showing a running Linux machine">The app</button>
-      <button role="tab" aria-selected="false" data-shot="linux-desktop.jpg" data-alt="A KDE Plasma desktop running in notvm">Linux</button>
-      <button role="tab" aria-selected="false" data-shot="windows-setup.jpg" data-alt="Windows 11 first-run setup running in notvm">Windows</button>
+<main id="top">
+  <section class="hero">
+    <canvas class="aurora" aria-hidden="true"></canvas>
+    <h1><span><i>It thinks it&rsquo;s</i></span><span><i>a laptop.</i></span></h1>
+    <p class="lede rise">Linux and Windows on your Mac, in a virtual machine that tries not to look like one.</p>
+    <p class="rise"><a class="button magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
+    <p class="fine rise">Free and open source. macOS 26 on Apple silicon.</p>
+
+    <div class="stage">
+      <div class="laptop">
+        <div class="lid">
+          <div class="screen">
+            <img src="img/linux-desktop.jpg" alt="A Linux desktop running in notvm">
+            <div class="glare"></div>
+          </div>
+        </div>
+        <div class="base"></div>
+      </div>
     </div>
-    <div class="frame"><img id="shot" src="img/app.png" alt="The notvm app showing a running Linux machine"></div>
+    <div class="switch" role="group" aria-label="What the laptop is showing">
+      <span class="pill" aria-hidden="true"></span>
+      <button aria-pressed="true" data-shot="linux-desktop.jpg" data-alt="A Linux desktop running in notvm">Linux</button>
+      <button aria-pressed="false" data-shot="windows-setup.jpg" data-alt="Windows 11 setup running in notvm">Windows</button>
+      <button aria-pressed="false" data-shot="app.png" data-alt="The notvm app">The app</button>
+    </div>
   </section>
 
-  <section class="views">
-    <h2>One machine, two points of view</h2>
-    <p class="pick">
-      <label for="model">It can pretend to be a</label>
-      <select id="model">
-        <option value="LENOVO ThinkPad X1 Carbon Gen 11">ThinkPad X1 Carbon</option>
-        <option value="Dell Inc. XPS 15 9530">Dell XPS 15</option>
-        <option value="HP EliteBook 840 14 inch G10 Notebook PC">HP EliteBook 840</option>
-        <option value="ASUSTeK COMPUTER INC. Zenbook UX3405MA">ASUS Zenbook 14</option>
-        <option value="Framework Laptop 13 (AMD Ryzen 7040Series)">Framework Laptop 13</option>
-      </select>
-    </p>
-    <fieldset>
-      <legend class="hidden">Whose view to show</legend>
-      <label><input type="radio" name="view" id="inside" checked> What the machine sees</label>
-      <label><input type="radio" name="view" id="outside"> What your Mac sees</label>
-    </fieldset>
-    <table>
-      <tr><th scope="row">Computer</th><td><span class="in" id="computer" aria-live="polite">LENOVO ThinkPad X1 Carbon Gen 11</span><span class="out">A Mac running one app</span></td></tr>
-      <tr><th scope="row">Drive</th><td><span class="in">Samsung SSD 970 EVO Plus, 500 GB</span><span class="out">A file that takes only the space used</span></td></tr>
-      <tr><th scope="row">Network</th><td><span class="in">Intel 82540EM gigabit card</span><span class="out">Your Mac's own connection</span></td></tr>
-      <tr><th scope="row">Keyboard and pointer</th><td><span class="in">Logitech keyboard, USB pointer</span><span class="out">Your keyboard and trackpad</span></td></tr>
-      <tr><th scope="row"><code>systemd-detect-virt</code></th><td><span class="in"><code>none</code></span><span class="out">Very much a virtual machine</span></td></tr>
-    </table>
-    <p class="note">These are the defaults for a text-mode Linux started through UEFI. You can choose another laptop or type your own names. A desktop adds a display adapter that the machine can tell is virtual.</p>
+  <section id="disguise" class="wrap">
+    <h2 class="reveal">Look underneath.</h2>
+    <p class="sub reveal">On the surface is what the machine believes. Move over it to see what is really there.</p>
+    <div class="chips reveal" role="group" aria-label="Which laptop it pretends to be">
+      <button aria-pressed="true" data-model="LENOVO ThinkPad X1 Carbon Gen 11">ThinkPad</button>
+      <button aria-pressed="false" data-model="Dell Inc. XPS 15 9530">Dell XPS</button>
+      <button aria-pressed="false" data-model="HP EliteBook 840 14 inch G10">EliteBook</button>
+      <button aria-pressed="false" data-model="ASUS Zenbook UX3405MA">Zenbook</button>
+      <button aria-pressed="false" data-model="Framework Laptop 13">Framework</button>
+    </div>
+    <div class="lens reveal">
+      <dl class="face machine">
+        <div><dt>Computer</dt><dd id="model" aria-live="polite">LENOVO ThinkPad X1 Carbon Gen 11</dd></div>
+        <div><dt>Drive</dt><dd>Samsung SSD 970 EVO Plus</dd></div>
+        <div><dt>Network card</dt><dd>Intel 82540EM</dd></div>
+        <div><dt>Keyboard</dt><dd>Logitech, over USB</dd></div>
+        <div><dt><code>systemd-detect-virt</code></dt><dd><code>none</code></dd></div>
+      </dl>
+      <dl class="face truth" aria-hidden="true">
+        <div><dt>Computer</dt><dd>One app on your Mac</dd></div>
+        <div><dt>Drive</dt><dd>A file that grows as you use it</dd></div>
+        <div><dt>Network card</dt><dd>Your Mac&rsquo;s own connection</dd></div>
+        <div><dt>Keyboard</dt><dd>Your own keys and trackpad</dd></div>
+        <div><dt><code>systemd-detect-virt</code></dt><dd>It is one, really</dd></div>
+      </dl>
+    </div>
+    <p class="under"><button class="flip" aria-pressed="false">Show everything underneath</button></p>
+    <p class="fine">Defaults for a text-mode Linux started through UEFI. A desktop adds a display adapter that the machine can tell is virtual.</p>
   </section>
 
-  <section>
-    <h2>Made for using, not just booting</h2>
-    <dl>
-      <div><dt>Suspend it</dt><dd>Save a running machine and close it. It comes back with your windows still open.</dd></div>
-      <div><dt>Go back</dt><dd>Snapshot a disk before an update, or duplicate a whole machine in an instant.</dd></div>
-      <div><dt>Fill the screen</dt><dd>Immersive mode hands over the whole display and keyboard, ⌘Tab included.</dd></div>
-      <div><dt>Share a folder</dt><dd>Give the machine a folder from your Mac, read-only if you like.</dd></div>
-      <div><dt>Get an installer</dt><dd>Debian, Ubuntu Server and Fedora Server download from inside the app.</dd></div>
-      <div><dt>Keep it quiet</dt><dd>Cap its network, or run it on the efficiency cores while you work.</dd></div>
-    </dl>
-  </section>
-
-  <section id="speed">
-    <h2>Speed</h2>
-    <div class="tabs" role="tablist" aria-label="Compare with">
-      <button role="tab" aria-selected="true" data-chart="vs-apple">Against Apple's virtualization</button>
-      <button role="tab" aria-selected="false" data-chart="vs-mac">Against the Mac itself</button>
-    </div>
-    <div class="chart" id="vs-apple">
-      <div class="row"><h3>Start to login prompt</h3>
-        <p class="bar ours" style="--w:1.000"><span>notvm</span><b>6.9 s</b></p>
-        <p class="bar theirs" style="--w:0.986"><span>Apple</span><b>7.0 s</b></p></div>
-      <div class="row"><h3>SHA-256, one core</h3>
-        <p class="bar ours" style="--w:0.989"><span>notvm</span><b>2,916 MB/s</b></p>
-        <p class="bar theirs" style="--w:1.000"><span>Apple</span><b>2,949 MB/s</b></p></div>
-      <div class="row"><h3>Disk write, 1 GiB</h3>
-        <p class="bar ours" style="--w:1.000"><span>notvm</span><b>1.7 GB/s</b></p>
-        <p class="bar theirs" style="--w:1.000"><span>Apple</span><b>1.7 GB/s</b></p></div>
-      <div class="row"><h3>Disk read, 1 GiB</h3>
-        <p class="bar ours" style="--w:1.000"><span>notvm</span><b>8.2 GB/s</b></p>
-        <p class="bar theirs" style="--w:0.732"><span>Apple</span><b>6.0 GB/s</b></p></div>
-      <div class="row"><h3>Small disk reads</h3>
-        <p class="bar ours" style="--w:1.000"><span>notvm</span><b>118,000 /s</b></p>
-        <p class="bar theirs" style="--w:0.195"><span>Apple</span><b>23,000 /s</b></p></div>
-      <div class="row"><h3>Small flushed writes</h3>
-        <p class="bar ours" style="--w:0.254"><span>notvm</span><b>1,700 /s</b></p>
-        <p class="bar theirs" style="--w:1.000"><span>Apple</span><b>6,700 /s</b></p></div>
-    </div>
-    <div class="chart" id="vs-mac" hidden>
-      <div class="row"><h3>Integer, four cores</h3>
-        <p class="bar ours" style="--w:0.992"><span>notvm</span><b>1,588 M/s</b></p>
-        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>1,601 M/s</b></p></div>
-      <div class="row"><h3>Floating point</h3>
-        <p class="bar ours" style="--w:0.970"><span>notvm</span><b>26.3 GFLOPS</b></p>
-        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>27.1 GFLOPS</b></p></div>
-      <div class="row"><h3>Memory copy</h3>
-        <p class="bar ours" style="--w:0.923"><span>notvm</span><b>48 GB/s</b></p>
-        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>52 GB/s</b></p></div>
-      <div class="row"><h3>Random memory latency</h3>
-        <p class="bar ours" style="--w:0.737"><span>notvm</span><b>152 ns</b></p>
-        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>112 ns</b></p></div>
-      <div class="row"><h3>GPU compute</h3>
-        <p class="bar ours" style="--w:0.968"><span>notvm</span><b>6,523 GFLOPS</b></p>
-        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>6,742 GFLOPS</b></p></div>
-      <div class="row"><h3>GPU round trips</h3>
-        <p class="bar ours" style="--w:0.455"><span>notvm</span><b>5,600 /s</b></p>
-        <p class="bar theirs" style="--w:1.000"><span>Mac</span><b>12,300 /s</b></p></div>
-    </div>
-    <p class="note">On an M3 Max with 4 cores and 4 GiB, median of three runs. A longer bar is faster. Flushed writes are slower on purpose, so the machine's files survive if the Mac crashes. <a href="https://github.com/ethandadev/notvm#speed">All the numbers</a>.</p>
-  </section>
-
-  <section id="limits">
-    <h2>What it can't do</h2>
-    <ul>
-      <li>Hide completely. Timing is never quite like real hardware, and desktop graphics, shared folders and 3D use virtual devices.</li>
-      <li>Run Intel (x86) systems.</li>
-      <li>Promise a Windows desktop yet. Windows 11 installs and reaches first-run setup; nothing past that has been tested.</li>
-      <li>Accelerate Windows graphics. 3D is experimental and for Linux only.</li>
+  <section id="features" class="wrap">
+    <h2 class="reveal">Made to live in.</h2>
+    <ul class="features glide">
+      <li class="reveal"><h3>Suspend it</h3><p>Close a running machine. Come back to every window where you left it.</p></li>
+      <li class="reveal"><h3>Turn back time</h3><p>Snapshot a disk before an update, or clone a whole machine.</p></li>
+      <li class="reveal"><h3>Dive in</h3><p>Immersive mode gives it your whole screen and keyboard, &#8984;Tab included.</p></li>
+      <li class="reveal"><h3>Share a folder</h3><p>Hand it a folder from your Mac, read-only if you like.</p></li>
+      <li class="reveal"><h3>Get an installer</h3><p>Debian, Ubuntu Server and Fedora Server, downloaded from inside the app.</p></li>
+      <li class="reveal"><h3>Keep it quiet</h3><p>Cap its network, or keep it on the efficiency cores while you work.</p></li>
     </ul>
+  </section>
+
+  <section id="speed" class="wrap">
+    <h2 class="reveal">Quick on its feet.</h2>
+    <p class="sub reveal">The same Linux on the same M3 Max. A longer bar is faster.</p>
+    <div class="switch small reveal" role="group" aria-label="Compare with">
+      <span class="pill" aria-hidden="true"></span>
+      <button aria-pressed="true" data-chart="apple">Next to Apple&rsquo;s virtualization</button>
+      <button aria-pressed="false" data-chart="mac">Next to the Mac itself</button>
+    </div>
+    <div class="chart reveal" id="chart"></div>
+    <p class="fine">4 cores and 4 GiB, median of three runs. Flushed writes are slower on purpose, so files survive if the Mac crashes. <a href="https://github.com/ethandadev/notvm#speed">All the numbers</a></p>
+  </section>
+
+  <section class="wrap limits">
+    <h2 class="reveal">What it can&rsquo;t do.</h2>
+    <ul>
+      <li class="reveal">Hide completely. Timing is never quite like real hardware, and desktop graphics, shared folders and 3D use virtual devices.</li>
+      <li class="reveal">Run Intel (x86) systems.</li>
+      <li class="reveal">Promise a Windows desktop yet. Windows 11 installs and reaches first-run setup; nothing past that has been tested.</li>
+      <li class="reveal">Accelerate Windows graphics. 3D is experimental and for Linux only.</li>
+    </ul>
+  </section>
+
+  <section class="finale">
+    <canvas class="aurora" data-strong aria-hidden="true"></canvas>
+    <h2 class="reveal">Give your Mac<br>a second laptop.</h2>
+    <p class="reveal"><a class="button light magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
   </section>
 </main>
 
-<footer>
+<footer class="wrap">
   <p><a href="https://github.com/ethandadev/notvm">Source code</a>, MIT licence. Made by <a href="https://github.com/ethandadev">ethandadev</a>.</p>
 </footer>
 <script src="app.js"></script>
