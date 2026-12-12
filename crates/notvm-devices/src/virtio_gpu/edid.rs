@@ -3,22 +3,59 @@
 
 /// The longest pixel clock a timing descriptor can state, in units of 10 kHz.
 const MAX_CLOCK: u64 = 0xffff;
+const HBLANK: u32 = 160;
+const HFRONT: u32 = 48;
+const HSYNC: u32 = 32;
+const VFRONT: u32 = 3;
+const VSYNC: u32 = 6;
 
-/// One `width`×`height` mode with reduced blanking, at `refresh` Hz or at 60 if the clock for that does not fit.
-/// `None` if the size cannot be described.
-pub fn edid(width: u32, height: u32, refresh: u32) -> Option<[u8; 128]> {
-    if width > 4095 || height > 4095 {
+/// The pixel clock, in units of 10 kHz, and the vertical blanking of a mode with reduced blanking.
+fn timing(width: u32, height: u32, refresh: u32) -> (u64, u32) {
+    // At least 460 µs of vertical blanking, as CVT reduced blanking asks.
+    let busy = u64::from(refresh) * 460;
+    let vblank = (u64::from(height) * busy / (1_000_000 - busy) + 1).max(u64::from(VFRONT + VSYNC + 6)) as u32;
+    let clock = u64::from(width + HBLANK) * u64::from(height + vblank) * u64::from(refresh) / 10_000;
+    (clock, vblank)
+}
+
+/// A monitor of `width`×`height` at `refresh` Hz. That is one block of 128 bytes where its timing fields can say it,
+/// and otherwise a second, DisplayID block: the fields end at 4095 pixels and 655 MHz, and a 5K display, or a 4K one
+/// at 120 Hz, is past that. `None` if the size cannot be described either way.
+pub fn edid(width: u32, height: u32, refresh: u32) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || width > 16384 || height > 16384 {
         return None;
     }
-    let (hblank, hfront, hsync) = (160u32, 48u32, 32u32);
-    let (vfront, vsync) = (3u32, 6u32);
-    let timing = |refresh: u32| {
-        // At least 460 µs of vertical blanking, as CVT reduced blanking asks.
-        let busy = u64::from(refresh) * 460;
-        let vblank = (u64::from(height) * busy / (1_000_000 - busy) + 1).max(u64::from(vfront + vsync + 6)) as u32;
-        let clock = u64::from(width + hblank) * u64::from(height + vblank) * u64::from(refresh) / 10_000;
-        (clock, vblank)
-    };
+    let fits = width <= 4095 && height <= 4095 && timing(width, height, refresh).0 <= MAX_CLOCK;
+    if fits {
+        return Some(base(width, height, refresh, false)?.to_vec());
+    }
+    // The first block then holds a mode a quarter of the size, for whatever does not read the second.
+    let first = base((width / 2).min(4088), (height / 2).min(4088), 60, true)?;
+    Some([first, extension(width, height, refresh)].concat())
+}
+
+/// The DisplayID block with the one mode, marked as the preferred one.
+fn extension(width: u32, height: u32, refresh: u32) -> [u8; 128] {
+    let (clock, vblank) = timing(width, height, refresh);
+    let mut e = [0u8; 128];
+    // Tag, version 1.3, bytes of data blocks, a desktop monitor, no further blocks.
+    e[..5].copy_from_slice(&[0x70, 0x13, 23, 3, 0]);
+    // A block of detailed timings, holding one.
+    e[5..8].copy_from_slice(&[3, 0, 20]);
+    let t = &mut e[8..28];
+    t[..3].copy_from_slice(&((clock - 1) as u32).to_le_bytes()[..3]);
+    t[3] = 0x80; // preferred
+    let less_one = [width, HBLANK, HFRONT, HSYNC, height, vblank, VFRONT, VSYNC];
+    for (field, value) in t[4..].chunks_exact_mut(2).zip(less_one) {
+        field.copy_from_slice(&((value - 1) as u16).to_le_bytes());
+    }
+    e[28] = 0u8.wrapping_sub(e[1..28].iter().fold(0u8, |sum, &b| sum.wrapping_add(b)));
+    e[127] = 0u8.wrapping_sub(e.iter().fold(0u8, |sum, &b| sum.wrapping_add(b)));
+    e
+}
+
+fn base(width: u32, height: u32, refresh: u32, extended: bool) -> Option<[u8; 128]> {
+    let timing = |refresh| timing(width, height, refresh);
     let (clock, vblank) = [refresh, 60].into_iter().map(timing).find(|&(clock, _)| clock <= MAX_CLOCK)?;
     // About 110 dots per inch.
     let (wide_mm, high_mm) = (width * 254 / 1100, height * 254 / 1100);
@@ -36,9 +73,9 @@ pub fn edid(width: u32, height: u32, refresh: u32) -> Option<[u8; 128]> {
     let high = |v: u32| (v >> 8) as u8;
     let d = &mut e[54..72];
     d[..2].copy_from_slice(&(clock as u16).to_le_bytes());
-    d[2..5].copy_from_slice(&[low(width), low(hblank), high(width) << 4 | high(hblank)]);
+    d[2..5].copy_from_slice(&[low(width), low(HBLANK), high(width) << 4 | high(HBLANK)]);
     d[5..8].copy_from_slice(&[low(height), low(vblank), high(height) << 4 | high(vblank)]);
-    d[8..12].copy_from_slice(&[low(hfront), low(hsync), (vfront as u8) << 4 | vsync as u8, 0]);
+    d[8..12].copy_from_slice(&[low(HFRONT), low(HSYNC), (VFRONT as u8) << 4 | VSYNC as u8, 0]);
     d[12..15].copy_from_slice(&[low(wide_mm), low(high_mm), high(wide_mm) << 4 | high(high_mm)]);
     d[17] = 0x1a; // digital, separate syncs
 
@@ -48,6 +85,7 @@ pub fn edid(width: u32, height: u32, refresh: u32) -> Option<[u8; 128]> {
     e[90..95].copy_from_slice(&[0, 0, 0, 0xfd, 0]);
     e[95..108].copy_from_slice(&[48, 125, 30, 255, 70, 0, 0x0a, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20]);
     e[111] = 0x10;
+    e[126] = u8::from(extended); // blocks that follow
     e[127] = 0u8.wrapping_sub(e.iter().fold(0u8, |sum, &b| sum.wrapping_add(b)));
     Some(e)
 }
@@ -57,7 +95,7 @@ mod tests {
     use super::*;
 
     /// Refresh rate that the first timing descriptor works out to.
-    fn rate(e: &[u8; 128]) -> u64 {
+    fn rate(e: &[u8]) -> u64 {
         let d = &e[54..72];
         let join = |low: u8, high: u8| u64::from(low) | u64::from(high) << 8;
         let across = join(d[2], d[4] >> 4) + join(d[3], d[4] & 15);
@@ -70,7 +108,27 @@ mod tests {
         let e = edid(1920, 1200, 120).unwrap();
         assert_eq!(e.iter().fold(0u8, |sum, &b| sum.wrapping_add(b)), 0);
         assert_eq!(rate(&e), 120);
-        assert_eq!(rate(&edid(3840, 2160, 120).unwrap()), 60, "too fast a clock to state");
-        assert!(edid(4096, 2160, 60).is_none());
+        assert!(edid(0, 2160, 60).is_none());
+        assert!(edid(20_000, 2160, 60).is_none());
+    }
+
+    #[test]
+    fn a_mode_too_big_for_the_first_block_goes_in_a_second() {
+        // Past 4095 pixels, and past 655 MHz.
+        for (width, height, refresh) in [(4112, 2584, 120), (5120, 2880, 60), (3840, 2160, 120)] {
+            let e = edid(width, height, refresh).unwrap();
+            assert_eq!(e.len(), 256);
+            assert_eq!(e[126], 1);
+            for block in e.chunks(128) {
+                assert_eq!(block.iter().fold(0u8, |sum, &b| sum.wrapping_add(b)), 0);
+            }
+            let id = &e[128..];
+            assert_eq!(id[1..29].iter().fold(0u8, |sum, &b| sum.wrapping_add(b)), 0, "the section's own sum");
+            let field = |at: usize| u64::from(u16::from_le_bytes([id[at], id[at + 1]])) + 1;
+            assert_eq!((field(12), field(20)), (u64::from(width), u64::from(height)));
+            let clock = u64::from(u32::from_le_bytes([id[8], id[9], id[10], 0])) + 1;
+            let total = (field(12) + field(14)) * (field(20) + field(22));
+            assert_eq!((clock * 10_000 + total / 2) / total, u64::from(refresh));
+        }
     }
 }

@@ -18,7 +18,7 @@ pub const CURSOR_SIZE: u32 = 64;
 
 /// The smallest and largest screens a guest is asked to take on while it runs.
 pub const MIN_SIZE: (u32, u32) = (640, 480);
-pub const MAX_SIZE: (u32, u32) = (3840, 2400);
+pub const MAX_SIZE: (u32, u32) = (6144, 3456);
 
 /// A hardware cursor, drawn over the picture.
 #[derive(Clone)]
