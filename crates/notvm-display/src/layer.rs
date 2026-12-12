@@ -2,6 +2,7 @@
 //! window's layer, so the window server scales it on the GPU. Scaling and converting on the CPU took longer than a
 //! frame lasts once the window filled a Retina display.
 
+use crate::immersive::{string, Point, Rect, Size};
 use notvm_core::surface::Surface;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -15,6 +16,8 @@ type Ref = *const c_void;
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGColorGetConstantColor(name: Ref) -> Ref;
+    fn CGColorCreateGenericGray(gray: f64, alpha: f64) -> Ref;
+    fn CGColorRelease(color: Ref);
     static kCGColorBlack: Ref;
 }
 
@@ -26,7 +29,12 @@ extern "C" {
 const SURFACES: usize = 3;
 
 pub struct Layer {
+    /// The black behind everything, which is the view's own layer.
+    back: Retained<AnyObject>,
+    /// Where the picture is.
     layer: Retained<AnyObject>,
+    /// Words over the picture.
+    words: Retained<AnyObject>,
     surfaces: Vec<Surface>,
     /// The surface of ours on screen.
     current: usize,
@@ -41,19 +49,70 @@ impl Layer {
         let view = handle.ns_view.as_ptr() as *mut AnyObject;
         let surfaces = surfaces(width as usize, height as usize).ok_or("cannot create a surface")?;
         // SAFETY: `view` is the window's live NSView, and the messages match AppKit's and Core Animation's methods.
-        let layer = unsafe {
+        let (back, layer, words) = unsafe {
+            let back: Retained<AnyObject> = msg_send![class!(CALayer), new];
+            let _: () = msg_send![&*back, setOpaque: true];
+            // The bars around a picture of another shape.
+            let black = CGColorGetConstantColor(kCGColorBlack) as *const CGColor;
+            let _: () = msg_send![&*back, setBackgroundColor: black];
             let layer: Retained<AnyObject> = msg_send![class!(CALayer), new];
             let _: () = msg_send![&*layer, setContentsGravity: kCAGravityResizeAspect];
             let _: () = msg_send![&*layer, setOpaque: true];
-            // The bars around a picture of another shape.
-            let black = CGColorGetConstantColor(kCGColorBlack) as *const CGColor;
-            let _: () = msg_send![&*layer, setBackgroundColor: black];
+            let _: () = msg_send![&*back, addSublayer: &*layer];
+            let words: Retained<AnyObject> = msg_send![class!(CATextLayer), new];
+            let shade = CGColorCreateGenericGray(0.0, 0.8) as *const CGColor;
+            let _: () = msg_send![&*words, setBackgroundColor: shade];
+            CGColorRelease(shade.cast());
+            let _: () = msg_send![&*words, setCornerRadius: 10.0f64];
+            let _: () = msg_send![&*words, setFontSize: 15.0f64];
+            let _: () = msg_send![&*words, setWrapped: true];
+            let _: () = msg_send![&*words, setAlignmentMode: &*string("center")];
+            let _: () = msg_send![&*words, setHidden: true];
+            let _: () = msg_send![&*back, addSublayer: &*words];
             // Setting the layer before asking for one makes the view show ours.
-            let _: () = msg_send![view, setLayer: &*layer];
+            let _: () = msg_send![view, setLayer: &*back];
             let _: () = msg_send![view, setWantsLayer: true];
-            layer
+            (back, layer, words)
         };
-        Ok(Layer { layer, surfaces, current: 0 })
+        let shown = Layer { back, layer, words, surfaces, current: 0 };
+        shown.arrange(0.0);
+        Ok(shown)
+    }
+
+    /// Fill the window with the picture, but for `top` points of black above it.
+    pub fn arrange(&self, top: f64) {
+        // SAFETY: live layers, and messages that match their methods.
+        unsafe {
+            let bounds: Rect = msg_send![&*self.back, bounds];
+            let below = Rect { size: Size { height: (bounds.size.height - top).max(0.0), ..bounds.size }, ..bounds };
+            let _: () = msg_send![class!(CATransaction), begin];
+            let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+            let _: () = msg_send![&*self.layer, setFrame: below];
+            // Width and height follow the window's.
+            let _: () = msg_send![&*self.layer, setAutoresizingMask: 2u32 | 16];
+            let _: () = msg_send![class!(CATransaction), commit];
+        }
+    }
+
+    /// Write `text` over the lower middle of the window, or take what is there away.
+    pub fn say(&self, text: Option<&str>, scale: f64) {
+        // SAFETY: as above.
+        unsafe {
+            let _: () = msg_send![class!(CATransaction), begin];
+            let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+            let _: () = msg_send![&*self.words, setHidden: text.is_none()];
+            if let Some(text) = text {
+                let bounds: Rect = msg_send![&*self.back, bounds];
+                let width = 560.0f64.min(bounds.size.width - 20.0).max(0.0);
+                let lines = text.lines().count() as f64;
+                let size = Size { width, height: lines * 19.0 + 12.0 };
+                let origin = Point { x: (bounds.size.width - width) / 2.0, y: bounds.size.height * 0.12 };
+                let _: () = msg_send![&*self.words, setContentsScale: scale];
+                let _: () = msg_send![&*self.words, setFrame: Rect { origin, size }];
+                let _: () = msg_send![&*self.words, setString: &*string(text)];
+            }
+            let _: () = msg_send![class!(CATransaction), commit];
+        }
     }
 
     /// Show `pixels`, one `0x00RRGGBB` word each, row by row, `width` to a row.
