@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 #[derive(Default)]
 pub struct Pause {
@@ -39,12 +40,24 @@ impl Pause {
         self.wanted.load(Ordering::Acquire)
     }
 
-    /// Wait while the processors are held.
+    /// Wait while the processors are held, but not for long: the caller has things to check while it waits, and calls
+    /// again for as long as [`Pause::is_held`].
     pub fn wait(&self) {
-        let mut since = self.since.lock().unwrap();
-        while since.is_some() {
-            since = self.released.wait(since).unwrap();
+        let since = self.since.lock().unwrap();
+        if since.is_some() {
+            drop(self.released.wait_timeout(since, Duration::from_millis(5)).unwrap());
         }
+    }
+
+    /// What the guest's counter reads while held: the host's at the moment of holding, less the time held before.
+    pub fn counter(&self) -> Option<u64> {
+        let since = *self.since.lock().unwrap();
+        since.map(|began| began.wrapping_sub(self.offset()))
+    }
+
+    /// Make the guest's counter read `counter` when the host's reads `now`, as when carrying on from a saved state.
+    pub fn set_counter(&self, counter: u64, now: u64) {
+        self.held.store(now.wrapping_sub(counter), Ordering::Release);
     }
 
     /// The counter offset that hides the time spent held.
@@ -70,5 +83,19 @@ mod tests {
         pause.release(1010);
         assert_eq!((pause.offset(), pause.is_held()), (210, false));
         pause.wait(); // not held, so it returns at once
+    }
+
+    #[test]
+    fn the_counter_stands_still_while_held_and_carries_on_from_a_saved_one() {
+        let pause = Pause::default();
+        assert_eq!(pause.counter(), None);
+        pause.hold(100);
+        pause.release(130);
+        pause.hold(500);
+        assert_eq!(pause.counter(), Some(470));
+        // A new host, whose own counter started again: the guest's must not.
+        let later = Pause::default();
+        later.set_counter(470, 20);
+        assert_eq!(20u64.wrapping_sub(later.offset()), 470);
     }
 }
