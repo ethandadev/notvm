@@ -63,6 +63,8 @@ struct MachineView: View {
                         Toggle("Graphics adapter (needed for a desktop)", isOn: $machine.graphics)
                         Toggle("3D acceleration (experimental)", isOn: $machine.acceleration)
                             .disabled(!machine.graphics)
+                        Toggle("Vulkan (experimental, Linux)", isOn: flag(\.vulkan))
+                            .disabled(!machine.graphics || !machine.acceleration)
                     } else {
                         LabeledContent("3D acceleration", value: "No Windows driver")
                     }

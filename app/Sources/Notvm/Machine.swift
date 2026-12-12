@@ -21,6 +21,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var sound = true
     var graphics = true
     var acceleration = false
+    /// Vulkan as well as OpenGL, when 3D acceleration is on.
+    var vulkan: Bool?
     // Optional, so that a list saved by an earlier version still reads.
     /// An installer image, attached as a USB DVD drive.
     var installer: String?

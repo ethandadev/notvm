@@ -459,7 +459,10 @@ final class Library {
         process.currentDirectoryURL = store.deletingLastPathComponent()
         process.arguments = machine.arguments(firmware: firmware.path, capture: capture(of: machine.id).path)
         var environment = ProcessInfo.processInfo.environment
-        if machine.system != .windows && machine.graphics && machine.acceleration { environment["NOTVM_3D"] = "1" }
+        if machine.system != .windows && machine.graphics && machine.acceleration {
+            environment["NOTVM_3D"] = "1"
+            if machine.vulkan == true { environment["NOTVM_VULKAN"] = "1" }
+        }
         process.environment = environment
         process.standardInput = input
         process.standardOutput = output
