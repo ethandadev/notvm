@@ -284,6 +284,12 @@ command to run once in the machine that sets the name those drivers report, to t
 pick. It changes the name only, not what the GPU can do, and a tool that lists PCI devices (`lspci`) still shows a
 virtio GPU.
 
+## Limits
+
+`--net-down` and `--net-up` hold the machine's network to a speed in megabits a second, and `--no-net` unplugs it.
+`--background` runs the machine at low priority, mostly on the Mac's efficiency cores, so the Mac stays responsive.
+In the app these are under Performance and Network.
+
 ## Shared folders
 
 ```bash
