@@ -331,7 +331,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let kernel = if args.kernel.is_empty() { Vec::new() } else { std::fs::read(&args.kernel)? };
     let initrd = args.initrd.as_ref().map(std::fs::read).transpose()?;
 
-    let vm = Vm::new()?;
+    let vm = if std::env::var_os("NOTVM_FINE_PAGES").is_some() { Vm::with_fine_pages()? } else { Vm::new()? };
     notvm_core::timing::mark("VM created");
     let messages = (boot::GIC_MSI_BASE, boot::MSI_INTID_BASE, boot::MSI_INTID_COUNT);
     let gic = Gic::new(boot::GIC_DIST_BASE, boot::GIC_REDIST_BASE, messages)?;
