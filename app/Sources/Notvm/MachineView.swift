@@ -5,6 +5,7 @@ struct MachineView: View {
     @State var machine: Machine
     @State private var showingConsole = false
     @State private var showingAdvanced = false
+    @State private var showingNames = false
     @State private var typed = ""
     @State private var choosing: Choice?
 
@@ -73,6 +74,7 @@ struct MachineView: View {
                         LabeledContent("3D acceleration", value: "No Windows driver")
                     }
                 }
+                identitySection
                 if machine.system == .custom {
                     Section("Hardware") {
                         Picker("Network", selection: $machine.hardware.network) {
@@ -198,6 +200,73 @@ struct MachineView: View {
         }
         .controlSize(.large)
         .padding(20)
+    }
+
+    private var identitySection: some View {
+        Section("Names") {
+            Picker("Laptop model", selection: $machine.names.model) {
+                Text("ThinkPad X1 Carbon").tag(String?.none)
+                ForEach(Model.all) { Text($0.id).tag(String?.some($0.id)) }
+            }
+            Toggle("Show every name", isOn: $showingNames.animation())
+            if showingNames {
+                name("Maker", \.maker)
+                name("Model name", \.product)
+                name("Serial number", \.serial)
+                name("Processor", \.cpu)
+                name("Memory maker", \.memoryMaker)
+                name("Disk model", \.disk)
+                name("Disk serial number", \.diskSerial)
+                TextField("MAC address", text: $machine.advanced.mac, prompt: Text("From the model"))
+            }
+            if machine.system == .windows {
+                Text("Windows may ask to be activated again after its hardware changes names.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if machine.graphics && machine.acceleration {
+                graphicsName
+            }
+        }
+    }
+
+    /// The GPU is named by the drivers inside the machine, so this hands over a line to run there.
+    @ViewBuilder private var graphicsName: some View {
+        Picker("GPU", selection: gpu) {
+            ForEach(GraphicsName.all) { Text($0.name).tag($0.name) }
+            if !GraphicsName.all.contains(where: { $0.name == gpu.wrappedValue }) {
+                Text(gpu.wrappedValue).tag(gpu.wrappedValue)
+            }
+        }
+        if showingNames {
+            name("GPU name", \.gpu)
+            name("GPU maker", \.gpuMaker)
+        }
+        LabeledContent("To rename it") {
+            Button("Copy command") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(machine.names.renameGraphics, forType: .string)
+            }
+        }
+        Text("In the machine, open a terminal, press Command+V and Return, then restart it.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private var gpu: Binding<String> {
+        Binding {
+            machine.names.gpu ?? GraphicsName.thisMac.name
+        } set: { picked in
+            machine.names.gpu = picked
+            machine.names.gpuMaker = GraphicsName.all.first { $0.name == picked }?.maker ?? machine.names.gpuMaker
+        }
+    }
+
+    private func name(_ label: String, _ key: WritableKeyPath<Identity, String?>) -> some View {
+        TextField(
+            label,
+            text: Binding {
+                machine.names[keyPath: key] ?? ""
+            } set: {
+                machine.names[keyPath: key] = $0.isEmpty ? nil : $0
+            }, prompt: Text("Unchanged"))
     }
 
     private var developerSection: some View {

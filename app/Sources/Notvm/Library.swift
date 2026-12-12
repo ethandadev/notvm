@@ -407,8 +407,27 @@ final class Library {
     }
 
     /// What Start runs, for pasting into a terminal.
+    private func identityFile(of id: UUID) -> URL {
+        store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).profile")
+    }
+
+    /// Put the machine's hardware names, if it has any of its own, where `arguments` points.
+    private func writeIdentity(of machine: Machine) throws {
+        guard let text = machine.identity?.profile(seed: machine.id) else { return }
+        try text.write(to: identityFile(of: machine.id), atomically: true, encoding: .utf8)
+    }
+
+    private func arguments(_ machine: Machine) -> [String] {
+        let named = machine.identity?.profile(seed: machine.id) != nil
+        return machine.arguments(
+            firmware: firmware.path, capture: capture(of: machine.id).path,
+            identity: named ? identityFile(of: machine.id).path : nil)
+    }
+
     func commandLine(_ machine: Machine) -> String {
-        let words = [binary.path] + machine.arguments(firmware: firmware.path, capture: capture(of: machine.id).path)
+        // So that the line works when pasted into a terminal.
+        try? writeIdentity(of: machine)
+        let words = [binary.path] + arguments(machine)
         return words.map { word in
             word.allSatisfy { $0.isLetter || $0.isNumber || "-_./:".contains($0) }
                 ? word : "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
@@ -457,7 +476,13 @@ final class Library {
         process.executableURL = binary
         // Where relative paths among a machine's options are looked for.
         process.currentDirectoryURL = store.deletingLastPathComponent()
-        process.arguments = machine.arguments(firmware: firmware.path, capture: capture(of: machine.id).path)
+        do {
+            try writeIdentity(of: machine)
+        } catch {
+            problem = "Cannot write the machine's hardware names: \(error.localizedDescription)"
+            return
+        }
+        process.arguments = arguments(machine)
         var environment = ProcessInfo.processInfo.environment
         if machine.system != .windows && machine.graphics && machine.acceleration {
             environment["NOTVM_3D"] = "1"

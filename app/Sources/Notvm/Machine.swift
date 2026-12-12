@@ -43,6 +43,8 @@ struct Machine: Identifiable, Codable, Equatable {
     /// Start this machine when the app opens.
     var startWithApp: Bool?
     var notes: String?
+    /// Names other than notvm's own for the hardware.
+    var identity: Identity?
     /// The hardware of a custom machine.
     var custom: Hardware?
 
@@ -76,6 +78,11 @@ struct Machine: Identifiable, Codable, Equatable {
     }
     var developer: Developer?
 
+    var names: Identity {
+        get { identity ?? Identity() }
+        set { identity = newValue == Identity() ? nil : newValue }
+    }
+
     var advanced: Developer {
         get { developer ?? Developer() }
         set { developer = newValue }
@@ -89,7 +96,7 @@ struct Machine: Identifiable, Codable, Equatable {
     var hasUSB: Bool { system != .custom || hardware.usb }
 
     /// The command line of `notvm` for this machine.
-    func arguments(firmware: String, capture: String) -> [String] {
+    func arguments(firmware: String, capture: String, identity: String? = nil) -> [String] {
         var args = [
             "--firmware", firmware, "--disk", disk, "--cpus", String(cpus), "--mem", String(memoryGB * 1024),
             "--screen", "\(width)x\(height)", "--window", "--title", name,
@@ -127,6 +134,8 @@ struct Machine: Identifiable, Codable, Equatable {
         if extra.capture { args += ["--pcap", capture] }
         if extra.timings { args.append("--timings") }
         if !extra.mac.isEmpty { args += ["--mac", extra.mac] }
+        // Before the developer's own file, which therefore counts over it.
+        if let identity { args += ["--profile", identity] }
         if let profile = extra.profile { args += ["--profile", profile] }
         if !extra.usbDevice.isEmpty { args += ["--usb", extra.usbDevice] }
         // Last, so that they can override what came before.
