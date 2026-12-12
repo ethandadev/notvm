@@ -241,6 +241,7 @@ impl UsbDisk {
 
     fn bulk_out(&self, data: &[u8]) -> Outcome {
         let mut state = self.state.lock().unwrap();
+        let beyond = state.residue as u64;
         match &mut state.phase {
             Phase::Command | Phase::Status => {
                 if data.len() != CBW_LEN || &data[..4] != b"USBC" {
@@ -251,8 +252,10 @@ impl UsbDisk {
             Phase::Out { data: to, left } => {
                 let n = (data.len() as u64).min(*left);
                 if let Data::Image(at) = to {
-                    let written = self.image.write_all_at(&data[..n as usize], *at);
-                    *at += n;
+                    // Only as far as the command's own blocks reach, however much more the host sends.
+                    let keep = n.min(left.saturating_sub(beyond));
+                    let written = self.image.write_all_at(&data[..keep as usize], *at);
+                    *at += keep;
                     if written.is_err() {
                         (state.sense, state.failed) = (MEDIUM_ERROR, true);
                     }
@@ -378,7 +381,10 @@ impl HostDevice for UsbDisk {
     fn save(&self) -> Option<Vec<u8>> {
         let state = self.state.lock().unwrap();
         if !self.read_only {
-            self.image.sync_data().ok()?;
+            if let Err(e) = self.image.sync_data() {
+                eprintln!("notvm: cannot write the USB drive's image out: {e}");
+                return None;
+            }
         }
         let mut w = Writer::default();
         w.bytes(b"disk");
@@ -546,6 +552,19 @@ mod tests {
         let (sense, _) = run(&disk, &[0x03, 0, 0, 0, 18], 18, None);
         assert_eq!((sense[2], sense[12]), OUT_OF_RANGE);
         drop(disk);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn nothing_is_written_beyond_the_blocks_a_command_names() {
+        let path = image("over.img", 4 * 512);
+        let disk = UsbDisk::open(&path).unwrap();
+        // One block is named, and three are sent, the last of them past the end of the drive.
+        run(&disk, &[0x2a, 0, 0, 0, 0, 2, 0, 0, 1], 1536, Some(&[0x5a; 1536]));
+        drop(disk);
+        let written = std::fs::read(&path).unwrap();
+        assert_eq!(written.len(), 4 * 512);
+        assert_eq!((written[2 * 512], written[3 * 512]), (0x5a, 0xab));
         std::fs::remove_file(path).unwrap();
     }
 
