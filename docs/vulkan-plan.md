@@ -1,6 +1,7 @@
 # Vulkan in the guest: plan
 
-Status: **works, experimental, off by default**. Steps 1 to 4 pass; 5 and 6 pass in part (see Results).
+Status: **works, experimental, off by default**. Steps 1 to 4 and 6 pass, 6 without a test on a second Mac; 5 passes in part
+(see Results).
 
 ## Goal
 
@@ -47,16 +48,26 @@ Reported by others, not checked here:
   `Virtio-GPU Venus (Apple M3 Max)`, Vulkan 1.4. `vkmark` runs (headless `vertex` 1,694 frames a second; in a window on
   Plasma, 1,353 to 1,369). One bug on the way: once the guest creates contexts with a type, an OpenGL error left over
   from reading the capability sets was blamed on KWin's first commands. It is cleared before a context is created.
-- **Step 5.** `vkcube` ran 300 frames and is drawn, animating, in a window on the Plasma desktop. No scanout from a
-  blob was needed for that. Whether the frames are copied through the CPU on the way was **not checked**; with no blob
-  scanout, they probably are.
+- **Step 5.** `vkcube` ran 300 frames and is drawn, animating, in a window on the Plasma desktop. **The frames are
+  copied by the CPU:** the guest hands them to the compositor as `wl_shm` buffers. On one scene (`vkmark` `vertex`)
+  a window against no window is 1,396 against 1,701 frames a second at 800×600, and 799 against 1,560 at 1920×1200,
+  about 0.6 ms a frame there.
 - **Step 6.** A test (ignored by default, as it needs the renderer) sends 20,000 random blob and context commands. The
   app carries the renderer, its process, the loader and KosmicKrisp with their licences, has a per-machine Vulkan
-  switch, and was notarized. Run from the app's copy, no process loaded a library from outside it. **Not done:** trying
-  it on a Mac that has no Homebrew, and sandboxing the render server.
+  switch, and was notarized. Run from the app's copy, no process loaded a library from outside it. The render server runs in a
+  sandbox: macOS reports it cannot read the user's files, use the network, run a program or reach the pasteboard.
+  In the app it cannot read Homebrew or `/usr/local` either, and `vkmark` still runs. **Not done:** a run on a second
+  Mac that never had Homebrew.
 - **OpenGL does not gain from this.** Zink (OpenGL on Vulkan) in the guest offers compatibility 2.1 and ES 2.0 on the
   GPU, and was slower than virgl (glmark2 `terrain` 16 against 116 frames a second). KosmicKrisp has no geometry
   shaders, which is the likely reason it stops there. Turning Vulkan on does not slow virgl.
+
+## Left: frames without a copy
+
+The guest's driver skips the copy only if the renderer offers `VK_EXT_external_memory_dma_buf` (it also wants
+`VK_EXT_image_drm_format_modifier`). KosmicKrisp has neither; they are Linux's. It would take three pieces: the renderer
+emulating both with IOSurface-backed images, those IOSurfaces reaching notvm's process, and virglrenderer showing them
+to the compositor's OpenGL (CGL takes an IOSurface only as a rectangle texture, so likely with a copy on the GPU).
 
 ## Approaches
 

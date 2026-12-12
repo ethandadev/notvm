@@ -19,7 +19,7 @@ come, unmodified (except virglrenderer, see below), and each licence is in the a
 | libxcb, libX11, libXau, libXdmcp, xcb-util-keysyms | Used by the driver | MIT |
 
 virglrenderer is built from its released source with the patches in `patches/virglrenderer`, which make its Vulkan
-renderer work on macOS. The loader is from the Khronos Group: https://github.com/KhronosGroup/Vulkan-Loader.
+renderer work on macOS and run it in a sandbox. The loader is from the Khronos Group: https://github.com/KhronosGroup/Vulkan-Loader.
 
 libusb is loaded as a separate library, so it can be replaced with another build of it: put one at
 `Contents/Frameworks/libusb-1.0.0.dylib` and sign the app again. Its source is at https://libusb.info.
