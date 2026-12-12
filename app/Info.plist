@@ -16,6 +16,17 @@
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>0.1</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>dev.ethanda.notvm</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>notvm</string>
+            </array>
+        </dict>
+    </array>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>NSHighResolutionCapable</key>
