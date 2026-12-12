@@ -37,6 +37,8 @@ const SETTLE: Duration = Duration::from_millis(400);
 const HINT: Duration = Duration::from_secs(5);
 /// How often immersive mode looks whether the display has changed or the keyboard has been allowed.
 const LOOK: Duration = Duration::from_secs(1);
+/// The longest the window sleeps when the guest says when its picture changes.
+const IDLE: Duration = Duration::from_millis(100);
 
 /// What can be asked of the window from another thread, through [`Looks::remote`].
 pub const IMMERSIVE_ON: u8 = 1;
@@ -366,7 +368,8 @@ impl<I: Input> ApplicationHandler for App<I> {
                 }
             }
         }
-        let wait = self.next_frame.max(now + Duration::from_millis(1));
+        // A change wakes the loop by itself; without that, the picture is read again when the next frame is due.
+        let wait = if changes.is_some() { now + IDLE } else { self.next_frame.max(now + Duration::from_millis(1)) };
         event_loop.set_control_flow(ControlFlow::WaitUntil(wait));
     }
 }
