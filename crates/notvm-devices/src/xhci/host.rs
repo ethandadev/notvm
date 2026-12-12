@@ -44,8 +44,9 @@ pub trait HostDevice: Send + Sync {
     /// `cancelled` says to give up.
     fn transfer(&self, endpoint: u8, interrupt: bool, data: &mut [u8], cancelled: &dyn Fn() -> bool) -> Outcome;
 
-    /// What the guest has set, for a device that is wholly ours and so can be suspended. `None`, the default, stops
-    /// the machine from being suspended: a real device cannot be put back in the middle of what it was doing.
+    /// What the guest has set, for a device that is wholly ours. A real one cannot be put back in the middle of what
+    /// it was doing: with `None`, the default, the guest sees it unplugged and plugged in again after a suspend, as
+    /// it also does if [`HostDevice::restore`] fails.
     fn save(&self) -> Option<Vec<u8>> {
         None
     }
@@ -127,6 +128,7 @@ impl Inner {
     pub(super) fn rouse(&mut self) {
         let waiting: Vec<(usize, usize)> = (1..self.slots.len())
             .filter(|&s| self.slots[s].enabled && matches!(self.devs[self.slots[s].port], Some(Attached::Host(_))))
+            .filter(|&s| !self.replugged.contains(&self.slots[s].port))
             .flat_map(|s| (1..self.slots[s].eps.len()).map(move |dci| (s, dci)))
             .filter(|&(s, dci)| self.slots[s].eps[dci].valid)
             .collect();
@@ -138,6 +140,13 @@ impl Inner {
         if let Some(w) = self.workers.get(&(slot, dci)) {
             w.epoch.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// Give up on every transfer in hand.
+    pub(super) fn cancel_all(&mut self) {
+        self.workers.values().for_each(|w| {
+            w.epoch.fetch_add(1, Ordering::SeqCst);
+        });
     }
 
     /// End the threads of a slot's endpoints.
@@ -319,14 +328,17 @@ fn run(inner: Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, slo
             let Some(inner) = inner.upgrade() else { return };
             let (began, job) = {
                 let mut s = inner.lock().unwrap();
-                (epoch.load(Ordering::SeqCst), s.next_job(slot, dci))
+                let job = s.next_job(slot, dci);
+                s.busy += job.is_some() as usize;
+                (epoch.load(Ordering::SeqCst), job)
             };
             let Some(mut job) = job else { break };
             let outcome = perform(&mut job, dci, &|| epoch.load(Ordering::SeqCst) != began);
             let mut s = inner.lock().unwrap();
-            // Nothing is told to a guest that is being saved: its ring stays as it was, and the transfer is made
-            // again afterwards.
-            if epoch.load(Ordering::SeqCst) != began || s.frozen {
+            s.busy -= 1;
+            // A cancelled transfer is told to nobody: its ring stays as it was, and it is made again if the guest
+            // still wants it.
+            if epoch.load(Ordering::SeqCst) != began {
                 continue;
             }
             let outcome = match outcome {

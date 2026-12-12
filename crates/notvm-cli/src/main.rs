@@ -494,12 +494,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut window_input = UsbInput(None);
     if args.usb {
         let (mut xhci, input) = Xhci::new(ram.clone(), 32 + boot::PCIE_XHCI_SPI);
-        for &(vendor, product) in &args.usb_devices {
-            let device = notvm_devices::libusb::UsbDevice::open(vendor, product)?;
-            if !xhci.attach(Arc::new(device)) {
-                return Err("no free USB port for another device".into());
-            }
-        }
         if args.net && args.usb_nic {
             let nic = UsbNet::new(usb_mac(args.profile.nic_mac));
             forward(nic.nat(), &args.forwards);
@@ -517,6 +511,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for path in &args.usb_images {
             let drive = notvm_devices::usb_disk::UsbDisk::open(path.as_ref()).map_err(|e| format!("{path}: {e}"))?;
             if !xhci.attach(Arc::new(drive)) {
+                return Err("no free USB port for another device".into());
+            }
+        }
+        // Real devices last: ours then keep their ports even if one of these is not there any more.
+        for &(vendor, product) in &args.usb_devices {
+            let device = match notvm_devices::libusb::UsbDevice::open(vendor, product) {
+                Ok(device) => device,
+                // A suspended machine carries on without it, as if it had been pulled out.
+                Err(e) if saved.is_some() => {
+                    eprintln!("notvm: {e}");
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if !xhci.attach(Arc::new(device)) {
                 return Err("no free USB port for another device".into());
             }
         }

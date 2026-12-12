@@ -12,6 +12,7 @@ use notvm_core::state::{damaged, Reader, Writer};
 use notvm_hv::Gic;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use usb::{HidDevice, Kind};
 
 const OP: u64 = 0x20;
@@ -117,6 +118,20 @@ struct Inner {
     /// Threads serving endpoints of host devices, by slot and endpoint.
     workers: HashMap<(usize, usize), Worker>,
     me: std::sync::Weak<Mutex<Inner>>,
+    /// Transfers on host devices being made right now.
+    busy: usize,
+    /// Ports whose devices changed over a suspend, and the guest is yet to be told.
+    replugged: Vec<usize>,
+}
+
+/// A speed as the port status register has it.
+fn portsc_speed(speed: Speed) -> u32 {
+    match speed {
+        Speed::Full => 1,
+        Speed::Low => 2,
+        Speed::High => 3,
+        Speed::Super => 4,
+    }
 }
 
 impl Inner {
@@ -152,6 +167,8 @@ impl Inner {
             slots: vec![Slot::default(); NSLOTS + 1],
             workers: HashMap::new(),
             me: std::sync::Weak::new(),
+            busy: 0,
+            replugged: Vec::new(),
         };
         s.reset();
         s
@@ -177,12 +194,7 @@ impl Inner {
         for (p, d) in self.ports.iter_mut().zip(self.devs.iter()) {
             let c = d.is_some();
             let speed = match d {
-                Some(Attached::Host(h)) => match h.speed() {
-                    Speed::Full => 1,
-                    Speed::Low => 2,
-                    Speed::High => 3,
-                    Speed::Super => 4,
-                },
+                Some(Attached::Host(h)) => portsc_speed(h.speed()),
                 _ => 3,
             };
             // A USB 3 link comes up by itself; a USB 2 port waits for the guest to reset it.
@@ -245,10 +257,13 @@ impl Inner {
                     w.u8(1);
                     hid.save(w);
                 }
-                Some(Attached::Host(host)) => {
-                    w.u8(2);
-                    w.bytes(&host.save().ok_or("a machine with a USB device, drive or camera cannot be suspended")?);
-                }
+                Some(Attached::Host(host)) => match host.save() {
+                    Some(state) => {
+                        w.u8(2);
+                        w.bytes(&state);
+                    }
+                    None => w.u8(3),
+                },
             }
         }
         Ok(())
@@ -299,15 +314,49 @@ impl Inner {
                 _ => return Err(damaged()),
             };
         }
-        for device in &mut self.devs {
-            match (r.u8()?, device) {
-                (0, None) => {}
-                (1, Some(Attached::Hid(hid))) => hid.restore(r)?,
-                (2, Some(Attached::Host(host))) => host.restore(r.bytes()?)?,
+        self.replugged.clear();
+        for port in 0..NPORTS {
+            // Whether the guest is to see what is in the port as newly plugged in, or gone.
+            let changed = match (r.u8()?, &mut self.devs[port]) {
+                (0, None) => false,
+                (1, Some(Attached::Hid(hid))) => {
+                    hid.restore(r)?;
+                    false
+                }
+                (2, device) => {
+                    let state = r.bytes()?;
+                    match device {
+                        Some(Attached::Host(host)) => host.restore(state).is_err(),
+                        _ => true,
+                    }
+                }
+                (3, _) => true,
+                (0, Some(Attached::Host(_))) => true,
                 _ => return Err("the machine was suspended with other USB devices".into()),
+            };
+            if changed {
+                self.replug(port);
             }
         }
         Ok(())
+    }
+
+    /// Show the guest that the device in `port` is gone, or that there is another one. It hears of it on `thaw`.
+    fn replug(&mut self, port: usize) {
+        let speed = match &self.devs[port] {
+            Some(Attached::Host(h)) => Some(portsc_speed(h.speed())),
+            _ => None,
+        };
+        let c = speed.is_some();
+        let speed = speed.unwrap_or(self.ports[port].speed);
+        // As on a reset of the controller: a USB 3 link comes up by itself, a USB 2 port waits to be reset.
+        let pls = match (c, speed) {
+            (false, _) => 5,
+            (true, 4) => 0,
+            (true, _) => 7,
+        };
+        self.ports[port] = Port { ccs: c, ped: c && speed == 4, pls, pp: true, csc: true, prc: false, speed };
+        self.replugged.push(port);
     }
 
     // --- guest memory helpers (bounds-checked: the guest controls every address) ---
@@ -959,6 +1008,18 @@ impl Xhci {
         s.reset();
     }
 
+    /// Wait until no transfer is being made, at most for `patience`.
+    fn settle(&self, patience: Duration) -> bool {
+        let until = Instant::now() + patience;
+        while self.inner.lock().unwrap().busy > 0 {
+            if Instant::now() > until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        true
+    }
+
     /// Plug a host device into a free port of the right kind, before the guest starts. False if there is none.
     pub fn attach(&mut self, device: Arc<dyn HostDevice>) -> bool {
         let mut s = self.inner.lock().unwrap();
@@ -979,6 +1040,12 @@ impl PciFunction for Xhci {
 
     fn freeze(&mut self) {
         self.inner.lock().unwrap().frozen = true;
+        // A device must not be left half way through a transfer: those that finish soon are let finish, and the rest,
+        // which wait for something to happen, are given up.
+        if !self.settle(Duration::from_millis(300)) {
+            self.inner.lock().unwrap().cancel_all();
+            self.settle(Duration::from_secs(2));
+        }
     }
 
     fn thaw(&mut self) {
@@ -986,6 +1053,10 @@ impl PciFunction for Xhci {
         inner.frozen = false;
         (0..NPORTS).for_each(|port| inner.poll_port(port));
         inner.rouse();
+        for port in std::mem::take(&mut inner.replugged) {
+            inner.port_event(port);
+        }
+        inner.update_irq();
     }
 
     fn save(&mut self, w: &mut Writer) -> Result<(), String> {
@@ -1318,6 +1389,46 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_real_device_comes_back_as_plugged_in_again() {
+        struct Real;
+        impl HostDevice for Real {
+            fn speed(&self) -> Speed {
+                Speed::High
+            }
+            fn control(&self, _: [u8; 8], _: &mut [u8]) -> host::Outcome {
+                host::Outcome::Stall
+            }
+            fn transfer(&self, _: u8, _: bool, _: &mut [u8], _: &dyn Fn() -> bool) -> host::Outcome {
+                host::Outcome::Stall
+            }
+        }
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 16));
+        let machine = || Inner::new(ram.clone(), Box::new(|_| {}));
+        let mut before = machine();
+        before.devs[2] = Some(Attached::Host(Arc::new(Real)));
+        before.reset();
+        // The guest has seen it and set it up.
+        before.ports[2] = Port { csc: false, ped: true, pls: 0, ..before.ports[2] };
+        let mut w = Writer::default();
+        before.save(&mut w).unwrap();
+
+        // Still there: it shows as changed. Gone: it shows as unplugged.
+        for present in [true, false] {
+            let mut after = machine();
+            if present {
+                after.devs[2] = Some(Attached::Host(Arc::new(Real)));
+                after.reset();
+            }
+            let mut r = Reader::new(&w.0);
+            after.restore(&mut r).unwrap();
+            r.finish().unwrap();
+            let port = after.ports[2];
+            assert_eq!((port.ccs, port.ped, port.csc), (present, false, true));
+            assert_eq!(after.replugged, [2]);
         }
     }
 }
