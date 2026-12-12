@@ -22,11 +22,21 @@ pub struct Pl011 {
     tx_ris: bool,
     regs: [u32; 0x400 / 4],
     out: Vec<u8>,
+    /// The machine is being saved: what is typed now is dropped.
+    frozen: bool,
 }
 
 impl Pl011 {
     pub fn new(intid: u32) -> Pl011 {
-        Pl011 { intid, rx: VecDeque::new(), imsc: 0, tx_ris: true, regs: [0; 0x400 / 4], out: Vec::with_capacity(4096) }
+        Pl011 {
+            intid,
+            rx: VecDeque::new(),
+            imsc: 0,
+            tx_ris: true,
+            regs: [0; 0x400 / 4],
+            out: Vec::with_capacity(4096),
+            frozen: false,
+        }
     }
 
     fn ris(&self) -> u32 {
@@ -49,6 +59,9 @@ impl Pl011 {
 
     /// Feed a byte from the host terminal into the receive FIFO.
     pub fn push_rx(&mut self, b: u8) {
+        if self.frozen {
+            return;
+        }
         self.rx.push_back(b);
         self.update_irq();
     }
@@ -78,6 +91,14 @@ impl Device for Pl011 {
             0xffc => 0xb1,
             o => self.regs.get((o / 4) as usize).copied().unwrap_or(0) as u64,
         }
+    }
+
+    fn freeze(&mut self) {
+        self.frozen = true;
+    }
+
+    fn thaw(&mut self) {
+        self.frozen = false;
     }
 
     fn save(&mut self, w: &mut Writer) -> Result<(), String> {
