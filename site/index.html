@@ -13,7 +13,7 @@
 <script>document.documentElement.className = 'js';</script>
 </head>
 <body>
-<header class="bar glass" data-depth="12" data-strength="60" data-blur="12">
+<header class="bar glass" data-bezel="18" data-strength="34" data-blur="14">
   <a class="name" href="#top"><img src="img/icon.png" alt="" width="26" height="26">notvm</a>
   <nav class="glide">
     <a href="#disguise">The disguise</a>
@@ -42,7 +42,7 @@
         <div class="base"></div>
       </div>
     </div>
-    <div class="switch dock glass" role="group" aria-label="What the laptop is showing">
+    <div class="switch dock glass" data-bezel="20" data-strength="44" data-blur="3" role="group" aria-label="What the laptop is showing">
       <span class="pill" aria-hidden="true"></span>
       <button aria-pressed="true" data-shot="linux-desktop.jpg" data-alt="A Linux desktop running in notvm">Linux</button>
       <button aria-pressed="false" data-shot="windows-setup.jpg" data-alt="Windows 11 setup running in notvm">Windows</button>
@@ -75,7 +75,7 @@
         <div><dt>BIOS</dt><dd>Firmware that comes with notvm</dd></div>
         <div><dt><code>systemd-detect-virt</code></dt><dd>It is one, really</dd></div>
       </dl>
-      <div class="droplet glass" data-depth="22" data-strength="80" data-blur="0" aria-hidden="true"></div>
+      <div class="droplet" aria-hidden="true"></div>
     </div>
     <p class="under"><button class="flip" aria-pressed="false">Show everything underneath</button></p>
     <p class="fine">Each laptop has its own serial numbers too. The drive (Samsung SSD 970 EVO Plus), network card (Intel) and keyboard (Logitech) stay the same whichever you pick. Shown for a text-mode Linux started through UEFI; a desktop adds a display adapter that the machine can tell is virtual.</p>
@@ -84,12 +84,12 @@
   <section id="features" class="wrap">
     <h2 class="reveal">Made to live in.</h2>
     <ul class="features glide">
-      <li class="reveal"><h3>Suspend it</h3><p>Close a running machine. Come back to every window where you left it.</p></li>
-      <li class="reveal"><h3>Turn back time</h3><p>Snapshot a disk before an update, or clone a whole machine.</p></li>
-      <li class="reveal"><h3>Dive in</h3><p>Immersive mode gives it your whole screen and keyboard, &#8984;Tab included.</p></li>
-      <li class="reveal"><h3>Share a folder</h3><p>Hand it a folder from your Mac, read-only if you like.</p></li>
-      <li class="reveal"><h3>Get an installer</h3><p>Debian, Ubuntu Server and Fedora Server, downloaded from inside the app.</p></li>
-      <li class="reveal"><h3>Keep it quiet</h3><p>Cap its network, or keep it on the efficiency cores while you work.</p></li>
+      <li class="reveal" style="--tint: #5e5ce6"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></svg><h3>Suspend it</h3><p>Close a running machine. Come back to every window where you left it.</p></li>
+      <li class="reveal" style="--tint: #ff9500"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6M4 4v4.6h4.6"/><path pathLength="1" d="M12 8v4.5l3 2"/></svg><h3>Turn back time</h3><p>Snapshot a disk before an update, or clone a whole machine.</p></li>
+      <li class="reveal" style="--tint: #0071e3"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5"/></svg><h3>Dive in</h3><p>Immersive mode gives it your whole screen and keyboard, &#8984;Tab included.</p></li>
+      <li class="reveal" style="--tint: #00a39b"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><h3>Share a folder</h3><p>Hand it a folder from your Mac, read-only if you like.</p></li>
+      <li class="reveal" style="--tint: #28a745"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M12 3v12m-5-5 5 5 5-5"/><path pathLength="1" d="M5 20h14"/></svg><h3>Get an installer</h3><p>Debian, Ubuntu Server and Fedora Server, downloaded from inside the app.</p></li>
+      <li class="reveal" style="--tint: #ff2d55"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M4 17a8 8 0 1 1 16 0"/><path pathLength="1" d="m12 17-4-5"/></svg><h3>Keep it quiet</h3><p>Cap its network, or keep it on the efficiency cores while you work.</p></li>
     </ul>
   </section>
 
@@ -117,7 +117,7 @@
 
   <section class="finale">
     <canvas class="aurora" data-strong aria-hidden="true"></canvas>
-    <div class="pane glass reveal" data-depth="28" data-strength="110" data-blur="4">
+    <div class="pane glass reveal" data-bezel="44" data-strength="70" data-blur="10">
       <h2>Give your Mac<br>a second laptop.</h2>
       <p><a class="button light magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
     </div>

@@ -27,33 +27,48 @@
 // style sheet stands on its own.
 const bends = navigator.userAgentData?.brands.some((b) => b.brand === 'Chromium');
 
-// A picture saying how far to move each pixel: red moves across, green moves down, grey stays put.
-function map(width, height, radius, depth) {
-  const edge = (side) => Math.ceil((radius / side) * 15);
-  return 'data:image/svg+xml;utf8,' + encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
-      <defs>
-        <linearGradient id="Y" x1="0" x2="0" y1="${edge(height)}%" y2="${100 - edge(height)}%">
-          <stop offset="0" stop-color="#0F0"/><stop offset="1" stop-color="#000"/></linearGradient>
-        <linearGradient id="X" x1="${edge(width)}%" x2="${100 - edge(width)}%" y1="0" y2="0">
-          <stop offset="0" stop-color="#F00"/><stop offset="1" stop-color="#000"/></linearGradient>
-      </defs>
-      <rect width="100%" height="100%" fill="#808080"/>
-      <g filter="blur(2px)">
-        <rect width="100%" height="100%" fill="#000080"/>
-        <rect width="100%" height="100%" fill="url(#Y)" style="mix-blend-mode:screen"/>
-        <rect width="100%" height="100%" fill="url(#X)" style="mix-blend-mode:screen"/>
-        <rect x="${depth}" y="${depth}" width="${width - 2 * depth}" height="${height - 2 * depth}"
-          rx="${radius}" fill="#808080" style="filter:blur(${depth}px)"/>
-      </g>
-    </svg>`);
+// A picture saying how far to move each pixel: red is across, green is down, 128 is not at
+// all. Only a band along the rim moves, more the nearer the edge, like the curved side of a
+// thick pane. It is worked out pixel by pixel so the curve is smooth and follows the corners.
+function map(width, height, radius, bezel) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const pen = canvas.getContext('2d');
+  const image = pen.createImageData(width, height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      // Distance inside the rounded rectangle, and which way its edge faces from here.
+      const px = x + 0.5 - width / 2, py = y + 0.5 - height / 2;
+      const qx = Math.abs(px) - (width / 2 - radius), qy = Math.abs(py) - (height / 2 - radius);
+      let inside, nx = 0, ny = 0;
+      if (qx > 0 && qy > 0) {
+        const length = Math.hypot(qx, qy);
+        inside = radius - length;
+        nx = qx / length;
+        ny = qy / length;
+      } else {
+        inside = radius - Math.max(qx, qy);
+        if (qx > qy) nx = 1; else ny = 1;
+      }
+      const t = Math.min(1, Math.max(0, inside / bezel));
+      const bend = (1 - t) ** 2.4;
+      const i = (y * width + x) * 4;
+      image.data[i] = 128 - Math.sign(px) * nx * bend * 127;
+      image.data[i + 1] = 128 - Math.sign(py) * ny * bend * 127;
+      image.data[i + 2] = 128;
+      image.data[i + 3] = 255;
+    }
+  }
+  pen.putImageData(image, 0, 0);
+  return canvas.toDataURL();
 }
 
-function filter(width, height, radius, depth, strength) {
+function filter(width, height, radius, bezel, strength) {
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
-      <filter id="bend" color-interpolation-filters="sRGB">
-        <feImage width="${width}" height="${height}" href="${map(width, height, radius, depth)}" result="map"/>
+      <filter id="bend" x="0" y="0" width="${width}" height="${height}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+        <feImage x="0" y="0" width="${width}" height="${height}" href="${map(width, height, radius, bezel)}" result="map"/>
         <feDisplacementMap in="SourceGraphic" in2="map" scale="${strength}" xChannelSelector="R" yChannelSelector="G"/>
       </filter>
     </svg>`) + '#bend';
@@ -65,9 +80,11 @@ if (bends) {
       const width = target.offsetWidth, height = target.offsetHeight;
       if (!width || !height) continue;
       const radius = Math.min(parseFloat(getComputedStyle(target).borderTopLeftRadius) || 0, height / 2, width / 2);
-      const depth = Math.min(Number(target.dataset.depth || 10), height / 4);
-      const blur = Number(target.dataset.blur || 2);
-      target.style.backdropFilter = `blur(${blur / 2}px) url('${filter(width, height, radius, depth, Number(target.dataset.strength || 70))}') blur(${blur}px) saturate(1.5)`;
+      const bezel = Math.min(Number(target.dataset.bezel || 16), height / 2);
+      const blur = Number(target.dataset.blur || 3);
+      const bend = filter(width, height, radius, bezel, Number(target.dataset.strength || 36));
+      // Frost first, then bend: bending already soft pixels leaves no jagged edges.
+      target.style.backdropFilter = `blur(${blur}px) url('${bend}') blur(0.4px) saturate(1.6)`;
     }
   });
   for (const el of document.querySelectorAll('.glass')) shape.observe(el);
