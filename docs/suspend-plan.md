@@ -23,9 +23,20 @@ First: processors, timers, interrupt controller, memory, serial port, clock, fir
 adapter, USB keyboard and pointer, the screen without 3D, sound, balloon.
 
 Refused, with a message saying which: 3D acceleration (the picture lives in the Mac's GPU), a shared folder (open
-files), USB devices and drives handed through, the camera, disposable machines.
+files), USB devices and drives handed through, the USB network adapter, the camera, disposable machines.
 
 Network connections that were open are lost, as when a laptop sleeps for long.
+
+## Tested
+
+On copies of the Arch Linux ARM disks, on an M3 Max with macOS 26:
+
+- A kernel boot with a serial console: shell variables, a file in `/tmp`, a background loop, disk writes and network
+  all carried over, through two suspends in a row.
+- A firmware boot with screen, sound, TPM and balloon: the same TPM measurements, the KDE login screen back pixel
+  for pixel, and typing into it worked.
+
+Not tested yet: Windows, playing sound across a suspend, and the app's buttons by hand.
 
 ## Approaches
 
