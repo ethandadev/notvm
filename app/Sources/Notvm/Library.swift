@@ -1,6 +1,7 @@
 import Foundation
 @preconcurrency import UserNotifications
 import Observation
+import os
 import SwiftUI
 
 /// The list of machines and the ones that are running.
@@ -22,8 +23,15 @@ final class Library {
     private(set) var snapshots: [UUID: [String]] = [:]
     private(set) var busy: Set<UUID> = []
     var problem: String? {
-        didSet { if problem != nil { showMainWindow?() } }
+        didSet {
+            guard let problem else { return }
+            // Read with: log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
+            // The words can hold file names, which the system keeps out of the log unless it is asked for them.
+            Self.log.error("\(problem, privacy: .private)")
+            showMainWindow?()
+        }
     }
+    private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "library")
     /// Brings the main window back, which is where problems and questions are shown.
     @ObservationIgnored var showMainWindow: (() -> Void)?
     /// The system the welcome was told, for the form that makes a machine.
@@ -642,6 +650,7 @@ final class Library {
             problem = String(localized: "Could not start \(machine.name): \(error.localizedDescription)")
             return
         }
+        Self.log.info("started a machine, process \(process.processIdentifier)")
         processes[id] = process
         inputs[id] = input
         running.insert(id)
@@ -652,6 +661,7 @@ final class Library {
         // The last of what it printed, while it still counts as running.
         readConsoles()
         let why = Self.reason(in: consoles[id] ?? "")
+        Self.log.info("a machine ended with status \(status)")
         processes[id] = nil
         inputs[id] = nil
         refresh()
