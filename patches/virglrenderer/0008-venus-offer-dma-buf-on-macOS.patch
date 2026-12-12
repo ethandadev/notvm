@@ -1,0 +1,160 @@
+venus: offer dma_buf to the guest on macOS
+
+The Mesa driver in the guest hands frames to its compositor without a copy only
+where the renderer has VK_EXT_external_memory_dma_buf.  The Metal drivers do not,
+and memory already travels as Mach memory entries, so the names are offered to
+the guest and taken out of everything that reaches the driver.
+
+
+--- a/src/venus/vkr_buffer.c	2026-12-12 16:46:26
++++ b/src/venus/vkr_buffer.c	2026-12-12 16:46:34
+@@ -37,6 +37,14 @@
+     * vkr_physical_device_init_memory_properties as well.
+     */
+ 
++#ifdef __APPLE__
++   /* the memory is shared by other means, and the driver does not know dma_buf */
++   VkExternalMemoryBufferCreateInfo *external = vkr_find_struct(
++      args->pCreateInfo->pNext, VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO);
++   if (external)
++      external->handleTypes = 0;
++#endif
++
+    vkr_buffer_create_and_add(dispatch->data, args);
+ }
+ 
+--- a/src/venus/vkr_device.c	2026-12-12 16:46:26
++++ b/src/venus/vkr_device.c	2026-12-12 16:46:34
+@@ -154,6 +154,28 @@
+       ((VkDeviceCreateInfo *)args->pCreateInfo)->enabledExtensionCount = ext_count;
+    }
+ 
++#ifdef __APPLE__
++   /* drop the names that are only offered to the guest */
++   VkDeviceCreateInfo *info = (VkDeviceCreateInfo *)args->pCreateInfo;
++   const char **kept = malloc(sizeof(*kept) * (info->enabledExtensionCount + 1));
++   if (!kept) {
++      args->ret = VK_ERROR_OUT_OF_HOST_MEMORY;
++      free(exts);
++      return;
++   }
++   uint32_t kept_count = 0;
++   for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
++      const char *name = info->ppEnabledExtensionNames[i];
++      if (strcmp(name, "VK_KHR_external_memory_fd") &&
++          strcmp(name, "VK_EXT_external_memory_dma_buf"))
++         kept[kept_count++] = name;
++   }
++   free(exts);
++   exts = kept;
++   info->ppEnabledExtensionNames = kept;
++   info->enabledExtensionCount = kept_count;
++#endif
++
+    struct vkr_device *dev =
+       vkr_context_alloc_object(ctx, sizeof(*dev), VK_OBJECT_TYPE_DEVICE, args->pDevice);
+    if (!dev) {
+--- a/src/venus/vkr_image.c	2026-12-12 16:46:26
++++ b/src/venus/vkr_image.c	2026-12-12 16:46:34
+@@ -31,6 +31,13 @@
+     * situation because the app does not consider the memory external.
+     */
+ 
++#ifdef __APPLE__
++   VkExternalMemoryImageCreateInfo *external = vkr_find_struct(
++      args->pCreateInfo->pNext, VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO);
++   if (external)
++      external->handleTypes = 0;
++#endif
++
+    vkr_image_create_and_add(dispatch->data, args);
+ }
+ 
+--- a/src/venus/vkr_physical_device.c	2026-12-12 16:46:26
++++ b/src/venus/vkr_physical_device.c	2026-12-12 16:46:34
+@@ -298,6 +298,25 @@
+          physical_dev->KHR_external_fence_fd = false;
+    }
+ 
++#ifdef __APPLE__
++   /* The guest's driver shares frames with its compositor only where these are
++    * offered. The Metal drivers have neither: memory is exported as Mach memory
++    * entries (vkr_apple_memory.c), and the guest is told the names it knows.
++    */
++   VkExtensionProperties *more = realloc(exts, sizeof(*exts) * (advertised_count + 2));
++   if (more) {
++      exts = more;
++      static const char *names[] = { "VK_KHR_external_memory_fd",
++                                     "VK_EXT_external_memory_dma_buf" };
++      for (uint32_t i = 0; i < 2; i++) {
++         VkExtensionProperties *ext = &exts[advertised_count++];
++         memset(ext, 0, sizeof(*ext));
++         snprintf(ext->extensionName, sizeof(ext->extensionName), "%s", names[i]);
++         ext->specVersion = 1;
++      }
++   }
++#endif
++
+    physical_dev->extensions = realloc(exts, sizeof(*exts) * advertised_count);
+    physical_dev->extension_count = advertised_count;
+ }
+@@ -703,6 +722,15 @@
+                                           args->pFormatProperties);
+ }
+ 
++#ifdef __APPLE__
++static const VkExternalMemoryProperties vkr_apple_dma_buf_properties = {
++   .externalMemoryFeatures = VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT |
++                             VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT,
++   .exportFromImportedHandleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
++   .compatibleHandleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
++};
++#endif
++
+ static void
+ vkr_dispatch_vkGetPhysicalDeviceImageFormatProperties2(
+    UNUSED struct vn_dispatch_context *dispatch,
+@@ -713,6 +741,28 @@
+    struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
+ 
+    vn_replace_vkGetPhysicalDeviceImageFormatProperties2_args_handle(args);
++#ifdef __APPLE__
++   /* the driver has never heard of dma_buf: ask it without, and answer for it */
++   VkBaseOutStructure *prev = vkr_find_prev_struct(
++      args->pImageFormatInfo,
++      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO);
++   const VkPhysicalDeviceExternalImageFormatInfo *external =
++      prev ? (const void *)prev->pNext : NULL;
++   if (external &&
++       external->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
++      prev->pNext = (VkBaseOutStructure *)external->pNext;
++      args->ret = vk->GetPhysicalDeviceImageFormatProperties2(
++         args->physicalDevice, args->pImageFormatInfo, args->pImageFormatProperties);
++      VkBaseOutStructure *out = vkr_find_prev_struct(
++         args->pImageFormatProperties,
++         VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES);
++      if (out && args->ret == VK_SUCCESS) {
++         VkExternalImageFormatProperties *props = (void *)out->pNext;
++         props->externalMemoryProperties = vkr_apple_dma_buf_properties;
++      }
++      return;
++   }
++#endif
+    args->ret = vk->GetPhysicalDeviceImageFormatProperties2(
+       args->physicalDevice, args->pImageFormatInfo, args->pImageFormatProperties);
+ }
+@@ -741,6 +791,14 @@
+    struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
+ 
+    vn_replace_vkGetPhysicalDeviceExternalBufferProperties_args_handle(args);
++#ifdef __APPLE__
++   if (args->pExternalBufferInfo->handleType ==
++       VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
++      args->pExternalBufferProperties->externalMemoryProperties =
++         vkr_apple_dma_buf_properties;
++      return;
++   }
++#endif
+    vk->GetPhysicalDeviceExternalBufferProperties(
+       args->physicalDevice, args->pExternalBufferInfo, args->pExternalBufferProperties);
+ }
