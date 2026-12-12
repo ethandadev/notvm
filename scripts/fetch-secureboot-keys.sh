@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 mkdir -p artifacts/secureboot
 cd artifacts/secureboot
 BASE=https://raw.githubusercontent.com/microsoft/secureboot_objects/main
-get() { [ -s "$1" ] || curl -sSfL -o "$1" "$BASE/$2"; }
+get() { [ -s "$1" ] || { curl -sSfL -o "$1.part" "$BASE/$2" && mv "$1.part" "$1"; }; }
 get pk.der PreSignedObjects/PK/Certificate/WindowsOEMDevicesPK.der
 get kek-2011.der PreSignedObjects/KEK/Certificates/MicCorKEKCA2011_2011-06-24.der
 get kek-2023.der "PreSignedObjects/KEK/Certificates/microsoft%20corporation%20kek%202k%20ca%202023.der"

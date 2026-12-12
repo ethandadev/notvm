@@ -95,7 +95,16 @@ def main():
         sys.exit(f"{sums} does not list {name}")
     source = os.path.join(root, name)
     download(base + name, source, expected, algorithm)
-    convert(source, target, size)
+    # Under another name until it is whole, so that a run that stops half way can be run again.
+    part = target + ".part"
+    if os.path.exists(part):
+        os.remove(part)
+    try:
+        convert(source, part, size)
+        os.rename(part, target)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
     print(f"wrote {target}")
 
 
