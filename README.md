@@ -187,8 +187,10 @@ NOTVM_3D=1 NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 
 The guest gets OpenGL ES 3.0; there is no Vulkan yet. Measured with glmark2 (OpenGL ES 2, 800×600, Arch with
 KDE Plasma, M3 Max, 4 cores): score 1974 with 3D (`virgl (Apple M3 Max)`) against 683 for the CPU renderer
-(llvmpipe), 2.9 times as much. Most tests run at about 2,000 to 2,500 frames a second whatever they draw, so the
-limit is a fixed cost for each frame (the guest waiting for the Mac), not the GPU; that is what to work on next. It also hands guest-controlled drawing commands to the Mac's
+(llvmpipe), 2.9 times as much. Most tests run at about 2,000 to 2,500 frames a second whatever they draw. Traced,
+that is about 0.44 ms a frame, of which some 0.38 ms is waiting for the GPU to report it is done; a Mac program with no
+virtual machine waits about 0.32 ms for the same, with OpenGL or with Metal. That floor is macOS's, and a screen at
+120 Hz gives each frame 8 ms, so it matters to benchmarks more than to a desktop. It also hands guest-controlled drawing commands to the Mac's
 graphics stack, so only use it with a guest you trust.
 
 The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 2222 alarm@127.0.0.1`, `scp -P 2222` and
