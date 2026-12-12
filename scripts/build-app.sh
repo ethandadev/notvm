@@ -61,13 +61,36 @@ bundle() {
         install_name_tool -change "$dependency" "@loader_path/$(basename "$dependency")" "$FRAMEWORKS/$name" 2>/dev/null
     done
 }
-for library in libtpms/lib/libtpms.0.dylib libusb/lib/libusb-1.0.0.dylib virglrenderer/lib/libvirglrenderer.1.dylib; do
-    if [ -f "/opt/homebrew/opt/$library" ]; then
-        bundle "/opt/homebrew/opt/$library"
+require() {
+    if [ -f "$1" ]; then
+        bundle "$1"
     else
-        echo "warning: /opt/homebrew/opt/$library is missing; the app will not have it" >&2
+        echo "warning: $1 is missing; the app will not have it" >&2
+        return 1
     fi
+}
+for library in libtpms/lib/libtpms.0.dylib libusb/lib/libusb-1.0.0.dylib; do
+    require "/opt/homebrew/opt/$library" || true
 done
+# 3D graphics. With scripts/build-virgl.sh having been run, the renderer that also does Vulkan goes in, with its own
+# process, the Vulkan loader and Mesa's KosmicKrisp driver (brew install mesa). Otherwise Homebrew's, OpenGL only.
+rm -f "$APP/Contents/Helpers/virgl_render_server"
+rm -rf "$APP/Contents/Resources/vulkan"
+LOADER=${VULKAN_LOADER:-/opt/homebrew/lib/libvulkan.1.dylib}
+[ -f "$LOADER" ] || LOADER=/usr/local/lib/libvulkan.1.dylib
+DRIVER=/opt/homebrew/opt/mesa/lib/libvulkan_kosmickrisp.dylib
+if [ -f build/virgl/lib/libvirglrenderer.1.dylib ] && [ -f "$LOADER" ] && [ -f "$DRIVER" ]; then
+    bundle build/virgl/lib/libvirglrenderer.1.dylib
+    bundle "$LOADER"
+    bundle "$DRIVER"
+    cp build/virgl/libexec/virgl_render_server "$APP/Contents/Helpers/virgl_render_server"
+    mkdir -p "$APP/Contents/Resources/vulkan"
+    printf '{"file_format_version": "1.0.1", "ICD": {"api_version": "1.4.0", "library_path": "%s"}}\n' \
+        ../../Frameworks/libvulkan_kosmickrisp.dylib >"$APP/Contents/Resources/vulkan/kosmickrisp.json"
+else
+    echo "warning: no Vulkan in this build (run scripts/build-virgl.sh; brew install mesa)" >&2
+    require /opt/homebrew/opt/virglrenderer/lib/libvirglrenderer.1.dylib || true
+fi
 # Nothing in the app may still point outside it, or it would work only on a Mac that has Homebrew.
 for library in "$FRAMEWORKS"/*.dylib; do
     [ -f "$library" ] || continue
@@ -78,7 +101,9 @@ for library in "$FRAMEWORKS"/*.dylib; do
 done
 # Their licences.
 mkdir -p "$APP/Contents/Resources/Licenses"
-for notice in libtpms/LICENSE libusb/COPYING virglrenderer/COPYING libepoxy/COPYING openssl@4/LICENSE.txt; do
+for notice in libtpms/LICENSE libusb/COPYING virglrenderer/COPYING libepoxy/COPYING openssl@4/LICENSE.txt \
+    mesa/license.rst spirv-tools/LICENSE zstd/LICENSE libxcb/COPYING libx11/COPYING libxau/COPYING \
+    libxdmcp/COPYING xcb-util-keysyms/COPYING; do
     [ -f "/opt/homebrew/opt/$notice" ] && cp "/opt/homebrew/opt/$notice" "$APP/Contents/Resources/Licenses/$(dirname "$notice")-$(basename "$notice")"
 done
 cp NOTICE.md "$APP/Contents/Resources/Licenses/notvm-NOTICE.md" 2>/dev/null || true
@@ -90,6 +115,9 @@ for library in "$FRAMEWORKS"/*.dylib; do
         codesign --force --sign - "$library"
     fi
 done
+if [ -f "$APP/Contents/Helpers/virgl_render_server" ]; then
+    sign "" app/Renderer.entitlements "$APP/Contents/Helpers/virgl_render_server"
+fi
 sign entitlements.plist app/Helper.entitlements "$APP/Contents/Helpers/notvm"
 if [ -f artifacts/notvm-efi.fd ]; then
     cp artifacts/notvm-efi.fd "$APP/Contents/Resources/notvm-efi.fd"
