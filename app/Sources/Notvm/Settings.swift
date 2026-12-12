@@ -4,6 +4,7 @@ import SwiftUI
 enum Settings {
     static let menuBar = "showInMenuBar"
     static let keepAwake = "keepAwake"
+    static let page = "page"
 }
 
 struct SettingsView: View {

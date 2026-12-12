@@ -77,6 +77,28 @@ enum Page: Hashable {
     case machine(UUID)
     case wifi
     case bluetooth
+
+    /// As it is kept between launches.
+    var stored: String {
+        switch self {
+        case .overview: "overview"
+        case .installers: "installers"
+        case .machine(let id): id.uuidString
+        case .wifi: "wifi"
+        case .bluetooth: "bluetooth"
+        }
+    }
+
+    init?(stored: String) {
+        let pages: [Page] = [.overview, .installers, .wifi, .bluetooth]
+        if let page = pages.first(where: { $0.stored == stored }) {
+            self = page
+        } else if let id = UUID(uuidString: stored) {
+            self = .machine(id)
+        } else {
+            return nil
+        }
+    }
 }
 
 struct MachineCommands: Commands {
@@ -228,7 +250,7 @@ struct ContentView: View {
         }
         .onAppear {
             library.showMainWindow = { openWindow(id: "main") }
-            library.page = library.page ?? library.machines.first.map { .machine($0.id) }
+            library.page = library.page ?? library.lastPage
             welcoming = !onboarded
         }
         .onReceive(NotificationCenter.default.publisher(for: .welcome)) { _ in welcoming = true }

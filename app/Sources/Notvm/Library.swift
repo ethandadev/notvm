@@ -30,7 +30,9 @@ final class Library {
     var preferredSystem: Machine.System = .linux
 
     /// What the window shows, and the sheets and questions that menus open.
-    var page: Page?
+    var page: Page? {
+        didSet { UserDefaults.standard.set(page?.stored, forKey: Settings.page) }
+    }
     var adding = false
     var creating = false
     var removing: Machine?
@@ -144,6 +146,15 @@ final class Library {
         } catch {
             problem = "Could not save the list of machines: \(error.localizedDescription)"
         }
+    }
+
+    /// The page that was showing when the app last quit, if it is still there; otherwise the first machine.
+    var lastPage: Page? {
+        let kept = UserDefaults.standard.string(forKey: Settings.page).flatMap(Page.init(stored:))
+        if case .machine(let id) = kept, !machines.contains(where: { $0.id == id }) {
+            return machines.first.map { .machine($0.id) }
+        }
+        return kept ?? machines.first.map { .machine($0.id) }
     }
 
     func update(_ machine: Machine) {

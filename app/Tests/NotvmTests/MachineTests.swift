@@ -286,3 +286,9 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(Shortcut(text: "ctrl+option+return").menuEquivalent?.key == .return)
     #expect(Shortcut(text: "ctrl+option+f5").menuEquivalent == nil)
 }
+
+@Test func thePageShownIsKeptAndReadBack() {
+    let pages: [Page] = [.overview, .installers, .wifi, .bluetooth, .machine(UUID())]
+    #expect(pages.allSatisfy { Page(stored: $0.stored) == $0 })
+    #expect(Page(stored: "no such page") == nil)
+}
