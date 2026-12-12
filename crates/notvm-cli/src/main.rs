@@ -98,14 +98,25 @@ fn list_usb() -> ! {
     std::process::exit(0);
 }
 
+/// Say which option was not understood. The line about it comes last, where the app looks for a reason.
+fn refuse(option: &str) -> ! {
+    print_usage();
+    eprintln!("notvm: {option} is not an option, or what follows it is not something it takes");
+    std::process::exit(2);
+}
+
 fn usage() -> ! {
+    print_usage();
+    std::process::exit(2);
+}
+
+fn print_usage() {
     eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
     eprintln!("       notvm ps");
     eprintln!("       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|type|key|move|click|screenshot …");
-    std::process::exit(2);
 }
 
 /// The address of the USB adapter. The profile's default is one of Intel's, which a TP-Link adapter would not have.
@@ -181,12 +192,12 @@ fn parse_args(arguments: Vec<String>) -> Args {
     };
     let mut it = arguments.into_iter();
     while let Some(k) = it.next() {
-        let mut val = || it.next().unwrap_or_else(|| usage());
+        let mut val = || it.next().unwrap_or_else(|| refuse(&k));
         match k.as_str() {
             "--kernel" => a.kernel = val(),
             "--initrd" => a.initrd = Some(val()),
             "--cmdline" => a.cmdline = val(),
-            "--mem" => a.mem_mb = val().parse().unwrap_or_else(|_| usage()),
+            "--mem" => a.mem_mb = val().parse().unwrap_or_else(|_| refuse(&k)),
             "--disk" => a.disk = Some(val()),
             "--disposable" => a.disposable = true,
             "--discard-state" => a.discard_state = true,
@@ -198,28 +209,28 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--nic" => match val().as_str() {
                 "intel" => a.usb_nic = false,
                 "usb" => a.usb_nic = true,
-                _ => usage(),
+                _ => refuse(&k),
             },
             "--pointer" => match val().as_str() {
                 "tablet" => a.tablet = true,
                 "mouse" => a.tablet = false,
-                _ => usage(),
+                _ => refuse(&k),
             },
-            "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| usage())),
+            "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| refuse(&k))),
             "--gpu" => a.gpu = true,
             "--balloon" => a.balloon = true,
             "--no-usb" => a.usb = false,
             "--no-audio" => a.audio = false,
             "--microphone" => a.microphone = true,
             "--background" => a.background = true,
-            "--net-down" => a.net_down = Some(val().parse().unwrap_or_else(|_| usage())),
-            "--net-up" => a.net_up = Some(val().parse().unwrap_or_else(|_| usage())),
+            "--net-down" => a.net_down = Some(val().parse().unwrap_or_else(|_| refuse(&k))),
+            "--net-up" => a.net_up = Some(val().parse().unwrap_or_else(|_| refuse(&k))),
             "--camera" => a.camera = true,
             "--share" => a.share = Some((val(), false)),
             "--share-ro" => a.share = Some((val(), true)),
             "--usb" => match val().as_str() {
                 "list" => list_usb(),
-                id => a.usb_devices.push(notvm_devices::libusb::parse_id(id).unwrap_or_else(|| usage())),
+                id => a.usb_devices.push(notvm_devices::libusb::parse_id(id).unwrap_or_else(|| refuse(&k))),
             },
             "--usb-image" => a.usb_images.push(val()),
             "--pcap" => a.pcap = Some(val()),
@@ -229,7 +240,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
                 let size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
                 a.screen = Some(
                     size.filter(|&(w, h)| (320..=4096).contains(&w) && (200..=2160).contains(&h))
-                        .unwrap_or_else(|| usage()),
+                        .unwrap_or_else(|| refuse(&k)),
                 );
             }
             "--screenshot" => a.screenshot = Some(val()),
@@ -246,21 +257,21 @@ fn parse_args(arguments: Vec<String>) -> Args {
             }
             "--mac" => {
                 let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
-                a.profile.nic_mac = parts.try_into().unwrap_or_else(|_| usage());
+                a.profile.nic_mac = parts.try_into().unwrap_or_else(|_| refuse(&k));
             }
             "--profile" => {
                 let path = val();
                 let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-                    eprintln!("cannot read {path}: {e}");
+                    eprintln!("notvm: cannot read {path}: {e}");
                     std::process::exit(2)
                 });
                 if let Err(e) = a.profile.apply_overrides(&text) {
-                    eprintln!("{path}: {e}");
+                    eprintln!("notvm: {path}: {e}");
                     std::process::exit(2);
                 }
             }
-            "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| usage()),
-            _ => usage(),
+            "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| refuse(&k)),
+            _ => refuse(&k),
         }
     }
     if a.usb_nic && !a.usb {
