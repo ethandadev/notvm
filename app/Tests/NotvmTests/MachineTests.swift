@@ -269,3 +269,11 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(library.add(disk: disk) == first)
     #expect(library.machines.filter { $0.disk == disk.path }.count == 1)
 }
+
+@Test @MainActor func theReasonForAStopIsTakenFromTheConsole() {
+    let console = "boot\r\nnotvm: cannot resume from x: the disk has changed since. --discard-state starts the machine afresh\r\nbye\n"
+    let why = Library.reason(in: console)
+    #expect(why?.hasPrefix("cannot resume") == true)
+    #expect(why?.contains("Discard Saved State") == true)
+    #expect(Library.reason(in: "nothing of ours") == nil)
+}

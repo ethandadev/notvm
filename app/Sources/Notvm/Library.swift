@@ -608,13 +608,24 @@ final class Library {
     private func ended(_ id: UUID, status: Int32) {
         // The last of what it printed, while it still counts as running.
         readConsoles()
+        let why = Self.reason(in: consoles[id] ?? "")
         processes[id] = nil
         inputs[id] = nil
         refresh()
         if status != 0 {
             let name = machines.first { $0.id == id }?.name ?? "The machine"
-            problem = "\(name) stopped with an error. Its console says why."
+            problem = "\(name) stopped with an error. " + (why ?? "Its console, at the bottom of its page, says why.")
         }
+    }
+
+    /// What notvm last said of its own trouble, in the app's words where it names an option.
+    static func reason(in console: String) -> String? {
+        guard let line = console.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("notvm: ") }) else {
+            return nil
+        }
+        return line.dropFirst("notvm: ".count)
+            .replacingOccurrences(of: "--discard-state starts the machine afresh",
+                                  with: "To start afresh, use Discard Saved State on the machine's page")
     }
 
     /// Press the power button: the system in the machine shuts itself down.
