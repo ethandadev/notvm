@@ -21,6 +21,9 @@ const ICS: usize = 0x00c8;
 const IMS: usize = 0x00d0;
 const IMC: usize = 0x00d8;
 const RCTL: usize = 0x0100;
+const RXCSUM: usize = 0x5000;
+/// The guest has the card check TCP and UDP checksums.
+const RXCSUM_TCP_UDP: u32 = 1 << 9;
 const RDBAL: usize = 0x2800;
 const RDBAH: usize = 0x2804;
 const RDLEN: usize = 0x2808;
@@ -36,6 +39,10 @@ const RAH0: usize = 0x5404;
 
 const INT_TXDW: u32 = 1 << 0;
 const INT_RXT0: u32 = 1 << 7;
+
+/// Receive status: the card checked the IP header's checksum, and the TCP one.
+const RXD_IPCS: u8 = 1 << 6;
+const RXD_TCPCS: u8 = 1 << 5;
 
 const EECD_SK: u32 = 1 << 0;
 const EECD_CS: u32 = 1 << 1;
@@ -115,6 +122,17 @@ const RX_BATCH: usize = 64;
 
 /// The most bytes gathered for one transmitted frame.
 const MAX_TX: usize = 256 << 10;
+
+/// What a received frame's status says has been verified: for TCP over IPv4, which the NAT makes itself and so
+/// makes right, both checksums, as a real card would find them.
+fn checksums_checked(frame: &[u8]) -> u8 {
+    let tcp_in_ipv4 = frame.get(12..14) == Some(&[0x08, 0x00]) && frame.get(23) == Some(&6);
+    if tcp_in_ipv4 {
+        RXD_IPCS | RXD_TCPCS
+    } else {
+        0
+    }
+}
 
 struct State {
     ram: Arc<GuestRam>,
@@ -214,6 +232,7 @@ impl State {
             return false;
         }
         let base = self.reg(RDBAL) as u64 | (self.reg(RDBAH) as u64) << 32;
+        let checked = if self.reg(RXCSUM) & RXCSUM_TCP_UDP != 0 { checksums_checked(frame) } else { 0 };
         let mut h = head;
         for i in 0..need as usize {
             // The frame, and after it the four bytes of the checksum of the wire where the guest has it kept.
@@ -233,7 +252,7 @@ impl State {
             d[0..2].copy_from_slice(&(len as u16).to_le_bytes());
             self.ram.write(da + 8, &d);
             // The status last: it is what says that the rest is there.
-            self.ram.publish(da + 12, &[1 | if last { 2 } else { 0 }]); // DD | EOP
+            self.ram.publish(da + 12, &[1 | if last { 2 | checked } else { 0 }]); // DD | EOP
             h = (h + 1) % count;
         }
         self.set_reg(RDH, h);
@@ -593,5 +612,16 @@ mod tests {
                 st.eeprom.write(rng.value() as u32);
             }
         }
+    }
+
+    #[test]
+    fn only_tcp_over_ipv4_is_reported_as_checked() {
+        let mut frame = [0u8; 54];
+        frame[12..14].copy_from_slice(&[0x08, 0x00]);
+        frame[23] = 6;
+        assert_eq!(checksums_checked(&frame), RXD_IPCS | RXD_TCPCS);
+        frame[23] = 17;
+        assert_eq!(checksums_checked(&frame), 0);
+        assert_eq!(checksums_checked(&frame[..13]), 0);
     }
 }
