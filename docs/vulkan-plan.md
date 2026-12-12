@@ -63,12 +63,14 @@ Reported by others, not checked here:
   GPU, and was slower than virgl (glmark2 `terrain` 16 against 116 frames a second). KosmicKrisp has no geometry
   shaders, which is the likely reason it stops there. Turning Vulkan on does not slow virgl.
 
-## Left: frames without a copy
+## Frames without a copy in the guest
 
-The guest's driver skips the copy only if the renderer offers `VK_EXT_external_memory_dma_buf` (it also wants
-`VK_EXT_image_drm_format_modifier`). KosmicKrisp has neither; they are Linux's. It would take three pieces: the renderer
-emulating both with IOSurface-backed images, those IOSurfaces reaching notvm's process, and virglrenderer showing them
-to the compositor's OpenGL (CGL takes an IOSurface only as a rectangle texture, so likely with a copy on the GPU).
+The guest's driver shares a frame with its compositor only if the renderer offers `VK_EXT_external_memory_dma_buf`.
+The Metal drivers have no such thing, so the renderer offers the name to the guest and keeps it from the driver
+(`patches/virglrenderer/0008`). Memory already reaches notvm as Mach memory entries, so notvm hands those pages to
+virglrenderer, whose OpenGL side fills the compositor's texture straight from them (`0009`). The guest's copies are
+gone; the Mac still uploads each frame once. Removing that too would need IOSurface-backed images in the renderer,
+which KosmicKrisp has no way to take.
 
 ## Approaches
 
