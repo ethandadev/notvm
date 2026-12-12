@@ -2,6 +2,7 @@
 //! interrupt. A device supplies its features, its configuration block and a thread that serves the queues.
 use crate::pci::{PciConfig, PciFunction};
 use notvm_core::mem::GuestRam;
+use notvm_core::state::{Reader, Writer};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -48,6 +49,8 @@ pub struct Shared {
     max_request: usize,
     isr: u8,
     line: Box<dyn Fn(bool) + Send>,
+    /// The machine is being saved: nothing more is taken, and nothing is handed back.
+    frozen: bool,
 }
 
 impl Shared {
@@ -60,7 +63,11 @@ impl Shared {
     /// The next request the guest has put on queue `q`.
     pub fn take(&mut self, q: usize) -> Option<Request> {
         let queue = *self.queues.get(q)?;
-        if !queue.ready || queue.size == 0 || !self.ram.contains(queue.avail, 4 + queue.size as usize * 2) {
+        if self.frozen
+            || !queue.ready
+            || queue.size == 0
+            || !self.ram.contains(queue.avail, 4 + queue.size as usize * 2)
+        {
             return None;
         }
         if self.u16_at(queue.avail + 2) == queue.next_avail {
@@ -97,6 +104,9 @@ impl Shared {
 
     /// Give request `head` of queue `q` back to the guest, with its reply, and interrupt it.
     pub fn complete(&mut self, q: usize, head: u16, buffers: &[(u64, u32)], mut data: &[u8]) {
+        if self.frozen {
+            return;
+        }
         let queue = self.queues[q];
         let total = data.len();
         for &(address, len) in buffers {
@@ -118,6 +128,12 @@ impl Shared {
         self.queues[q].next_used = queue.next_used.wrapping_add(1);
         self.isr |= 1;
         (self.line)(true);
+    }
+
+    /// Forget that requests not handed back were ever taken, so that they are taken again. This holds for a
+    /// device that hands back in the order it takes.
+    fn rewind(&mut self) {
+        self.queues.iter_mut().for_each(|q| q.next_avail = q.next_used);
     }
 }
 
@@ -146,6 +162,9 @@ pub struct Device {
     pub max_request: usize,
     /// The device-specific configuration block, which the guest only reads.
     pub config: Vec<u8>,
+    /// Why a machine with this device cannot be suspended, if it cannot. One that can holds nothing beyond its
+    /// registers and queues, and hands requests back in the order it takes them.
+    pub unsaved: Option<&'static str>,
 }
 
 pub struct VirtioPci {
@@ -156,6 +175,7 @@ pub struct VirtioPci {
     queues: usize,
     shared: Arc<Mutex<Shared>>,
     kick: Sender<Work>,
+    unsaved: Option<&'static str>,
 }
 
 impl VirtioPci {
@@ -187,6 +207,7 @@ impl VirtioPci {
             max_request: device.max_request,
             isr: 0,
             line,
+            frozen: false,
         }));
         let (kick, doorbell) = channel();
         let pci = VirtioPci {
@@ -197,8 +218,16 @@ impl VirtioPci {
             queues: device.queues,
             shared: shared.clone(),
             kick,
+            unsaved: device.unsaved,
         };
         (pci, shared, doorbell)
+    }
+
+    /// Have the thread look at every queue.
+    fn kick_all(&self) {
+        (0..self.queues).for_each(|q| {
+            let _ = self.kick.send(Work::Queue(q));
+        });
     }
 
     fn reset(&mut self) {
@@ -277,6 +306,54 @@ impl PciFunction for VirtioPci {
         &mut self.cfg
     }
 
+    fn freeze(&mut self) {
+        self.shared.lock().unwrap().frozen = true;
+    }
+
+    fn thaw(&mut self) {
+        let mut shared = self.shared.lock().unwrap();
+        shared.frozen = false;
+        shared.rewind();
+        drop(shared);
+        self.kick_all();
+    }
+
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        if let Some(why) = self.unsaved {
+            return Err(why.into());
+        }
+        w.u32(self.regs.device_feature_select);
+        w.u8(self.regs.status);
+        w.u16(self.regs.queue_select);
+        let shared = self.shared.lock().unwrap();
+        w.u8(shared.isr);
+        for q in &shared.queues {
+            w.u16(q.size);
+            w.bool(q.ready);
+            [q.desc, q.avail, q.used].iter().for_each(|&v| w.u64(v));
+            w.u16(q.next_used);
+        }
+        Ok(())
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        if let Some(why) = self.unsaved {
+            return Err(why.into());
+        }
+        (self.regs.device_feature_select, self.regs.status, self.regs.queue_select) = (r.u32()?, r.u8()?, r.u16()?);
+        let mut shared = self.shared.lock().unwrap();
+        shared.isr = r.u8()?;
+        for q in &mut shared.queues {
+            (q.size, q.ready) = (r.u16()?, r.bool()?);
+            (q.desc, q.avail, q.used) = (r.u64()?, r.u64()?, r.u64()?);
+            q.next_used = r.u16()?;
+        }
+        shared.rewind();
+        drop(shared);
+        self.kick_all();
+        Ok(())
+    }
+
     fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {
         match off {
             COMMON..ISR => extract(&self.common(), off, size),
@@ -321,6 +398,7 @@ mod tests {
                 max_request: 1 << 16,
                 isr: 0,
                 line: Box::new(|_| {}),
+                frozen: false,
             };
             let size = 1 << rng.below(11);
             let (desc, avail, used) = (rng.value(), rng.value(), rng.value());

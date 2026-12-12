@@ -21,6 +21,7 @@ pub fn new(ram: Arc<GuestRam>, line: Box<dyn Fn(bool) + Send>) -> VirtioPci {
         max_request: 4096,
         // The pages the balloon should hold (none), and the pages it does.
         config: vec![0; 8],
+        unsaved: None,
     };
     let (pci, shared, doorbell) = VirtioPci::new(device, ram, line);
     std::thread::spawn(move || {

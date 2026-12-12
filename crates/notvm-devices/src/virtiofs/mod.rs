@@ -35,6 +35,7 @@ pub fn new(
         queues: 2, // high priority, requests
         max_request: MAX_REQUEST,
         config,
+        unsaved: Some("turn the shared folder off before suspending"),
     };
     let (pci, shared, doorbell) = VirtioPci::new(device, ram, line);
     // File access can take long, so it runs off the vCPU thread that rang the doorbell.
