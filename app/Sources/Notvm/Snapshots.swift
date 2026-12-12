@@ -6,6 +6,7 @@ struct SnapshotsView: View {
     let machine: Machine
     @State private var name = ""
     @State private var restoring: String?
+    @State private var deleting: String?
 
     private var locked: Bool { library.running.contains(machine.id) || library.busy.contains(machine.id) }
 
@@ -14,10 +15,9 @@ struct SnapshotsView: View {
             ForEach(library.snapshots[machine.id] ?? [], id: \.self) { snapshot in
                 LabeledContent(snapshot == "before-restore" ? "Before the last restore" : snapshot) {
                     Button("Restore…") { restoring = snapshot }
-                    Button("Delete", systemImage: "trash", role: .destructive) {
-                        Task { await library.snapshot("delete", snapshot, of: machine) }
-                    }
-                    .labelStyle(.iconOnly)
+                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = snapshot }
+                        .labelStyle(.iconOnly)
+                        .help("Delete this snapshot")
                 }
                 .disabled(locked)
             }
@@ -39,7 +39,19 @@ struct SnapshotsView: View {
                 Task { await library.snapshot("restore", restoring, of: machine) }
             }
         } message: {
-            Text("What the disk holds now is kept as “Before the last restore”.")
+            Text("What the disk holds now is kept as “Before the last restore”."
+                 + (library.isSuspended(machine) ? " The suspended state is discarded." : ""))
+        }
+        .confirmationDialog(
+            "Delete the snapshot “\(deleting ?? "")”?",
+            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
+        ) { [deleting] in
+            Button("Delete", role: .destructive) {
+                guard let deleting else { return }
+                Task { await library.snapshot("delete", deleting, of: machine) }
+            }
+        } message: {
+            Text("This cannot be undone.")
         }
     }
 
