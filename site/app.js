@@ -97,19 +97,44 @@ flip.addEventListener('click', () => {
   else if (!inside && dropR.at < 4) { dropX.jump(lens.clientWidth / 2); dropY.jump(lens.clientHeight / 2); }
 });
 function ripple(dt) {
-  const radius = Math.min(150, lens.clientWidth * 0.28);
+  const radius = Math.min(140, lens.clientWidth * 0.27);
   dropR.to = everything ? Math.hypot(lens.clientWidth, lens.clientHeight) * 1.05 : inside ? radius : 0;
   const x = dropX.step(dt), y = dropY.step(dt), r = Math.max(0, dropR.step(dt));
-  const stretchX = Math.min(0.22, Math.abs(dropX.speed) / 6000), stretchY = Math.min(0.22, Math.abs(dropY.speed) / 6000);
-  const wide = 1 + stretchX - stretchY * 0.5, tall = 1 + stretchY - stretchX * 0.5;
-  truth.style.clipPath = r < 1 ? 'circle(0 at 50% 50%)' : `ellipse(${r * wide}px ${r * tall}px at ${x}px ${y}px)`;
-  // The rim is one circle that is moved and scaled, so the glass is only shaped once. It
-  // fades away as the view underneath takes over the whole card.
-  const half = droplet.offsetWidth / 2;
-  droplet.style.translate = `${x - half}px ${y - half}px`;
-  droplet.style.scale = `${(r * wide) / half} ${(r * tall) / half}`;
+  const stretchX = Math.min(0.14, Math.abs(dropX.speed) / 8000), stretchY = Math.min(0.14, Math.abs(dropY.speed) / 8000);
+  const rx = r * (1 + stretchX - stretchY * 0.6), ry = r * (1 + stretchY - stretchX * 0.6);
+  // Inside the drop the view underneath is a little larger, as through a lens. It eases back to
+  // true size as it takes over the whole card. The clip is scaled with it, so divide it out.
+  const zoom = 1 + 0.12 * Math.max(0, 1 - Math.max(0, r - radius) / radius);
+  truth.style.transformOrigin = `${x}px ${y}px`;
+  truth.style.transform = `scale(${zoom})`;
+  truth.style.clipPath = r < 1 ? 'circle(0 at 50% 50%)' : `ellipse(${rx / zoom}px ${ry / zoom}px at ${x}px ${y}px)`;
+  droplet.style.width = `${rx * 2}px`;
+  droplet.style.height = `${ry * 2}px`;
+  droplet.style.translate = `${x - rx}px ${y - ry}px`;
   droplet.style.opacity = r < 4 ? 0 : Math.max(0, 1 - Math.max(0, r - radius) / radius);
 }
+
+// The first time the card is seen, the drop crosses it by itself, to show that it moves.
+const preview = new IntersectionObserver(([entry]) => {
+  if (!entry.isIntersecting) return;
+  preview.disconnect();
+  if (calm || inside) return;
+  const began = performance.now();
+  const sweep = (now) => {
+    const t = (now - began) / 2200;
+    if (lens.dataset.touched || t >= 1) { if (!lens.dataset.touched) inside = false; return; }
+    const x = lens.clientWidth * (0.2 + 0.65 * t), y = lens.clientHeight * (0.5 + 0.2 * Math.sin(t * Math.PI * 2));
+    if (dropR.at < 4) { dropX.jump(x); dropY.jump(y); }
+    dropX.to = x;
+    dropY.to = y;
+    inside = true;
+    requestAnimationFrame(sweep);
+  };
+  setTimeout(() => requestAnimationFrame(sweep), 500);
+}, { threshold: 0.6 });
+preview.observe(lens);
+lens.addEventListener('pointermove', () => { lens.dataset.touched = 'yes'; });
+lens.addEventListener('pointerdown', () => { lens.dataset.touched = 'yes'; });
 
 // One highlight per group that flows to whatever is pointed at or focused.
 for (const group of $$('.glide')) {
@@ -151,7 +176,7 @@ function pull(dt) {
 }
 
 // A soft light on each pane of glass, where the pointer is.
-const panes = $$('.glass:not(.droplet)');
+const panes = $$('.glass');
 function light() {
   if (!pointer.seen) return;
   for (const pane of panes) {
@@ -238,6 +263,24 @@ function draw(which) {
   }).join('');
 }
 draw('apple');
+function count() {
+  if (calm) return;
+  const figures = $$('b', chart).map((b) => ({ b, text: b.textContent, value: parseFloat(b.textContent.replace(/,/g, '')) }));
+  const began = performance.now();
+  const step = (now) => {
+    const t = Math.min(1, (now - began) / 1100), eased = 1 - (1 - t) ** 3;
+    for (const { b, text, value } of figures) {
+      if (!b.isConnected) continue;
+      const figure = text.split(' ')[0], places = figure.split('.')[1]?.length ?? 0;
+      b.textContent = text.replace(figure, (value * eased).toLocaleString('en', { minimumFractionDigits: places, maximumFractionDigits: places }));
+    }
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+new IntersectionObserver(([entry], watcher) => {
+  if (entry.isIntersecting) { watcher.disconnect(); count(); }
+}, { threshold: 0.3 }).observe(chart);
 const compare = $('#speed .switch');
 for (const button of $$('button', compare)) {
   button.addEventListener('click', () => {
@@ -246,6 +289,7 @@ for (const button of $$('button', compare)) {
     draw(button.dataset.chart);
     chart.offsetWidth; // let the empty bars be laid out before they grow
     chart.classList.add('seen');
+    count();
   });
 }
 
