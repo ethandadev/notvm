@@ -433,8 +433,12 @@ final class Library {
         Task {
             guard await ask("screenshot 0 \(temporary.path)", of: id, within: 5000) else { return }
             do {
-                try? FileManager.default.removeItem(at: url)
-                try FileManager.default.moveItem(at: temporary, to: url)
+                // Replaced in one step, so that a failure leaves what was there.
+                if FileManager.default.fileExists(atPath: url.path) {
+                    _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+                } else {
+                    try FileManager.default.moveItem(at: temporary, to: url)
+                }
             } catch {
                 problem = "Could not save the picture: \(error.localizedDescription)"
             }
