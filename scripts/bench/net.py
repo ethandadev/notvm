@@ -29,14 +29,17 @@ BLOCK = os.urandom(1 << 20)
 
 # Run in the guest: one byte to the Mac and back, again and again, for three seconds.
 TRIPS = """import socket, sys, time
-s = socket.create_connection((sys.argv[1], int(sys.argv[2])))
+s = socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=10)
 s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 n, start = 0, time.time()
-while time.time() - start < 3:
-    s.sendall(b"x")
-    s.recv(1)
-    n += 1
-print("trips", n / (time.time() - start))
+try:
+    while time.time() - start < 3:
+        s.sendall(b"x")
+        s.recv(1)
+        n += 1
+    print("trips", n / (time.time() - start))
+except TimeoutError:
+    print("stalled after", n)
 """
 
 uploads = []
@@ -116,6 +119,7 @@ def main():
         os.chmod(script, 0o755)
 
         results = {"Download": [], "Upload": [], "Round trips": []}
+        stalls = 0
         guest = guest_run.Guest(script)
         try:
             if not guest.login():
@@ -143,7 +147,12 @@ def main():
                 results["Upload"].append(int(speed) / 1e6)
                 if not uploads or uploads[-1] != sent:
                     sys.exit("the upload arrived damaged")
-                results["Round trips"].append(float(measure(f"python3 /tmp/trips.py {gateway} {echo}", r"trips ([\d.]+)")))
+                # Right after the large transfers, where a lost packet has shown itself.
+                trips = measure(f"python3 /tmp/trips.py {gateway} {echo}", r"(trips [\d.]+|stalled after \d+)")
+                if trips.startswith("trips"):
+                    results["Round trips"].append(float(trips.split()[1]))
+                else:
+                    stalls += 1
         finally:
             guest.close()
 
@@ -151,7 +160,9 @@ def main():
         print("| Test | notvm | lowest to highest |\n|---|---|---|")
         for name, values in results.items():
             unit = "per second" if name == "Round trips" else "MB/s"
-            print(f"| {name} | {statistics.median(values):,.0f} {unit} | {min(values):,.0f} to {max(values):,.0f} |")
+            if values:
+                print(f"| {name} | {statistics.median(values):,.0f} {unit} | {min(values):,.0f} to {max(values):,.0f} |")
+        print(f"| Connections that stopped answering | {stalls} of {options.rounds} | |")
 
 
 if __name__ == "__main__":
