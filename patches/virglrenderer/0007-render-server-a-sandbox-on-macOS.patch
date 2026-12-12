@@ -1,0 +1,211 @@
+From: Ethan7080 <ethandadev@gmail.com>
+Date: Sat, 12 Dec 2026 15:21:45 +0800
+Subject: [PATCH] render server: a sandbox on macOS
+
+---
+ server/main.c                 |   9 +++
+ server/meson.build            |   4 ++
+ server/render_sandbox_apple.c | 131 ++++++++++++++++++++++++++++++++++
+ server/render_sandbox_apple.h |  13 ++++
+ 4 files changed, 157 insertions(+)
+ create mode 100644 server/render_sandbox_apple.c
+ create mode 100644 server/render_sandbox_apple.h
+
+diff --git a/server/main.c b/server/main.c
+index 90c6c62..6d390f7 100644
+--- a/server/main.c
++++ b/server/main.c
+@@ -5,6 +5,9 @@
+ 
+ #include "render_context.h"
+ #include "render_server.h"
++#ifdef __APPLE__
++#include "render_sandbox_apple.h"
++#endif
+ 
+ /* The main process is the server process.  It enters render_server_main and
+  * never returns except on fatal errors.
+@@ -29,6 +32,12 @@ main(int argc, char **argv)
+ {
+    render_log_init();
+ 
++#ifdef __APPLE__
++   /* Nothing runs unconfined: without the sandbox there is no server. */
++   if (!render_sandbox_apple_enter())
++      return -1;
++#endif
++
+    struct render_context_args ctx_args;
+    bool ok = render_server_main(argc, argv, &ctx_args);
+ 
+diff --git a/server/meson.build b/server/meson.build
+index e73f8de..0dd26f9 100644
+--- a/server/meson.build
++++ b/server/meson.build
+@@ -24,6 +24,10 @@ if with_tracing == 'percetto'
+    virgl_render_server_depends += [percetto_dep]
+ endif
+ 
++if host_machine.system() == 'darwin'
++   virgl_render_server_sources += files('render_sandbox_apple.c')
++endif
++
+ virgl_render_server = executable(
+    'virgl_render_server',
+    virgl_render_server_sources,
+diff --git a/server/render_sandbox_apple.c b/server/render_sandbox_apple.c
+new file mode 100644
+index 0000000..847cbbc
+--- /dev/null
++++ b/server/render_sandbox_apple.c
+@@ -0,0 +1,131 @@
++/*
++ * Copyright 2026 ethandadev
++ * SPDX-License-Identifier: MIT
++ *
++ * The render server runs commands a guest wrote, through a large graphics stack. It only needs the GPU, its own files
++ * and the VMM, so everything else is taken away before the first command arrives.
++ */
++#include "render_sandbox_apple.h"
++
++#include <errno.h>
++#include <limits.h>
++#include <mach-o/dyld.h>
++#include <sandbox.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++/* A path as it can be written into a profile: resolved, and without what would end a string. */
++static bool
++profile_path(const char *path, char *out)
++{
++   return path && realpath(path, out) && !strpbrk(out, "\"\\");
++}
++
++/* The server's own folder in one of the user's, made if it is not there: the others' files stay out of reach. */
++static bool
++own_folder(int name, char *out)
++{
++   char buffer[PATH_MAX], path[PATH_MAX];
++   const size_t length = confstr(name, buffer, sizeof(buffer));
++   if (!length || length > sizeof(buffer) ||
++       snprintf(path, sizeof(path), "%s/virgl_render_server", buffer) >= (int)sizeof(path))
++      return false;
++   if (mkdir(path, 0700) && errno != EEXIST)
++      return false;
++   return profile_path(path, out);
++}
++
++static const char profile_format[] =
++   "(version 1)\n"
++   "(deny default)\n"
++   "(allow sysctl-read)\n"
++   "(allow signal (target self))\n"
++   "(allow process-info* (target self))\n"
++   "(allow ipc-posix-shm)\n"
++   /* Files: the system, the program and its libraries, the driver; never the user's own. */
++   "(allow file-read* file-map-executable\n"
++   "  (subpath \"/System\") (subpath \"/usr\") (subpath \"/Library/Apple\") (subpath \"/Library/GPUBundles\")\n"
++   "  (subpath \"%s\") (subpath \"%s\"))\n"
++   "%s\n"
++   "(allow file-read-metadata)\n"
++   "(allow file-read* (literal \"/\") (literal \"/dev/null\") (literal \"/dev/urandom\")\n"
++   "  (subpath \"/private/etc\"))\n"
++   "(allow file-read* file-write* file-map-executable (subpath \"%s\") (subpath \"%s\"))\n"
++   "(allow file-write-data (literal \"/dev/null\"))\n"
++   /* The GPU. */
++   "(allow iokit-open\n"
++   "  (iokit-user-client-class \"AGXDeviceUserClient\")\n"
++   "  (iokit-user-client-class \"IOSurfaceRootUserClient\"))\n"
++   "(allow iokit-get-properties)\n"
++   /* The shader compiler, the log, and the port the VMM listens on. */
++   "(allow mach-lookup\n"
++   "  (global-name \"com.apple.MTLCompilerService\")\n"
++   "  (xpc-service-name \"com.apple.MTLCompilerService\")\n"
++   "  (global-name \"com.apple.cvmsServ\")\n"
++   "  (global-name \"com.apple.system.logger\")\n"
++   "  (global-name \"com.apple.logd\")\n"
++   "  (global-name \"%s\"))\n";
++
++bool
++render_sandbox_apple_enter(void)
++{
++   char program[PATH_MAX], root[PATH_MAX], driver[PATH_MAX], temporary[PATH_MAX], cache[PATH_MAX];
++   char buffer[PATH_MAX];
++
++   uint32_t size = sizeof(buffer);
++   if (_NSGetExecutablePath(buffer, &size) || !profile_path(buffer, program))
++      return false;
++   /* <root>/Helpers/virgl_render_server in an app, <root>/libexec/virgl_render_server otherwise. */
++   for (int i = 0; i < 2; i++) {
++      char *slash = strrchr(program, '/');
++      if (!slash || slash == program)
++         return false;
++      *slash = '\0';
++   }
++   strcpy(root, program);
++
++   /* The driver's manifest may be anywhere; without one named, the system's places are enough. */
++   const char *manifest = getenv("VK_DRIVER_FILES");
++   /* Resolved, so that one inside the app is seen to be there. */
++   if (!profile_path(manifest, driver))
++      strcpy(driver, root);
++
++   if (!own_folder(_CS_DARWIN_USER_TEMP_DIR, temporary) || !own_folder(_CS_DARWIN_USER_CACHE_DIR, cache))
++      return false;
++
++   /* Shared memory is a file made and unlinked at once, in /tmp unless told otherwise. */
++   if (setenv("XDG_RUNTIME_DIR", temporary, 1))
++      return false;
++
++   const char *port = getenv("NOTVM_MEMORY_PORT");
++   if (!port || strpbrk(port, "\"\\"))
++      port = "";
++
++   char profile[sizeof(profile_format) + 5 * PATH_MAX];
++   /* With the driver inside the app, so is everything else: Homebrew and /usr/local are not to be read. A build from
++    * the source takes the driver and its libraries from there. */
++   const size_t root_length = strlen(root);
++   const bool bundled = !strncmp(driver, root, root_length) && driver[root_length] == '/';
++   const char *elsewhere = bundled ? "(deny file-read* file-map-executable (subpath \"/usr/local\"))"
++                                   : "(allow file-read* file-map-executable (subpath \"/opt/homebrew\"))";
++
++   const int length =
++      snprintf(profile, sizeof(profile), profile_format, root, driver, elsewhere, temporary, cache, port);
++   if (length < 0 || (size_t)length >= sizeof(profile))
++      return false;
++
++   char *error = NULL;
++#pragma GCC diagnostic push
++#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
++   const bool ok = sandbox_init(profile, 0, &error) == 0;
++   if (error) {
++      fprintf(stderr, "render server sandbox: %s\n", error);
++      sandbox_free_error(error);
++   }
++#pragma GCC diagnostic pop
++   return ok;
++}
+diff --git a/server/render_sandbox_apple.h b/server/render_sandbox_apple.h
+new file mode 100644
+index 0000000..957685e
+--- /dev/null
++++ b/server/render_sandbox_apple.h
+@@ -0,0 +1,13 @@
++/*
++ * Copyright 2026 ethandadev
++ * SPDX-License-Identifier: MIT
++ */
++#ifndef RENDER_SANDBOX_APPLE_H
++#define RENDER_SANDBOX_APPLE_H
++
++#include <stdbool.h>
++
++bool
++render_sandbox_apple_enter(void);
++
++#endif
