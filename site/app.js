@@ -23,6 +23,35 @@ function spring(start = 0, stiffness = 170, damping = 24) {
 const pointer = { x: innerWidth / 2, y: innerHeight * 0.4, seen: false };
 addEventListener('pointermove', (e) => { pointer.x = e.clientX; pointer.y = e.clientY; pointer.seen = true; }, { passive: true });
 
+// Colour that drifts behind the headline and the closing panel, and leans toward the pointer.
+// Drawn very small and stretched, which makes it soft without an expensive blur.
+const auroras = $$('.aurora').map((canvas) => ({
+  canvas, pen: canvas.getContext('2d'), strong: 'strong' in canvas.dataset, x: 0.7, y: 0.3, visible: false,
+}));
+const colours = ['154,91,255', '255,122,89', '47,155,255', '255,95,162'];
+function paint(a, t, dt) {
+  const box = a.canvas.getBoundingClientRect();
+  const w = Math.max(1, Math.round(box.width / 12)), h = Math.max(1, Math.round(box.height / 12));
+  if (a.canvas.width !== w || a.canvas.height !== h) { a.canvas.width = w; a.canvas.height = h; }
+  if (pointer.seen) {
+    const k = 1 - Math.exp(-dt * 2.5);
+    a.x += ((pointer.x - box.left) / box.width - a.x) * k;
+    a.y += ((pointer.y - box.top) / box.height - a.y) * k;
+  }
+  a.pen.clearRect(0, 0, w, h);
+  colours.forEach((colour, i) => {
+    const follow = i === 0;
+    const x = (follow ? a.x : 0.5 + 0.42 * Math.sin(t * (0.11 + i * 0.03) + i * 2)) * w;
+    const y = (follow ? a.y : 0.32 + 0.24 * Math.cos(t * (0.13 + i * 0.02) + i)) * h;
+    const r = Math.max(w, h) * (follow ? 0.3 : 0.38);
+    const glow = a.pen.createRadialGradient(x, y, 0, x, y, r);
+    glow.addColorStop(0, `rgba(${colour},${a.strong ? 0.85 : 0.5})`);
+    glow.addColorStop(1, `rgba(${colour},0)`);
+    a.pen.fillStyle = glow;
+    a.pen.fillRect(0, 0, w, h);
+  });
+}
+
 // The laptop leans toward the pointer and stands up straighter as you scroll to it.
 // It is measured on the stage around it, which does not move, so it cannot chase itself.
 const stage = $('.stage'), laptop = $('.laptop'), screen = $('.screen');
@@ -163,21 +192,24 @@ for (const button of $$('button', shots)) {
   });
 }
 
-// The laptop it pretends to be: the name shuffles into place.
+// The laptop it pretends to be: everything that changes shuffles into place together.
+const parts = $$('.machine dd[data-part]');
 let shuffle;
 for (const chip of $$('.chips button')) {
   chip.addEventListener('click', () => {
     for (const other of $$('.chips button')) other.setAttribute('aria-pressed', other === chip);
-    const out = $('#model'), name = chip.dataset.model;
+    const next = chip.dataset.parts.split('|');
     clearInterval(shuffle);
-    if (calm) { out.textContent = name; return; }
+    if (calm) { parts.forEach((el, i) => { el.textContent = next[i]; }); return; }
     let shown = 0;
-    out.setAttribute('aria-busy', 'true');
+    lens.setAttribute('aria-busy', 'true');
     shuffle = setInterval(() => {
       shown += 2;
-      const rest = [...name.slice(shown)].map((c) => (c === ' ' ? ' ' : 'ABCDEFGHKMNPRSTXZ0123456789'[Math.random() * 27 | 0]));
-      out.textContent = name.slice(0, shown) + rest.join('');
-      if (shown >= name.length) { clearInterval(shuffle); out.removeAttribute('aria-busy'); }
+      parts.forEach((el, i) => {
+        const rest = [...next[i].slice(shown)].map((c) => (c === ' ' ? ' ' : 'ABCDEFGHKMNPRSTXZ0123456789'[Math.random() * 27 | 0]));
+        el.textContent = next[i].slice(0, shown) + rest.join('');
+      });
+      if (shown >= Math.max(...next.map((n) => n.length))) { clearInterval(shuffle); lens.removeAttribute('aria-busy'); }
     }, 28);
   });
 }
@@ -232,11 +264,19 @@ place();
 addEventListener('resize', place);
 document.fonts.ready.then(place);
 
-if (!calm) {
+const watch = new IntersectionObserver((entries) => {
+  for (const e of entries) auroras.find((a) => a.canvas === e.target).visible = e.isIntersecting;
+});
+auroras.forEach((a) => watch.observe(a.canvas));
+
+if (calm) {
+  auroras.forEach((a) => paint(a, 4, 0));
+} else {
   let last = performance.now();
   const frame = (now) => {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
+    for (const a of auroras) if (a.visible) paint(a, now / 1000, dt);
     lean(dt);
     ripple(dt);
     pull(dt);

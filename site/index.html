@@ -25,6 +25,7 @@
 
 <main id="top">
   <section class="hero">
+    <canvas class="aurora" aria-hidden="true"></canvas>
     <h1><span><i>It thinks it&rsquo;s</i></span><span><i>a laptop.</i></span></h1>
     <p class="lede rise">Linux and Windows on your Mac, in a virtual machine that tries not to look like one.</p>
     <p class="rise"><a class="button magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
@@ -53,31 +54,31 @@
     <h2 class="reveal">Look underneath.</h2>
     <p class="sub reveal">On the surface is what the machine believes. Move over it to see what is really there.</p>
     <div class="chips reveal" role="group" aria-label="Which laptop it pretends to be">
-      <button aria-pressed="true" data-model="LENOVO ThinkPad X1 Carbon Gen 11">ThinkPad</button>
-      <button aria-pressed="false" data-model="Dell Inc. XPS 15 9530">Dell XPS</button>
-      <button aria-pressed="false" data-model="HP EliteBook 840 14 inch G10">EliteBook</button>
-      <button aria-pressed="false" data-model="ASUS Zenbook UX3405MA">Zenbook</button>
-      <button aria-pressed="false" data-model="Framework Laptop 13">Framework</button>
+      <button aria-pressed="true" data-parts="LENOVO|ThinkPad X1 Carbon Gen 11|21HMCTO1WW|N3XET52W (1.27)">ThinkPad</button>
+      <button aria-pressed="false" data-parts="Dell Inc.|XPS 15 9530|0RH1JY|1.14.0">Dell XPS</button>
+      <button aria-pressed="false" data-parts="HP|EliteBook 840 14 inch G10|8B41|V70 Ver. 01.07.00">EliteBook</button>
+      <button aria-pressed="false" data-parts="ASUSTeK COMPUTER INC.|Zenbook UX3405MA|UX3405MA|UX3405MA.305">Zenbook</button>
+      <button aria-pressed="false" data-parts="Framework|Laptop 13 (AMD Ryzen 7040)|FRANMDCP07|INSYDE 03.05">Framework</button>
     </div>
-    <div class="lens reveal">
+    <div class="lens reveal" aria-live="polite">
       <dl class="face machine">
-        <div><dt>Computer</dt><dd id="model" aria-live="polite">LENOVO ThinkPad X1 Carbon Gen 11</dd></div>
-        <div><dt>Drive</dt><dd>Samsung SSD 970 EVO Plus</dd></div>
-        <div><dt>Network card</dt><dd>Intel 82540EM</dd></div>
-        <div><dt>Keyboard</dt><dd>Logitech, over USB</dd></div>
+        <div><dt>Maker</dt><dd data-part="0">LENOVO</dd></div>
+        <div><dt>Model</dt><dd data-part="1">ThinkPad X1 Carbon Gen 11</dd></div>
+        <div><dt>Motherboard</dt><dd data-part="2">21HMCTO1WW</dd></div>
+        <div><dt>BIOS</dt><dd data-part="3">N3XET52W (1.27)</dd></div>
         <div><dt><code>systemd-detect-virt</code></dt><dd><code>none</code></dd></div>
       </dl>
       <dl class="face truth" aria-hidden="true">
-        <div><dt>Computer</dt><dd>One app on your Mac</dd></div>
-        <div><dt>Drive</dt><dd>A file that grows as you use it</dd></div>
-        <div><dt>Network card</dt><dd>Your Mac&rsquo;s own connection</dd></div>
-        <div><dt>Keyboard</dt><dd>Your own keys and trackpad</dd></div>
+        <div><dt>Maker</dt><dd>Apple, actually</dd></div>
+        <div><dt>Model</dt><dd>A window on your Mac</dd></div>
+        <div><dt>Motherboard</dt><dd>There isn&rsquo;t one</dd></div>
+        <div><dt>BIOS</dt><dd>Firmware that comes with notvm</dd></div>
         <div><dt><code>systemd-detect-virt</code></dt><dd>It is one, really</dd></div>
       </dl>
       <div class="droplet glass" data-depth="22" data-strength="80" data-blur="0" aria-hidden="true"></div>
     </div>
     <p class="under"><button class="flip" aria-pressed="false">Show everything underneath</button></p>
-    <p class="fine">Defaults for a text-mode Linux started through UEFI. A desktop adds a display adapter that the machine can tell is virtual.</p>
+    <p class="fine">Each laptop has its own serial numbers too. The drive (Samsung SSD 970 EVO Plus), network card (Intel) and keyboard (Logitech) stay the same whichever you pick. Shown for a text-mode Linux started through UEFI; a desktop adds a display adapter that the machine can tell is virtual.</p>
   </section>
 
   <section id="features" class="wrap">
@@ -115,7 +116,7 @@
   </section>
 
   <section class="finale">
-    <img class="paper" src="img/linux-desktop.jpg" alt="" loading="lazy">
+    <canvas class="aurora" data-strong aria-hidden="true"></canvas>
     <div class="pane glass reveal" data-depth="28" data-strength="110" data-blur="4">
       <h2>Give your Mac<br>a second laptop.</h2>
       <p><a class="button light magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
