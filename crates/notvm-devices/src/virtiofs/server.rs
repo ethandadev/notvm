@@ -33,11 +33,11 @@ const LINUX_EDQUOT: i32 = 122;
 // Linux open flags.
 const L_ACCESS: u32 = 3;
 const L_EXCL: u32 = 0o200;
-const L_TRUNC: u32 = 0o1000;
+pub(super) const L_TRUNC: u32 = 0o1000;
 
 /// An error as the guest knows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Errno(i32);
+pub(super) struct Errno(i32);
 
 impl From<Error> for Errno {
     fn from(e: Error) -> Errno {
@@ -161,28 +161,28 @@ fn attr_out(s: &libc::stat) -> Vec<u8> {
 }
 
 /// A file or directory the guest has looked up, by where it is.
-struct Node {
-    parent: u64,
-    name: Vec<u8>,
+pub(super) struct Node {
+    pub(super) parent: u64,
+    pub(super) name: Vec<u8>,
     /// Lookups the guest has not yet forgotten.
-    lookups: u64,
+    pub(super) lookups: u64,
     /// Nodes that have this one as their parent.
-    children: u64,
+    pub(super) children: u64,
     /// The name has been deleted, or something else put in its place.
-    deleted: bool,
+    pub(super) deleted: bool,
     /// The file itself, if it was open at that time: Linux goes on using such files.
-    kept: Option<File>,
+    pub(super) kept: Option<File>,
 }
 
-struct Entry {
-    name: Vec<u8>,
-    inode: u64,
-    kind: u8,
+pub(super) struct Entry {
+    pub(super) name: Vec<u8>,
+    pub(super) inode: u64,
+    pub(super) kind: u8,
 }
 
-enum Handle {
-    /// An open file, and the node it was opened as.
-    File(File, u64),
+pub(super) enum Handle {
+    /// An open file, the node it was opened as, and the guest's flags for it.
+    File(File, u64, u32),
     /// A directory, as it was when last read from the start.
     Dir(Vec<Entry>),
 }
@@ -190,12 +190,12 @@ enum Handle {
 pub struct Server {
     root: OwnedFd,
     read_only: bool,
-    nodes: HashMap<u64, Node>,
+    pub(super) nodes: HashMap<u64, Node>,
     /// (parent, name) to node.
-    names: HashMap<(u64, Vec<u8>), u64>,
-    handles: HashMap<u64, Handle>,
-    next_node: u64,
-    next_handle: u64,
+    pub(super) names: HashMap<(u64, Vec<u8>), u64>,
+    pub(super) handles: HashMap<u64, Handle>,
+    pub(super) next_node: u64,
+    pub(super) next_handle: u64,
 }
 
 impl Server {
@@ -314,7 +314,7 @@ impl Server {
             }
             14 => {
                 let file = self.open(node, le32(body, 0))?;
-                Ok(self.opened(Handle::File(file, node)))
+                Ok(self.opened(Handle::File(file, node, le32(body, 0))))
             }
             15 => {
                 let (offset, size) = (le64(body, 8), le32(body, 16) as usize);
@@ -374,7 +374,7 @@ impl Server {
                 let file = File::from(open_at(dir.as_raw_fd(), &c_string(new)?, host, owner(mode))?);
                 let mut out = self.lookup(node, new)?;
                 let created = le64(&out, 0);
-                out.extend(self.opened(Handle::File(file, created)));
+                out.extend(self.opened(Handle::File(file, created, flags)));
                 Ok(out)
             }
             38 => {
@@ -488,7 +488,7 @@ impl Server {
     /// Node `id` no longer has a name on the host.
     fn orphan(&mut self, id: u64) {
         let kept = self.handles.values().find_map(|h| match h {
-            Handle::File(file, node) if *node == id => file.try_clone().ok(),
+            Handle::File(file, node, _) if *node == id => file.try_clone().ok(),
             _ => None,
         });
         if let Some(node) = self.nodes.get_mut(&id) {
@@ -547,7 +547,7 @@ impl Server {
 
     fn file(&self, handle: u64) -> std::result::Result<&File, Errno> {
         match self.handles.get(&handle) {
-            Some(Handle::File(file, _)) => Ok(file),
+            Some(Handle::File(file, ..)) => Ok(file),
             _ => Err(EBADF),
         }
     }
@@ -560,7 +560,7 @@ impl Server {
     }
 
     /// Open the ordinary file at node `id` with Linux `flags`.
-    fn open(&self, id: u64, flags: u32) -> std::result::Result<File, Errno> {
+    pub(super) fn open(&self, id: u64, flags: u32) -> std::result::Result<File, Errno> {
         if self.read_only && (flags & L_ACCESS != 0 || flags & L_TRUNC != 0) {
             return Err(Errno(libc::EROFS));
         }
@@ -864,6 +864,37 @@ mod tests {
         assert_eq!(error, 0);
         let read = Bytes::default().u64(le64(&opened, 0)).u64(0).u32(100).u32(0).u64(0).u64(0).0;
         assert_eq!(ask(&mut s, 15, file, &read).1, b"");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn open_files_are_open_again_after_a_suspend() {
+        use crate::virtio::Persist;
+        use notvm_core::state::{Reader, Writer};
+        let dir = scratch("suspend");
+        std::fs::write(dir.join("kept"), "still here").unwrap();
+        std::fs::write(dir.join("gone"), "only the guest has this").unwrap();
+        let mut before = Server::new(&dir, false).unwrap();
+        let mut open = |name: &str| {
+            let (_, entry) = ask(&mut before, 1, ROOT, &named(Bytes::default(), name));
+            let node = le64(&entry, 0);
+            let (_, opened) = ask(&mut before, 14, node, &Bytes::default().u32(0).u32(0).0);
+            le64(&opened, 0)
+        };
+        let (kept, gone) = (open("kept"), open("gone"));
+        assert_eq!(ask(&mut before, 10, ROOT, &named(Bytes::default(), "gone")).0, 0);
+        let mut w = Writer::default();
+        before.save(&mut w).unwrap();
+        drop(before);
+
+        let mut after = Server::new(&dir, false).unwrap();
+        let mut r = Reader::new(&w.0);
+        after.restore(&mut r).unwrap();
+        r.finish().unwrap();
+        let read =
+            |server: &mut Server, handle: u64| ask(server, 15, ROOT, &Bytes::default().u64(handle).u64(0).u32(100).0);
+        assert_eq!(read(&mut after, kept), (0, b"still here".to_vec()));
+        assert_eq!(read(&mut after, gone), (0, b"only the guest has this".to_vec()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

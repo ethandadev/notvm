@@ -3,12 +3,13 @@
 //!
 //! virtio is recognisably virtual hardware, so this device exists only when a folder is shared (`--share`).
 mod server;
+mod state;
 
 use crate::virtio::{Device, VirtioPci, Work};
 use notvm_core::mem::GuestRam;
 use server::Server;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// What the guest mounts: `mount -t virtiofs host /mnt`.
 pub const TAG: &str = "host";
@@ -23,7 +24,7 @@ pub fn new(
     read_only: bool,
     line: Box<dyn Fn(bool) + Send>,
 ) -> std::io::Result<VirtioPci> {
-    let mut server = Server::new(root, read_only)?;
+    let server = Arc::new(Mutex::new(Server::new(root, read_only)?));
     // The mount tag, and one request queue.
     let mut config = vec![0u8; 40];
     config[..TAG.len()].copy_from_slice(TAG.as_bytes());
@@ -35,18 +36,19 @@ pub fn new(
         queues: 2, // high priority, requests
         max_request: MAX_REQUEST,
         config,
-        unsaved: Some("turn the shared folder off before suspending"),
+        extra: Some(server.clone()),
     };
     let (pci, shared, doorbell) = VirtioPci::new(device, ram, line);
     // File access can take long, so it runs off the vCPU thread that rang the doorbell.
     std::thread::spawn(move || {
         while let Ok(work) = doorbell.recv() {
             let Work::Queue(q) = work else {
-                server.reset();
+                server.lock().unwrap().reset();
                 continue;
             };
             loop {
-                // The lock is not held while the host's disk is at work.
+                // The queues' lock is not held while the host's disk is at work; the server's is, see `Persist`.
+                let mut server = server.lock().unwrap();
                 let Some(request) = shared.lock().unwrap().take(q) else { break };
                 let room = request.reply.iter().map(|&(_, len)| len as usize).sum();
                 let answer = server.handle(&request.bytes, room);

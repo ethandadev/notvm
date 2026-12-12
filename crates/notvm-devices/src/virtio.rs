@@ -162,9 +162,15 @@ pub struct Device {
     pub max_request: usize,
     /// The device-specific configuration block, which the guest only reads.
     pub config: Vec<u8>,
-    /// Why a machine with this device cannot be suspended, if it cannot. One that can holds nothing beyond its
-    /// registers and queues, and hands requests back in the order it takes them.
-    pub unsaved: Option<&'static str>,
+    /// What the device holds beyond its registers and queues, for suspending. Its thread must have this locked from
+    /// taking a request until answering it, and hand requests back in the order it takes them.
+    pub extra: Option<Arc<Mutex<dyn Persist>>>,
+}
+
+/// State of a device's own that a suspended machine keeps.
+pub trait Persist: Send {
+    fn save(&self, w: &mut Writer) -> Result<(), String>;
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String>;
 }
 
 pub struct VirtioPci {
@@ -175,7 +181,7 @@ pub struct VirtioPci {
     queues: usize,
     shared: Arc<Mutex<Shared>>,
     kick: Sender<Work>,
-    unsaved: Option<&'static str>,
+    extra: Option<Arc<Mutex<dyn Persist>>>,
 }
 
 impl VirtioPci {
@@ -218,7 +224,7 @@ impl VirtioPci {
             queues: device.queues,
             shared: shared.clone(),
             kick,
-            unsaved: device.unsaved,
+            extra: device.extra,
         };
         (pci, shared, doorbell)
     }
@@ -307,6 +313,8 @@ impl PciFunction for VirtioPci {
     }
 
     fn freeze(&mut self) {
+        // Taking the lock waits for the request in hand to be answered.
+        let _idle = self.extra.as_ref().map(|extra| extra.lock().unwrap());
         self.shared.lock().unwrap().frozen = true;
     }
 
@@ -319,8 +327,8 @@ impl PciFunction for VirtioPci {
     }
 
     fn save(&mut self, w: &mut Writer) -> Result<(), String> {
-        if let Some(why) = self.unsaved {
-            return Err(why.into());
+        if let Some(extra) = &self.extra {
+            extra.lock().unwrap().save(w)?;
         }
         w.u32(self.regs.device_feature_select);
         w.u8(self.regs.status);
@@ -337,8 +345,8 @@ impl PciFunction for VirtioPci {
     }
 
     fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
-        if let Some(why) = self.unsaved {
-            return Err(why.into());
+        if let Some(extra) = &self.extra {
+            extra.lock().unwrap().restore(r)?;
         }
         (self.regs.device_feature_select, self.regs.status, self.regs.queue_select) = (r.u32()?, r.u8()?, r.u16()?);
         let mut shared = self.shared.lock().unwrap();

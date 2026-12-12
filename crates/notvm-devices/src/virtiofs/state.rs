@@ -1,0 +1,118 @@
+//! Suspending a shared folder: which files the guest knows by which number, and which it has open. The files stay on
+//! the Mac and are opened again; one that was renamed or removed there meanwhile is gone for the guest too. Files the
+//! guest itself deleted and still has open exist nowhere else, so their contents go along.
+
+use super::server::{Entry, Handle, Node, Server};
+use crate::virtio::Persist;
+use notvm_core::state::{damaged, Reader, Writer};
+use std::fs::File;
+use std::io::Write;
+use std::os::unix::fs::FileExt;
+
+/// Most that deleted files still open may hold between them.
+const MOST_DELETED: u64 = 256 << 20;
+
+/// A file with no name, holding `contents`: what a deleted file that is still open is.
+fn nameless(contents: &[u8]) -> std::io::Result<File> {
+    let mut template = std::env::temp_dir().join("notvm-deleted-XXXXXX").into_os_string().into_encoded_bytes();
+    template.push(0);
+    // SAFETY: a writable C string ending in the X's that `mkstemp` replaces.
+    let fd = unsafe { libc::mkstemp(template.as_mut_ptr().cast()) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: just opened, ours alone; the name is the one just made.
+    let mut file = unsafe {
+        libc::unlink(template.as_ptr().cast());
+        <File as std::os::fd::FromRawFd>::from_raw_fd(fd)
+    };
+    file.write_all(contents)?;
+    Ok(file)
+}
+
+impl Persist for Server {
+    fn save(&self, w: &mut Writer) -> Result<(), String> {
+        w.u64(self.next_node);
+        w.u64(self.next_handle);
+        w.u32(self.nodes.len() as u32);
+        let mut deleted = 0;
+        for (&id, node) in &self.nodes {
+            [id, node.parent, node.lookups, node.children].iter().for_each(|&v| w.u64(v));
+            w.bytes(&node.name);
+            w.bool(node.deleted);
+            w.bool(node.kept.is_some());
+            if let Some(file) = &node.kept {
+                let length = file.metadata().map_err(|e| e.to_string())?.len();
+                deleted += length;
+                if deleted > MOST_DELETED {
+                    return Err("close the large deleted files the guest has open in the shared folder".into());
+                }
+                let mut contents = vec![0; length as usize];
+                // One opened for writing only cannot be read back, by us or by the guest through that handle.
+                let _ = file.read_exact_at(&mut contents, 0);
+                w.bytes(&contents);
+            }
+        }
+        w.u32(self.handles.len() as u32);
+        for (&id, handle) in &self.handles {
+            w.u64(id);
+            match handle {
+                Handle::File(_, node, flags) => {
+                    w.u8(0);
+                    w.u64(*node);
+                    w.u32(*flags);
+                }
+                Handle::Dir(entries) => {
+                    w.u8(1);
+                    w.u32(entries.len() as u32);
+                    for e in entries {
+                        w.bytes(&e.name);
+                        w.u64(e.inode);
+                        w.u8(e.kind);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        self.reset();
+        (self.next_node, self.next_handle) = (r.u64()?, r.u64()?);
+        for _ in 0..r.u32()? {
+            let (id, parent, lookups, children) = (r.u64()?, r.u64()?, r.u64()?, r.u64()?);
+            let name = r.bytes()?.to_vec();
+            if name.is_empty() || name == b"." || name == b".." || name.contains(&b'/') {
+                return Err(damaged());
+            }
+            let deleted = r.bool()?;
+            let kept = if r.bool()? { Some(nameless(r.bytes()?).map_err(|e| e.to_string())?) } else { None };
+            if !deleted {
+                self.names.insert((parent, name.clone()), id);
+            }
+            self.nodes.insert(id, Node { parent, name, lookups, children, deleted, kept });
+        }
+        for _ in 0..r.u32()? {
+            let id = r.u64()?;
+            let handle = match r.u8()? {
+                0 => {
+                    let (node, flags) = (r.u64()?, r.u32()?);
+                    // Not to be emptied a second time.
+                    match self.open(node, flags & !super::server::L_TRUNC) {
+                        Ok(file) => Some(Handle::File(file, node, flags)),
+                        Err(_) => None,
+                    }
+                }
+                1 => {
+                    let entries = (0..r.u32()?)
+                        .map(|_| Ok(Entry { name: r.bytes()?.to_vec(), inode: r.u64()?, kind: r.u8()? }))
+                        .collect::<Result<_, String>>()?;
+                    Some(Handle::Dir(entries))
+                }
+                _ => return Err(damaged()),
+            };
+            self.handles.extend(handle.map(|h| (id, h)));
+        }
+        Ok(())
+    }
+}
