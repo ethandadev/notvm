@@ -142,7 +142,8 @@ def main():
                 results["Download"].append(int(speed) / 1e6)
                 if measure("sha256sum /tmp/file", r"([0-9a-f]{64})") != sent:
                     sys.exit("the download arrived damaged")
-                speed = measure(f"curl -s -T /tmp/file -w 'speed %{{speed_upload}}\\n' http://{gateway}:{web}/up",
+                # Without "Expect:", curl waits a second for a go-ahead this server does not send, and counts it.
+                speed = measure(f"curl -s -H Expect: -T /tmp/file -w 'speed %{{speed_upload}}\\n' http://{gateway}:{web}/up",
                                 r"speed (\d+)")
                 results["Upload"].append(int(speed) / 1e6)
                 if not uploads or uploads[-1] != sent:
