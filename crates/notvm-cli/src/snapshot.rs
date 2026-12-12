@@ -101,6 +101,8 @@ pub fn restore(disk: &Path, name: &str) -> io::Result<()> {
     let _ = fs::remove_file(&previous);
     fs::copy(disk, previous)?;
     save_state(disk, BEFORE_RESTORE)?;
+    // A suspended machine's memory belongs to the disk being replaced.
+    let _ = fs::remove_file(crate::suspend::file_of(disk));
     // The disk is replaced in one step, so it is never left half written.
     fs::rename(next, disk)?;
     // A snapshot made before state was kept has none, and leaves the machine's as it is.
