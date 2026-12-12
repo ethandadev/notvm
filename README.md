@@ -332,6 +332,12 @@ The guest cannot reach anything outside the folder. Symbolic links it makes are 
 careful following them there. Files appear to belong to user 1000. A Mac's disk usually ignores capitals, so two
 names that differ only in case (Linux source trees have some) cannot both exist in the folder.
 
+## Immersive mode
+
+⌃⌥↩ in the machine's window gives it the whole display, at the display's own resolution, and the whole keyboard,
+⌘Tab and all. The same keys give the Mac back. See [docs/immersive.md](docs/immersive.md) for the other shortcuts,
+the permission it asks for, and what it cannot do.
+
 ## Suspend and resume
 
 `notvm ctl <disk> suspend`, or **Suspend** in the app, saves the running machine to `<disk>.suspend` and ends it.
