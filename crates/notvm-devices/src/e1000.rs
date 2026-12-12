@@ -4,6 +4,7 @@
 //! legacy TX/RX descriptor rings, ICR/IMS interrupts on a legacy INTx line.
 use crate::pci::{PciConfig, PciFunction};
 use notvm_core::mem::GuestRam;
+use notvm_core::state::{Reader, Writer};
 use notvm_hv::Gic;
 use notvm_net::nat::Nat;
 use std::collections::VecDeque;
@@ -122,6 +123,8 @@ struct State {
     icr: u32,
     ims: u32,
     irq_level: bool,
+    /// The machine is being saved: what arrives now is lost, as it is while a laptop sleeps.
+    frozen: bool,
 }
 
 impl State {
@@ -191,6 +194,9 @@ impl State {
 
     /// Place a frame in the RX ring. Returns false if the ring is currently full (caller retries).
     fn try_receive(&mut self, frame: &[u8]) -> bool {
+        if self.frozen {
+            return true;
+        }
         let rctl = self.reg(RCTL);
         let Some(count) = self.ring_size(RDLEN, RDH, RDT).filter(|_| rctl & (1 << 1) != 0) else {
             return true; // receiver disabled or its ring is nonsense: drop
@@ -319,6 +325,7 @@ impl E1000 {
             icr: 0,
             ims: 0,
             irq_level: false,
+            frozen: false,
         };
         st.reset();
         let sh = Arc::new(Shared { st: Mutex::new(st), cv: Condvar::new() });
@@ -360,6 +367,51 @@ impl E1000 {
 }
 
 impl PciFunction for E1000 {
+    fn freeze(&mut self) {
+        self.sh.st.lock().unwrap().frozen = true;
+    }
+
+    fn thaw(&mut self) {
+        self.sh.st.lock().unwrap().frozen = false;
+    }
+
+    // The registers and the EEPROM. Connections through the NAT are not kept.
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        let st = self.sh.st.lock().unwrap();
+        w.u32(self.io_addr);
+        st.regs.iter().for_each(|&v| w.u32(v));
+        st.phy.iter().for_each(|&v| w.u16(v));
+        let e = &st.eeprom;
+        e.words.iter().for_each(|&v| w.u16(v));
+        w.u32(e.bits_in);
+        w.u32(e.val_in);
+        w.u16(e.out);
+        w.u32(e.bits_out);
+        w.u32(e.eecd);
+        w.u32(st.icr);
+        w.u32(st.ims);
+        w.bool(st.irq_level);
+        Ok(())
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        let mut st = self.sh.st.lock().unwrap();
+        self.io_addr = r.u32()?;
+        for v in &mut st.regs {
+            *v = r.u32()?;
+        }
+        for v in &mut st.phy {
+            *v = r.u16()?;
+        }
+        let e = &mut st.eeprom;
+        for v in &mut e.words {
+            *v = r.u16()?;
+        }
+        (e.bits_in, e.val_in, e.out, e.bits_out, e.eecd) = (r.u32()?, r.u32()?, r.u16()?, r.u32()?, r.u32()?);
+        (st.icr, st.ims, st.irq_level) = (r.u32()?, r.u32()?, r.bool()?);
+        Ok(())
+    }
+
     fn config(&mut self) -> &mut PciConfig {
         &mut self.cfg
     }
