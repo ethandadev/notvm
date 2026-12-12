@@ -19,6 +19,10 @@ struct Machine: Identifiable, Codable, Equatable {
     var width = 1920
     var height = 1200
     var sound = true
+    /// Let the machine record from the Mac's microphone.
+    var microphone: Bool?
+    /// Give the machine a webcam that shows what the Mac's camera sees.
+    var camera: Bool?
     var graphics = true
     var acceleration = false
     /// Vulkan as well as OpenGL, when 3D acceleration is on.
@@ -82,6 +86,8 @@ struct Machine: Identifiable, Codable, Equatable {
         set { custom = newValue }
     }
 
+    var hasUSB: Bool { system != .custom || hardware.usb }
+
     /// The command line of `notvm` for this machine.
     func arguments(firmware: String, capture: String) -> [String] {
         var args = [
@@ -109,6 +115,9 @@ struct Machine: Identifiable, Codable, Equatable {
             if !hardware.usb { args.append("--no-usb") }
         }
         if !sound { args.append("--no-audio") }
+        // Neither does anything without its hardware: the sound card for one, USB for the other.
+        if sound, microphone == true { args.append("--microphone") }
+        if camera == true, hasUSB { args.append("--camera") }
         if system != .windows, returnMemory == true { args.append("--balloon") }
         if let installer { args += ["--usb-image", installer] }
         if system != .windows, let share { args += [shareWritable == true ? "--share" : "--share-ro", share] }

@@ -44,6 +44,22 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!args.contains("--nic"))
 }
 
+@Test func theMicrophoneAndCameraAreOffUnlessAskedFor() {
+    var machine = Machine(name: "m", system: .linux, disk: "d")
+    #expect(!machine.arguments(firmware: "f", capture: "c").contains("--microphone"))
+    #expect(!machine.arguments(firmware: "f", capture: "c").contains("--camera"))
+    machine.microphone = true
+    machine.camera = true
+    #expect(machine.arguments(firmware: "f", capture: "c").contains("--microphone"))
+    #expect(machine.arguments(firmware: "f", capture: "c").contains("--camera"))
+    // Without a sound card there is nowhere for the microphone to be, and without USB nowhere for the camera.
+    machine.system = .custom
+    machine.hardware.usb = false
+    machine.sound = false
+    #expect(!machine.arguments(firmware: "f", capture: "c").contains("--microphone"))
+    #expect(!machine.arguments(firmware: "f", capture: "c").contains("--camera"))
+}
+
 @Test func developerOptionsComeLast() {
     var machine = Machine(name: "l", system: .linux, disk: "l.img")
     machine.advanced.forward = "2222:22, 8080:80"
