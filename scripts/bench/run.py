@@ -110,7 +110,11 @@ def main():
         subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements", entitlement, vzrun], check=True)
 
         copy = os.path.join(work, "disk.img")
-        notvm = os.path.join(ROOT, "target", "release", "notvm")
+        # A copy of the build, signed here, so that a fresh `cargo build` can be measured as it is.
+        notvm = os.path.join(work, "notvm")
+        shutil.copy(os.path.join(ROOT, "target", "release", "notvm"), notvm)
+        subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements",
+                        os.path.join(ROOT, "entitlements.plist"), notvm], check=True, capture_output=True)
         commands = {
             # The same kernel and command line, without firmware, as the other one.
             "notvm": [notvm, "--kernel", kernel, "--initrd", initrd, "--cmdline", "console=ttyAMA0 root=/dev/nvme0n1p2 rw",
