@@ -558,7 +558,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "libc",
  "notvm-core",
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "libc",
  "notvm-hv",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-devices"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "libc",
  "notvm-core",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-display"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "notvm-core",
  "objc2 0.6.5",
@@ -597,14 +597,14 @@ dependencies = [
 
 [[package]]
 name = "notvm-hv"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "notvm-net"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "libc",
 ]
