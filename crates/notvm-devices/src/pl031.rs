@@ -3,6 +3,7 @@
 //! A bare-metal board always has a battery-backed RTC; its absence is a cheap tell. The guest may set the
 //! clock (`LR`); we keep that as an offset from host time, like a real RTC that drifts independently.
 use notvm_core::bus::Device;
+use notvm_core::state::{Reader, Writer};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DR: u64 = 0x00;
@@ -60,6 +61,19 @@ impl Device for Pl031 {
             0xffc => 0xb1,
             _ => 0,
         }
+    }
+
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        // The offset from the Mac's clock, not the time: after a resume the guest's clock shows the time it is now.
+        w.u32(self.offset);
+        w.u32(self.match_reg);
+        w.u32(self.imsc);
+        Ok(())
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        (self.offset, self.match_reg, self.imsc) = (r.u32()?, r.u32()?, r.u32()?);
+        Ok(())
     }
 
     fn write(&mut self, off: u64, _size: usize, value: u64) {

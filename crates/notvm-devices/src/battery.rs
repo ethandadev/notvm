@@ -1,6 +1,7 @@
 //! The host's battery and power adapter, as registers that the guest's ACPI methods read (see `dsdt.asl`), the way a
 //! laptop's embedded controller reports them.
 use notvm_core::bus::Device;
+use notvm_core::state::{Reader, Writer};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -84,6 +85,15 @@ impl Device for Battery {
     }
 
     fn write(&mut self, _off: u64, _size: usize, _val: u64) {}
+
+    // It is the Mac's battery, read again after a resume.
+    fn save(&mut self, _w: &mut Writer) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn restore(&mut self, _r: &mut Reader) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

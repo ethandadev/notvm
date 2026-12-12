@@ -1,5 +1,6 @@
 //! ARM PrimeCell PL011 UART (console).
 use notvm_core::bus::Device;
+use notvm_core::state::{Reader, Writer};
 use notvm_hv::Gic;
 use std::collections::VecDeque;
 use std::io::Write;
@@ -77,6 +78,25 @@ impl Device for Pl011 {
             0xffc => 0xb1,
             o => self.regs.get((o / 4) as usize).copied().unwrap_or(0) as u64,
         }
+    }
+
+    fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        self.flush();
+        w.bytes(&self.rx.iter().copied().collect::<Vec<_>>());
+        w.u32(self.imsc);
+        w.bool(self.tx_ris);
+        self.regs.iter().for_each(|&r| w.u32(r));
+        Ok(())
+    }
+
+    fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        self.rx = r.bytes()?.iter().copied().collect();
+        self.imsc = r.u32()?;
+        self.tx_ris = r.bool()?;
+        for reg in &mut self.regs {
+            *reg = r.u32()?;
+        }
+        Ok(())
     }
 
     fn write(&mut self, off: u64, _size: usize, val: u64) {
