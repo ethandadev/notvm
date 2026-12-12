@@ -90,6 +90,8 @@ impl Port {
 
 struct Inner {
     ram: Arc<GuestRam>,
+    /// The machine is being saved: input waits in the devices' queues, out of the guest's sight.
+    frozen: bool,
     irq: Box<dyn Fn(bool) + Send>,
     line: bool,
     usbcmd: u32,
@@ -121,6 +123,7 @@ impl Inner {
     fn new(ram: Arc<GuestRam>, irq: Box<dyn Fn(bool) + Send>) -> Inner {
         let mut s = Inner {
             ram,
+            frozen: false,
             irq,
             line: false,
             usbcmd: 0,
@@ -724,6 +727,9 @@ impl Inner {
     }
 
     fn poll_port(&mut self, port: usize) {
+        if self.frozen {
+            return;
+        }
         for s in 1..=NSLOTS {
             if self.slots[s].enabled && self.slots[s].port == port && self.usbcmd & 1 != 0 {
                 self.poll_in(s, 3);
@@ -962,6 +968,16 @@ impl Xhci {
 impl PciFunction for Xhci {
     fn config(&mut self) -> &mut PciConfig {
         &mut self.cfg
+    }
+
+    fn freeze(&mut self) {
+        self.inner.lock().unwrap().frozen = true;
+    }
+
+    fn thaw(&mut self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.frozen = false;
+        (0..NPORTS).for_each(|port| inner.poll_port(port));
     }
 
     fn save(&mut self, w: &mut Writer) -> Result<(), String> {
