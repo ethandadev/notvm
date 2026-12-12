@@ -1,7 +1,8 @@
 //! The command set when virglrenderer is available: resources live on the host GPU, and the guest's OpenGL command
 //! streams are replayed there. The 2D commands (console, cursor) go through the same resources.
+use super::blob::{CMD_CREATE_BLOB, CMD_MAP_BLOB, CMD_UNMAP_BLOB, RESP_MAP_INFO};
 use super::*;
-use crate::virgl::{Box3, ResourceArgs, Transfer, Virgl};
+use crate::virgl::{Box3, ResourceArgs, Transfer, Virgl, CAPSET_VENUS};
 use notvm_core::surface::Surface;
 
 const CMD_CAPSET_INFO: u32 = 0x108;
@@ -21,7 +22,7 @@ const ERR_CONTEXT: u32 = 0x1204;
 const TEXTURE_2D: u32 = 2;
 const BIND_RENDER_TARGET: u32 = 1 << 1;
 const Y_0_TOP: u32 = 1;
-const CAPSETS: [u32; 2] = [1, 2];
+const CAPSETS: [u32; 3] = [1, 2, CAPSET_VENUS];
 
 pub(super) struct HostResource {
     width: u32,
@@ -39,6 +40,7 @@ impl Engine {
             CMD_GET_DISPLAY_INFO => Ok((RESP_DISPLAY_INFO, self.display_info())),
             CMD_CAPSET_INFO => self.capset_info(gl, le32(req, 24)).map(|b| (RESP_CAPSET_INFO, b)),
             CMD_CAPSET => self.capset(gl, le32(req, 24)).map(|b| (RESP_CAPSET, b)),
+            CMD_MAP_BLOB => self.map_blob(req).map(|b| (RESP_MAP_INFO, b)),
             _ => self.command_3d(gl, req, context).map(|()| (RESP_OK, Vec::new())),
         };
         let (status, body) = result.unwrap_or_else(|e| {
@@ -51,7 +53,12 @@ impl Engine {
         });
         // A fenced command is answered only once the GPU is done with it.
         if le32(req, 4) & FLAG_FENCE != 0 {
-            if kind == CMD_SUBMIT_3D {
+            let timeline = req.get(20).copied().unwrap_or(0) as u32;
+            if le32(req, 4) & FLAG_RING != 0 && gl.is_vulkan(context) {
+                if gl.context_fence(context, timeline, le64(req, 8)) {
+                    self.hold_context = Some((context, timeline, le64(req, 8)));
+                }
+            } else if kind == CMD_SUBMIT_3D {
                 self.hold = Some(gl.mark());
             } else {
                 gl.finish();
@@ -61,7 +68,8 @@ impl Engine {
     }
 
     fn capset_info(&self, gl: &mut Virgl, index: u32) -> Result<Vec<u8>, u32> {
-        let id = *CAPSETS.get(index as usize).ok_or(ERR_PARAMETER)?;
+        let offered = if gl.has_vulkan() { 3 } else { 2 };
+        let id = *CAPSETS[..offered].get(index as usize).ok_or(ERR_PARAMETER)?;
         let (version, data) = gl.caps(id);
         Ok([id, version, data.len() as u32, 0].iter().flat_map(|w| w.to_le_bytes()).collect())
     }
@@ -113,7 +121,9 @@ impl Engine {
                 )
             }
             CMD_UNREF => {
-                self.hosted.remove(&id).ok_or(ERR_RESOURCE)?;
+                if !self.drop_blob(id) {
+                    self.hosted.remove(&id).ok_or(ERR_RESOURCE)?;
+                }
                 gl.resource_unref(id);
                 if self.scanout.is_some_and(|(s, _)| s == id) {
                     self.blank();
@@ -220,10 +230,17 @@ impl Engine {
             CMD_CTX_CREATE => {
                 let length = (le32(req, 24) as usize).min(64);
                 let name = req.get(32..32 + length).unwrap_or(b"");
-                ok(gl.context_create(context, name), ERR_CONTEXT)
+                // With `F_CONTEXT_INIT`, the low byte of this word says what the context speaks.
+                if le32(req, 28) & 0xff == CAPSET_VENUS {
+                    ok(gl.vulkan_context_create(context, name), ERR_CONTEXT)
+                } else {
+                    ok(gl.context_create(context, name), ERR_CONTEXT)
+                }
             }
             CMD_CTX_DESTROY => {
                 gl.context_destroy(context);
+                // Its fences will never be reported now.
+                self.release(|held| held.0 == context);
                 Ok(())
             }
             CMD_CTX_ATTACH => {
@@ -248,6 +265,8 @@ impl Engine {
                 self.screen.move_cursor(le32(req, 28), le32(req, 32));
                 self.redraw(gl)
             }
+            CMD_CREATE_BLOB => self.create_blob(gl, req, context),
+            CMD_UNMAP_BLOB => self.unmap_blob(id),
             _ => Err(ERR_UNSPEC),
         }
     }

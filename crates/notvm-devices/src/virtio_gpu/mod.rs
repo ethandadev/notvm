@@ -5,6 +5,7 @@
 //!
 //! virtio is recognisably virtual hardware, so this device is optional (`--gpu`).
 use crate::pci::{PciConfig, PciFunction};
+use crate::shared_memory::MemoryPort;
 use crate::virgl::Virgl;
 use notvm_core::fb::{Cursor, Framebuffer, CURSOR_SIZE};
 use notvm_core::mem::GuestRam;
@@ -12,11 +13,13 @@ use notvm_core::surface::Surface;
 use notvm_hv::Gic;
 use std::collections::HashMap;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod accel;
+mod blob;
 mod edid;
 
 // BAR0 layout.
@@ -34,10 +37,14 @@ const F_EDID: u64 = 1 << 1;
 /// The event that says to ask for the display information again, and the interrupt bit for configuration changes.
 const EVENT_DISPLAY: u32 = 1;
 const ISR_CONFIG: u8 = 2;
+const F_RESOURCE_BLOB: u64 = 1 << 3;
+const F_CONTEXT_INIT: u64 = 1 << 4;
 const F_VERSION_1: u64 = 1 << 32;
 const DESC_NEXT: u16 = 1;
 const DESC_WRITE: u16 = 2;
 const FLAG_FENCE: u32 = 1;
+/// The fence belongs to one of the context's own timelines, whose number follows the context's.
+const FLAG_RING: u32 = 2;
 
 const CMD_GET_DISPLAY_INFO: u32 = 0x100;
 const CMD_CREATE_2D: u32 = 0x101;
@@ -121,6 +128,15 @@ struct Engine {
     frames: Vec<Arc<Surface>>,
     /// Set by a command whose effect may only be told once the GPU has reached this mark.
     hold: Option<u64>,
+    /// The same for a Vulkan context's fence: context, timeline and fence.
+    hold_context: Option<(u32, u32, u64)>,
+    /// Commands waiting for such fences. Timelines pass in any order, so these are not queued.
+    context_held: Vec<((u32, u32, u64), Held)>,
+    /// Guest-reachable memory, where the service that memory is sent to is, and where the window it is mapped
+    /// into has been put.
+    blobs: HashMap<u32, blob::Blob>,
+    port: Option<MemoryPort>,
+    window: Arc<AtomicU64>,
     /// What waits for the GPU, oldest first.
     held: VecDeque<(u64, Held)>,
 }
@@ -148,11 +164,12 @@ fn rect(b: &[u8], at: usize) -> Rect {
 /// A response header (echoing the request's fence) followed by `body`.
 fn response(req: &[u8], status: u32, body: &[u8]) -> Vec<u8> {
     let fenced = le32(req, 4) & FLAG_FENCE != 0;
+    let ring = fenced && le32(req, 4) & FLAG_RING != 0;
     let mut r = status.to_le_bytes().to_vec();
-    r.extend_from_slice(&if fenced { FLAG_FENCE } else { 0 }.to_le_bytes());
+    r.extend_from_slice(&if fenced { le32(req, 4) & (FLAG_FENCE | FLAG_RING) } else { 0 }.to_le_bytes());
     r.extend_from_slice(&if fenced { le64(req, 8) } else { 0 }.to_le_bytes());
     r.extend_from_slice(&le32(req, 16).to_le_bytes());
-    r.extend_from_slice(&[0; 4]);
+    r.extend_from_slice(&[if ring { req.get(20).copied().unwrap_or(0) } else { 0 }, 0, 0, 0]);
     r.extend_from_slice(body);
     r
 }
@@ -197,9 +214,12 @@ impl Engine {
                 None => self.execute(&request),
             };
             self.queues[q].next_avail = queue.next_avail.wrapping_add(1);
-            match self.hold.take() {
-                Some(mark) => self.held.push_back((mark, Held::Reply { queue: q, head, response, reply })),
-                None => {
+            match (self.hold.take(), self.hold_context.take()) {
+                (_, Some(fence)) => {
+                    self.context_held.push((fence, Held::Reply { queue: q, head, response, reply }));
+                }
+                (Some(mark), None) => self.held.push_back((mark, Held::Reply { queue: q, head, response, reply })),
+                (None, None) => {
                     self.complete(q, head, &response, &reply);
                     any = true;
                 }
@@ -236,6 +256,28 @@ impl Engine {
                 }
                 Some((_, Held::Frame(frame))) => self.screen.present(frame),
                 None => break,
+            }
+        }
+        if !self.context_held.is_empty() {
+            for (context, timeline, fence) in gl.finished_fences() {
+                any |= self.release(|held| held.0 == context && held.1 == timeline && held.2 <= fence);
+            }
+        }
+        any
+    }
+
+    /// Answer the commands held for the context fences `passed` picks. True if there were any.
+    fn release(&mut self, passed: impl Fn((u32, u32, u64)) -> bool) -> bool {
+        let mut any = false;
+        let mut at = 0;
+        while at < self.context_held.len() {
+            if !passed(self.context_held[at].0) {
+                at += 1;
+                continue;
+            }
+            if let Held::Reply { queue, head, response, reply } = self.context_held.remove(at).1 {
+                self.complete(queue, head, &response, &reply);
+                any = true;
             }
         }
         any
@@ -490,6 +532,9 @@ enum Work {
 
 pub struct VirtioGpu {
     accelerated: bool,
+    vulkan: bool,
+    /// Where the guest has put the memory window, as of its last command.
+    window: Arc<AtomicU64>,
     cfg: PciConfig,
     regs: Regs,
     /// A display event the driver has not acknowledged, and how often the device's configuration has changed.
@@ -524,6 +569,16 @@ impl VirtioGpu {
             }
             cfg.add_vendor_capability(&cap);
         }
+        // Vulkan: a service for GPU memory, and a window in the address space for the guest to see it in.
+        let port = if want_3d && std::env::var_os("NOTVM_VULKAN").is_some() { MemoryPort::new() } else { None };
+        if let Some(port) = &port {
+            // The renderer process is started by the library and finds us by this. No other thread of ours reads
+            // the environment this early.
+            std::env::set_var("NOTVM_MEMORY_PORT", port.name());
+            cfg.add_bar64(blob::WINDOW_BAR, blob::WINDOW_SIZE);
+            cfg.add_vendor_capability(&blob::window_capability());
+        }
+        let window = Arc::new(AtomicU64::new(0));
         let wanted = (screen.width, screen.height);
         let adapter = screen.clone();
         let engine = Arc::new(Mutex::new(Engine {
@@ -540,6 +595,11 @@ impl VirtioGpu {
             frames: Vec::new(),
             hold: None,
             held: VecDeque::new(),
+            hold_context: None,
+            context_held: Vec::new(),
+            blobs: HashMap::new(),
+            port,
+            window: window.clone(),
         }));
         let irq = Arc::new(Mutex::new(Irq { isr: 0, line }));
         // Commands copy whole screens, so they run off the vCPU thread that rang the doorbell.
@@ -549,22 +609,29 @@ impl VirtioGpu {
         std::thread::spawn(move || {
             // GL contexts belong to a thread, so the renderer is created and used only here.
             let mut gl = if want_3d { Virgl::new() } else { None };
-            let _ = started.send(gl.is_some());
+            let _ = started.send((gl.is_some(), gl.as_ref().is_some_and(Virgl::has_vulkan)));
             loop {
                 // While something waits for the GPU, look at it again and again.
-                let work = if worker.lock().unwrap().held.is_empty() {
+                let idle = {
+                    let engine = worker.lock().unwrap();
+                    engine.held.is_empty() && engine.context_held.is_empty()
+                };
+                let work = if idle {
                     doorbell.recv().map_err(|_| RecvTimeoutError::Disconnected)
                 } else {
                     doorbell.recv_timeout(Duration::from_micros(100))
                 };
                 let raise = match work {
                     Ok(Work::Reset) => {
+                        worker.lock().unwrap().unmap_all();
                         if let Some(gl) = &mut gl {
                             gl.reset();
                         }
                         let mut engine = worker.lock().unwrap();
                         engine.hosted.clear();
                         engine.held.clear();
+                        engine.context_held.clear();
+                        engine.blobs.clear();
                         false
                     }
                     Ok(Work::Queue(q)) => worker.lock().unwrap().run_queue(q, gl.as_mut()),
@@ -578,7 +645,7 @@ impl VirtioGpu {
                 }
             }
         });
-        let accelerated = has_3d.recv().unwrap_or(false);
+        let (accelerated, vulkan) = has_3d.recv().unwrap_or((false, false));
         // Drawing on the CPU does not keep up with a faster monitor.
         engine.lock().unwrap().refresh = if accelerated { 120 } else { 60 };
         let events = Arc::new(Mutex::new((0u32, 0u8)));
@@ -604,7 +671,7 @@ impl VirtioGpu {
         }));
         let regs =
             Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
-        VirtioGpu { accelerated, cfg, regs, events, engine, irq, kick }
+        VirtioGpu { accelerated, vulkan, cfg, regs, events, engine, irq, kick, window }
     }
 
     fn reset(&mut self) {
@@ -628,7 +695,11 @@ impl VirtioGpu {
         let mut put = |at: usize, v: &[u8]| b[at..at + v.len()].copy_from_slice(v);
         let r = &self.regs;
         let features = match r.device_feature_select {
-            0 => (F_VERSION_1 | F_EDID | if self.accelerated { F_VIRGL } else { 0 }) as u32,
+            0 => {
+                let three_d = if self.accelerated { F_VIRGL } else { 0 };
+                let vulkan = if self.vulkan { F_RESOURCE_BLOB | F_CONTEXT_INIT } else { 0 };
+                (F_VERSION_1 | F_EDID | three_d | vulkan) as u32
+            }
             1 => (F_VERSION_1 >> 32) as u32,
             _ => 0,
         };
@@ -696,7 +767,11 @@ impl PciFunction for VirtioGpu {
         &mut self.cfg
     }
 
-    fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {
+    fn bar_read(&mut self, bar: usize, off: u64, size: usize) -> u64 {
+        // The memory window, where nothing is mapped.
+        if bar != 0 {
+            return 0;
+        }
         match off {
             COMMON..ISR => extract(&self.common(), off, size),
             ISR => {
@@ -710,14 +785,18 @@ impl PciFunction for VirtioGpu {
                 let mut c = [0u8; 16];
                 c[..4].copy_from_slice(&self.events.lock().unwrap().0.to_le_bytes()); // events to read
                 c[8..12].copy_from_slice(&1u32.to_le_bytes()); // scanouts
-                c[12..16].copy_from_slice(&if self.accelerated { 2u32 } else { 0 }.to_le_bytes()); // capability sets
+                let sets = if self.vulkan { 3 } else if self.accelerated { 2 } else { 0 };
+                c[12..16].copy_from_slice(&u32::to_le_bytes(sets)); // capability sets
                 extract(&c, off - DEVICE_CFG, size)
             }
             _ => 0,
         }
     }
 
-    fn bar_write(&mut self, _bar: usize, off: u64, size: usize, val: u64) {
+    fn bar_write(&mut self, bar: usize, off: u64, size: usize, val: u64) {
+        if bar != 0 {
+            return;
+        }
         match off {
             COMMON..ISR => self.write_common(off, size, val),
             // The driver writes the events it has seen to the second word.
@@ -725,6 +804,9 @@ impl PciFunction for VirtioGpu {
             NOTIFY..BAR_SIZE => {
                 let q = ((off - NOTIFY) / NOTIFY_MULTIPLIER as u64) as usize;
                 if q < QUEUES {
+                    if self.vulkan {
+                        self.window.store(self.cfg.bar_addr(blob::WINDOW_BAR), Ordering::Release);
+                    }
                     let _ = self.kick.send(Work::Queue(q));
                 }
             }
