@@ -59,6 +59,8 @@ struct App<I> {
     shortcuts: Shortcuts,
     display: Option<String>,
     remote: Arc<AtomicU8>,
+    /// The size of the guest's screen before immersive mode.
+    windowed: Option<(u32, u32)>,
     /// What immersive mode last fitted to.
     fit: Option<Fit>,
     hint_until: Option<Instant>,
@@ -160,6 +162,7 @@ impl<I: Input> App<I> {
         }
         self.input.set_immersive(true);
         self.update_capture();
+        self.windowed = Some(self.fb.picture_size());
         self.resized = None;
         self.refit();
         self.explain();
@@ -188,6 +191,10 @@ impl<I: Input> App<I> {
         let Some(immersive) = self.immersive.take() else { return };
         immersive.exit();
         self.fit = None;
+        // The size the guest had, without waiting for the window to settle.
+        if let Some((width, height)) = self.windowed.take() {
+            self.fb.resize(width, height);
+        }
         self.input.set_immersive(false);
         if let Some((_, layer)) = &self.window {
             layer.arrange(0.0);
@@ -441,6 +448,7 @@ pub fn run(
         shortcuts: looks.shortcuts,
         display: looks.display,
         remote: looks.remote,
+        windowed: None,
         fit: None,
         hint_until: None,
         looked: now,
