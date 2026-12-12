@@ -1,0 +1,348 @@
+render server: length-prefixed stream sockets on macOS
+
+diff --git a/server/render_socket.c b/server/render_socket.c
+index 58edcf4..f49baf5 100644
+--- a/server/render_socket.c
++++ b/server/render_socket.c
+@@ -10,6 +10,15 @@
+ #include <sys/types.h>
+ #include <unistd.h>
+ 
++#ifdef __APPLE__
++#include <fcntl.h>
++/* macOS has no SOCK_SEQPACKET for local sockets: use a stream and put each message's length before it. */
++#define SOCK_SEQPACKET_OR_STREAM SOCK_STREAM
++#define SOCK_CLOEXEC 0 /* the renderer runs nothing else */
++#else
++#define SOCK_SEQPACKET_OR_STREAM SOCK_SEQPACKET
++#endif
++
+ #define RENDER_SOCKET_MAX_FD_COUNT 8
+ 
+ /* The socket pair between the server process and the client process is set up
+@@ -28,7 +37,7 @@
+ bool
+ render_socket_pair(int out_fds[static 2])
+ {
+-   int ret = socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, out_fds);
++   int ret = socketpair(AF_UNIX, SOCK_SEQPACKET_OR_STREAM | SOCK_CLOEXEC, 0, out_fds);
+    if (ret) {
+       render_log("failed to create socket pair");
+       return false;
+@@ -44,7 +53,7 @@ render_socket_is_seqpacket(int fd)
+    socklen_t len = sizeof(type);
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len))
+       return false;
+-   return type == SOCK_SEQPACKET;
++   return type == SOCK_SEQPACKET_OR_STREAM;
+ }
+ 
+ void
+@@ -76,9 +85,68 @@ get_received_fds(const struct msghdr *msg, int *out_count)
+    return (const int *)CMSG_DATA(cmsg);
+ }
+ 
++#ifdef __APPLE__
++/* Read exactly `size` bytes; the other end closing is a failure. */
++static bool
++render_socket_read_all(int fd, void *data, size_t size)
++{
++   char *at = data;
++   while (size) {
++      const ssize_t s = recv(fd, at, size, 0);
++      if (s <= 0) {
++         if (s < 0 && (errno == EAGAIN || errno == EINTR))
++            continue;
++         return false;
++      }
++      at += s;
++      size -= s;
++   }
++   return true;
++}
++
++/* One message of at most `msg->msg_iov[0].iov_len` bytes, with any descriptors sent with it. */
++static bool
++render_socket_recv_framed(struct render_socket *socket, struct msghdr *msg, size_t *out_size)
++{
++   uint32_t length = 0;
++   struct iovec *body = msg->msg_iov;
++   struct msghdr head = *msg;
++   head.msg_iov = &(struct iovec){ .iov_base = &length, .iov_len = sizeof(length) };
++   head.msg_iovlen = 1;
++
++   ssize_t got;
++   do {
++      got = recvmsg(socket->fd, &head, 0);
++   } while (got < 0 && (errno == EAGAIN || errno == EINTR));
++   if (got <= 0)
++      return false;
++   msg->msg_controllen = head.msg_controllen;
++
++   int fd_count = 0;
++   const int *fds = head.msg_controllen ? get_received_fds(msg, &fd_count) : NULL;
++   for (int i = 0; i < fd_count; i++)
++      fcntl(fds[i], F_SETFD, FD_CLOEXEC);
++
++   if ((head.msg_flags & MSG_CTRUNC) ||
++       !render_socket_read_all(socket->fd, (char *)&length + got, sizeof(length) - got) ||
++       length > body->iov_len || !render_socket_read_all(socket->fd, body->iov_base, length)) {
++      render_log("failed to receive message: truncated or closed");
++      for (int i = 0; i < fd_count; i++)
++         close(fds[i]);
++      return false;
++   }
++
++   *out_size = length;
++   return true;
++}
++#endif
++
+ static bool
+ render_socket_recvmsg(struct render_socket *socket, struct msghdr *msg, size_t *out_size)
+ {
++#ifdef __APPLE__
++   return render_socket_recv_framed(socket, msg, out_size);
++#else
+    do {
+       const ssize_t s = recvmsg(socket->fd, msg, MSG_CMSG_CLOEXEC);
+       if (unlikely(s <= 0)) {
+@@ -106,6 +174,7 @@ render_socket_recvmsg(struct render_socket *socket, struct msghdr *msg, size_t *
+       *out_size = s;
+       return true;
+    } while (true);
++#endif
+ }
+ 
+ static bool
+@@ -193,9 +262,54 @@ render_socket_receive_data(struct render_socket *socket, void *data, size_t size
+    return true;
+ }
+ 
++#ifdef __APPLE__
++static bool
++render_socket_send_framed(struct render_socket *socket, const struct msghdr *msg)
++{
++   uint32_t length = msg->msg_iov[0].iov_len;
++   struct iovec iov[2] = {
++      { .iov_base = &length, .iov_len = sizeof(length) },
++      msg->msg_iov[0],
++   };
++   struct msghdr rest = *msg;
++   rest.msg_iov = iov;
++   rest.msg_iovlen = 2;
++
++   size_t left = sizeof(length) + length;
++   while (left) {
++      ssize_t s = sendmsg(socket->fd, &rest, MSG_NOSIGNAL);
++      if (s < 0) {
++         if (errno == EAGAIN || errno == EINTR)
++            continue;
++         render_log("failed to send message: %s", strerror(errno));
++         return false;
++      }
++      left -= s;
++      /* the descriptors went with the first bytes */
++      rest.msg_control = NULL;
++      rest.msg_controllen = 0;
++      while (s && rest.msg_iovlen) {
++         if ((size_t)s >= rest.msg_iov->iov_len) {
++            s -= rest.msg_iov->iov_len;
++            rest.msg_iov++;
++            rest.msg_iovlen--;
++         } else {
++            rest.msg_iov->iov_base = (char *)rest.msg_iov->iov_base + s;
++            rest.msg_iov->iov_len -= s;
++            s = 0;
++         }
++      }
++   }
++   return true;
++}
++#endif
++
+ static bool
+ render_socket_sendmsg(struct render_socket *socket, const struct msghdr *msg)
+ {
++#ifdef __APPLE__
++   return render_socket_send_framed(socket, msg);
++#endif
+    do {
+       const ssize_t s = sendmsg(socket->fd, msg, MSG_NOSIGNAL);
+       if (unlikely(s < 0)) {
+diff --git a/src/proxy/proxy_socket.c b/src/proxy/proxy_socket.c
+index 51223c6..f3f6c32 100644
+--- a/src/proxy/proxy_socket.c
++++ b/src/proxy/proxy_socket.c
+@@ -11,13 +11,21 @@
+ #include <sys/uio.h>
+ #include <unistd.h>
+ 
++#ifdef __APPLE__
++#include <fcntl.h>
++/* macOS has no SOCK_SEQPACKET for local sockets: use a stream and put each message's length before it. */
++#define SOCK_SEQPACKET_OR_STREAM SOCK_STREAM
++#else
++#define SOCK_SEQPACKET_OR_STREAM SOCK_SEQPACKET
++#endif
++
+ #define PROXY_SOCKET_MAX_FD_COUNT 8
+ 
+ /* this is only used when the render server is started on demand */
+ bool
+ proxy_socket_pair(int out_fds[static 2])
+ {
+-   int ret = socketpair(AF_UNIX, SOCK_SEQPACKET, 0, out_fds);
++   int ret = socketpair(AF_UNIX, SOCK_SEQPACKET_OR_STREAM, 0, out_fds);
+    if (ret) {
+       proxy_log("failed to create socket pair");
+       return false;
+@@ -35,7 +43,7 @@ proxy_socket_is_seqpacket(int fd)
+       proxy_log("fd %d err %s", fd, strerror(errno));
+       return false;
+    }
+-   return type == SOCK_SEQPACKET;
++   return type == SOCK_SEQPACKET_OR_STREAM;
+ }
+ 
+ void
+@@ -96,9 +104,76 @@ get_received_fds(const struct msghdr *msg, int *out_count)
+    return (const int *)CMSG_DATA(cmsg);
+ }
+ 
++#ifdef __APPLE__
++/* Read exactly `size` bytes; the other end closing is a failure. */
++static bool
++proxy_socket_read_all(int fd, void *data, size_t size)
++{
++   char *at = data;
++   while (size) {
++      const ssize_t s = recv(fd, at, size, 0);
++      if (s <= 0) {
++         if (s < 0 && (errno == EAGAIN || errno == EINTR))
++            continue;
++         return false;
++      }
++      at += s;
++      size -= s;
++   }
++   return true;
++}
++
++/* One message of at most `msg->msg_iov[0].iov_len` bytes, with any descriptors sent with it. */
++static bool
++proxy_socket_recv_framed(struct proxy_socket *socket, struct msghdr *msg, size_t *out_size)
++{
++   uint32_t length = 0;
++   struct iovec *body = msg->msg_iov;
++   struct msghdr head = *msg;
++   head.msg_iov = &(struct iovec){ .iov_base = &length, .iov_len = sizeof(length) };
++   head.msg_iovlen = 1;
++
++   ssize_t got;
++   do {
++      got = recvmsg(socket->fd, &head, 0);
++   } while (got < 0 && (errno == EAGAIN || errno == EINTR));
++   if (got <= 0)
++      return false;
++   msg->msg_controllen = head.msg_controllen;
++
++   int fd_count = 0;
++   const int *fds = head.msg_controllen ? get_received_fds(msg, &fd_count) : NULL;
++   for (int i = 0; i < fd_count; i++)
++      fcntl(fds[i], F_SETFD, FD_CLOEXEC);
++
++   if ((head.msg_flags & MSG_CTRUNC) ||
++       !proxy_socket_read_all(socket->fd, (char *)&length + got, sizeof(length) - got) ||
++       length > body->iov_len || !proxy_socket_read_all(socket->fd, body->iov_base, length)) {
++      proxy_log("failed to receive message: truncated or closed");
++      for (int i = 0; i < fd_count; i++)
++         close(fds[i]);
++      return false;
++   }
++
++   *out_size = length;
++   return true;
++}
++#endif
++
+ static bool
+ proxy_socket_recvmsg(struct proxy_socket *socket, struct msghdr *msg)
+ {
++#ifdef __APPLE__
++   const size_t wanted = msg->msg_iov[0].iov_len;
++   size_t got;
++   if (!proxy_socket_recv_framed(socket, msg, &got))
++      return false;
++   if (got != wanted) {
++      proxy_log("failed to receive message: expected %zu bytes, got %zu", wanted, got);
++      return false;
++   }
++   return true;
++#else
+    do {
+       const ssize_t s = recvmsg(socket->fd, msg, MSG_CMSG_CLOEXEC);
+       if (unlikely(s < 0)) {
+@@ -124,6 +199,7 @@ proxy_socket_recvmsg(struct proxy_socket *socket, struct msghdr *msg)
+ 
+       return true;
+    } while (true);
++#endif
+ }
+ 
+ static bool
+@@ -189,9 +265,54 @@ proxy_socket_receive_reply_with_fds(struct proxy_socket *socket,
+                                               out_fd_count);
+ }
+ 
++#ifdef __APPLE__
++static bool
++proxy_socket_send_framed(struct proxy_socket *socket, const struct msghdr *msg)
++{
++   uint32_t length = msg->msg_iov[0].iov_len;
++   struct iovec iov[2] = {
++      { .iov_base = &length, .iov_len = sizeof(length) },
++      msg->msg_iov[0],
++   };
++   struct msghdr rest = *msg;
++   rest.msg_iov = iov;
++   rest.msg_iovlen = 2;
++
++   size_t left = sizeof(length) + length;
++   while (left) {
++      ssize_t s = sendmsg(socket->fd, &rest, MSG_NOSIGNAL);
++      if (s < 0) {
++         if (errno == EAGAIN || errno == EINTR)
++            continue;
++         proxy_log("failed to send message: %s", strerror(errno));
++         return false;
++      }
++      left -= s;
++      /* the descriptors went with the first bytes */
++      rest.msg_control = NULL;
++      rest.msg_controllen = 0;
++      while (s && rest.msg_iovlen) {
++         if ((size_t)s >= rest.msg_iov->iov_len) {
++            s -= rest.msg_iov->iov_len;
++            rest.msg_iov++;
++            rest.msg_iovlen--;
++         } else {
++            rest.msg_iov->iov_base = (char *)rest.msg_iov->iov_base + s;
++            rest.msg_iov->iov_len -= s;
++            s = 0;
++         }
++      }
++   }
++   return true;
++}
++#endif
++
+ static bool
+ proxy_socket_sendmsg(struct proxy_socket *socket, const struct msghdr *msg)
+ {
++#ifdef __APPLE__
++   return proxy_socket_send_framed(socket, msg);
++#endif
+    do {
+       const ssize_t s = sendmsg(socket->fd, msg, MSG_NOSIGNAL);
+       if (unlikely(s < 0)) {
