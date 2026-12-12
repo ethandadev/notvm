@@ -47,6 +47,7 @@ extern "C" {
     fn CGLSetCurrentContext(context: CglObject) -> c_int;
     fn CGLGetCurrentContext() -> CglObject;
     fn glFlush();
+    fn glGetError() -> u32;
     fn glFenceSync(condition: u32, flags: u32) -> Sync;
     fn glWaitSync(sync: Sync, flags: u32, timeout: u64);
     fn glClientWaitSync(sync: Sync, flags: u32, timeout: u64) -> u32;
@@ -505,7 +506,17 @@ impl Virgl {
     }
 
     pub fn context_create(&mut self, id: u32, name: &[u8]) -> bool {
-        unsafe { (self.f.context_create)(id, name.len() as u32, name.as_ptr() as *const c_char) == 0 }
+        // SAFETY: the current context's error flags are read, then a name of the length given.
+        unsafe {
+            // Apple's OpenGL raises errors the renderer's own setup does not look for. The library blames a new
+            // context's first commands for whatever it finds pending, and then refuses all of them, so clear it.
+            for _ in 0..8 {
+                if glGetError() == 0 {
+                    break;
+                }
+            }
+            (self.f.context_create)(id, name.len() as u32, name.as_ptr() as *const c_char) == 0
+        }
     }
 
     pub fn context_destroy(&mut self, id: u32) {
