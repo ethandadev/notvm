@@ -14,7 +14,7 @@ struct ScreenPreview: View {
         } label: {
             screen
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .allowsHitTesting(running)
         .help(running ? "Show the machine's window" : "The screen as it was last seen")
         .accessibilityLabel(running ? "Show the window of \(machine.name)" : "Last screen of \(machine.name)")
@@ -30,6 +30,7 @@ struct ScreenPreview: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .opacity(running && !paused ? 1 : 0.45)
+                .transition(.opacity)
             } else {
                 Image(systemName: symbol(machine.system))
                     .font(.system(size: 34))
@@ -45,6 +46,8 @@ struct ScreenPreview: View {
         }
         .aspectRatio(CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
         .clipShape(.rect(cornerRadius: 10))
+        .animation(.flow, value: paused)
+        .animation(.smooth(duration: 0.6), value: running)
     }
 }
 
@@ -77,8 +80,10 @@ struct OverviewView: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 18)], spacing: 18) {
-                ForEach(library.machines) { machine in
+                ForEach(Array(library.machines.enumerated()), id: \.element.id) { order, machine in
                     card(machine)
+                        .tilts(by: 5, lift: 1.015, corner: 16)
+                        .arrives(order)
                 }
             }
             .padding(20)

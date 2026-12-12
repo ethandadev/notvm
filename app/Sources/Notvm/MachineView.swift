@@ -1,22 +1,30 @@
 import SwiftUI
 
+/// The parts of a machine's page.
+enum MachineTab: String, CaseIterable, Identifiable {
+    case general = "General"
+    case hardware = "Hardware"
+    case display = "Display"
+    case snapshots = "Snapshots"
+    case console = "Console"
+    case advanced = "Advanced"
+    var id: String { rawValue }
+    var title: LocalizedStringKey { LocalizedStringKey(rawValue) }
+}
+
 struct MachineView: View {
     @Environment(Library.self) private var library
     @State var machine: Machine
-    @State private var showingConsole = false
-    @State private var showingAdvanced = false
+    @AppStorage("machineTab") private var tab = MachineTab.general
     @State private var showingNames = false
     @State private var typed = ""
     @State private var choosing: Choice?
-
-    @State private var discarding = false
     @State private var growing = false
 
     private enum Choice { case installer, share, profile }
 
     private var running: Bool { library.running.contains(machine.id) }
     @State private var biggerDisk = 0
-    private var paused: Bool { library.statuses[machine.id]?.paused == true }
     private var suspended: Bool { library.isSuspended(machine) }
     /// A saved machine can only be resumed with the hardware and disk it was saved with.
     private var frozen: Bool { !running && suspended }
@@ -28,94 +36,60 @@ struct MachineView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            MachineHeader(machine: machine)
+            SlidingPicker(values: MachineTab.allCases, selection: $tab) { $0.title }
+                .padding(.horizontal, 20)
             Form {
-                if running || library.pictures[machine.id] != nil {
-                    Section {
-                        ScreenPreview(machine: machine).frame(maxWidth: .infinity, maxHeight: 300)
-                        if running {
-                            UsageLine(machine: machine)
-                            ViewThatFits(in: .horizontal) {
-                                HStack {
-                                    windowActions
-                                    machineActions
-                                }
-                                VStack(alignment: .leading) {
-                                    HStack { windowActions }
-                                    HStack { machineActions }
-                                }
-                            }
-                        }
-                    }
+                if running && tab != .console && tab != .snapshots {
+                    Label("The machine is running. Changes apply at its next start.", systemImage: "info.circle")
+                        .foregroundStyle(.secondary)
                 }
-                if frozen {
-                    Section {
-                        Label("This machine is suspended. To change its hardware or disk, first resume it and shut it "
-                              + "down, or discard its saved state.", systemImage: "moon.zzz")
-                            .foregroundStyle(.secondary)
-                    }
+                if frozen && (tab == .general || tab == .hardware || tab == .display || tab == .advanced) {
+                    Label("This machine is suspended. To change its hardware or disk, first resume it and shut it "
+                          + "down, or discard its saved state.", systemImage: "moon.zzz")
+                        .foregroundStyle(.secondary)
                 }
-                Section("Performance") {
-                    Stepper(value: $machine.cpus, in: 1...cores) {
-                        LabeledContent("Processor cores", value: "\(machine.cpus) of \(cores)")
-                    }
-                    Stepper(value: $machine.memoryGB, in: 2...max(2, Machine.mostMemoryGB), step: 2) {
-                        LabeledContent("Memory", value: "\(machine.memoryGB) GB of \(memory) GB")
-                    }
-                    if machine.system != .windows {
-                        Toggle("Give unused memory back to the Mac (Linux)", isOn: flag(\.returnMemory))
-                    }
-                    Toggle("Run quietly (slower, leaves the Mac responsive)", isOn: flag(\.background))
+                switch tab {
+                case .general:
+                    general
+                case .hardware:
+                    hardwareTab
+                case .display:
+                    displayTab
+                case .snapshots:
+                    SnapshotsView(machine: machine)
+                case .console:
+                    consoleTab
+                case .advanced:
+                    developerSection
+                        .disabled(frozen)
                 }
-                .disabled(frozen)
-                Section("Network") {
-                    Toggle("Offline", isOn: flag(\.offline))
-                    speed("Download limit", $machine.downloadLimit)
-                    speed("Upload limit", $machine.uploadLimit)
-                }
-                .disabled(frozen)
-                Section("Display and sound") {
-                    Group {
-                        Picker("Resolution", selection: size) {
-                            ForEach(ScreenSize.all) { Text($0.label).tag($0) }
-                        }
-                        Toggle("Sound", isOn: $machine.sound)
-                        Toggle("Microphone (the machine can hear you)", isOn: flag(\.microphone))
-                            .disabled(!machine.sound)
-                        Toggle("Camera (the machine can see you)", isOn: flag(\.camera))
-                            .disabled(!machine.hasUSB)
-                    }
-                    .disabled(frozen)
-                    Toggle("Start in full screen", isOn: flag(\.fullScreen))
-                    Toggle("Start in immersive mode", isOn: flag(\.immersive))
-                        .help("The whole display and keyboard go to the machine. \(Shortcut.stored(.immersive).label) gets out.")
-                    Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
-                    Group {
-                        if machine.system != .windows {
-                            Toggle("Graphics adapter (needed for a desktop)", isOn: $machine.graphics)
-                            Toggle("3D acceleration (experimental)", isOn: $machine.acceleration)
-                                .disabled(!machine.graphics)
-                            Toggle("Vulkan (experimental, Linux)", isOn: flag(\.vulkan))
-                                .disabled(!machine.graphics || !machine.acceleration)
-                        } else {
-                            LabeledContent("3D acceleration", value: "No Windows driver")
-                        }
-                    }
-                    .disabled(frozen)
-                }
-                identitySection
-                    .disabled(frozen)
-                if machine.system == .custom {
-                    Section("Hardware") {
-                        Picker("Network", selection: $machine.hardware.network) {
-                            ForEach(Machine.Network.allCases) { Text($0.rawValue).tag($0) }
-                        }
-                        Toggle("Secure Boot", isOn: $machine.hardware.secureBoot)
-                        Toggle("Security chip (TPM 2.0)", isOn: $machine.hardware.tpm)
-                        Toggle("USB, with keyboard and mouse", isOn: $machine.hardware.usb)
-                    }
-                    .disabled(frozen)
-                }
+            }
+            .formStyle(.grouped)
+            // Each section is a view of its own, so that one rises in as the other leaves.
+            .id(tab)
+            .transition(.rise)
+        }
+        .fileImporter(
+            isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
+            allowedContentTypes: choosing == .share ? [.folder] : [.data, .diskImage]
+        ) { [choice = choosing] result in
+            guard case .success(let url) = result else { return }
+            switch choice {
+            case .share: machine.share = url.path
+            case .profile: machine.advanced.profile = url.path
+            default: machine.installer = url.path
+            }
+        }
+        .navigationTitle(machine.name)
+        .onChange(of: machine) { _, changed in library.update(changed) }
+        // Changes made elsewhere, such as on resume or from the command palette, show here.
+        .onChange(of: library.machines.first { $0.id == machine.id }) { _, listed in
+            if let listed, listed != machine { machine = listed }
+        }
+    }
+
+    @ViewBuilder private var general: some View {
                 Section("Machine") {
                     TextField("Name", text: $machine.name)
                     Picker("System", selection: $machine.system) {
@@ -172,152 +146,104 @@ struct MachineView: View {
                     Toggle("Throw away changes at power off", isOn: flag(\.disposable))
                 }
                 .disabled(frozen)
-                SnapshotsView(machine: machine)
-                developerSection
-                    .disabled(frozen)
-                Section {
-                    DisclosureGroup("Console", isExpanded: $showingConsole) {
-                        ScrollView {
-                            Text(library.consoles[machine.id] ?? "Nothing yet.")
-                                .font(.system(.caption, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var hardwareTab: some View {
+                Section("Performance") {
+                    Stepper(value: $machine.cpus, in: 1...cores) {
+                        LabeledContent("Processor cores", value: "\(machine.cpus) of \(cores)")
+                    }
+                    Stepper(value: $machine.memoryGB, in: 2...max(2, Machine.mostMemoryGB), step: 2) {
+                        LabeledContent("Memory", value: "\(machine.memoryGB) GB of \(memory) GB")
+                    }
+                    if machine.system != .windows {
+                        Toggle("Give unused memory back to the Mac (Linux)", isOn: flag(\.returnMemory))
+                    }
+                    Toggle("Run quietly (slower, leaves the Mac responsive)", isOn: flag(\.background))
+                }
+                .disabled(frozen)
+                Section("Network") {
+                    Toggle("Offline", isOn: flag(\.offline))
+                    speed("Download limit", $machine.downloadLimit)
+                    speed("Upload limit", $machine.uploadLimit)
+                }
+                .disabled(frozen)
+                if machine.system == .custom {
+                    Section("Hardware") {
+                        Picker("Network", selection: $machine.hardware.network) {
+                            ForEach(Machine.Network.allCases) { Text($0.rawValue).tag($0) }
                         }
-                        .defaultScrollAnchor(.bottom)
-                        .frame(height: 220)
-                        TextField("Type into the serial console", text: $typed, prompt: Text("Press Return to send"))
-                            .labelsHidden()
-                            .font(.system(.body, design: .monospaced))
-                            .disabled(!library.hasConsole(machine.id))
-                            .onSubmit {
-                                library.type(typed, into: machine.id)
-                                typed = ""
-                            }
+                        Toggle("Secure Boot", isOn: $machine.hardware.secureBoot)
+                        Toggle("Security chip (TPM 2.0)", isOn: $machine.hardware.tpm)
+                        Toggle("USB, with keyboard and mouse", isOn: $machine.hardware.usb)
                     }
+                    .disabled(frozen)
                 }
-            }
-            .formStyle(.grouped)
-        }
-        .fileImporter(
-            isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
-            allowedContentTypes: choosing == .share ? [.folder] : [.data, .diskImage]
-        ) { [choice = choosing] result in
-            guard case .success(let url) = result else { return }
-            switch choice {
-            case .share: machine.share = url.path
-            case .profile: machine.advanced.profile = url.path
-            default: machine.installer = url.path
-            }
-        }
-        .navigationTitle(machine.name)
-        .onChange(of: machine) { _, changed in library.update(changed) }
+                identitySection
+                    .disabled(frozen)
     }
 
-    private var header: some View {
-        // The buttons go under the name where the window has no room for both side by side.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 14) {
-                identity
-                Spacer()
-                actions
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 14) { identity }
-                actions
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .controlSize(.large)
-        .padding(20)
-        .confirmationDialog("Discard the saved state of “\(machine.name)”?", isPresented: $discarding) {
-            Button("Discard", role: .destructive) { library.discardSavedState(of: machine) }
-        } message: {
-            Text("Anything not saved inside the machine is lost. This cannot be undone.")
-        }
-    }
-
-    @ViewBuilder private var identity: some View {
-        Image(systemName: symbol(machine.system))
-            .font(.system(size: 26))
-            .foregroundStyle(.white)
-            .frame(width: 54, height: 54)
-            .glassEffect(.regular.tint(tint),
-                         in: .rect(cornerRadius: 14))
-        VStack(alignment: .leading, spacing: 2) {
-            Text(machine.name).font(.title2.bold())
-            status
-        }
-    }
-
-    private var actions: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                if running {
-                    Button("Force Stop") { library.stopping = machine.id }.buttonStyle(.glass)
-                    Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
-                        library.togglePause(machine.id)
+    @ViewBuilder private var displayTab: some View {
+                Section("Display and sound") {
+                    Group {
+                        Picker("Resolution", selection: size) {
+                            ForEach(ScreenSize.all) { Text($0.label).tag($0) }
+                        }
+                        Toggle("Sound", isOn: $machine.sound)
+                        Toggle("Microphone (the machine can hear you)", isOn: flag(\.microphone))
+                            .disabled(!machine.sound)
+                        Toggle("Camera (the machine can see you)", isOn: flag(\.camera))
+                            .disabled(!machine.hasUSB)
                     }
-                    .buttonStyle(.glass)
-                    .disabled(library.suspending.contains(machine.id))
-                    Button("Suspend", systemImage: "moon.zzz") { library.suspend(machine.id) }
-                        .buttonStyle(.glass)
-                        .disabled(machine.disposable == true || library.suspending.contains(machine.id))
-                        .help("Save the machine as it is and stop it")
-                    Button("Shut Down", systemImage: "power") { library.shutDown(machine.id) }
-                        .buttonStyle(.glassProminent)
-                        .disabled(library.suspending.contains(machine.id))
-                } else {
-                    if suspended {
-                        Button("Discard Saved State…") { discarding = true }
-                            .buttonStyle(.glass)
-                            .help("Start afresh next time, losing what was not saved in the machine")
+                    .disabled(frozen)
+                    Toggle("Start in full screen", isOn: flag(\.fullScreen))
+                    Toggle("Start in immersive mode", isOn: flag(\.immersive))
+                        .help("The whole display and keyboard go to the machine. \(Shortcut.stored(.immersive).label) gets out.")
+                    Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
+                    Group {
+                        if machine.system != .windows {
+                            Toggle("Graphics adapter (needed for a desktop)", isOn: $machine.graphics)
+                            Toggle("3D acceleration (experimental)", isOn: $machine.acceleration)
+                                .disabled(!machine.graphics)
+                            Toggle("Vulkan (experimental, Linux)", isOn: flag(\.vulkan))
+                                .disabled(!machine.graphics || !machine.acceleration)
+                        } else {
+                            LabeledContent("3D acceleration", value: "No Windows driver")
+                        }
                     }
-                    Button(suspended ? "Resume" : "Start", systemImage: "play.fill") { library.start(machine) }
-                        .buttonStyle(.glassProminent)
-                        .disabled(library.busy.contains(machine.id))
+                    .disabled(frozen)
                 }
-            }
-        }
     }
 
-    @ViewBuilder private var windowActions: some View {
-        Button("Show Window", systemImage: "macwindow") { library.showWindow(of: machine.id) }
-        Button("Immersive", systemImage: "arrow.up.left.and.arrow.down.right") {
-            library.enterImmersive(machine.id)
-        }
-        .disabled(paused)
-        .help("Fill the display. \(Shortcut.stored(.immersive).label) brings the Mac back.")
-    }
-
-    @ViewBuilder private var machineActions: some View {
-        Button("Type Clipboard", systemImage: "keyboard") {
-            library.typeClipboard(into: machine.id)
-        }
-        .disabled(paused)
-        Button("Control-Alt-Delete") { library.sendControlAltDelete(machine.id) }
-            .disabled(paused)
-        Button("Screenshot…", systemImage: "camera") { library.saveScreenshot(of: machine.id) }
-    }
-
-    /// What the machine is doing. The colour is on the symbol only, where it need not be read.
-    @ViewBuilder private var status: some View {
-        HStack(spacing: 5) {
-            if library.suspending.contains(machine.id) {
-                ProgressView().controlSize(.small)
-                Text("Suspending…")
-            } else if library.busy.contains(machine.id) {
-                ProgressView().controlSize(.small)
-                Text("Copying the disk…")
-            } else if running {
-                Image(systemName: paused ? "pause.fill" : "play.fill")
-                    .foregroundStyle(paused ? .orange : .green)
-                    .accessibilityHidden(true)
-                Text(paused ? "Paused" : "Running. Changes apply at the next start.")
-            } else {
-                Text(suspended ? "Suspended. Start carries on where it was." : "Stopped")
-            }
-        }
-        .foregroundStyle(.secondary)
+    @ViewBuilder private var consoleTab: some View {
+                Section {
+                    ScrollView {
+                        Text(library.consoles[machine.id] ?? "Nothing yet. What the machine prints on its serial port shows here.")
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .frame(height: 260)
+                    TextField("Type into the serial console", text: $typed, prompt: Text("Press Return to send"))
+                        .labelsHidden()
+                        .font(.system(.body, design: .monospaced))
+                        .disabled(!library.hasConsole(machine.id))
+                        .onSubmit {
+                            library.type(typed, into: machine.id)
+                            typed = ""
+                        }
+                    HStack {
+                        Button("Copy All", systemImage: "doc.on.doc") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(library.consoles[machine.id] ?? "", forType: .string)
+                        }
+                        Button("Show Log in Finder", systemImage: "doc.text.magnifyingglass") {
+                            reveal(library.log(of: machine.id))
+                        }
+                    }
+                    .disabled(library.consoles[machine.id] == nil)
+                }
     }
 
     private func speed(_ label: LocalizedStringKey, _ limit: Binding<Int?>) -> some View {
@@ -396,9 +322,8 @@ struct MachineView: View {
     }
 
     private var developerSection: some View {
-        Section("Advanced") {
-            Toggle("Show developer options", isOn: $showingAdvanced.animation())
-            if showingAdvanced {
+        Section("For developers") {
+            Group {
                 TextField("Port forwarding", text: $machine.advanced.forward, prompt: Text("2222:22, 8080:80"))
                 TextField("MAC address", text: $machine.advanced.mac, prompt: Text("From the hardware profile"))
                 TextField("USB device", text: $machine.advanced.usbDevice, prompt: Text("vendor:product, as 1050:0407"))
@@ -426,14 +351,6 @@ struct MachineView: View {
 
     private func reveal(_ file: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([file])
-    }
-
-    private var tint: Color {
-        switch machine.system {
-        case .windows: .blue
-        case .linux: .indigo
-        case .custom: .teal
-        }
     }
 
     private func attachment(

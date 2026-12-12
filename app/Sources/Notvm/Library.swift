@@ -15,6 +15,9 @@ final class Library {
     /// What each running machine says of itself, and what it is using.
     private(set) var statuses: [UUID: Control.Status] = [:]
     private(set) var usage: [UUID: Usage] = [:]
+    /// The latest of those, a second apart, for the graphs.
+    private(set) var history: [UUID: [Usage]] = [:]
+    static let historyLength = 60
     /// When the app first saw each running machine.
     private(set) var since: [UUID: Date] = [:]
     /// The last picture of each machine's screen.
@@ -521,6 +524,21 @@ final class Library {
         }
     }
 
+    /// Put a picture of the screen, at full size, on the clipboard.
+    func copyScreenshot(of id: UUID) {
+        let temporary = store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).clip.png")
+        Task {
+            guard await ask("screenshot 0 \(temporary.path)", of: id, within: 5000) else { return }
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            guard let data = try? Data(contentsOf: temporary) else {
+                problem = String(localized: "Could not copy the picture.")
+                return
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setData(data, forType: .png)
+        }
+    }
+
     /// Do what a `notvm://` address says. Stopping is a polite shutdown, never a forced one, because any web page
     /// can open an address.
     func follow(_ link: MachineLink) {
@@ -847,6 +865,7 @@ final class Library {
             for id in running.subtracting(found) {
                 since[id] = nil
                 usage[id] = nil
+                history[id] = nil
                 announceStop(id)
             }
             running = found
@@ -856,6 +875,9 @@ final class Library {
             // Only the machine's own process: the one this app started may be a supervisor around it.
             guard let pid = answers[id]?.pid else { continue }
             usage[id] = meter.read(pid)
+            if let now = usage[id] {
+                history[id] = Array(((history[id] ?? []) + [now]).suffix(Self.historyLength))
+            }
         }
         keepAwake(!running.isEmpty && UserDefaults.standard.bool(forKey: Settings.keepAwake))
         ticks += 1

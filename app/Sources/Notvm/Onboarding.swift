@@ -17,6 +17,7 @@ struct OnboardingView: View {
     private enum Step: Int, CaseIterable { case welcome, tour, system, settings, ready }
     @State private var step = Step.welcome
     @State private var system = Machine.System.linux
+    @State private var waved = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,7 +32,9 @@ struct OnboardingView: View {
                 Spacer()
                 HStack(spacing: 6) {
                     ForEach(Step.allCases, id: \.self) {
-                        Circle().fill($0 == step ? Color.accentColor : .secondary.opacity(0.3)).frame(width: 7, height: 7)
+                        Capsule()
+                            .fill($0 == step ? Color.accentColor : .secondary.opacity(0.3))
+                            .frame(width: $0 == step ? 20 : 7, height: 7)
                     }
                 }
                 .accessibilityHidden(true)
@@ -50,7 +53,7 @@ struct OnboardingView: View {
     }
 
     private func move(_ by: Int) {
-        withAnimation(.smooth) { step = Step(rawValue: min(max(step.rawValue + by, 0), Step.ready.rawValue)) ?? step }
+        withAnimation(.flow) { step = Step(rawValue: min(max(step.rawValue + by, 0), Step.ready.rawValue)) ?? step }
     }
 
     private func finish(creating: Bool) {
@@ -64,7 +67,12 @@ struct OnboardingView: View {
     private var content: some View {
         switch step {
         case .welcome:
-            Image(systemName: "notequal.square.fill").font(.system(size: 68)).foregroundStyle(.tint)
+            Image(systemName: "notequal.square.fill")
+                .font(.system(size: 68))
+                .foregroundStyle(.tint)
+                .symbolEffect(.bounce, value: waved)
+                .onAppear { waved = true }
+                .tilts(by: 24, lift: 1.08, corner: 16)
             Text("Welcome to notvm").font(.largeTitle.bold())
             Text("Run Windows and Linux on your Apple silicon Mac, as machines that look as little like virtual ones as they can.")
                 .multilineTextAlignment(.center)
@@ -72,11 +80,11 @@ struct OnboardingView: View {
         case .tour:
             Text("What you can do").font(.title.bold())
             VStack(alignment: .leading, spacing: 14) {
-                row("macwindow", "A pointer that just moves", "No capturing the mouse: it follows the Mac's, in and out of the window.")
-                row("pause.circle", "Pause and pick up", "Freeze a machine, with its clock, and resume it where it was.")
-                row("camera.on.rectangle", "Snapshots and clones", "Go back to how a machine was, or copy it in a moment.")
-                row("square.grid.2x2", "See them all", "Live pictures of every running machine, in the app and the menu bar.")
-                row("externaldrive.connected.to.line.below", "Hardware of the Mac", "USB devices, Wi-Fi, Bluetooth, shared folders and sound.")
+                row("macwindow", "A pointer that just moves", "No capturing the mouse: it follows the Mac's, in and out of the window.").arrives(1)
+                row("pause.circle", "Pause and pick up", "Freeze a machine, with its clock, and resume it where it was.").arrives(2)
+                row("camera.on.rectangle", "Snapshots and clones", "Go back to how a machine was, or copy it in a moment.").arrives(3)
+                row("square.grid.2x2", "See them all", "Live pictures of every running machine, in the app and the menu bar.").arrives(4)
+                row("externaldrive.connected.to.line.below", "Hardware of the Mac", "USB devices, Wi-Fi, Bluetooth, shared folders and sound.").arrives(5)
             }
         case .system:
             Text("What will you run?").font(.title.bold())
@@ -99,7 +107,10 @@ struct OnboardingView: View {
             .formStyle(.grouped)
             Text("You can change these later in Settings.").font(.caption).foregroundStyle(.secondary)
         case .ready:
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 60)).foregroundStyle(.green)
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 60))
+                .foregroundStyle(.green)
+                .symbolEffect(.bounce, value: step)
             Text("You are ready").font(.largeTitle.bold())
             Text("Make your first machine now, or drop a disk image or an installer on the window whenever you like. Help ▸ Welcome brings this back.")
                 .multilineTextAlignment(.center)

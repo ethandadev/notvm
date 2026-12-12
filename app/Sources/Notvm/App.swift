@@ -203,6 +203,7 @@ struct ContentView: View {
     @AppStorage(Settings.onboarded) private var onboarded = false
     @State private var welcoming = false
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         @Bindable var library = library
@@ -234,6 +235,7 @@ struct ContentView: View {
                     Label("Bluetooth", systemImage: "dot.radiowaves.left.and.right").tag(Page.bluetooth)
                 }
             }
+            .animation(.flow, value: library.machines.map(\.id))
             .onDeleteCommand {
                 if let selected = library.selected, !library.running.contains(selected.id) {
                     library.removing = selected
@@ -247,6 +249,7 @@ struct ContentView: View {
                 }
             }
         } detail: {
+            Group {
             switch library.page {
             case .machine(let id):
                 if let machine = library.machines.first(where: { $0.id == id }) {
@@ -260,6 +263,10 @@ struct ContentView: View {
             case .bluetooth: BluetoothView()
             case nil: empty
             }
+            }
+            .id(library.page)
+            .transition(.rise)
+            .animation(reduceMotion ? nil : .flow, value: library.page)
         }
         .onAppear {
             library.showMainWindow = { openWindow(id: "main") }

@@ -1,0 +1,303 @@
+import Charts
+import SwiftUI
+
+/// The top of a machine's page: its screen, what it is doing, and everything that can be done to it now.
+struct MachineHeader: View {
+    @Environment(Library.self) private var library
+    let machine: Machine
+    @State private var discarding = false
+    @Namespace private var glass
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private var running: Bool { library.running.contains(machine.id) }
+    private var paused: Bool { library.statuses[machine.id]?.paused == true }
+    private var suspended: Bool { library.isSuspended(machine) }
+    private var suspending: Bool { library.suspending.contains(machine.id) }
+    private var busy: Bool { library.busy.contains(machine.id) }
+
+    var body: some View {
+        // Side by side where there is room, the screen above the rest where there is not.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 22) {
+                screen.frame(width: 272, height: 170)
+                details.frame(minWidth: 318, alignment: .leading)
+                Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                screen.frame(maxWidth: .infinity).frame(height: 150)
+                details
+            }
+        }
+        .padding(20)
+        // Starting, stopping and pausing change what is here: it moves there, and does not jump.
+        .animation(still ? nil : .flow, value: running)
+        .animation(still ? nil : .flow, value: paused)
+        .animation(still ? nil : .flow, value: suspended)
+        .background { Glow(picture: library.pictures[machine.id], tint: machine.tint, live: running && !paused) }
+        .confirmationDialog("Discard the saved state of “\(machine.name)”?", isPresented: $discarding) {
+            Button("Discard", role: .destructive) { library.discardSavedState(of: machine) }
+        } message: {
+            Text("Anything not saved inside the machine is lost. This cannot be undone.")
+        }
+    }
+
+    private var screen: some View {
+        ScreenPreview(machine: machine)
+            .overlay {
+                if !running {
+                    Button {
+                        library.start(machine)
+                    } label: {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 24))
+                            .frame(width: 62, height: 62)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .disabled(busy)
+                    .help(suspended ? "Resume" : "Start")
+                    .accessibilityLabel(suspended ? "Resume" : "Start")
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .tilts()
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(machine.name).font(.largeTitle.bold()).lineLimit(1)
+                status
+            }
+            if running {
+                Graphs(machine: machine).transition(.rise)
+            } else {
+                Specs(machine: machine).transition(.rise)
+            }
+            actions
+            if running { tools.transition(.rise) }
+        }
+    }
+
+    /// What the machine is doing. The colour is on the symbol only, where it need not be read.
+    private var status: some View {
+        HStack(spacing: 6) {
+            if suspending || busy {
+                ProgressView().controlSize(.small)
+                Text(suspending ? "Suspending…" : "Copying the disk…")
+            } else if running {
+                Image(systemName: paused ? "pause.fill" : "circle.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(paused ? .orange : .green)
+                    .symbolEffect(.pulse, options: .repeating, isActive: !paused)
+                    .contentTransition(.symbolEffect(.replace))
+                    .accessibilityHidden(true)
+                Text(paused ? "Paused" : "Running")
+                if let since = library.since[machine.id] {
+                    Text("·").accessibilityHidden(true)
+                    Text(since, style: .timer).monospacedDigit()
+                }
+            } else {
+                Image(systemName: suspended ? "moon.zzz.fill" : "power")
+                    .foregroundStyle(suspended ? Color.indigo : Color.secondary)
+                    .accessibilityHidden(true)
+                Text(suspended ? "Suspended. Start carries on where it was." : "Stopped")
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+    }
+
+    private var actions: some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                if running {
+                    Button("Show Window", systemImage: "macwindow") { library.showWindow(of: machine.id) }
+                        .buttonStyle(.glassProminent)
+                        .glassEffectID("main", in: glass)
+                    Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
+                        library.togglePause(machine.id)
+                    }
+                    .buttonStyle(.glass)
+                    .contentTransition(.symbolEffect(.replace))
+                    .disabled(suspending)
+                    Button("Suspend", systemImage: "moon.zzz") { library.suspend(machine.id) }
+                        .buttonStyle(.glass)
+                        .disabled(machine.disposable == true || suspending)
+                        .help("Save the machine as it is and stop it")
+                    Menu("Power", systemImage: "power") {
+                        Button("Shut Down") { library.shutDown(machine.id) }
+                        Button("Force Stop…") { library.stopping = machine.id }
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.glass)
+                    .fixedSize()
+                    .disabled(suspending)
+                } else {
+                    Button(suspended ? "Resume" : "Start", systemImage: "play.fill") { library.start(machine) }
+                        .buttonStyle(.glassProminent)
+                        .glassEffectID("main", in: glass)
+                        .disabled(busy)
+                    if suspended {
+                        Button("Discard Saved State…") { discarding = true }
+                            .buttonStyle(.glass)
+                            .help("Start afresh next time, losing what was not saved in the machine")
+                    }
+                }
+            }
+            .controlSize(.large)
+        }
+    }
+
+    /// The smaller things done to a running machine.
+    private var tools: some View {
+        HStack(spacing: 4) {
+            tool("Fill the display. \(Shortcut.stored(.immersive).label) brings the Mac back.",
+                 "arrow.up.left.and.arrow.down.right", disabled: paused) { library.enterImmersive(machine.id) }
+            tool("Type the clipboard into the machine", "keyboard", disabled: paused) {
+                library.typeClipboard(into: machine.id)
+            }
+            tool("Send Control-Alt-Delete", "command", disabled: paused) { library.sendControlAltDelete(machine.id) }
+            tool("Copy a picture of the screen", "doc.on.doc") { library.copyScreenshot(of: machine.id) }
+            tool("Save a picture of the screen…", "camera") { library.saveScreenshot(of: machine.id) }
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func tool(
+        _ title: LocalizedStringKey, _ image: String, disabled: Bool = false, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: image).frame(width: 30, height: 24).contentShape(.rect)
+        }
+        .disabled(disabled)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+}
+
+/// The hardware of a machine that is off, at a glance.
+private struct Specs: View {
+    let machine: Machine
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+            GridRow {
+                chip("cpu", "\(machine.cpus) cores")
+                chip("memorychip", "\(machine.memoryGB) GB memory")
+            }
+            GridRow {
+                chip("display", "\(String(machine.width)) × \(String(machine.height))")
+                if let space = DiskSpace(machine.disk) {
+                    chip("internaldrive", "\(DiskSpace.format(space.used)) on disk")
+                }
+            }
+        }
+    }
+
+    private func chip(_ image: String, _ text: LocalizedStringKey) -> some View {
+        Label(text, systemImage: image)
+            .font(.callout)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.quaternary.opacity(0.6), in: .capsule)
+    }
+}
+
+/// The last minute of processor and memory use.
+private struct Graphs: View {
+    @Environment(Library.self) private var library
+    let machine: Machine
+
+    var body: some View {
+        let history = library.history[machine.id] ?? []
+        let now = library.usage[machine.id]
+        HStack(spacing: 10) {
+            graph("Processor", value: now.map { "\(Int(($0.cores * 100 / Double(max(1, machine.cpus))).rounded()))%" },
+                  points: history.map { min(1, $0.cores / Double(max(1, machine.cpus))) }, colour: .blue)
+            graph("Memory", value: now.map { DiskSpace.format(Int64($0.memory)) },
+                  points: history.map { min(1, Double($0.memory) / Double(UInt64(max(1, machine.memoryGB)) << 30)) },
+                  colour: .purple)
+        }
+    }
+
+    private func graph(_ title: LocalizedStringKey, value: String?, points: [Double], colour: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Text(value ?? "–")
+                    .font(.callout.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .contentTransition(.numericText())
+                    .animation(.flow, value: value)
+            }
+            Chart(Array(points.enumerated()), id: \.offset) { index, point in
+                // The newest at the right edge, so that a young machine's line grows from there.
+                let x = index + Library.historyLength - points.count
+                AreaMark(x: .value("Time", x), y: .value("Use", point))
+                    .foregroundStyle(colour.gradient.opacity(0.35))
+                    .interpolationMethod(.monotone)
+                LineMark(x: .value("Time", x), y: .value("Use", point))
+                    .foregroundStyle(colour)
+                    .interpolationMethod(.monotone)
+            }
+            .chartXScale(domain: 0...(Library.historyLength - 1))
+            .chartYScale(domain: 0...1)
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+            .frame(height: 34)
+            .animation(.smooth(duration: 0.9), value: points)
+            .accessibilityHidden(true)
+        }
+        .padding(10)
+        .frame(width: 156)
+        .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The colours of the machine's screen, spilling out behind the header as light does around a display.
+private struct Glow: View {
+    let picture: NSImage?
+    let tint: Color
+    let live: Bool
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        if !opaque {
+            ZStack {
+                if let picture {
+                    Image(nsImage: picture)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .blur(radius: 70, opaque: false)
+                        .saturation(1.6)
+                        .opacity(live ? 0.42 : 0.2)
+                } else {
+                    LinearGradient(colors: [tint.opacity(0.22), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .mask { LinearGradient(colors: [.black, .clear], startPoint: .center, endPoint: .bottom) }
+            .animation(still ? nil : .smooth(duration: 1.2), value: picture)
+            .animation(still ? nil : .smooth(duration: 0.8), value: live)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+extension Machine {
+    var tint: Color {
+        switch system {
+        case .windows: .blue
+        case .linux: .indigo
+        case .custom: .teal
+        }
+    }
+}
