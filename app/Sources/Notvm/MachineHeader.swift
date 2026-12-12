@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 /// The top of a machine's page: its screen, what it is doing, and everything that can be done to it now.
@@ -6,6 +5,8 @@ struct MachineHeader: View {
     @Environment(Library.self) private var library
     let machine: Machine
     @State private var discarding = false
+    @State private var narrow = false
+    private var screenWidth: CGFloat { narrow ? 190 : 272 }
     @Namespace private var glass
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -16,24 +17,21 @@ struct MachineHeader: View {
     private var busy: Bool { library.busy.contains(machine.id) }
 
     var body: some View {
-        // Side by side where there is room, the screen above the rest where there is not.
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 22) {
-                screen.frame(width: 272, height: 170)
-                details.frame(minWidth: 318, alignment: .leading)
-                Spacer(minLength: 0)
-            }
-            VStack(alignment: .leading, spacing: 14) {
-                screen.frame(maxWidth: .infinity).frame(height: 150)
-                details
-            }
+        // One layout of a fixed height: what changes inside it every second must not set the settings below to being
+        // laid out again.
+        HStack(alignment: .center, spacing: 22) {
+            screen.frame(width: screenWidth, height: screenWidth * 0.625)
+            details
+            Spacer(minLength: 0)
         }
-        .padding(20)
+        .padding(.horizontal, 20)
+        .frame(height: 272)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 660 } action: { narrow = $0 }
         // Starting, stopping and pausing change what is here: it moves there, and does not jump.
         .animation(still ? nil : .flow, value: running)
         .animation(still ? nil : .flow, value: paused)
         .animation(still ? nil : .flow, value: suspended)
-        .background { Glow(picture: library.pictures[machine.id], tint: machine.tint, live: running && !paused) }
+        .background { Glow(machine: machine) }
         .confirmationDialog("Discard the saved state of “\(machine.name)”?", isPresented: $discarding) {
             Button("Discard", role: .destructive) { library.discardSavedState(of: machine) }
         } message: {
@@ -90,7 +88,6 @@ struct MachineHeader: View {
                 Image(systemName: paused ? "pause.fill" : "circle.fill")
                     .font(.system(size: 9))
                     .foregroundStyle(paused ? .orange : .green)
-                    .symbolEffect(.pulse, options: .repeating, isActive: !paused)
                     .contentTransition(.symbolEffect(.replace))
                     .accessibilityHidden(true)
                 Text(paused ? "Paused" : "Running")
@@ -119,10 +116,13 @@ struct MachineHeader: View {
                     Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
                         library.togglePause(machine.id)
                     }
+                    .labelStyle(.iconOnly)
                     .buttonStyle(.glass)
+                    .help(paused ? "Resume" : "Pause")
                     .contentTransition(.symbolEffect(.replace))
                     .disabled(suspending)
                     Button("Suspend", systemImage: "moon.zzz") { library.suspend(machine.id) }
+                        .labelStyle(.iconOnly)
                         .buttonStyle(.glass)
                         .disabled(machine.disposable == true || suspending)
                         .help("Save the machine as it is and stop it")
@@ -131,6 +131,7 @@ struct MachineHeader: View {
                         Button("Force Stop…") { library.stopping = machine.id }
                     }
                     .menuStyle(.button)
+                    .labelStyle(.iconOnly)
                     .buttonStyle(.glass)
                     .fixedSize()
                     .disabled(suspending)
@@ -231,25 +232,14 @@ private struct Graphs: View {
                 Text(value ?? "–")
                     .font(.callout.weight(.semibold).monospacedDigit())
                     .lineLimit(1)
-                    .contentTransition(.numericText())
-                    .animation(.flow, value: value)
             }
-            Chart(Array(points.enumerated()), id: \.offset) { index, point in
-                // The newest at the right edge, so that a young machine's line grows from there.
-                let x = index + Library.historyLength - points.count
-                AreaMark(x: .value("Time", x), y: .value("Use", point))
-                    .foregroundStyle(colour.gradient.opacity(0.35))
-                    .interpolationMethod(.monotone)
-                LineMark(x: .value("Time", x), y: .value("Use", point))
-                    .foregroundStyle(colour)
-                    .interpolationMethod(.monotone)
+            // Drawn by hand: a chart framework costs far more than two small lines are worth, every second.
+            ZStack {
+                Sparkline(points: points, closed: true).fill(colour.gradient.opacity(0.3))
+                Sparkline(points: points, closed: false)
+                    .stroke(colour, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
             }
-            .chartXScale(domain: 0...(Library.historyLength - 1))
-            .chartYScale(domain: 0...1)
-            .chartXAxis(.hidden)
-            .chartYAxis(.hidden)
             .frame(height: 34)
-            .animation(.smooth(duration: 0.9), value: points)
             .accessibilityHidden(true)
         }
         .padding(10)
@@ -259,11 +249,36 @@ private struct Graphs: View {
     }
 }
 
+/// A line through the last minute's values, each from 0 to 1, the newest at the right edge, so that a young machine's
+/// line grows from there.
+private struct Sparkline: Shape {
+    let points: [Double]
+    let closed: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        guard points.count > 1 else { return path }
+        let step = rect.width / CGFloat(Library.historyLength - 1)
+        let start = rect.maxX - step * CGFloat(points.count - 1)
+        for (index, value) in points.enumerated() {
+            let point = CGPoint(x: start + step * CGFloat(index), y: rect.maxY - rect.height * CGFloat(value))
+            if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+        }
+        if closed {
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: start, y: rect.maxY))
+            path.closeSubpath()
+        }
+        return path
+    }
+}
+
 /// The colours of the machine's screen, spilling out behind the header as light does around a display.
 private struct Glow: View {
-    let picture: NSImage?
-    let tint: Color
-    let live: Bool
+    @Environment(Library.self) private var library
+    let machine: Machine
+    private var picture: NSImage? { library.pictures[machine.id] }
+    private var live: Bool { library.running.contains(machine.id) && library.statuses[machine.id]?.paused != true }
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -271,24 +286,35 @@ private struct Glow: View {
         if !opaque {
             ZStack {
                 if let picture {
-                    Image(nsImage: picture)
+                    // A handful of pixels stretched over the header is already as soft as any blur, and costs nothing.
+                    Image(nsImage: picture.shrunk(to: CGSize(width: 8, height: 5)))
                         .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .blur(radius: 70, opaque: false)
-                        .saturation(1.6)
-                        .opacity(live ? 0.42 : 0.2)
+                        .interpolation(.high)
+                        .opacity(live ? 0.5 : 0.24)
                 } else {
-                    LinearGradient(colors: [tint.opacity(0.22), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(colors: [machine.tint.opacity(0.22), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .mask { LinearGradient(colors: [.black, .clear], startPoint: .center, endPoint: .bottom) }
-            .animation(still ? nil : .smooth(duration: 1.2), value: picture)
             .animation(still ? nil : .smooth(duration: 0.8), value: live)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
+    }
+}
+
+extension NSImage {
+    /// A copy of so many pixels.
+    func shrunk(to size: CGSize) -> NSImage {
+        guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let full = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return self }
+        context.interpolationQuality = .medium
+        context.draw(full, in: CGRect(origin: .zero, size: size))
+        return context.makeImage().map { NSImage(cgImage: $0, size: size) } ?? self
     }
 }
 

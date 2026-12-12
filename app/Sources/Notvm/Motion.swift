@@ -14,6 +14,8 @@ private struct Tilt: ViewModifier {
     var degrees: Double
     var lift: Double
     var corner: CGFloat
+    /// Whether what tilts is opaque, and so has a shadow of its own shape.
+    var casts: Bool
     @State private var at: CGPoint?
     @State private var size = CGSize(width: 1, height: 1)
     @Environment(\.accessibilityReduceMotion) private var still
@@ -34,8 +36,15 @@ private struct Tilt: ViewModifier {
             .rotation3DEffect(.degrees(y * -degrees), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
             .rotation3DEffect(.degrees(x * degrees), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
             .scaleEffect(at == nil || still ? 1 : lift)
-            .shadow(color: .black.opacity(at == nil ? 0.22 : 0.34), radius: at == nil ? 12 : 22,
-                    x: -x * 14, y: at == nil ? 7 : 14 - y * 12)
+            // Cast by a plain shape behind: a shadow of the picture itself would be worked out again with each one.
+            .background {
+                RoundedRectangle(cornerRadius: corner)
+                    .fill(.black.opacity(0.9))
+                    .padding(2)
+                    .shadow(color: .black.opacity(at == nil ? 0.26 : 0.4), radius: at == nil ? 12 : 22,
+                            x: -x * 14, y: at == nil ? 7 : 14 - y * 12)
+                    .opacity(casts ? 1 : 0)
+            }
             .onContinuousHover { phase in
                 withAnimation(.follow) {
                     switch phase {
@@ -76,8 +85,8 @@ private struct Arrive: ViewModifier {
 }
 
 extension View {
-    func tilts(by degrees: Double = 9, lift: Double = 1.025, corner: CGFloat = 10) -> some View {
-        modifier(Tilt(degrees: degrees, lift: lift, corner: corner))
+    func tilts(by degrees: Double = 9, lift: Double = 1.025, corner: CGFloat = 10, casts: Bool = true) -> some View {
+        modifier(Tilt(degrees: degrees, lift: lift, corner: corner, casts: casts))
     }
 
     func arrives(_ order: Int = 0) -> some View { modifier(Arrive(order: order)) }

@@ -17,7 +17,7 @@ final class Library {
     private(set) var usage: [UUID: Usage] = [:]
     /// The latest of those, a second apart, for the graphs.
     private(set) var history: [UUID: [Usage]] = [:]
-    static let historyLength = 60
+    nonisolated static let historyLength = 60
     /// When the app first saw each running machine.
     private(set) var since: [UUID: Date] = [:]
     /// The last picture of each machine's screen.
@@ -881,7 +881,8 @@ final class Library {
         }
         keepAwake(!running.isEmpty && UserDefaults.standard.bool(forKey: Settings.keepAwake))
         ticks += 1
-        if watchers > 0 && ticks % 2 == 0 { takePictures() }
+        // No pictures of screens nobody can see: the app's windows may all be covered, by a machine's own for one.
+        if watchers > 0 && ticks % 2 == 0 && NSApp?.occlusionState.contains(.visible) != false { takePictures() }
         readConsoles()
     }
 

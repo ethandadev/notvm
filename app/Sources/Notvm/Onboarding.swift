@@ -72,7 +72,7 @@ struct OnboardingView: View {
                 .foregroundStyle(.tint)
                 .symbolEffect(.bounce, value: waved)
                 .onAppear { waved = true }
-                .tilts(by: 24, lift: 1.08, corner: 16)
+                .tilts(by: 24, lift: 1.08, corner: 16, casts: false)
             Text("Welcome to notvm").font(.largeTitle.bold())
             Text("Run Windows and Linux on your Apple silicon Mac, as machines that look as little like virtual ones as they can.")
                 .multilineTextAlignment(.center)

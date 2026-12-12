@@ -82,7 +82,7 @@ struct OverviewView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 18)], spacing: 18) {
                 ForEach(Array(library.machines.enumerated()), id: \.element.id) { order, machine in
                     card(machine)
-                        .tilts(by: 5, lift: 1.015, corner: 16)
+                        .tilts(by: 5, lift: 1.015, corner: 16, casts: false)
                         .arrives(order)
                 }
             }
