@@ -10,6 +10,7 @@ use notvm_hv::ffi::{HV_MEMORY_READ, HV_MEMORY_WRITE};
 use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
+use std::sync::Arc;
 
 pub(super) const CMD_CREATE_BLOB: u32 = 0x10c;
 pub(super) const CMD_MAP_BLOB: u32 = 0x208;
@@ -44,7 +45,7 @@ pub(super) fn window_capability() -> Vec<u8> {
 
 enum Memory {
     /// Sent to the port: GPU memory in the renderer process.
-    Sent(SharedMemory),
+    Sent(Arc<SharedMemory>),
     /// A shared file, mapped here.
     File { pointer: *mut u8, size: usize },
 }
@@ -93,7 +94,7 @@ fn of(file: &File, size: u64, port: &mut MemoryPort) -> Option<Memory> {
     file.read_exact_at(&mut start, 0).ok()?;
     if start[..8] == *SENT {
         let memory = port.take(u64::from_le_bytes(start[8..].try_into().ok()?))?;
-        return (memory.size() as u64 >= size).then_some(Memory::Sent(memory));
+        return (memory.size() as u64 >= size).then(|| Memory::Sent(Arc::new(memory)));
     }
     if file.metadata().ok()?.len() < size {
         return None;
@@ -145,6 +146,9 @@ impl Engine {
             if found.is_none() {
                 gl.resource_unref(id);
                 return Err(ERR_UNSPEC);
+            }
+            if let Some(Memory::Sent(memory)) = &found {
+                gl.set_pages(id, memory);
             }
             found
         } else {

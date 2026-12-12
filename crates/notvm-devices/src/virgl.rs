@@ -4,11 +4,13 @@
 //! The library is loaded at run time, so notvm builds and runs without it (`brew install virglrenderer`); the
 //! display adapter is then 2D only. Everything here must be used from the one thread that created it, because GL
 //! contexts belong to a thread.
+use crate::shared_memory::SharedMemory;
 use notvm_core::surface::Surface;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -226,6 +228,14 @@ library! {
     resource_export_blob: fn(u32, *mut u32, *mut c_int) -> c_int;
 }
 
+/// `virgl_renderer_resource_set_pages`: a resource's memory, and what to call when the library is done with it.
+type SetPages = unsafe extern "C" fn(u32, *const c_void, u64, extern "C" fn(*mut c_void), *mut c_void) -> c_int;
+
+extern "C" fn release_pages(memory: *mut c_void) {
+    // SAFETY: the reference `set_pages` handed over, given back once.
+    drop(unsafe { Arc::from_raw(memory.cast::<SharedMemory>()) });
+}
+
 /// Directives virglrenderer emits for features that are part of core OpenGL 4.1, which Apple's compiler rejects
 /// because it does not also list them as extensions.
 const CORE_EXTENSIONS: [&str; 1] = ["#extension GL_ARB_fragment_coord_conventions"];
@@ -324,6 +334,8 @@ static mut CALLBACKS: Callbacks = Callbacks {
 
 pub struct Virgl {
     f: Functions,
+    /// Only in the build of the library from this repository, which can draw from mapped memory.
+    set_pages: Option<SetPages>,
     fence: u32,
     /// The guest memory list of each attached resource. The library keeps a pointer to it, so it lives here and is
     /// only dropped after the library has let go.
@@ -374,6 +386,8 @@ impl Virgl {
                     unsafe extern "C" fn(extern "C" fn(c_int, *const c_char, *mut c_void), *mut c_void, *mut c_void);
                 std::mem::transmute::<*mut c_void, SetLog>(set_log)(log, std::ptr::null_mut(), std::ptr::null_mut());
             }
+            let set_pages = libc::dlsym(lib, c"virgl_renderer_resource_set_pages".as_ptr());
+            let set_pages = (!set_pages.is_null()).then(|| std::mem::transmute::<*mut c_void, SetPages>(set_pages));
             // virglrenderer calls OpenGL through libepoxy's function pointers, so one of them can be replaced.
             let hook = libc::dlsym(lib, c"epoxy_glShaderSource".as_ptr()) as *mut usize;
             if !hook.is_null() {
@@ -406,6 +420,7 @@ impl Virgl {
             let venus = HashSet::new();
             let mut gl = Virgl {
                 f,
+                set_pages,
                 fence: 0,
                 attached,
                 thread_bound,
@@ -492,6 +507,21 @@ impl Virgl {
     pub fn map_info(&mut self, id: u32) -> Option<u32> {
         let mut info = 0;
         (unsafe { (self.f.resource_get_map_info)(id, &mut info) } == 0).then_some(info)
+    }
+
+    /// Let pictures in blob `id` be drawn from `memory`, which is where its contents are. An OpenGL program in the
+    /// guest, the desktop's compositor above all, can then show what a Vulkan one drew without a copy in the guest.
+    pub fn set_pages(&mut self, id: u32, memory: &Arc<SharedMemory>) {
+        let Some(set_pages) = self.set_pages else { return };
+        let held = Arc::into_raw(memory.clone());
+        // SAFETY: the pages live as long as the reference handed over with them.
+        let failed = unsafe {
+            let pages = memory.pointer().cast_const().cast();
+            set_pages(id, pages, memory.size() as u64, release_pages, held.cast_mut().cast()) != 0
+        };
+        if failed {
+            release_pages(held.cast_mut().cast());
+        }
     }
 
     /// The shared memory file behind a blob, if it has one.
