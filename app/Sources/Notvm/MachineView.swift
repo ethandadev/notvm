@@ -52,6 +52,12 @@ struct MachineView: View {
                     if machine.system != .windows {
                         Toggle("Give unused memory back to the Mac (Linux)", isOn: flag(\.returnMemory))
                     }
+                    Toggle("Run quietly (slower, leaves the Mac responsive)", isOn: flag(\.background))
+                }
+                Section("Network") {
+                    Toggle("Offline", isOn: flag(\.offline))
+                    speed("Download limit", $machine.downloadLimit)
+                    speed("Upload limit", $machine.uploadLimit)
                 }
                 Section("Display and sound") {
                     Picker("Resolution", selection: size) {
@@ -200,6 +206,14 @@ struct MachineView: View {
         }
         .controlSize(.large)
         .padding(20)
+    }
+
+    private func speed(_ label: String, _ limit: Binding<Int?>) -> some View {
+        Picker(label, selection: limit) {
+            Text("None").tag(Int?.none)
+            ForEach([1, 5, 10, 25, 50, 100, 500], id: \.self) { Text("\($0) Mbit/s").tag(Int?.some($0)) }
+        }
+        .disabled(machine.offline == true)
     }
 
     private var identitySection: some View {

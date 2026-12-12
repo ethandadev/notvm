@@ -60,6 +60,20 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!machine.arguments(firmware: "f", capture: "c").contains("--camera"))
 }
 
+@Test func limitsAndOfflineReachTheCommandLine() {
+    var machine = Machine(name: "m", system: .linux, disk: "d")
+    #expect(!arguments(machine).contains("--net-down"))
+    machine.downloadLimit = 10
+    machine.uploadLimit = 5
+    machine.offline = true
+    machine.background = true
+    let args = arguments(machine)
+    #expect(args.firstIndex(of: "--net-down").map { args[$0 + 1] } == "10")
+    #expect(args.firstIndex(of: "--net-up").map { args[$0 + 1] } == "5")
+    #expect(args.filter { $0 == "--no-net" }.count == 1)
+    #expect(args.contains("--background"))
+}
+
 @Test func developerOptionsComeLast() {
     var machine = Machine(name: "l", system: .linux, disk: "l.img")
     machine.advanced.forward = "2222:22, 8080:80"

@@ -45,6 +45,13 @@ struct Machine: Identifiable, Codable, Equatable {
     var notes: String?
     /// Names other than notvm's own for the hardware.
     var identity: Identity?
+    /// Unplug the network.
+    var offline: Bool?
+    /// Speed limits, in megabits a second.
+    var downloadLimit: Int?
+    var uploadLimit: Int?
+    /// Run at low priority, leaving the fast cores to the Mac.
+    var background: Bool?
     /// The hardware of a custom machine.
     var custom: Hardware?
 
@@ -121,6 +128,10 @@ struct Machine: Identifiable, Codable, Equatable {
             if !hardware.tpm { args.append("--no-tpm") }
             if !hardware.usb { args.append("--no-usb") }
         }
+        if offline == true, !args.contains("--no-net") { args.append("--no-net") }
+        if let downloadLimit { args += ["--net-down", String(downloadLimit)] }
+        if let uploadLimit { args += ["--net-up", String(uploadLimit)] }
+        if background == true { args.append("--background") }
         if !sound { args.append("--no-audio") }
         // Neither does anything without its hardware: the sound card for one, USB for the other.
         if sound, microphone == true { args.append("--microphone") }
