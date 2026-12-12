@@ -12,6 +12,10 @@ struct SnapshotsView: View {
 
     var body: some View {
         Section("Snapshots") {
+            if library.isSuspended(machine) {
+                Text("A snapshot of a suspended machine holds its disk only, as after cutting the power.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             ForEach(library.snapshots[machine.id] ?? [], id: \.self) { snapshot in
                 LabeledContent(snapshot == "before-restore" ? "Before the last restore" : snapshot) {
                     Button("Restore…") { restoring = snapshot }
