@@ -1,0 +1,274 @@
+From 090ac06d3eff97c97d4b3280271153b441e34789 Mon Sep 17 00:00:00 2001
+From: Ethan7080 <ethandadev@gmail.com>
+Date: Sat, 12 Dec 2026 14:26:59 +0800
+Subject: [PATCH] venus: send GPU memory to the VMM as Mach memory entries on
+ macOS
+
+---
+ src/meson.build               |   3 +
+ src/venus/vkr_apple_memory.c  | 119 ++++++++++++++++++++++++++++++++++
+ src/venus/vkr_apple_memory.h  |  28 ++++++++
+ src/venus/vkr_context.c       |   7 +-
+ src/venus/vkr_device_memory.c |  39 +++++++++++
+ 5 files changed, 195 insertions(+), 1 deletion(-)
+ create mode 100644 src/venus/vkr_apple_memory.c
+ create mode 100644 src/venus/vkr_apple_memory.h
+
+diff --git a/src/meson.build b/src/meson.build
+index 138301c..473a658 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -197,6 +197,9 @@ endif
+ 
+ if with_venus
+    virgl_sources += venus_sources
++   if host_machine.system() == 'darwin'
++      virgl_sources += files('venus/vkr_apple_memory.c')
++   endif
+    virgl_sources += venus_codegen
+    virgl_depends += [venus_dep]
+ endif
+diff --git a/src/venus/vkr_apple_memory.c b/src/venus/vkr_apple_memory.c
+new file mode 100644
+index 0000000..2c95d16
+--- /dev/null
++++ b/src/venus/vkr_apple_memory.c
+@@ -0,0 +1,119 @@
++/*
++ * Copyright 2026 notvm
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "vkr_apple_memory.h"
++
++#include <mach/mach.h>
++#include <servers/bootstrap.h>
++#include <stdatomic.h>
++
++#include "util/anon_file.h"
++
++/* Must match the receiving side in the VMM. */
++#define VKR_APPLE_MESSAGE_ID 0x6e76746d
++#define VKR_APPLE_MAGIC "NVMACH01"
++
++struct vkr_apple_message {
++   mach_msg_header_t header;
++   mach_msg_body_t body;
++   mach_msg_port_descriptor_t entry;
++   uint64_t token;
++   uint64_t size;
++};
++
++static bool
++vkr_apple_send(mach_port_t entry, uint64_t token, uint64_t size)
++{
++   const char *name = getenv("NOTVM_MEMORY_PORT");
++   if (!name) {
++      vkr_log("NOTVM_MEMORY_PORT is not set; memory cannot reach the guest");
++      return false;
++   }
++
++   mach_port_t port = MACH_PORT_NULL;
++   kern_return_t kr = bootstrap_look_up(bootstrap_port, name, &port);
++   if (kr != KERN_SUCCESS) {
++      vkr_log("no service %s (%d)", name, kr);
++      return false;
++   }
++
++   struct vkr_apple_message msg = {
++      .header = {
++         .msgh_bits = MACH_MSGH_BITS_COMPLEX |
++                      MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0),
++         .msgh_size = sizeof(msg),
++         .msgh_remote_port = port,
++         .msgh_id = VKR_APPLE_MESSAGE_ID,
++      },
++      .body = { .msgh_descriptor_count = 1 },
++      .entry = {
++         .name = entry,
++         .disposition = MACH_MSG_TYPE_COPY_SEND,
++         .type = MACH_MSG_PORT_DESCRIPTOR,
++      },
++      .token = token,
++      .size = size,
++   };
++   kr = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0,
++                 MACH_PORT_NULL, 1000, MACH_PORT_NULL);
++   mach_port_deallocate(mach_task_self(), port);
++   if (kr != KERN_SUCCESS)
++      vkr_log("could not send memory (%d)", kr);
++   return kr == KERN_SUCCESS;
++}
++
++bool
++vkr_apple_export_memory(struct vn_device_proc_table *vk,
++                        VkDevice device,
++                        VkDeviceMemory memory,
++                        uint64_t blob_size,
++                        int *out_fd)
++{
++   static atomic_uint_least64_t next_token = 1;
++
++   void *ptr = NULL;
++   VkResult result = vk->MapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &ptr);
++   if (result != VK_SUCCESS) {
++      vkr_log("could not map memory to share it (vk ret %d)", result);
++      return false;
++   }
++
++   const uint64_t page = getpagesize();
++   const uint64_t wanted = align64(blob_size, page);
++   memory_object_size_t size = wanted;
++   mach_port_t entry = MACH_PORT_NULL;
++   if ((uintptr_t)ptr % page) {
++      vkr_log("memory is mapped at %p, not on a page", ptr);
++      return false;
++   }
++   kern_return_t kr = mach_make_memory_entry_64(
++      mach_task_self(), &size, (memory_object_offset_t)(uintptr_t)ptr,
++      VM_PROT_READ | VM_PROT_WRITE | MAP_MEM_VM_SHARE, &entry, MACH_PORT_NULL);
++   if (kr != KERN_SUCCESS || size < wanted) {
++      vkr_log("could not make a memory entry (%d)", kr);
++      return false;
++   }
++
++   const uint64_t token = atomic_fetch_add(&next_token, 1);
++   const bool sent = vkr_apple_send(entry, token, wanted);
++   /* the message holds its own reference */
++   mach_port_deallocate(mach_task_self(), entry);
++   if (!sent)
++      return false;
++
++   int fd = os_create_anonymous_file(blob_size, "vkr-memory");
++   if (fd < 0)
++      return false;
++   char header[16] = VKR_APPLE_MAGIC;
++   memcpy(header + 8, &token, sizeof(token));
++   if (blob_size < sizeof(header) ||
++       pwrite(fd, header, sizeof(header), 0) != sizeof(header)) {
++      close(fd);
++      return false;
++   }
++
++   *out_fd = fd;
++   return true;
++}
+diff --git a/src/venus/vkr_apple_memory.h b/src/venus/vkr_apple_memory.h
+new file mode 100644
+index 0000000..34b5da2
+--- /dev/null
++++ b/src/venus/vkr_apple_memory.h
+@@ -0,0 +1,28 @@
++/*
++ * Copyright 2026 notvm
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef VKR_APPLE_MEMORY_H
++#define VKR_APPLE_MEMORY_H
++
++#include "vkr_common.h"
++
++#include "venus-protocol/vn_protocol_renderer_util.h"
++
++/*
++ * macOS has no descriptor for GPU memory: Metal drivers export neither dma_buf
++ * nor opaque fds.  What it does have is Mach memory entries.  The renderer maps
++ * the allocation, makes an entry for those pages and sends it to the VMM, which
++ * names a bootstrap service in NOTVM_MEMORY_PORT.  The blob handed back through
++ * the usual path is a shared memory file holding only the number the entry was
++ * sent under.
++ */
++bool
++vkr_apple_export_memory(struct vn_device_proc_table *vk,
++                        VkDevice device,
++                        VkDeviceMemory memory,
++                        uint64_t blob_size,
++                        int *out_fd);
++
++#endif /* VKR_APPLE_MEMORY_H */
+diff --git a/src/venus/vkr_context.c b/src/venus/vkr_context.c
+index 4bf526a..fe7b669 100644
+--- a/src/venus/vkr_context.c
++++ b/src/venus/vkr_context.c
+@@ -337,7 +337,12 @@ vkr_context_create_resource_from_device_memory(struct vkr_context *ctx,
+       }
+    }
+ 
+-   if (!vkr_context_import_resource_internal(ctx, res_id, blob_size, blob.type, res_fd,
++   enum virgl_resource_fd_type res_type = blob.type;
++#ifdef __APPLE__
++   /* shared memory to the VMM, but nothing the renderer may read commands from */
++   res_type = VIRGL_RESOURCE_FD_OPAQUE;
++#endif
++   if (!vkr_context_import_resource_internal(ctx, res_id, blob_size, res_type, res_fd,
+                                              NULL)) {
+       if (res_fd >= 0)
+          close(res_fd);
+diff --git a/src/venus/vkr_device_memory.c b/src/venus/vkr_device_memory.c
+index ffe621b..957cf2e 100644
+--- a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
+@@ -9,6 +9,9 @@
+ 
+ #include "vkr_device_memory_gen.h"
+ #include "vkr_physical_device.h"
++#ifdef __APPLE__
++#include "vkr_apple_memory.h"
++#endif
+ 
+ static bool
+ vkr_get_fd_info_from_resource_info(struct vkr_context *ctx,
+@@ -261,6 +264,21 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+    VkExportMemoryAllocateInfo *export_info =
+       vkr_find_struct(alloc_info->pNext, VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO);
+ 
++#ifdef __APPLE__
++   /* The Metal drivers export no descriptors, and memory reaches the guest as a
++    * Mach memory entry instead.  Each allocation gets its own pages, so that
++    * sharing one cannot show the guest another.
++    */
++   if (export_info) {
++      VkBaseInStructure *prev_of_export_info = vkr_find_prev_struct(
++         alloc_info, VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO);
++      prev_of_export_info->pNext = (const VkBaseInStructure *)export_info->pNext;
++      export_info = NULL;
++   }
++   if (!res_info)
++      alloc_info->allocationSize = align64(alloc_info->allocationSize, getpagesize());
++#endif
++
+    /* track if driver has requested export allocation */
+    const bool might_export = export_info && export_info->handleTypes;
+ 
+@@ -525,6 +543,27 @@ vkr_device_memory_export_blob(struct vkr_device_memory *mem,
+                                       : VIRGL_RENDERER_MAP_CACHE_WC;
+    }
+ 
++#ifdef __APPLE__
++   if (blob_size > mem->allocation_size) {
++      vkr_log("blob_size %" PRIu64 " is more than was allocated", blob_size);
++      return false;
++   }
++   int shared_fd;
++   if (!(mem->property_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) ||
++       !vkr_apple_export_memory(&mem->device->proc_table,
++                                mem->device->base.handle.device,
++                                mem->base.handle.device_memory, blob_size,
++                                &shared_fd))
++      return false;
++   mem->exported = true;
++   *out_blob = (struct virgl_context_blob){
++      .type = VIRGL_RESOURCE_FD_SHM,
++      .u.fd = shared_fd,
++      .map_info = map_info,
++   };
++   return true;
++#endif
++
+    const bool can_export_dma_buf = mem->valid_fd_types & (1 << VIRGL_RESOURCE_FD_DMABUF);
+    const bool can_export_opaque = mem->valid_fd_types & (1 << VIRGL_RESOURCE_FD_OPAQUE);
+    enum virgl_resource_fd_type fd_type;
+-- 
+2.54.0 (Apple Git-157)
+
