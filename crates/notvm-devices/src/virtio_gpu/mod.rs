@@ -23,6 +23,7 @@ use std::time::Duration;
 mod accel;
 mod blob;
 mod edid;
+mod journal;
 mod state;
 
 // BAR0 layout.
