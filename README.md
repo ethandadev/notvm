@@ -69,7 +69,7 @@ typing.
 Machines can be started, shut down and snapshotted from the menu bar; disk images and installers can be dropped on
 the window; and a machine left running when the app quit shows as running when it opens again.
 Addresses start things from anywhere (Shortcuts, scripts, a launcher): `open notvm://start/Debian`, `stop` (a polite
-shutdown), `pause` (which toggles) and `show`, with the machine's name in any letter case.
+shutdown), `pause`, `resume`, `screenshot` (saved as the app's Save Screenshot does) and `show`, with the machine's name in any letter case.
 It also shows the Mac's Wi-Fi networks and paired Bluetooth devices: machines use the Mac's connections, so nothing
 has to be installed inside them. Needs macOS 26 and Xcode. The app is signed only for the Mac that built it: on
 another, macOS will refuse it until it is allowed in Privacy & Security. With a Developer ID (a paid Apple developer
