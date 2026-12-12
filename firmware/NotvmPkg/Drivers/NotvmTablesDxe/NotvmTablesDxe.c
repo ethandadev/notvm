@@ -5,7 +5,7 @@
   The pack's address comes from the device tree node compatible with "notvm,tables".
   The format is documented in crates/notvm-core/src/tablepack.rs.
 
-  SPDX-License-Identifier: Apache-2.0 OR MIT
+  SPDX-License-Identifier: MIT
 **/
 
 #include <Uefi.h>

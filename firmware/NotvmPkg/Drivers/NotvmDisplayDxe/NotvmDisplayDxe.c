@@ -2,7 +2,7 @@
   NotvmDisplayDxe: UEFI graphics output on the linear framebuffer that the notvm VMM describes with a
   "simple-framebuffer" device tree node. The mode is fixed: 32-bit x8r8g8b8 at the size the VMM chose.
 
-  SPDX-License-Identifier: Apache-2.0 OR MIT
+  SPDX-License-Identifier: MIT
 **/
 
 #include <Uefi.h>

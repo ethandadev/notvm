@@ -1,6 +1,6 @@
 # Notices
 
-notvm is licensed under Apache-2.0 or MIT, at your option (see `LICENSE`).
+notvm is licensed under the MIT licence (see `LICENSE`).
 
 The app carries these libraries, which it loads when a machine asks for the feature they give. They are used as they
 come, unmodified (except virglrenderer, see below), and each licence is in the app under `Contents/Resources/Licenses`.

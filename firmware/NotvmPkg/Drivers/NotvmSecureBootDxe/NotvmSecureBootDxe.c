@@ -2,7 +2,7 @@
   With "notvm,secure-boot" in /chosen and no platform key yet, enrolls the keys built into the firmware, which
   turns Secure Boot on, and restarts. From then on the variable store holds them.
 
-  SPDX-License-Identifier: Apache-2.0 OR MIT
+  SPDX-License-Identifier: MIT
 **/
 #include <PiDxe.h>
 #include <Guid/AuthenticatedVariableFormat.h>

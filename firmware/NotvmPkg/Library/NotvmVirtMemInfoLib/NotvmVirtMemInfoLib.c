@@ -4,7 +4,7 @@
   Mirrors crates/notvm-core/src/boot.rs. Everything the firmware touches before
   DXE has built the real memory map must be listed here.
 
-  SPDX-License-Identifier: Apache-2.0 OR MIT
+  SPDX-License-Identifier: MIT
 **/
 
 #include <Base.h>

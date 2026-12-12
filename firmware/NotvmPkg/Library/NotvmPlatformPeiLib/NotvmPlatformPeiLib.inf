@@ -1,7 +1,7 @@
 ## @file
 #  notvm platform PEI library: publishes the FDT, the PL011 console and the FV as HOBs.
 #
-#  SPDX-License-Identifier: Apache-2.0 OR MIT
+#  SPDX-License-Identifier: MIT
 ##
 
 [Defines]

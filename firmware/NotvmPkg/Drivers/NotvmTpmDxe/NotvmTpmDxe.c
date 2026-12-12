@@ -1,7 +1,7 @@
 /** @file
   Starts the TPM. This platform has no PEI phase, where EDK2 would do it, so it is done here, ahead of Tcg2Dxe.
 
-  SPDX-License-Identifier: Apache-2.0 OR MIT
+  SPDX-License-Identifier: MIT
 **/
 #include <PiDxe.h>
 #include <Library/DebugLib.h>

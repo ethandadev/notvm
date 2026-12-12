@@ -1,7 +1,7 @@
 ## @file
 #  Enrolls Secure Boot keys when the notvm VMM asks for Secure Boot.
 #
-#  SPDX-License-Identifier: Apache-2.0 OR MIT
+#  SPDX-License-Identifier: MIT
 ##
 
 [Defines]

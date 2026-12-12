@@ -1,7 +1,7 @@
 ## @file
 #  notvm platform package: machine-specific libraries for the notvm hypervisor.
 #
-#  SPDX-License-Identifier: Apache-2.0 OR MIT
+#  SPDX-License-Identifier: MIT
 ##
 
 [Defines]

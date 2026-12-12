@@ -1,7 +1,7 @@
 ## @file
 #  notvm virtual memory map: RAM, the FV, and the machine's device apertures.
 #
-#  SPDX-License-Identifier: Apache-2.0 OR MIT
+#  SPDX-License-Identifier: MIT
 ##
 
 [Defines]
