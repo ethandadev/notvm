@@ -1,7 +1,7 @@
 //! Guest RAM backed by an anonymous host mapping.
 
 use notvm_hv::ffi::{HV_MEMORY_EXEC, HV_MEMORY_READ, HV_MEMORY_WRITE};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{fence, AtomicBool, Ordering};
 
 const RWX: u64 = HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC;
 
@@ -59,6 +59,14 @@ impl GuestRam {
         assert!(self.contains(ipa, data.len()), "write outside guest RAM");
         let off = (ipa - self.base) as usize;
         unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.ptr.add(off), data.len()) };
+    }
+
+    /// Write what tells the guest that something is ready for it: a status bit, a ring's index. Everything written
+    /// (or read) before is made to happen first. The guest's processors are other processors to this thread, and ARM
+    /// lets them see its writes in any order; without this one can find the flag and then read what was there before.
+    pub fn publish(&self, ipa: u64, data: &[u8]) {
+        fence(Ordering::Release);
+        self.write(ipa, data);
     }
 
     /// Copy guest memory at `ipa` into `out`.

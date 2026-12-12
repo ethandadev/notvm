@@ -226,8 +226,9 @@ impl State {
             let last = i as u32 == need - 1;
             let mut d = [0u8; 8];
             d[0..2].copy_from_slice(&(chunk.len() as u16).to_le_bytes());
-            d[4] = 1 | if last { 2 } else { 0 }; // DD | EOP
             self.ram.write(da + 8, &d);
+            // The status last: it is what says that the rest is there.
+            self.ram.publish(da + 12, &[1 | if last { 2 } else { 0 }]); // DD | EOP
             h = (h + 1) % count;
         }
         self.set_reg(RDH, h);
@@ -272,7 +273,7 @@ impl State {
             }
             if cmd & 0x08 != 0 {
                 any_rs = true;
-                self.ram.write(da + 12, &[d[12] | 1]); // DD
+                self.ram.publish(da + 12, &[d[12] | 1]); // DD
             }
             head = (head + 1) % count;
         }
