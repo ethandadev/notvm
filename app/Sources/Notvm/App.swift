@@ -124,6 +124,13 @@ struct MachineCommands: Commands {
         CommandGroup(after: .help) {
             Button("Welcome to notvm") { NotificationCenter.default.post(name: .welcome, object: nil) }
         }
+        CommandGroup(before: .toolbar) {
+            Button("Command Palette…") {
+                openWindow(id: "main")
+                withAnimation(.flow) { library.showingPalette.toggle() }
+            }
+            .keyboardShortcut("k")
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Machine…") {
                 openWindow(id: "main")
@@ -272,6 +279,12 @@ struct ContentView: View {
             library.showMainWindow = { openWindow(id: "main") }
             library.page = library.page ?? library.lastPage
             welcoming = !onboarded
+        }
+        .overlay {
+            if library.showingPalette {
+                CommandPalette()
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .welcome)) { _ in welcoming = true }
         .sheet(isPresented: $welcoming) { OnboardingView() }

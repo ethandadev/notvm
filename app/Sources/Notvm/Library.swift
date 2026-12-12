@@ -48,6 +48,7 @@ final class Library {
     var creating = false
     var removing: Machine?
     var stopping: UUID?
+    var showingPalette = false
 
     var selected: Machine? {
         guard case .machine(let id) = page else { return nil }
