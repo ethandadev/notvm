@@ -18,6 +18,8 @@ pub const GW_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
 pub const DNS_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 3);
 pub const GW_MAC: [u8; 6] = [0x52, 0x55, 0x0a, 0x00, 0x02, 0x02];
 const MSS: usize = 1460;
+/// The most read from a host connection at once.
+const READ_SIZE: usize = 64 << 10;
 
 type TcpKey = (u16, Ipv4Addr, u16); // guest port, remote ip, remote port
 type UdpKey = (u16, Ipv4Addr, u16);
@@ -646,7 +648,8 @@ impl Nat {
 
     /// Host -> guest direction: read from the host socket and segment into the guest's window.
     fn tcp_reader(&self, key: TcpKey, flow: Arc<Flow>, mut stream: TcpStream) {
-        let mut buf = vec![0u8; MSS];
+        // As much as the Mac has ready, in one call; it is cut into segments here.
+        let mut buf = vec![0u8; READ_SIZE];
         loop {
             let n = match stream.read(&mut buf) {
                 Ok(0) | Err(_) => 0,
@@ -666,7 +669,7 @@ impl Nat {
                         st = flow.cv.wait(st).unwrap();
                         continue;
                     }
-                    let (now, later) = data.split_at(room.min(data.len()));
+                    let (now, later) = data.split_at(room.min(data.len()).min(MSS));
                     let (seq, g_next) = (st.our_seq, st.g_next);
                     st.our_seq = seq.wrapping_add(now.len() as u32);
                     data = later;
@@ -674,7 +677,10 @@ impl Nat {
                     // this lock.
                     drop(st);
                     self.pace(now.len());
-                    self.emit_tcp(&key, seq, g_next, TCP_PSH | TCP_ACK, &[], now);
+                    // "Push" only where what was read ends. On every segment it has the guest take them one by one,
+                    // not several as one.
+                    let push = if data.is_empty() { TCP_PSH } else { 0 };
+                    self.emit_tcp(&key, seq, g_next, push | TCP_ACK, &[], now);
                     st = flow.st.lock().unwrap();
                 }
             } else {
