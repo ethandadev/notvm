@@ -355,7 +355,9 @@ final class Library {
         switch link.verb {
         case .start: if !running.contains(machine.id) { start(machine) }
         case .stop: if running.contains(machine.id) { shutDown(machine.id) }
-        case .pause: if running.contains(machine.id) { togglePause(machine.id) }
+        case .pause: if running.contains(machine.id), statuses[machine.id]?.paused != true { togglePause(machine.id) }
+        case .resume: if running.contains(machine.id), statuses[machine.id]?.paused == true { togglePause(machine.id) }
+        case .screenshot: if running.contains(machine.id) { saveScreenshot(of: machine.id) }
         case .show: page = .machine(machine.id)
         }
     }

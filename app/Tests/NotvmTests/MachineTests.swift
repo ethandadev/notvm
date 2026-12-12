@@ -170,6 +170,8 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(MachineLink(URL(string: "notvm://start/Debian")!) == MachineLink(URL(string: "notvm://start/Debian")!))
     #expect(MachineLink(URL(string: "notvm://pause/My%20Mac")!)?.machine == "My Mac")
     #expect(MachineLink(URL(string: "notvm://stop/Debian")!)?.verb == .stop)
+    #expect(MachineLink(URL(string: "notvm://resume/Debian")!)?.verb == .resume)
+    #expect(MachineLink(URL(string: "notvm://screenshot/Debian")!)?.verb == .screenshot)
     #expect(MachineLink(URL(string: "notvm://format/Debian")!) == nil)
     #expect(MachineLink(URL(string: "notvm://start")!) == nil)
     #expect(MachineLink(URL(string: "https://start/Debian")!) == nil)
