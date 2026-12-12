@@ -207,3 +207,26 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(MachineLink(URL(string: "notvm://start")!) == nil)
     #expect(MachineLink(URL(string: "https://start/Debian")!) == nil)
 }
+
+@Test func immersiveModeIsOnlyAskedForWhenChosen() {
+    var machine = Machine(name: "m", system: .linux, disk: "d")
+    #expect(!arguments(machine).contains("--immersive"))
+    machine.immersive = true
+    #expect(arguments(machine).contains("--immersive"))
+}
+
+@Test func onlyChangedShortcutsAndAChosenDisplayArePassedOn() {
+    let standard: [Shortcut.Purpose: Shortcut] = [.pause: Shortcut(text: "ctrl+option+p")]
+    #expect(Immersion.options(display: "", shortcuts: standard).isEmpty)
+    let changed: [Shortcut.Purpose: Shortcut] = [.pause: Shortcut(text: "ctrl+cmd+f5")]
+    #expect(
+        Immersion.options(display: "Studio Display", shortcuts: changed)
+            == ["--immersive-display", "Studio Display", "--shortcuts", "pause=ctrl+cmd+f5"])
+}
+
+@Test func aShortcutTakesTwoModifiers() {
+    #expect(Shortcut(keyCode: 35, flags: [.control]) == nil)
+    #expect(Shortcut(keyCode: 35, flags: [.control, .shift]) == nil)
+    #expect(Shortcut(keyCode: 35, flags: [.control, .option])?.text == "ctrl+option+p")
+    #expect(Shortcut(text: "ctrl+option+return").label == "⌃⌥↩")
+}

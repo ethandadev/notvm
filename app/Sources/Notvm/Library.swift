@@ -444,7 +444,7 @@ final class Library {
         let named = machine.identity?.profile(seed: machine.id) != nil
         return machine.arguments(
             firmware: firmware.path, capture: capture(of: machine.id).path,
-            identity: named ? identityFile(of: machine.id).path : nil)
+            identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options)
     }
 
     func commandLine(_ machine: Machine) -> String {

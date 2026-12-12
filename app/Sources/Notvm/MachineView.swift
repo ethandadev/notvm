@@ -70,6 +70,8 @@ struct MachineView: View {
                     Toggle("Camera (the machine can see you)", isOn: flag(\.camera))
                         .disabled(!machine.hasUSB)
                     Toggle("Start in full screen", isOn: flag(\.fullScreen))
+                    Toggle("Start in immersive mode", isOn: flag(\.immersive))
+                        .help("The whole display and keyboard go to the machine. \(Shortcut.stored(.immersive).label) gets out.")
                     Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
                     if machine.system != .windows {
                         Toggle("Graphics adapter (needed for a desktop)", isOn: $machine.graphics)

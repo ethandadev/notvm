@@ -40,6 +40,8 @@ struct Machine: Identifiable, Codable, Equatable {
     /// Give the machine a mouse, which has to be captured, rather than a pointer that follows the Mac's.
     var captureMouse: Bool?
     var fullScreen: Bool?
+    /// Start in immersive mode, over the whole display with the whole keyboard.
+    var immersive: Bool?
     /// Start this machine when the app opens.
     var startWithApp: Bool?
     var notes: String?
@@ -103,13 +105,15 @@ struct Machine: Identifiable, Codable, Equatable {
     var hasUSB: Bool { system != .custom || hardware.usb }
 
     /// The command line of `notvm` for this machine.
-    func arguments(firmware: String, capture: String, identity: String? = nil) -> [String] {
+    func arguments(firmware: String, capture: String, identity: String? = nil, window: [String] = []) -> [String] {
         var args = [
             "--firmware", firmware, "--disk", disk, "--cpus", String(cpus), "--mem", String(memoryGB * 1024),
             "--screen", "\(width)x\(height)", "--window", "--title", name,
         ]
         if captureMouse == true { args += ["--pointer", "mouse"] }
         if fullScreen == true { args.append("--fullscreen") }
+        if immersive == true { args.append("--immersive") }
+        args += window
         switch system {
         case .windows:
             // Windows on arm64 has a driver for the USB adapter and none for the Intel card.
