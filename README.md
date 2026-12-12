@@ -258,10 +258,18 @@ The same Linux, kernel, 4 cores and 4 GiB, on an M3 Max with macOS 26, against A
 Flushed writes are slower because notvm ends each in a write barrier (`F_BARRIERFSYNC`), which keeps the guest's
 filesystem whole if the Mac crashes; the other side was set to `fsync`, which does not promise that.
 
-## Sound
+## Sound, microphone and camera
 
-The guest has an Intel HD Audio card that plays through the Mac's current output. There is no microphone yet, and
-`--no-audio` leaves the card out.
+The guest has an Intel HD Audio card that plays through the Mac's current output, and `--no-audio` leaves it out.
+
+`--microphone` gives the card a built-in microphone that records from the Mac's current input. `--camera` adds a USB
+webcam that shows what the Mac's camera sees, at 1280×720 or 640×480 and 30 frames a second. Both are off unless you
+ask (in the app, each machine has a switch for them), and both use drivers the guest already has: nothing is installed
+in it. macOS asks you for permission the first time, and the Mac only listens or looks while the guest is recording,
+so its orange and green indicators mean what they say.
+
+Both have been tried in Linux with a test tone and test colour bars in place of the real devices
+(`NOTVM_TEST_CAPTURE=1`), not yet with a real microphone and camera, and not yet in Windows.
 
 ## Shared folders
 
