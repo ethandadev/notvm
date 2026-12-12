@@ -28,7 +28,7 @@ use notvm_devices::xhci::Xhci;
 use notvm_hv::{ffi::*, Gic, Vm};
 use notvm_net::nat::Nat;
 use std::io::Read;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 struct Args {
@@ -677,6 +677,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shape: shape.clone(),
         ram: ram.clone(),
         screen: screen.clone(),
+        busy: AtomicBool::new(false),
     });
     // Requests from `notvm ctl` and the app.
     if let Some(disk) = &args.disk {
@@ -747,11 +748,26 @@ struct Suspender {
     shape: suspend::Shape,
     ram: Arc<mem::GuestRam>,
     screen: Option<Arc<Framebuffer>>,
+    /// Set while the machine is being written down, and from then on if it was.
+    busy: AtomicBool,
 }
 
 impl Suspender {
     /// Stop the machine and write it to its file. On failure it carries on as it was.
     fn suspend(&self, machine: &Machine) -> Result<(), String> {
+        // Each request has its own thread. A second one must not reach the code below, whose answer to a failure is
+        // to set the machine running again, under the feet of the first.
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return Err("the machine is already being suspended".into());
+        }
+        let done = self.write_down(machine);
+        if done.is_err() {
+            self.busy.store(false, Ordering::SeqCst);
+        }
+        done
+    }
+
+    fn write_down(&self, machine: &Machine) -> Result<(), String> {
         let processors = match machine.suspend(&|| machine.bus.freeze()) {
             Ok(p) => p,
             Err(e) => {
