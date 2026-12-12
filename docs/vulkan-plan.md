@@ -1,6 +1,6 @@
 # Vulkan in the guest: plan
 
-Status: **proposed**, nothing built.
+Status: **in progress**. Steps 1 and 2 pass (see Results).
 
 ## Goal
 
@@ -28,6 +28,15 @@ Reported by others, not checked here:
   process; [vzgpu](https://github.com/Quiet-Wolfe/vzgpu) runs an older virglrenderer. All are MIT.
 - Mappings of GPU memory into a guest with 4 KiB pages fail where the host insists on 16 KiB
   ([krunkit issue 114](https://github.com/libkrun/krunkit/issues/114)).
+
+## Results
+
+- **Step 1.** virglrenderer 1.3.0 builds with Venus after five small patches (`patches/virglrenderer/`,
+  `scripts/build-virgl.sh`). It offers a 160-byte Venus capability set and creates a context.
+- **Step 2.** With `HV_IPA_GRANULE_4KB` a guest reads and writes shared memory mapped at a 4 KiB boundary; the
+  default 16 KiB granule refuses that mapping. On KosmicKrisp, `VK_EXT_external_memory_host` imports shared memory
+  (16 KiB aligned) and what the GPU writes there is visible through a second mapping. So: the renderer allocates
+  shared memory, imports it, and passes its descriptor to notvm, which maps it into the guest.
 
 ## Approaches
 
