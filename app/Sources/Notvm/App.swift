@@ -95,6 +95,9 @@ struct MachineCommands: Commands {
             Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
                 .keyboardShortcut("p")
                 .disabled(!running)
+            Button("Suspend") { if let selected { library.suspend(selected.id) } }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(!running || selected?.disposable == true)
             Divider()
             Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
@@ -225,6 +228,7 @@ struct ContentView: View {
         let running = library.running.contains(machine.id)
         if running {
             Button("Shut Down") { library.shutDown(machine.id) }
+            Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
             Button("Force Stop…") { library.stopping = machine.id }
         } else {
             Button("Start") { library.start(machine) }
