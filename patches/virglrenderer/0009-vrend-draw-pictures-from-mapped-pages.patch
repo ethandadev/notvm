@@ -1,0 +1,260 @@
+vrend: draw pictures from pages the embedder mapped
+
+A buffer a Vulkan program in the guest hands to its compositor is GPU memory in
+the render server, which the VMM has mapped.  There is no descriptor to import
+it by, so the VMM passes the pages, and the texture is filled from them when it
+is used.  The guest names the size and pitch, which are checked against the
+pages.
+
+--- a/src/virgl_resource.c	2026-12-12 16:48:12
++++ b/src/virgl_resource.c	2026-12-12 17:12:08
+@@ -49,6 +49,8 @@
+    if ((res->fd_type != VIRGL_RESOURCE_FD_INVALID) &&
+        (res->fd_type != VIRGL_RESOURCE_OPAQUE_HANDLE))
+       close(res->fd);
++   if (res->pages_release)
++      res->pages_release(res->pages_opaque);
+ 
+    free(res);
+ }
+--- a/src/virgl_resource.h	2026-12-12 16:48:12
++++ b/src/virgl_resource.h	2026-12-12 17:12:08
+@@ -106,6 +106,12 @@
+    struct virgl_resource_vulkan_info vulkan_info;
+ 
+    void *private_data;
++
++   /* see virgl_renderer_resource_set_pages */
++   const void *pages;
++   uint64_t pages_size;
++   void (*pages_release)(void *opaque);
++   void *pages_opaque;
+ };
+ 
+ struct virgl_resource_pipe_callbacks {
+--- a/src/virglrenderer.c	2026-12-12 16:48:12
++++ b/src/virglrenderer.c	2026-12-12 17:12:08
+@@ -286,6 +286,23 @@
+    virgl_context_remove(handle);
+ }
+ 
++int virgl_renderer_resource_set_pages(uint32_t res_handle,
++                                      const void *pages,
++                                      uint64_t size,
++                                      virgl_renderer_release_pages release,
++                                      void *opaque)
++{
++   struct virgl_resource *res = virgl_resource_lookup(res_handle);
++   if (!res || !pages || res->pages || res->pipe_resource)
++      return -EINVAL;
++
++   res->pages = pages;
++   res->pages_size = size;
++   res->pages_release = release;
++   res->pages_opaque = opaque;
++   return 0;
++}
++
+ int virgl_renderer_submit_cmd(void *buffer,
+                               int ctx_id,
+                               int ndw)
+@@ -301,6 +318,8 @@
+    if (((uintptr_t)buffer & 3) != 0)
+       return EFAULT;
+ 
++   /* pictures kept in shared pages may have changed since the last commands */
++   vrend_renderer_pages_changed();
+    return ctx->submit_cmd(ctx, buffer, (uint32_t)ndw * sizeof(uint32_t));
+ }
+ 
+--- a/src/virglrenderer.h	2026-12-12 16:48:12
++++ b/src/virglrenderer.h	2026-12-12 17:12:08
+@@ -420,6 +420,17 @@
+ VIRGL_EXPORT int
+ virgl_renderer_resource_create_blob(const struct virgl_renderer_resource_create_blob_args *args);
+ 
++/* Memory the embedder already has mapped for a resource whose contents it keeps,
++ * so that a context using the resource as a picture can read it from there.
++ * `release` is called once, when the renderer is done with the pages.
++ */
++typedef void (*virgl_renderer_release_pages)(void *opaque);
++VIRGL_EXPORT int virgl_renderer_resource_set_pages(uint32_t res_handle,
++                                                   const void *pages,
++                                                   uint64_t size,
++                                                   virgl_renderer_release_pages release,
++                                                   void *opaque);
++
+ VIRGL_EXPORT int virgl_renderer_resource_map(uint32_t res_handle, void **map, uint64_t *out_size);
+ 
+ VIRGL_EXPORT int virgl_renderer_resource_unmap(uint32_t res_handle);
+--- a/src/vrend/vrend_renderer.c	2026-12-12 16:48:12
++++ b/src/vrend/vrend_renderer.c	2026-12-12 17:12:08
+@@ -5231,6 +5231,40 @@
+    }
+ }
+ 
++static uint64_t pages_epoch = 1;
++
++void vrend_renderer_pages_changed(void)
++{
++   pages_epoch++;
++}
++
++/* Fill a shared picture's texture from its pages, once for each lot of commands. */
++static void vrend_resource_read_pages(struct vrend_resource *res)
++{
++   if (!res->pages || res->pages_read == pages_epoch)
++      return;
++   res->pages_read = pages_epoch;
++
++   const struct vrend_format_table *format = &tex_conv_table[res->base.format];
++   GLint bound = 0, row_length = 0, alignment = 0, buffer = 0;
++   glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
++   glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row_length);
++   glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
++   glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &buffer);
++
++   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
++   glBindTexture(GL_TEXTURE_2D, res->gl_id);
++   glPixelStorei(GL_UNPACK_ROW_LENGTH, res->pages_stride / util_format_get_blocksize(res->base.format));
++   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
++   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, res->base.width0, res->base.height0,
++                   format->glformat, format->gltype, res->pages);
++
++   glBindTexture(GL_TEXTURE_2D, bound);
++   glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
++   glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
++   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
++}
++
+ static GLuint vrend_draw_bind_samplers_shader(struct vrend_sub_context *sub_ctx,
+                                               int shader_type,
+                                               GLuint next_sampler_id)
+@@ -5246,6 +5280,11 @@
+       int i = u_bit_scan(&mask);
+       struct vrend_sampler_view *tview = shader_view->views[i];
+ 
++      if (tview && tview->texture && tview->texture->pages) {
++         glActiveTexture(GL_TEXTURE0 + next_sampler_id);
++         vrend_resource_read_pages(tview->texture);
++      }
++
+       if ((dirty & (1 << i)) && tview) {
+          glActiveTexture(GL_TEXTURE0 + next_sampler_id);
+          glUniform1i(sprog->sampler_locs[shader_type][sampler_index], next_sampler_id);
+@@ -8914,6 +8953,8 @@
+    if (res->rbo_id) {
+       glDeleteRenderbuffers(1, &res->rbo_id);
+    }
++   if (res->pages_release)
++      res->pages_release(res->pages_opaque);
+ 
+    if (has_bit(res->storage_bits, VREND_STORAGE_GL_MEMOBJ)) {
+       glDeleteMemoryObjectsEXT(1, &res->memobj);
+@@ -10668,6 +10709,8 @@
+       return;
+ 
+    src_res = vrend_renderer_ctx_res_lookup(ctx, src_handle);
++   if (src_res)
++      vrend_resource_read_pages(src_res);
+    dst_res = vrend_renderer_ctx_res_lookup(ctx, dst_handle);
+ 
+    if (!src_res) {
+@@ -11199,6 +11242,8 @@
+    struct vrend_resource *src_res, *dst_res;
+    int src_width, src_height, dst_width, dst_height;
+    src_res = vrend_renderer_ctx_res_lookup(ctx, src_handle);
++   if (src_res)
++      vrend_resource_read_pages(src_res);
+    dst_res = vrend_renderer_ctx_res_lookup(ctx, dst_handle);
+ 
+    if (!src_res) {
+@@ -13341,6 +13386,47 @@
+    return NULL;
+ }
+ 
++/* A texture for memory the embedder mapped. Everything about its shape comes
++ * from the guest, so all of it is checked against the size of the pages. */
++static struct vrend_resource *
++vrend_resource_from_pages(const struct vrend_renderer_resource_create_args *create_args,
++                          const struct vrend_renderer_resource_set_type_args *args,
++                          struct virgl_resource *res)
++{
++   const uint64_t width = args->width, height = args->height;
++   const uint64_t stride = args->plane_strides[0], offset = args->plane_offsets[0];
++   if (args->format >= VIRGL_FORMAT_MAX_EXTENDED || util_format_is_compressed(args->format) ||
++       util_format_is_depth_or_stencil(args->format) ||
++       !tex_conv_table[args->format].internalformat)
++      return NULL;
++   const uint64_t bpp = util_format_get_blocksize(args->format);
++   if (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8)
++      return NULL;
++
++   if (args->plane_count != 1 || !width || !height || width > 16384 ||
++       height > 16384 || stride % bpp || stride < width * bpp || stride > 16384 * 8 ||
++       offset % bpp || offset > res->pages_size ||
++       stride * (height - 1) + width * bpp > res->pages_size - offset)
++      return NULL;
++
++   struct vrend_resource *gr = vrend_resource_create(create_args);
++   if (!gr)
++      return NULL;
++   if (vrend_resource_alloc_texture(gr, gr->base.format, NULL)) {
++      FREE(gr);
++      return NULL;
++   }
++
++   gr->pages = (const uint8_t *)res->pages + offset;
++   gr->pages_stride = stride;
++   gr->pages_release = res->pages_release;
++   gr->pages_opaque = res->pages_opaque;
++   /* the texture holds them from here on */
++   res->pages_release = NULL;
++   res->pages = NULL;
++   return gr;
++}
++
+ int
+ vrend_renderer_pipe_resource_set_type(struct vrend_context *ctx,
+                                       uint32_t res_id,
+@@ -13388,6 +13474,15 @@
+          .flags = 0,
+       };
+       struct vrend_resource *gr;
++
++      if (res->pages) {
++         gr = vrend_resource_from_pages(&create_args, args, res);
++         if (!gr)
++            return EINVAL;
++         res->pipe_resource = &gr->base;
++         vrend_ctx_resource_insert(ctx->res_hash, res->res_id, gr);
++         return 0;
++      }
+ 
+       if (res->fd_type != VIRGL_RESOURCE_FD_DMABUF)
+          return EINVAL;
+--- a/src/vrend/vrend_renderer.h	2026-12-12 16:48:12
++++ b/src/vrend/vrend_renderer.h	2026-12-12 17:12:08
+@@ -115,6 +115,14 @@
+    uint32_t blob_id;
+    struct list_head head;
+    bool is_imported;
++
++   /* A picture read from shared pages: where its rows are, how far apart, and
++    * when it was last read. */
++   const uint8_t *pages;
++   uint32_t pages_stride;
++   uint64_t pages_read;
++   void (*pages_release)(void *opaque);
++   void *pages_opaque;
+ };
+ 
+ #define VIRGL_TEXTURE_NEED_SWIZZLE        (1 << 0)
+@@ -506,6 +514,7 @@
+                                                      int res_handle);
+ 
+ void vrend_renderer_resource_destroy(struct vrend_resource *res);
++void vrend_renderer_pages_changed(void);
+ 
+ static inline void
+ vrend_resource_reference(struct vrend_resource **ptr, struct vrend_resource *tex)
