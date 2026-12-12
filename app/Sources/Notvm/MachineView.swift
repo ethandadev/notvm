@@ -57,6 +57,10 @@ struct MachineView: View {
                         ForEach(ScreenSize.all) { Text($0.label).tag($0) }
                     }
                     Toggle("Sound", isOn: $machine.sound)
+                    Toggle("Microphone (the machine can hear you)", isOn: flag(\.microphone))
+                        .disabled(!machine.sound)
+                    Toggle("Camera (the machine can see you)", isOn: flag(\.camera))
+                        .disabled(!machine.hasUSB)
                     Toggle("Start in full screen", isOn: flag(\.fullScreen))
                     Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
                     if machine.system != .windows {
