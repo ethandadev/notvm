@@ -76,7 +76,7 @@ struct BluetoothView: View {
                     HStack {
                         Image(systemName: device.symbol).frame(width: 22)
                         Text(device.name)
-                        if device.connected { Text("Connected").font(.caption).foregroundStyle(.green) }
+                        if device.connected { Text("Connected").font(.caption).foregroundStyle(.secondary) }
                         Spacer()
                         if bluetooth.busy.contains(device.id) {
                             ProgressView().controlSize(.small)

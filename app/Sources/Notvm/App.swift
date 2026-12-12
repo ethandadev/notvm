@@ -170,7 +170,10 @@ struct ContentView: View {
                             Spacer()
                             if library.running.contains(machine.id) {
                                 let paused = library.statuses[machine.id]?.paused == true
-                                Circle().fill(paused ? .orange : .green).frame(width: 7, height: 7)
+                                // A shape as well as a colour tells the two apart.
+                                Image(systemName: paused ? "pause.fill" : "play.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(paused ? .orange : .green)
                                     .accessibilityLabel(paused ? "Paused" : "Running")
                             }
                         }
