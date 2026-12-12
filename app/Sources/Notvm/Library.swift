@@ -267,21 +267,31 @@ final class Library {
 
     /// Take a machine off the list. Its disk stays where it is, unless the app made it and `trash` is asked for.
     func remove(_ id: UUID, trash: Bool = false) {
-        guard !running.contains(id), let machine = machines.first(where: { $0.id == id }) else { return }
+        // Not while its disk is being copied or restored, which would put the disk back.
+        guard !running.contains(id), !busy.contains(id), let machine = machines.first(where: { $0.id == id }) else {
+            return
+        }
         if trash && owns(machine) {
             do {
                 // The disk, and what is kept beside it.
-                try? FileManager.default.removeItem(at: picture(of: id))
-                for suffix in ["", ".nvram", ".tpm", ".suspend", ".snapshots"] {
-                    let file = URL(fileURLWithPath: machine.disk + suffix)
-                    if FileManager.default.fileExists(atPath: file.path) {
-                        try FileManager.default.trashItem(at: file, resultingItemURL: nil)
-                    }
+                if FileManager.default.fileExists(atPath: machine.disk) {
+                    try FileManager.default.trashItem(at: URL(fileURLWithPath: machine.disk), resultingItemURL: nil)
                 }
             } catch {
                 problem = "Could not move the disk to the Trash: \(error.localizedDescription)"
                 return
             }
+        }
+        if trash && owns(machine) {
+            // With the disk gone, what was kept beside it follows. One that will not go is no reason to stay listed.
+            for suffix in [".nvram", ".tpm", ".suspend", ".snapshots"] {
+                try? FileManager.default.trashItem(
+                    at: URL(fileURLWithPath: machine.disk + suffix), resultingItemURL: nil)
+            }
+        }
+        // What the app itself kept about it: its screen, console, traffic and names.
+        for kept in [picture(of: id), log(of: id), capture(of: id), identityFile(of: id)] {
+            try? FileManager.default.removeItem(at: kept)
         }
         machines.removeAll { $0.id == id }
         if page == .machine(id) { page = machines.first.map { .machine($0.id) } }

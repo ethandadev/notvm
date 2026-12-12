@@ -36,7 +36,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var library: Library?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let library, !library.running.isEmpty else { return .terminateNow }
+        guard let library else { return .terminateNow }
+        if !library.busy.isEmpty || !library.downloads.active.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = library.busy.isEmpty ? "A download is not finished" : "A disk is still being copied"
+            alert.informativeText = library.busy.isEmpty
+                ? "Quitting stops it, and it starts from the beginning next time."
+                : "Quitting now can leave a copy that is not listed, or a machine that is half restored."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Quit Anyway")
+            if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
+        }
+        guard !library.running.isEmpty else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = library.running.count == 1 ? "A machine is running" : "Machines are running"
         alert.informativeText = "Shut down asks the system inside to turn itself off, and quits once it has."

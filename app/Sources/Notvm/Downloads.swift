@@ -13,6 +13,8 @@ final class Downloads {
 
     private(set) var states: [String: State] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
+    /// The installers being fetched.
+    var active: [String] { Array(tasks.keys) }
 
     func start(_ installer: Installer, into library: Library) {
         guard tasks[installer.id] == nil else { return }
