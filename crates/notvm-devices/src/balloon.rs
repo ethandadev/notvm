@@ -46,6 +46,6 @@ fn take_reports(shared: &Mutex<Shared>, q: usize) {
         for &(address, len) in &request.reply {
             ram.release(address, len as usize);
         }
-        shared.lock().unwrap().complete(q, request.head, &[], &[]);
+        shared.lock().unwrap().complete(q, &request, &[]);
     }
 }

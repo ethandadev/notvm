@@ -52,7 +52,7 @@ pub fn new(
                 let Some(request) = shared.lock().unwrap().take(q) else { break };
                 let room = request.reply.iter().map(|&(_, len)| len as usize).sum();
                 let answer = server.handle(&request.bytes, room);
-                shared.lock().unwrap().complete(q, request.head, &request.reply, &answer);
+                shared.lock().unwrap().complete(q, &request, &answer);
             }
         }
     });

@@ -36,6 +36,8 @@ const EMPTY_QUEUE: Queue =
 /// A request taken off a queue.
 pub struct Request {
     pub head: u16,
+    /// How many times the device had been reset when this was taken.
+    generation: u32,
     pub bytes: Vec<u8>,
     /// Guest buffers the reply goes into.
     pub reply: Vec<(u64, u32)>,
@@ -51,6 +53,8 @@ pub struct Shared {
     line: Box<dyn Fn(bool) + Send>,
     /// The machine is being saved: nothing more is taken, and nothing is handed back.
     frozen: bool,
+    /// Counts resets, so that an answer to a request from before one is not written into the queues set up after.
+    generation: u32,
 }
 
 impl Shared {
@@ -99,17 +103,17 @@ impl Shared {
             }
             i = u16::from_le_bytes([d[14], d[15]]);
         }
-        Some(Request { head, bytes, reply })
+        Some(Request { head, generation: self.generation, bytes, reply })
     }
 
-    /// Give request `head` of queue `q` back to the guest, with its reply, and interrupt it.
-    pub fn complete(&mut self, q: usize, head: u16, buffers: &[(u64, u32)], mut data: &[u8]) {
-        if self.frozen {
+    /// Give a request of queue `q` back to the guest, with its reply, and interrupt it.
+    pub fn complete(&mut self, q: usize, request: &Request, mut data: &[u8]) {
+        if self.frozen || request.generation != self.generation {
             return;
         }
         let queue = self.queues[q];
         let total = data.len();
-        for &(address, len) in buffers {
+        for &(address, len) in &request.reply {
             let n = data.len().min(len as usize);
             if n > 0 && self.ram.contains(address, n) {
                 self.ram.write(address, &data[..n]);
@@ -119,7 +123,7 @@ impl Shared {
         let written = (total - data.len()) as u32;
         let slot = queue.used.wrapping_add(4 + (queue.next_used % queue.size) as u64 * 8);
         if self.ram.contains(slot, 8) && self.ram.contains(queue.used, 4) {
-            self.ram.write(slot, &(head as u32).to_le_bytes());
+            self.ram.write(slot, &(request.head as u32).to_le_bytes());
             self.ram.write(slot.wrapping_add(4), &written.to_le_bytes());
             // The entry must be visible before the index that publishes it.
             std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
@@ -214,6 +218,7 @@ impl VirtioPci {
             isr: 0,
             line,
             frozen: false,
+            generation: 0,
         }));
         let (kick, doorbell) = channel();
         let pci = VirtioPci {
@@ -239,6 +244,7 @@ impl VirtioPci {
     fn reset(&mut self) {
         let mut shared = self.shared.lock().unwrap();
         shared.queues.fill(EMPTY_QUEUE);
+        shared.generation = shared.generation.wrapping_add(1);
         shared.isr = 0;
         (shared.line)(false);
         drop(shared);
@@ -404,6 +410,7 @@ mod tests {
                 isr: 0,
                 line: Box::new(|_| {}),
                 frozen: false,
+                generation: 0,
             };
             let size = 1 << rng.below(11);
             let (desc, avail, used) = (rng.value(), rng.value(), rng.value());
@@ -412,8 +419,43 @@ mod tests {
                 let Some(request) = shared.take(1) else { break };
                 let length = rng.below(4096) as usize;
                 let reply = rng.bytes(length);
-                shared.complete(1, request.head, &request.reply, &reply);
+                shared.complete(1, &request, &reply);
             }
         }
+    }
+
+    #[test]
+    fn an_answer_from_before_a_reset_goes_nowhere() {
+        let (mut pci, shared, _doorbell) = VirtioPci::new(
+            Device {
+                pci_device: 0x1045,
+                class: 0,
+                features: 0,
+                queues: 1,
+                max_request: 64,
+                config: Vec::new(),
+                extra: None,
+            },
+            Rng::new(1).ram(),
+            Box::new(|_| {}),
+        );
+        let ring = |shared: &mut Shared| {
+            let base = shared.ram.base;
+            shared.ram.write(base, &[0; 0x1000]);
+            // One request waiting, in descriptor 0.
+            shared.ram.write(base + 0x102, &1u16.to_le_bytes());
+            shared.queues[0] =
+                Queue { size: 4, ready: true, desc: base, avail: base + 0x100, used: base + 0x200, ..EMPTY_QUEUE };
+        };
+        ring(&mut shared.lock().unwrap());
+        let old = shared.lock().unwrap().take(0).unwrap();
+        pci.reset();
+        ring(&mut shared.lock().unwrap());
+        let mut shared = shared.lock().unwrap();
+        shared.complete(0, &old, &[]);
+        assert_eq!(shared.u16_at(shared.ram.base + 0x202), 0);
+        let new = shared.take(0).unwrap();
+        shared.complete(0, &new, &[]);
+        assert_eq!(shared.u16_at(shared.ram.base + 0x202), 1);
     }
 }
