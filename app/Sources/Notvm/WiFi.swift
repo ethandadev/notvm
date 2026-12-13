@@ -32,7 +32,18 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
         location.delegate = self
     }
 
+    /// Set for pictures of the app: the Mac's own Wi-Fi is neither asked about nor changed.
+    @ObservationIgnored var stillLife = false
+
+    /// Show these, for a picture of the app.
+    func pose(on: Bool, current: String?, networks: [(name: String, signal: Int, secured: Bool)], namesAllowed: Bool) {
+        stillLife = true
+        (self.on, self.current, self.namesAllowed) = (on, current, namesAllowed)
+        self.networks = networks.map { Network(name: $0.name, signal: $0.signal, secured: $0.secured, handle: CWNetwork()) }
+    }
+
     func appear() {
+        guard !stillLife else { return }
         if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
         refresh()
         scan()
@@ -46,6 +57,7 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
     }
 
     func refresh() {
+        guard !stillLife else { return }
         let status = location.authorizationStatus
         namesAllowed = status == .authorizedAlways
         available = interface != nil
@@ -54,7 +66,7 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
     }
 
     func scan() {
-        guard on, !busy else { return }
+        guard on, !busy, !stillLife else { return }
         busy = true
         Task.detached {
             let result = Result { try CWWiFiClient.shared().interface()?.scanForNetworks(withName: nil) ?? [] }
@@ -114,6 +126,11 @@ struct WiFiView: View {
     @Environment(WiFi.self) private var wifi
     @State private var joining: WiFi.Network?
     @State private var password = ""
+
+    /// `joining` opens with the password asked for, as in a picture of the app.
+    init(joining: WiFi.Network? = nil) {
+        _joining = State(initialValue: joining)
+    }
 
     var body: some View {
         @Bindable var wifi = wifi

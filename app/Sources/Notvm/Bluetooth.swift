@@ -11,7 +11,8 @@ final class Bluetooth {
         let name: String
         let symbol: String
         let connected: Bool
-        let handle: IOBluetoothDevice
+        /// Nil only in a picture of the app.
+        let handle: IOBluetoothDevice?
     }
 
     private(set) var on = false
@@ -19,7 +20,19 @@ final class Bluetooth {
     private(set) var busy: Set<String> = []
     var problem: String?
 
+    /// Set for pictures of the app: the Mac's own Bluetooth is neither asked about nor changed.
+    @ObservationIgnored var stillLife = false
+
+    /// Show these, for a picture of the app.
+    func pose(on: Bool, devices: [(name: String, symbol: String, connected: Bool)], busy: Set<String> = []) {
+        stillLife = true
+        self.on = on
+        self.devices = devices.map { Device(id: $0.name, name: $0.name, symbol: $0.symbol, connected: $0.connected, handle: nil) }
+        self.busy = busy
+    }
+
     func refresh() {
+        guard !stillLife else { return }
         on = IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateON
         let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
         devices = paired.map { device in
@@ -40,9 +53,10 @@ final class Bluetooth {
     }
 
     func toggle(_ device: Device) {
+        guard let handle = device.handle else { return }
         busy.insert(device.id)
         // Both calls block until the device answers or times out.
-        let handle = device.handle, id = device.id, name = device.name, connected = device.connected
+        let id = device.id, name = device.name, connected = device.connected
         Task.detached {
             let status = connected ? handle.closeConnection() : handle.openConnection()
             await self.done(id, name: name, failed: status != kIOReturnSuccess)

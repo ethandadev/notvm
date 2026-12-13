@@ -89,6 +89,13 @@ struct MachineView: View {
             }
         }
         .navigationTitle(machine.name)
+        .task {
+            // For a picture of the app: the form has to show the bigger size before it can ask about it.
+            guard case .grow(let gigabytes) = library.asked else { return }
+            biggerDisk = gigabytes
+            try? await Task.sleep(for: .milliseconds(300))
+            growing = true
+        }
         .onChange(of: machine) { _, changed in library.update(changed) }
         // Changes made elsewhere, such as on resume or from the command palette, show here.
         .onChange(of: library.machines.first { $0.id == machine.id }) { _, listed in

@@ -36,9 +36,18 @@ final class Downloads {
     /// Whether what an address says can be believed: the checksums are only worth as much as the way they came.
     @ObservationIgnored var trusts: (URL) -> Bool = { $0.scheme == "https" }
 
+    /// Set for pictures of the app: nothing is looked for or fetched.
+    @ObservationIgnored var stillLife = false
+
+    /// Show `installer` as `state`, for a picture of the app.
+    func pose(_ installer: Installer, _ state: State?) {
+        stillLife = true
+        states[installer.id] = state
+    }
+
     /// Find the newest image and how large it is. Nothing of the image is fetched.
     func find(_ installer: Installer, into library: Library) {
-        guard tasks[installer.id] == nil else { return }
+        guard tasks[installer.id] == nil, !stillLife else { return }
         run(installer, .finding) { [self] in
             states[installer.id] = .offered(try await offer(installer, with: library.macBinary, into: library.installers))
         }
@@ -46,7 +55,7 @@ final class Downloads {
 
     /// Fetch what `find` offered, make a machine with a disk of `gigabytes` and start its installer.
     func download(_ installer: Installer, into library: Library, name: String? = nil, gigabytes: Int? = nil) {
-        guard tasks[installer.id] == nil, case .offered(let offer) = states[installer.id] else { return }
+        guard tasks[installer.id] == nil, !stillLife, case .offered(let offer) = states[installer.id] else { return }
         run(installer, offer.kept ? .checking : .fetching(0)) { [self] in
             let file = try await fetch(offer, of: installer, into: library.installers)
             states[installer.id] = nil

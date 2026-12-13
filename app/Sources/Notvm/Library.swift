@@ -105,6 +105,18 @@ final class Library {
     }
     /// The list on disk could be neither read nor set aside, so saving would write over it.
     private var listIsKept = false
+    /// Set for pictures of the app, whose machines are made up: none is asked how it is, and no tool is run.
+    @ObservationIgnored var stillLife = false
+    /// A question a picture of the app has already been asked, which the page that asks it opens with.
+    @ObservationIgnored var asked: Asked?
+
+    /// The questions that are asked on a machine's page rather than on the window.
+    enum Asked: Equatable {
+        case discardSavedState
+        case restore(String)
+        case delete(String)
+        case grow(gigabytes: Int)
+    }
 
     init() {
         let environment = ProcessInfo.processInfo.environment
@@ -419,6 +431,7 @@ final class Library {
 
     /// What is plugged into the Mac's USB ports, for handing to a machine.
     func usbDevices() async -> [USBDevice] {
+        guard !stillLife else { return [] }
         let binary = binary
         return await Task.detached {
             let process = Process()
@@ -435,6 +448,7 @@ final class Library {
     }
 
     func loadSnapshots(_ machine: Machine) async {
+        guard !stillLife else { return }
         // The disk of a running machine is locked, and the list does not need it.
         let list = await snapshot([machine.disk, "list"]) ?? ""
         snapshots[machine.id] = list.split(separator: "\n").map(String.init)
@@ -688,7 +702,7 @@ final class Library {
     /// Ask each running machine for a small picture of its screen, away from the main thread.
     private func takePictures() {
         let wanted = machines.filter { statuses[$0.id] != nil }.map { ($0.id, $0.disk, picture(of: $0.id)) }
-        guard !wanted.isEmpty, !picturing else { return }
+        guard !wanted.isEmpty, !picturing, !stillLife else { return }
         picturing = true
         Task {
             let taken = await Task.detached {
@@ -1202,7 +1216,7 @@ final class Library {
 
     /// Ask every machine whether it is running, away from the main thread: one that has hung must not freeze the app.
     private func poll() async {
-        guard !polling else { return }
+        guard !polling, !stillLife else { return }
         polling = true
         defer { polling = false }
         let asked = machines.map { ($0.id, $0.disk) }
@@ -1271,5 +1285,40 @@ final class Library {
             ).replacingOccurrences(of: "\r", with: "")
             if consoles[id] != plain { consoles[id] = plain }
         }
+    }
+}
+
+// MARK: - Pictures of the app
+
+extension Library {
+    /// What a made-up machine is doing, for a picture of the app.
+    struct Pose {
+        var running = false
+        var paused = false
+        /// The last minute of use, oldest first.
+        var usage: [Usage] = []
+        var since: Date?
+        var picture: NSImage?
+        var console: String?
+        var snapshots: [String]?
+        var busy = false
+        var suspending = false
+    }
+
+    /// Show `id` as doing what `pose` says. Only for a library whose `stillLife` is set, which nothing then undoes.
+    func pose(_ id: UUID, _ pose: Pose) {
+        precondition(stillLife, "a library that watches real machines is not posed")
+        if pose.running {
+            running.insert(id)
+            statuses[id] = Control.Status("\(pose.paused ? "paused" : "running") 0 -")
+            usage[id] = pose.usage.last
+            history[id] = pose.usage
+            since[id] = pose.since
+        }
+        pictures[id] = pose.picture
+        consoles[id] = pose.console
+        snapshots[id] = pose.snapshots
+        if pose.busy { busy.insert(id) }
+        if pose.suspending { suspending.insert(id) }
     }
 }

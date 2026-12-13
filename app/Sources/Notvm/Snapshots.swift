@@ -34,6 +34,13 @@ struct SnapshotsView: View {
             .disabled(locked)
         }
         .task { await library.loadSnapshots(machine) }
+        .onAppear {
+            switch library.asked {
+            case .restore(let name): restoring = name
+            case .delete(let name): deleting = name
+            default: break
+            }
+        }
         .confirmationDialog(
             "Go back to “\(restoring ?? "")”?",
             isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })

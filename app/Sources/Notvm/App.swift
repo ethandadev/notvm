@@ -35,29 +35,41 @@ struct NotvmApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var library: Library?
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let library else { return .terminateNow }
-        if !library.busy.isEmpty || !library.downloads.active.isEmpty {
-            let alert = NSAlert()
-            alert.messageText = library.busy.isEmpty
-                ? String(localized: "A download is not finished") : String(localized: "A disk is still being copied")
-            alert.informativeText = library.busy.isEmpty
-                ? String(localized: "Quitting stops it, and it starts from the beginning next time.")
-                : String(localized: "Quitting now can leave a copy that is not listed, or a machine that is half restored.")
-            alert.addButton(withTitle: String(localized: "Cancel"))
-            alert.addButton(withTitle: String(localized: "Quit Anyway"))
-            if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
-        }
-        guard !library.running.isEmpty else { return .terminateNow }
+    /// Quitting while a disk is being copied, or an installer fetched.
+    static func unfinishedAlert(copying: Bool) -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = library.running.count == 1
-            ? String(localized: "A machine is running") : String(localized: "Machines are running")
+        alert.messageText = copying
+            ? String(localized: "A disk is still being copied") : String(localized: "A download is not finished")
+        alert.informativeText = copying
+            ? String(localized: "Quitting now can leave a copy that is not listed, or a machine that is half restored.")
+            : String(localized: "Quitting stops it, and it starts from the beginning next time.")
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Quit Anyway"))
+        return alert
+    }
+
+    /// Quitting while machines are running.
+    static func runningAlert(count: Int) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? String(localized: "A machine is running") : String(localized: "Machines are running")
         alert.informativeText = String(localized: """
             Shut down asks the system inside to turn itself off, and quits once it has.
             """)
         alert.addButton(withTitle: String(localized: "Shut Down and Quit"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         alert.addButton(withTitle: String(localized: "Leave Running"))
+        return alert
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let library else { return .terminateNow }
+        if !library.busy.isEmpty || !library.downloads.active.isEmpty {
+            if Self.unfinishedAlert(copying: !library.busy.isEmpty).runModal() == .alertFirstButtonReturn {
+                return .terminateCancel
+            }
+        }
+        guard !library.running.isEmpty else { return .terminateNow }
+        let alert = Self.runningAlert(count: library.running.count)
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             library.running.forEach { library.shutDown($0) }
@@ -238,7 +250,7 @@ struct ContentView: View {
                             }
                         }
                         .tag(Page.machine(machine.id))
-                        .contextMenu { menu(for: machine) }
+                        .contextMenu { MachineMenu(machine: machine) }
                     }
                     .onMove { library.move($0, to: $1) }
                 }
@@ -364,8 +376,25 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
-    private func menu(for machine: Machine) -> some View {
+    private var empty: some View {
+        ContentUnavailableView {
+            Label("No machine", systemImage: "desktopcomputer")
+        } description: {
+            Text("Make a new machine, or drop a disk image or an installer here.")
+        } actions: {
+            Button("New Machine…") { library.creating = true }
+            Button("Use an Existing Disk…") { library.adding = true }
+            Button("Get an Installer…") { library.page = .installers }
+        }
+    }
+}
+
+/// What a machine's row in the sidebar offers when it is right-clicked.
+struct MachineMenu: View {
+    @Environment(Library.self) private var library
+    let machine: Machine
+
+    var body: some View {
         let running = library.running.contains(machine.id)
         if running {
             Button("Shut Down") { library.shutDown(machine.id) }
@@ -391,18 +420,6 @@ struct ContentView: View {
         Divider()
         Button("Remove…", role: .destructive) { library.removing = machine }
             .disabled(running || library.busy.contains(machine.id))
-    }
-
-    private var empty: some View {
-        ContentUnavailableView {
-            Label("No machine", systemImage: "desktopcomputer")
-        } description: {
-            Text("Make a new machine, or drop a disk image or an installer here.")
-        } actions: {
-            Button("New Machine…") { library.creating = true }
-            Button("Use an Existing Disk…") { library.adding = true }
-            Button("Get an Installer…") { library.page = .installers }
-        }
     }
 }
 

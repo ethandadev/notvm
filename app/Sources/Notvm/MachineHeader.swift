@@ -32,6 +32,7 @@ struct MachineHeader: View {
         .animation(still ? nil : .flow, value: paused)
         .animation(still ? nil : .flow, value: suspended)
         .background { Glow(machine: machine) }
+        .onAppear { if library.asked == .discardSavedState { discarding = true } }
         .confirmationDialog("Discard the saved state of “\(machine.name)”?", isPresented: $discarding) {
             Button("Discard", role: .destructive) { library.discardSavedState(of: machine) }
         } message: {
