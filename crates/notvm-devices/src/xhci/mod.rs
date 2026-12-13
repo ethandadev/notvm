@@ -1673,17 +1673,29 @@ mod tests {
         put(&ram, ep0 + 16, &[ev as u32, (ev >> 32) as u32, 18, 3 << 10 | 1 << 16 | 1]);
         put(&ram, ep0 + 32, &[0, 0, 0, 4 << 10 | 1 << 5 | 1]);
         x.bar_write(0, DB + 4, 4, 1);
-        std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(device.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // The request is made on a thread of its own, which a busy machine may not run for a while.
+        let made = || device.0.load(std::sync::atomic::Ordering::SeqCst);
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while made() == 0 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(made(), 1);
+        // And once it is over, it is not made again.
+        assert!(x.settle(Duration::from_secs(10)), "the endpoint goes quiet");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(made(), 1);
     }
 
     /// A device of the host's that does whatever it likes: moves some bytes, more than asked, or none, stalls, fails.
-    struct Fickle(std::sync::atomic::AtomicU64);
+    struct Fickle(u64);
 
     impl Fickle {
-        fn outcome(&self, data: &mut [u8]) -> Outcome {
-            use std::sync::atomic::Ordering;
-            let mut rng = crate::fuzz::Rng::new(self.0.fetch_add(1, Ordering::Relaxed));
+        /// What to do is drawn from the request itself, not from the order requests arrive in from the endpoints'
+        /// threads, so that a seed that fails fails again.
+        fn outcome(&self, request: &[u8], data: &mut [u8]) -> Outcome {
+            let words = request.iter().chain(data.iter()).map(|&b| b as u64).chain([data.len() as u64]);
+            let hash = words.fold(self.0, |h, w| (h ^ w).wrapping_mul(0x100_0000_01b3));
+            let mut rng = crate::fuzz::Rng::new(hash);
             data.iter_mut().for_each(|b| *b = rng.below(256) as u8);
             match rng.below(4) {
                 0 => Outcome::Stall,
@@ -1697,11 +1709,11 @@ mod tests {
         fn speed(&self) -> Speed {
             Speed::High
         }
-        fn control(&self, _: [u8; 8], data: &mut [u8]) -> Outcome {
-            self.outcome(data)
+        fn control(&self, setup: [u8; 8], data: &mut [u8]) -> Outcome {
+            self.outcome(&setup, data)
         }
-        fn transfer(&self, _: u8, _: bool, data: &mut [u8], _: &dyn Fn() -> bool) -> Outcome {
-            self.outcome(data)
+        fn transfer(&self, endpoint: u8, interrupt: bool, data: &mut [u8], _: &dyn Fn() -> bool) -> Outcome {
+            self.outcome(&[endpoint, interrupt as u8], data)
         }
     }
 
@@ -1719,12 +1731,22 @@ mod tests {
             BASE + 0x10000 + k * 0x1000
         }
         const CMD_TRBS: u64 = 255;
+        // The threads of the host's device still run as they are scheduled: name the seed of a failure.
+        struct Seed(u64);
+        impl Drop for Seed {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    eprintln!("survives_any_command_or_transfer failed with seed {}", self.0);
+                }
+            }
+        }
         for seed in 0..100 {
+            let _seed = Seed(seed);
             let mut rng = Rng::new(seed);
             let ram = rng.ram();
             let (mut x, input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
             if seed % 2 == 1 {
-                assert!(x.attach(Arc::new(Fickle(seed.into()))));
+                assert!(x.attach(Arc::new(Fickle(seed))));
             }
             // A place: in memory and where it belongs, mostly; anywhere at all now and then.
             let somewhere = |rng: &mut Rng, usual: fn(u64) -> u64, n: u64| {
