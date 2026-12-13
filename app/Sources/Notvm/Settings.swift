@@ -71,7 +71,7 @@ struct SettingsView: View {
             if let loginProblem {
                 Text(loginProblem).font(.callout).foregroundStyle(.red)
             }
-            Toggle("Show running machines in the menu bar", isOn: $menuBar)
+            Toggle("Show machines in the menu bar", isOn: $menuBar)
             Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
             Toggle("Tell me when a machine stops", isOn: $notify)
             Button("Show the Welcome Again") {
