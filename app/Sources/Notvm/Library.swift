@@ -260,6 +260,25 @@ final class Library {
 
     private var disks: URL { store.deletingLastPathComponent().appendingPathComponent("Disks") }
 
+    /// Make an empty second drive of `gigabytes` for `machine`, in the library's disk folder, and give it to it. It
+    /// takes up room on the Mac only as the machine fills it.
+    func addSecondDisk(to machine: Machine, gigabytes: Int) {
+        guard !busy.contains(machine.id) else { return }
+        try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
+        var file = disks.appendingPathComponent("\(machine.name) data.ndisk")
+        for n in 2... where FileManager.default.fileExists(atPath: file.path) {
+            file = disks.appendingPathComponent("\(machine.name) data \(n).ndisk")
+        }
+        busy.insert(machine.id)
+        Task {
+            defer { busy.remove(machine.id) }
+            guard await tool(["img", "create", file.path, "--size", String(gigabytes)]) != nil,
+                  var changed = machines.first(where: { $0.id == machine.id }) else { return }
+            changed.secondDisk = file.path
+            update(changed)
+        }
+    }
+
     /// Run `notvm snapshot`, which knows what belongs to a machine: its disk, UEFI variables and TPM.
     private func snapshot(_ arguments: [String]) async -> String? {
         await tool(["snapshot"] + arguments)

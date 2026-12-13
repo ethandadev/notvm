@@ -456,3 +456,11 @@ private func arguments(_ machine: Machine) -> [String] {
     machine.system = .linux
     #expect(!arguments(machine).contains("--no-usb-display"))
 }
+
+@Test func aSecondDiskIsLeftOutWhileChangesAreThrownAway() {
+    var machine = Machine(name: "l", system: .linux, disk: "d.img")
+    machine.secondDisk = "data.ndisk"
+    #expect(arguments(machine).firstIndex(of: "--second-disk").map { arguments(machine)[$0 + 1] } == "data.ndisk")
+    machine.disposable = true
+    #expect(!arguments(machine).contains("--second-disk"))
+}

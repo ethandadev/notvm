@@ -22,7 +22,7 @@ struct MachineView: View {
     @State private var choosing: Choice?
     @State private var growing = false
 
-    private enum Choice { case installer, share, profile }
+    private enum Choice { case installer, share, profile, secondDisk }
 
     private var running: Bool { library.running.contains(machine.id) }
     @State private var biggerDisk = 0
@@ -84,6 +84,7 @@ struct MachineView: View {
             switch choice {
             case .share: machine.share = url.path
             case .profile: machine.advanced.profile = url.path
+            case .secondDisk: machine.secondDisk = url.path
             default: machine.installer = url.path
             }
         }
@@ -142,6 +143,17 @@ struct MachineView: View {
                 Section("Extras") {
                     attachment("Installer image", path: machine.installer, choose: .installer) {
                         machine.installer = nil
+                    }
+                    if machine.system != .macos {
+                        attachment("Second disk", path: machine.secondDisk, choose: .secondDisk) {
+                            machine.secondDisk = nil
+                        }
+                        if machine.secondDisk == nil {
+                            Button("Make a new 64 GB second disk") { library.addSecondDisk(to: machine, gigabytes: 64) }
+                                .disabled(running || library.busy.contains(machine.id))
+                        } else if machine.disposable == true {
+                            Text("Left out while changes are thrown away.").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     attachment("Shared folder", path: machine.share, choose: .share) { machine.share = nil }
                     if machine.share != nil {

@@ -54,6 +54,8 @@ struct Machine: Identifiable, Codable, Equatable {
     // Optional, so that a list saved by an earlier version still reads.
     /// An installer image, attached as a USB DVD drive.
     var installer: String?
+    /// A second drive inside the machine, for data. Left out while changes are thrown away, since they would stay.
+    var secondDisk: String?
     /// A folder of the Mac's that the machine can open.
     var share: String?
     var shareWritable: Bool?
@@ -217,6 +219,7 @@ struct Machine: Identifiable, Codable, Equatable {
         if camera == true, hasUSB { args.append("--camera") }
         if system != .windows, !hidden, returnMemory == true { args.append("--balloon") }
         if let installer { args += ["--usb-image", installer] }
+        if let secondDisk, disposable != true { args += ["--second-disk", secondDisk] }
         if let share {
             let writable = shareWritable == true
             // Over the network, which every system can open with what it comes with.
