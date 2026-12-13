@@ -137,16 +137,17 @@ struct GuestScreenView: View {
         case .splash(let maker):
             MakerSplash(maker: maker, size: size)
         case .desktop:
-            desktop
+            desktop(terminal: true)
         case .windows:
-            desktop.overlay { AppWindows(system: screen.system, size: size) }
+            // The terminal is one of the two windows here, at a place of its own, rather than left under them.
+            desktop(terminal: false).overlay { AppWindows(system: screen.system, size: size) }
         }
     }
 
     @ViewBuilder
-    private var desktop: some View {
+    private func desktop(terminal: Bool) -> some View {
         switch screen.system {
-        case .linux: LinuxDesktop(size: size)
+        case .linux: LinuxDesktop(size: size, showsTerminal: terminal)
         case .windows: WindowsDesktop(size: size)
         case .macos: MacDesktop(size: size)
         case .custom: FirmwareScreen(size: size)
@@ -157,6 +158,7 @@ struct GuestScreenView: View {
 /// A desktop with a bar along the top, a terminal, and a dock: Linux as most people first see it.
 private struct LinuxDesktop: View {
     let size: CGSize
+    var showsTerminal = true
 
     var body: some View {
         let h = size.height, w = size.width
@@ -185,8 +187,10 @@ private struct LinuxDesktop: View {
                     .foregroundStyle(.white.opacity(0.92))
                     .padding(.horizontal, w * 0.025)
                 }
-            Terminal(size: CGSize(width: w * 0.5, height: h * 0.42))
-                .position(x: w * 0.36, y: h * 0.42)
+            if showsTerminal {
+                Terminal(system: .linux, size: CGSize(width: w * 0.5, height: h * 0.42))
+                    .position(x: w * 0.36, y: h * 0.42)
+            }
             Capsule()
                 .fill(.black.opacity(0.45))
                 .frame(width: w * 0.34, height: h * 0.085)
@@ -203,33 +207,84 @@ private struct LinuxDesktop: View {
     }
 }
 
-/// A terminal window that has been asked what it runs on.
+/// A terminal window that has been asked what it runs on, in each system's own words.
 private struct Terminal: View {
+    let system: Machine.System
     let size: CGSize
+
+    /// What was typed and what came back. On Windows it asks for the machine's name, which a laptop's own would be.
+    private var lines: (String, String, String) {
+        switch system {
+        case .windows: ("PS C:\\> hostname", "LAPTOP-7Q2K9F", "PS C:\\> ▍")
+        case .macos: ("% uname -m", "arm64", "% ▍")
+        default: ("$ uname -m", "aarch64", "$ ▍")
+        }
+    }
 
     var body: some View {
         let h = size.height
+        let green = Color(hex: 0x8AE68A)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: h * 0.035) {
-                Spacer()
-                ForEach(0..<3, id: \.self) { _ in Circle().fill(.white.opacity(0.28)).frame(width: h * 0.05) }
-            }
-            .padding(.horizontal, h * 0.05)
-            .frame(height: h * 0.14)
-            .background(Color(hex: 0x2B2B30))
+            TitleBar(system: system, height: h * 0.14, dark: true)
             VStack(alignment: .leading, spacing: h * 0.04) {
-                Text(verbatim: "$ uname -m").foregroundStyle(Color(hex: 0x8AE68A))
-                Text(verbatim: "aarch64").foregroundStyle(.white.opacity(0.9))
-                Text(verbatim: "$ ▍").foregroundStyle(Color(hex: 0x8AE68A))
+                Text(verbatim: lines.0).foregroundStyle(green)
+                Text(verbatim: lines.1).foregroundStyle(.white.opacity(0.9))
+                Text(verbatim: lines.2).foregroundStyle(green)
             }
             .font(.system(size: h * 0.1, weight: .medium, design: .monospaced))
+            .lineLimit(1)
             .padding(h * 0.07)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color(hex: 0x161619, opacity: 0.94))
         }
         .frame(width: size.width, height: size.height)
         .clipShape(.rect(cornerRadius: h * 0.05))
+        .overlay(RoundedRectangle(cornerRadius: h * 0.05).strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.35), radius: h * 0.06, y: h * 0.03)
+    }
+}
+
+/// The top of a window as each system draws it: three coloured buttons on the left on a Mac, three glyphs on the right
+/// on Windows, and three quiet dots on the right on Linux.
+private struct TitleBar: View {
+    let system: Machine.System
+    var title: String?
+    let height: Double
+    let dark: Bool
+
+    var body: some View {
+        let ink = dark ? Color.white.opacity(0.28) : Color.black.opacity(0.22)
+        ZStack {
+            if let title {
+                Text(verbatim: title)
+                    .font(.system(size: height * 0.42, weight: .semibold))
+                    .foregroundStyle(dark ? Color.white.opacity(0.6) : Color.black.opacity(0.55))
+            }
+            HStack(spacing: height * 0.25) {
+                switch system {
+                case .macos:
+                    ForEach([0xFF5F57, 0xFEBC2E, 0x28C840] as [UInt32], id: \.self) {
+                        Circle().fill(Color(hex: $0)).frame(width: height * 0.36)
+                    }
+                    Spacer()
+                case .windows:
+                    Spacer()
+                    ForEach(["minus", "square", "xmark"], id: \.self) {
+                        Image(systemName: $0)
+                            .font(.system(size: height * 0.32, weight: .regular))
+                            .foregroundStyle(dark ? Color.white.opacity(0.7) : Color.black.opacity(0.6))
+                            .frame(width: height * 0.6)
+                    }
+                default:
+                    Spacer()
+                    ForEach(0..<3, id: \.self) { _ in Circle().fill(ink).frame(width: height * 0.36) }
+                }
+            }
+            .padding(.horizontal, height * 0.36)
+        }
+        .frame(height: height)
+        .frame(maxWidth: .infinity)
+        .background(dark ? Color(hex: 0x2B2B30) : Color(hex: 0xEDEDF0))
     }
 }
 
@@ -335,7 +390,8 @@ private struct FirmwareScreen: View {
     }
 }
 
-/// Two windows left open, at places of their own, so that it shows when nothing has moved.
+/// Two windows left open, at places of their own, so that it shows when nothing has moved: the same terminal the
+/// earlier steps showed, and a list half done.
 private struct AppWindows: View {
     let system: Machine.System
     let size: CGSize
@@ -343,41 +399,56 @@ private struct AppWindows: View {
     var body: some View {
         let w = size.width, h = size.height
         ZStack(alignment: .topLeading) {
-            window(lines: 6, tint: Color(hex: 0x2F9BFF))
-                .frame(width: w * 0.46, height: h * 0.5)
+            Terminal(system: system, size: CGSize(width: w * 0.46, height: h * 0.5))
                 .offset(x: w * 0.07, y: h * 0.14)
-            window(lines: 4, tint: Color(hex: 0xFF7A59))
-                .frame(width: w * 0.42, height: h * 0.46)
+            NotesWindow(system: system, size: CGSize(width: w * 0.42, height: h * 0.46))
                 .offset(x: w * 0.5, y: h * 0.32)
         }
         .frame(width: w, height: h, alignment: .topLeading)
     }
+}
 
-    private func window(lines: Int, tint: Color) -> some View {
+/// A short list in a plain white window, two of its four things ticked off.
+private struct NotesWindow: View {
+    let system: Machine.System
+    let size: CGSize
+
+    private static let items: [(String, Bool)] = [
+        ("Back up the photos", true), ("Try the new kernel", true), ("Finish the report", false), ("Call the bank", false),
+    ]
+
+    var body: some View {
         let h = size.height
-        return VStack(alignment: .leading, spacing: h * 0.025) {
-            HStack(spacing: h * 0.018) {
-                if system == .macos {
-                    ForEach([0xFF5F57, 0xFEBC2E, 0x28C840] as [UInt32], id: \.self) {
-                        Circle().fill(Color(hex: $0)).frame(width: h * 0.028)
+        let blue = Color(hex: 0x0071E3)
+        VStack(alignment: .leading, spacing: 0) {
+            TitleBar(system: system, title: "Notes", height: h * 0.13, dark: false)
+            VStack(alignment: .leading, spacing: h * 0.05) {
+                Text(verbatim: "This week")
+                    .font(.system(size: h * 0.085, weight: .bold))
+                    .foregroundStyle(.black.opacity(0.85))
+                    .padding(.bottom, h * 0.01)
+                ForEach(Self.items, id: \.0) { item, done in
+                    HStack(spacing: h * 0.04) {
+                        Circle()
+                            .strokeBorder(done ? blue : .black.opacity(0.3), lineWidth: h * 0.008)
+                            .background(Circle().fill(done ? blue : .clear))
+                            .frame(width: h * 0.055)
+                        Text(verbatim: item)
+                            .font(.system(size: h * 0.062))
+                            .foregroundStyle(.black.opacity(done ? 0.4 : 0.75))
+                            .strikethrough(done, color: .black.opacity(0.3))
                     }
                 }
-                Capsule().fill(.black.opacity(0.12)).frame(width: h * 0.16, height: h * 0.022)
-                Spacer()
             }
-            .frame(height: h * 0.05)
-            RoundedRectangle(cornerRadius: h * 0.008).fill(tint.opacity(0.85)).frame(height: h * 0.06)
-            ForEach(0..<lines, id: \.self) { line in
-                Capsule().fill(.black.opacity(0.13))
-                    .frame(width: nil, height: h * 0.018)
-                    .padding(.trailing, CGFloat(line % 3) * h * 0.06)
-            }
-            Spacer(minLength: 0)
+            .lineLimit(1)
+            .padding(h * 0.075)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(.white)
         }
-        .padding(.horizontal, h * 0.03)
-        .padding(.bottom, h * 0.02)
-        .background(.white, in: .rect(cornerRadius: h * 0.025))
-        .shadow(color: .black.opacity(0.3), radius: h * 0.04, y: h * 0.02)
+        .frame(width: size.width, height: size.height)
+        .clipShape(.rect(cornerRadius: h * 0.05))
+        .overlay(RoundedRectangle(cornerRadius: h * 0.05).strokeBorder(.black.opacity(0.16), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.3), radius: h * 0.06, y: h * 0.03)
     }
 }
 
