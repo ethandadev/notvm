@@ -152,6 +152,13 @@ impl Vcpu {
     pub fn set_sys_reg(&self, reg: u16, val: u64) -> Result<(), HvError> {
         check(unsafe { hv_vcpu_set_sys_reg(self.id, reg, val) }, "hv_vcpu_set_sys_reg")
     }
+
+    /// Whether the guest's debug exceptions (breakpoint instructions, single steps, hardware breakpoints and
+    /// watchpoints) come out of `run` rather than going to the guest, as a debugger attached from outside needs.
+    pub fn set_trap_debug_exceptions(&self, on: bool) -> Result<(), HvError> {
+        // SAFETY: our own vCPU, on the thread that owns it.
+        check(unsafe { hv_vcpu_set_trap_debug_exceptions(self.id, on) }, "hv_vcpu_set_trap_debug_exceptions")
+    }
 }
 
 /// In-kernel GICv3. Must be created after the VM and before any vCPU.

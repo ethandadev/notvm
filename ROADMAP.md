@@ -169,7 +169,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   has cargo-fuzz targets for the NAT, NVMe and xHCI, not yet run for long)
 - [ ] Sandboxing the VMM
 - [x] Crash reports: a local text file in `~/Library/Logs/notvm` (tried with a forced panic), offered by the app (the alert's button not tried on screen); nothing is sent
-- [ ] GDB stub
+- [x] GDB stub (`--gdb <port>`: registers, memory, software breakpoints, stepping and Ctrl-C, tried with LLDB;
+  no hardware breakpoints or watchpoints yet)
 - [ ] CI boot tests
 - [ ] Benchmarks page against UTM and Fusion
 - [x] Signed releases and Homebrew install

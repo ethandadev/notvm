@@ -4,14 +4,19 @@
 //! from the host's counter. Otherwise the guest would find that a long time passed between two instructions, and its
 //! watchdogs would report processors that are stuck.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
+/// Who holds the processors. Each lets go only of its own hold, and they run again when nobody holds them.
+pub const USER: u8 = 1;
+/// A debugger stopped at a breakpoint, or asked to stop.
+pub const DEBUGGER: u8 = 2;
+
 #[derive(Default)]
 pub struct Pause {
-    /// Read at every exit, so kept apart from the lock.
-    wanted: AtomicBool,
+    /// Who holds them. Read at every exit, so kept apart from the lock.
+    holders: AtomicU8,
     /// Host counter ticks spent held, in all.
     held: AtomicU64,
     /// When the current hold began.
@@ -22,22 +27,38 @@ pub struct Pause {
 impl Pause {
     /// Ask the processors to stop. They do at their next exit, which the caller has to force.
     pub fn hold(&self, now: u64) {
-        let mut since = self.since.lock().unwrap();
-        since.get_or_insert(now);
-        self.wanted.store(true, Ordering::Release);
+        self.hold_for(now, USER);
     }
 
     pub fn release(&self, now: u64) {
+        self.release_for(now, USER);
+    }
+
+    /// Hold them for `holder`, one of [`USER`] and [`DEBUGGER`].
+    pub fn hold_for(&self, now: u64, holder: u8) {
         let mut since = self.since.lock().unwrap();
+        since.get_or_insert(now);
+        self.holders.fetch_or(holder, Ordering::AcqRel);
+    }
+
+    /// Let go of `holder`'s hold. The time held counts only once nobody holds them any more.
+    pub fn release_for(&self, now: u64, holder: u8) {
+        let mut since = self.since.lock().unwrap();
+        if self.holders.fetch_and(!holder, Ordering::AcqRel) & !holder != 0 {
+            return;
+        }
         if let Some(began) = since.take() {
             self.held.fetch_add(now.saturating_sub(began), Ordering::Release);
         }
-        self.wanted.store(false, Ordering::Release);
         self.released.notify_all();
     }
 
     pub fn is_held(&self) -> bool {
-        self.wanted.load(Ordering::Acquire)
+        self.holders.load(Ordering::Acquire) != 0
+    }
+
+    pub fn is_held_by(&self, holder: u8) -> bool {
+        self.holders.load(Ordering::Acquire) & holder != 0
     }
 
     /// Wait while the processors are held, but not for long: the caller has things to check while it waits, and calls
@@ -83,6 +104,18 @@ mod tests {
         pause.release(1010);
         assert_eq!((pause.offset(), pause.is_held()), (210, false));
         pause.wait(); // not held, so it returns at once
+    }
+
+    #[test]
+    fn each_holder_lets_go_of_its_own_hold() {
+        let pause = Pause::default();
+        pause.hold(100);
+        pause.hold_for(200, DEBUGGER);
+        pause.release(300);
+        assert!(pause.is_held() && pause.is_held_by(DEBUGGER) && !pause.is_held_by(USER));
+        assert_eq!(pause.offset(), 0);
+        pause.release_for(400, DEBUGGER);
+        assert_eq!((pause.offset(), pause.is_held()), (300, false));
     }
 
     #[test]

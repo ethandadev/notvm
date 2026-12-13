@@ -1555,7 +1555,7 @@ mod tests {
     #[test]
     fn survives_anything_the_guest_sends_on_a_network_of_its_own() {
         let (nat, rx) = setup();
-        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23);
+        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23, [0x2c, 0x51, 0x07, 0x9e, 0x13]);
         nat.set_lan(lan);
         let mut rng = Rng(0x2545_f491_4f6c_dd1d);
         for _ in 0..20_000 {

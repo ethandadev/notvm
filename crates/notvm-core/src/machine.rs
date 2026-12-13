@@ -1,9 +1,10 @@
 //! vCPU threads, exit handling and PSCI.
 use crate::bus::Bus;
 use crate::cpus::Processors;
+use crate::debug::Debugger;
 use crate::emulate::{self, Translation};
 use crate::mem::GuestRam;
-use crate::pause::Pause;
+use crate::pause::{self, Pause};
 use notvm_hv::ffi::*;
 use notvm_hv::ffi::{HV_SYS_REG_SCTLR_EL1, HV_SYS_REG_TCR_EL1, HV_SYS_REG_TTBR0_EL1, HV_SYS_REG_TTBR1_EL1};
 use notvm_hv::state::CpuState;
@@ -79,6 +80,10 @@ pub struct Machine {
     suspending: std::sync::atomic::AtomicBool,
     /// Whether it was already held when the suspend began, and so has to stay held if the suspend is given up.
     paused_before: std::sync::atomic::AtomicBool,
+    /// Only with `--gdb`.
+    debugger: std::sync::OnceLock<Arc<Debugger>>,
+    /// Taken to make the pause's hold for the debugger agree with whether the debugger has them halted.
+    debug_hold: Mutex<()>,
 }
 
 impl Machine {
@@ -103,6 +108,53 @@ impl Machine {
             captured: Mutex::new(Vec::new()),
             suspending: Default::default(),
             paused_before: Default::default(),
+            debugger: Default::default(),
+            debug_hold: Mutex::new(()),
+        }
+    }
+
+    /// Let a debugger stop the processors and look into them. Before the machine runs.
+    pub fn attach_debugger(&self, debugger: Arc<Debugger>) {
+        if debugger.is_halted() {
+            // SAFETY: always succeeds.
+            self.pause.hold_for(unsafe { mach_absolute_time() }, pause::DEBUGGER);
+        }
+        let _ = self.debugger.set(debugger);
+    }
+
+    /// Stop every processor for the debugger. They are held once [`Debugger::wait_parked`] says so.
+    pub fn debug_stop(&self) {
+        if let Some(debugger) = self.debugger.get() {
+            debugger.halt();
+            self.hold_for_debugger();
+        }
+    }
+
+    /// Set the processors going again after [`Machine::debug_stop`]: all of them, or with `step` only that one, for
+    /// one instruction.
+    pub fn debug_go(&self, step: Option<usize>) {
+        if let Some(debugger) = self.debugger.get() {
+            let _order = self.debug_hold.lock().unwrap();
+            debugger.resume(step);
+            // SAFETY: always succeeds.
+            self.pause.release_for(unsafe { mach_absolute_time() }, pause::DEBUGGER);
+        }
+    }
+
+    /// The guest's time stands still while the debugger has it stopped, as it does while paused. A processor calls
+    /// this after it has halted them for the debugger, and the debugger may have let them go again in between: the
+    /// hold is taken only if they are still halted, or nothing would ever let go of it.
+    fn hold_for_debugger(&self) {
+        {
+            let _order = self.debug_hold.lock().unwrap();
+            if !self.debugger.get().is_some_and(|d| d.is_halted()) {
+                return;
+            }
+            // SAFETY: always succeeds.
+            self.pause.hold_for(unsafe { mach_absolute_time() }, pause::DEBUGGER);
+        }
+        for &id in self.vcpus.lock().unwrap().iter() {
+            Vcpu::request_exit(id);
         }
     }
 
@@ -132,10 +184,15 @@ impl Machine {
     /// `freeze` is called once the processors are held and before the interrupt controller is read: it has to stop
     /// whatever else raises interrupts, or one raised after the reading would be lost.
     pub fn suspend(&self, freeze: &dyn Fn()) -> Result<Processors, String> {
+        // Its breakpoints are in memory, and would be saved with it: none is attached, and none can attach until the
+        // suspend is given up.
+        if let Some(debugger) = self.debugger.get() {
+            debugger.shut_out()?;
+        }
         if self.suspending.swap(true, Ordering::AcqRel) {
             return Err("the machine is already being suspended".into());
         }
-        self.paused_before.store(self.paused(), Ordering::Release);
+        self.paused_before.store(self.pause.is_held_by(pause::USER), Ordering::Release);
         let count = self.starters.lock().unwrap().len();
         *self.captured.lock().unwrap() = vec![None; count];
         self.capture.store(true, Ordering::Release);
@@ -148,6 +205,9 @@ impl Machine {
     /// The suspend did not happen after all: carry on as before, which for a paused machine is staying paused.
     pub fn abandon_suspend(&self) {
         self.suspending.store(false, Ordering::Release);
+        if let Some(debugger) = self.debugger.get() {
+            debugger.let_in();
+        }
         if !self.paused_before.load(Ordering::Acquire) {
             self.resume();
         }
@@ -292,6 +352,9 @@ impl Machine {
                 Start::Carry(state) => state.write(&vcpu).expect("put the processor back as it was"),
             }
             self.run_loop(&vcpu, idx, &mut cores);
+            if let Some(debugger) = self.debugger.get() {
+                debugger.offline(idx as usize);
+            }
             // The guest powered this core off (CPU_OFF): park the thread until the next CPU_ON.
             let (tx, rx) = channel();
             self.starters.lock().unwrap()[idx as usize] = Some(tx);
@@ -302,16 +365,24 @@ impl Machine {
     fn run_loop(&self, vcpu: &Vcpu, idx: u32, cores: &mut crate::cores::Follow) {
         let mut idle_streak = 0u32;
         let mut offset = 0;
+        let debugger = self.debugger.get();
         loop {
             cores.keep_up();
             let mut handed_in = false;
-            while self.pause.is_held() {
-                if !handed_in && self.capture.load(Ordering::Acquire) {
+            loop {
+                // The debugger's hold is the pause's too, but only the debugger can let one processor take a step.
+                let debugging = debugger.is_some_and(|d| d.service(vcpu, idx as usize));
+                if !debugging && !self.pause.is_held() {
+                    break;
+                }
+                if self.pause.is_held() && !handed_in && self.capture.load(Ordering::Acquire) {
                     let state = CpuState::read(vcpu).expect("read the processor");
                     self.captured.lock().unwrap()[idx as usize] = Some(state);
                     handed_in = true;
                 }
-                self.pause.wait();
+                if !debugging {
+                    self.pause.wait();
+                }
             }
             if self.pause.offset() != offset {
                 offset = self.pause.offset();
@@ -357,6 +428,13 @@ impl Machine {
                 idle_streak = 0;
             }
             match esr >> 26 {
+                0x30..=0x35 | 0x3c if debugger.is_some() => {
+                    let address = exit.exception.virtual_address;
+                    if debugger.is_some_and(|d| d.exception(vcpu, idx as usize, esr, address)) {
+                        self.hold_for_debugger();
+                    }
+                    continue;
+                }
                 0x01 => {
                     // WFI/WFE: the guest is idle. Sleep with exponential backoff (50us .. 1ms) instead of
                     // spinning; interrupts/timers are delivered by the in-kernel GIC on re-entry.
@@ -400,6 +478,9 @@ impl Machine {
                     self.end();
                     std::process::exit(1);
                 }
+            }
+            if debugger.is_some_and(|d| d.instruction_done(vcpu, idx as usize)) {
+                self.hold_for_debugger();
             }
         }
     }
@@ -575,5 +656,43 @@ impl Machine {
         };
         vcpu.set_reg(HV_REG_X0, ret).unwrap();
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine(halted: bool) -> (Machine, Arc<Debugger>) {
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let machine = Machine::new(Bus::default(), ram.clone(), Box::new(|| {}));
+        let debugger = Arc::new(Debugger::new(1, ram, halted));
+        machine.attach_debugger(debugger.clone());
+        (machine, debugger)
+    }
+
+    #[test]
+    fn a_debugger_that_lets_go_first_leaves_nothing_held() {
+        // A processor halted them for a breakpoint, and the debugger went away and let them go before the
+        // processor's thread came to hold them.
+        let (machine, _) = machine(true);
+        machine.debug_go(None);
+        machine.hold_for_debugger();
+        assert!(!machine.paused());
+        // Halted by the debugger itself, they are held until it lets them go.
+        machine.debug_stop();
+        assert!(machine.paused());
+        machine.debug_go(None);
+        assert!(!machine.paused());
+    }
+
+    #[test]
+    fn a_debugger_is_let_in_again_when_a_suspend_is_given_up() {
+        let (machine, debugger) = machine(false);
+        debugger.shut_out().unwrap();
+        assert!(!debugger.attach());
+        machine.abandon_suspend();
+        assert!(debugger.attach());
+        assert!(machine.suspend(&|| {}).is_err());
     }
 }
