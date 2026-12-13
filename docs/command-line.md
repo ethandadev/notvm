@@ -53,7 +53,7 @@ Typing goes to the guest, and the guest's pointer follows the Mac's: there is no
 
 | Keys | What they do |
 | --- | --- |
-| Command+V | Types the Mac's clipboard into the guest (US layout, plain ASCII) |
+| Command+V | Types the Mac's clipboard into the guest (see keyboard layouts below) |
 | Control+Command+F | Full screen, and back |
 | Control+Command+C | Copies a picture of the screen to the Mac's clipboard |
 | Control+Command+Delete | Sends Control+Alt+Delete |
@@ -61,6 +61,30 @@ Typing goes to the guest, and the guest's pointer follows the Mac's: there is no
 To copy text out, use the serial console in your terminal, for example `dmesg > /dev/ttyAMA0`. With
 `--pointer mouse` the guest gets an ordinary mouse instead: click in the window to capture it and press
 Control+Command to release it.
+
+Scrolling with a trackpad is smooth in Linux and Windows: the pointer has a high-resolution wheel, as many mice do (not
+with `--pointer mouse`, which scrolls in notches). Pinching sends Control and the wheel, which zooms in browsers,
+editors and viewers; it does not pinch the guest's desktop as a touch screen would.
+
+### Keyboard layouts
+
+Keys are sent by their place, as a USB keyboard's are, so the layout chosen inside the guest decides what they type,
+whatever the Mac is set to. Set the guest to the layout of the keyboard in front of you. The right Option key is AltGr.
+
+Pasting and `notvm ctl type` have to work the other way, from characters to keys, so tell notvm the guest's layout if
+it is not US: `--guest-layout de`, or `guest-layout = "de"` in a machine's file.
+
+| Name | Layout |
+| --- | --- |
+| `us` | US (the default) |
+| `gb` | United Kingdom |
+| `de` | German, not the "no dead keys" variant |
+| `fr`, `fr-windows` | French AZERTY, in Linux or in Windows |
+| `es`, `es-windows` | Spanish (Spain), in Linux or in Windows |
+
+Other layouts, input methods (Chinese, Japanese, Korean and the like), emoji and characters the layout has no key for
+are not typed, and are counted in a message. Caps Lock in the guest changes what a paste types. A Mac's own layout of a
+language differs from the PC one the guest uses, so some symbols are not where the Mac keyboard shows them.
 
 A running machine can also be driven from a script, by its disk:
 

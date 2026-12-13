@@ -23,7 +23,8 @@ Fixes first, in this order:
 1. Clipboard both ways: done for plain text, with an optional script; still to be tried on real Linux and Windows
    desktops.
 2. A screen that follows the window, sharp on Retina.
-3. Trackpad and keyboard: smooth scrolling, pinch to zoom, non-US layouts.
+3. Trackpad and keyboard: smooth scrolling, pinch to zoom, non-US layouts: done for the layouts in
+   [docs/command-line.md](docs/command-line.md#keyboard-layouts); still to be tried in real guests.
 4. Windows proven in daily use; little beyond installing it has been tested.
 
 Features worth showing people:
@@ -69,8 +70,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 ## Input
 
-- [ ] Trackpad gestures: smooth scrolling and pinch to zoom
-- [ ] Keyboard layouts: non-US and Unicode input
+- [ ] Trackpad gestures: smooth scrolling and pinch to zoom (partly: pinch is Control and the wheel; untried in guests)
+- [ ] Keyboard layouts: non-US and Unicode input (partly: `--guest-layout` for pasting; no other Unicode)
 - [ ] Shortcut remapping: Command as Super or Ctrl
 - [ ] Seamless mouse with an absolute pointer
 - [ ] Game controllers
