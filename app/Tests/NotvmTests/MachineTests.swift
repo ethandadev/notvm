@@ -106,6 +106,25 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(args.contains("--background"))
 }
 
+@Test func theCoresAndTheBatterySaverReachTheCommandLine() throws {
+    var machine = Machine(name: "m", system: .linux, disk: "d")
+    #expect(!arguments(machine).contains("--cores"))
+    #expect(!arguments(machine).contains("--battery-saver"))
+    machine.cores = .any
+    #expect(!arguments(machine).contains("--cores"))
+    machine.cores = .efficiency
+    var args = arguments(machine)
+    #expect(args.firstIndex(of: "--cores").map { args[$0 + 1] } == "efficiency")
+    machine.cores = .performance
+    machine.batterySaver = true
+    args = arguments(machine)
+    #expect(args.firstIndex(of: "--cores").map { args[$0 + 1] } == "performance")
+    #expect(args.contains("--battery-saver"))
+    // A list saved before these settings existed still reads.
+    let old = try JSONDecoder().decode(Machine.self, from: Data(#"{"id":"\#(UUID().uuidString)","name":"o","system":"Linux","disk":"o.img","cpus":2,"memoryGB":4,"width":1920,"height":1200,"sound":true,"graphics":true,"acceleration":false}"#.utf8))
+    #expect(old.cores == nil && old.batterySaver == nil)
+}
+
 @Test func developerOptionsComeLast() {
     var machine = Machine(name: "l", system: .linux, disk: "l.img")
     machine.advanced.forward = "2222:22, 8080:80"

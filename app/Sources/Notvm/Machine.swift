@@ -90,6 +90,22 @@ struct Machine: Identifiable, Codable, Equatable {
     var uploadLimit: Int?
     /// Run at low priority, leaving the fast cores to the Mac.
     var background: Bool?
+    /// Which of the Mac's cores the machine runs on.
+    var cores: Cores?
+    /// Keep to the efficiency cores while the Mac runs on its battery.
+    var batterySaver: Bool?
+
+    enum Cores: String, Codable, CaseIterable, Identifiable {
+        case any, performance, efficiency
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .any: String(localized: "Any")
+            case .performance: String(localized: "Performance")
+            case .efficiency: String(localized: "Efficiency (slower, uses less power)")
+            }
+        }
+    }
     /// The hardware of a custom machine.
     var custom: Hardware?
 
@@ -215,6 +231,8 @@ struct Machine: Identifiable, Codable, Equatable {
         if let downloadLimit { args += ["--net-down", String(downloadLimit)] }
         if let uploadLimit { args += ["--net-up", String(uploadLimit)] }
         if background == true { args.append("--background") }
+        if let cores, cores != .any { args += ["--cores", cores.rawValue] }
+        if batterySaver == true { args.append("--battery-saver") }
         if !sound { args.append("--no-audio") }
         // Neither does anything without its hardware: the sound card for one, USB for the other.
         if sound, microphone == true { args.append("--microphone") }

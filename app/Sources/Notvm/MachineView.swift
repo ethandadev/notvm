@@ -216,6 +216,13 @@ struct MachineView: View {
                     }
                     if machine.system != .macos {
                         Toggle("Run quietly (slower, leaves the Mac responsive)", isOn: flag(\.background))
+                        Picker("Mac cores to run on", selection: Binding(
+                            get: { machine.cores ?? .any },
+                            set: { machine.cores = $0 == .any ? nil : $0 }
+                        )) {
+                            ForEach(Machine.Cores.allCases) { Text($0.label).tag($0) }
+                        }
+                        Toggle("Battery saver (efficiency cores on battery power)", isOn: flag(\.batterySaver))
                     }
                 }
                 .disabled(frozen)
