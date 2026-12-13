@@ -65,11 +65,11 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 ## Graphics and display
 
-- [ ] 3D acceleration: guest OpenGL and Vulkan drawn by the Mac's GPU (partly: OpenGL with `NOTVM_3D=1`, no Vulkan)
+- [ ] 3D acceleration: guest OpenGL and Vulkan drawn by the Mac's GPU (partly: Linux only, OpenGL ES 3.0 and Vulkan 1.4)
 - [ ] Metal renderer for the VM window
 - [ ] Dynamic resolution: the guest screen resizes with the window
 - [ ] Retina support: sharp text with proper scaling
-- [ ] Fullscreen
+- [x] Fullscreen
 - [ ] Multiple monitors
 - [ ] High refresh rate: 120 Hz on ProMotion screens (partly: 3D mode only)
 - [ ] Screen recording
@@ -79,13 +79,13 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Trackpad gestures: smooth scrolling and pinch to zoom (partly: pinch is Control and the wheel; untried in guests)
 - [ ] Keyboard layouts: non-US and Unicode input (partly: `--guest-layout` for pasting; no other Unicode)
 - [ ] Shortcut remapping: Command as Super or Ctrl
-- [ ] Seamless mouse with an absolute pointer
+- [x] Seamless mouse with an absolute pointer
 - [ ] Game controllers
 
 ## Audio, camera, USB
 
-- [ ] Speakers and microphone with low latency (partly: playback, no microphone)
-- [ ] Webcam: the Mac camera as a USB camera
+- [x] Speakers and microphone (latency not measured; the microphone tried with a test tone only)
+- [x] Webcam: the Mac camera as a USB camera (tried with test pictures only)
 - [ ] USB passthrough: drives, security keys and boards (partly: `--usb`, untried with real hardware)
 - [ ] Bluetooth through a USB Bluetooth adapter (untried; the Mac's built-in Bluetooth and Wi-Fi cannot be handed over)
 - [x] Virtual USB drive from a disk image
@@ -94,7 +94,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 ## Storage
 
 - [x] Sparse disks: only what is written takes space, and freed space is given back (TRIM)
-- [ ] Copy-on-write images: many VMs share one base disk
+- [x] Copy-on-write images: many VMs share one base disk (`notvm img create --backing`)
 - [ ] Disk resize
 - [ ] Multiple disks
 - [ ] Hot-plug disks
@@ -111,47 +111,47 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] IPv6 in the NAT
 - [ ] Port forwarding editor while running
 - [ ] Keep working when the Mac's VPN toggles
-- [ ] Network throttling
+- [x] Network throttling (`--net-down`, `--net-up`)
 - [x] Packet capture to `pcap` (`--pcap`)
 
 ## State and lifecycle
 
-- [ ] Suspend and resume
+- [x] Suspend and resume (not for throwaway machines)
 - [ ] Snapshots and a snapshot tree (partly: `notvm snapshot` saves the disk of a VM that is off)
 - [ ] Instant fork of a running VM
 - [x] Disposable mode
 - [ ] Autostart at login
-- [ ] Headless mode
+- [x] Headless mode (the command line without `--window`, driven by `notvm ctl`)
 - [x] Clean shutdown with the power button
 
 ## Host integration
 
 - [x] Shared folders
-- [ ] Two-way clipboard for text and images (partly: text from the Mac can be pasted)
-- [ ] Drag and drop
+- [ ] Two-way clipboard for text and images (partly: text both ways with the optional script)
+- [ ] Drag and drop (partly: files, not folders)
 - [ ] Optional guest tools installer
 - [ ] Time sync after the Mac sleeps
 - [ ] Guest notifications on macOS
 
 ## Performance
 
-- [ ] Fast boot, with the boot time published
-- [ ] Memory ballooning
+- [x] Fast boot, with the boot time published
+- [x] Memory ballooning (Linux)
 - [ ] Near-zero CPU when idle
 - [ ] Multiqueue I/O
 - [ ] I/O threads
 - [ ] Performance or efficiency cores per VM
 - [ ] Battery saver
-- [ ] Live stats
+- [x] Live stats
 
 ## App and CLI
 
-- [ ] VM library window
-- [ ] Setup wizard that downloads and installs an OS
-- [ ] Settings editor
+- [x] VM library window
+- [x] Setup wizard that downloads an OS and starts its installer
+- [x] Settings editor
 - [ ] One-command start (`notvm run arch`)
-- [ ] Control API socket
-- [ ] Menu bar item
+- [x] Control API socket
+- [x] Menu bar item
 - [ ] Templates
 
 ## Guest support
@@ -170,4 +170,4 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] GDB stub
 - [ ] CI boot tests
 - [ ] Benchmarks page against UTM and Fusion
-- [ ] Signed releases and Homebrew install
+- [x] Signed releases and Homebrew install
