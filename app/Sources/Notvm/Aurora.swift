@@ -41,6 +41,7 @@ struct Aurora: View, Animatable {
         .mask {
             LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .clear, location: 0.85)],
                            startPoint: .top, endPoint: .bottom)
+            // `fade(atHeight:)` is this mask, for the tests.
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)
@@ -53,14 +54,42 @@ struct Aurora: View, Animatable {
 
     private func draw(in canvas: inout GraphicsContext, size: CGSize, at t: Double, lean: CGPoint?) {
         let dark = scheme == .dark
-        // Strong enough to colour the welcome, and faint enough that the muted words over it, wherever its blobs drift
-        // or lean, keep 4.5:1.
-        var alpha = (dark ? 0.22 : 0.38) * strength
-        if contrast == .increased { alpha *= 0.25 }
-        if reduceTransparency { alpha *= 0.35 }
+        let alpha = Self.alpha(dark: dark, strength: strength, increasedContrast: contrast == .increased,
+                               reduceTransparency: reduceTransparency)
         if dark && !reduceTransparency { canvas.blendMode = .plusLighter }
-        let across = 0.76 * max(size.width, size.height)
-        for (i, colour) in Self.colours.enumerated() {
+        let across = Self.across(size)
+        for (centre, colour) in zip(Self.centres(at: t, lean: lean), Self.colours) {
+            let centre = CGPoint(x: centre.x * size.width, y: centre.y * size.height)
+            let rect = CGRect(x: centre.x - across / 2, y: centre.y - across / 2, width: across, height: across)
+            let gradient = Gradient(stops: Self.falloff.map { .init(color: colour.opacity(alpha * $0.share), location: $0.at) })
+            canvas.fill(Path(ellipseIn: rect),
+                        with: .radialGradient(gradient, center: centre, startRadius: 0, endRadius: across / 2))
+        }
+    }
+
+    // MARK: Where the colour is, for the drawing and for the tests that keep the words over it readable
+
+    /// How strongly each blob is coloured at its middle. Strong enough to colour the welcome, and faint enough that
+    /// the muted words over it, wherever its blobs drift or lean, keep 5:1.
+    static func alpha(dark: Bool, strength: Double, increasedContrast: Bool, reduceTransparency: Bool) -> Double {
+        var alpha = (dark ? 0.18 : 0.32) * strength
+        if increasedContrast { alpha *= 0.25 }
+        if reduceTransparency { alpha *= 0.35 }
+        return alpha
+    }
+
+    /// How a blob's colour falls away from its middle, as a share of `alpha`, by the fraction of its radius.
+    static let falloff: [(at: Double, share: Double)] = [(0, 1), (0.45, 0.45), (1, 0)]
+
+    /// How wide each blob is.
+    static func across(_ size: CGSize) -> Double { 0.76 * max(size.width, size.height) }
+
+    /// How much of the aurora is left at a height, by the fraction of the way down: it fades out toward the bottom.
+    static func fade(atHeight y: Double) -> Double { max(0, 1 - y / 0.85) }
+
+    /// The middle of each blob at a time, in the unit square, with the first drawn toward `lean`.
+    static func centres(at t: Double, lean: CGPoint?) -> [CGPoint] {
+        colours.indices.map { i in
             let n = Double(i)
             var x = 0.5 + 0.42 * sin(t * (0.11 + 0.03 * n) + 2 * n)
             var y = 0.32 + 0.24 * cos(t * (0.13 + 0.02 * n) + n)
@@ -68,15 +97,7 @@ struct Aurora: View, Animatable {
                 x += (lean.x - x) * 0.45
                 y += (lean.y - y) * 0.45
             }
-            let centre = CGPoint(x: x * size.width, y: y * size.height)
-            let rect = CGRect(x: centre.x - across / 2, y: centre.y - across / 2, width: across, height: across)
-            let gradient = Gradient(stops: [
-                .init(color: colour.opacity(alpha), location: 0),
-                .init(color: colour.opacity(alpha * 0.45), location: 0.45),
-                .init(color: colour.opacity(0), location: 1),
-            ])
-            canvas.fill(Path(ellipseIn: rect),
-                        with: .radialGradient(gradient, center: centre, startRadius: 0, endRadius: across / 2))
+            return CGPoint(x: x, y: y)
         }
     }
 

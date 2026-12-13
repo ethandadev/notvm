@@ -3,8 +3,9 @@ import SwiftUI
 /// The welcome's ink: near black in light mode and near white in dark, as on the website.
 enum Ink {
     static func primary(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color(hex: 0xF5F5F7) : Color(hex: 0x1D1D1F) }
-    /// Deeper than the website's grey, so that it keeps 4.5:1 wherever the aurora drifts under it.
-    static func muted(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color(hex: 0xC2C2C7) : Color(hex: 0x48484D) }
+    /// Deeper than the website's grey, so that it keeps 5:1 wherever the aurora drifts under it, with the pointer drawing
+    /// its first blob to the words. `AuroraContrastTests` holds it to that.
+    static func muted(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color(hex: 0xC8C8CD) : Color(hex: 0x3E3E43) }
     /// What sits on ink, for a chip that is picked.
     static func onInk(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color(hex: 0x1D1D1F) : .white }
 }
