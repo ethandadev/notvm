@@ -232,7 +232,7 @@ struct NameplateCard: View {
     /// on one as on the other and each truth lies exactly under the name it answers. The labels take the width of the
     /// longest, and the names the rest, so that every name is set at the same size; one too long for its row wraps.
     private func face(truth: Bool) -> some View {
-        let ink = truth ? (scheme == .dark ? Color(hex: 0x1D1D1F) : .white) : Ink.primary(scheme)
+        let ink = truth ? Color.white : Ink.primary(scheme)
         let muted = truth ? ink.opacity(0.62) : Ink.muted(scheme)
         return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
             ForEach(Self.labels.indices, id: \.self) { index in
@@ -267,9 +267,22 @@ struct NameplateCard: View {
         }
         .padding(14)
         .background {
-            if truth { Rectangle().fill(scheme == .dark ? Color(hex: 0xF5F5F7) : Color(hex: 0x1D1D1F)) }
+            if truth { Self.truthGround(scheme) }
         }
         .accessibilityHidden(truth)
+    }
+
+    /// What the truth is written on. In light mode the website's ink, white words on near black. In dark mode a slab
+    /// of white would glare on the night, so it is a deep violet going to blue, from the lens's own colours, that
+    /// still stands apart from the grey glass of the names.
+    @ViewBuilder
+    static func truthGround(_ scheme: ColorScheme) -> some View {
+        if scheme == .dark {
+            LinearGradient(colors: [Color(hex: 0x2E2170), Color(hex: 0x15306E)], startPoint: .topLeading,
+                           endPoint: .bottomTrailing)
+        } else {
+            Color(hex: 0x1D1D1F)
+        }
     }
 
     private func hover(_ phase: HoverPhase) {
