@@ -186,8 +186,16 @@ impl Inner {
         let control = dci == 1;
         let (mut setup, mut data, mut status, mut all) = (None, Vec::new(), None, Vec::new());
         for count in 0.. {
-            // Not all written yet: the guest will ring again.
-            let (addr, d) = self.fetch(&mut ring)?;
+            let Some((addr, d)) = self.fetch(&mut ring) else {
+                // A control request's data stage is a transfer of its own, and some guests (FreeBSD) queue the status
+                // stage only once it has completed.
+                let last = all.last().map(|t: &Trb| (t.kind(), t.d[3] & CHAIN != 0));
+                if control && !data.is_empty() && matches!(last, Some((TRB_DATA | TRB_NORMAL, false))) {
+                    break;
+                }
+                // Not all written yet: the guest will ring again.
+                return None;
+            };
             ring.deq += 16;
             let trb = Trb { addr, d };
             let chained = d[3] & CHAIN != 0;

@@ -1119,6 +1119,70 @@ mod tests {
         u32::from_le_bytes(b)
     }
 
+    /// A device outside the emulation that answers any request with 1, 2, 3 and on.
+    struct Counting;
+
+    impl HostDevice for Counting {
+        fn speed(&self) -> Speed {
+            Speed::High
+        }
+        fn control(&self, _setup: [u8; 8], data: &mut [u8]) -> Outcome {
+            data.iter_mut().zip(1..).for_each(|(b, v)| *b = v);
+            Outcome::Done(data.len())
+        }
+        fn transfer(&self, _: u8, _: bool, _: &mut [u8], _: &dyn Fn() -> bool) -> Outcome {
+            Outcome::Stall
+        }
+    }
+
+    /// FreeBSD queues the status stage only once the data stage has completed, so the data must not wait for it.
+    #[test]
+    fn a_control_request_queued_a_stage_at_a_time_is_answered() {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let (mut x, _input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        assert!(x.attach(Arc::new(Counting)));
+        let [dcbaa, cmd, ev, erst, inp, out, ep0, buf] = [1, 2, 3, 4, 5, 6, 7, 8].map(|n| BASE + n * 0x1000);
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        x.bar_write(0, OP + 0x18, 8, cmd | 1);
+        put(&ram, erst, &[ev as u32, (ev >> 32) as u32, 64, 0]);
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, ev);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP, 4, 1 | 4);
+        put(&ram, cmd, &[0, 0, 0, 9 << 10 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        // The first free port after the keyboard and the pointer.
+        put(&ram, dcbaa + 8, &[out as u32, (out >> 32) as u32]);
+        put(&ram, inp, &[0, 3]);
+        put(&ram, inp + 0x24, &[3 << 16]);
+        put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, (ep0 >> 32) as u32]);
+        put(&ram, cmd + 16, &[inp as u32, (inp >> 32) as u32, 0, 11 << 10 | 1 << 24 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        assert_eq!(get(&ram, out + 12) >> 27, 2, "slot addressed");
+
+        // The event for the TRB at `trb`, once there is one.
+        let event_for = |trb: u64| {
+            for _ in 0..500 {
+                let found =
+                    (0..64).map(|i| ev + 16 * i).find(|&a| get(&ram, a + 12) & 1 == 1 && get(&ram, a) == trb as u32);
+                if let Some(a) = found {
+                    return get(&ram, a + 8) >> 24;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            panic!("no event for the TRB at {trb:#x}");
+        };
+        // Setup and data, and nothing more yet.
+        put(&ram, ep0, &[0x0100_0680, 18 << 16, 8, 2 << 10 | 1 << 6 | 3 << 16 | 1]);
+        put(&ram, ep0 + 16, &[buf as u32, (buf >> 32) as u32, 18, 3 << 10 | 1 << 16 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 1);
+        assert_eq!(event_for(ep0 + 16), CC_SUCCESS);
+        assert_eq!(get(&ram, buf), 0x0403_0201);
+        put(&ram, ep0 + 32, &[0, 0, 0, 4 << 10 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 1);
+        assert_eq!(event_for(ep0 + 32), CC_SUCCESS);
+    }
+
     #[test]
     fn enumerate_and_read_device_descriptor() {
         let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
