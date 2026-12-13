@@ -85,6 +85,8 @@ pub struct Machine {
     paused_before: std::sync::atomic::AtomicBool,
     /// Only with `--gdb`.
     debugger: std::sync::OnceLock<Arc<Debugger>>,
+    /// Taken to make the pause's hold for the debugger agree with whether the debugger has them halted.
+    debug_hold: Mutex<()>,
 }
 
 impl Machine {
@@ -110,6 +112,7 @@ impl Machine {
             suspending: Default::default(),
             paused_before: Default::default(),
             debugger: Default::default(),
+            debug_hold: Mutex::new(()),
         }
     }
 
@@ -134,16 +137,25 @@ impl Machine {
     /// one instruction.
     pub fn debug_go(&self, step: Option<usize>) {
         if let Some(debugger) = self.debugger.get() {
+            let _order = self.debug_hold.lock().unwrap();
             debugger.resume(step);
             // SAFETY: always succeeds.
             self.pause.release_for(unsafe { mach_absolute_time() }, pause::DEBUGGER);
         }
     }
 
-    /// The guest's time stands still while the debugger has it stopped, as it does while paused.
+    /// The guest's time stands still while the debugger has it stopped, as it does while paused. A processor calls
+    /// this after it has halted them for the debugger, and the debugger may have let them go again in between: the
+    /// hold is taken only if they are still halted, or nothing would ever let go of it.
     fn hold_for_debugger(&self) {
-        // SAFETY: always succeeds.
-        self.pause.hold_for(unsafe { mach_absolute_time() }, pause::DEBUGGER);
+        {
+            let _order = self.debug_hold.lock().unwrap();
+            if !self.debugger.get().is_some_and(|d| d.is_halted()) {
+                return;
+            }
+            // SAFETY: always succeeds.
+            self.pause.hold_for(unsafe { mach_absolute_time() }, pause::DEBUGGER);
+        }
         for &id in self.vcpus.lock().unwrap().iter() {
             Vcpu::request_exit(id);
         }
@@ -636,5 +648,33 @@ impl Machine {
         };
         vcpu.set_reg(HV_REG_X0, ret).unwrap();
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine(halted: bool) -> (Machine, Arc<Debugger>) {
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let machine = Machine::new(Bus::default(), ram.clone(), Box::new(|| {}));
+        let debugger = Arc::new(Debugger::new(1, ram, halted));
+        machine.attach_debugger(debugger.clone());
+        (machine, debugger)
+    }
+
+    #[test]
+    fn a_debugger_that_lets_go_first_leaves_nothing_held() {
+        // A processor halted them for a breakpoint, and the debugger went away and let them go before the
+        // processor's thread came to hold them.
+        let (machine, _) = machine(true);
+        machine.debug_go(None);
+        machine.hold_for_debugger();
+        assert!(!machine.paused());
+        // Halted by the debugger itself, they are held until it lets them go.
+        machine.debug_stop();
+        assert!(machine.paused());
+        machine.debug_go(None);
+        assert!(!machine.paused());
     }
 }
