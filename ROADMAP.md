@@ -20,8 +20,8 @@ using one can tell; hiding it and speeding it up pull against each other, and th
 
 Fixes first, in this order:
 
-1. Clipboard both ways: done for plain text, with an optional script; still to be tried on real Linux and Windows
-   desktops.
+1. Clipboard both ways: done for plain text, with an optional script; tried on KDE Plasma (Wayland), still to be
+   tried on other Linux desktops and on Windows.
 2. A screen that follows the window, sharp on Retina.
 3. Trackpad and keyboard: smooth scrolling, pinch to zoom, non-US layouts.
 4. Windows proven in daily use; little beyond installing it has been tested.
@@ -38,7 +38,8 @@ Features worth showing people:
 - A screen that resizes and scales by itself: fix 2 above.
 - Clipboard both ways, without setting anything up: fix 1 above. Reading a machine's clipboard needs a small program
   inside it, which must be optional, since a machine with one is easier to tell from a laptop.
-- Drag and drop between the Mac and a machine: needs the same program.
+- Drag and drop between the Mac and a machine: done for files, with the same script (drop on the window; "To Mac"
+  folder back). Still to be tried on Windows.
 - Windows apps in their own windows on the Mac's desktop (Parallels calls it Coherence): needs the same program, and
   is large.
 - Printing to the Mac's printers, offered to the machine as a network printer, with nothing installed in it.

@@ -1,0 +1,439 @@
+//! The helper: the clipboard and files, shared with a guest that runs a small script for it. A web server on the gateway
+//! hands out the script, the Mac's clipboard text and the files dropped on the machine's window, and takes back text
+//! and files. Nothing here is on unless the user asked for it.
+//!
+//! Anything in the guest can then read what the Mac has copied, and put files in the Mac's Downloads folder (never over
+//! another file, and marked as downloaded, so that macOS asks before running one). A page in the guest's browser can do
+//! neither: it may not set the header asked for without the server's leave, which is never given, and a name that only
+//! resolves to the gateway is not the address asked for in `Host`.
+
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// The gateway's port the server is found at.
+pub const PORT: u16 = 81;
+/// The most text that moves either way.
+const MOST: u64 = 1 << 20;
+/// The most one file may hold, and all files of a run together, on their way to the Mac.
+const MOST_FILE: u64 = 4 << 30;
+const MOST_ALL: u64 = 16 << 30;
+/// How long without asking before the script is taken not to be running.
+const GONE: Duration = Duration::from_secs(10);
+
+/// The Mac's clipboard, or in tests something standing in for it.
+pub trait Board: Send + Sync {
+    fn get(&self) -> Vec<u8>;
+    fn set(&self, text: &[u8]);
+}
+
+/// `pbpaste` and `pbcopy`. `NOTVM_PBOARD=find` has them use that pasteboard, for trying this out without touching
+/// what is on the clipboard.
+pub struct Pasteboard;
+
+impl Pasteboard {
+    fn command(program: &str) -> Command {
+        let mut command = Command::new(program);
+        // Or anything but ASCII is mangled.
+        command.env("LC_CTYPE", "UTF-8");
+        if let Ok(board) = std::env::var("NOTVM_PBOARD") {
+            command.args(["-pboard", &board]);
+        }
+        command
+    }
+}
+
+impl Board for Pasteboard {
+    fn get(&self) -> Vec<u8> {
+        let out = Pasteboard::command("/usr/bin/pbpaste").output();
+        out.map(|o| o.stdout).unwrap_or_default()
+    }
+
+    fn set(&self, text: &[u8]) {
+        let Ok(mut child) = Pasteboard::command("/usr/bin/pbcopy").stdin(Stdio::piped()).spawn() else { return };
+        if let Some(mut input) = child.stdin.take() {
+            let _ = input.write_all(text);
+        }
+        let _ = child.wait();
+    }
+}
+
+struct Served {
+    board: Box<dyn Board>,
+    /// The address the guest knows the server by.
+    name: String,
+    /// The source ports of connections the NAT has made here.
+    ours: Mutex<HashSet<u16>>,
+    /// Files waiting to go to the guest.
+    waiting: Mutex<Vec<Waiting>>,
+    next: AtomicU64,
+    /// When the guest's script last asked what is waiting.
+    asked: Mutex<Option<Instant>>,
+    /// Where files from the guest are put, and how much has come.
+    downloads: PathBuf,
+    received: AtomicU64,
+}
+
+struct Waiting {
+    id: u64,
+    path: PathBuf,
+    name: String,
+}
+
+#[derive(Clone)]
+pub struct Helper {
+    served: Arc<Served>,
+    address: SocketAddr,
+}
+
+impl Helper {
+    /// Serve `board` to a guest whose gateway is `gateway`, and keep the files it sends in `downloads`.
+    pub fn start(gateway: Ipv4Addr, board: Box<dyn Board>, downloads: PathBuf) -> io::Result<Helper> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let address = listener.local_addr()?;
+        let served = Arc::new(Served {
+            board,
+            name: format!("{gateway}:{PORT}"),
+            ours: Mutex::default(),
+            waiting: Mutex::default(),
+            next: AtomicU64::new(1),
+            asked: Mutex::default(),
+            downloads,
+            received: AtomicU64::new(0),
+        });
+        let all = served.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let served = all.clone();
+                std::thread::spawn(move || {
+                    let port = stream.peer_addr().map(|a| a.port());
+                    let _ = served.answer(stream);
+                    if let Ok(port) = port {
+                        served.ours.lock().unwrap().remove(&port);
+                    }
+                });
+            }
+        });
+        Ok(Helper { served, address })
+    }
+
+    /// Where it listens.
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Have the guest fetch this file, and say what to tell the user about it.
+    pub fn give(&self, path: &Path) -> Result<String, String> {
+        let name = safe_name(&path.file_name().unwrap_or_default().to_string_lossy());
+        let about = fs::metadata(path).map_err(|e| format!("cannot read {name}: {e}"))?;
+        if !about.is_file() {
+            return Err(format!("{name} is a folder; only files can be sent. Compress it first."));
+        }
+        let id = self.served.next.fetch_add(1, Ordering::Relaxed);
+        self.served.waiting.lock().unwrap().push(Waiting { id, path: path.to_path_buf(), name: name.clone() });
+        let running = self.served.asked.lock().unwrap().is_some_and(|at| at.elapsed() < GONE);
+        Ok(if running {
+            format!("Sending {name} to the machine's Downloads")
+        } else {
+            format!("{name} is waiting: run the helper script in the machine")
+        })
+    }
+
+    /// Answer the connection made from `port` of the loopback address.
+    pub fn admit(&self, port: u16) {
+        self.served.ours.lock().unwrap().insert(port);
+    }
+}
+
+impl Served {
+    /// One request, after which the connection is closed.
+    fn answer(&self, mut stream: TcpStream) -> io::Result<()> {
+        let port = stream.peer_addr()?.port();
+        stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+        let mut from = BufReader::new(stream.try_clone()?.take(16 * 1024));
+        let mut head = Vec::new();
+        loop {
+            let mut line = String::new();
+            if from.read_line(&mut line)? == 0 {
+                return Ok(());
+            }
+            let line = line.trim_end();
+            if line.is_empty() {
+                break;
+            }
+            head.push(line.to_string());
+        }
+        // Nothing is sent before the NAT has said which port it connected from, so by now it has.
+        if !self.ours.lock().unwrap().contains(&port) {
+            return Ok(());
+        }
+        let value = |wanted: &str| {
+            head.iter()
+                .skip(1)
+                .filter_map(|l| l.split_once(':'))
+                .find(|(name, _)| name.trim().eq_ignore_ascii_case(wanted))
+                .map(|(_, v)| v.trim())
+        };
+        let mut words = head.first().map_or("", String::as_str).split(' ');
+        let (method, target) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+        let script = |text: &str| text.replace("@ADDRESS@", &self.name).into_bytes();
+        let length = value("Content-Length").and_then(|l| l.parse::<u64>().ok());
+        let expects = value("Expect").is_some();
+        let (status, body) = if value("Host") != Some(self.name.as_str()) {
+            ("403 Forbidden", Vec::new())
+        } else {
+            match (method, target) {
+                ("GET", "/linux.sh") => ("200 OK", script(include_str!("helper/linux.sh"))),
+                ("GET", "/windows.ps1") => ("200 OK", script(include_str!("helper/windows.ps1"))),
+                _ if value("X-Notvm").is_none() => ("403 Forbidden", Vec::new()),
+                ("GET", "/clipboard") => {
+                    let mut text = self.board.get();
+                    text.truncate(MOST as usize);
+                    ("200 OK", text)
+                }
+                ("POST", "/clipboard") => match length {
+                    Some(length) if length <= MOST => {
+                        if expects {
+                            stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+                        }
+                        from.get_mut().set_limit(length);
+                        let mut text = vec![0; length as usize];
+                        from.read_exact(&mut text)?;
+                        self.board.set(&text);
+                        ("200 OK", Vec::new())
+                    }
+                    _ => ("413 Content Too Large", Vec::new()),
+                },
+                // One line a file: its number, its size and its name, with tabs between.
+                ("GET", "/files") => {
+                    *self.asked.lock().unwrap() = Some(Instant::now());
+                    let mut list = String::new();
+                    for file in self.waiting.lock().unwrap().iter() {
+                        let size = fs::metadata(&file.path).map_or(0, |m| m.len());
+                        list.push_str(&format!("{}\t{size}\t{}\n", file.id, file.name));
+                    }
+                    ("200 OK", list.into_bytes())
+                }
+                ("GET", _) if target.starts_with("/files/") => {
+                    let path = self.waiting(target).map(|i| self.waiting.lock().unwrap()[i].path.clone());
+                    match path.and_then(|p| File::open(p).ok()) {
+                        Some(mut file) => return send(&mut stream, &mut file),
+                        None => ("404 Not Found", Vec::new()),
+                    }
+                }
+                // The guest has the file, which is then no longer offered.
+                ("POST", _) if target.starts_with("/done/") => {
+                    let mut waiting = self.waiting.lock().unwrap();
+                    let id = target.trim_start_matches("/done/").parse::<u64>().ok();
+                    waiting.retain(|f| Some(f.id) != id);
+                    ("200 OK", Vec::new())
+                }
+                ("PUT", "/send") => {
+                    let name = value("X-Name-Hex").and_then(from_hex).map(|n| safe_name(&n));
+                    match (name, length) {
+                        (Some(name), Some(length)) if self.room_for(length) => {
+                            if expects {
+                                stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+                            }
+                            from.get_mut().set_limit(length);
+                            match keep(&self.downloads, &name, &mut from, length) {
+                                Ok(kept) => {
+                                    eprintln!("notvm: the machine sent {}", kept.display());
+                                    ("200 OK", Vec::new())
+                                }
+                                Err(e) => {
+                                    eprintln!("notvm: cannot keep {name} from the machine: {e}");
+                                    ("500 Internal Server Error", Vec::new())
+                                }
+                            }
+                        }
+                        (Some(_), Some(_)) => ("413 Content Too Large", Vec::new()),
+                        _ => ("400 Bad Request", Vec::new()),
+                    }
+                }
+                _ => ("404 Not Found", Vec::new()),
+            }
+        };
+        let head = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes())?;
+        stream.write_all(&body)
+    }
+}
+
+impl Served {
+    /// Where in the list the file that `/files/<number>` asks for is.
+    fn waiting(&self, target: &str) -> Option<usize> {
+        let id = target.strip_prefix("/files/")?.parse::<u64>().ok()?;
+        self.waiting.lock().unwrap().iter().position(|f| f.id == id)
+    }
+
+    /// Whether one more file of this size is within what a guest may send, which it then counts as.
+    fn room_for(&self, length: u64) -> bool {
+        length <= MOST_FILE && self.received.fetch_add(length, Ordering::Relaxed) + length <= MOST_ALL
+    }
+}
+
+/// A whole file as the answer.
+fn send(stream: &mut TcpStream, file: &mut File) -> io::Result<()> {
+    let length = file.metadata()?.len();
+    write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n")?;
+    stream.set_write_timeout(Some(Duration::from_secs(60)))?;
+    io::copy(&mut file.take(length), stream)?;
+    Ok(())
+}
+
+/// Write `length` bytes to a new file in `folder` named `name`, or like it if that is taken.
+fn keep(folder: &Path, name: &str, from: &mut impl Read, length: u64) -> io::Result<PathBuf> {
+    let (stem, ending) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    };
+    let mut number = 1;
+    let (path, mut file) = loop {
+        let path = match number {
+            1 => folder.join(name),
+            _ => folder.join(format!("{stem} {number}{ending}")),
+        };
+        match File::options().write(true).create_new(true).open(&path) {
+            Ok(file) => break (path, file),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && number < 1000 => number += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    quarantine(&path);
+    let written = io::copy(&mut from.take(length), &mut file);
+    match written {
+        Ok(n) if n == length => Ok(path),
+        other => {
+            let _ = fs::remove_file(&path);
+            Err(other.err().unwrap_or_else(|| io::ErrorKind::UnexpectedEof.into()))
+        }
+    }
+}
+
+/// Mark a file as having been downloaded, so that macOS checks it before running it.
+fn quarantine(path: &Path) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs());
+    let _ = Command::new("/usr/bin/xattr")
+        .args(["-w", "com.apple.quarantine", &format!("0083;{now:x};notvm;")])
+        .arg(path)
+        .status();
+}
+
+/// A name with nothing in it that leaves a folder, hides the file or breaks a line of the list.
+fn safe_name(name: &str) -> String {
+    let name: String = name.chars().map(|c| if c == '/' || c.is_control() { '_' } else { c }).collect();
+    let name = name.trim_start_matches('.');
+    // A name may be 255 bytes, and a number may be added.
+    let mut end = name.len().min(240);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    match &name[..end] {
+        "" => "file".to_string(),
+        name => name.to_string(),
+    }
+}
+
+/// The text whose bytes are written here in hexadecimal.
+fn from_hex(hex: &str) -> Option<String> {
+    let digits = hex.as_bytes();
+    if !digits.len().is_multiple_of(2) || digits.len() > 2048 {
+        return None;
+    }
+    let byte = |pair: &[u8]| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok();
+    let bytes: Option<Vec<u8>> = digits.chunks(2).map(byte).collect();
+    String::from_utf8(bytes?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Kept(Arc<Mutex<Vec<u8>>>);
+
+    impl Board for Kept {
+        fn get(&self) -> Vec<u8> {
+            self.0.lock().unwrap().clone()
+        }
+        fn set(&self, text: &[u8]) {
+            *self.0.lock().unwrap() = text.to_vec();
+        }
+    }
+
+    fn ask(clipboard: &Helper, admitted: bool, request: &str) -> String {
+        let mut stream = TcpStream::connect(clipboard.address()).unwrap();
+        if admitted {
+            clipboard.admit(stream.local_addr().unwrap().port());
+        }
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
+    }
+
+    #[test]
+    fn only_the_guest_and_not_its_web_pages_reads_and_sets_the_clipboard() {
+        let kept = Kept::default();
+        kept.set("from the Mac ✓".as_bytes());
+        let clipboard =
+            Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(kept.clone()), std::env::temp_dir()).unwrap();
+        let get = "GET /clipboard HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\n\r\n";
+        assert!(ask(&clipboard, true, get).ends_with("\r\n\r\nfrom the Mac ✓"));
+        assert_eq!(ask(&clipboard, false, get), "");
+        let post = "POST /clipboard HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\nContent-Length: 4\r\n\r\nback";
+        assert!(ask(&clipboard, true, post).starts_with("HTTP/1.1 200"));
+        assert_eq!(kept.get(), b"back");
+        // A web page can send this much without asking leave.
+        let page = "POST /clipboard HTTP/1.1\r\nHost: 10.0.2.2:81\r\nContent-Length: 4\r\n\r\nevil";
+        assert!(ask(&clipboard, true, page).starts_with("HTTP/1.1 403"));
+        let renamed = "GET /clipboard HTTP/1.1\r\nHost: evil.example:81\r\nX-Notvm: 1\r\n\r\n";
+        assert!(ask(&clipboard, true, renamed).starts_with("HTTP/1.1 403"));
+        assert_eq!(kept.get(), b"back");
+        let script = ask(&clipboard, true, "GET /linux.sh HTTP/1.1\r\nHost: 10.0.2.2:81\r\n\r\n");
+        assert!(script.contains("base=http://10.0.2.2:81\n"));
+    }
+
+    #[test]
+    fn files_go_both_ways_and_never_over_another() {
+        let dir = std::env::temp_dir().join(format!("notvm-helper-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("downloads")).unwrap();
+        fs::write(dir.join("to the guest.txt"), "contents").unwrap();
+        let helper =
+            Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(Kept::default()), dir.join("downloads")).unwrap();
+        let get = |target: &str| format!("GET {target} HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\n\r\n");
+        assert!(helper.give(&dir).unwrap_err().contains("folder"));
+        assert!(helper.give(&dir.join("to the guest.txt")).unwrap().contains("run the helper"));
+        assert!(ask(&helper, true, &get("/files")).ends_with("\r\n\r\n1\t8\tto the guest.txt\n"));
+        assert!(helper.give(&dir.join("to the guest.txt")).unwrap().starts_with("Sending"));
+        assert!(ask(&helper, true, &get("/files/1")).ends_with("\r\n\r\ncontents"));
+        assert!(ask(&helper, true, &get("/files/9")).starts_with("HTTP/1.1 404"));
+        let done = "POST /done/1 HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\nContent-Length: 0\r\n\r\n";
+        ask(&helper, true, done);
+        assert!(ask(&helper, true, &get("/files")).ends_with("\r\n\r\n2\t8\tto the guest.txt\n"));
+        // "../.x" in hexadecimal: it stays in the folder and is not hidden.
+        let put = "PUT /send HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\nX-Name-Hex: 2e2e2f2e78\r\n\
+                   Content-Length: 4\r\n\r\nback";
+        assert!(ask(&helper, true, put).starts_with("HTTP/1.1 200"));
+        assert!(ask(&helper, true, put).starts_with("HTTP/1.1 200"));
+        assert_eq!(fs::read(dir.join("downloads/_.x")).unwrap(), b"back");
+        assert_eq!(fs::read(dir.join("downloads/_ 2.x")).unwrap(), b"back");
+        let page = put.replace("X-Notvm: 1\r\n", "");
+        assert!(ask(&helper, true, &page).starts_with("HTTP/1.1 403"));
+        let huge = put.replace("Content-Length: 4", "Content-Length: 99999999999");
+        assert!(ask(&helper, true, &huge).starts_with("HTTP/1.1 413"));
+        assert_eq!(fs::read_dir(dir.join("downloads")).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

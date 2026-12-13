@@ -3,8 +3,8 @@
 //! Guest network: 10.0.2.0/24, guest 10.0.2.15, gateway 10.0.2.2 (also reaches the host's loopback),
 //! DNS 10.0.2.3 (forwarded to the host's resolver). Host ports can be forwarded to the guest (e.g. for SSH); the
 //! guest sees those connections coming from the gateway.
-use crate::clipboard::{self, Clipboard};
 use crate::dav::Dav;
+use crate::helper::{self, Helper};
 use crate::limit::Limit;
 use crate::pcap::Pcap;
 use crate::pkt::*;
@@ -78,7 +78,7 @@ struct Inner {
     up: OnceLock<Limit>,
     /// A folder served to the guest at port 80 of the gateway.
     share: OnceLock<Dav>,
-    clipboard: OnceLock<Clipboard>,
+    helper: OnceLock<Helper>,
     lan: OnceLock<Lan>,
     /// Acknowledgements held back to keep uploads to their speed: when each is due, whose, and up to where.
     later: OnceLock<Sender<(Instant, TcpKey, u32)>>,
@@ -192,7 +192,7 @@ impl Nat {
             down: OnceLock::new(),
             up: OnceLock::new(),
             share: OnceLock::new(),
-            clipboard: OnceLock::new(),
+            helper: OnceLock::new(),
             lan: OnceLock::new(),
             later: OnceLock::new(),
             outbound: OnceLock::new(),
@@ -204,9 +204,9 @@ impl Nat {
         let _ = self.0.share.set(dav);
     }
 
-    /// Share the clipboard with a guest that asks for it on the gateway.
-    pub fn clipboard(&self, clipboard: Clipboard) {
-        let _ = self.0.clipboard.set(clipboard);
+    /// Serve the clipboard and files to a guest that asks for them on the gateway.
+    pub fn helper(&self, helper: Helper) {
+        let _ = self.0.helper.set(helper);
     }
 
     /// Put the guest on another network. Only before its first frame.
@@ -717,10 +717,10 @@ impl Nat {
         let me = self.clone();
         std::thread::spawn(move || {
             let share = me.0.share.get().filter(|_| key.1 == me.lan().gateway && key.2 == 80);
-            let clip = me.0.clipboard.get().filter(|_| key.1 == me.lan().gateway && key.2 == clipboard::PORT);
+            let help = me.0.helper.get().filter(|_| key.1 == me.lan().gateway && key.2 == helper::PORT);
             let addr = share
                 .map(Dav::address)
-                .or_else(|| clip.map(Clipboard::address))
+                .or_else(|| help.map(Helper::address))
                 .unwrap_or_else(|| SocketAddr::V4(SocketAddrV4::new(me.lan().real_dst(key.1, key.2), key.2)));
             let stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(8)) {
                 Ok(s) => {
@@ -728,8 +728,8 @@ impl Nat {
                     if let (Some(dav), Ok(from)) = (share, s.local_addr()) {
                         dav.admit(from.port());
                     }
-                    if let (Some(clip), Ok(from)) = (clip, s.local_addr()) {
-                        clip.admit(from.port());
+                    if let (Some(helper), Ok(from)) = (help, s.local_addr()) {
+                        helper.admit(from.port());
                     }
                     s
                 }

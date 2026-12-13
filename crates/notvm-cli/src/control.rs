@@ -63,6 +63,8 @@ pub enum Request {
         button: u8,
         count: u8,
     },
+    /// Send this file to the guest, as dropping it on the window does.
+    Send(PathBuf),
     /// Put the pointer at a place on the screen.
     Move {
         x: u32,
@@ -108,6 +110,7 @@ fn parse(line: &str) -> Option<Request> {
         "click" => place(1, 1)?,
         "doubleclick" => place(1, 2)?,
         "rightclick" => place(2, 1)?,
+        "send" => Request::Send(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "move" => match numbers()?[..] {
             [x, y] => Request::Move { x, y },
             _ => return None,
@@ -245,6 +248,7 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
        notvm ctl <disk> type <text> | key <ctrl+alt+delete> | move <x> <y>
        notvm ctl <disk> click|doubleclick|rightclick <x> <y>
        notvm ctl <disk> screenshot <file.png> [<widest>]
+       notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off";
 
 /// The line to send for the words after `notvm ctl <disk>`.
@@ -257,6 +261,7 @@ fn line_for(words: &[String]) -> Option<String> {
             let width = rest.first().map_or("0", |w| w.as_str());
             format!("screenshot {width} {}", file.display())
         }
+        [verb, file] if verb == "send" => format!("send {}", std::path::absolute(file).ok()?.display()),
         _ => words.join(" "),
     };
     let known = line == "status" || parse(&line).is_some();

@@ -150,8 +150,8 @@ struct MachineView: View {
                     }
                     // A Mac machine's network is Apple's, where notvm has nothing to answer with.
                     if machine.system != .macos {
-                        Toggle("Share the clipboard", isOn: flag(\.clipboard))
-                        if machine.clipboard == true { clipboardHelp }
+                        Toggle("Share the clipboard and files", isOn: flag(\.helper))
+                        if machine.helper == true { helperHelp }
                     }
                     if machine.hasUSB {
                         Picker("USB device from this Mac", selection: $machine.advanced.usbDevice) {
@@ -433,10 +433,10 @@ struct MachineView: View {
         }
     }
 
-    /// What to run inside the machine for the clipboard.
-    @ViewBuilder private var clipboardHelp: some View {
+    /// What to run inside the machine for the clipboard and files.
+    @ViewBuilder private var helperHelp: some View {
         if !machine.hasNetwork {
-            Text("The clipboard is shared over the network, which this machine has none of.")
+            Text("The clipboard and files are shared over the network, which this machine has none of.")
                 .font(.caption).foregroundStyle(.secondary)
         } else {
             VStack(alignment: .leading, spacing: 4) {
@@ -450,7 +450,8 @@ struct MachineView: View {
                         Text("Windows, in PowerShell: irm http://10.0.2.2:81/windows.ps1 | iex").textSelection(.enabled)
                     }
                 }
-                Text("While it is on, anything in the machine can read what you copy on this Mac.")
+                Text("Drop files on the machine’s window to send them. Put files in its “To Mac” folder to get them in Downloads.")
+                    Text("While it is on, anything in the machine can read what you copy on this Mac and add files to Downloads.")
                     .foregroundStyle(.secondary)
             }
             .font(.caption)

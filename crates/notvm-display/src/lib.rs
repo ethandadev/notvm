@@ -18,6 +18,7 @@ use immersive::{Fit, Immersive};
 use input::{guest_position, Action, Translator};
 use layer::Layer;
 use notvm_core::fb::Framebuffer;
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -53,6 +54,8 @@ struct App<I> {
     /// Pause the guest, or let it run again, and say whether it is now paused.
     on_pause: Box<dyn FnMut() -> bool>,
     window: Option<(Window, Layer)>,
+    /// Take a file dropped on the window, and say what to tell the user about it.
+    on_drop: Box<dyn FnMut(PathBuf) -> String>,
     immersive: Option<Immersive>,
     /// Enter immersive mode once this time has come.
     enter_at: Option<Instant>,
@@ -286,6 +289,10 @@ impl<I: Input> ApplicationHandler for App<I> {
                 self.title = (self.on_close)();
                 self.update_capture();
             }
+            WindowEvent::DroppedFile(path) => {
+                let what = (self.on_drop)(path);
+                self.hint(what);
+            }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if let Some(action) = self.input.key(code, event.state == ElementState::Pressed) {
@@ -422,13 +429,14 @@ pub struct Looks {
 
 /// Show `fb` in a window until the process exits, sending keyboard and mouse input to `input`. `on_close` is called
 /// when the user closes the window or presses the shortcut to shut down; if it returns, what it returns becomes the
-/// window's title. `on_pause` is called for the shortcut to pause.
+/// window's title. `on_pause` is called for the shortcut to pause, and `on_drop` with each file dropped on the window.
 pub fn run(
     fb: Arc<Framebuffer>,
     looks: Looks,
     input: impl Input,
     on_close: impl FnMut() -> String + 'static,
     on_pause: impl FnMut() -> bool + 'static,
+    on_drop: impl FnMut(PathBuf) -> String + 'static,
 ) -> Result<(), String> {
     // No application menu: its shortcuts (Command+Q and friends) belong to the guest.
     let event_loop = EventLoop::builder().with_default_menu(false).build().map_err(|e| e.to_string())?;
@@ -442,6 +450,7 @@ pub fn run(
     let mut app = App {
         input: translator,
         on_pause: Box::new(on_pause),
+        on_drop: Box::new(on_drop),
         immersive: None,
         // Once the window has had a moment to appear.
         enter_at: looks.immersive.then(|| now + Duration::from_millis(300)),

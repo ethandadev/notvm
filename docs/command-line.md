@@ -192,26 +192,33 @@ command to run once in the machine that sets the name those drivers report, to t
 pick. It changes the name only, not what the GPU can do, and a tool that lists PCI devices (`lspci`) still shows a
 virtio GPU.
 
-## Clipboard
+## Clipboard and files
 
 ```bash
-NOTVM_ARGS="--window --clipboard" ./scripts/run-uefi.sh
+NOTVM_ARGS="--window --helper" ./scripts/run-uefi.sh
 ```
 
 Then, in the guest's desktop:
 
 ```bash
-curl -s http://10.0.2.2:81/linux.sh | sh       # Linux: needs wl-clipboard, xclip or xsel
+curl -s http://10.0.2.2:81/linux.sh | sh       # Linux
 ```
 
 ```powershell
 irm http://10.0.2.2:81/windows.ps1 | iex       # Windows, in PowerShell
 ```
 
-While the script runs, plain text copied on either side (up to 1 MB) is on the other within a second or so. With
-`--clipboard`, anything in the guest can read what the Mac has copied, script or not; web pages in the guest cannot.
-`--stealth` machines have another gateway address, which `notvm` prints. The Linux script has been tried with a
-stand-in for `xclip`, not yet on a desktop, and the Windows script not yet at all.
+While the script runs:
+
+- Plain text copied on either side (up to 1 MB) is on the other within a second or so. KDE needs nothing installed;
+  other Linux desktops need wl-clipboard, xclip or xsel.
+- A file dropped on the machine's window (or `notvm ctl <disk> send <file>`) is saved to the guest's Downloads.
+- A file put into the "To Mac" folder on the guest's desktop is saved to the Mac's Downloads, marked as downloaded.
+- Folders are not sent; compress them first.
+
+With `--helper`, anything in the guest can read what the Mac has copied and add files to Downloads, script or not; web
+pages in the guest cannot. `--stealth` machines have another gateway address, which `notvm` prints. Tried with KDE
+Plasma on Wayland; other desktops and Windows have not been.
 
 ## Shared folders
 

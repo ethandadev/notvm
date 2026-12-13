@@ -35,13 +35,13 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!arguments(machine).contains("--web-share"))
 }
 
-@Test func theClipboardIsSharedOnlyWhenAskedForAndOnlyWithANetwork() {
+@Test func theHelperIsServedOnlyWhenAskedForAndOnlyWithANetwork() {
     var machine = Machine(name: "l", system: .linux, disk: "l.img")
-    #expect(!arguments(machine).contains("--clipboard"))
-    machine.clipboard = true
-    #expect(arguments(machine).contains("--clipboard"))
+    #expect(!arguments(machine).contains("--helper"))
+    machine.helper = true
+    #expect(arguments(machine).contains("--helper"))
     machine.offline = true
-    #expect(!arguments(machine).contains("--clipboard"))
+    #expect(!arguments(machine).contains("--helper"))
 }
 
 @Test func theSystemIsGuessedFromAnImagesName() {

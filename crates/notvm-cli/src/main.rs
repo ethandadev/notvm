@@ -32,8 +32,8 @@ use notvm_devices::virtio_gpu::VirtioGpu;
 use notvm_devices::virtiofs;
 use notvm_devices::xhci::Xhci;
 use notvm_hv::{ffi::*, Gic, Vm};
-use notvm_net::clipboard::{Clipboard, Pasteboard};
 use notvm_net::dav::Dav;
+use notvm_net::helper::{Helper, Pasteboard};
 use notvm_net::nat::Nat;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -76,8 +76,8 @@ struct Args {
     share: Option<(String, bool)>,
     /// A folder served to the guest over its network, and whether only to read.
     web_share: Option<(String, bool)>,
-    /// The guest may read and set the Mac's clipboard, with a script it gets from the gateway.
-    clipboard: bool,
+    /// The guest may share the Mac's clipboard and exchange files with it, with a script it gets from the gateway.
+    helper: bool,
     /// A hidden machine is given no USB display adapter: its system draws on the firmware's screen.
     no_usb_display: bool,
     /// The firmware's tables name no serial console, as a laptop's do not, so systems put theirs on the screen.
@@ -134,7 +134,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--clipboard] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -198,7 +198,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         camera: false,
         share: None,
         web_share: None,
-        clipboard: false,
+        helper: false,
         local_clock: false,
         no_serial_console: false,
         no_usb_display: false,
@@ -270,7 +270,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--no-usb-display" => a.no_usb_display = true,
             "--no-serial-console" => a.no_serial_console = true,
             "--local-clock" => a.local_clock = true,
-            "--clipboard" => a.clipboard = true,
+            "--helper" => a.helper = true,
             "--web-share" => a.web_share = Some((val(), false)),
             "--web-share-ro" => a.web_share = Some((val(), true)),
             "--usb" => match val().as_str() {
@@ -509,17 +509,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("notvm: the shared folder is at http://{gateway}/ in the guest");
     }
     let gateway = args.stealth.map_or(std::net::Ipv4Addr::new(10, 0, 2, 2), |seed| stealth::lan(seed).gateway);
-    let clipboard = match args.clipboard {
+    let helper = match args.helper {
         true if !args.net => {
-            eprintln!("notvm: --clipboard needs the network, which --no-net leaves out");
+            eprintln!("notvm: --helper needs the network, which --no-net leaves out");
             None
         }
         true => {
-            let at = format!("http://{gateway}:{}", notvm_net::clipboard::PORT);
-            eprintln!("notvm: to share the clipboard, run in the guest:");
+            let at = format!("http://{gateway}:{}", notvm_net::helper::PORT);
+            eprintln!("notvm: to share the clipboard and files, run in the guest:");
             eprintln!("notvm:   Linux    curl -s {at}/linux.sh | sh");
             eprintln!("notvm:   Windows  irm {at}/windows.ps1 | iex");
-            Some(Clipboard::start(gateway, Box::new(Pasteboard))?)
+            // Files from the guest go where downloads go.
+            let downloads = std::env::var_os("NOTVM_DOWNLOADS").map_or_else(
+                || std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Downloads"),
+                std::path::PathBuf::from,
+            );
+            Some(Helper::start(gateway, Box::new(Pasteboard), downloads)?)
         }
         false => None,
     };
@@ -654,8 +659,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(dav) = &web_share {
             nic.nat().share(dav.clone());
         }
-        if let Some(clipboard) = &clipboard {
-            nic.nat().clipboard(clipboard.clone());
+        if let Some(helper) = &helper {
+            nic.nat().helper(helper.clone());
         }
         if let Some(path) = &args.pcap {
             capture(nic.nat(), path)?;
@@ -680,8 +685,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(dav) = &web_share {
                 nic.nat().share(dav.clone());
             }
-            if let Some(clipboard) = &clipboard {
-                nic.nat().clipboard(clipboard.clone());
+            if let Some(helper) = &helper {
+                nic.nat().helper(helper.clone());
             }
             if let Some(path) = &args.pcap {
                 capture(nic.nat(), path)?;
@@ -869,7 +874,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Requests from `notvm ctl` and the app.
     if let Some(disk) = &args.disk {
         let window = args.window.then(|| remote.clone());
-        let actions = actions(&machine, screen.clone(), window_input.0.clone(), suspender, window);
+        let actions = actions(&machine, screen.clone(), window_input.0.clone(), suspender, window, helper.clone());
         if let Err(e) = control::listen(disk.as_ref(), actions, !args.disposable) {
             eprintln!("notvm: no control socket: {e}");
         }
@@ -914,15 +919,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             restore_terminal();
             std::process::exit(0);
         };
+        let dropped = helper.clone();
         // Asked of the machine, which `notvm ctl` may have paused.
-        notvm_display::run(fb, looks, window_input, on_close, move || {
-            if pause_machine.paused() {
-                pause_machine.resume();
-            } else {
-                pause_machine.pause();
-            }
-            pause_machine.paused()
-        })?;
+        notvm_display::run(
+            fb,
+            looks,
+            window_input,
+            on_close,
+            move || {
+                if pause_machine.paused() {
+                    pause_machine.resume();
+                } else {
+                    pause_machine.pause();
+                }
+                pause_machine.paused()
+            },
+            move |path| match &dropped {
+                Some(helper) => helper.give(&path).unwrap_or_else(|why| why),
+                None => "To drop files in, turn on sharing of the clipboard and files".to_string(),
+            },
+        )?;
     } else {
         machine.run(args.cpus, how)?;
     }
@@ -986,6 +1002,7 @@ fn actions(
     usb: Option<notvm_devices::xhci::XhciInput>,
     suspender: Option<Suspender>,
     window: Option<Arc<AtomicU8>>,
+    helper: Option<Helper>,
 ) -> control::Actions {
     use control::Request;
     let paused = machine.clone();
@@ -1016,6 +1033,9 @@ fn actions(
                     restore_terminal();
                     std::process::exit(0);
                 });
+            }
+            Request::Send(path) => {
+                helper.as_ref().ok_or("this machine was not started with --helper")?.give(&path)?;
             }
             Request::Pause => machine.pause(),
             Request::Resume => machine.resume(),

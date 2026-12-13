@@ -1,0 +1,82 @@
+#!/bin/sh
+# notvm's helper for Linux: run it in your desktop session. It shares the clipboard with your Mac (KDE as it comes;
+# others with wl-clipboard, xclip or xsel), puts files dropped on the machine's window into Downloads, and sends the Mac what you put into the
+# "To Mac" folder on the desktop. It needs curl.
+base=http://@ADDRESS@
+tab=$(printf '\t')
+# KDE's own clipboard service needs nothing installed.
+if command -v qdbus6 >/dev/null && qdbus6 org.kde.klipper /klipper >/dev/null 2>&1; then
+    get() { qdbus6 org.kde.klipper /klipper getClipboardContents 2>/dev/null; }
+    put() { qdbus6 org.kde.klipper /klipper setClipboardContents "$(cat)" >/dev/null 2>&1; }
+elif [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null; then
+    get() { wl-paste --no-newline 2>/dev/null; }
+    put() { wl-copy; }
+elif [ -n "$DISPLAY" ] && command -v xclip >/dev/null; then
+    get() { xclip -selection clipboard -o 2>/dev/null; }
+    put() { xclip -selection clipboard -i; }
+elif [ -n "$DISPLAY" ] && command -v xsel >/dev/null; then
+    get() { xsel -b -o 2>/dev/null; }
+    put() { xsel -b -i; }
+else
+    echo "notvm: no clipboard: that needs a desktop session and wl-clipboard (Wayland) or xclip (X11)"
+    get() { :; }
+    put() { cat >/dev/null; }
+fi
+downloads=$(xdg-user-dir DOWNLOAD 2>/dev/null)
+desktop=$(xdg-user-dir DESKTOP 2>/dev/null)
+downloads=${downloads:-$HOME/Downloads}
+outbox="${desktop:-$HOME/Desktop}/To Mac"
+mkdir -p "$downloads" "$outbox/Sent"
+ask() { curl -fsS -H 'X-Notvm: 1' "$@" 2>/dev/null; }
+
+# A name in folder $1 like $2 that no file has yet.
+unused() {
+    candidate="$1/$2"
+    number=2
+    while [ -e "$candidate" ]; do
+        candidate="$1/$number $2"
+        number=$((number + 1))
+    done
+    printf %s "$candidate"
+}
+
+echo "notvm: sharing with your Mac. Put files for the Mac in: $outbox"
+echo "notvm: Ctrl-C stops it."
+# What is already here is not sent, so starting this never replaces what the Mac has copied.
+last=$(get)
+while :; do
+    mac=$(ask "$base/clipboard")
+    if [ -n "$mac" ] && [ "$mac" != "$last" ]; then
+        printf %s "$mac" | put
+        last=$mac
+    else
+        here=$(get)
+        if [ -n "$here" ] && [ "$here" != "$last" ]; then
+            printf %s "$here" | ask --data-binary @- "$base/clipboard" >/dev/null && last=$here
+        fi
+    fi
+
+    ask "$base/files" | while IFS="$tab" read -r id size name; do
+        target=$(unused "$downloads" "$name")
+        if ask -o "$target.part" "$base/files/$id" && mv "$target.part" "$target"; then
+            ask -X POST "$base/done/$id" >/dev/null
+            echo "notvm: received $target"
+        else
+            rm -f "$target.part"
+        fi
+    done
+
+    for file in "$outbox"/*; do
+        [ -f "$file" ] || continue
+        # One that was changed a moment ago may still be being copied here.
+        changed=$(stat -c %Z "$file" 2>/dev/null) || continue
+        [ $(($(date +%s) - changed)) -ge 3 ] || continue
+        name=${file##*/}
+        hex=$(printf %s "$name" | od -An -v -tx1 | tr -d ' \n')
+        if ask -H "X-Name-Hex: $hex" -T "$file" "$base/send" >/dev/null; then
+            mv "$file" "$(unused "$outbox/Sent" "$name")"
+            echo "notvm: sent $name"
+        fi
+    done
+    sleep 1
+done
