@@ -1,11 +1,14 @@
 import Foundation
 
 // Timing. Every value in the film is a pure function of t (seconds), built from these.
+// The reel runs at 120 BPM: a beat is half a second, a bar two seconds.
 
-let bpm = 96.0
-let beat = 60.0 / bpm          // 0.625 s
-let bar = beat * 4             // 2.5 s
-let sixteenth = beat / 4       // 0.15625 s
+let bpm = 120.0
+let beat = 0.5
+let bar = 2.0
+let eighth = 0.25
+let sixteenth = 0.125
+let filmLength = 46.0
 
 @inline(__always) func clamp01(_ x: Double) -> Double { x < 0 ? 0 : (x > 1 ? 1 : x) }
 @inline(__always) func clamp(_ x: Double, _ a: Double, _ b: Double) -> Double { x < a ? a : (x > b ? b : x) }
@@ -15,109 +18,176 @@ let sixteenth = beat / 4       // 0.15625 s
 /// Linear progress of t through [a, a + duration], clamped.
 @inline(__always) func prog(_ t: Double, _ a: Double, _ duration: Double) -> Double { clamp01((t - a) / duration) }
 
-/// story.js span(): how far t has got from a to b, eased at both ends (smoothstep).
+/// Smoothstep from a to b.
 @inline(__always) func span(_ t: Double, _ a: Double, _ b: Double) -> Double {
   let x = clamp01((t - a) / (b - a))
   return x * x * (3 - 2 * x)
 }
 
-@inline(__always) func cubicOut(_ x: Double) -> Double { let u = 1 - clamp01(x); return 1 - u * u * u }
-@inline(__always) func sineInOut(_ x: Double) -> Double { 0.5 - 0.5 * cos(Double.pi * clamp01(x)) }
+/// 1 inside [a, b), else 0.
+@inline(__always) func inside(_ t: Double, _ a: Double, _ b: Double) -> Bool { t >= a && t < b }
 
-/// A CSS cubic-bezier timing curve, solved for y at a given x.
-struct Bezier: Sendable {
-  let x1, y1, x2, y2: Double
-  init(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) { self.x1 = x1; self.y1 = y1; self.x2 = x2; self.y2 = y2 }
+typealias EaseFn = (Double) -> Double
 
-  @inline(__always) private func bx(_ s: Double) -> Double { let u = 1 - s; return 3 * u * u * s * x1 + 3 * u * s * s * x2 + s * s * s }
-  @inline(__always) private func by(_ s: Double) -> Double { let u = 1 - s; return 3 * u * u * s * y1 + 3 * u * s * s * y2 + s * s * s }
-  @inline(__always) private func dbx(_ s: Double) -> Double { let u = 1 - s; return 3 * u * u * x1 + 6 * u * s * (x2 - x1) + 3 * s * s * (1 - x2) }
-
-  func callAsFunction(_ xIn: Double) -> Double {
-    let x = clamp01(xIn)
-    if x == 0 || x == 1 { return x }
-    var s = x
-    for _ in 0..<8 {
-      let e = bx(s) - x
-      if abs(e) < 1e-7 { return by(s) }
-      let d = dbx(s)
-      if abs(d) < 1e-6 { break }
-      s -= e / d
-    }
-    var lo = 0.0, hi = 1.0
-    s = x
-    for _ in 0..<40 {
-      let v = bx(s)
-      if abs(v - x) < 1e-7 { break }
-      if v < x { lo = s } else { hi = s }
-      s = (lo + hi) / 2
-    }
-    return by(s)
+/// Easing curves on [0, 1]. Arrivals use expo-out, exits expo-in, camera moves cubic in-out.
+enum E {
+  static func linear(_ x: Double) -> Double { clamp01(x) }
+  static func quadIn(_ x: Double) -> Double { let u = clamp01(x); return u * u }
+  static func quadOut(_ x: Double) -> Double { let u = 1 - clamp01(x); return 1 - u * u }
+  static func cubicIn(_ x: Double) -> Double { let u = clamp01(x); return u * u * u }
+  static func cubicOut(_ x: Double) -> Double { let u = 1 - clamp01(x); return 1 - u * u * u }
+  static func cubicInOut(_ x: Double) -> Double {
+    let u = clamp01(x)
+    return u < 0.5 ? 4 * u * u * u : 1 - pow(-2 * u + 2, 3) / 2
   }
+  static func quartIn(_ x: Double) -> Double { let u = clamp01(x); return u * u * u * u }
+  static func quartOut(_ x: Double) -> Double { let u = 1 - clamp01(x); return 1 - u * u * u * u }
+  static func quartInOut(_ x: Double) -> Double {
+    let u = clamp01(x)
+    return u < 0.5 ? 8 * u * u * u * u : 1 - pow(-2 * u + 2, 4) / 2
+  }
+  static func quintOut(_ x: Double) -> Double { let u = 1 - clamp01(x); return 1 - u * u * u * u * u }
+  /// Normalised so it really reaches 0 and 1.
+  static func expoOut(_ x: Double) -> Double {
+    let u = clamp01(x)
+    return (1 - pow(2, -10 * u)) / (1 - pow(2, -10))
+  }
+  static func expoIn(_ x: Double) -> Double {
+    let u = clamp01(x)
+    return (pow(2, 10 * u - 10) - pow(2, -10)) / (1 - pow(2, -10))
+  }
+  static func expoInOut(_ x: Double) -> Double {
+    let u = clamp01(x)
+    return u < 0.5 ? expoIn(2 * u) / 2 : 0.5 + expoOut(2 * u - 1) / 2
+  }
+  static func sineInOut(_ x: Double) -> Double { 0.5 - 0.5 * cos(Double.pi * clamp01(x)) }
+  static func sineOut(_ x: Double) -> Double { sin(Double.pi / 2 * clamp01(x)) }
+  static func sineIn(_ x: Double) -> Double { 1 - cos(Double.pi / 2 * clamp01(x)) }
+  static func backOut(_ x: Double) -> Double { backOut(x, 1.70158) }
+  static func backOut(_ x: Double, _ s: Double) -> Double {
+    let u = clamp01(x) - 1
+    return 1 + (s + 1) * u * u * u + s * u * u
+  }
+  static func backIn(_ x: Double) -> Double {
+    let u = clamp01(x), s = 1.70158
+    return (s + 1) * u * u * u - s * u * u
+  }
+  static func smooth(_ x: Double) -> Double { let u = clamp01(x); return u * u * (3 - 2 * u) }
+  static func smoother(_ x: Double) -> Double { let u = clamp01(x); return u * u * u * (u * (6 * u - 15) + 10) }
 }
 
-enum Ease {
-  static let ease = Bezier(0.2, 0.8, 0.2, 1)          // the site's --ease
-  static let spring = Bezier(0.34, 1.45, 0.5, 1)      // the site's --spring, overshoots
-  static let exit = Bezier(0.4, 0, 0.2, 1)
-  static let sink = Bezier(0.55, 0, 0.35, 1)
-  static let push = Bezier(0.6, 0, 0.2, 1)
-  static let lidClose = Bezier(0.45, 0, 0.2, 1)
-}
-
-/// Progress through [start, start + duration] on a curve.
-@inline(__always) func ease(_ t: Double, _ start: Double, _ duration: Double, _ curve: Bezier = Ease.ease) -> Double {
+/// Eased progress through [start, start + duration].
+@inline(__always) func ease(_ t: Double, _ start: Double, _ duration: Double, _ curve: EaseFn = E.cubicInOut) -> Double {
   curve(prog(t, start, duration))
 }
 
-/// app.js spring(): stiffness and damping integrated in 4 ms substeps. Simulated from `start`
-/// every time it is asked, so any frame gets the same answer on its own.
-func springValue(_ t: Double, start: Double, from: Double, to: Double, stiffness k: Double, damping c: Double, velocity v0: Double = 0) -> Double {
-  if t <= start { return from }
-  var x = from, v = v0
-  var left = t - start
-  while left > 1e-12 {
-    let h = min(left, 0.004)
-    v += ((to - x) * k - v * c) * h
-    x += v * h
-    left -= h
-  }
-  return x
+/// A tween from a to b over [t0, t0 + d].
+@inline(__always) func tw(_ t: Double, _ t0: Double, _ d: Double, _ a: Double, _ b: Double, _ e: EaseFn = E.cubicInOut) -> Double {
+  a + (b - a) * e(prog(t, t0, d))
 }
 
-/// Velocity of the same spring, for motion-dependent effects.
-func springState(_ t: Double, start: Double, from: Double, to: Double, stiffness k: Double, damping c: Double) -> (x: Double, v: Double) {
-  if t <= start { return (from, 0) }
-  var x = from, v = 0.0
-  var left = t - start
-  while left > 1e-12 {
-    let h = min(left, 0.004)
-    v += ((to - x) * k - v * c) * h
-    x += v * h
-    left -= h
+// MARK: - Springs (closed form, so any frame gets the same answer on its own)
+
+/// Step response of a damped spring from 0 toward 1, `f` its natural frequency in Hz and `z` its
+/// damping ratio. 0 for t <= 0.
+func spring(_ t: Double, f: Double = 2.4, z: Double = 0.6) -> Double {
+  if t <= 0 { return 0 }
+  let w = 2 * Double.pi * f
+  if z < 1 {
+    let wd = w * sqrt(1 - z * z)
+    return 1 - exp(-z * w * t) * (cos(wd * t) + (z * w / wd) * sin(wd * t))
   }
-  return (x, v)
+  return 1 - exp(-w * t) * (1 + w * t)
 }
 
-/// A spring whose target moves: target(t) is sampled at every substep.
-func springFollow(_ t: Double, start: Double, from: Double, stiffness k: Double, damping c: Double, target: (Double) -> Double) -> (x: Double, v: Double) {
-  if t <= start { return (from, 0) }
-  var x = from, v = 0.0, now = start
-  while now < t - 1e-12 {
-    let h = min(t - now, 0.004)
-    v += ((target(now) - x) * k - v * c) * h
-    x += v * h
-    now += h
+/// Its velocity (per second, for a unit step).
+func springVel(_ t: Double, f: Double = 2.4, z: Double = 0.6) -> Double {
+  if t <= 0 { return 0 }
+  let w = 2 * Double.pi * f
+  if z < 1 {
+    let wd = w * sqrt(1 - z * z)
+    return exp(-z * w * t) * (w * w / wd) * sin(wd * t)
   }
-  return (x, v)
+  return w * w * t * exp(-w * t)
 }
 
-/// A press: down over 0.08 s, then springs back over `back` seconds. 0 at rest, 1 fully pressed.
-func press(_ t: Double, at: Double, back: Double = 0.35) -> Double {
-  if t < at { return 0 }
-  let d = t - at
-  if d < 0.08 { return Ease.ease(d / 0.08) }
-  return 1 - Ease.spring((d - 0.08) / back)
+/// A spring whose target steps through `keys` (time, value): the responses superpose, so the
+/// motion stays continuous through every change of target.
+func springChain(_ t: Double, _ keys: [(Double, Double)], f: Double = 2.4, z: Double = 0.6) -> Double {
+  guard var prev = keys.first?.1 else { return 0 }
+  var v = prev
+  for k in keys.dropFirst() {
+    v += (k.1 - prev) * spring(t - k.0, f: f, z: z)
+    prev = k.1
+  }
+  return v
+}
+
+/// A spring from `a` to `b` released at t0.
+@inline(__always) func springTo(_ t: Double, _ t0: Double, _ a: Double, _ b: Double, f: Double = 2.4, z: Double = 0.6) -> Double {
+  a + (b - a) * spring(t - t0, f: f, z: z)
+}
+
+/// A damped wobble after an impact at t0: starts at amplitude 1 and rings down.
+func wobble(_ t: Double, _ t0: Double, f: Double = 6, decay: Double = 6) -> Double {
+  if t < t0 { return 0 }
+  let u = t - t0
+  return exp(-decay * u) * cos(2 * Double.pi * f * u)
+}
+
+/// A one-shot hit envelope: fast attack, exponential decay.
+func hit(_ t: Double, _ t0: Double, attack: Double = 0.015, decay: Double = 8) -> Double {
+  if t < t0 { return 0 }
+  let u = t - t0
+  if u < attack { return E.sineOut(u / attack) }
+  return exp(-decay * (u - attack))
+}
+
+// MARK: - Keyframe tracks
+
+/// A keyframed value: each key says when the value arrives there and on which curve it travels.
+struct Track {
+  struct Key { let t: Double; let v: Double; let e: EaseFn }
+  let keys: [Key]
+  init(_ v0: Double, _ rest: [(Double, Double, EaseFn)]) {
+    var k = [Key(t: -1e9, v: v0, e: E.linear)]
+    for r in rest { k.append(Key(t: r.0, v: r.1, e: r.2)) }
+    keys = k
+  }
+  /// Keys are (start time of the move, duration, target, curve).
+  init(_ v0: Double, moves: [(Double, Double, Double, EaseFn)]) {
+    var k = [Key(t: -1e9, v: v0, e: E.linear)]
+    for m in moves {
+      k.append(Key(t: m.0, v: k.last!.v, e: E.linear))
+      k.append(Key(t: m.0 + m.1, v: m.2, e: m.3))
+    }
+    keys = k
+  }
+  func at(_ t: Double) -> Double {
+    if t <= keys[0].t { return keys[0].v }
+    for i in 1..<keys.count where t < keys[i].t {
+      let a = keys[i - 1], b = keys[i]
+      let x = (t - a.t) / (b.t - a.t)
+      return a.v + (b.v - a.v) * b.e(x)
+    }
+    return keys.last!.v
+  }
+}
+
+// MARK: - The beat
+
+/// Index of the beat at t and how far into it we are (0...1).
+@inline(__always) func beatPhase(_ t: Double, unit: Double = beat) -> (Int, Double) {
+  let b = (t / unit).rounded(.down)
+  return (Int(b), t / unit - b)
+}
+
+/// The kick envelope: jumps on every beat and decays within it.
+func kickEnv(_ t: Double, decay: Double = 9) -> Double {
+  let (_, ph) = beatPhase(t)
+  let u = ph * beat
+  if u < 0.012 { return E.sineOut(u / 0.012) }
+  return exp(-decay * (u - 0.012))
 }
 
 /// Deterministic hash noise in [0, 1).
@@ -125,4 +195,12 @@ func press(_ t: Double, at: Double, back: Double = 0.35) -> Double {
   var h = UInt64(bitPattern: Int64(a &* 73856093 ^ b &* 19349663 ^ c &* 83492791))
   h ^= h >> 33; h &*= 0xff51afd7ed558ccd; h ^= h >> 33; h &*= 0xc4ceb9fe1a85ec53; h ^= h >> 33
   return Double(h >> 11) / Double(1 << 53)
+}
+
+/// Smooth value noise in [-1, 1] (for drifts that never repeat exactly).
+func vnoise(_ x: Double, seed: Int) -> Double {
+  let i = Int(x.rounded(.down)), f = x - x.rounded(.down)
+  let a = hash01(i, seed) * 2 - 1, b = hash01(i + 1, seed) * 2 - 1
+  let s = f * f * (3 - 2 * f)
+  return a + (b - a) * s
 }

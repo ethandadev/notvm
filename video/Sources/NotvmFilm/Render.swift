@@ -33,18 +33,16 @@ let ss = Int(ProcessInfo.processInfo.environment["SS"] ?? "2") ?? 2
 
   /// Draws one picture of the film at time t into `small` (BGRA, 8-bit, before dither).
   private func draw(_ t: Double) {
-    // paper underneath everything
-    memset(big, 245, bigW * bigH * 4)
+    memset(big, 0, bigW * bigH * 4)
     let k = CGFloat(ss)
     let view = Film(t: t).frame(width: Frame.w, height: Frame.h)
-      .scaleEffect(k, anchor: .topLeading)
-      .frame(width: Frame.w * k, height: Frame.h * k, alignment: .topLeading)
       .environment(\.colorScheme, .light)
     let renderer = ImageRenderer(content: view)
-    renderer.proposedSize = ProposedViewSize(width: Frame.w * k, height: Frame.h * k)
+    renderer.proposedSize = ProposedViewSize(width: Frame.w, height: Frame.h)
     renderer.isOpaque = true
-    renderer.render(rasterizationScale: 1) { _, paint in
+    renderer.render(rasterizationScale: k) { _, paint in
       ctx.saveGState()
+      ctx.scaleBy(x: k, y: k)
       paint(ctx)
       ctx.restoreGState()
     }
@@ -83,18 +81,23 @@ let ss = Int(ProcessInfo.processInfo.environment["SS"] ?? "2") ?? 2
     return small
   }
 
-  /// ±1.5/255 TPDF dither per channel and 0.5% monochrome grain, new every frame.
+  /// Blue-noise grain (a fresh offset of one tile every frame, about 0.7% of full scale) and
+  /// ±1 LSB TPDF dither per channel, so flat fields and soft lifts never band.
   private func grain(_ index: Int) {
     let p = small.assumingMemoryBound(to: UInt8.self)
     let seed = UInt64(index &+ 1) &* 0x9E3779B97F4A7C15
+    let tile = BlueNoise.tile, n = BlueNoise.n
+    let ox = Int(hash01(index, 1) * Double(n)), oy = Int(hash01(index, 2) * Double(n))
+    let amp = Float(ProcessInfo.processInfo.environment["GRAIN"].flatMap(Double.init) ?? 1.8)
     parallelRows(outH) { y in
       var rng = PCG(seed: seed ^ (UInt64(y) &* 0xD1B54A32D192ED03))
       let row = p + y * outW * 4
+      let trow = ((y + oy) % n) * n
       for x in 0..<outW {
-        let g = (rng.unit() - 0.5) * 2 * 0.005 * 255
+        let g = tile[trow + (x + ox) % n] * amp
         for c in 0..<3 {
-          let n = (rng.unit() + rng.unit() - 1) * 1.5 + g
-          let v = Float(row[x * 4 + c]) + n
+          let d = (rng.unit() + rng.unit() - 1)
+          let v = Float(row[x * 4 + c]) + g + d
           row[x * 4 + c] = UInt8(clamping: Int((v + 0.5).rounded(.down)))
         }
         row[x * 4 + 3] = 255
@@ -147,4 +150,34 @@ final class Encoder {
     try? pipe.fileHandleForWriting.close()
     process.waitUntilExit()
   }
+}
+
+/// A tile of blue noise: white noise with its low frequencies taken out, unit variance.
+enum BlueNoise {
+  static let n = 256
+  static let tile: [Float] = {
+    var rng = PCG(seed: 0xB10E)
+    var w = [Float](repeating: 0, count: n * n)
+    for i in 0..<(n * n) { w[i] = rng.unit() - 0.5 }
+    // blur (three box passes, wrapping) and subtract: a high-pass
+    var b = w
+    for _ in 0..<3 {
+      var tmp = b
+      for y in 0..<n { for x in 0..<n {
+        var s: Float = 0
+        for d in -2...2 { s += b[y * n + (x + d + n) % n] }
+        tmp[y * n + x] = s / 5
+      } }
+      for y in 0..<n { for x in 0..<n {
+        var s: Float = 0
+        for d in -2...2 { s += tmp[((y + d + n) % n) * n + x] }
+        b[y * n + x] = s / 5
+      } }
+    }
+    var h = [Float](repeating: 0, count: n * n)
+    var v: Float = 0
+    for i in 0..<(n * n) { h[i] = w[i] - b[i]; v += h[i] * h[i] }
+    let sd = sqrt(v / Float(n * n))
+    return h.map { $0 / sd }
+  }()
 }

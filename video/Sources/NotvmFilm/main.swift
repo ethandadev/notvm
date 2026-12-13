@@ -5,8 +5,6 @@ import AppKit
 //   NotvmFilm --out film.mp4 [--from s] [--to s]
 //   NotvmFilm --stills 1.0,2.5,... --stills-dir dir
 
-let filmLength = 70.0
-
 struct Options {
   var from = 0.0
   var to = filmLength
@@ -22,7 +20,7 @@ func parse() -> Options {
   while let a = args.next() {
     switch a {
     case "--from": o.from = Double(args.next() ?? "0") ?? 0
-    case "--to": o.to = Double(args.next() ?? "70") ?? 70
+    case "--to": o.to = Double(args.next() ?? "46") ?? filmLength
     case "--out": o.out = args.next() ?? o.out
     case "--stills": o.stills = (args.next() ?? "").split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
     case "--probe": o.probe = (args.next() ?? "").split(separator: ",").compactMap { Double($0) }
@@ -37,7 +35,6 @@ func parse() -> Options {
 @MainActor func run() throws {
   _ = NSApplication.shared
   let o = parse()
-  if !o.probe.isEmpty { probe(o.probe); return }
   if CommandLine.arguments.contains("--shutter-report") {
     var runs: [(Double, Double)] = []
     var n = 0
@@ -54,6 +51,7 @@ func parse() -> Options {
   }
   let r = FrameRenderer()
   Assets.prepare()
+  FieldArt.prepare()
   if !o.stills.isEmpty {
     try FileManager.default.createDirectory(atPath: o.stillsDir, withIntermediateDirectories: true)
     for s in o.stills {
@@ -88,16 +86,3 @@ MainActor.assumeIsolated {
   do { try run() } catch { print("error: \(error)"); exit(1) }
 }
 
-/// Prints where the laptop's top and bottom are at the given times (for framing checks).
-func probe(_ times: [Double]) {
-  for t in times {
-    let r = Rig(pose(t))
-    var ys: [Double] = []
-    for f in [r.lidFront, r.lidBack] { ys += f.corners(r.cam, w: Mac.L, h: Mac.H).map { Double($0.y) } }
-    ys += r.edge.corners(r.cam, w: 0.99 * Mac.L, h: Mac.T).map { Double($0.y) }
-    var xs: [Double] = []
-    for f in [r.lidFront, r.lidBack] { xs += f.corners(r.cam, w: Mac.L, h: Mac.H).map { Double($0.x) } }
-    xs += r.edge.corners(r.cam, w: 0.99 * Mac.L, h: Mac.T).map { Double($0.x) }
-    print(String(format: "t %6.2f  top %6.1f  bottom %6.1f  left %6.1f  right %6.1f", t, ys.min()!, ys.max()!, xs.min()!, xs.max()!))
-  }
-}
