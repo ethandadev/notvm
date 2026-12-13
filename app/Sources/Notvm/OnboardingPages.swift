@@ -98,7 +98,7 @@ struct DisguisePage: View {
     let serial: String
     @Binding var revealed: Bool
     @Binding var swept: Bool
-    var restingLens: CGPoint?
+    var restingRow: Int?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -124,7 +124,7 @@ struct DisguisePage: View {
                     focusOnAppear: true)
                 .arrives(1)
             NameplateCard(plate: Nameplate.forChip(model), serial: serial, revealed: $revealed, swept: $swept,
-                          restingLens: restingLens)
+                          restingRow: restingRow)
                 .arrives(2)
             Button {
                 withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : nil) { revealed.toggle() }

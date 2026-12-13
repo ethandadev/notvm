@@ -22,8 +22,8 @@ struct OnboardingView: View {
     struct Preset {
         var asleep = false
         var revealed = false
-        /// Where the lens rests over the card.
-        var lens: CGPoint?
+        /// The row of the card the lens rests over.
+        var lensRow: Int?
         var peeking = false
         var banner = false
         var zoomed = false
@@ -78,7 +78,7 @@ struct OnboardingView: View {
     @State private var dimmed = 0.0
     @State private var scenes: [Habit: Task<Void, Never>] = [:]
     @State private var entrance: Task<Void, Never>?
-    private let restingLens: CGPoint?
+    private let restingRow: Int?
 
     init(onMake: @escaping () -> Void = {}, step: Step = .hello, preset: Preset = Preset()) {
         self.onMake = onMake
@@ -94,7 +94,7 @@ struct OnboardingView: View {
         _covering = State(initialValue: preset.covered)
         _chromeShown = State(initialValue: preset.zoomed || preset.covered ? 0 : 1)
         _auroraShown = State(initialValue: preset.zoomed || preset.covered || step == .hello ? 0 : 1)
-        restingLens = preset.lens
+        restingRow = preset.lensRow
     }
 
     /// Where the laptop stands and whether it is shut, which under Reduce Motion is what makes it a new laptop.
@@ -201,7 +201,7 @@ struct OnboardingView: View {
             SystemPage(system: systemChoice, pick: pickChoice)
         case .disguise:
             DisguisePage(model: modelChoice, system: system, serial: serial, revealed: $reveal, swept: $swept,
-                         restingLens: restingLens)
+                         restingRow: restingRow)
         case .suspend:
             SuspendPage(asleep: asleep, nap: nap, memory: Settings.newMemory, toggle: toggleNap)
         case .habits:

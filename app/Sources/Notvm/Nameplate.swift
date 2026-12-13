@@ -45,16 +45,69 @@ struct Nameplate: Equatable {
     }
 }
 
-/// Where the lens is over the card, and how it is shaped.
-struct Lens: Equatable {
-    var centre = CGPoint.zero
-    var radius = 0.0
-    /// How far it is drawn out along the way it moves, up to 0.12.
-    var stretch = 0.0
-    /// The angle of that, in radians.
-    var heading = 0.0
-    /// How much the truth under it is enlarged.
-    var magnification = 1.0
+/// Where the lens is over the card, and how far it has opened. It lies over one row at a time, as wide as the card,
+/// so that the truth under it is always read whole; between rows only as it glides from one to the next.
+struct Lens: Equatable, Animatable {
+    /// The row it is over: a whole number at rest, and in between as it moves.
+    var row = 0.0
+    /// How far it has swelled into being, from 0 to 1.
+    var open = 0.0
+    /// How far it has grown to cover the whole card, from 0 to 1.
+    var cover = 0.0
+    /// Across the card, where it swells from and shrinks back to: where the pointer came in.
+    var origin = 0.5
+
+    var animatableData: AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(AnimatablePair(row, open), AnimatablePair(cover, origin)) }
+        set { (row, open, cover, origin) = (newValue.first.first, newValue.first.second, newValue.second.first, newValue.second.second) }
+    }
+
+    /// How far past its row it reaches, above and below, and how far in from the card's sides it stops.
+    static let overhang = 3.0
+    static let margin = 6.0
+
+    /// Where it is in a card of `bounds` whose rows are at `rows`, and how round its corners are.
+    func frame(rows: [CGRect], in bounds: CGRect) -> (rect: CGRect, radius: Double) {
+        guard open > 0.001, !rows.isEmpty else { return (CGRect(x: bounds.midX, y: bounds.midY, width: 0, height: 0), 0) }
+        let clamped = min(max(row, 0), Double(rows.count - 1))
+        let lower = Int(clamped.rounded(.down)), upper = min(lower + 1, rows.count - 1)
+        let f = clamped - Double(lower)
+        func mix(_ a: Double, _ b: Double, _ t: Double) -> Double { a + (b - a) * t }
+        let top = mix(rows[lower].minY, rows[upper].minY, f) - Self.overhang
+        let bottom = mix(rows[lower].maxY, rows[upper].maxY, f) + Self.overhang
+        let width = bounds.width - 2 * Self.margin, height = bottom - top
+        // It swells from a small capsule where the pointer came in to the width of the row.
+        let grown = CGSize(width: width * (0.3 + 0.7 * open), height: height * open)
+        let centre = CGPoint(x: mix(bounds.minX + origin * bounds.width, bounds.midX, open), y: (top + bottom) / 2)
+        let pill = CGRect(x: centre.x - grown.width / 2, y: centre.y - grown.height / 2,
+                          width: grown.width, height: grown.height)
+        let rect = CGRect(x: mix(pill.minX, bounds.minX, cover), y: mix(pill.minY, bounds.minY, cover),
+                          width: mix(pill.width, bounds.width, cover), height: mix(pill.height, bounds.height, cover))
+        return (rect, mix(pill.height / 2, NameplateCard.cornerRadius, cover))
+    }
+}
+
+/// The lens's outline, for its mask, its shadow and its rim.
+private struct LensShape: Shape {
+    var lens: Lens
+    var rows: [CGRect]
+    /// Drawn this much inside the lens's own edge.
+    var inset = 0.0
+    /// Only its upper half, where its highlight lies.
+    var upperHalf = false
+
+    var animatableData: Lens.AnimatableData {
+        get { lens.animatableData }
+        set { lens.animatableData = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let (frame, radius) = lens.frame(rows: rows, in: rect)
+        guard frame.width > 2 * inset, frame.height > 2 * inset else { return Path() }
+        let path = Path(roundedRect: frame.insetBy(dx: inset, dy: inset), cornerRadius: max(radius - inset, 0))
+        guard upperHalf else { return path }
+        return path.intersection(Path(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height / 2)))
+    }
 }
 
 /// The names a machine shows, on glass, with a lens that shows what is really there beneath them.
@@ -64,16 +117,18 @@ struct NameplateCard: View {
     @Binding var revealed: Bool
     /// Whether the lens has already crossed the card by itself, once in this welcome.
     @Binding var swept: Bool
-    /// For a picture of the card: a lens already resting here.
-    var restingLens: CGPoint?
+    /// For a picture of the card: a lens already resting over this row.
+    var restingRow: Int?
 
     @State private var lens = Lens()
     /// How much the truth shows where the lens is, which under Reduce Motion fades rather than the lens growing.
     @State private var truthShown = 1.0
     @State private var inside = false
-    @State private var size = CGSize(width: 380, height: 196)
-    @State private var last: CGPoint?
-    @State private var relax: Task<Void, Never>?
+    /// The row the pointer is over.
+    @State private var hovered = 0
+    @State private var size = CGSize(width: 396, height: 196)
+    /// Where each row is, as the names lay it out.
+    @State private var rows: [Int: CGRect] = [:]
     @State private var sweep: Task<Void, Never>?
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var scheme
@@ -81,6 +136,8 @@ struct NameplateCard: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.stillFrame) private var stillFrame
     @Environment(\.welcomeLive) private var live
+
+    static let cornerRadius = 20.0
 
     static let labels = [
         String(localized: "Maker"), String(localized: "Model"), String(localized: "Motherboard"), String(localized: "BIOS"),
@@ -96,33 +153,44 @@ struct NameplateCard: View {
     static let rowHeight = 28.0
 
     private var values: [String] { [plate.maker, plate.model, plate.board, plate.bios, Nameplate.drive, serial] }
-    private var fullRadius: Double { 1.05 * hypot(size.width, size.height) }
+
+    /// The rows, top to bottom; before they are laid out, where rows of one line would be.
+    private var rowFrames: [CGRect] {
+        Self.labels.indices.map { index in
+            rows[index] ?? CGRect(x: 14, y: 14 + Double(index) * (Self.rowHeight + 0.5), width: size.width - 28,
+                                  height: Self.rowHeight)
+        }
+    }
 
     var body: some View {
-        let shown = shownLens
-        ZStack {
-            face(truth: false)
-            face(truth: true)
-                .opacity(truthShown)
-                .scaleEffect(shown.magnification, anchor: UnitPoint(x: shown.centre.x / max(size.width, 1),
-                                                                     y: shown.centre.y / max(size.height, 1)))
-                .mask { lensShape(shown) }
-                .compositingGroup()
-                .shadow(color: .black.opacity(rimOpacity(shown) * 0.35), radius: 18, y: 10)
-        }
-        // Over the faces rather than among them, because the rim is placed at a point and would take all the room.
+        let shown = shownLens, frames = rowFrames
+        // The truth is laid over the names, so that it is given exactly their room, with the lens's shadow between.
+        face(truth: false)
+            .overlay {
+                LensShape(lens: shown, rows: frames)
+                    .fill(.black.opacity(0.3 * truthShown))
+                    .blur(radius: 8)
+                    .offset(y: 4)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                face(truth: true)
+                    .opacity(truthShown)
+                    .mask { LensShape(lens: shown, rows: frames) }
+            }
+            .coordinateSpace(.named(Self.rowSpace))
         .overlay {
-            LensRim(lens: shown, reduceTransparency: reduceTransparency)
-                .opacity(rimOpacity(shown))
+            LensRim(lens: shown, rows: frames, reduceTransparency: reduceTransparency)
                 .allowsHitTesting(false)
         }
-        .clipShape(.rect(cornerRadius: 20))
-        .welcomeGlass(.rect(cornerRadius: 20))
+        .clipShape(.rect(cornerRadius: Self.cornerRadius))
+        .welcomeGlass(.rect(cornerRadius: Self.cornerRadius))
         .overlay {
-            RoundedRectangle(cornerRadius: 20).strokeBorder(Color.accentColor, lineWidth: 2).opacity(focused ? 0.8 : 0)
+            RoundedRectangle(cornerRadius: Self.cornerRadius).strokeBorder(Color.accentColor, lineWidth: 2)
+                .opacity(focused ? 0.8 : 0)
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .contentShape(.rect(cornerRadius: 20))
+        .contentShape(.rect(cornerRadius: Self.cornerRadius))
         .onContinuousHover { phase in hover(phase) }
         .onTapGesture { revealed.toggle() }
         .focusable()
@@ -134,35 +202,30 @@ struct NameplateCard: View {
         }
         .onChange(of: revealed) { _, open in grow(open) }
         .onAppear(perform: sweepOnce)
-        .onDisappear {
-            sweep?.cancel()
-            relax?.cancel()
-        }
+        .onDisappear { sweep?.cancel() }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: Text("Show what's underneath")) { revealed.toggle() }
     }
 
+    private static let rowSpace = "nameplate"
+
     /// What is drawn: the lens as it is, or, in a picture, where it was asked to rest.
     private var shownLens: Lens {
         if stillFrame {
-            if revealed { return Lens(centre: CGPoint(x: size.width / 2, y: size.height / 2), radius: fullRadius) }
-            if let restingLens { return Lens(centre: restingLens, radius: 52, magnification: 1.1) }
+            if revealed { return Lens(row: Self.middleRow, open: 1, cover: 1) }
+            if let restingRow { return Lens(row: Double(restingRow), open: 1) }
         }
         return lens
     }
 
-    /// The rim, the highlight and the enlargement go once the lens is larger than a lens.
-    private func rimOpacity(_ lens: Lens) -> Double {
-        lens.radius > 104 || lens.radius < 1 ? 0 : 1
-    }
+    /// Between the third row and the fourth: where the truth grows from when no pointer is over the card.
+    private static var middleRow: Double { Double(labels.count - 1) / 2 }
 
-    private func lensShape(_ lens: Lens) -> some View {
-        let long = lens.radius * (1 + lens.stretch), short = lens.radius * (1 - lens.stretch * 0.5)
-        return Ellipse()
-            .frame(width: max(long * 2, 0), height: max(short * 2, 0))
-            .rotationEffect(.radians(lens.heading))
-            .position(lens.centre)
-            .frame(width: size.width, height: size.height)
+    /// The row under a height in the card, or the nearest.
+    private func row(at y: Double) -> Int {
+        let frames = rowFrames
+        if let index = frames.firstIndex(where: { y >= $0.minY - 0.25 && y < $0.maxY + 0.25 }) { return index }
+        return y < (frames.first?.minY ?? 0) ? 0 : frames.count - 1
     }
 
     /// One face of the card. Both faces hold both sets of words, the other face's hidden, so that every row is as tall
@@ -194,6 +257,11 @@ struct NameplateCard: View {
                     .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(Self.labels[index]), \(revealed ? Self.truths[index] : values[index])")
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.rowSpace)) } action: { frame in
+                        guard !truth else { return }
+                        // The row runs the card's width, and is as tall as its name.
+                        rows[index] = CGRect(x: 14, y: frame.minY, width: size.width - 28, height: frame.height)
+                    }
                 }
             }
         }
@@ -209,52 +277,39 @@ struct NameplateCard: View {
         case .active(let point):
             sweep?.cancel()
             swept = true
+            let over = row(at: point.y)
             if !inside {
                 inside = true
-                lens.centre = point
-                if !revealed {
-                    withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.3)) {
-                        lens.radius = 52
-                        lens.magnification = reduceMotion ? 1 : 1.1
-                    }
-                }
+                hovered = over
+                if !revealed { appear(over: over, from: point.x) }
+            } else if over != hovered {
+                hovered = over
+                if !revealed { glide(to: over) }
             }
-            follow(to: point)
         case .ended:
             inside = false
-            last = nil
             guard !revealed else { return }
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.3)) { lens.radius = 0 }
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) { lens.open = 0 }
         }
     }
 
-    /// The lens follows, drawn out a little along the way it goes, and rounds again once it stops.
-    private func follow(to point: CGPoint) {
-        guard !revealed else { return }
-        if reduceMotion {
-            lens.centre = point
-            return
+    /// The lens swells into being over a row, from where the pointer came in.
+    private func appear(over row: Int, from x: Double) {
+        if lens.open < 0.05 {
+            withTransaction(Transaction(animation: nil)) {
+                lens.row = Double(row)
+                lens.origin = min(max(x / max(size.width, 1), 0), 1)
+            }
         }
-        let stretch: Double, heading: Double
-        if let last {
-            let (dx, dy) = (point.x - last.x, point.y - last.y)
-            stretch = min(hypot(dx, dy) / 40, 1) * 0.12
-            heading = atan2(dy, dx)
-        } else {
-            (stretch, heading) = (0, lens.heading)
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.25)) {
+            lens.open = 1
+            lens.row = Double(row)
         }
-        last = point
-        withAnimation(.follow) {
-            lens.centre = point
-            lens.stretch = stretch
-            lens.heading = heading
-        }
-        relax?.cancel()
-        relax = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(90))
-            guard !Task.isCancelled else { return }
-            withAnimation(.follow) { lens.stretch = 0 }
-        }
+    }
+
+    /// The lens moves to another row, at once under Reduce Motion.
+    private func glide(to row: Int) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.15)) { lens.row = Double(row) }
     }
 
     /// Covers the whole card with the truth, or goes back to being a lens, or to nothing.
@@ -265,9 +320,8 @@ struct NameplateCard: View {
             if open {
                 withTransaction(Transaction(animation: nil)) {
                     truthShown = 0
-                    lens.centre = CGPoint(x: size.width / 2, y: size.height / 2)
-                    lens.magnification = 1
-                    lens.radius = fullRadius
+                    lens.open = 1
+                    lens.cover = 1
                 }
                 withAnimation(.easeInOut(duration: 0.2)) { truthShown = 1 }
             } else {
@@ -276,76 +330,92 @@ struct NameplateCard: View {
                 } completion: {
                     guard !revealed else { return }
                     withTransaction(Transaction(animation: nil)) {
-                        lens.radius = inside ? 52 : 0
+                        lens.cover = 0
+                        lens.open = inside ? 1 : 0
+                        lens.row = Double(hovered)
                         truthShown = 1
                     }
                 }
             }
             return
         }
+        if open, lens.open < 0.05 {
+            // With no lens to grow from, the truth grows from the middle of the card.
+            withTransaction(Transaction(animation: nil)) {
+                lens.row = Self.middleRow
+                lens.origin = 0.5
+            }
+        }
         withAnimation(.spring(duration: 0.6, bounce: 0.1)) {
             if open {
-                lens.radius = fullRadius
-                lens.magnification = 1
-                lens.stretch = 0
+                lens.open = 1
+                lens.cover = 1
             } else {
-                lens.radius = inside ? 52 : 0
-                lens.magnification = 1.1
+                lens.cover = 0
+                lens.open = inside ? 1 : 0
+                if inside { lens.row = Double(hovered) }
             }
         }
     }
 
-    /// Once in a welcome, the lens crosses the card by itself, to show that there is something to find.
+    /// Once in a welcome, the lens passes down the card by itself, row by row, to show that there is something to find
+    /// under every name.
     private func sweepOnce() {
         guard !swept, !reduceMotion, !stillFrame, live else { return }
         swept = true
         sweep = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled, !inside, !revealed else { return }
-            let w = size.width, h = size.height
-            lens.centre = CGPoint(x: w * 0.2, y: h * 0.5)
-            withAnimation(.spring(duration: 0.35, bounce: 0.3)) {
-                lens.radius = 52
-                lens.magnification = 1.1
-            }
-            // The keyframes of its height as it crosses: middle, low, middle, high, middle.
-            let heights = [0.5, 0.68, 0.5, 0.32, 0.5]
-            for step in 1..<heights.count {
-                let x = 0.2 + 0.65 * Double(step) / Double(heights.count - 1)
-                withAnimation(.easeInOut(duration: 0.55)) { lens.centre = CGPoint(x: w * x, y: h * heights[step]) }
-                try? await Task.sleep(for: .milliseconds(550))
+            appear(over: 0, from: size.width * 0.3)
+            for row in 1..<Self.labels.count {
+                try? await Task.sleep(for: .milliseconds(480))
                 guard !Task.isCancelled, !inside else { return }
+                glide(to: row)
             }
-            withAnimation(.spring(duration: 0.35, bounce: 0.3)) { lens.radius = 0 }
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled, !inside, !revealed else { return }
+            withAnimation(.spring(duration: 0.3, bounce: 0)) { lens.open = 0 }
         }
     }
 }
 
-/// The lens's edge, drawn rather than made of system glass: a bright rim, a coloured inner edge and a highlight.
-private struct LensRim: View {
-    let lens: Lens
+/// The lens's edge, drawn rather than made of system glass: a coloured rim, a bright inner edge and a highlight along
+/// its top. It fades as the lens grows to cover the card, which then needs no edge.
+private struct LensRim: View, Animatable {
+    var lens: Lens
+    let rows: [CGRect]
     let reduceTransparency: Bool
 
+    var animatableData: Lens.AnimatableData {
+        get { lens.animatableData }
+        set { lens.animatableData = newValue }
+    }
+
     var body: some View {
-        let long = lens.radius * (1 + lens.stretch), short = lens.radius * (1 - lens.stretch * 0.5)
         let blue = Color(red: 47 / 255, green: 155 / 255, blue: 1), pink = Color(red: 1, green: 95 / 255, blue: 162 / 255)
-        ZStack {
-            Ellipse()
-                .strokeBorder(AngularGradient(colors: [pink, Color(hex: 0x9A5BFF), blue, Color(hex: 0x9A5BFF), pink],
-                                              center: .center), lineWidth: 6)
-                .opacity(reduceTransparency ? 1 : 0.45)
-            Ellipse()
-                .strokeBorder(LinearGradient(colors: [.white.opacity(0.9), .white.opacity(0.4)], startPoint: .top,
-                                             endPoint: .bottom), lineWidth: 1.5)
-            Ellipse()
-                .fill(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0)], startPoint: .top, endPoint: .bottom))
-                .frame(width: long * 2 * 0.36, height: short * 2 * 0.17)
-                .rotationEffect(.degrees(-24))
-                .offset(x: -long * 0.32, y: -short * 0.52)
+        GeometryReader { proxy in
+            let (frame, radius) = lens.frame(rows: rows, in: CGRect(origin: .zero, size: proxy.size))
+            let inner = frame.insetBy(dx: 1.5, dy: 1.5)
+            ZStack {
+                RoundedRectangle(cornerRadius: radius)
+                    .stroke(LinearGradient(colors: [pink, Color(hex: 0x9A5BFF), blue], startPoint: .leading,
+                                           endPoint: .trailing), lineWidth: 3)
+                    .opacity(reduceTransparency ? 1 : 0.7)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+                // A bright inner edge, and light along the top, as on a drop of glass.
+                RoundedRectangle(cornerRadius: max(radius - 1.5, 0))
+                    .stroke(.white.opacity(0.5), lineWidth: 1)
+                    .background {
+                        RoundedRectangle(cornerRadius: max(radius - 1.5, 0))
+                            .fill(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0)], startPoint: .top,
+                                                 endPoint: .center))
+                    }
+                    .frame(width: max(inner.width, 0), height: max(inner.height, 0))
+                    .position(x: inner.midX, y: inner.midY)
+            }
         }
-        .frame(width: max(long * 2, 0), height: max(short * 2, 0))
-        .rotationEffect(.radians(lens.heading))
-        .position(lens.centre)
+        .opacity(lens.open < 0.02 ? 0 : max(0, 1 - lens.cover * 1.6))
     }
 }
 
