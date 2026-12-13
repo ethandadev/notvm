@@ -7,6 +7,7 @@
 mod immersive;
 mod input;
 mod layer;
+mod mackeys;
 mod shortcuts;
 mod text;
 
@@ -26,7 +27,6 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::PhysicalKey;
 use winit::platform::macos::EventLoopBuilderExtMacOS;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
@@ -287,7 +287,7 @@ impl<I: Input> ApplicationHandler for App<I> {
                 self.update_capture();
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
-                if let PhysicalKey::Code(code) = event.physical_key {
+                if let Some(code) = mackeys::key_code(event.physical_key) {
                     if let Some(action) = self.input.key(code, event.state == ElementState::Pressed) {
                         self.act(action);
                     }

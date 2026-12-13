@@ -412,6 +412,12 @@ fn usage(code: KeyCode) -> Option<u8> {
         (83, &[NumLock, NumpadDivide, NumpadMultiply, NumpadSubtract, NumpadAdd, NumpadEnter]),
         (89, &[Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9, Numpad0]),
         (99, &[NumpadDecimal, IntlBackslash, ContextMenu]),
+        // What European, Brazilian and Japanese keyboards and number pads have besides.
+        (103, &[NumpadEqual]),
+        (133, &[NumpadComma]),
+        (135, &[IntlRo]),
+        (137, &[IntlYen]),
+        (144, &[Lang1, Lang2]),
         (0xe0, &[ControlLeft, ShiftLeft, AltLeft, SuperLeft, ControlRight, ShiftRight, AltRight, SuperRight]),
     ];
     RUNS.iter().find_map(|(first, keys)| keys.iter().position(|k| *k == code).map(|i| first + i as u8))
@@ -446,6 +452,10 @@ mod tests {
         let expect = [(KeyCode::KeyA, 4), (KeyCode::KeyZ, 29), (KeyCode::Digit0, 39), (KeyCode::Enter, 40)];
         let more = [(KeyCode::Slash, 56), (KeyCode::F12, 69), (KeyCode::ArrowUp, 82), (KeyCode::SuperRight, 0xe7)];
         for (code, hid) in expect.into_iter().chain(more) {
+            assert_eq!(usage(code), Some(hid), "{code:?}");
+        }
+        let abroad = [(KeyCode::IntlBackslash, 0x64), (KeyCode::IntlRo, 0x87), (KeyCode::IntlYen, 0x89)];
+        for (code, hid) in abroad.into_iter().chain([(KeyCode::Lang1, 0x90), (KeyCode::Lang2, 0x91)]) {
             assert_eq!(usage(code), Some(hid), "{code:?}");
         }
         assert_eq!(usage(KeyCode::Fn), None);
