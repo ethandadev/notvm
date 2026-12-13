@@ -31,6 +31,11 @@ changed nothing. This limits only programs that wait for every frame; at 60 or 1
 of each frame's time. `glmark2` and `vkmark` come
 from `pacman -S glmark2 vkmark vulkan-virtio`.
 
+Under load, in KDE Plasma on Wayland with `eglgears_wayland` running (OpenGL through virgl): 21 resizes between
+1024×768 and 2560×1600, then suspend and resume, then ten more minutes. The compositor and the program kept running
+throughout, still drawing after the resume, with no crash dumps and no GPU errors in the guest's log. The only message
+from the Mac's side was virglrenderer's usual warning about robustness.
+
 ## The order
 
 1. **Measure Linux** (done, above). A fixed set of tests (a desktop, a browser, a game, `vkmark`, `glmark2`) run on each change, with
