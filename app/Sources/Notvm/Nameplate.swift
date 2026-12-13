@@ -92,14 +92,17 @@ struct NameplateCard: View {
         String(localized: "A file on your Mac"), String(localized: "Made up"),
     ]
 
+    /// The height of a row of one line.
+    static let rowHeight = 28.0
+
     private var values: [String] { [plate.maker, plate.model, plate.board, plate.bios, Nameplate.drive, serial] }
     private var fullRadius: Double { 1.05 * hypot(size.width, size.height) }
 
     var body: some View {
         let shown = shownLens
         ZStack {
-            face(values, truth: false)
-            face(Self.truths, truth: true)
+            face(truth: false)
+            face(truth: true)
                 .opacity(truthShown)
                 .scaleEffect(shown.magnification, anchor: UnitPoint(x: shown.centre.x / max(size.width, 1),
                                                                      y: shown.centre.y / max(size.height, 1)))
@@ -162,36 +165,39 @@ struct NameplateCard: View {
             .frame(width: size.width, height: size.height)
     }
 
-    private func face(_ texts: [String], truth: Bool) -> some View {
+    /// One face of the card. Both faces hold both sets of words, the other face's hidden, so that every row is as tall
+    /// on one as on the other and each truth lies exactly under the name it answers. The labels take the width of the
+    /// longest, and the names the rest, so that every name is set at the same size; one too long for its row wraps.
+    private func face(truth: Bool) -> some View {
         let ink = truth ? (scheme == .dark ? Color(hex: 0x1D1D1F) : .white) : Ink.primary(scheme)
         let muted = truth ? ink.opacity(0.62) : Ink.muted(scheme)
-        return VStack(spacing: 0) {
-            ForEach(Array(zip(Self.labels, texts).enumerated()), id: \.offset) { index, row in
-                HStack(spacing: 16) {
-                    Text(row.0)
+        return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
+            ForEach(Self.labels.indices, id: \.self) { index in
+                if index > 0 {
+                    Rectangle().fill(muted.opacity(0.25)).frame(height: 0.5)
+                }
+                GridRow {
+                    Text(Self.labels[index])
                         .font(.system(size: 12))
                         .foregroundStyle(muted)
-                        .frame(width: (size.width - 28 - 16) * 0.4, alignment: .leading)
-                    Group {
-                        if truth { Text(row.1) } else { ShuffleText(text: row.1) }
+                        .accessibilityHidden(true)
+                    ZStack(alignment: .leading) {
+                        ShuffleText(text: values[index]).opacity(truth ? 0 : 1)
+                        Text(Self.truths[index]).opacity(truth ? 1 : 0)
                     }
                     .font(.system(size: 14, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(Self.labels[index]), \(revealed ? Self.truths[index] : values[index])")
                 }
-                .frame(height: 28)
-                .overlay(alignment: .bottom) {
-                    if index < Self.labels.count - 1 { Rectangle().fill(muted.opacity(0.25)).frame(height: 0.5) }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(row.0), \(revealed ? Self.truths[index] : row.1)")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 14)
+        .padding(14)
         .background {
             if truth { Rectangle().fill(scheme == .dark ? Color(hex: 0xF5F5F7) : Color(hex: 0x1D1D1F)) }
         }
