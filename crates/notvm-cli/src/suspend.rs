@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"notvmsus";
 /// Raised whenever what is written changes.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
+/// The one before the low bank of memory, still resumable: its header ends before saying how large that is.
+const OLDER: u32 = 2;
 /// The most a part other than memory can be: a damaged length must not make us allocate without end.
 const LARGEST_PART: u64 = 1 << 30;
 
@@ -31,6 +33,8 @@ pub struct Shape {
     /// 3D acceleration and Vulkan, as asked for.
     pub accelerated: bool,
     pub vulkan: bool,
+    /// How much of the memory is in the low bank.
+    pub low_mb: u64,
 }
 
 pub fn file_of(disk: &Path) -> PathBuf {
@@ -89,6 +93,8 @@ pub fn write(disk: &Path, shape: &Shape, processors: &Processors, bus: &Bus, mem
     header.bool(shape.tpm);
     header.bool(shape.accelerated);
     header.bool(shape.vulkan);
+    let mut low = Writer::default();
+    low.u64(shape.low_mb);
     let mut cpus = Writer::default();
     processors.save(&mut cpus);
 
@@ -96,6 +102,7 @@ pub fn write(disk: &Path, shape: &Shape, processors: &Processors, bus: &Bus, mem
     let partial = partial_of(disk);
     let written = (|| {
         stamp(disk)?.iter().for_each(|&v| header.u64(v));
+        header.0.extend_from_slice(&low.0);
         let _ = fs::remove_file(&partial);
         let mut file = File::options().write(true).create_new(true).mode(0o600).open(&partial)?;
         file.write_all(MAGIC)?;
@@ -113,6 +120,23 @@ pub fn write(disk: &Path, shape: &Shape, processors: &Processors, bus: &Bus, mem
         let _ = fs::remove_file(&partial);
         format!("cannot write {}: {e}", target.display())
     })
+}
+
+/// How large the low bank was on the machine that is waiting on `disk`, if one is: its memory has to be laid out that
+/// way again, whatever a machine started afresh would get. A file that cannot be read is left for `open` to refuse.
+pub fn low_memory(disk: &Path) -> Option<u64> {
+    let mut file = File::open(file_of(disk)).ok()?;
+    let mut start = [0; 12];
+    file.read_exact(&mut start).ok()?;
+    if start[..8] != MAGIC[..] {
+        return None;
+    }
+    if start[8..] == OLDER.to_le_bytes() {
+        return Some(0);
+    }
+    let header = read_part(&mut file).ok()?;
+    let last = header.len().checked_sub(8)?;
+    (start[8..] == VERSION.to_le_bytes()).then(|| u64::from_le_bytes(header[last..].try_into().unwrap()))
 }
 
 /// A saved machine, read up to its memory.
@@ -135,7 +159,8 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
     let mut rest = BufReader::new(file);
     let mut start = [0; 12];
     rest.read_exact(&mut start).map_err(|_| refuse("it is cut short"))?;
-    if start[..8] != MAGIC[..] || start[8..] != VERSION.to_le_bytes() {
+    let older = start[8..] == OLDER.to_le_bytes();
+    if start[..8] != MAGIC[..] || (start[8..] != VERSION.to_le_bytes() && !older) {
         return Err(refuse("another version of notvm wrote it"));
     }
     let mut next = || read_part(&mut rest).map_err(|_| refuse("it is damaged"));
@@ -143,7 +168,7 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
 
     let mut r = Reader::new(&header);
     let saved = (|| {
-        let shape = Shape {
+        let mut shape = Shape {
             cpus: r.u32()?,
             memory_mb: r.u64()?,
             screen: (r.u32()?, r.u32()?),
@@ -151,8 +176,13 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
             tpm: r.bool()?,
             accelerated: r.bool()?,
             vulkan: r.bool()?,
+            low_mb: 0,
         };
-        Ok::<_, String>((shape, [r.u64()?, r.u64()?, r.u64()?]))
+        let then = [r.u64()?, r.u64()?, r.u64()?];
+        if !older {
+            shape.low_mb = r.u64()?;
+        }
+        Ok::<_, String>((shape, then))
     })()
     .map_err(|e| refuse(&e))?;
     let (was, then) = saved;
@@ -200,6 +230,7 @@ mod tests {
             tpm: false,
             accelerated: false,
             vulkan: false,
+            low_mb: 256,
         };
         let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
         let memory = vec![7; 1 << 20];
@@ -207,6 +238,7 @@ mod tests {
         write(&disk, &shape, &processors, &Bus::default(), &[&memory]).unwrap();
         assert_eq!(fs::metadata(file_of(&disk)).unwrap().mode() & 0o777, 0o600);
 
+        assert_eq!(low_memory(&disk), Some(256));
         let saved = open(&disk, &shape).unwrap().unwrap();
         let mut back = vec![0; memory.len()];
         assert_eq!(saved.restore(&Bus::default(), &mut [&mut back]).unwrap(), processors);
@@ -218,6 +250,19 @@ mod tests {
         assert!(open(&disk, &shape).err().unwrap().contains("changed"));
         fs::write(file_of(&disk), "nonsense of some length").unwrap();
         assert!(open(&disk, &shape).is_err());
+        // One saved before there was a low bank has all its memory in one, and still opens.
+        fs::write(&disk, "a disk").unwrap();
+        let older = Shape { low_mb: 0, ..shape.clone() };
+        write(&disk, &older, &processors, &Bus::default(), &[&memory]).unwrap();
+        let mut bytes = fs::read(file_of(&disk)).unwrap();
+        bytes[8..12].copy_from_slice(&OLDER.to_le_bytes());
+        // Its header is the same, without the last number.
+        let length = u64::from_le_bytes(bytes[12..20].try_into().unwrap()) - 8;
+        bytes[12..20].copy_from_slice(&length.to_le_bytes());
+        bytes.drain(20 + length as usize..28 + length as usize);
+        fs::write(file_of(&disk), bytes).unwrap();
+        assert_eq!(low_memory(&disk), Some(0));
+        assert!(open(&disk, &older).unwrap().is_some());
         let left = dir.join("disk.img.suspend.partial");
         fs::write(&left, "half").unwrap();
         remove_unfinished(&disk);

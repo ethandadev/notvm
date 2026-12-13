@@ -1,4 +1,7 @@
 //! Guest RAM backed by an anonymous host mapping.
+//!
+//! One block to the Mac. The guest may be shown the end of it again, low down, as a second bank: some boot loaders
+//! (GRUB 2.16 among them) look for memory below 4 GiB.
 
 use notvm_hv::ffi::{HV_MEMORY_EXEC, HV_MEMORY_READ, HV_MEMORY_WRITE};
 use std::sync::atomic::{fence, AtomicBool, Ordering};
@@ -10,7 +13,11 @@ pub struct GuestRam {
     /// Whether the virtual machine has it mapped at `base`.
     mapped: AtomicBool,
     pub base: u64,
+    /// All of it, both banks.
     pub size: usize,
+    /// Where the second bank appears, and how much of the end of the block it is.
+    low_base: u64,
+    low: usize,
 }
 
 unsafe impl Send for GuestRam {}
@@ -18,6 +25,12 @@ unsafe impl Sync for GuestRam {}
 
 impl GuestRam {
     pub fn new(base: u64, size: usize) -> GuestRam {
+        GuestRam::with_low(base, size, 0, 0)
+    }
+
+    /// `size` bytes, of which the last `low` appear at `low_base` rather than following the rest at `base`.
+    pub fn with_low(base: u64, size: usize, low_base: u64, low: usize) -> GuestRam {
+        assert!(low < size, "the low bank is part of the memory, not all of it");
         let ptr = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
@@ -29,13 +42,19 @@ impl GuestRam {
             )
         };
         assert!(ptr != libc::MAP_FAILED, "failed to allocate {size} bytes of guest RAM");
-        GuestRam { ptr: ptr as *mut u8, mapped: AtomicBool::new(false), base, size }
+        GuestRam { ptr: ptr as *mut u8, mapped: AtomicBool::new(false), base, size, low_base, low }
     }
 
     /// Give the guest this memory, at `base`.
     pub fn map_into(&self, vm: &notvm_hv::Vm) -> Result<(), notvm_hv::HvError> {
-        // SAFETY: the mapping lives as long as `self`, which the machine keeps for as long as it runs.
-        unsafe { vm.map(self.ptr, self.base, self.size, RWX)? };
+        let mut at = 0;
+        for (ipa, len) in self.banks() {
+            if len > 0 {
+                // SAFETY: the mapping lives as long as `self`, which the machine keeps for as long as it runs.
+                unsafe { vm.map(self.ptr.add(at), ipa, len, RWX)? };
+            }
+            at += len;
+        }
         self.mapped.store(true, Ordering::Release);
         Ok(())
     }
@@ -56,8 +75,7 @@ impl GuestRam {
 
     /// Copy `data` into guest physical address `ipa`.
     pub fn write(&self, ipa: u64, data: &[u8]) {
-        assert!(self.contains(ipa, data.len()), "write outside guest RAM");
-        let off = (ipa - self.base) as usize;
+        let off = self.offset(ipa, data.len()).expect("write outside guest RAM");
         unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.ptr.add(off), data.len()) };
     }
 
@@ -71,15 +89,42 @@ impl GuestRam {
 
     /// Copy guest memory at `ipa` into `out`.
     pub fn read(&self, ipa: u64, out: &mut [u8]) {
-        assert!(self.contains(ipa, out.len()), "read outside guest RAM");
-        let off = (ipa - self.base) as usize;
+        let off = self.offset(ipa, out.len()).expect("read outside guest RAM");
         unsafe { std::ptr::copy_nonoverlapping(self.ptr.add(off), out.as_mut_ptr(), out.len()) };
     }
 
-    /// True if `[ipa, ipa+len)` lies fully inside RAM. The guest chooses both, so neither may overflow the sum.
+    /// Where the guest sees memory: the main bank, then the low one, which may be empty. In this order they make up
+    /// the block.
+    pub fn banks(&self) -> [(u64, usize); 2] {
+        [(self.base, self.size - self.low), (self.low_base, self.low)]
+    }
+
+    /// How far into the block `[ipa, ipa+len)` is, if all of it is in one bank. The guest chooses both, so neither may
+    /// overflow a sum.
+    fn offset(&self, ipa: u64, len: usize) -> Option<usize> {
+        let mut before = 0;
+        for (base, size) in self.banks() {
+            let within = ipa.checked_sub(base).map(|off| off as usize);
+            if let Some(off) = within.filter(|&off| off.checked_add(len).is_some_and(|end| end <= size)) {
+                // An empty bank holds nothing, not even nothing at its base.
+                if size > 0 {
+                    return Some(before + off);
+                }
+            }
+            before += size;
+        }
+        None
+    }
+
+    /// True if `[ipa, ipa+len)` lies fully inside RAM.
     pub fn contains(&self, ipa: u64, len: usize) -> bool {
-        let end = ipa.checked_sub(self.base).and_then(|off| (off as usize).checked_add(len));
-        end.is_some_and(|end| end <= self.size)
+        self.offset(ipa, len).is_some()
+    }
+
+    /// The Mac's address of `[ipa, ipa+len)`, for handing guest memory to something that reads it in place.
+    pub fn host_at(&self, ipa: u64, len: usize) -> Option<*mut u8> {
+        // SAFETY: `offset` only gives places inside the mapping.
+        self.offset(ipa, len).map(|off| unsafe { self.ptr.add(off) })
     }
 
     /// The guest no longer wants what is in `[ipa, ipa+len)`: give the memory back to the Mac. The range reads as
@@ -88,17 +133,17 @@ impl GuestRam {
     ///
     /// vCPUs may keep running, but nothing may be using the range itself.
     pub fn release(&self, ipa: u64, len: usize) -> usize {
-        if !self.contains(ipa, len) {
+        let Some(off) = self.offset(ipa, len) else {
             return 0;
-        }
+        };
         // SAFETY: always succeeds.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
-        let start = ((ipa - self.base) as usize).next_multiple_of(page);
-        let end = ((ipa - self.base) as usize + len) / page * page;
+        let start = off.next_multiple_of(page);
+        let end = (off + len) / page * page;
         if start >= end {
             return 0;
         }
-        let (at, len) = (self.base + start as u64, end - start);
+        let (at, len) = (ipa + (start - off) as u64, end - start);
         // The hypervisor holds on to pages it has mapped, so advising the kernel alone releases nothing: the range
         // is unmapped, replaced with fresh pages and mapped again.
         let mapped = self.mapped.load(Ordering::Acquire);
@@ -148,6 +193,27 @@ mod tests {
         assert_eq!(ram.read_u64(0x4000_1000), 0x0807_0605_0403_0201);
         assert!(ram.contains(0x4000_0000, 1 << 20));
         assert!(!ram.contains(0x4000_0000, (1 << 20) + 1));
+    }
+
+    #[test]
+    fn a_low_bank_is_the_end_of_the_same_memory() {
+        let (high, low) = (0x8_0000_0000, 0x5000_0000);
+        let ram = GuestRam::with_low(high, 1 << 20, low, 1 << 18);
+        assert_eq!(ram.banks(), [(high, (1 << 20) - (1 << 18)), (low, 1 << 18)]);
+        ram.write(low + 8, &[5; 8]);
+        // SAFETY: nothing else has this memory.
+        assert_eq!(unsafe { ram.bytes() }[(1 << 20) - (1 << 18) + 8], 5);
+        assert!(ram.contains(low, 1 << 18));
+        assert!(ram.contains(high, (1 << 20) - (1 << 18)));
+        // Neither bank runs on into the other, or past itself.
+        assert!(!ram.contains(high, (1 << 20) - (1 << 18) + 1));
+        assert!(!ram.contains(low, (1 << 18) + 1));
+        assert!(!ram.contains(low - 1, 2));
+        assert!(!ram.contains(u64::MAX, 2));
+        assert!(ram.host_at(low, 8).is_some() && ram.host_at(low + (1 << 18), 1).is_none());
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+        assert_eq!(ram.release(low, page), page);
+        assert_eq!(ram.read_u64(low + 8), 0);
     }
 
     #[test]

@@ -10,6 +10,17 @@ pub const FLASH_SIZE: u64 = 0x0400_0000; // 64 MiB code flash; the variable stor
 pub const NVRAM_BASE: u64 = FLASH_BASE + FLASH_SIZE;
 pub const NVRAM_SIZE: u64 = 0x10_0000;
 pub const RAM_BASE: u64 = 0x8_0000_0000;
+/// A second, small bank of RAM below 4 GiB, for firmware boots: GRUB 2.16 finds no memory on a machine that has all of
+/// it high up. Not where QEMU's `virt` starts its RAM.
+pub const LOW_RAM_BASE: u64 = 0x5000_0000;
+
+/// How much of a machine's memory goes to the low bank: a quarter, up to what fits below the devices.
+pub const fn low_ram_size(total: usize) -> usize {
+    let quarter = total / 4;
+    let most = 0x3000_0000;
+    // Whole 2 MiB, which both the Mac's pages and the guest's large ones divide.
+    (if quarter < most { quarter } else { most }) & !0x1f_ffff
+}
 pub const GIC_DIST_BASE: u64 = 0x2_0000_0000;
 pub const GIC_REDIST_BASE: u64 = 0x2_0010_0000;
 pub const UART_BASE: u64 = 0x2_0100_0000;
@@ -170,10 +181,13 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
     }
     f.end_node();
 
-    f.begin_node(&format!("memory@{:x}", RAM_BASE));
-    f.prop_strs("device_type", &["memory"]);
-    f.prop_cells("reg", &[(RAM_BASE >> 32) as u32, RAM_BASE as u32, (ram.size >> 32) as u32, ram.size as u32]);
-    f.end_node();
+    // The main bank is named first: the firmware makes its home in the first one it finds.
+    for (base, size) in ram.banks().into_iter().filter(|&(_, size)| size > 0) {
+        f.begin_node(&format!("memory@{base:x}"));
+        f.prop_strs("device_type", &["memory"]);
+        f.prop_cells("reg", &[(base >> 32) as u32, base as u32, (size as u64 >> 32) as u32, size as u32]);
+        f.end_node();
+    }
 
     f.begin_node("cpus");
     f.prop_u32("#address-cells", 1);

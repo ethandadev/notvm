@@ -129,11 +129,9 @@ impl Engine {
         let mut iov = Vec::with_capacity(count as usize);
         for i in 0..count as usize {
             let (addr, len) = (le64(req, 56 + i * 16), le32(req, 64 + i * 16) as usize);
-            if !self.ram.contains(addr, len) {
+            let Some(base) = self.ram.host_at(addr, len) else {
                 return Err(ERR_PARAMETER);
-            }
-            // SAFETY: the range was just checked to be inside guest RAM.
-            let base = unsafe { self.ram.host_ptr().add((addr - self.ram.base) as usize) };
+            };
             iov.push(libc::iovec { iov_base: base as *mut libc::c_void, iov_len: len });
         }
         let args = BlobArgs { handle: id, context, memory, flags, id: blob_id, size, iov: std::ptr::null(), count: 0 };

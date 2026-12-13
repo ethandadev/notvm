@@ -286,11 +286,9 @@ impl Engine {
         backing
             .iter()
             .map(|&(address, len)| {
-                self.ram.contains(address, len as usize).then(|| {
-                    // SAFETY: the range was just checked to be inside guest RAM.
-                    let base = unsafe { self.ram.host_ptr().add((address - self.ram.base) as usize) };
-                    libc::iovec { iov_base: base as *mut libc::c_void, iov_len: len as usize }
-                })
+                self.ram
+                    .host_at(address, len as usize)
+                    .map(|base| libc::iovec { iov_base: base as *mut libc::c_void, iov_len: len as usize })
             })
             .collect()
     }

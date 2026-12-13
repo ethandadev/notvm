@@ -458,7 +458,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let messages = (boot::GIC_MSI_BASE, boot::MSI_INTID_BASE, boot::MSI_INTID_COUNT);
     let gic = Gic::new(boot::GIC_DIST_BASE, boot::GIC_REDIST_BASE, messages)?;
 
-    let ram = Arc::new(mem::GuestRam::new(boot::RAM_BASE, args.mem_mb << 20));
+    let total = args.mem_mb << 20;
+    // A machine waiting to be resumed has its memory laid out as when it was saved.
+    let saved_low = args
+        .disk
+        .as_deref()
+        .filter(|_| !args.disposable && !args.discard_state)
+        .and_then(|disk| suspend::low_memory(disk.as_ref()))
+        .map(|mb| (mb << 20) as usize);
+    // Firmware boots get some memory low down as well, for boot loaders that look for it there. A kernel loaded
+    // directly is given one block.
+    let fresh_low = if args.firmware.is_some() { boot::low_ram_size(total) } else { 0 };
+    let low = saved_low.filter(|&low| low < total).unwrap_or(fresh_low);
+    let ram = Arc::new(mem::GuestRam::with_low(boot::RAM_BASE, total, boot::LOW_RAM_BASE, low));
     ram.map_into(&vm)?;
 
     // The framebuffer is a second, separate mapping; it stays alive as long as the machine runs.
@@ -536,6 +548,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         tpm: bootcfg.tpm,
         accelerated: std::env::var_os("NOTVM_3D").is_some_and(|v| v == "1"),
         vulkan: std::env::var_os("NOTVM_VULKAN").is_some(),
+        low_mb: (low >> 20) as u64,
     };
     if let Some(disk) = disk {
         suspend::remove_unfinished(disk);
@@ -773,9 +786,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 save_screenshot(fb, path);
             }
             if let Some((f, ram)) = &dump_ram {
-                let len = (16usize << 20).min(ram.size);
+                let [(base, size), _] = ram.banks();
+                let len = (16usize << 20).min(size);
                 let mut buf = vec![0u8; len];
-                ram.read(ram.base + (ram.size - len) as u64, &mut buf);
+                ram.read(base + (size - len) as u64, &mut buf);
                 let _ = std::fs::write(f, buf);
             }
         }),
