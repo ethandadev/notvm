@@ -708,7 +708,7 @@ impl Inner {
             return;
         }
         // Bytes moved since the last Event Data TRB, and whether that was fewer than asked.
-        let (mut moved, mut cut) = (0, false);
+        let (mut moved, mut cut) = (0u32, false);
         for _ in 0..RING_MOST {
             let Some((addr, d)) = self.fetch(&mut ring) else { break };
             let ioc = d[3] & (1 << 5) != 0;
@@ -751,7 +751,8 @@ impl Inner {
                         }
                     }
                     let short = n < len;
-                    (moved, cut) = (moved + n as u32, cut || short);
+                    // A ring linked back on itself is walked RING_MOST times, which would carry this past u32.
+                    (moved, cut) = (moved.saturating_add(n as u32), cut || short);
                     if short && d[3] & (1 << 2) != 0 {
                         self.xfer_event(addr, CC_SHORT, (len - n) as u32, 1, slot, false);
                     } else if ioc {
@@ -776,6 +777,8 @@ impl Inner {
                 TRB_EVDATA => {
                     if ioc {
                         let code = if cut { CC_SHORT } else { CC_SUCCESS };
+                        // The length field has 24 bits; more would spill into the completion code.
+                        let moved = moved.min(0xff_ffff);
                         self.xfer_event(d[0] as u64 | (d[1] as u64) << 32, code, moved, 1, slot, true);
                     }
                     moved = 0;
@@ -1553,6 +1556,47 @@ mod tests {
             input.key(0x04, i == 0);
             assert_eq!(transfer_event(&ram, ev, tag), (CC_SUCCESS, 8, true));
         }
+    }
+
+    /// Data stages that add up to more than the length field holds, or more than u32 does on a ring that loops.
+    #[test]
+    fn bytes_moved_on_the_control_ring_do_not_overflow() {
+        const ED: u32 = TRB_EVDATA << 10 | 1 << 5 | 1;
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let (mut x, _input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        let at = |n: u64| BASE + 0x1000 * n;
+        let (dcbaa, cmd, ev, erst, inp, buf) = (at(1), at(2), at(3), at(4), at(5), at(6));
+        let (out1, looped, out2, long) = (at(7), at(8), at(9), at(16));
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        x.bar_write(0, OP + 0x18, 8, cmd | 1);
+        put(&ram, erst, &[ev as u32, (ev >> 32) as u32, 64, 0]);
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, ev);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP, 4, 1 | 4);
+        // Slot 1 on the keyboard's port, slot 2 on the pointer's.
+        let mut next = cmd;
+        for (slot, port, out, ep0) in [(1u64, 1u32, out1, looped), (2, 2, out2, long)] {
+            put(&ram, next, &[0, 0, 0, 9 << 10 | 1]);
+            put(&ram, dcbaa + 8 * slot, &[out as u32, (out >> 32) as u32]);
+            put(&ram, inp, &[0, 3]);
+            put(&ram, inp + 0x24, &[port << 16]);
+            put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, (ep0 >> 32) as u32]);
+            put(&ram, next + 16, &[inp as u32, (inp >> 32) as u32, 0, 11 << 10 | (slot as u32) << 24 | 1]);
+            next += 32;
+            x.bar_write(0, DB, 4, 0);
+        }
+        // A full-length data TRB and a link back to it, walked until the controller gives up on the ring.
+        put(&ram, looped, &[buf as u32, (buf >> 32) as u32, 0x1ffff, 3 << 10 | 1]);
+        put(&ram, looped + 16, &[looped as u32, (looped >> 32) as u32, 0, TRB_LINK << 10 | 1]);
+        x.bar_write(0, DB + 4, 4, 1);
+        // 384 of them, 0x2fffe80 bytes in all, then an Event Data TRB: its length is all ones, its code untouched.
+        for i in 0..384 {
+            put(&ram, long + 16 * i, &[buf as u32, (buf >> 32) as u32, 0x1ffff, 3 << 10 | 1]);
+        }
+        put(&ram, long + 16 * 384, &[0x777, 0, 0, ED]);
+        x.bar_write(0, DB + 8, 4, 1);
+        assert_eq!(transfer_event(&ram, ev, 0x777), (CC_SUCCESS, 0xff_ffff, true));
     }
 
     #[test]
