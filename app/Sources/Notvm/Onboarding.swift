@@ -1,146 +1,753 @@
 import SwiftUI
+@preconcurrency import UserNotifications
 
 extension Settings {
     static let onboarded = "onboarded"
     static let notify = "notifyWhenStopped"
 }
 
-/// What the app asks and shows the first time it opens (and from Help, any time).
+/// What the app shows the first time it opens, and from Help, Settings and the command palette any time after: one
+/// laptop on a stage, which is told what it is and what it runs, and is then made.
 struct OnboardingView: View {
+    enum Step: Int, CaseIterable {
+        case hello, system, disguise, suspend, habits, ready
+
+        /// The step `by` away, never past the first or the last.
+        func moved(by: Int) -> Step {
+            Step(rawValue: min(max(rawValue + by, 0), Step.allCases.count - 1)) ?? self
+        }
+    }
+
+    /// What a picture of the welcome starts with, beyond its step.
+    struct Preset {
+        var asleep = false
+        var revealed = false
+        /// Where the lens rests over the card.
+        var lens: CGPoint?
+        var peeking = false
+        var banner = false
+        var zoomed = false
+    }
+
+    /// How the suspend button has last been used.
+    enum Nap { case first, suspended, resumed }
+
+    /// The switches of the fifth step, each of which plays a scene of its own.
+    private enum Habit { case menuBar, keepAwake, notify }
+
+    /// Called as the welcome closes from its last button, so that the New Machine form opens once it has gone.
+    let onMake: () -> Void
+
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.stillFrame) private var stillFrame
     @AppStorage(Settings.onboarded) private var onboarded = false
+    @AppStorage(Settings.model) private var model = ""
     @AppStorage(Settings.menuBar) private var menuBar = true
     @AppStorage(Settings.keepAwake) private var keepAwake = false
     @AppStorage(Settings.notify) private var notify = true
-    /// Asks for the New Machine form once this sheet has gone.
-    var onMake: () -> Void = {}
 
-    private enum Step: Int, CaseIterable { case welcome, tour, system, settings, ready }
-    @State private var step = Step.welcome
-    @State private var system = Machine.System.linux
-    @State private var waved = false
+    @State private var step: Step
+    /// Which way the pages move, settled before the step changes so that the page leaving knows it too.
+    @State private var forward = true
+    @State private var request: Request?
+    @State private var pick: Pick?
+    @State private var entering: Bool
+    @State private var powered: Bool
+    @State private var entry = ScreenEntry.power
+    @State private var asleep: Bool
+    @State private var nap: Nap
+    @State private var reveal: Bool
+    @State private var swept = false
+    @State private var zooming: Bool
+    @State private var covering = false
+    @State private var chromeShown = 1.0
+    @State private var auroraShown: Double
+    /// Made once for each welcome, so that the card's serial number stays the same between laptops.
+    @State private var serial = "PF" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(6)
+    @State private var pointer = Pointer()
+    @State private var peeking: Bool
+    @State private var banner: Bool
+    /// The awake light while its scene plays; otherwise it follows the switch.
+    @State private var awakeScene: Double?
+    @State private var dimmed = 0.0
+    @State private var scenes: [Habit: Task<Void, Never>] = [:]
+    @State private var entrance: Task<Void, Never>?
+    private let restingLens: CGPoint?
+
+    init(onMake: @escaping () -> Void = {}, step: Step = .hello, preset: Preset = Preset()) {
+        self.onMake = onMake
+        _step = State(initialValue: step)
+        _entering = State(initialValue: step == .hello)
+        _powered = State(initialValue: step != .hello)
+        _asleep = State(initialValue: preset.asleep)
+        _nap = State(initialValue: preset.asleep ? .suspended : .first)
+        _reveal = State(initialValue: preset.revealed)
+        _peeking = State(initialValue: preset.peeking)
+        _banner = State(initialValue: preset.banner)
+        _zooming = State(initialValue: preset.zoomed)
+        _chromeShown = State(initialValue: preset.zoomed ? 0 : 1)
+        _auroraShown = State(initialValue: preset.zoomed || step == .hello ? 0 : 1)
+        restingLens = preset.lens
+    }
+
+    private struct Request: Equatable {
+        let to: Step
+        let id = UUID()
+    }
+
+    // MARK: What is shown
+
+    private var system: Machine.System { library.preferredSystem }
+    private var currentPick: Pick {
+        pick ?? Pick(installerID: library.preferredInstaller, system: system) ?? Pick.standard(for: system)
+    }
+    private var still: Bool { reduceMotion || stillFrame }
 
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 14) { content }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 40)
-                .padding(.top, 30)
+        ZStack(alignment: .topLeading) {
+            stage
+            page
                 .id(step)
-                .transition(.push(from: .trailing))
-            HStack {
-                Button("Back") { move(-1) }.opacity(step == .welcome ? 0 : 1).disabled(step == .welcome)
-                Spacer()
-                HStack(spacing: 6) {
-                    ForEach(Step.allCases, id: \.self) {
-                        Capsule()
-                            .fill($0 == step ? Color.accentColor : .secondary.opacity(0.3))
-                            .frame(width: $0 == step ? 20 : 7, height: 7)
-                    }
-                }
-                .accessibilityHidden(true)
-                Spacer()
-                if step == .ready {
-                    Button("Make a Machine") { finish(creating: true) }.buttonStyle(.borderedProminent)
-                } else {
-                    Button("Continue") { move(1) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                }
+                .transition(pageTransition)
+                .opacity(chromeShown)
+            chrome.opacity(chromeShown)
+            if covering {
+                GuestScreenView(screen: GuestScreen(system: system, mode: .desktop), size: CGSize(width: 720, height: 540))
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
             }
-            .padding(20)
         }
-        .frame(width: 560, height: 470)
-        .interactiveDismissDisabled(false)
-        .onDisappear { onboarded = true }
+        .frame(width: 720, height: 540)
+        .background {
+            OnboardingBackdrop(drifting: (step == .hello || step == .ready) && !zooming,
+                               strength: step == .hello || step == .ready ? 1 : 0.55,
+                               shown: stillFrame && !zooming ? 1 : auroraShown)
+        }
+        .clipped()
+        .coordinateSpace(.named(Pointer.space))
+        .onContinuousHover(coordinateSpace: .named(Pointer.space)) { phase in
+            switch phase {
+            case .active(let point): pointer.move(to: point)
+            case .ended: pointer.move(to: nil)
+            }
+        }
+        .environment(pointer)
+        .tracksWindowLiveness()
+        .presentationBackground { OnboardingBackdrop.Base() }
+        .presentationSizing(.fitted)
+        .onKeyPress { _ in
+            pointer.touched()
+            return .ignored
+        }
+        .onChange(of: request) { _, request in
+            guard let request else { return }
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .travel) {
+                asleep = false
+                entry = .power
+                step = request.to
+            }
+        }
+        .onAppear(perform: arrive)
+        .onDisappear(perform: leave)
     }
 
-    private func move(_ by: Int) {
-        withAnimation(.flow) { step = Step(rawValue: min(max(step.rawValue + by, 0), Step.ready.rawValue)) ?? step }
-    }
-
-    private func finish(creating: Bool) {
-        onboarded = true
-        library.preferredSystem = system
-        if creating { onMake() }
-        dismiss()
+    /// The aurora, behind, is the backdrop's. Here: the laptop and what plays around it.
+    private var stage: some View {
+        ZStack(alignment: .topLeading) {
+            if step == .habits {
+                let pose = station(for: .habits)
+                AwakeLight(amount: awakeScene ?? (keepAwake ? 0.6 : 0))
+                    .position(x: pose.x, y: pose.y + pose.width * 0.12)
+                    .transition(.opacity)
+            }
+            Laptop(pose: shownPose, screen: shownScreen, entry: entry, lean: leanAmount,
+                   sleeping: asleep && step == .suspend, label: laptopLabel)
+                .frame(width: 720, height: 540)
+            Color.black.opacity(dimmed).allowsHitTesting(false)
+        }
+        .frame(width: 720, height: 540)
     }
 
     @ViewBuilder
-    private var content: some View {
+    private var page: some View {
         switch step {
-        case .welcome:
-            Image(systemName: "notequal.square.fill")
-                .font(.system(size: 68))
-                .foregroundStyle(.tint)
-                .symbolEffect(.bounce, value: waved)
-                .onAppear { waved = true }
-                .tilts(by: 24, lift: 1.08, corner: 16, casts: false)
-            Text("Welcome to notvm").font(.largeTitle.bold())
-            Text("Run Windows and Linux on your Apple silicon Mac, as machines that look as little like virtual ones as they can.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-        case .tour:
-            Text("What you can do").font(.title.bold())
-            VStack(alignment: .leading, spacing: 14) {
-                row("macwindow", "A pointer that just moves", "No capturing the mouse: it follows the Mac's, in and out of the window.").arrives(1)
-                row("pause.circle", "Pause and pick up", "Freeze a machine, with its clock, and resume it where it was.").arrives(2)
-                row("camera.on.rectangle", "Snapshots and clones", "Go back to how a machine was, or copy it in a moment.").arrives(3)
-                row("square.grid.2x2", "See them all", "Live pictures of every running machine, in the app and the menu bar.").arrives(4)
-                row("externaldrive.connected.to.line.below", "Hardware of the Mac", "USB devices, Wi-Fi, Bluetooth, shared folders and sound.").arrives(5)
-            }
+        case .hello:
+            HelloPage()
         case .system:
-            Text("What will you run?").font(.title.bold())
-            Picker("System", selection: $system) {
-                ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            Text(needs)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(.secondary)
-        case .settings:
-            Text("A few choices").font(.title.bold())
-            Form {
-                Toggle("Show machines in the menu bar", isOn: $menuBar)
-                Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
-                Toggle("Tell me when a machine stops", isOn: $notify)
-            }
-            .formStyle(.grouped)
-            Text("You can change these later in Settings.").font(.caption).foregroundStyle(.secondary)
+            SystemPage(system: systemChoice, pick: pickChoice)
+        case .disguise:
+            DisguisePage(model: modelChoice, system: system, serial: serial, revealed: $reveal, swept: $swept,
+                         restingLens: restingLens)
+        case .suspend:
+            SuspendPage(asleep: asleep, nap: nap, memory: Settings.newMemory, toggle: toggleNap)
+        case .habits:
+            HabitsPage(menuBar: habit(.menuBar, $menuBar), keepAwake: habit(.keepAwake, $keepAwake),
+                       notify: habit(.notify, $notify), peeking: peeking, banner: banner, machine: Self.machineName(system: system, pick: currentPick))
         case .ready:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 60))
-                .foregroundStyle(.green)
-                .symbolEffect(.bounce, value: step)
-            Text("You are ready").font(.largeTitle.bold())
-            Text("Make your first machine now, or drop a disk image or an installer on the window whenever you like. Help ▸ Welcome brings this back.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Button("Not now") { finish(creating: false) }.buttonStyle(.link)
+            ReadyPage(summary: Self.summary(chip: model, system: system, pick: currentPick))
         }
     }
 
-    private var needs: String {
-        switch system {
-        case .windows:
-            "You need an ARM64 Windows 11 disk image (.iso) and a licence of your own. notvm gives it a TPM and Secure Boot, so Windows 11 installs. Give it 4 cores and 8 GB of memory or more."
-        case .macos:
-            "Fetch macOS from the Installers page, or drop a restore image (.ipsw) on the window. It needs 64 GB of disk and installs the first time the machine starts."
-        case .linux:
-            "Any ARM64 distribution with an installer image (.iso) works: Debian, Ubuntu, Fedora, Arch. Give it 2 cores and 4 GB of memory to begin with."
-        default:
-            "Pick the hardware yourself, under Custom: the network card, Secure Boot, TPM and USB. This is for other systems, and is not tested."
-        }
-    }
-
-    private func row(_ symbol: String, _ title: LocalizedStringKey, _ text: LocalizedStringKey) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol).font(.title2).foregroundStyle(.tint).frame(width: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(text).font(.callout).foregroundStyle(.secondary)
+    private var chrome: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                if step != .ready {
+                    Button("Skip", action: close)
+                        .welcomeButton(.plain)
+                        .foregroundStyle(.secondary)
+                        .keyboardShortcut(.cancelAction)
+                }
             }
+            .padding(.horizontal, 18)
+            .frame(height: 44)
+            Spacer(minLength: 0)
+            OnboardingFooter(
+                step: step, primary: primaryTitle, back: { go(by: -1) }, next: primary,
+                notNow: step == .ready ? close : nil, magnetic: step == .hello || step == .ready)
+                .padding(.horizontal, 20)
+                .frame(height: 64)
+        }
+        .frame(width: 720, height: 540)
+    }
+
+    private var primaryTitle: String {
+        switch step {
+        case .hello: String(localized: "Show Me")
+        case .ready: Self.primaryTitle(system: system, pick: currentPick)
+        default: String(localized: "Continue")
+        }
+    }
+
+    private var pageTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        let shift: CGFloat = forward ? 28 : -28
+        return .asymmetric(
+            insertion: .modifier(active: PageShift(x: shift, blur: 6, opacity: 0), identity: PageShift(x: 0, blur: 0, opacity: 1)),
+            removal: .modifier(active: PageShift(x: -shift, blur: 6, opacity: 0), identity: PageShift(x: 0, blur: 0, opacity: 1)))
+    }
+
+    // MARK: The laptop
+
+    /// Where the laptop stands on each step.
+    private func station(for step: Step) -> LaptopPose {
+        switch step {
+        case .hello: LaptopPose(width: 280, x: 360, y: 326)
+        case .system: LaptopPose(width: 280, x: 360, y: 204)
+        case .disguise: LaptopPose(pitch: -8, yaw: 16, width: 205, x: 140, y: 250)
+        case .suspend:
+            // Shut, the laptop lies at the height of its keyboard and nearer, so it is placed higher to stay put.
+            asleep
+                ? LaptopPose(opening: 0, pitch: -28, yaw: -20, width: 280, x: 360, y: 126, lift: -10)
+                : LaptopPose(width: 280, x: 360, y: 218)
+        case .habits: LaptopPose(width: 200, x: 360, y: 152)
+        case .ready: zooming ? zoomed : LaptopPose(width: 240, x: 360, y: 318)
+        }
+    }
+
+    /// Square on, with its screen grown past the edges of the welcome.
+    private var zoomed: LaptopPose {
+        var pose = LaptopPose(opening: 90, pitch: 0, yaw: 0, width: 240, x: 360, y: 270)
+        let screen = pose.screenSize
+        pose.scale = max(720 * 1.02 / screen.width, 540 * 1.02 / screen.height)
+        // The screen sits a little above the middle of the lid, by the difference of its top and bottom borders.
+        pose.y = 270 + 0.0035 * pose.lidHeight * pose.scale
+        return pose
+    }
+
+    private var shownPose: LaptopPose {
+        guard entering, step == .hello, !still else { return station(for: step) }
+        var pose = station(for: .hello)
+        (pose.opening, pose.pitch, pose.yaw) = (0, -24, -26)
+        return pose
+    }
+
+    private var shownScreen: GuestScreen {
+        switch step {
+        case .hello: GuestScreen(system: system, mode: powered || still ? .desktop : .off)
+        case .disguise: GuestScreen(system: system, mode: .splash(Nameplate.forChip(model).splash))
+        case .suspend: GuestScreen(system: system, mode: system == .custom ? .desktop : .windows)
+        default: GuestScreen(system: system, mode: .desktop)
+        }
+    }
+
+    private var leanAmount: Double {
+        if zooming || covering { return 0 }
+        switch step {
+        case .hello, .ready: return 1
+        case .system, .habits: return 0.6
+        case .disguise: return 6.0 / 14
+        case .suspend: return asleep ? 0 : 0.4
+        }
+    }
+
+    private var laptopLabel: String {
+        if step == .suspend && asleep { return String(localized: "A laptop with its lid closed") }
+        switch shownScreen.mode {
+        case .off: return String(localized: "A laptop with its screen off")
+        case .splash(let maker): return String(localized: "A laptop starting up, showing the name \(maker)")
+        case .desktop, .windows:
+            switch system {
+            case .linux: return String(localized: "A laptop showing a Linux desktop")
+            case .windows: return String(localized: "A laptop showing a Windows desktop")
+            case .macos: return String(localized: "A laptop showing a macOS desktop")
+            case .custom: return String(localized: "A laptop showing its firmware")
+            }
+        }
+    }
+
+    // MARK: Choices, written as they are made
+
+    /// The system, which pours its desktop into the screen from below its own segment.
+    private var systemChoice: Binding<Machine.System> {
+        Binding { system } set: { new in
+            guard new != system else { return }
+            pointer.touched()
+            let index = Self.systems.firstIndex(of: new) ?? 0
+            entry = .pour(0.2 + 0.2 * Double(index))
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.9)) {
+                library.preferredSystem = new
+            }
+            withAnimation(reduceMotion ? nil : .flow) { setPick(Pick.standard(for: new)) }
+        }
+    }
+
+    private var pickChoice: Binding<Pick> {
+        Binding { currentPick } set: { new in
+            pointer.touched()
+            setPick(new)
+        }
+    }
+
+    /// The laptop new machines pass for. The screen restarts at once to the new maker's name.
+    private var modelChoice: Binding<String> {
+        Binding { model } set: { new in
+            pointer.touched()
+            entry = .cut
+            model = new
+        }
+    }
+
+    private func setPick(_ new: Pick) {
+        pick = new
+        library.preferredInstaller = new.installer?.id
+    }
+
+    /// A switch of the fifth step, which plays its scene when it is changed, and only then.
+    private func habit(_ which: Habit, _ setting: Binding<Bool>) -> Binding<Bool> {
+        Binding { setting.wrappedValue } set: { on in
+            pointer.touched()
+            withAnimation(reduceMotion ? nil : .flow) { setting.wrappedValue = on }
+            play(which, on: on)
+        }
+    }
+
+    // MARK: Moving between steps
+
+    private func primary() {
+        switch step {
+        case .ready: make()
+        case .habits:
+            askToNotify()
+            go(by: 1)
+        default: go(by: 1)
+        }
+    }
+
+    private func go(by: Int) {
+        let next = step.moved(by: by)
+        guard next != step, !zooming, !covering else { return }
+        pointer.touched()
+        forward = by > 0
+        request = Request(to: next)
+    }
+
+    private func close() {
+        onboarded = true
+        dismiss()
+    }
+
+    /// The screen fills the welcome, and the New Machine form takes its place.
+    private func make() {
+        guard !zooming, !covering else { return }
+        onboarded = true
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.2), completionCriteria: .logicallyComplete) { covering = true } completion: {
+                onMake()
+                dismiss()
+            }
+            return
+        }
+        withAnimation(.easeOut(duration: 0.3)) {
+            chromeShown = 0
+            auroraShown = 0
+        }
+        withAnimation(.timingCurve(0.6, 0, 0.2, 1, duration: 0.6), completionCriteria: .logicallyComplete) {
+            zooming = true
+        } completion: {
+            onMake()
+            dismiss()
+        }
+    }
+
+    // MARK: Arriving and leaving
+
+    private func arrive() {
+        // Written at once, so that Make on the last step makes what is shown even if the second step was skipped.
+        library.preferredInstaller = currentPick.installer?.id
+        pointer.touched()
+        guard step == .hello, entering, !stillFrame else { return }
+        if reduceMotion {
+            withAnimation(.easeOut(duration: 0.2)) {
+                entering = false
+                powered = true
+                auroraShown = 1
+            }
+            return
+        }
+        withAnimation(.easeOut(duration: 0.8)) { auroraShown = 1 }
+        entrance = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(duration: 1.25, bounce: 0.16)) { entering = false }
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            entry = .power
+            withAnimation(.easeOut(duration: 0.35)) { powered = true }
+        }
+    }
+
+    private func leave() {
+        // Closed by any means at all, the welcome counts as seen; every choice in it has already been written.
+        onboarded = true
+        entrance?.cancel()
+        scenes.values.forEach { $0.cancel() }
+        pointer.stop()
+    }
+
+    // MARK: Suspend and resume
+
+    private func toggleNap() {
+        pointer.touched()
+        let sleeping = !asleep
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.8, bounce: 0.1)) {
+            asleep = sleeping
+            nap = sleeping ? .suspended : .resumed
+        }
+        AccessibilityNotification.Announcement(SuspendPage.status(nap)).post()
+    }
+
+    // MARK: Scenes of the fifth step
+
+    private func play(_ which: Habit, on: Bool) {
+        scenes[which]?.cancel()
+        switch which {
+        case .menuBar:
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .flow) { peeking = false }
+            guard on, !reduceMotion else { return }
+            scenes[which] = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+                withAnimation(.flow) { peeking = true }
+                try? await Task.sleep(for: .milliseconds(1600))
+                guard !Task.isCancelled else { return }
+                withAnimation(.flow) { peeking = false }
+            }
+        case .keepAwake:
+            if reduceMotion {
+                awakeScene = nil
+                return
+            }
+            scenes[which] = Task { @MainActor in
+                if on {
+                    withAnimation(.easeOut(duration: 0.3)) { awakeScene = 1 }
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: 0.5)) { awakeScene = 0.6 }
+                    try? await Task.sleep(for: .milliseconds(500))
+                } else {
+                    withAnimation(.easeOut(duration: 0.4)) { awakeScene = 0 }
+                    withAnimation(.easeInOut(duration: 0.9)) { dimmed = 0.35 }
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: 0.5)) { dimmed = 0 }
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                guard !Task.isCancelled else { return }
+                awakeScene = nil
+            }
+            if !on { return }
+            withAnimation(.easeInOut(duration: 0.3)) { dimmed = 0 }
+        case .notify:
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .flow) { banner = false }
+            guard on else { return }
+            scenes[which] = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .flow) { banner = true }
+                AccessibilityNotification.Announcement(String(localized: """
+                    A notification: \(Self.machineName(system: system, pick: currentPick)). The machine has stopped.
+                    """)).post()
+                try? await Task.sleep(for: .milliseconds(2400))
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .flow) { banner = false }
+            }
+        }
+    }
+
+    /// The system asks, in context, the first time someone wants to be told and has not yet been asked.
+    private func askToNotify() {
+        guard notify, Bundle.main.bundleIdentifier != nil else { return }
+        Task { @MainActor in
+            let center = UNUserNotificationCenter.current()
+            guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        }
+    }
+}
+
+/// A page arriving from one side and leaving by the other, through a blur.
+private struct PageShift: ViewModifier {
+    var x: CGFloat
+    var blur: CGFloat
+    var opacity: Double
+
+    func body(content: Content) -> some View {
+        content.offset(x: x).blur(radius: blur).opacity(opacity)
+    }
+}
+
+/// Back, where the welcome is up to, and what comes next.
+struct OnboardingFooter: View {
+    let step: OnboardingView.Step
+    let primary: String
+    let back: () -> Void
+    let next: () -> Void
+    var notNow: (() -> Void)?
+    var magnetic = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button("Back", action: back)
+                .welcomeButton(.glass)
+                .controlSize(.large)
+                .keyboardShortcut("[", modifiers: .command)
+                .opacity(step == .hello ? 0 : 1)
+                .disabled(step == .hello)
+            Spacer()
+            StepMarks(current: step)
+            Spacer()
+            if let notNow {
+                Button("Not Now", action: notNow)
+                    .welcomeButton(.glass)
+                    .controlSize(.large)
+                    .keyboardShortcut(.cancelAction)
+                    .transition(.opacity)
+            }
+            Group {
+                if magnetic {
+                    primaryButton.magnet()
+                } else {
+                    primaryButton
+                }
+            }
+        }
+        .animation(.flow, value: step)
+    }
+
+    private var primaryButton: some View {
+        Button(action: next) {
+            Text(primary).contentTransition(.opacity)
+        }
+        .welcomeButton(.prominent)
+        .controlSize(.large)
+        .keyboardShortcut(.defaultAction)
+    }
+}
+
+/// Six marks, one for each step: the current one long and tinted, the ones passed darker than the ones to come.
+struct StepMarks: View {
+    let current: OnboardingView.Step
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(OnboardingView.Step.allCases, id: \.self) { step in
+                Capsule()
+                    .fill(step == current ? AnyShapeStyle(.tint)
+                          : step.rawValue < current.rawValue ? AnyShapeStyle(.primary.opacity(0.45))
+                          : AnyShapeStyle(.secondary.opacity(0.25)))
+                    .frame(width: step == current ? 22 : 7, height: 7)
+            }
+        }
+        .animation(.flow, value: current)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Copy
+
+/// What the first machine is installed from.
+enum Pick: Hashable, CaseIterable {
+    case debian, ubuntu, fedora, alpine, newestMac, ownImage
+
+    /// The installer notvm fetches, or nil for an image of the user's own.
+    var installer: Installer? {
+        switch self {
+        case .debian: Installer.all.first { $0.name.hasPrefix("Debian") }
+        case .ubuntu: Installer.all.first { $0.name.hasPrefix("Ubuntu") }
+        case .fedora: Installer.all.first { $0.name.hasPrefix("Fedora") }
+        case .alpine: Installer.all.first { $0.name.hasPrefix("Alpine") }
+        case .newestMac: Installer.macos
+        case .ownImage: nil
+        }
+    }
+
+    /// The choice an installer's id stands for, if it is one of the system's.
+    init?(installerID: String?, system: Machine.System) {
+        guard let installerID,
+              let pick = Pick.choices(for: system).first(where: { $0.installer?.id == installerID }) else { return nil }
+        self = pick
+    }
+
+    /// What each system offers, in order. Windows has no lasting download address, and Custom is the user's own.
+    static func choices(for system: Machine.System) -> [Pick] {
+        switch system {
+        case .linux: [.debian, .ubuntu, .fedora, .alpine, .ownImage]
+        case .macos: [.newestMac, .ownImage]
+        case .windows, .custom: []
+        }
+    }
+
+    /// What a system starts with when it is picked.
+    static func standard(for system: Machine.System) -> Pick {
+        choices(for: system).first ?? .ownImage
+    }
+
+    var title: String {
+        switch self {
+        case .debian: String(localized: "Debian")
+        case .ubuntu: String(localized: "Ubuntu Server")
+        case .fedora: String(localized: "Fedora Server")
+        case .alpine: String(localized: "Alpine")
+        case .newestMac: String(localized: "Newest macOS")
+        case .ownImage: String(localized: "My own image")
+        }
+    }
+}
+
+extension OnboardingView {
+    /// The systems in the welcome's own order, which is not the order they are declared in.
+    static let systems: [Machine.System] = [.linux, .windows, .macos, .custom]
+
+    static func systemTitle(_ system: Machine.System) -> String {
+        switch system {
+        case .linux: String(localized: "Linux")
+        case .windows: String(localized: "Windows")
+        case .macos: String(localized: "macOS")
+        case .custom: String(localized: "Custom")
+        }
+    }
+
+    /// The laptops a machine can pass for, by the id `Settings.model` keeps: empty for notvm's own ThinkPad.
+    static let chips = ["", "Dell XPS 15", "HP EliteBook 840", "ASUS Zenbook 14", "Framework Laptop 13"]
+
+    static func chipTitle(_ chip: String) -> String {
+        switch chip {
+        case "Dell XPS 15": String(localized: "Dell XPS")
+        case "HP EliteBook 840": String(localized: "EliteBook")
+        case "ASUS Zenbook 14": String(localized: "Zenbook")
+        case "Framework Laptop 13": String(localized: "Framework")
+        default: String(localized: "ThinkPad")
+        }
+    }
+
+    /// The third step's headline. Whole sentences, so that "a" and "an" are right in every language.
+    static func headline(chip: String) -> String {
+        switch chip {
+        case "Dell XPS 15": String(localized: "It thinks it's a Dell XPS.")
+        case "HP EliteBook 840": String(localized: "It thinks it's an EliteBook.")
+        case "ASUS Zenbook 14": String(localized: "It thinks it's a Zenbook.")
+        case "Framework Laptop 13": String(localized: "It thinks it's a Framework.")
+        default: String(localized: "It thinks it's a ThinkPad.")
+        }
+    }
+
+    /// What the choice needs, said before it is made.
+    static func needs(system: Machine.System, pick: Pick) -> String {
+        switch (system, pick) {
+        case (.linux, .debian):
+            String(localized: "A small download. Its installer asks a few questions, then it's yours.")
+        case (.linux, .ubuntu):
+            String(localized: "It starts at a command line. Add a desktop later if you want one.")
+        case (.linux, .fedora):
+            String(localized: "A small download that fetches the rest as it installs. It starts at a command line.")
+        case (.linux, .alpine):
+            String(localized: "Tiny and quick. It starts at a command line.")
+        case (.linux, _):
+            String(localized: "Any ARM64 Linux installer (.iso) works. You choose it in the next window.")
+        case (.windows, _):
+            String(localized: """
+                Bring an ARM64 Windows 11 image (.iso) and a licence of your own. The machine has what Windows 11 \
+                checks for.
+                """)
+        case (.macos, .newestMac):
+            String(localized: """
+                Downloads the newest macOS for this Mac. It installs the first time the machine starts, and needs \
+                64 GB of disk.
+                """)
+        case (.macos, _):
+            String(localized: "Choose a restore image (.ipsw) in the next window. It needs 64 GB of disk.")
+        case (.custom, _):
+            String(localized: "You choose each part yourself. For other ARM64 systems, and not tested.")
+        }
+    }
+
+    /// The last step's button: what it makes, by name.
+    static func primaryTitle(system: Machine.System, pick: Pick) -> String {
+        switch (system, pick) {
+        case (.linux, .debian): String(localized: "Make a Debian Machine")
+        case (.linux, .ubuntu): String(localized: "Make an Ubuntu Machine")
+        case (.linux, .fedora): String(localized: "Make a Fedora Machine")
+        case (.linux, .alpine): String(localized: "Make an Alpine Machine")
+        case (.linux, _): String(localized: "Make a Linux Machine")
+        case (.windows, _): String(localized: "Make a Windows Machine")
+        case (.macos, _): String(localized: "Make a macOS Machine")
+        case (.custom, _): String(localized: "Make a Machine")
+        }
+    }
+
+    /// One line of what the user is about to get.
+    static func summary(chip: String, system: Machine.System, pick: Pick) -> String {
+        if system == .macos { return String(localized: "A second Mac that runs macOS.") }
+        let laptop = switch chip {
+        case "Dell XPS 15": String(localized: "A Dell XPS")
+        case "HP EliteBook 840": String(localized: "An EliteBook")
+        case "ASUS Zenbook 14": String(localized: "A Zenbook")
+        case "Framework Laptop 13": String(localized: "A Framework")
+        default: String(localized: "A ThinkPad")
+        }
+        let runs = switch (system, pick) {
+        case (.linux, .debian): String(localized: "Debian")
+        case (.linux, .ubuntu): String(localized: "Ubuntu Server")
+        case (.linux, .fedora): String(localized: "Fedora Server")
+        case (.linux, .alpine): String(localized: "Alpine Linux")
+        case (.windows, _): String(localized: "Windows 11")
+        case (.custom, _): String(localized: "a system you choose")
+        default: String(localized: "Linux")
+        }
+        return String(localized: "\(laptop) that runs \(runs).")
+    }
+
+    /// What the machine is called in the fifth step's scenes, as the New Machine form will name it.
+    static func machineName(system: Machine.System, pick: Pick) -> String {
+        if let installer = pick.installer, installer.system == system { return installer.shortName }
+        return switch system {
+        case .linux: String(localized: "Linux machine")
+        case .windows: String(localized: "Windows machine")
+        case .macos: String(localized: "macOS machine")
+        case .custom: String(localized: "New machine")
         }
     }
 }
