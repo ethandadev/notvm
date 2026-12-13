@@ -83,6 +83,7 @@ func parse() -> Options {
   print(String(format: "done: %d frames in %.1f s, %.0f ms/frame", last - first, e, e / Double(max(1, last - first)) * 1000))
 }
 
+setvbuf(stdout, nil, _IOLBF, 0)  // progress shows up in logs as it happens
 MainActor.assumeIsolated {
   do { try run() } catch { print("error: \(error)"); exit(1) }
 }

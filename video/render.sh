@@ -7,7 +7,7 @@ out="${1:-out/picture.mp4}"
 jobs="${2:-7}"
 swift build -c release 2>&1 | tail -1
 mkdir -p out/segments
-rm -f out/segments/*.mp4 out/segments/list.txt
+rm -f out/segments/seg*(N) out/segments/list.txt
 length=70
 start=$SECONDS
 pids=()
