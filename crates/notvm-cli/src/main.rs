@@ -151,7 +151,7 @@ fn print_usage() {
     eprintln!("       notvm img create|convert|info ...");
     eprintln!("       notvm ps");
     eprintln!(
-        "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|type|key|move|click|screenshot …"
+        "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|replug|type|key|move|click|screenshot …"
     );
 }
 
@@ -198,6 +198,31 @@ fn serial_socket(path: &str, uart: Arc<Mutex<Pl011>>) -> Result<(), Box<dyn std:
         }
     });
     Ok(())
+}
+
+/// The guest's clock stands still while the Mac sleeps, so afterwards it is behind. When the Mac has slept, pull the
+/// network cable out for a moment and put it back, as a laptop's network goes and comes back when it wakes: the
+/// guest's time service (systemd-timesyncd, chrony, NetworkManager's dispatcher) then sets the clock again.
+fn replug_after_sleep(cable: notvm_devices::e1000::Cable) {
+    let clock = |id| {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: reads a clock into `t`.
+        unsafe { libc::clock_gettime(id, &mut t) };
+        std::time::Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    };
+    // How long the Mac has slept since it started: the clock that counts sleep less the one that does not.
+    let asleep = move || clock(libc::CLOCK_MONOTONIC).saturating_sub(clock(libc::CLOCK_UPTIME_RAW));
+    std::thread::spawn(move || {
+        let mut before = asleep();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let now = asleep();
+            if now.saturating_sub(before) > std::time::Duration::from_secs(30) {
+                cable.replug();
+            }
+            before = now;
+        }
+    });
 }
 
 /// `text` as it may stand in a URL's path.
@@ -631,6 +656,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     // The machine's network, for ports forwarded while it runs.
     let mut network: Option<Nat> = None;
+    let mut cable = None;
     if args.net && !args.usb_nic {
         pcie_irqs.push((boot::PCIE_NIC_DEV, boot::PCIE_NIC_SPI));
     }
@@ -761,6 +787,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.net && !args.usb_nic {
         let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
         network = Some(nic.nat().clone());
+        cable = Some(nic.cable());
+        replug_after_sleep(nic.cable());
         forward(nic.nat(), &args.forwards);
         nic.nat().limit(args.net_down, args.net_up);
         if let Some(dav) = &web_share {
@@ -999,7 +1027,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.guest_layout,
             suspender,
             window,
-            Network { helper: helper.clone(), nat: network.clone() },
+            Network { helper: helper.clone(), nat: network.clone(), cable: cable.clone() },
         );
         if let Err(e) = control::listen(disk.as_ref(), actions, !args.disposable) {
             eprintln!("notvm: no control socket: {e}");
@@ -1126,6 +1154,7 @@ impl Suspender {
 struct Network {
     helper: Option<Helper>,
     nat: Option<Nat>,
+    cable: Option<notvm_devices::e1000::Cable>,
 }
 
 /// What `notvm ctl` and the app can ask of the running machine.
@@ -1138,7 +1167,7 @@ fn actions(
     window: Option<Arc<AtomicU8>>,
     network: Network,
 ) -> control::Actions {
-    let Network { helper, nat } = network;
+    let Network { helper, nat, cable } = network;
     use control::Request;
     let paused = machine.clone();
     let machine = machine.clone();
@@ -1173,6 +1202,7 @@ fn actions(
                 let nat = nat.as_ref().ok_or("this machine has no network")?;
                 nat.forward(host, guest).map_err(|e| format!("cannot forward port {host}: {e}"))?;
             }
+            Request::Replug => cable.as_ref().ok_or("this machine has no Intel network card")?.replug(),
             Request::Send(path) => {
                 helper.as_ref().ok_or("this machine was not started with --helper")?.give(&path)?;
             }

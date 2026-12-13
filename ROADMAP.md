@@ -110,7 +110,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] VM-to-VM network
 - [ ] IPv6 in the NAT
 - [x] Port forwarding editor while running (new ports open at once; removed ones at the next start)
-- [ ] Keep working when the Mac's VPN toggles
+- [ ] Keep working when the Mac's VPN toggles (partly: `notvm ctl <disk> replug` makes the guest ask again; untried with a VPN)
 - [x] Network throttling (`--net-down`, `--net-up`)
 - [x] Packet capture to `pcap` (`--pcap`)
 
@@ -130,7 +130,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Two-way clipboard for text and images (partly: text both ways with the optional script)
 - [ ] Drag and drop (partly: files, not folders)
 - [ ] Optional guest tools installer
-- [ ] Time sync after the Mac sleeps
+- [ ] Time sync after the Mac sleeps (partly: Linux with the Intel card; not Windows)
 - [ ] Guest notifications on macOS
 
 ## Performance

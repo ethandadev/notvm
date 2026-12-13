@@ -39,6 +39,8 @@ const RAH0: usize = 0x5404;
 
 const INT_TXDW: u32 = 1 << 0;
 const INT_RXT0: u32 = 1 << 7;
+/// Link status change.
+const INT_LSC: u32 = 1 << 2;
 
 /// Receive status: the card checked the IP header's checksum, and the TCP one.
 const RXD_IPCS: u8 = 1 << 6;
@@ -146,6 +148,8 @@ struct State {
     irq_level: bool,
     /// The machine is being saved: what arrives now is lost, as it is while a laptop sleeps.
     frozen: bool,
+    /// The cable is out for a moment, as a laptop's network goes away and comes back when it wakes.
+    unplugged: bool,
 }
 
 impl State {
@@ -317,7 +321,9 @@ impl State {
         } else if op == 1 {
             self.phy[reg] = if reg == 0 { data & !0x8000 } else { data }; // PHY reset self-clears
         } else if op == 2 {
-            out = (out & 0xffff_0000) | self.phy[reg] as u32;
+            // Bit 2 of the status register: the link is up.
+            let link = if reg == 1 && self.unplugged { !4 } else { 0xffff };
+            out = (out & 0xffff_0000) | (self.phy[reg] & link) as u32;
         }
         self.set_reg(MDIC, out | 1 << 28); // ready
     }
@@ -351,6 +357,7 @@ impl E1000 {
             ims: 0,
             irq_level: false,
             frozen: false,
+            unplugged: false,
         };
         st.reset();
         let sh = Arc::new(Shared { st: Mutex::new(st), cv: Condvar::new() });
@@ -386,7 +393,35 @@ fn rx_loop(sh: Arc<Shared>, rx: Receiver<Vec<u8>>) {
     }
 }
 
+/// The card's cable, to pull out and put back.
+#[derive(Clone)]
+pub struct Cable(Arc<Shared>);
+
+impl Cable {
+    /// Take the cable out for a moment and put it back, as a laptop's network does when it wakes. The guest then
+    /// asks for its address again, and its time service checks the clock.
+    pub fn replug(&self) {
+        self.set(true);
+        let cable = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            cable.set(false);
+        });
+    }
+
+    fn set(&self, out: bool) {
+        let mut st = self.0.st.lock().unwrap();
+        st.unplugged = out;
+        st.icr |= INT_LSC;
+        st.update_irq();
+    }
+}
+
 impl E1000 {
+    pub fn cable(&self) -> Cable {
+        Cable(self.sh.clone())
+    }
+
     /// The network behind the card, to forward ports or record traffic.
     pub fn nat(&self) -> &Nat {
         &self.nat
@@ -472,7 +507,8 @@ impl E1000 {
             return 0;
         }
         let v = match o {
-            STATUS => 0x83 | 1 << 13 | 0b10 << 14 | 1 << 16, // + PCI-X mode, 133 MHz, 64-bit bus: lets the driver use 64-bit DMA
+            // Full duplex, link up and 1000 Mbit/s, + PCI-X mode, 133 MHz, 64-bit bus: lets the driver use 64-bit DMA.
+            STATUS => (0x83 | 1 << 13 | 0b10 << 14 | 1 << 16) & if st.unplugged { !2 } else { !0 },
             EECD => st.eeprom.read(),
             ICR => {
                 let v = st.icr;
@@ -597,6 +633,7 @@ mod tests {
                 ims: 0, // masked, so that no interrupt is raised outside a VM
                 irq_level: false,
                 frozen: false,
+                unplugged: false,
             };
             for _ in 0..50 {
                 for reg in [RCTL, RDBAL, RDBAH, RDLEN, RDH, RDT, TDBAL, TDBAH, TDLEN, TDH, TDT] {

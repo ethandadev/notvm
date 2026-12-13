@@ -67,6 +67,8 @@ pub enum Request {
     Send(PathBuf),
     /// Forward connections to a port on the Mac's loopback to a port in the guest, from now on.
     Forward(u16, u16),
+    /// Take the network cable out for a moment and put it back.
+    Replug,
     /// Put the pointer at a place on the screen.
     Move {
         x: u32,
@@ -102,6 +104,7 @@ fn parse(line: &str) -> Option<Request> {
         "pause" if rest.is_empty() => Request::Pause,
         "resume" if rest.is_empty() => Request::Resume,
         "suspend" if rest.is_empty() => Request::Suspend,
+        "replug" if rest.is_empty() => Request::Replug,
         "immersive" if rest == "on" || rest == "off" => Request::Immersive(rest == "on"),
         "resize" => {
             let (width, height) = size(rest)?;
@@ -309,6 +312,7 @@ mod tests {
         assert_eq!(parse("rightclick 3 4"), Some(Request::Click { x: 3, y: 4, button: 2, count: 1 }));
         assert_eq!(parse("resize 800x600"), Some(Request::Resize(800, 600)));
         assert_eq!(parse("forward 8080:80"), Some(Request::Forward(8080, 80)));
+        assert_eq!(parse("replug"), Some(Request::Replug));
         assert_eq!(
             parse("screenshot 400 /tmp/a b.png"),
             Some(Request::Screenshot { path: "/tmp/a b.png".into(), width: Some(400) })

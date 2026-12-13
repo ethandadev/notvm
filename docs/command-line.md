@@ -8,6 +8,13 @@ The guest's serial console is the terminal notvm runs in. `--serial-socket <path
 Unix socket, for a machine started by the app or in the background: `nc -U <path>` attaches to it, and several programs
 can at once. Only your user can open the socket.
 
+A guest's clock stands still while the Mac sleeps. When the Mac wakes after more than 30 seconds asleep, notvm takes
+the Intel network card's cable out for two seconds and puts it back, as a laptop's network does when it wakes, and the
+guest's time service sets the clock again: systemd-timesyncd contacts a time server as soon as the link is back (seen
+with `notvm ctl <disk> replug`; a real sleep has not been tried). `replug` also helps after a VPN on the Mac goes on or
+off, since the guest asks for its address and name servers again. The USB network card (`--nic usb`, for Windows) is
+not replugged, and Windows' own time service checks rarely.
+
 Arch Linux ARM from an NVMe disk:
 
 ```sh
@@ -45,6 +52,7 @@ forward = ["2222:22"]
 ./target/release/notvm ctl artifacts/win11.img shutdown    # press its power button (also: status, stop)
 ./target/release/notvm ctl artifacts/arch-uefi.img resize 1600x1000
 ./target/release/notvm ctl artifacts/arch-uefi.img forward 8080:80   # open a port while it runs
+./target/release/notvm ctl artifacts/arch-uefi.img replug         # reconnect its network cable
 ```
 
 ## With a screen
