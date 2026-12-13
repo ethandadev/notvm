@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 /// Most bytes in a packet, either way. Said in `qSupported`, in hexadecimal.
 const PACKET_SIZE: usize = 0x4000;
+/// Most bytes taken in for one packet before giving it up, a little more than a debugger is told it may send.
+const LONGEST: usize = PACKET_SIZE + 16;
 
 pub fn checksum(data: &[u8]) -> u8 {
     data.iter().fold(0, |sum, &b| sum.wrapping_add(b))
@@ -51,6 +53,8 @@ pub enum Input {
     Interrupt,
     Ack,
     Nak,
+    /// Something no debugger sends: the connection is to be closed.
+    Invalid,
 }
 
 /// Turns the bytes that come in into packets.
@@ -83,6 +87,11 @@ impl Decoder {
                     raw.clear();
                     data.clear();
                     self.escaped = false;
+                }
+                // A debugger keeps to the size it was told; whoever does not is not one.
+                _ if raw.len() >= LONGEST => {
+                    self.raw = None;
+                    return Some(Input::Invalid);
                 }
                 _ => {
                     raw.push(byte);
@@ -646,6 +655,9 @@ impl Wire {
                         self.stream.write_all(b"-")?;
                     }
                 }
+                Some(Input::Invalid) => {
+                    return Err(std::io::Error::new(ErrorKind::InvalidData, "that is not GDB's remote protocol"))
+                }
                 Some(input) => return Ok(Some(Some(input))),
             }
         }
@@ -753,6 +765,16 @@ mod tests {
         assert_eq!(decode_all(&x), [Input::Packet(b"X10,2:#}".to_vec())]);
         // A packet cut short by another.
         assert_eq!(decode_all(b"$m1$g#67"), [Input::Packet(b"g".to_vec())]);
+        // One that never ends is given up before it takes all memory.
+        let mut d = Decoder::default();
+        assert_eq!(d.push(b'$'), None);
+        let given_up = (0..LONGEST * 2).find_map(|_| d.push(b'0')).unwrap();
+        assert_eq!(given_up, Input::Invalid);
+        assert!(d.raw.is_none());
+        // The longest a debugger may send still comes through.
+        let mut longest = vec![b'M'; PACKET_SIZE];
+        longest[1..].fill(b'0');
+        assert_eq!(decode_all(&frame(&longest)), [Input::Packet(longest)]);
     }
 
     fn registers() -> Registers {
