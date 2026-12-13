@@ -1539,6 +1539,56 @@ mod tests {
         }
     }
 
+    /// A device that refuses every request, and counts them.
+    struct Refusing(std::sync::atomic::AtomicUsize);
+
+    impl HostDevice for Refusing {
+        fn speed(&self) -> Speed {
+            Speed::High
+        }
+        fn control(&self, _: [u8; 8], _: &mut [u8]) -> Outcome {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Outcome::Stall
+        }
+        fn transfer(&self, _: u8, _: bool, _: &mut [u8], _: &dyn Fn() -> bool) -> Outcome {
+            self.control([0; 8], &mut [])
+        }
+    }
+
+    /// A stall halts the endpoint until the guest resets it, even where the guest has taken its context away.
+    #[test]
+    fn a_stalled_request_is_not_made_again_and_again() {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let (mut x, _input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        let device = Arc::new(Refusing(Default::default()));
+        assert!(x.attach(device.clone()));
+        let [dcbaa, cmd, ev, erst, inp, out, ep0] = [1, 2, 3, 4, 5, 6, 7].map(|n| BASE + n * 0x1000);
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        x.bar_write(0, OP + 0x18, 8, cmd | 1);
+        put(&ram, erst, &[ev as u32, (ev >> 32) as u32, 64, 0]);
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, ev);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP, 4, 1 | 4);
+        put(&ram, cmd, &[0, 0, 0, 9 << 10 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        put(&ram, dcbaa + 8, &[out as u32, (out >> 32) as u32]);
+        put(&ram, inp, &[0, 3]);
+        put(&ram, inp + 0x24, &[3 << 16]);
+        put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, (ep0 >> 32) as u32]);
+        put(&ram, cmd + 16, &[inp as u32, (inp >> 32) as u32, 0, 11 << 10 | 1 << 24 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        assert_eq!(get(&ram, out + 12) >> 27, 2, "slot addressed");
+        // The context is gone from where it was.
+        put(&ram, dcbaa + 8, &[0, 0]);
+        put(&ram, ep0, &[0x0100_0680, 18 << 16, 8, 2 << 10 | 1 << 6 | 3 << 16 | 1]);
+        put(&ram, ep0 + 16, &[ev as u32, (ev >> 32) as u32, 18, 3 << 10 | 1 << 16 | 1]);
+        put(&ram, ep0 + 32, &[0, 0, 0, 4 << 10 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 1);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(device.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
     /// A device of the host's that does whatever it likes: moves some bytes, more than asked, or none, stalls, fails.
     struct Fickle(std::sync::atomic::AtomicU64);
 

@@ -168,6 +168,10 @@ impl Inner {
         if out != 0 {
             let w = self.mread32(out + 0x20 * dci as u64);
             self.mwrite32(out + 0x20 * dci as u64, (w & !7) | 2);
+        } else {
+            // With no context to keep the halt in, the endpoint would make the same request again at once, for ever:
+            // it does nothing until the guest says where its ring is.
+            self.slots[slot].eps[dci].valid = false;
         }
     }
 
