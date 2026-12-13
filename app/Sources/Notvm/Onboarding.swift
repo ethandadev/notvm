@@ -527,6 +527,9 @@ struct OnboardingFooter: View {
     let next: () -> Void
     var notNow: (() -> Void)?
     var magnetic = false
+    @State private var width = 0.0
+    @State private var trailing = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 10) {
@@ -537,24 +540,37 @@ struct OnboardingFooter: View {
                 .opacity(step == .hello ? 0 : 1)
                 .disabled(step == .hello)
             Spacer()
-            StepMarks(current: step)
-            Spacer()
-            if let notNow {
-                Button("Not Now", action: notNow)
-                    .welcomeButton(.glass)
-                    .controlSize(.large)
-                    .keyboardShortcut(.cancelAction)
-                    .transition(.opacity)
-            }
-            Group {
-                if magnetic {
-                    primaryButton.magnet()
-                } else {
-                    primaryButton
+            HStack(spacing: 14) {
+                if let notNow {
+                    // As quiet as Skip on the steps before, whose place it takes.
+                    Button("Not Now", action: notNow)
+                        .welcomeButton(.plain)
+                        .controlSize(.large)
+                        .keyboardShortcut(.cancelAction)
+                        .transition(.opacity)
+                }
+                Group {
+                    if magnetic {
+                        primaryButton.magnet()
+                    } else {
+                        primaryButton
+                    }
                 }
             }
+            .onGeometryChange(for: Double.self) { $0.size.width } action: { trailing = $0 }
         }
-        .animation(.flow, value: step)
+        .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
+        // Laid over the row rather than in it, so that the marks stay in the middle of the welcome whatever the widths
+        // of the buttons on either side. Where a long button would reach them, they move up above the buttons instead.
+        .overlay {
+            StepMarks(current: step)
+                .offset(y: crowded ? -26 : 0)
+        }
+        .animation(reduceMotion ? nil : .flow, value: step)
+    }
+
+    private var crowded: Bool {
+        width > 0 && width / 2 + StepMarks.width / 2 + 12 > width - trailing
     }
 
     private var primaryButton: some View {
@@ -570,6 +586,11 @@ struct OnboardingFooter: View {
 /// Six marks, one for each step: the current one long and tinted, the ones passed darker than the ones to come.
 struct StepMarks: View {
     let current: OnboardingView.Step
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// How wide the six marks are together, with the current one long.
+    static let width = 22.0 + 7 * Double(OnboardingView.Step.allCases.count - 1)
+        + 6 * Double(OnboardingView.Step.allCases.count - 1)
 
     var body: some View {
         HStack(spacing: 6) {
@@ -581,7 +602,7 @@ struct StepMarks: View {
                     .frame(width: step == current ? 22 : 7, height: 7)
             }
         }
-        .animation(.flow, value: current)
+        .animation(reduceMotion ? nil : .flow, value: current)
         .accessibilityHidden(true)
     }
 }
