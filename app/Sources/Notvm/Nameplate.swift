@@ -181,6 +181,7 @@ struct NameplateCard: View {
             .coordinateSpace(.named(Self.rowSpace))
         .overlay {
             LensRim(lens: shown, rows: frames, reduceTransparency: reduceTransparency)
+                .opacity(truthShown)
                 .allowsHitTesting(false)
         }
         .clipShape(.rect(cornerRadius: Self.cornerRadius))
@@ -302,12 +303,36 @@ struct NameplateCard: View {
         case .ended:
             inside = false
             guard !revealed else { return }
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) { lens.open = 0 }
+            if reduceMotion {
+                // It fades away where it is, and only then is put away.
+                withAnimation(.easeInOut(duration: 0.2), completionCriteria: .logicallyComplete) {
+                    truthShown = 0
+                } completion: {
+                    guard !inside, !revealed else { return }
+                    withTransaction(Transaction(animation: nil)) {
+                        lens.open = 0
+                        truthShown = 1
+                    }
+                }
+                return
+            }
+            withAnimation(.spring(duration: 0.3, bounce: 0)) { lens.open = 0 }
         }
     }
 
-    /// The lens swells into being over a row, from where the pointer came in.
+    /// The lens swells into being over a row, from where the pointer came in; under Reduce Motion it fades in there,
+    /// already its full size.
     private func appear(over row: Int, from x: Double) {
+        if reduceMotion {
+            withTransaction(Transaction(animation: nil)) {
+                if lens.open < 1 { truthShown = 0 }
+                lens.row = Double(row)
+                lens.open = 1
+                lens.cover = 0
+            }
+            withAnimation(.easeInOut(duration: 0.2)) { truthShown = 1 }
+            return
+        }
         if lens.open < 0.05 {
             withTransaction(Transaction(animation: nil)) {
                 lens.row = Double(row)
@@ -344,10 +369,12 @@ struct NameplateCard: View {
                     guard !revealed else { return }
                     withTransaction(Transaction(animation: nil)) {
                         lens.cover = 0
-                        lens.open = inside ? 1 : 0
-                        lens.row = Double(hovered)
+                        lens.open = 0
                         truthShown = 1
                     }
+                    // With the pointer still over the card, the lens comes back over its row by fading in, as it
+                    // does whenever the pointer comes in.
+                    if inside { appear(over: hovered, from: 0) }
                 }
             }
             return
