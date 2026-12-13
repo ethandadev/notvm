@@ -1,0 +1,162 @@
+import SwiftUI
+
+/// A menu bar drawn on the welcome's stage, to show where notvm's own menu goes. It is a picture: nothing in it can be
+/// clicked, and its clock does not tick.
+struct MockMenuBar: View {
+    /// Whether notvm's item is in it.
+    var showsItem: Bool
+    /// Whether the item's menu has dropped down, to show what it holds.
+    var peeking: Bool
+    var machine: String
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(verbatim: "notvm").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.primary(scheme))
+            ForEach(["File", "Edit", "View", "Window", "Help"], id: \.self) {
+                Text(LocalizedStringKey($0)).font(.system(size: 12)).foregroundStyle(Ink.muted(scheme))
+            }
+            Spacer()
+            if showsItem {
+                Image(systemName: "notequal")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Ink.primary(scheme))
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                    .overlay(alignment: .topTrailing) {
+                        if peeking {
+                            Peek(machine: machine)
+                                .offset(x: 14, y: 22)
+                                .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .topTrailing).combined(with: .opacity))
+                        }
+                    }
+            }
+            Image(systemName: "wifi").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.primary(scheme))
+            Text(verbatim: "Mon 9:41").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.primary(scheme))
+        }
+        .padding(.horizontal, 14)
+        .frame(width: 560, height: 24)
+        .background {
+            if reduceTransparency { Capsule().fill(scheme == .dark ? Color(hex: 0x2A2A2E) : .white) }
+        }
+        .welcomeGlass(.capsule)
+        .accessibilityHidden(true)
+    }
+}
+
+/// What notvm's menu bar item shows: the machine, running.
+private struct Peek: View {
+    let machine: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(machine).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.primary(scheme)).lineLimit(1)
+            HStack(spacing: 5) {
+                Circle().fill(.green).frame(width: 6, height: 6)
+                Text("Running").font(.system(size: 11)).foregroundStyle(Ink.muted(scheme))
+            }
+        }
+        .padding(10)
+        .frame(width: 170, alignment: .leading)
+        .welcomeGlass(.rect(cornerRadius: 12))
+        .fixedSize()
+    }
+}
+
+/// The notification notvm posts when a machine stops, drawn as it appears at the top right of the screen.
+struct MockNotification: View {
+    let machine: String
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 7)
+                .fill(Color(hex: 0x0071E3))
+                .frame(width: 30, height: 30)
+                .overlay {
+                    Image(systemName: "notequal").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(machine).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.primary(scheme))
+                Text("The machine has stopped.").font(.system(size: 12)).foregroundStyle(Ink.muted(scheme))
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 11)
+        .frame(width: 236, height: 52)
+        .background {
+            if reduceTransparency {
+                RoundedRectangle(cornerRadius: 14).fill(scheme == .dark ? Color(hex: 0x2A2A2E) : .white)
+            }
+        }
+        .welcomeGlass(.rect(cornerRadius: 14))
+    }
+}
+
+/// A soft white light behind the laptop, for a Mac that is kept awake.
+struct AwakeLight: View {
+    var amount: Double
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        // On a dark stage white reads far stronger, so less of it is used there.
+        let peak = scheme == .dark ? 0.32 : 0.9
+        RadialGradient(colors: [.white.opacity(peak), .white.opacity(peak * 0.35), .clear], center: .center, startRadius: 0,
+                       endRadius: 190)
+            .frame(width: 420, height: 300)
+            .opacity(amount)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// How much of the Mac's memory the machine holds, which falls to nothing while it is suspended.
+struct MemoryCapsule: View {
+    var gigabytes: Int
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "memorychip").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.muted(scheme))
+            Text("Memory in use").font(.system(size: 12)).foregroundStyle(Ink.muted(scheme))
+            Text("\(gigabytes) GB")
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Ink.primary(scheme))
+                .contentTransition(reduceMotion ? .identity : .numericText(countsDown: gigabytes == 0))
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 32)
+        .welcomeGlass(.capsule)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The light on the front edge that breathes while the laptop sleeps: white at its core, with a blue glow.
+struct SleepLight: View {
+    let width: Double
+    @Environment(\.welcomeLive) private var live
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.stillFrame) private var stillFrame
+
+    var body: some View {
+        let light = Capsule()
+            .fill(.white)
+            .frame(width: width, height: 2)
+            .shadow(color: Color(red: 80 / 255, green: 170 / 255, blue: 1), radius: 6)
+            .shadow(color: .white.opacity(0.9), radius: 2)
+        if reduceMotion || stillFrame || !live {
+            light.opacity(reduceMotion ? 0.7 : 1)
+        } else {
+            // Only while it is asleep on this step and the window can be seen: the one repeating animation there is.
+            PhaseAnimator([1.0, 0.25]) { level in
+                light.opacity(level)
+            } animation: { _ in .easeInOut(duration: 1.5) }
+        }
+    }
+}
