@@ -35,7 +35,7 @@ Inside, the machine reports itself as a ThinkPad X1 Carbon (or a Dell, HP, ASUS,
 
 You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 ARM installer and licence.
 
-**macOS machines** (new in the source, not yet in a release): **Get an Installer** also fetches the newest macOS from Apple, about 17 GB. These run on Apple's Virtualization framework rather than notvm's own engine, so they have the shared folder, sound, microphone and network, but not notvm's snapshots, suspend, hardware names or USB passthrough. This path has not yet installed a macOS in testing.
+**macOS machines** (new, and not yet proven): **Get an Installer** also fetches the newest macOS from Apple, about 17 GB. These run on Apple's Virtualization framework rather than notvm's own engine, so they have the shared folder, sound, microphone and network, but not notvm's snapshots, suspend, hardware names or USB passthrough. This path has not yet installed a macOS in testing.
 
 <table>
 <tr>
@@ -112,7 +112,7 @@ On battery, same programs built with clang on both sides:
 | GPU memory copy | 124 GB/s | 118 GB/s | 95% |
 | GPU round trips, empty work | 12,300 /s | 5,600 /s | 46% |
 
-The network between the Mac and a machine runs at about 1.8 GB/s down and 1.7 GB/s up on the current source, which is newer than release 0.3.0.
+The network between the Mac and a machine runs at about 1.8 GB/s down and 1.7 GB/s up.
 
 The benchmarks are `run.py`, `host.py` and `net.py` in [scripts/bench](scripts/bench).
 </details>
