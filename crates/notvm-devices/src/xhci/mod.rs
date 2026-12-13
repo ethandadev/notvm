@@ -536,7 +536,9 @@ impl Inner {
             return (CC_SLOT_NOT_ENABLED, slot);
         }
         let inp = param & !0xf;
-        if (11..=13).contains(&ty) && !self.ram.contains(inp, INPUT_CONTEXT) {
+        // Configure Endpoint with Deconfigure set ignores the input context, and FreeBSD passes 0 for it.
+        let needs_input = ty == 11 || ty == 13 || (ty == 12 && d[3] >> 9 & 1 == 0);
+        if needs_input && !self.ram.contains(inp, INPUT_CONTEXT) {
             return (CC_TRB_ERROR, slot);
         }
         let out = self.out_ctx(slot);
@@ -1282,6 +1284,48 @@ mod tests {
         x.bar_write(0, DB + 4, 4, 3);
         input.key(0x04, true);
         assert_eq!(get(&ram, rep + 2) & 0xff, 4, "usage 'a' in report byte 2");
+    }
+
+    /// FreeBSD deconfigures a device with Configure Endpoint, Deconfigure set and no input context at all.
+    #[test]
+    fn deconfigure_needs_no_input_context() {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let (mut x, _input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        let [dcbaa, cmd, ev, erst, inp, out, ep0, ring3] = [1, 2, 3, 4, 5, 6, 7, 8].map(|n| BASE + n * 0x1000);
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        x.bar_write(0, OP + 0x18, 8, cmd | 1);
+        put(&ram, erst, &[ev as u32, (ev >> 32) as u32, 64, 0]);
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, ev);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP, 4, 1 | 4);
+        put(&ram, cmd, &[0, 0, 0, 9 << 10 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        // Slot 1 on the keyboard's port, with its interrupt-IN endpoint configured.
+        put(&ram, dcbaa + 8, &[out as u32, (out >> 32) as u32]);
+        put(&ram, inp, &[0, 3]);
+        put(&ram, inp + 0x24, &[1 << 16]);
+        put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, (ep0 >> 32) as u32]);
+        put(&ram, cmd + 16, &[inp as u32, (inp >> 32) as u32, 0, 11 << 10 | 1 << 24 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        put(&ram, inp, &[0, 1 | 1 << 3]);
+        put(&ram, inp + 0x20 * 4, &[0, 7 << 3, ring3 as u32 | 1, (ring3 >> 32) as u32]);
+        put(&ram, cmd + 32, &[inp as u32, (inp >> 32) as u32, 0, 12 << 10 | 1 << 24 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        assert!(x.inner.lock().unwrap().slots[1].eps[3].valid, "endpoint configured");
+        // Deconfigure, with an input context pointer of 0.
+        put(&ram, cmd + 48, &[0, 0, 0, 12 << 10 | 1 << 24 | 1 << 9 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        let done = (0..64)
+            .map(|i| ev + 16 * i)
+            .find(|&a| {
+                get(&ram, a + 12) & 1 == 1
+                    && get(&ram, a + 12) >> 10 & 63 == EV_CMD
+                    && get(&ram, a) == (cmd + 48) as u32
+            })
+            .expect("command completion");
+        assert_eq!(get(&ram, done + 8) >> 24, CC_SUCCESS);
+        assert!(!x.inner.lock().unwrap().slots[1].eps[3].valid, "endpoint deconfigured");
     }
 
     use host::{Outcome, Speed};
