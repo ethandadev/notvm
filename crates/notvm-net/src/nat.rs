@@ -328,6 +328,13 @@ impl Nat {
         let _ = queue.try_send(frame.to_vec());
     }
 
+    /// Handle one frame from the guest on this thread, at once: for the fuzz targets (see `fuzz/`), which have to see
+    /// it handled. Only in a build for fuzzing.
+    #[cfg(fuzzing)]
+    pub fn handle_now(&self, frame: &[u8]) {
+        self.handle(frame);
+    }
+
     fn handle(&self, frame: &[u8]) {
         self.record(frame);
         if frame.len() < 14 {

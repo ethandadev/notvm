@@ -8,3 +8,7 @@ repository.workspace = true
 
 [dependencies]
 libc.workspace = true
+
+[lints.rust]
+# Set by cargo-fuzz for the fuzz targets in `fuzz/`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

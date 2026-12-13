@@ -58,3 +58,26 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+## Fuzzing
+
+The devices are what a guest can reach, and whatever it does to them must not bring the machine down. Most have a
+randomized test (named `survives_...`) that `cargo test` runs: repeatable random registers, rings, commands and frames
+from a fixed seed, in a fraction of a second. Something that test finds goes into the device's code as a fix, and
+the test stays.
+
+For longer runs, `fuzz/` has [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets: `nat` (frames from the
+guest into the network translator), `nvme` and `xhci` (registers, doorbells, and the commands and rings in guest
+memory they lead to). They need a nightly compiler, so `fuzz/` is a workspace of its own and the main build never
+touches it.
+
+```sh
+rustup toolchain install nightly
+cargo install cargo-fuzz
+cd fuzz
+cargo +nightly fuzz run nvme -- -max_total_time=600   # or nat, xhci
+```
+
+A crash leaves its input in `fuzz/artifacts/<target>/`; `cargo +nightly fuzz run nvme <file>` runs it again. Turn it
+into a `survives_...` case in the device's tests before fixing it. The NAT target passes on only the frames the
+translator answers by itself, as its unit tests do, so nothing is sent to the network.
