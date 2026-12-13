@@ -5,7 +5,8 @@
 //! guest sees those connections coming from the gateway.
 //!
 //! IPv6: the gateway advertises fd00:a::/64, from which the guest makes its own address (SLAAC), and itself at
-//! fd00:a::2 as the name server (on a network of the guest's own, a random unique local prefix and its ::1). Over IPv6 the gateway answers for names only: the Mac's loopback is out of reach.
+//! fd00:a::2 as the name server (on a network of the guest's own, a random unique local prefix and its ::1). Over
+//! IPv6 the gateway answers for names only, and the Mac itself is out of reach at any of its addresses.
 use crate::dav::Dav;
 use crate::helper::{self, Helper};
 use crate::limit::Limit;
@@ -106,6 +107,9 @@ struct Inner {
     /// Lets tests reach a listener on the Mac's IPv6 loopback, which the guest never may.
     #[cfg(test)]
     loopback6: std::sync::atomic::AtomicBool,
+    /// Addresses tests have the Mac take as its own, besides those it has.
+    #[cfg(test)]
+    own6: Mutex<Vec<Ipv6Addr>>,
 }
 
 #[derive(Clone)]
@@ -258,6 +262,8 @@ impl Nat {
             advertising: OnceLock::new(),
             #[cfg(test)]
             loopback6: Default::default(),
+            #[cfg(test)]
+            own6: Default::default(),
         }))
     }
 
@@ -401,8 +407,18 @@ impl Nat {
         if ip.is_loopback() && self.0.loopback6.load(Ordering::Relaxed) {
             return true;
         }
-        // The guest's own network, where there is only the gateway.
-        reachable6(ip) && !self.lan().on_link6(ip)
+        // Not the guest's own network, where there is only the gateway, nor the Mac, which a connection to one of its
+        // own addresses would reach from within, past any firewall.
+        reachable6(ip) && !self.lan().on_link6(ip) && !self.own6(ip)
+    }
+
+    /// Whether `ip` is one of the Mac's own addresses.
+    fn own6(&self, ip: Ipv6Addr) -> bool {
+        #[cfg(test)]
+        if self.0.own6.lock().unwrap().contains(&ip) {
+            return true;
+        }
+        own6(ip)
     }
 
     fn send_ip(&self, src: Ipv4Addr, proto: u8, l4: &[u8]) {
@@ -1137,7 +1153,8 @@ impl Nat {
 }
 
 /// Whether the guest may be put through to `ip` over IPv6: addresses out in the world (global, unique local, and
-/// NAT64), never the Mac itself through its loopback or link-local addresses or an IPv4 address written as IPv6.
+/// NAT64), never the Mac itself through its loopback or link-local addresses or an IPv4 address written as IPv6. The
+/// Mac's other addresses are left to [`own6`].
 fn reachable6(ip: Ipv6Addr) -> bool {
     let s = ip.segments();
     let global = s[0] & 0xe000 == 0x2000;
@@ -1152,6 +1169,43 @@ fn reachable6(ip: Ipv6Addr) -> bool {
     };
     let local = embedded.is_some_and(|v4| v4.is_loopback() || v4.is_unspecified());
     (global || unique_local || nat64) && !local
+}
+
+/// The IPv6 addresses the Mac's network interfaces have now, or none if they cannot be listed.
+fn own_addresses6() -> Option<Vec<Ipv6Addr>> {
+    let mut found = Vec::new();
+    // SAFETY: the list getifaddrs makes is read while it is there, then freed once.
+    unsafe {
+        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut list) != 0 {
+            return None;
+        }
+        let mut at = list;
+        while !at.is_null() {
+            let addr = (*at).ifa_addr;
+            if !addr.is_null() && i32::from((*addr).sa_family) == libc::AF_INET6 {
+                found.push(Ipv6Addr::from((*addr.cast::<libc::sockaddr_in6>()).sin6_addr.s6_addr));
+            }
+            at = (*at).ifa_next;
+        }
+        libc::freeifaddrs(list);
+    }
+    Some(found)
+}
+
+/// How long the Mac's addresses are taken to stay as they were last listed. They are asked about for every datagram.
+const OWN_FOR: Duration = Duration::from_secs(1);
+
+/// Whether `ip` is one of the Mac's own addresses.
+fn own6(ip: Ipv6Addr) -> bool {
+    static OWN: Mutex<Option<(Instant, Vec<Ipv6Addr>)>> = Mutex::new(None);
+    let mut own = OWN.lock().unwrap();
+    if own.as_ref().is_none_or(|(at, _)| at.elapsed() >= OWN_FOR) {
+        if let Some(now) = own_addresses6() {
+            *own = Some((Instant::now(), now));
+        }
+    }
+    own.as_ref().is_some_and(|(_, addresses)| addresses.contains(&ip))
 }
 
 /// Send one ICMPv6 echo through an unprivileged datagram socket; true if its reply arrived.
@@ -1798,6 +1852,32 @@ mod tests {
         }
         assert!(!reachable6("ff02::1".parse().unwrap()));
         assert!(!reachable6("fec0::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn the_mac_is_out_of_reach_at_its_own_addresses_over_ipv6() {
+        let own = own_addresses6().expect("the Mac's addresses");
+        assert!(own.contains(&Ipv6Addr::LOCALHOST), "{own:?}");
+        let (nat, rx) = setup();
+        for ip in &own {
+            assert!(!nat.reachable6(*ip), "{ip}");
+            assert!(nat.destination(IpAddr::V6(*ip), 22).is_none(), "{ip}");
+        }
+        // One out in the world as reachable6 sees it, as a Mac on a network with IPv6 has, cannot be connected to. A
+        // Mac without one is lent one, which it is not.
+        let outward = own.iter().copied().find(|ip| reachable6(*ip)).unwrap_or_else(|| {
+            let lent: Ipv6Addr = "2001:db8::abcd".parse().unwrap();
+            nat.0.own6.lock().unwrap().push(lent);
+            lent
+        });
+        assert!(!nat.reachable6(outward), "{outward}");
+        assert!(nat.destination(IpAddr::V6(outward), 22).is_none(), "{outward}");
+        let l = TcpListener::bind("[::]:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        nat.handle(&tcp6_from_guest(outward, port, 1000, 0, TCP_SYN, &[]));
+        assert_eq!(next_tcp6(&rx).0, TCP_RST | TCP_ACK, "{outward}");
+        assert!(l.accept().is_err(), "the guest reached the Mac at {outward}");
     }
 
     #[test]

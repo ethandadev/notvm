@@ -179,8 +179,9 @@ The guest also has IPv6. The gateway advertises `fd00:a::/64`, from which the gu
 With `--stealth` the network is instead a unique local one drawn for each machine, with the gateway at its `::1`.
 TCP and UDP to IPv6 addresses go out through the Mac, if the Mac has IPv6; if not, connections are refused at once.
 Over IPv6 the guest cannot reach the Mac itself: not its loopback (`::1`, `::ffff:127.0.0.1`), its link-local
-addresses, or anything at `fd00:a::2` but names. Over IPv4, `10.0.2.2` still reaches the Mac's loopback. Since the
-address is a private one, programs still prefer IPv4 for addresses on the internet; `curl -6` and the like use IPv6.
+addresses, any other address the Mac has (its addresses on your network included), or anything at `fd00:a::2` but
+names. Over IPv4, `10.0.2.2` still reaches the Mac's loopback. Since the address is a private one, programs still
+prefer IPv4 for addresses on the internet; `curl -6` and the like use IPv6.
 
 Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
 (see [docs/stealth.md](stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
