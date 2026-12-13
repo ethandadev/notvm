@@ -274,6 +274,10 @@ impl Debugger {
         self.changed.notify_all();
     }
 
+    pub fn is_attached(&self) -> bool {
+        self.lock().attached
+    }
+
     pub fn is_halted(&self) -> bool {
         self.lock().halted
     }
@@ -511,7 +515,8 @@ impl Debugger {
         self.changed.notify_all();
     }
 
-    /// Record a reason to stop, unless there is one already. True if the processors are to be held for it.
+    /// Record a reason to stop, unless they are stopping already, and hold the processors. Returns true: the machine
+    /// is to make them exit.
     fn report(&self, s: &mut State, stop: Stop) -> bool {
         if s.stop.is_none() && !s.halted {
             s.stop = Some(stop);

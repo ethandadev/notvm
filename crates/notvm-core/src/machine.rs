@@ -175,6 +175,10 @@ impl Machine {
     /// `freeze` is called once the processors are held and before the interrupt controller is read: it has to stop
     /// whatever else raises interrupts, or one raised after the reading would be lost.
     pub fn suspend(&self, freeze: &dyn Fn()) -> Result<Processors, String> {
+        // Its breakpoints are in memory, and would be saved with it.
+        if self.debugger.get().is_some_and(|d| d.is_attached()) {
+            return Err("a debugger is attached; detach it first".into());
+        }
         if self.suspending.swap(true, Ordering::AcqRel) {
             return Err("the machine is already being suspended".into());
         }
