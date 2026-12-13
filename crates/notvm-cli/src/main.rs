@@ -31,6 +31,9 @@ use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// The machine, for the console's way of quitting, which is set up before there is one.
+static RUNNING: std::sync::OnceLock<Arc<Machine>> = std::sync::OnceLock::new();
+
 struct Args {
     kernel: String,
     initrd: Option<String>,
@@ -646,6 +649,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 }
                 if prev == 0x01 && b == b'x' {
+                    if let Some(machine) = RUNNING.get() {
+                        machine.bus.power_down();
+                    }
                     restore_terminal();
                     println!("\r\nnotvm: quit");
                     std::process::exit(0);
@@ -684,6 +690,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }),
     ));
+    let _ = RUNNING.set(machine.clone());
     let how = match saved {
         None => Boot::Fresh { entry: entry.0, x0: entry.1 },
         Some(saved) => {
@@ -855,6 +862,7 @@ fn actions(
                 press_power_button();
             }
             Request::Stop => {
+                machine.bus.power_down();
                 restore_terminal();
                 std::process::exit(0);
             }

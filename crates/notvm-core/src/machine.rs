@@ -85,6 +85,12 @@ pub struct Machine {
 }
 
 impl Machine {
+    /// Before the process is ended from here.
+    fn end(&self) {
+        self.bus.power_down();
+        (self.on_exit)();
+    }
+
     pub fn new(bus: Bus, ram: Arc<GuestRam>, on_exit: Box<dyn Fn() + Send + Sync>) -> Machine {
         Machine {
             watchdog: std::sync::atomic::AtomicBool::new(false),
@@ -337,7 +343,7 @@ impl Machine {
                         g(notvm_hv::ffi::HV_SYS_REG_ELR_EL1),
                         g(notvm_hv::ffi::HV_SYS_REG_SCTLR_EL1)
                     );
-                    (self.on_exit)();
+                    self.end();
                     std::process::exit(2);
                 }
                 HV_EXIT_REASON_VTIMER_ACTIVATED | HV_EXIT_REASON_CANCELED => continue,
@@ -387,7 +393,7 @@ impl Machine {
                         "cpu{idx}: unhandled exception class 0x{ec:x} esr=0x{esr:x} pc=0x{pc:x} far=0x{:x}",
                         exit.exception.virtual_address
                     );
-                    (self.on_exit)();
+                    self.end();
                     std::process::exit(1);
                 }
             }
@@ -478,7 +484,7 @@ impl Machine {
         });
         let Some(access) = instruction.and_then(emulate::decode) else {
             eprintln!("cpu{idx}: cannot emulate MMIO at 0x{addr:x} pc=0x{pc:x} instruction={instruction:x?}");
-            (self.on_exit)();
+            self.end();
             std::process::exit(1);
         };
         let size = access.size;
@@ -557,7 +563,7 @@ impl Machine {
             }
             PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET => {
                 self.print_stats();
-                (self.on_exit)();
+                self.end();
                 // Either way the process ends; the exit code tells the supervisor whether to start a new VM.
                 std::process::exit(if func == PSCI_SYSTEM_RESET { RESET_EXIT_CODE } else { 0 });
             }

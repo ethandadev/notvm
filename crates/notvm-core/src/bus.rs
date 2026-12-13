@@ -1,6 +1,7 @@
 //! MMIO bus: routes guest physical accesses to device models.
 use crate::state::{damaged, Reader, Writer};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
+use std::time::Duration;
 
 /// What a device says when it has no way to be saved.
 pub const UNSAVED: &str = "a device of this machine cannot be saved yet";
@@ -14,6 +15,8 @@ pub trait Device: Send {
     fn freeze(&mut self) {}
     /// It was not saved after all.
     fn thaw(&mut self) {}
+    /// The machine is about to be ended: write out what is held only in memory.
+    fn power_down(&mut self) {}
     /// Write down what a freshly made device would need to carry on as this one. A device that does not say how
     /// refuses, so that a new one can never be left out of a saved machine by accident.
     fn save(&mut self, _w: &mut Writer) -> Result<(), String> {
@@ -47,6 +50,24 @@ impl Bus {
 
     pub fn thaw(&self) {
         self.devices.iter().for_each(|(_, _, d)| d.lock().unwrap().thaw());
+    }
+
+    /// Tell every device that the process is about to end. One that is busy is waited for, but not for ever: whoever
+    /// holds it may be the thread that failed, and the machine has to end all the same.
+    pub fn power_down(&self) {
+        for (_, _, device) in &self.devices {
+            for _ in 0..200 {
+                match device.try_lock() {
+                    Ok(mut device) => device.power_down(),
+                    Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().power_down(),
+                    Err(TryLockError::WouldBlock) => {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                }
+                break;
+            }
+        }
     }
 
     /// Every device, each under the address it is at.

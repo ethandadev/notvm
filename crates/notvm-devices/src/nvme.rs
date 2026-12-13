@@ -480,6 +480,12 @@ impl Nvme {
 }
 
 impl PciFunction for Nvme {
+    fn power_down(&mut self) {
+        if let Err(e) = self.disk.flush() {
+            eprintln!("nvme: cannot write the disk out: {e}");
+        }
+    }
+
     fn config(&mut self) -> &mut PciConfig {
         &mut self.cfg
     }
@@ -702,6 +708,25 @@ mod tests {
         let mut cmd = [0u8; 64];
         cmd[4] = 1; // namespace
         assert_eq!(n.io(&cmd), (0, SC_OK, 0));
+    }
+
+    #[test]
+    fn what_was_written_is_on_the_disk_after_power_down() {
+        use crate::image;
+        let path = std::env::temp_dir().join(format!("notvm-nvme-off-{}.ndisk", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        image::create(&path, 1 << 20, None).unwrap();
+        let open = || Image::open(File::options().read(true).write(true).open(&path).unwrap(), &path).unwrap();
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let mut n = Nvme::new(ram, open(), 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
+        // Written and not flushed by the guest: where it lies is known only in memory.
+        n.disk.write(&[7; 512], 0).unwrap();
+        PciFunction::power_down(&mut n);
+        let mut back = [0; 512];
+        // Read by another, while this one is still open: as after the process has been ended.
+        open().read(&mut back, 0).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(back, [7; 512]);
     }
 
     #[test]

@@ -181,6 +181,7 @@ pub trait PciFunction: Send {
     /// configuration space, which the host sees to.
     fn freeze(&mut self) {}
     fn thaw(&mut self) {}
+    fn power_down(&mut self) {}
     fn save(&mut self, _w: &mut Writer) -> Result<(), String> {
         Err(UNSAVED.into())
     }
@@ -264,6 +265,10 @@ impl Device for Ecam {
 
     fn thaw(&mut self) {
         self.0.lock().unwrap().slots.iter_mut().for_each(|(_, f)| f.thaw());
+    }
+
+    fn power_down(&mut self) {
+        self.0.lock().unwrap().slots.iter_mut().for_each(|(_, f)| f.power_down());
     }
 
     fn save(&mut self, w: &mut Writer) -> Result<(), String> {
