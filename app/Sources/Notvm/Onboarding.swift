@@ -42,6 +42,8 @@ struct OnboardingView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stillFrame) private var stillFrame
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage(Settings.onboarded) private var onboarded = false
     @AppStorage(Settings.model) private var model = ""
     @AppStorage(Settings.menuBar) private var menuBar = true
@@ -195,9 +197,11 @@ struct OnboardingView: View {
             HStack {
                 Spacer()
                 if step != .ready {
+                    // The welcome's own muted ink, which stays readable over the aurora, where the system's
+                    // secondary colour does not.
                     Button("Skip", action: close)
                         .welcomeButton(.plain)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(contrast == .increased ? Ink.primary(scheme) : Ink.muted(scheme))
                         .keyboardShortcut(.cancelAction)
                 }
             }
@@ -530,6 +534,8 @@ struct OnboardingFooter: View {
     @State private var width = 0.0
     @State private var trailing = 0.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         HStack(spacing: 10) {
@@ -545,6 +551,7 @@ struct OnboardingFooter: View {
                     // As quiet as Skip on the steps before, whose place it takes.
                     Button("Not Now", action: notNow)
                         .welcomeButton(.plain)
+                        .foregroundStyle(contrast == .increased ? Ink.primary(scheme) : Ink.muted(scheme))
                         .controlSize(.large)
                         .keyboardShortcut(.cancelAction)
                         .transition(.opacity)

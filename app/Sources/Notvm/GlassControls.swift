@@ -339,6 +339,7 @@ private struct StandInButtonStyle: ButtonStyle {
     let kind: WelcomeButtonKind
     @Environment(\.controlSize) private var size
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func makeBody(configuration: Configuration) -> some View {
         let large = size == .large
@@ -346,7 +347,7 @@ private struct StandInButtonStyle: ButtonStyle {
         case .plain, .link:
             configuration.label
                 .font(.system(size: 13, weight: kind == .link ? .medium : .regular))
-                .foregroundStyle(kind == .link ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .foregroundStyle(kind == .link ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(contrast == .increased ? Ink.primary(scheme) : Ink.muted(scheme)))
         case .glass, .prominent:
             configuration.label
                 .font(.system(size: large ? 15 : 13, weight: .medium))
