@@ -261,7 +261,7 @@ struct TwoWorlds: View {
             }
           }
           // colour: from the field's text colour toward the window's own
-          let target: Field = .ink
+          let target: Field = .paper
           let startOnCoral = (isLinux ? r.leftField : r.rightField) == .coral
           _ = startOnCoral; let start: Field = .ink
           let col = mixColor(start, target, lp)
