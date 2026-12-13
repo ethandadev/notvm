@@ -36,6 +36,7 @@ forward = ["2222:22"]
 
 ```sh
 ./target/release/notvm run windows.toml
+./target/release/notvm run Debian                           # a machine of the app, by its name
 ./target/release/notvm ps                                  # the machines that are running
 ./target/release/notvm ctl artifacts/win11.img shutdown    # press its power button (also: status, stop)
 ./target/release/notvm ctl artifacts/arch-uefi.img resize 1600x1000

@@ -149,7 +149,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] VM library window
 - [x] Setup wizard that downloads an OS and starts its installer
 - [x] Settings editor
-- [ ] One-command start (`notvm run arch`)
+- [x] One-command start (`notvm run arch`: a machine file, or a machine of the app by name)
 - [x] Control API socket
 - [x] Menu bar item
 - [ ] Templates

@@ -144,7 +144,7 @@ fn usage() -> ! {
 
 fn print_usage() {
     eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
-    eprintln!("       notvm run <machine file> [options]");
+    eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
     eprintln!("       notvm ps");
@@ -159,6 +159,16 @@ fn usb_mac(configured: [u8; 6]) -> [u8; 6] {
         [0x00, 0x1b, 0x21, a, b, c] => [0x50, 0xc7, 0xbf, a, b, c],
         other => other,
     }
+}
+
+/// `text` as it may stand in a URL's path.
+fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// Open the forwarded ports into the guest.
@@ -466,6 +476,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // The file's options come first, so that those after it on the command line override them.
         Some("run") => {
             let path = arguments.get(1).cloned().unwrap_or_else(|| usage());
+            // A name, not a file: a machine of the app's library, which the app starts as it would itself.
+            if !std::path::Path::new(&path).exists() && !path.contains('/') && !path.ends_with(".toml") {
+                let link = format!("notvm://start/{}", percent_encode(&path));
+                let opened = std::process::Command::new("/usr/bin/open").arg(&link).status();
+                return match opened {
+                    Ok(status) if status.success() => Ok(()),
+                    _ => Err(format!("{path}: no such file, and the notvm app could not be asked to start it").into()),
+                };
+            }
             let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
             let mut all = config::arguments(&text).map_err(|e| format!("{path}: {e}"))?;
             all.extend(arguments.drain(2..));
@@ -1319,5 +1338,14 @@ fn type_strokes(input: &notvm_devices::xhci::XhciInput, strokes: &[notvm_display
             input.key(LEFT_SHIFT, false);
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    #[test]
+    fn names_are_encoded_for_links() {
+        assert_eq!(super::percent_encode("Arch Linux"), "Arch%20Linux");
+        assert_eq!(super::percent_encode("é/x"), "%C3%A9%2Fx");
     }
 }
