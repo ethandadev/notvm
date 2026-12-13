@@ -170,7 +170,7 @@ struct OnboardingView: View {
         ZStack(alignment: .topLeading) {
             if step == .habits {
                 let pose = station(for: .habits)
-                AwakeLight(amount: awakeScene ?? (keepAwake ? 0.6 : 0))
+                AwakeLight(amount: awakeScene ?? (keepAwake ? 0.8 : 0))
                     .position(x: pose.x, y: pose.y + pose.width * 0.12)
                     .transition(.opacity)
             }
@@ -488,7 +488,7 @@ struct OnboardingView: View {
                     withAnimation(.easeOut(duration: 0.3)) { awakeScene = 1 }
                     try? await Task.sleep(for: .milliseconds(300))
                     guard !Task.isCancelled else { return }
-                    withAnimation(.easeInOut(duration: 0.5)) { awakeScene = 0.6 }
+                    withAnimation(.easeInOut(duration: 0.5)) { awakeScene = 0.8 }
                     try? await Task.sleep(for: .milliseconds(500))
                 } else {
                     withAnimation(.easeOut(duration: 0.4)) { awakeScene = 0 }

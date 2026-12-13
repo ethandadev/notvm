@@ -97,17 +97,28 @@ struct MockNotification: View {
     }
 }
 
-/// A soft white light behind the laptop, for a Mac that is kept awake.
+/// A warm light behind the laptop, for a Mac that is kept awake: a halo that shows beyond its edges.
 struct AwakeLight: View {
     var amount: Double
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        // On a dark stage white reads far stronger, so less of it is used there.
-        let peak = scheme == .dark ? 0.32 : 0.9
-        RadialGradient(colors: [.white.opacity(peak), .white.opacity(peak * 0.35), .clear], center: .center, startRadius: 0,
-                       endRadius: 190)
-            .frame(width: 420, height: 300)
+        // White on the paper of light mode cannot be seen, so a warm yellow is used there. On the dark stage, white
+        // added to what is behind reads as light; with Increase Contrast it is laid on plainly instead.
+        let dark = scheme == .dark
+        let colour = dark ? Color.white : Color(red: 1, green: 0.84, blue: 0.45)
+        let peak = dark ? 0.45 : 0.55
+        // Most of the light is held out to about the laptop's edges, which hide the middle, so that the halo past them
+        // is what is seen.
+        RadialGradient(stops: [
+            .init(color: colour.opacity(peak), location: 0),
+            .init(color: colour.opacity(peak * 0.85), location: 0.45),
+            .init(color: colour.opacity(0.15), location: 0.75),
+            .init(color: colour.opacity(0), location: 1),
+        ], center: .center, startRadius: 0, endRadius: 210)
+            .frame(width: 440, height: 420)
+            .blendMode(dark && contrast != .increased ? .plusLighter : .normal)
             .opacity(amount)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
