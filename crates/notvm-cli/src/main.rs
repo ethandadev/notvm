@@ -113,6 +113,8 @@ struct Args {
     swap_command: bool,
     /// A Unix socket that the serial console is also reachable through.
     serial_socket: Option<String>,
+    /// A second NVMe drive.
+    second_disk: Option<String>,
     /// The keyboard layout set inside the guest, for typing text into it.
     guest_layout: notvm_display::Layout,
     profile: notvm_core::smbios::HardwareProfile,
@@ -145,7 +147,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -223,6 +225,19 @@ fn replug_after_sleep(cable: notvm_devices::e1000::Cable) {
             before = now;
         }
     });
+}
+
+/// The serial number of a second drive of the same make: bought together, so the same but for the last digits.
+fn second_serial(first: &str) -> String {
+    // The last run of digits, before any letters that end the number.
+    let letters = first.chars().rev().take_while(|c| !c.is_ascii_digit()).count();
+    let (rest, suffix) = first.split_at(first.len() - letters);
+    let digits = rest.chars().rev().take_while(char::is_ascii_digit).count().min(4);
+    let (stem, tail) = rest.split_at(rest.len() - digits);
+    match tail.parse::<u32>() {
+        Ok(n) => format!("{stem}{:0digits$}{suffix}", (n + 7) % 10u32.pow(digits as u32)),
+        Err(_) => format!("{first}2"),
+    }
 }
 
 /// `text` as it may stand in a URL's path.
@@ -305,6 +320,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         shortcuts: notvm_display::Shortcuts::default(),
         swap_command: false,
         serial_socket: None,
+        second_disk: None,
         guest_layout: notvm_display::Layout::default(),
         profile: notvm_core::smbios::HardwareProfile::default(),
         stealth: None,
@@ -393,6 +409,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--immersive-display" => a.immersive_display = Some(val()),
             "--command-as-control" => a.swap_command = true,
             "--serial-socket" => a.serial_socket = Some(val()),
+            "--second-disk" => a.second_disk = Some(val()),
             "--shortcuts" => {
                 a.shortcuts = notvm_display::Shortcuts::parse(&val()).unwrap_or_else(|e| {
                     eprintln!("notvm: {e}");
@@ -610,6 +627,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.disk.is_some() {
         pcie_irqs.push((boot::PCIE_NVME_DEV, boot::PCIE_NVME_SPI));
     }
+    if args.second_disk.is_some() {
+        pcie_irqs.push((boot::PCIE_NVME2_DEV, boot::PCIE_NVME2_SPI));
+    }
     let web_share = match &args.web_share {
         Some(_) if !args.net => {
             eprintln!("notvm: --web-share needs the network, which --no-net leaves out");
@@ -778,6 +798,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.profile.disk_bytes,
         )?;
         host.add(boot::PCIE_NVME_DEV as u8, Box::new(nvme));
+    }
+    if let Some(path) = &args.second_disk {
+        if args.disposable {
+            return Err("--second-disk and --disposable: the second disk would be changed for good".into());
+        }
+        let file = snapshot::open_locked(path.as_ref()).map_err(|e| format!("{path}: {e}"))?;
+        let nvme = Nvme::new(
+            ram.clone(),
+            Image::open(file, path.as_ref()).map_err(|e| format!("{path}: {e}"))?,
+            32 + boot::PCIE_NVME2_SPI,
+            Gic::send_msi,
+            &args.profile.disk_model,
+            &second_serial(&args.profile.disk_serial),
+            0,
+        )?;
+        host.add(boot::PCIE_NVME2_DEV as u8, Box::new(nvme));
     }
     if args.stealth.is_some() {
         host.add(0, Box::new(Quiet::host_bridge()));
@@ -1422,5 +1458,13 @@ mod link_tests {
     fn names_are_encoded_for_links() {
         assert_eq!(super::percent_encode("Arch Linux"), "Arch%20Linux");
         assert_eq!(super::percent_encode("é/x"), "%C3%A9%2Fx");
+    }
+
+    #[test]
+    fn a_second_drive_has_a_neighbouring_serial() {
+        assert_eq!(super::second_serial("S5H7NS0N123456"), "S5H7NS0N123463");
+        assert_eq!(super::second_serial("S5H7NS0N129998"), "S5H7NS0N120005");
+        assert_eq!(super::second_serial("S4EVNM0R603821J"), "S4EVNM0R603828J");
+        assert_eq!(super::second_serial("ABC"), "ABC2");
     }
 }

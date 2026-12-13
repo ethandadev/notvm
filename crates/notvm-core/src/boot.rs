@@ -57,6 +57,9 @@ pub const PCIE_SHARE_DEV: u32 = 6;
 pub const PCIE_SHARE_SPI: u32 = 8; // GIC INTID 40
 pub const PCIE_BALLOON_DEV: u32 = 7;
 pub const PCIE_BALLOON_SPI: u32 = 10; // GIC INTID 42
+/// A second NVMe drive, as laptops with two M.2 slots have.
+pub const PCIE_NVME2_DEV: u32 = 8;
+pub const PCIE_NVME2_SPI: u32 = 11; // GIC INTID 43
 /// Pulsed when the power button is pressed (see `acpi/dsdt.asl`).
 pub const POWER_BUTTON_SPI: u32 = 9; // GIC INTID 41
 
