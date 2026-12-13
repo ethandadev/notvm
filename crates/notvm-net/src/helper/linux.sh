@@ -1,7 +1,8 @@
 #!/bin/sh
-# notvm's helper for Linux: run it in your desktop session. It shares the clipboard with your Mac (KDE as it comes;
-# others with wl-clipboard, xclip or xsel), puts files and folders dropped on the machine's window into Downloads, and sends the Mac what you put into the
-# "To Mac" folder on the desktop, and shows its notifications on the Mac. It needs curl.
+# notvm's helper for Linux: run it in your desktop session. It shares the clipboard with your Mac (text: KDE as it
+# comes, others with wl-clipboard, xclip or xsel; pictures: wl-clipboard or xclip), puts files and folders dropped on
+# the machine's window into Downloads, sends the Mac what you put into the "To Mac" folder on the desktop, and shows
+# its notifications on the Mac. It needs curl.
 base=http://@ADDRESS@
 tab=$(printf '\t')
 # KDE's own clipboard service needs nothing installed.
@@ -22,6 +23,22 @@ else
     get() { :; }
     put() { cat >/dev/null; }
 fi
+# Pictures need wl-clipboard or xclip: KDE's clipboard service hands over only text.
+if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null; then
+    picture() { wl-paste --list-types 2>/dev/null | grep -qx image/png && wl-paste --type image/png 2>/dev/null; }
+    show() { wl-copy --type image/png; }
+elif [ -n "$DISPLAY" ] && command -v xclip >/dev/null; then
+    picture() {
+        xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png &&
+            xclip -selection clipboard -t image/png -o 2>/dev/null
+    }
+    show() { xclip -selection clipboard -t image/png -i; }
+else
+    picture() { :; }
+    show() { cat >/dev/null; }
+fi
+scratch=$(mktemp -d) || exit 1
+trap 'rm -rf "$scratch"' EXIT
 downloads=$(xdg-user-dir DOWNLOAD 2>/dev/null)
 desktop=$(xdg-user-dir DESKTOP 2>/dev/null)
 downloads=${downloads:-$HOME/Downloads}
@@ -75,6 +92,9 @@ echo "notvm: sharing with your Mac. Put files for the Mac in: $outbox"
 echo "notvm: Ctrl-C stops it."
 # What is already here is not sent, so starting this never replaces what the Mac has copied.
 last=$(get)
+picture >"$scratch/here.png"
+pictured=$(cksum <"$scratch/here.png")
+since=none
 while :; do
     mac=$(ask "$base/clipboard")
     if [ -n "$mac" ] && [ "$mac" != "$last" ]; then
@@ -86,6 +106,19 @@ while :; do
             printf %s "$here" | ask --data-binary @- "$base/clipboard" >/dev/null && last=$here
         fi
     fi
+
+    # A picture the Mac copied since the last one is shown here; one copied here goes to the Mac. The Mac's count of
+    # what was copied says which is newer.
+    answer=$(ask -o "$scratch/mac.png" -w '%{http_code} %header{x-change}' -H "X-Since: $since" "$base/image")
+    if [ "${answer%% *}" = 200 ] && [ -s "$scratch/mac.png" ]; then
+        show <"$scratch/mac.png"
+        pictured=$(cksum <"$scratch/mac.png")
+    elif picture >"$scratch/here.png" && [ -s "$scratch/here.png" ] &&
+        [ "$(cksum <"$scratch/here.png")" != "$pictured" ]; then
+        pictured=$(cksum <"$scratch/here.png")
+        answer="200 $(ask --data-binary @"$scratch/here.png" -o /dev/null -w '%header{x-change}' "$base/image")"
+    fi
+    [ -n "${answer#* }" ] && since=${answer#* }
 
     ask "$base/files" | while IFS="$tab" read -r id size name kind; do
         target=$(unused "$downloads" "$name")

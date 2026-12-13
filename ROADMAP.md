@@ -127,7 +127,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 ## Host integration
 
 - [x] Shared folders
-- [ ] Two-way clipboard for text and images (partly: text both ways with the optional script)
+- [x] Two-way clipboard for text and images (with the optional script; pictures on Linux only, with wl-clipboard or xclip)
 - [x] Drag and drop (files and folders onto the window, through the helper script)
 - [ ] Optional guest tools installer
 - [ ] Time sync after the Mac sleeps (partly: Linux with the Intel card; not Windows)

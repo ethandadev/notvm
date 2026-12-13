@@ -265,6 +265,8 @@ While the script runs:
 
 - Plain text copied on either side (up to 1 MB) is on the other within a second or so. KDE needs nothing installed;
   other Linux desktops need wl-clipboard, xclip or xsel.
+- On Linux, pictures copied on either side (up to 32 MB, as PNG) go across too. That needs wl-clipboard (Wayland) or
+  xclip (X11) in the guest, even on KDE. Not on Windows yet.
 - A file or folder dropped on the machine's window (or `notvm ctl <disk> send <path>`) is saved to the guest's
   Downloads. A folder travels as a zip that the script unpacks (with bsdtar, unzip or Python on Linux).
 - A file put into the "To Mac" folder on the guest's desktop is saved to the Mac's Downloads, marked as downloaded.

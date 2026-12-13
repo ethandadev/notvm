@@ -8,3 +8,4 @@ repository.workspace = true
 
 [dependencies]
 libc.workspace = true
+objc2 = "0.6"

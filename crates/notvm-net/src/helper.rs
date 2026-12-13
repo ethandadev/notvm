@@ -21,6 +21,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const PORT: u16 = 81;
 /// The most text that moves either way.
 const MOST: u64 = 1 << 20;
+/// The largest picture that moves either way.
+const MOST_IMAGE: u64 = 32 << 20;
 /// The most one file may hold, and all files of a run together, on their way to the Mac.
 const MOST_FILE: u64 = 4 << 30;
 const MOST_ALL: u64 = 16 << 30;
@@ -36,6 +38,108 @@ pub trait Board: Send + Sync {
     fn set(&self, text: &[u8]);
     /// Show a notification that the guest showed.
     fn notify(&self, _title: &str, _body: &str) {}
+    /// A number that changes whenever anything is copied.
+    fn change(&self) -> i64 {
+        0
+    }
+    /// The picture that was copied, as PNG.
+    fn image(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// Copy this PNG picture, and say what `change` is now.
+    fn set_image(&self, _png: &[u8]) -> i64 {
+        0
+    }
+}
+
+/// AppKit's pasteboard, for pictures, which `pbpaste` and `pbcopy` do not handle.
+mod pictures {
+    use objc2::rc::autoreleasepool;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use std::ffi::CString;
+
+    #[link(name = "AppKit", kind = "framework")]
+    unsafe extern "C" {}
+
+    /// NSBitmapImageFileTypePNG.
+    const PNG: usize = 4;
+
+    fn string(text: &str) -> *mut AnyObject {
+        let text = CString::new(text).unwrap_or_default();
+        // SAFETY: a C string that lives through the call; the result is autoreleased.
+        unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] }
+    }
+
+    /// The general pasteboard, or with `NOTVM_PBOARD` the one of that name.
+    fn board() -> *mut AnyObject {
+        // SAFETY: class methods that return a shared pasteboard.
+        unsafe {
+            match std::env::var("NOTVM_PBOARD") {
+                Ok(name) => msg_send![class!(NSPasteboard), pasteboardWithName: string(&name)],
+                Err(_) => msg_send![class!(NSPasteboard), generalPasteboard],
+            }
+        }
+    }
+
+    fn bytes(data: *mut AnyObject) -> Option<Vec<u8>> {
+        if data.is_null() {
+            return None;
+        }
+        // SAFETY: an NSData, whose bytes are valid for its length while it lives, which is through this call.
+        unsafe {
+            let length: usize = msg_send![data, length];
+            let start: *const std::ffi::c_void = msg_send![data, bytes];
+            (length > 0 && !start.is_null()).then(|| std::slice::from_raw_parts(start.cast::<u8>(), length).to_vec())
+        }
+    }
+
+    pub fn change() -> i64 {
+        // SAFETY: a property of the pasteboard.
+        autoreleasepool(|_| unsafe { msg_send![board(), changeCount] })
+    }
+
+    pub fn image() -> Option<Vec<u8>> {
+        autoreleasepool(|_| {
+            let board = board();
+            // SAFETY: pasteboard and image calls with the arguments they take; nil is checked for.
+            unsafe {
+                let png: *mut AnyObject = msg_send![board, dataForType: string("public.png")];
+                if let Some(png) = bytes(png) {
+                    return Some(png);
+                }
+                // Many programs copy only TIFF.
+                let tiff: *mut AnyObject = msg_send![board, dataForType: string("public.tiff")];
+                if tiff.is_null() {
+                    return None;
+                }
+                let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
+                if rep.is_null() {
+                    return None;
+                }
+                let none: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
+                bytes(msg_send![rep, representationUsingType: PNG, properties: none])
+            }
+        })
+    }
+
+    pub fn set_image(png: &[u8]) -> i64 {
+        set("public.png", png)
+    }
+
+    /// Copy `bytes` as the one thing on the pasteboard, of type `kind`, and say what the count is now.
+    pub(super) fn set(kind: &str, png: &[u8]) -> i64 {
+        autoreleasepool(|_| {
+            let board = board();
+            // SAFETY: the bytes live through the call, which copies them; then pasteboard calls.
+            unsafe {
+                let data: *mut AnyObject = msg_send![class!(NSData), dataWithBytes: png.as_ptr().cast::<std::ffi::c_void>(), length: png.len()];
+                let _: isize = msg_send![board, clearContents];
+                let _: bool = msg_send![board, setData: data, forType: string(kind)];
+                msg_send![board, changeCount]
+            }
+        })
+    }
 }
 
 /// `pbpaste` and `pbcopy`. `NOTVM_PBOARD=find` has them use that pasteboard, for trying this out without touching
@@ -86,6 +190,18 @@ impl Board for Pasteboard {
         if let Ok(mut child) = shown {
             std::thread::spawn(move || child.wait());
         }
+    }
+
+    fn change(&self) -> i64 {
+        pictures::change()
+    }
+
+    fn image(&self) -> Option<Vec<u8>> {
+        pictures::image()
+    }
+
+    fn set_image(&self, png: &[u8]) -> i64 {
+        pictures::set_image(png)
     }
 }
 
@@ -264,6 +380,45 @@ impl Served {
                         from.read_exact(&mut text)?;
                         self.board.set(&text);
                         ("200 OK", Vec::new())
+                    }
+                    _ => ("413 Content Too Large", Vec::new()),
+                },
+                // The picture the Mac has copied, if anything was copied since `X-Since`. `X-Change` says where the
+                // count is now.
+                ("GET", "/image") => {
+                    let change = self.board.change();
+                    let since = value("X-Since").and_then(|v| v.parse::<i64>().ok());
+                    let image = if since == Some(change) { None } else { self.board.image() };
+                    let image = image.filter(|png| png.len() as u64 <= MOST_IMAGE);
+                    let (status, body) = match &image {
+                        Some(png) => ("200 OK", png.as_slice()),
+                        None => ("204 No Content", &[][..]),
+                    };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Type: image/png\r\nX-Change: {change}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )?;
+                    return stream.write_all(body);
+                }
+                ("POST", "/image") => match length {
+                    Some(length) if length <= MOST_IMAGE => {
+                        if expects {
+                            stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+                        }
+                        from.get_mut().set_limit(length);
+                        let mut png = vec![0; length as usize];
+                        from.read_exact(&mut png)?;
+                        if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+                            ("415 Unsupported Media Type", Vec::new())
+                        } else {
+                            let change = self.board.set_image(&png);
+                            write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nX-Change: {change}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            )?;
+                            return Ok(());
+                        }
                     }
                     _ => ("413 Content Too Large", Vec::new()),
                 },
@@ -456,6 +611,76 @@ mod tests {
         fn notify(&self, title: &str, body: &str) {
             self.1.lock().unwrap().push((title.into(), body.into()));
         }
+        fn change(&self) -> i64 {
+            self.0.lock().unwrap().len() as i64
+        }
+        fn image(&self) -> Option<Vec<u8>> {
+            Some(self.0.lock().unwrap().clone()).filter(|b| b.starts_with(b"\x89PNG"))
+        }
+        fn set_image(&self, png: &[u8]) -> i64 {
+            *self.0.lock().unwrap() = png.to_vec();
+            png.len() as i64
+        }
+    }
+
+    /// The Mac's own pasteboard, a private one of it: run with `--ignored`, since it needs a login session.
+    #[test]
+    #[ignore]
+    fn the_macs_pasteboard_holds_pictures() {
+        // SAFETY: no other test reads this variable, and this one runs on its own.
+        unsafe { std::env::set_var("NOTVM_PBOARD", format!("notvm-test-{}", std::process::id())) };
+        let png = b"\x89PNG\r\n\x1a\nnot really a picture".to_vec();
+        let before = Pasteboard.change();
+        let after = Pasteboard.set_image(&png);
+        assert!(after > before);
+        assert_eq!(Pasteboard.change(), after);
+        assert_eq!(Pasteboard.image().as_deref(), Some(png.as_slice()));
+        // A program that copies only TIFF: what comes out is PNG.
+        let tiff = std::env::temp_dir().join(format!("notvm-{}.tiff", std::process::id()));
+        let made = Command::new("/usr/bin/sips")
+            .args(["-s", "format", "tiff", "-z", "16", "16"])
+            .arg("/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericDocumentIcon.icns")
+            .arg("--out")
+            .arg(&tiff)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        pictures::set("public.tiff", &fs::read(&tiff).unwrap());
+        let _ = fs::remove_file(&tiff);
+        assert!(Pasteboard.image().unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn pictures_go_both_ways_once() {
+        let kept = Kept::default();
+        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(kept.clone()), std::env::temp_dir()).unwrap();
+        let png = b"\x89PNG\r\n\x1a\nfrom the guest";
+        let mut post =
+            format!("POST /image HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\nContent-Length: {}\r\n\r\n", png.len())
+                .into_bytes();
+        post.extend_from_slice(png);
+        let mut stream = TcpStream::connect(helper.address()).unwrap();
+        helper.admit(stream.local_addr().unwrap().port());
+        stream.write_all(&post).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains(&format!("X-Change: {}\r\n", png.len())));
+        assert_eq!(kept.get(), png);
+        let get =
+            |since: &str| format!("GET /image HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\nX-Since: {since}\r\n\r\n");
+        // What the guest put there itself does not come back.
+        assert!(ask(&helper, true, &get(&png.len().to_string())).starts_with("HTTP/1.1 204"));
+        let mut stream = TcpStream::connect(helper.address()).unwrap();
+        helper.admit(stream.local_addr().unwrap().port());
+        stream.write_all(get("0").as_bytes()).unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).unwrap();
+        assert!(answer.starts_with(b"HTTP/1.1 200") && answer.ends_with(png));
+        // Not a picture.
+        let text = "POST /image HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\nContent-Length: 4\r\n\r\ntext";
+        assert!(ask(&helper, true, text).starts_with("HTTP/1.1 415"));
+        let page = get("0").replace("X-Notvm: 1\r\n", "");
+        assert!(ask(&helper, true, &page).starts_with("HTTP/1.1 403"));
     }
 
     #[test]
