@@ -121,7 +121,7 @@ struct TwoWorlds: View {
     if t < 12.9 { ctx0.stroke(sl, K.paper.opacity(0.9), 2) }
     // the doors: the swallowed disc split in half, sliding apart
     if t < 11.45 {
-      let d = CGFloat(1400 * E.expoInOut(prog(t, 11.0, 0.42)))
+      let d = CGFloat(1400 * E.quartOut(prog(t, 11.0, 0.42)))
       ctx0.fill(Path(CGRect(x: -400 - d, y: -200, width: 1360, height: 1480)), K.ink)
       ctx0.fill(Path(CGRect(x: 960 + d, y: -200, width: 1360, height: 1480)), K.ink)
     }

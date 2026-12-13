@@ -9,7 +9,7 @@ import SwiftUI
 
 enum Sus {
   static let slam = 17.5            // the lid lands
-  static let cut = 17.75            // hard cut to the bars on coral
+  static let cut = 17.5             // the slam lands: hard cut to the bars on coral
   static let stand = 18.0           // bars stand up: pause
   static let slow = 18.75           // slow motion and silence
   static let hit = 19.0             // the bars lie flat; 0.4 s starts
@@ -107,14 +107,6 @@ struct Suspend: View {
       let s = E.quadIn(prog(t, Sus.slam - 0.12, 0.12))
       p.lid = 20 - 110 * s
       if t >= Sus.slam { p.lid = -90 + 4 * exp(-30 * (t - Sus.slam)) * abs(sin(2 * .pi * 9 * (t - Sus.slam))) }
-      // then the camera swings to the front edge
-      let w = E.cubicInOut(prog(t, Sus.slam + 0.02, 0.22))
-      if w > 0 {
-        var edge = Pose(lid: -90, pitch: -5, yaw: 0, zoom: 1.0, cx: 960, cy: 0, persp: 2600)
-        edge.cy = Suspend.cyFor(edge, edgeAt: 540)
-        p = zoomBlend(p, edge, w)
-        p.lid = -90
-      }
       return p
     }
     if t < Sus.reform { return nil }
@@ -157,11 +149,12 @@ struct Suspend: View {
   }
 
   /// The closed laptop's front edge on the frame at the cut (left, right, centre y).
-  static func edgeAtCut() -> (CGFloat, CGFloat, CGFloat) {
-    guard let p = pose(Sus.cut - 0.001) else { return (510, 1410, 540) }
+  static func edgeAtCut() -> (CGPoint, CGPoint) {
+    guard let p = pose(Sus.cut - 0.001) else { return (CGPoint(x: 510, y: 540), CGPoint(x: 1410, y: 540)) }
     let r = Rig(p)
     let a = r.cam.project(r.edge.point(0, Mac.T * 0.5)), b = r.cam.project(r.edge.point(0.99 * Mac.L, Mac.T * 0.5))
-    return (a.x, b.x, (a.y + b.y) / 2)
+    let xf = baseCam(Sus.cut).affine()
+    return (a.applying(xf), b.applying(xf))
   }
 
   // MARK: behind the laptop
@@ -178,10 +171,13 @@ struct Suspend: View {
 
   /// Two bars: the closed laptop, then the pause sign, breathing, then tipping over.
   func bars(_ ctx: GraphicsContext) {
-    let (x0, x1, ey) = Suspend.edgeAtCut()
-    // from the laptop's thin edge, inflated to two fat bars
-    let edgeTop = Box(c: CGPoint(x: (x0 + x1) / 2, y: ey - 7), w: x1 - x0, h: 12, r: 6, rot: 0)
-    let edgeBottom = Box(c: CGPoint(x: (x0 + x1) / 2, y: ey + 7), w: x1 - x0, h: 12, r: 6, rot: 0)
+    let (a, b) = Suspend.edgeAtCut()
+    // from the closed laptop's front edge (lid over base), inflated to two fat bars
+    let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+    let len = hypot(b.x - a.x, b.y - a.y)
+    let ang = atan2(Double(b.y - a.y), Double(b.x - a.x)) * 180 / .pi
+    let edgeTop = Box(c: CGPoint(x: mid.x, y: mid.y - 9), w: len, h: 14, r: 7, rot: ang)
+    let edgeBottom = Box(c: CGPoint(x: mid.x, y: mid.y + 9), w: len, h: 14, r: 7, rot: ang)
     let inflate = spring(t - Sus.cut, f: 3.2, z: 0.55)
     var top = Box.lerp(edgeTop, Sus.barTop, inflate)
     var bottom = Box.lerp(edgeBottom, Sus.barBottom, inflate)
@@ -195,8 +191,18 @@ struct Suspend: View {
     let tt = t < Sus.slow ? t : Sus.slow + 0.2 * (t - Sus.slow)
     let br = CGFloat(1 + 0.025 * sin(2 * .pi * 1.0 * (tt - Sus.stand)))
     let lean = 10 * E.cubicIn(prog(t, Sus.slow, 0.25))
+    let sway = 4 * sin(2 * .pi * 0.6 * (tt - Sus.stand)) * clamp01((t - Sus.stand - 0.2) / 0.3)
+    let push = CGFloat(1 + 0.1 * E.sineInOut(prog(tt, Sus.stand + 0.15, 0.7)))
     for (i, b0) in [top, bottom].enumerated() {
       var b = b0
+      if t >= Sus.stand {
+        b.c = CGPoint(x: 960 + (b.c.x - 960) * push, y: 540 + (b.c.y - 540) * push)
+        b.w *= push; b.h *= push
+        let d = CGPoint(x: b.c.x - 960, y: b.c.y - 540)
+        let ca = CGFloat(cos(sway * .pi / 180)), sa = CGFloat(sin(sway * .pi / 180))
+        b.c = CGPoint(x: 960 + d.x * ca - d.y * sa, y: 540 + d.x * sa + d.y * ca)
+        b.rot += sway
+      }
       b.h *= br
       b.w *= CGFloat(1 + 0.012 * sin(2 * .pi * 1.0 * (tt - Sus.stand) + 1))
       b.rot += lean * (i == 0 ? 1 : -1)

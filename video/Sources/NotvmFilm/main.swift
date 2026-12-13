@@ -26,6 +26,10 @@ func parse() -> Options {
     case "--probe": o.probe = (args.next() ?? "").split(separator: ",").compactMap { Double($0) }
     case "--stills-dir": o.stillsDir = args.next() ?? o.stillsDir
     case "--shutter-report", "--rig-report": break
+    case "--cues":
+      let path = args.next() ?? "cues.json"
+      do { try Cues.write(path); print("wrote \(Cues.all().count) cues to \(path)") } catch { print("cues: \(error)") }
+      exit(0)
     default: FileHandle.standardError.write("unknown option \(a)\n".data(using: .utf8)!); exit(2)
     }
   }

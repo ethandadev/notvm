@@ -232,10 +232,10 @@ struct Dashboard: View {
 
   func primitives(_ ctx: GraphicsContext) {
     let g = MarkGeom.at(Dash.markC, size: Dash.markS)
-    let col = E.expoIn(prog(t, Dash.collapse, 0.42))
+    let col = E.cubicIn(prog(t, Dash.collapse, 0.42))
     let sw = E.cubicInOut(prog(t, Dash.swirl - 0.1, 0.5))
     // where the slash waits, cocked, before the strike
-    let cockA = CGPoint(x: g.slashA.x + 260, y: g.slashA.y - 520), cockB = CGPoint(x: g.slashB.x + 420, y: g.slashB.y - 640)
+    let cockA = CGPoint(x: g.slashA.x + 330, y: g.slashA.y - 300), cockB = CGPoint(x: g.slashB.x + 520, y: g.slashB.y - 330)
     let strike = E.expoIn(prog(t, Dash.strike - 0.09, 0.09))
     // targets
     let slashBox: Box = {
