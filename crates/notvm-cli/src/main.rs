@@ -591,6 +591,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Returns only in the process that runs the VM.
     supervisor::enter(args.disk.as_deref().map(std::path::Path::new), args.disposable);
+    // Only the arguments, as given: nothing of the environment.
+    let disk = args.disk.as_deref().map(std::path::Path::new);
+    notvm_core::crash::install(env!("CARGO_PKG_VERSION"), disk, std::env::args().collect());
     notvm_core::timing::init(args.timings);
     let kernel = if args.kernel.is_empty() { Vec::new() } else { std::fs::read(&args.kernel)? };
     let initrd = args.initrd.as_ref().map(std::fs::read).transpose()?;

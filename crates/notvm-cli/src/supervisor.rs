@@ -73,7 +73,9 @@ pub fn enter(disk: Option<&Path>, disposable: bool) {
             std::process::exit(1);
         })
     });
+    let reports = notvm_core::crash::name_of(disk);
     let code = supervise(|| {
+        let started = std::time::SystemTime::now();
         let status = std::env::current_exe().and_then(|exe| {
             let mut child = Command::new(exe);
             child.args(std::env::args_os().skip(1)).env(VMM_ENV, std::process::id().to_string());
@@ -82,13 +84,21 @@ pub fn enter(disk: Option<&Path>, disposable: bool) {
             }
             child.status()
         });
-        match status {
+        let code = match status {
             Ok(s) => s.code().unwrap_or(1),
             Err(e) => {
                 eprintln!("notvm: cannot start the VMM process: {e}");
-                1
+                return 1;
+            }
+        };
+        if code != 0 && code != RESET_EXIT_CODE {
+            let report = notvm_core::crash::folder().and_then(|dir| notvm_core::crash::latest(&dir, &reports, started));
+            if let Some(report) = report {
+                // Not a "notvm:" line, which the app takes for the reason the machine stopped.
+                eprintln!("[notvm] a crash report is in {}", report.display());
             }
         }
+        code
     });
     std::process::exit(code);
 }

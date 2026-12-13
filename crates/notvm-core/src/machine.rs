@@ -255,6 +255,7 @@ impl Machine {
         };
         unsafe { libc::pthread_set_qos_class_self_np(class, 0) };
         let vcpu = Vcpu::new().expect("hv_vcpu_create");
+        crate::crash::running(vcpu.id());
         vcpu.set_sys_reg(HV_SYS_REG_MPIDR_EL1, idx as u64).expect("set MPIDR");
         // Present a real Apple core identity (implementer 0x61, part 0x039 = M2 Max "Avalanche") instead of part 0.
         let _ = vcpu.set_sys_reg(HV_SYS_REG_MIDR_EL1, 0x610f_0390);
@@ -389,10 +390,12 @@ impl Machine {
                 0x24 => self.mmio(vcpu, idx, &exit.exception),
                 ec => {
                     let pc = vcpu.get_reg(HV_REG_PC).unwrap_or(0);
-                    eprintln!(
+                    let problem = format!(
                         "cpu{idx}: unhandled exception class 0x{ec:x} esr=0x{esr:x} pc=0x{pc:x} far=0x{:x}",
                         exit.exception.virtual_address
                     );
+                    eprintln!("{problem}");
+                    crate::crash::fault(&problem, vcpu.id());
                     self.end();
                     std::process::exit(1);
                 }

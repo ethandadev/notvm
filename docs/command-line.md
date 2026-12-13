@@ -410,3 +410,11 @@ NOTVM_ARGS="--window --usb-image installer.iso --usb-image stick.img" ./scripts/
 
 Each file appears as a USB drive: an `.iso` as a read-only CD, anything else as a disk the guest can write. The
 firmware can boot from them, and no guest needs a driver beyond what it ships with.
+
+## Crash reports
+
+When notvm itself fails (a panic, or a processor stopping in a way notvm cannot carry on from) it writes a plain-text
+report to `~/Library/Logs/notvm/<disk name>-<date>-<time>.txt`, which only you can read, and says where on its
+console: `[notvm] a crash report is in …`. The report holds notvm's version, the command line it was started with
+(file paths included, nothing of the environment), what went wrong and where, a backtrace, and the processor's
+registers when it was a processor that stopped. Nothing is sent anywhere; attach the file to an issue if you like.
