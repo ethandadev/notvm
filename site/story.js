@@ -42,7 +42,7 @@
       const box = tile.getBoundingClientRect();
       const x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height;
       tile.style.setProperty('--rx', `${(0.5 - y) * 9}deg`);
-      tile.style.setProperty('--ry', `${(x - 0.5) * 11}deg`);
+      tile.style.setProperty('--ry', `${(x - 0.5) * 11 * Math.min(1, 350 / box.width)}deg`); // wide tiles lean no further
       tile.style.setProperty('--gx', `${x * 100}%`);
       tile.style.setProperty('--gy', `${y * 100}%`);
     });
