@@ -1,11 +1,29 @@
 import Foundation
 import Observation
 
-/// Fetches an installer image into the library, checks it, and makes a machine of it.
+/// Fetches an installer image into the library, checks it, makes a machine of it and starts the installer. Nothing
+/// large is fetched until the user has been shown how large it is and said yes.
 @MainActor @Observable
 final class Downloads {
+    /// What the server has, found before anything large is asked for.
+    struct Offer: Equatable {
+        /// The image's file name.
+        let file: String
+        let url: URL
+        /// Its published SHA-256, which only Apple's restore images are without.
+        let checksum: String?
+        /// Its size, if the server says.
+        let bytes: Int64?
+        /// Fetched before, and still here.
+        let kept: Bool
+
+        var size: String? { bytes.map { $0.formatted(.byteCount(style: .file)) } }
+    }
+
     enum State: Equatable {
         case finding
+        /// Waiting for the user to say yes.
+        case offered(Offer)
         case fetching(Double)
         case checking
         case failed(String)
@@ -13,24 +31,41 @@ final class Downloads {
 
     private(set) var states: [String: State] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
-    /// The installers being fetched.
+    /// The installers being looked for or fetched.
     var active: [String] { Array(tasks.keys) }
+    /// Whether what an address says can be believed: the checksums are only worth as much as the way they came.
+    @ObservationIgnored var trusts: (URL) -> Bool = { $0.scheme == "https" }
 
-    func start(_ installer: Installer, into library: Library) {
+    /// Find the newest image and how large it is. Nothing of the image is fetched.
+    func find(_ installer: Installer, into library: Library) {
         guard tasks[installer.id] == nil else { return }
-        states[installer.id] = .finding
+        run(installer, .finding) { [self] in
+            states[installer.id] = .offered(try await offer(installer, with: library.macBinary, into: library.installers))
+        }
+    }
+
+    /// Fetch what `find` offered, make a machine with a disk of `gigabytes` and start its installer.
+    func download(_ installer: Installer, into library: Library, name: String? = nil, gigabytes: Int? = nil) {
+        guard tasks[installer.id] == nil, case .offered(let offer) = states[installer.id] else { return }
+        run(installer, offer.kept ? .checking : .fetching(0)) { [self] in
+            let file = try await fetch(offer, of: installer, into: library.installers)
+            states[installer.id] = nil
+            let size = gigabytes ?? max(Settings.newDisk, 64)
+            guard let id = library.create(
+                name: name ?? installer.shortName, system: installer.system, gigabytes: size, installer: file),
+                let machine = library.machines.first(where: { $0.id == id }) else { return }
+            // Show the new machine, unless the user has since gone to look at something else.
+            if library.page == .installers { library.page = .machine(id) }
+            _ = library.launch(library, machine)
+        }
+    }
+
+    private func run(_ installer: Installer, _ first: State, _ work: @escaping @MainActor () async throws -> Void) {
+        states[installer.id] = first
         tasks[installer.id] = Task {
             defer { tasks[installer.id] = nil }
             do {
-                let file = installer.system == .macos
-                    ? try await restoreImage(for: installer, with: library.macBinary, into: library.installers)
-                    : try await fetch(installer, into: library.installers)
-                states[installer.id] = nil
-                let name = installer.name.components(separatedBy: " (").first ?? installer.name
-                if let id = library.create(name: name, system: installer.system, gigabytes: max(Settings.newDisk, 64), installer: file) {
-                    // Show the new machine, unless the user has since gone to look at something else.
-                    if library.page == .installers { library.page = .machine(id) }
-                }
+                try await work()
             } catch {
                 // Stopping the transfer surfaces as a URL error, not always as a cancellation.
                 if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
@@ -48,43 +83,79 @@ final class Downloads {
         states[id] = .fetching(done)
     }
 
+    /// Stop looking or fetching, or turn down what was offered.
     func cancel(_ installer: Installer) {
-        tasks[installer.id]?.cancel()
+        if let task = tasks[installer.id] {
+            task.cancel()
+        } else {
+            states[installer.id] = nil
+        }
+    }
+
+    private func answer(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let host = request.url?.host() ?? "the server"
+        guard let url = request.url, trusts(url) else { throw Failure.insecure(host) }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.refused(host) }
+        // Nor after being sent somewhere else.
+        guard let end = response.url, trusts(end) else { throw Failure.insecure(host) }
+        return (data, response)
     }
 
     private func text(_ url: URL) async throws -> String {
-        let (data, response) = try await URLSession.shared.data(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.refused(url.host() ?? "the server") }
-        return String(decoding: data, as: UTF8.self)
+        String(decoding: try await answer(URLRequest(url: url)).0, as: UTF8.self)
     }
 
-    private func fetch(_ installer: Installer, into folder: URL) async throws -> URL {
-        let listing = try await text(installer.folder)
-        guard let name = Installer.newest(in: listing, matching: installer.pattern) else { throw Failure.notListed }
+    /// The size of what is at `url`, without fetching it.
+    private func length(of url: URL) async throws -> Int64? {
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        let length = try await answer(request).1.expectedContentLength
+        return length > 0 ? length : nil
+    }
+
+    private func offer(_ installer: Installer, with macBinary: URL, into folder: URL) async throws -> Offer {
+        let url: URL
         var wanted: String?
-        if let pattern = installer.sums {
-            // An installer that has checksums is not taken without one.
-            guard let sums = Installer.newest(in: listing, matching: pattern),
-                let found = Installer.checksum(of: name, in: try await text(installer.folder.appendingPathComponent(sums)))
-            else { throw Failure.notListed }
-            wanted = found
+        if installer.system == .macos {
+            url = try await restoreImage(with: macBinary)
+        } else {
+            let listing = try await text(installer.folder)
+            guard let name = Installer.newest(in: listing, matching: installer.pattern) else { throw Failure.notListed }
+            if let pattern = installer.sums {
+                // An installer that has checksums is not taken without one.
+                guard let sums = Installer.newest(in: listing, matching: pattern),
+                    let found = Installer.checksum(of: name, in: try await text(installer.folder.appendingPathComponent(sums)))
+                else { throw Failure.notListed }
+                wanted = found
+            }
+            url = installer.folder.appendingPathComponent(name)
         }
+        let file = url.lastPathComponent
+        let bytes = try await length(of: url)
+        let kept = FileManager.default.fileExists(atPath: folder.appendingPathComponent(file).path)
+        return Offer(file: file, url: url, checksum: wanted, bytes: bytes, kept: kept)
+    }
+
+    private func fetch(_ offer: Offer, of installer: Installer, into folder: URL) async throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let destination = folder.appendingPathComponent(name)
+        let destination = folder.appendingPathComponent(offer.file)
         if FileManager.default.fileExists(atPath: destination.path) {
-            if let wanted, try await Task.detached(operation: { try Installer.sha256(of: destination) }).value != wanted {
+            if let wanted = offer.checksum,
+               try await Task.detached(operation: { try Installer.sha256(of: destination) }).value != wanted {
                 try FileManager.default.removeItem(at: destination)
             } else {
                 return destination
             }
         }
         let id = installer.id
-        let temporary = try await Self.download(installer.folder.appendingPathComponent(name)) { [weak self] done in
+        states[id] = .fetching(0)
+        let temporary = try await Self.download(offer.url) { [weak self] done in
             Task { @MainActor in self?.fetched(id, done) }
         }
         defer { try? FileManager.default.removeItem(at: temporary) }
         states[id] = .checking
-        if let wanted {
+        if let wanted = offer.checksum {
             let actual = try await Task.detached { try Installer.sha256(of: temporary) }.value
             guard actual == wanted else { throw Failure.corrupt }
         }
@@ -93,8 +164,8 @@ final class Downloads {
         return destination
     }
 
-    /// Ask `notvm-mac` where the newest macOS for this Mac is, and fetch it.
-    private func restoreImage(for installer: Installer, with program: URL, into folder: URL) async throws -> URL {
+    /// Ask `notvm-mac` where the newest macOS for this Mac is.
+    private func restoreImage(with program: URL) async throws -> URL {
         let output: String = await Task.detached {
             let process = Process()
             let pipe = Pipe()
@@ -112,25 +183,16 @@ final class Downloads {
             let why = output.split(separator: "\n").last(where: { $0.hasPrefix("notvm: ") })
             throw Failure.noMac(why.map { String($0.dropFirst("notvm: ".count)) } ?? "")
         }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let destination = folder.appendingPathComponent(url.lastPathComponent)
-        if FileManager.default.fileExists(atPath: destination.path) { return destination }
-        let id = installer.id
-        let temporary = try await Self.download(url) { [weak self] done in
-            Task { @MainActor in self?.fetched(id, done) }
-        }
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        try Task.checkCancellation()
-        try FileManager.default.moveItem(at: temporary, to: destination)
-        return destination
+        return url
     }
 
     enum Failure: LocalizedError {
-        case refused(String), notListed, corrupt, noMac(String)
+        case refused(String), insecure(String), notListed, corrupt, noMac(String)
         var errorDescription: String? {
             switch self {
             case .noMac(let why): String(localized: "Apple did not say where macOS is. \(why)")
             case .refused(let host): String(localized: "\(host) did not answer.")
+            case .insecure(let host): String(localized: "\(host) did not answer over a secure connection.")
             case .notListed: String(localized: """
                 The image is no longer where it was. Try the distribution's own page.
                 """)

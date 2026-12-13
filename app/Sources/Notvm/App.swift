@@ -291,6 +291,26 @@ struct ContentView: View {
         .dropDestination(for: URL.self) { urls, _ in
             library.accept(urls)
         }
+        .confirmationDialog(
+            "Try “\(library.trying?.lastPathComponent ?? "")” in a throwaway machine?",
+            isPresented: Binding(get: { library.trying != nil }, set: { if !$0 { library.trying = nil } }),
+            presenting: library.trying
+        ) { image in
+            Button("Try It in a Throwaway Machine") { Task { await library.tryOut(image) } }
+            if image.pathExtension.lowercased() == "iso" {
+                Button("Make a Machine to Keep") { library.keep(installer: image) }
+            } else {
+                Button("Use It as a Machine's Disk") {
+                    if let id = library.add(disk: image) { library.page = .machine(id) }
+                }
+            }
+        } message: { image in
+            if image.pathExtension.lowercased() == "iso" {
+                Text("A throwaway machine starts with an empty disk and this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Your file is not changed.")
+            } else {
+                Text("A throwaway machine starts with an empty disk and a copy of this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Used as a disk instead, the file itself is written to.")
+            }
+        }
         .fileImporter(isPresented: $library.adding, allowedContentTypes: [.data, .diskImage]) { result in
             if case .success(let url) = result, let id = library.add(disk: url) { library.page = .machine(id) }
         }

@@ -28,9 +28,10 @@ Fixes first, in this order:
 
 Features worth showing people:
 
-- One-click machines: pick a system and it installs itself.
-- Try it safely: drag an installer onto notvm and it opens in a throwaway machine.
-- Its own identity: choosing which laptop a machine believes it is.
+- One-click machines: pick a system and it installs itself (partly: fetched, checked and started; the installer's
+  questions are still answered by hand).
+- Try it safely: drag an installer onto notvm and it opens in a throwaway machine: done, still to be tried in use.
+- Its own identity: choosing which laptop a machine believes it is: done, the laptop model under Hardware.
 
 ## What Parallels has that notvm should
 

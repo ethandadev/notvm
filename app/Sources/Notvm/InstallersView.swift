@@ -13,14 +13,14 @@ struct InstallersView: View {
             } header: {
                 Text("Linux")
             } footer: {
-                Text("Fetched from the distribution's own server, checked against its published checksum where it gives one, and made into a machine ready to install.")
+                Text("Fetched from the distribution's own server and checked against its published checksum. notvm then makes a machine and starts the installer in its window, where you answer its questions: it does not install unattended.")
             }
             Section {
                 row(Installer.macos)
             } header: {
                 Text("macOS")
             } footer: {
-                Text("Fetched from Apple, and installed the first time the machine starts, which takes a while. Apple allows two macOS machines to run at once.")
+                Text("Fetched from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once.")
             }
             Section {
                 LabeledContent {
@@ -47,9 +47,17 @@ struct InstallersView: View {
         LabeledContent {
             switch state {
             case nil:
-                Button("Download and Make a Machine") { downloads.start(installer, into: library) }
+                Button("Get…") { downloads.find(installer, into: library) }
+                    .accessibilityLabel("Get \(installer.name)")
             case .failed:
-                Button("Try Again") { downloads.start(installer, into: library) }
+                Button("Try Again") { downloads.find(installer, into: library) }
+            case .offered(let offer):
+                HStack {
+                    Button(offer.kept ? "Install" : "Download and Install") {
+                        downloads.download(installer, into: library)
+                    }
+                    cancel(installer)
+                }
             case .finding:
                 HStack {
                     ProgressView().controlSize(.small)
@@ -72,6 +80,8 @@ struct InstallersView: View {
                 Text(installer.name)
                 if case .failed(let why) = state {
                     Text(why).font(.caption).foregroundStyle(.red)
+                } else if case .offered(let offer) = state {
+                    OfferText(offer: offer, fallback: installer.size)
                 } else {
                     Text(installer.size).font(.caption).foregroundStyle(.secondary)
                 }
@@ -83,5 +93,23 @@ struct InstallersView: View {
         Button("Cancel", systemImage: "xmark.circle") { library.downloads.cancel(installer) }
             .labelStyle(.iconOnly).buttonStyle(.plain)
             .help("Cancel")
+    }
+}
+
+/// The file that would be fetched and how large it is.
+struct OfferText: View {
+    let offer: Downloads.Offer
+    /// Said when the server did not say how large the file is.
+    let fallback: String
+
+    var body: some View {
+        Group {
+            if offer.kept {
+                Text("\(offer.file), already downloaded")
+            } else {
+                Text("\(offer.file), \(offer.size ?? fallback)")
+            }
+        }
+        .font(.caption).foregroundStyle(.secondary)
     }
 }

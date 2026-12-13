@@ -49,6 +49,10 @@ final class Library {
     var removing: Machine?
     var stopping: UUID?
     var showingPalette = false
+    /// An installer image dropped on the window, waiting to be told what to do with it.
+    var trying: URL?
+    /// How many times running each throwaway machine has not been found.
+    @ObservationIgnored private var gone: [UUID: Int] = [:]
 
     var selected: Machine? {
         guard case .machine(let id) = page else { return nil }
@@ -80,6 +84,11 @@ final class Library {
     /// How a file is put in the Trash; tests keep theirs out of the user's.
     @ObservationIgnored var moveToTrash: (URL) throws -> Void = {
         try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+    }
+    /// Starts a machine the app has just made, and says whether it is running; tests start nothing.
+    @ObservationIgnored var launch: @MainActor (Library, Machine) -> Bool = {
+        $0.start($1)
+        return $0.running.contains($1.id)
     }
     /// The list on disk could be neither read nor set aside, so saving would write over it.
     private var listIsKept = false
@@ -314,6 +323,8 @@ final class Library {
         var twin = machine
         twin.id = UUID()
         twin.name = "\(machine.name) copy"
+        // A copy is made to be kept.
+        if twin.isThrowaway { (twin.throwaway, twin.disposable) = (nil, nil) }
         // The kind of a disk is told by its name, so the copy keeps the ending.
         let kind = URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" ? "ndisk" : "img"
         twin.disk = disks.appendingPathComponent("\(twin.id.uuidString).\(kind)").path
@@ -362,17 +373,62 @@ final class Library {
         }
         if trash && owns(machine) {
             // With the disk gone, what was kept beside it follows. One that will not go is no reason to stay listed.
-            for suffix in [".nvram", ".tpm", ".identity", ".suspend", ".snapshots"] + Self.macFiles {
+            for suffix in Self.besideDisk {
                 try? moveToTrash(URL(fileURLWithPath: machine.disk + suffix))
             }
         }
-        // What the app itself kept about it: its screen, console, traffic and names.
+        forget(machine)
+    }
+
+    /// What is kept beside a disk.
+    private static let besideDisk = [".nvram", ".tpm", ".identity", ".suspend", ".snapshots"] + macFiles
+
+    /// Delete a throwaway machine for good, its disk included: the app made every file of it.
+    private func discard(_ machine: Machine) {
+        if owns(machine) {
+            for suffix in [""] + Self.besideDisk {
+                try? FileManager.default.removeItem(atPath: machine.disk + suffix)
+            }
+        }
+        let id = machine.id
+        running.remove(id)
+        (statuses[id], since[id], usage[id], history[id], consoles[id], pictures[id], gone[id]) =
+            (nil, nil, nil, nil, nil, nil, nil)
+        forget(machine)
+    }
+
+    /// Take a machine off the list, with what the app itself kept about it.
+    private func forget(_ machine: Machine) {
+        let id = machine.id
+        // Its screen, console, traffic and names.
         for kept in [picture(of: id), log(of: id), capture(of: id), identityFile(of: id), launched(id)] {
             try? FileManager.default.removeItem(at: kept)
         }
         machines.removeAll { $0.id == id }
+        // The copy of an image made for it, unless a duplicate of it still uses that.
+        if let installer = machine.installer,
+           URL(fileURLWithPath: installer).deletingLastPathComponent().standardizedFileURL
+               == throwaways.standardizedFileURL,
+           !machines.contains(where: { $0.installer == installer }) {
+            try? FileManager.default.removeItem(atPath: installer)
+        }
         if page == .machine(id) { page = machines.first.map { .machine($0.id) } }
         save()
+    }
+
+    /// Delete the throwaway machines that were left running and have since powered off. Ones started here are dealt
+    /// with as their processes end.
+    func sweepThrowaways(alive: Set<UUID>) {
+        for machine in machines where machine.isThrowaway {
+            let id = machine.id
+            if processes[id] != nil || alive.contains(id) {
+                gone[id] = nil
+                continue
+            }
+            // For long enough that one restarting, which does not answer for a moment, is not taken for one that is off.
+            gone[id, default: 0] += 1
+            if gone[id]! >= 10 { discard(machine) }
+        }
     }
 
     /// What `notvm-mac` keeps beside a disk: the machine's boot memory, model and number.
@@ -389,24 +445,91 @@ final class Library {
         save()
     }
 
-    /// Files dropped on the window: an installer gets a new machine made for it, anything else is a disk.
+    /// Files dropped on the window: one installer image is asked about, several get a machine each, and anything
+    /// else is a disk.
     @discardableResult
     func accept(_ urls: [URL]) -> Bool {
+        let files = urls.filter { !$0.hasDirectoryPath }
+        // An .img may be either; one already listed as a machine's disk is plainly that.
+        if files.count == 1, let file = files.first, ["iso", "img"].contains(file.pathExtension.lowercased()),
+           !machines.contains(where: { $0.disk == file.path }) {
+            trying = file
+            return true
+        }
         var taken = false
-        for url in urls where !url.hasDirectoryPath {
+        for url in files {
             if ["iso", "ipsw"].contains(url.pathExtension.lowercased()) {
-                let name = url.deletingPathExtension().lastPathComponent
-                let system = Machine.System.guess(from: url.lastPathComponent)
-                if let id = create(name: name, system: system, gigabytes: Settings.newDisk, installer: url) {
-                    page = .machine(id)
-                    taken = true
-                }
+                if keep(installer: url) != nil { taken = true }
             } else if let id = add(disk: url) {
                 page = .machine(id)
                 taken = true
             }
         }
         return taken
+    }
+
+    /// A machine that lasts, with an empty disk and the image in its drive.
+    @discardableResult
+    func keep(installer url: URL) -> UUID? {
+        let name = url.deletingPathExtension().lastPathComponent
+        let system = Machine.System.guess(from: url.lastPathComponent)
+        guard let id = create(name: name, system: system, gigabytes: Settings.newDisk, installer: url) else {
+            return nil
+        }
+        page = .machine(id)
+        return id
+    }
+
+    /// Where the copies of images that throwaway machines are given are kept.
+    var throwaways: URL { store.deletingLastPathComponent().appendingPathComponent("Throwaways") }
+
+    /// Start an image in a machine that is deleted, with its disk, when it powers off. The image itself is left as it
+    /// was: a CD cannot be written to, and anything else the machine is given a copy of.
+    @discardableResult
+    func tryOut(_ image: URL) async -> UUID? {
+        var drive = image
+        if image.pathExtension.lowercased() != "iso" {
+            guard !Self.isPacked(image) else {
+                problem = String(localized: "\(image.lastPathComponent) is a packed disk image, not an installer.")
+                return nil
+            }
+            let folder = throwaways
+            let copy = folder.appendingPathComponent("\(UUID().uuidString).img")
+            // On APFS a copy takes no time and no room at first, but from another drive it is a real one.
+            let failed: String? = await Task.detached {
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: image, to: copy)
+                    return nil
+                } catch {
+                    try? FileManager.default.removeItem(at: copy)
+                    return error.localizedDescription
+                }
+            }.value
+            if let failed {
+                problem = String(localized: "Could not copy the image: \(failed)")
+                return nil
+            }
+            drive = copy
+        }
+        // Throwing away changes is notvm's own engine's, which a macOS machine does not run on.
+        var system = Machine.System.guess(from: image.lastPathComponent)
+        if system == .macos { system = .linux }
+        let name = String(localized: "Trying \(image.deletingPathExtension().lastPathComponent)")
+        guard let id = create(name: name, system: system, gigabytes: Settings.newDisk, installer: drive),
+              let index = machines.firstIndex(where: { $0.id == id }) else {
+            if drive != image { try? FileManager.default.removeItem(at: drive) }
+            return nil
+        }
+        (machines[index].disposable, machines[index].throwaway) = (true, true)
+        save()
+        page = .machine(id)
+        // One that does not start has nothing to show, and the problem says why.
+        if !launch(self, machines[index]) {
+            if let machine = machines.first(where: { $0.id == id }) { discard(machine) }
+            return nil
+        }
+        return id
     }
 
     // MARK: - A running machine's screen and controls
@@ -769,7 +892,8 @@ final class Library {
         since[id] = .now
     }
 
-    private func ended(_ id: UUID, status: Int32) {
+    /// The process of a machine started here has ended: it is off.
+    func ended(_ id: UUID, status: Int32) {
         // The last of what it printed, while it still counts as running.
         readConsoles()
         let why = Self.reason(in: consoles[id] ?? "")
@@ -778,7 +902,15 @@ final class Library {
         inputs[id] = nil
         refresh()
         stateRevision += 1
-        if forced.remove(id) != nil { return }
+        let cut = forced.remove(id) != nil
+        if let machine = machines.first(where: { $0.id == id }), machine.isThrowaway {
+            discard(machine)
+            if !cut, status != 0 {
+                problem = String(localized: "\(machine.name) stopped with an error and was thrown away. \(why ?? "")")
+            }
+            return
+        }
+        if cut { return }
         if status != 0 {
             let name = machines.first { $0.id == id }?.name ?? "The machine"
             problem = String(localized: "\(name) stopped with an error. ") + (why ?? String(localized: "Its console, at the bottom of its page, says why."))
@@ -901,6 +1033,7 @@ final class Library {
             }
         }
         for (id, _) in asked { missed[id] = nil }
+        sweepThrowaways(alive: Set(answers.keys))
         // Two machines on one disk (disposable ones) would both be given the answer of the first.
         let found = Set(machines.filter { processes[$0.id] != nil || answers[$0.id] != nil }.map(\.id))
         if statuses != answers { statuses = answers }

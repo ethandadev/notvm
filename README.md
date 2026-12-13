@@ -30,8 +30,10 @@ Inside, the machine reports itself as a ThinkPad X1 Carbon (or a Dell, HP, ASUS,
 ## Getting started
 
 1. Open the `.dmg` and drag notvm into Applications.
-2. Choose **Get an Installer** and pick Debian, Ubuntu Server or Fedora Server.
-3. Press Start.
+2. Choose **Get an Installer** and pick Debian, Ubuntu Server, Fedora Server or Alpine. notvm shows how large the download is before fetching it.
+3. The installer starts in the machine's window; answer its questions there.
+
+To try an installer image you already have, drop it on the window: notvm offers a throwaway machine that is deleted, disk and all, when it powers off.
 
 You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 ARM installer and licence.
 
