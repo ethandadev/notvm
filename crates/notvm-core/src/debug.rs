@@ -594,6 +594,16 @@ fn sets_masks(insn: u32) -> bool {
         || insn == 0xd69f_03e0 // ERET
 }
 
+/// The register `insn` reads the interrupt masks into, if it is `mrs xt, daif`; not for XZR, which reads nothing.
+fn reads_masks(insn: u32) -> Option<u32> {
+    (insn & 0xffff_ffe0 == 0xd53b_4220).then_some(insn & 0x1f).filter(|&rt| rt != 31)
+}
+
+/// What a stepped `mrs xt, daif` should have read: the guest's own masks, not the ones the step put on.
+fn as_read(armed: &Armed, value: u64) -> u64 {
+    (value & !(IRQ | FIQ)) | armed.masks
+}
+
 /// Set a processor up to run one instruction and then exit: MDSCR_EL1.SS and PSTATE.SS, with interrupts masked.
 fn arm(vcpu: &Vcpu, ram: &GuestRam) -> Armed {
     let cpsr = vcpu.get_reg(HV_REG_CPSR).unwrap_or(0);
@@ -630,6 +640,12 @@ fn disarm(vcpu: &Vcpu, armed: Armed) {
     let _ = vcpu.set_reg(HV_REG_CPSR, cpsr);
     if let Some(spsr) = spsr {
         let _ = vcpu.set_sys_reg(HV_SYS_REG_SPSR_EL1, spsr);
+    }
+    // The guest saved the masks, as `local_irq_save` does, and would put the step's back later.
+    if let Some(rt) = armed.instruction.and_then(reads_masks).filter(|_| pc == armed.pc.wrapping_add(4)) {
+        if let Ok(value) = vcpu.get_reg(HV_REG_X0 + rt) {
+            let _ = vcpu.set_reg(HV_REG_X0 + rt, as_read(&armed, value));
+        }
     }
 }
 
@@ -751,6 +767,20 @@ mod tests {
         assert!(!sets_masks(0xd503201f)); // nop
         assert!(!sets_masks(0xd53b4221)); // mrs x1, daif
         assert!(is_breakpoint(0xd4200000) && is_breakpoint(0xd4210000) && !is_breakpoint(0xd4000001));
+    }
+
+    #[test]
+    fn a_step_reads_the_guests_own_masks() {
+        assert_eq!(reads_masks(0xd53b4220), Some(0)); // mrs x0, daif
+        assert_eq!(reads_masks(0xd53b4221), Some(1)); // mrs x1, daif
+        assert_eq!(reads_masks(0xd53b423f), None); // mrs xzr, daif
+        assert_eq!(reads_masks(0xd51b4221), None); // msr daif, x1
+        assert_eq!(reads_masks(0xd53be040), None); // mrs x0, cntvct_el0
+                                                   // Interrupts were on: what the step read says they still are. D and A are the guest's.
+        let armed = Armed { pc: 0x1000, masks: 0, mdscr: 0, instruction: Some(0xd53b4220) };
+        assert_eq!(as_read(&armed, IRQ | FIQ | 0x300), 0x300);
+        // FIQs were masked already: that stays.
+        assert_eq!(as_read(&Armed { masks: FIQ, ..armed }, IRQ | FIQ), FIQ);
     }
 
     #[test]
