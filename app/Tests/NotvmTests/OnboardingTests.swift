@@ -49,3 +49,92 @@ import Testing
     #expect(library.preferredInstaller == nil)
     #expect(library.takePreferredInstaller() == nil)
 }
+
+@Test func theWelcomesStepsStopAtEitherEnd() {
+    typealias Step = OnboardingView.Step
+    #expect(Step.hello.moved(by: -1) == .hello)
+    #expect(Step.ready.moved(by: 1) == .ready)
+    #expect(Step.hello.moved(by: 1) == .system)
+    #expect(Step.ready.moved(by: -1) == .habits)
+    #expect(Step.allCases.count == 6)
+}
+
+@Test func everyChoiceNamesWhatItMakes() {
+    for system in OnboardingView.systems {
+        for pick in Pick.allCases {
+            let title = OnboardingView.primaryTitle(system: system, pick: pick)
+            #expect(title.hasPrefix("Make a"), "\(system) \(pick)")
+            #expect(title.hasSuffix("Machine"), "\(system) \(pick)")
+            #expect(!OnboardingView.needs(system: system, pick: pick).isEmpty, "\(system) \(pick)")
+        }
+    }
+    #expect(OnboardingView.primaryTitle(system: .linux, pick: .ubuntu) == "Make an Ubuntu Machine")
+    #expect(OnboardingView.primaryTitle(system: .linux, pick: .alpine) == "Make an Alpine Machine")
+}
+
+@Test func everySummaryUsesTheRightArticle() {
+    for chip in OnboardingView.chips {
+        for system in OnboardingView.systems {
+            for pick in Pick.choices(for: system) + [.ownImage] {
+                let summary = OnboardingView.summary(chip: chip, system: system, pick: pick)
+                #expect(summary.hasSuffix("."), "\(chip) \(system) \(pick)")
+                let article = summary.split(separator: " ").first.map(String.init) ?? ""
+                let next = summary.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+                let vowel = next.first.map { "AEIOU".contains($0) } ?? false
+                #expect(article == (vowel ? "An" : "A"), "\(summary)")
+            }
+        }
+    }
+    #expect(OnboardingView.summary(chip: "", system: .linux, pick: .debian) == "A ThinkPad that runs Debian.")
+    #expect(OnboardingView.summary(chip: "HP EliteBook 840", system: .windows, pick: .ownImage)
+            == "An EliteBook that runs Windows 11.")
+}
+
+@Test func eachSystemOffersOnlyItsOwnInstallers() {
+    for system in OnboardingView.systems {
+        let choices = Pick.choices(for: system)
+        #expect(Pick.standard(for: system) == choices.first ?? .ownImage)
+        for pick in choices {
+            if let installer = pick.installer {
+                #expect(installer.system == system, "\(pick)")
+                #expect(Pick(installerID: installer.id, system: system) == pick)
+            }
+        }
+    }
+    #expect(Pick(installerID: nil, system: .linux) == nil)
+    #expect(Pick(installerID: "no such installer", system: .linux) == nil)
+}
+
+@Test func everyChipIsTheThinkPadOrAKnownLaptop() {
+    #expect(OnboardingView.chips.first == "")
+    for chip in OnboardingView.chips.dropFirst() {
+        #expect(Model.all.contains { $0.id == chip }, "\(chip)")
+    }
+    #expect(Set(OnboardingView.chips.map(OnboardingView.chipTitle)).count == OnboardingView.chips.count)
+}
+
+@Test func theCardShowsTheNamesTheMachineReports() {
+    for model in Model.all {
+        let plate = Nameplate(model: model)
+        func value(_ key: String) -> String? { model.profile.first { $0.0 == key }?.1 }
+        #expect(plate.maker == value("manufacturer"))
+        #expect(plate.board == value("board_product"))
+        #expect(plate.bios == value("bios_version"))
+        #expect(!plate.model.isEmpty && !plate.splash.isEmpty)
+        #expect(Nameplate.forChip(model.id) == plate)
+    }
+    #expect(Nameplate.forChip("") == .thinkPad)
+}
+
+@Test func theThinkPadsNamesAreNotvmsOwn() throws {
+    let source = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("crates/notvm-core/src/smbios.rs")
+    let text = try String(contentsOf: source, encoding: .utf8)
+    // The firmware pads the version with a space before its last bracket, which the card leaves out.
+    let unpadded = text.replacingOccurrences(of: " )", with: ")")
+    let plate = Nameplate.thinkPad
+    for name in [plate.maker, plate.model, plate.board, plate.bios] {
+        #expect(unpadded.contains("\"\(name)\""), "\(name)")
+    }
+}
