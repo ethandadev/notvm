@@ -24,7 +24,7 @@ use std::time::Duration;
 mod accel;
 mod accel_state;
 mod blob;
-pub(crate) mod edid;
+pub mod edid;
 mod journal;
 mod state;
 

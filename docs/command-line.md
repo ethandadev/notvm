@@ -162,6 +162,9 @@ Override the identity (DMI, disk model, MAC) with `--profile docs/profile.exampl
 
 Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
 
+`--dpi <n>` sets the dots per inch the screen says it has (110 if not given). The app gives 220 on a Retina display,
+for which a desktop such as KDE enlarges what it draws, chosen when it first sees the screen.
+
 Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
 Elsewhere the picture is scaled to the window.
 

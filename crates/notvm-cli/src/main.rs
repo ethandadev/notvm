@@ -98,6 +98,8 @@ struct Args {
     balloon: bool,
     timings: bool,
     screen: Option<(u32, u32)>,
+    /// The dots per inch the screen says it has.
+    dpi: Option<u32>,
     screenshot: Option<String>,
     window: bool,
     /// What the window is called, and whether it starts filling the screen.
@@ -139,7 +141,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -215,6 +217,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         balloon: false,
         timings: false,
         screen: None,
+        dpi: None,
         screenshot: None,
         window: false,
         title: "notvm".into(),
@@ -288,6 +291,12 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--usb-image" => a.usb_images.push(val()),
             "--pcap" => a.pcap = Some(val()),
             "--timings" => a.timings = true,
+            "--dpi" => {
+                a.dpi = Some(val().parse().unwrap_or_else(|_| {
+                    eprintln!("notvm: --dpi needs a number");
+                    std::process::exit(2);
+                }))
+            }
             "--screen" => {
                 let v = val();
                 let size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
@@ -587,6 +596,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         notvm_core::tablepack::build(&tables, &args.profile, base)
     });
+    if let Some(dpi) = args.dpi {
+        notvm_devices::virtio_gpu::edid::set_density(dpi);
+    }
     let bootcfg = boot::BootConfig {
         kernel: &kernel,
         initrd: initrd.as_deref(),

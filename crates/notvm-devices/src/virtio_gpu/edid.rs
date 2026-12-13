@@ -1,6 +1,17 @@
 //! The EDID of the monitor the display adapter says it drives. It is how the guest learns the refresh rate it may
 //! draw at.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// The dots per inch the monitor says it has. Systems choose how much to enlarge what they draw from it, so a Mac with
+/// a Retina display should say about twice the usual.
+static DENSITY: AtomicU32 = AtomicU32::new(110);
+
+/// Say that the monitor has this many dots per inch, from now on.
+pub fn set_density(dpi: u32) {
+    DENSITY.store(dpi.clamp(72, 400), Ordering::Relaxed);
+}
+
 /// The longest pixel clock a timing descriptor can state, in units of 10 kHz.
 const MAX_CLOCK: u64 = 0xffff;
 const HBLANK: u32 = 160;
@@ -57,8 +68,8 @@ fn extension(width: u32, height: u32, refresh: u32) -> [u8; 128] {
 fn base(width: u32, height: u32, refresh: u32, extended: bool) -> Option<[u8; 128]> {
     let timing = |refresh| timing(width, height, refresh);
     let (clock, vblank) = [refresh, 60].into_iter().map(timing).find(|&(clock, _)| clock <= MAX_CLOCK)?;
-    // About 110 dots per inch.
-    let (wide_mm, high_mm) = (width * 254 / 1100, height * 254 / 1100);
+    let dpi = DENSITY.load(Ordering::Relaxed);
+    let (wide_mm, high_mm) = (width * 254 / (dpi * 10), height * 254 / (dpi * 10));
 
     let mut e = [0u8; 128];
     e[..8].copy_from_slice(&[0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0]);
@@ -110,6 +121,8 @@ mod tests {
         assert_eq!(rate(&e), 120);
         assert!(edid(0, 2160, 60).is_none());
         assert!(edid(20_000, 2160, 60).is_none());
+        // A 15.6-inch panel at the usual density: 34 by 21 centimetres.
+        assert_eq!(&e[21..23], &[44, 27]);
     }
 
     #[test]

@@ -12,6 +12,8 @@ not finished.
 - One better than that: Vulkan as well, in both.
 - Still as little like a virtual machine as possible.
 
+The order to do it in, and what UTM has built already, is in [docs/graphics-plan.md](docs/graphics-plan.md).
+
 Where it stands: 3D is experimental and for Linux only; Windows draws in software. Windows needs a graphics driver of
 its own for ARM, which is the largest piece of this. A fast GPU on a Mac has to be a virtual device, so a machine
 using one can tell; hiding it and speeding it up pull against each other, and that trade-off has to be worked out.
@@ -22,7 +24,8 @@ Fixes first, in this order:
 
 1. Clipboard both ways: done for plain text, with an optional script; tried on KDE Plasma (Wayland), still to be
    tried on other Linux desktops and on Windows.
-2. A screen that follows the window, sharp on Retina.
+2. A screen that follows the window, sharp on Retina: done for Linux with 3D on. The app tells the machine the
+   Mac display's density, and KDE then enlarges what it draws by itself. Windows does not resize yet.
 3. Trackpad and keyboard: smooth scrolling, pinch to zoom, non-US layouts: done for the layouts in
    [docs/command-line.md](docs/command-line.md#keyboard-layouts); still to be tried in real guests.
 4. Windows proven in daily use; little beyond installing it has been tested.
@@ -56,7 +59,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - A 30-second video: resume a desktop, fill the screen, show it reporting itself as a ThinkPad.
 - The engineering story: a virtual machine written from scratch in Rust, and the bugs behind it.
 - Post where Mac and Linux users are, with an honest list of limits.
-- A Homebrew tap, for an easy install.
+- A Homebrew tap, for an easy install: the cask is in [packaging](packaging/notvm.rb); the tap is not made yet.
 - A few real testers first, including a Mac that never had Homebrew.
 
 ## Graphics and display

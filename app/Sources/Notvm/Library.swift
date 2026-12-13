@@ -789,7 +789,14 @@ final class Library {
         let named = machine.identity?.profile(seed: machine.id) != nil
         return machine.arguments(
             firmware: firmware.path, capture: capture(of: machine.id).path,
-            identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options)
+            identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options + density)
+    }
+
+    /// The density the machine's screen says it has: twice the usual on a Retina display, so that the system in it
+    /// draws things at a size that can be read, as the Mac does.
+    private var density: [String] {
+        let scale = NSScreen.main?.backingScaleFactor ?? 1
+        return scale > 1 ? ["--dpi", String(Int(110 * scale))] : []
     }
 
     /// Put the command on the clipboard, with what it needs to work when pasted into a terminal.
