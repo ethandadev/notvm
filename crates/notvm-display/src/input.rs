@@ -5,6 +5,8 @@
 //! Command+V pastes the host clipboard, Control+Command+F toggles full screen, Control+Command+C copies a picture of
 //! the screen and Control+Command+Delete sends Control+Alt+Delete.
 //!
+//! Pinching the trackpad is Control and the wheel, which zooms in browsers, editors and viewers on any system.
+//!
 //! Command is the guest's Super key, but its press is held back until another key or button needs it, so that
 //! Command+V never reaches the guest (a lone Super press opens menus on many desktops).
 
@@ -12,27 +14,40 @@
 //! In immersive mode the whole keyboard is the guest's: none of the above, only the [`Shortcuts`].
 
 use crate::shortcuts::{modifier, Shortcuts};
-use crate::text::{keystrokes, Stroke};
+use crate::text::{Layout, Stroke};
 use std::collections::BTreeSet;
+use winit::event::TouchPhase;
 use winit::keyboard::KeyCode;
 
 /// The virtual input devices. Keys are USB HID usage codes.
 pub trait Input {
     fn key(&self, usage: u8, down: bool);
-    /// Relative motion, button mask (bit 0 left, bit 1 right, bit 2 middle) and wheel steps (positive scrolls up).
-    fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8);
+    /// Relative motion, button mask (bit 0 left, bit 1 right, bit 2 middle) and how far the wheel has turned, in
+    /// parts of a [`NOTCH`] (positive scrolls up).
+    fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i16);
     /// Whether the pointer is told where it is ([`Input::pointer`]) rather than how far it moved.
     fn absolute(&self) -> bool {
         false
     }
     /// The pointer's place (0 to [`POINTER_MAX`] across and down the screen), buttons, wheel and sideways wheel.
-    fn pointer(&self, _x: u16, _y: u16, _buttons: u8, _wheel: i8, _pan: i8) {}
+    fn pointer(&self, _x: u16, _y: u16, _buttons: u8, _wheel: i16, _pan: i16) {}
+    /// The layout the guest reads the keyboard by, for typing text on it.
+    fn layout(&self) -> Layout {
+        Layout::Us
+    }
     /// Press and release these keys in order, without blocking the caller.
     fn type_keys(&self, strokes: Vec<Stroke>);
 }
 
 /// The far edge of the screen, as an absolute pointer counts.
 pub const POINTER_MAX: u16 = 0x7fff;
+
+/// The parts a notch of the wheel is counted in, so that a trackpad's small movements are not lost.
+pub const NOTCH: f64 = 120.0;
+/// The most one event scrolls, in notches.
+const MOST_SCROLL: f64 = 127.0;
+/// How many notches of zoom a pinch that doubles the size on the Mac is worth.
+const PINCH_NOTCHES: f64 = 8.0;
 
 /// Where on the picture a place in the window is: the picture is scaled to fit and centred, so there may be bars
 /// beside it, and a place on a bar counts as the nearest edge.
@@ -59,6 +74,15 @@ pub enum Action {
     ShutDown,
 }
 
+/// A pinch under way.
+#[derive(Default)]
+struct Pinch {
+    /// Zooming not yet worth a notch.
+    left: f64,
+    /// Control is held down for it.
+    control: bool,
+}
+
 pub struct Translator<I> {
     sink: I,
     /// Keys down on the host, and the ones the guest has been told are down.
@@ -68,9 +92,10 @@ pub struct Translator<I> {
     pending_command: Option<u8>,
     buttons: u8,
     captured: bool,
-    /// Motion and scrolling not yet worth a whole step.
+    /// Motion not yet worth a whole step, and scrolling not yet worth a part of a notch.
     motion: (f64, f64),
     scroll: (f64, f64),
+    pinch: Option<Pinch>,
     /// Where an absolute pointer is.
     position: (u16, u16),
     shortcuts: Shortcuts,
@@ -88,6 +113,7 @@ impl<I: Input> Translator<I> {
             captured: false,
             motion: (0.0, 0.0),
             scroll: (0.0, 0.0),
+            pinch: None,
             position: (0, 0),
             shortcuts: Shortcuts::default(),
             immersive: false,
@@ -113,9 +139,11 @@ impl<I: Input> Translator<I> {
         self.sink.absolute()
     }
 
-    /// A key went down or up.
-    pub fn key(&mut self, code: KeyCode, down: bool) -> Option<Action> {
+    /// A key went down or up. `typed` is what the Mac's layout has on it: the shortcuts go by the letters printed on
+    /// the keys, while the guest is sent the key's place.
+    pub fn key(&mut self, code: KeyCode, typed: Option<char>, down: bool) -> Option<Action> {
         let usage = usage(code)?;
+        let letter = lettered(usage, typed);
         if usage == CAPS_LOCK {
             // macOS reports the lock state (down = on, up = off), so each report is one press of the key.
             self.sink.key(usage, true);
@@ -137,11 +165,13 @@ impl<I: Input> Translator<I> {
         if !self.held.insert(usage) {
             return None; // auto-repeat, which the guest does itself
         }
+        // A key is not to be read as Control and that key because fingers rest on the trackpad.
+        self.end_pinch();
         let modifiers = self.held.iter().fold(0, |all, &u| all | modifier(u));
         let Shortcuts { immersive, pause, shut_down } = self.shortcuts;
         let pressed = [(immersive, Action::Immersive), (pause, Action::Pause), (shut_down, Action::ShutDown)]
             .into_iter()
-            .find(|(chord, _)| chord.key == usage && chord.modifiers == modifiers);
+            .find(|(chord, _)| chord.key == letter && chord.modifiers == modifiers);
         if let Some((_, action)) = pressed {
             // The guest must not see the shortcut: let go of what it was told is down.
             self.let_go();
@@ -163,7 +193,7 @@ impl<I: Input> Translator<I> {
             return Some(Action::ReleaseMouse);
         }
         if control && command {
-            let action = match usage {
+            let action = match letter {
                 KEY_F => Some(Action::FullScreen),
                 KEY_C => Some(Action::CopyScreen),
                 KEY_BACKSPACE => None,
@@ -183,7 +213,7 @@ impl<I: Input> Translator<I> {
                 return action;
             }
         }
-        if usage == KEY_V && command {
+        if letter == KEY_V && command {
             self.pending_command = None;
             return Some(Action::Paste);
         }
@@ -199,10 +229,11 @@ impl<I: Input> Translator<I> {
     /// Type `text` in the guest. Returns how many characters could not be typed.
     pub fn paste(&mut self, text: &str) -> usize {
         // Nothing may stay down while typing, or the letters would act as shortcuts.
+        self.end_pinch();
         for usage in std::mem::take(&mut self.sent) {
             self.sink.key(usage, false);
         }
-        let (strokes, skipped) = keystrokes(text);
+        let (strokes, skipped) = self.sink.layout().keystrokes(text);
         self.sink.type_keys(strokes);
         skipped
     }
@@ -210,6 +241,7 @@ impl<I: Input> Translator<I> {
     /// Tell the guest that no key is down.
     fn let_go(&mut self) {
         self.pending_command = None;
+        self.end_pinch();
         for usage in std::mem::take(&mut self.sent) {
             self.sink.key(usage, false);
         }
@@ -276,21 +308,22 @@ impl<I: Input> Translator<I> {
         }
     }
 
-    fn point(&self, (x, y): (u16, u16), wheel: i8, pan: i8) {
+    fn point(&self, (x, y): (u16, u16), wheel: i16, pan: i16) {
         self.sink.pointer(x, y, self.buttons, wheel, pan);
     }
 
-    /// Scrolling, in wheel steps: positive `steps` scrolls up, positive `sideways` to the right.
+    /// Scrolling, in notches of a wheel, fractions and all: positive `steps` scrolls up, positive `sideways` to the
+    /// right.
     pub fn scroll(&mut self, sideways: f64, steps: f64) {
         let absolute = self.sink.absolute();
         if !self.captured && !absolute {
             return;
         }
-        self.scroll = (self.scroll.0 + sideways, self.scroll.1 + steps);
+        self.scroll = (self.scroll.0 + sideways * NOTCH, self.scroll.1 + steps * NOTCH);
         let take = |left: &mut f64| {
-            let whole = left.trunc().clamp(-127.0, 127.0);
-            *left -= whole;
-            whole as i8
+            let whole = left.trunc().clamp(-MOST_SCROLL * NOTCH, MOST_SCROLL * NOTCH);
+            *left = left.fract();
+            whole as i16
         };
         let (pan, wheel) = (take(&mut self.scroll.0), take(&mut self.scroll.1));
         if absolute && (pan, wheel) != (0, 0) {
@@ -300,8 +333,47 @@ impl<I: Input> Translator<I> {
         }
     }
 
+    /// Two fingers moved apart (positive `magnification`, the part by which the size grows) or together. The guest
+    /// gets Control and whole notches of the wheel: finer steps would each count as one in some programs.
+    pub fn pinch(&mut self, magnification: f64, phase: TouchPhase) {
+        if !self.captured && !self.sink.absolute() {
+            return;
+        }
+        let mut pinch = self.pinch.take().unwrap_or_default();
+        if magnification.is_finite() {
+            pinch.left = (pinch.left + magnification * PINCH_NOTCHES).clamp(-MOST_SCROLL, MOST_SCROLL);
+        }
+        // Control goes down before the first notch is due, to be there when it arrives, and not for a mere twitch.
+        let user_holds_it = CONTROL.iter().any(|u| self.sent.contains(u));
+        if !pinch.control && !user_holds_it && pinch.left.abs() >= 0.5 {
+            self.sink.key(CONTROL[0], true);
+            pinch.control = true;
+        }
+        let notches = pinch.left.trunc();
+        if notches != 0.0 {
+            pinch.left -= notches;
+            let wheel = (notches * NOTCH) as i16;
+            if self.sink.absolute() {
+                self.point(self.position, wheel, 0);
+            } else {
+                self.sink.mouse(0, 0, self.buttons, wheel);
+            }
+        }
+        self.pinch = Some(pinch);
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.end_pinch();
+        }
+    }
+
+    fn end_pinch(&mut self) {
+        if self.pinch.take().is_some_and(|p| p.control) && !self.sent.contains(&CONTROL[0]) {
+            self.sink.key(CONTROL[0], false);
+        }
+    }
+
     /// Let go of everything, so nothing stays pressed in the guest, and free the mouse.
     pub fn release_all(&mut self) {
+        self.end_pinch();
         for usage in std::mem::take(&mut self.sent) {
             self.sink.key(usage, false);
         }
@@ -330,6 +402,18 @@ const ALT: u8 = 0xe2;
 const CONTROL: [u8; 2] = [0xe0, 0xe4];
 const COMMAND: [u8; 2] = [0xe3, 0xe7];
 
+/// The key a shortcut takes this one to be, as the usage code of its letter on a US keyboard: on a Dvorak or AZERTY
+/// layout the letter is elsewhere. Where the layout has no Latin letters at all, the key's place counts.
+fn lettered(usage: u8, typed: Option<char>) -> u8 {
+    const LETTERS: std::ops::RangeInclusive<u8> = 4..=29;
+    match typed {
+        Some(c) if c.is_ascii_alphabetic() => 4 + (c.to_ascii_lowercase() as u8 - b'a'),
+        // Punctuation where US keyboards have a letter: that letter is somewhere else.
+        Some(c) if c.is_ascii() && LETTERS.contains(&usage) => 0,
+        _ => usage,
+    }
+}
+
 /// USB HID usage code (keyboard page) of a physical key.
 fn usage(code: KeyCode) -> Option<u8> {
     use KeyCode::*;
@@ -346,6 +430,12 @@ fn usage(code: KeyCode) -> Option<u8> {
         (83, &[NumLock, NumpadDivide, NumpadMultiply, NumpadSubtract, NumpadAdd, NumpadEnter]),
         (89, &[Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9, Numpad0]),
         (99, &[NumpadDecimal, IntlBackslash, ContextMenu]),
+        // What European, Brazilian and Japanese keyboards and number pads have besides.
+        (103, &[NumpadEqual]),
+        (133, &[NumpadComma]),
+        (135, &[IntlRo]),
+        (137, &[IntlYen]),
+        (144, &[Lang1, Lang2]),
         (0xe0, &[ControlLeft, ShiftLeft, AltLeft, SuperLeft, ControlRight, ShiftRight, AltRight, SuperRight]),
     ];
     RUNS.iter().find_map(|(first, keys)| keys.iter().position(|k| *k == code).map(|i| first + i as u8))
@@ -363,7 +453,7 @@ mod tests {
         fn key(&self, usage: u8, down: bool) {
             self.0.borrow_mut().push(format!("key {usage} {down}"));
         }
-        fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8) {
+        fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i16) {
             self.0.borrow_mut().push(format!("mouse {dx} {dy} {buttons} {wheel}"));
         }
         fn type_keys(&self, strokes: Vec<Stroke>) {
@@ -382,6 +472,10 @@ mod tests {
         for (code, hid) in expect.into_iter().chain(more) {
             assert_eq!(usage(code), Some(hid), "{code:?}");
         }
+        let abroad = [(KeyCode::IntlBackslash, 0x64), (KeyCode::IntlRo, 0x87), (KeyCode::IntlYen, 0x89)];
+        for (code, hid) in abroad.into_iter().chain([(KeyCode::Lang1, 0x90), (KeyCode::Lang2, 0x91)]) {
+            assert_eq!(usage(code), Some(hid), "{code:?}");
+        }
         assert_eq!(usage(KeyCode::Fn), None);
     }
 
@@ -389,11 +483,11 @@ mod tests {
     fn ignores_repeats_and_taps_caps_lock() {
         let log = Log::default();
         let mut t = Translator::new(&log);
-        t.key(KeyCode::KeyA, true);
-        t.key(KeyCode::KeyA, true);
-        t.key(KeyCode::KeyA, false);
+        t.key(KeyCode::KeyA, None, true);
+        t.key(KeyCode::KeyA, None, true);
+        t.key(KeyCode::KeyA, None, false);
         assert_eq!(taken(&log), ["key 4 true", "key 4 false"]);
-        t.key(KeyCode::CapsLock, false);
+        t.key(KeyCode::CapsLock, None, false);
         assert_eq!(taken(&log), ["key 57 true", "key 57 false"]);
     }
 
@@ -413,7 +507,14 @@ mod tests {
         t.scroll(0.0, 0.6);
         assert_eq!(
             taken(&log),
-            ["mouse 127 -1 0 0", "mouse 73 0 0 0", "mouse 1 0 0 0", "mouse 0 0 1 0", "mouse 0 0 1 1"]
+            [
+                "mouse 127 -1 0 0",
+                "mouse 73 0 0 0",
+                "mouse 1 0 0 0",
+                "mouse 0 0 1 0",
+                "mouse 0 0 1 72",
+                "mouse 0 0 1 72"
+            ]
         );
     }
 
@@ -421,11 +522,11 @@ mod tests {
     fn command_v_pastes_without_touching_the_guest_keys() {
         let log = Log::default();
         let mut t = Translator::new(&log);
-        assert_eq!(t.key(KeyCode::SuperLeft, true), None);
-        assert_eq!(t.key(KeyCode::KeyV, true), Some(Action::Paste));
+        assert_eq!(t.key(KeyCode::SuperLeft, None, true), None);
+        assert_eq!(t.key(KeyCode::KeyV, None, true), Some(Action::Paste));
         assert_eq!(t.paste("ls\n"), 0);
-        t.key(KeyCode::KeyV, false);
-        t.key(KeyCode::SuperLeft, false);
+        t.key(KeyCode::KeyV, None, false);
+        t.key(KeyCode::SuperLeft, None, false);
         assert_eq!(taken(&log), ["type 3"]);
     }
 
@@ -433,11 +534,11 @@ mod tests {
     fn command_is_still_the_super_key() {
         let log = Log::default();
         let mut t = Translator::new(&log);
-        t.key(KeyCode::SuperLeft, true);
-        t.key(KeyCode::SuperLeft, false);
+        t.key(KeyCode::SuperLeft, None, true);
+        t.key(KeyCode::SuperLeft, None, false);
         assert_eq!(taken(&log), ["key 227 true", "key 227 false"]);
-        t.key(KeyCode::SuperLeft, true);
-        t.key(KeyCode::KeyC, true);
+        t.key(KeyCode::SuperLeft, None, true);
+        t.key(KeyCode::KeyC, None, true);
         assert_eq!(taken(&log), ["key 227 true", "key 6 true"]);
     }
 
@@ -447,9 +548,9 @@ mod tests {
         let mut t = Translator::new(&log);
         t.button(1, true);
         t.button(2, true);
-        t.key(KeyCode::ControlLeft, true);
+        t.key(KeyCode::ControlLeft, None, true);
         taken(&log);
-        assert_eq!(t.key(KeyCode::SuperLeft, true), Some(Action::ReleaseMouse));
+        assert_eq!(t.key(KeyCode::SuperLeft, None, true), Some(Action::ReleaseMouse));
         assert!(!t.captured());
         assert_eq!(taken(&log), ["key 224 false", "mouse 0 0 0 0"]);
     }
@@ -461,13 +562,13 @@ mod tests {
         fn key(&self, usage: u8, down: bool) {
             self.0 .0.borrow_mut().push(format!("key {usage} {down}"));
         }
-        fn mouse(&self, _: i8, _: i8, _: u8, _: i8) {
+        fn mouse(&self, _: i8, _: i8, _: u8, _: i16) {
             panic!("a tablet is not a mouse");
         }
         fn absolute(&self) -> bool {
             true
         }
-        fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i8, pan: i8) {
+        fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i16, pan: i16) {
             self.0 .0.borrow_mut().push(format!("at {x} {y} {buttons} {wheel} {pan}"));
         }
         fn type_keys(&self, _: Vec<Stroke>) {}
@@ -483,19 +584,32 @@ mod tests {
         t.scroll(1.0, -2.5);
         t.button(1, false);
         t.motion(5.0, 5.0);
-        assert_eq!(taken(&log), ["at 10 20 0 0 0", "at 10 20 1 0 0", "at 10 20 1 -2 1", "at 10 20 0 0 0"]);
+        assert_eq!(taken(&log), ["at 10 20 0 0 0", "at 10 20 1 0 0", "at 10 20 1 -300 120", "at 10 20 0 0 0"]);
+    }
+
+    #[test]
+    fn small_scrolls_are_not_lost() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        // Two thirds of a part of a notch: nothing yet, then both.
+        t.scroll(0.0, 2.0 / 3.0 / NOTCH);
+        assert_eq!(taken(&log), [""; 0]);
+        t.scroll(0.0, 2.0 / 3.0 / NOTCH);
+        assert_eq!(taken(&log), ["at 0 0 0 1 0"]);
+        t.scroll(0.0, -0.05);
+        assert_eq!(taken(&log), ["at 0 0 0 -5 0"]);
     }
 
     #[test]
     fn host_shortcuts_stay_on_the_mac() {
         let log = Log::default();
         let mut t = Translator::new(Tablet(&log));
-        t.key(KeyCode::ControlLeft, true);
-        t.key(KeyCode::SuperLeft, true);
-        assert_eq!(t.key(KeyCode::KeyF, true), Some(Action::FullScreen));
-        t.key(KeyCode::KeyF, false);
-        t.key(KeyCode::SuperLeft, false);
-        t.key(KeyCode::ControlLeft, false);
+        t.key(KeyCode::ControlLeft, None, true);
+        t.key(KeyCode::SuperLeft, None, true);
+        assert_eq!(t.key(KeyCode::KeyF, None, true), Some(Action::FullScreen));
+        t.key(KeyCode::KeyF, None, false);
+        t.key(KeyCode::SuperLeft, None, false);
+        t.key(KeyCode::ControlLeft, None, false);
         assert_eq!(taken(&log), ["key 224 true", "key 224 false"]);
     }
 
@@ -503,9 +617,9 @@ mod tests {
     fn control_command_delete_is_control_alt_delete() {
         let log = Log::default();
         let mut t = Translator::new(Tablet(&log));
-        t.key(KeyCode::ControlLeft, true);
-        t.key(KeyCode::SuperLeft, true);
-        t.key(KeyCode::Backspace, true);
+        t.key(KeyCode::ControlLeft, None, true);
+        t.key(KeyCode::SuperLeft, None, true);
+        t.key(KeyCode::Backspace, None, true);
         let sent = taken(&log);
         assert_eq!(sent[2..5], ["key 224 true", "key 226 true", "key 76 true"]);
         assert_eq!(sent[5..], ["key 224 false", "key 226 false", "key 76 false"]);
@@ -517,24 +631,91 @@ mod tests {
         let mut t = Translator::new(Tablet(&log));
         t.set_immersive(true);
         // Command+V and Control+Command+F are the guest's now.
-        t.key(KeyCode::SuperLeft, true);
-        assert_eq!(t.key(KeyCode::KeyV, true), None);
-        t.key(KeyCode::KeyV, false);
-        t.key(KeyCode::ControlLeft, true);
-        assert_eq!(t.key(KeyCode::KeyF, true), None);
+        t.key(KeyCode::SuperLeft, None, true);
+        assert_eq!(t.key(KeyCode::KeyV, None, true), None);
+        t.key(KeyCode::KeyV, None, false);
+        t.key(KeyCode::ControlLeft, None, true);
+        assert_eq!(t.key(KeyCode::KeyF, None, true), None);
         t.set_immersive(true);
         taken(&log);
-        t.key(KeyCode::ControlLeft, true);
-        t.key(KeyCode::AltLeft, true);
-        assert_eq!(t.key(KeyCode::Enter, true), Some(Action::Immersive));
-        t.key(KeyCode::Enter, false);
-        assert_eq!(t.key(KeyCode::KeyP, true), Some(Action::Pause));
-        assert_eq!(t.key(KeyCode::KeyQ, true), Some(Action::ShutDown));
+        t.key(KeyCode::ControlLeft, None, true);
+        t.key(KeyCode::AltLeft, None, true);
+        assert_eq!(t.key(KeyCode::Enter, None, true), Some(Action::Immersive));
+        t.key(KeyCode::Enter, None, false);
+        assert_eq!(t.key(KeyCode::KeyP, None, true), Some(Action::Pause));
+        assert_eq!(t.key(KeyCode::KeyQ, None, true), Some(Action::ShutDown));
         let sent = taken(&log);
         assert!(
             !sent.iter().any(|s| s.contains("key 40") || s.contains("key 19 ") || s.contains("key 20 ")),
             "{sent:?}"
         );
+    }
+
+    #[test]
+    fn a_pinch_is_control_and_the_wheel() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        t.pinch(0.0, TouchPhase::Started);
+        t.pinch(0.03, TouchPhase::Moved);
+        assert_eq!(taken(&log), [""; 0]);
+        t.pinch(0.05, TouchPhase::Moved);
+        assert_eq!(taken(&log), ["key 224 true"]);
+        t.pinch(0.2, TouchPhase::Moved);
+        t.pinch(f64::NAN, TouchPhase::Moved);
+        t.pinch(-0.5, TouchPhase::Moved);
+        t.pinch(0.0, TouchPhase::Ended);
+        assert_eq!(taken(&log), ["at 0 0 0 240 0", "at 0 0 0 -360 0", "key 224 false"]);
+        // A pinch that goes nowhere presses nothing.
+        t.pinch(0.01, TouchPhase::Started);
+        t.pinch(0.0, TouchPhase::Cancelled);
+        assert_eq!(taken(&log), [""; 0]);
+    }
+
+    #[test]
+    fn a_pinch_leaves_the_control_key_as_it_found_it() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        t.key(KeyCode::ControlLeft, None, true);
+        t.pinch(0.125, TouchPhase::Moved);
+        t.pinch(0.0, TouchPhase::Ended);
+        t.key(KeyCode::ControlLeft, None, false);
+        assert_eq!(taken(&log), ["key 224 true", "at 0 0 0 120 0", "key 224 false"]);
+        // Typing, or losing the window, lets go of the pinch's Control.
+        t.pinch(0.125, TouchPhase::Moved);
+        t.key(KeyCode::KeyA, None, true);
+        t.pinch(0.125, TouchPhase::Moved);
+        t.release_all();
+        assert_eq!(
+            taken(&log),
+            [
+                "key 224 true",
+                "at 0 0 0 120 0",
+                "key 224 false",
+                "key 4 true",
+                "key 224 true",
+                "at 0 0 0 120 0",
+                "key 224 false",
+                "key 4 false"
+            ]
+        );
+    }
+
+    #[test]
+    fn shortcuts_go_by_the_letter_on_the_key() {
+        let log = Log::default();
+        let mut t = Translator::new(&log);
+        // Dvorak: V is where US keyboards have the period, and K where they have V.
+        t.key(KeyCode::SuperLeft, None, true);
+        assert_eq!(t.key(KeyCode::Period, Some('v'), true), Some(Action::Paste));
+        t.key(KeyCode::Period, Some('v'), false);
+        t.key(KeyCode::SuperLeft, None, false);
+        t.key(KeyCode::SuperLeft, None, true);
+        assert_eq!(t.key(KeyCode::KeyV, Some('k'), true), None);
+        // The guest is told the key's place, whatever the Mac has on it.
+        assert_eq!(taken(&log), ["key 227 true", "key 25 true"]);
+        assert_eq!(lettered(16, Some(',')), 0);
+        assert_eq!(lettered(25, Some('м')), 25);
+        assert_eq!(lettered(30, Some('&')), 30);
     }
 
     #[test]

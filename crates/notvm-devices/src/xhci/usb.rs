@@ -2,11 +2,12 @@
 use notvm_core::state::{Reader, Writer};
 use std::collections::VecDeque;
 
+/// A boot keyboard's report. Its keys go as far as the Japanese ones (0x91), as such a keyboard's do.
 pub const KBD_REPORT_DESC: &[u8] = &[
     0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95,
     0x08, 0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05,
-    0x91, 0x02, 0x95, 0x01, 0x75, 0x03, 0x91, 0x01, 0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19,
-    0x00, 0x29, 0x65, 0x81, 0x00, 0xc0,
+    0x91, 0x02, 0x95, 0x01, 0x75, 0x03, 0x91, 0x01, 0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x26, 0x91, 0x00, 0x05, 0x07,
+    0x19, 0x00, 0x29, 0x91, 0x81, 0x00, 0xc0,
 ];
 
 pub const MOUSE_REPORT_DESC: &[u8] = &[
@@ -22,13 +23,26 @@ pub const TABLET_REPORT_DESC: &[u8] = &[
     0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02, // buttons
     0x95, 0x01, 0x75, 0x05, 0x81, 0x01, // padding
     0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, // X, Y
-    0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, // wheel
-    0x05, 0x0c, 0x0a, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, // AC Pan
+    // Each wheel is in a collection with its resolution multiplier, a feature the system may turn on.
+    0xa1, 0x02, 0x09, 0x48, 0x15, 0x00, 0x25, 0x01, 0x35, 0x01, 0x45, 0x18, 0x75, 0x02, 0x95, 0x01, 0xb1, 0x02, 0x35,
+    0x00, 0x45, 0x00, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x81, 0x06, 0xc0, // wheel
+    0xa1, 0x02, 0x09, 0x48, 0x15, 0x00, 0x25, 0x01, 0x35, 0x01, 0x45, 0x18, 0x75, 0x02, 0xb1, 0x02, 0x35, 0x00, 0x45,
+    0x00, 0x05, 0x0c, 0x0a, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x81, 0x06, 0xc0, // AC Pan
+    0x75, 0x04, 0xb1, 0x01, // the rest of the feature byte
     0xc0, 0xc0,
 ];
 
 /// The far edge of the screen, as the pointer counts.
 pub const POINTER_MAX: u16 = 0x7fff;
+
+/// Scrolling is given in this many parts of a wheel's notch (Windows' `WHEEL_DELTA`).
+pub const NOTCH: i16 = 120;
+/// How many steps a notch is once the system has turned the tablet's resolution multiplier on: the multiplier's
+/// largest value in [`TABLET_REPORT_DESC`].
+const MULTIPLIER: i16 = 24;
+/// The bits of the tablet's feature report that multiply the wheel and the sideways wheel.
+const FINE_WHEEL: u8 = 0b0001;
+const FINE_PAN: u8 = 0b0100;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -46,6 +60,20 @@ pub struct HidDevice {
     // mouse and tablet state
     buttons: u8,
     position: (u16, u16),
+    /// The tablet's feature report as the system last set it.
+    multipliers: u8,
+    /// Scrolling not yet worth a step, up and sideways, in parts of a notch.
+    left: (i16, i16),
+    /// The control request being made is one that sends the feature report.
+    awaiting_feature: bool,
+}
+
+/// The whole steps in what has been scrolled; what is left over waits for more.
+fn steps(left: &mut i16, turned: i16, fine: bool) -> i16 {
+    let step = if fine { NOTCH / MULTIPLIER } else { NOTCH };
+    let all = left.saturating_add(turned);
+    *left = all % step;
+    all / step
 }
 
 fn string_desc(s: &str) -> Vec<u8> {
@@ -59,7 +87,36 @@ fn string_desc(s: &str) -> Vec<u8> {
 
 impl HidDevice {
     pub fn new(kind: Kind) -> HidDevice {
-        HidDevice { kind, queue: VecDeque::new(), modifiers: 0, keys: Vec::new(), buttons: 0, position: (0, 0) }
+        HidDevice {
+            kind,
+            queue: VecDeque::new(),
+            modifiers: 0,
+            keys: Vec::new(),
+            buttons: 0,
+            position: (0, 0),
+            multipliers: 0,
+            left: (0, 0),
+            awaiting_feature: false,
+        }
+    }
+
+    /// The bus was reset, or the device configured anew: what the system had set is forgotten.
+    pub fn reset(&mut self) {
+        self.multipliers = 0;
+        self.left = (0, 0);
+        self.awaiting_feature = false;
+    }
+
+    /// Whether the control request being made has data for [`HidDevice::data_out`].
+    pub fn awaits_data(&self) -> bool {
+        self.awaiting_feature
+    }
+
+    /// The data of a control request that sends some.
+    pub fn data_out(&mut self, data: &[u8]) {
+        if let (true, Some(&report)) = (std::mem::take(&mut self.awaiting_feature), data.first()) {
+            self.multipliers = report & 0x0f;
+        }
     }
 
     fn report_desc(&self) -> &'static [u8] {
@@ -113,6 +170,12 @@ impl HidDevice {
         let (rt, req) = (setup[0], setup[1]);
         let (value, length) =
             (u16::from_le_bytes([setup[2], setup[3]]), u16::from_le_bytes([setup[6], setup[7]]) as usize);
+        // Report type 3, a feature, which only the tablet has.
+        let feature = self.kind == Kind::Tablet && value >> 8 == 3;
+        self.awaiting_feature = feature && (rt, req) == (0x21, 0x09);
+        if (rt, req) == (0x00, 0x09) {
+            self.reset();
+        }
         let mut out = match (rt, req) {
             (0x80, 0x06) => match value >> 8 {
                 1 => self.device_desc(),
@@ -134,6 +197,7 @@ impl HidDevice {
                 _ => return Err(()),
             },
             (0x80, 0x08) => vec![1],
+            (0xa1, 0x01) if feature => vec![self.multipliers],
             (0x00, _) | (0x01, _) | (0x02, _) => vec![], // SET_ADDRESS/CONFIGURATION/FEATURE...
             (0xa1, 0x01) => vec![
                 0;
@@ -156,7 +220,8 @@ impl HidDevice {
         self.queue.iter().for_each(|report| w.bytes(report));
         w.u8(self.modifiers);
         w.bytes(&self.keys);
-        w.u8(self.buttons);
+        // The multipliers share the buttons' byte, whose high bits files written before them leave clear.
+        w.u8(self.buttons & 7 | self.multipliers << 3);
         w.u16(self.position.0);
         w.u16(self.position.1);
     }
@@ -165,7 +230,8 @@ impl HidDevice {
         self.queue = (0..r.u32()?).map(|_| Ok(r.bytes()?.to_vec())).collect::<Result<_, String>>()?;
         self.modifiers = r.u8()?;
         self.keys = r.bytes()?.to_vec();
-        self.buttons = r.u8()?;
+        let byte = r.u8()?;
+        (self.buttons, self.multipliers) = (byte & 7, byte >> 3 & 0x0f);
         self.position = (r.u16()?, r.u16()?);
         self.release_all();
         Ok(())
@@ -199,9 +265,16 @@ impl HidDevice {
         !self.queue.is_empty()
     }
 
-    /// Tablet: where the pointer is (0 to [`POINTER_MAX`] across and down), the buttons held and wheel steps.
-    pub fn pointer(&mut self, x: u16, y: u16, buttons: u8, wheel: i8, pan: i8) {
+    /// Tablet: where the pointer is (0 to [`POINTER_MAX`] across and down), the buttons held, and how far the wheel
+    /// and the sideways wheel have turned, in parts of a [`NOTCH`].
+    pub fn pointer(&mut self, x: u16, y: u16, buttons: u8, wheel: i16, pan: i16) {
         let (x, y) = (x.min(POINTER_MAX), y.min(POINTER_MAX));
+        let turned = wheel != 0 || pan != 0;
+        let mut wheel = steps(&mut self.left.0, wheel, self.multipliers & FINE_WHEEL != 0);
+        let mut pan = steps(&mut self.left.1, pan, self.multipliers & FINE_PAN != 0);
+        if turned && (wheel, pan) == (0, 0) && (buttons & 7, (x, y)) == (self.buttons, self.position) {
+            return;
+        }
         // While the guest is not taking reports, only the latest position matters: moves replace one another, so
         // that the pointer does not trail behind.
         let moved_only = buttons == self.buttons && wheel == 0 && pan == 0;
@@ -212,7 +285,27 @@ impl HidDevice {
         self.buttons = buttons & 7;
         self.position = (x, y);
         let (x, y) = (x.to_le_bytes(), y.to_le_bytes());
-        self.queue.push_back(vec![self.buttons, x[0], x[1], y[0], y[1], wheel as u8, pan as u8]);
+        loop {
+            let (up, across) = (wheel.clamp(-127, 127), pan.clamp(-127, 127));
+            (wheel, pan) = (wheel - up, pan - across);
+            self.push_tablet([self.buttons, x[0], x[1], y[0], y[1], up as u8, across as u8]);
+            if (wheel, pan) == (0, 0) {
+                break;
+            }
+        }
+    }
+
+    /// Queue a tablet's report. Scrolling the guest has not read yet is added up, where the pointer has not moved.
+    fn push_tablet(&mut self, report: [u8; 7]) {
+        let scrolls = |r: &[u8]| r[5] != 0 || r[6] != 0;
+        if let Some(last) = self.queue.back_mut().filter(|r| r[..5] == report[..5] && scrolls(r) && scrolls(&report)) {
+            let sum = |i: usize| (last[i] as i8).checked_add(report[i] as i8).filter(|&v| v != i8::MIN);
+            if let (Some(up), Some(across)) = (sum(5), sum(6)) {
+                (last[5], last[6]) = (up as u8, across as u8);
+                return;
+            }
+        }
+        self.queue.push_back(report.to_vec());
     }
 
     /// Where the pointer was last put.
@@ -242,8 +335,14 @@ impl HidDevice {
         self.queue.push_back(r);
     }
 
-    /// Mouse: relative motion, button mask (bit0 left, bit1 right, bit2 middle), wheel.
-    pub fn mouse(&mut self, dx: i8, dy: i8, buttons: u8, wheel: i8) {
+    /// Mouse: relative motion, button mask (bit0 left, bit1 right, bit2 middle), and how far the wheel has turned,
+    /// in parts of a [`NOTCH`]. The mouse has a plain wheel, so it reports whole notches.
+    pub fn mouse(&mut self, dx: i8, dy: i8, buttons: u8, wheel: i16) {
+        let turned = wheel != 0;
+        let wheel = steps(&mut self.left.0, wheel, false).clamp(-127, 127) as i8;
+        if turned && wheel == 0 && (dx, dy, buttons) == (0, 0, self.buttons) {
+            return;
+        }
         self.buttons = buttons;
         // Motion the guest has not read yet is added up, so a slow guest does not lag behind the pointer.
         if let Some(r) = self.queue.back_mut().filter(|r| r.len() == 4 && r[0] == buttons && r[3] == 0 && wheel == 0) {
@@ -307,5 +406,80 @@ mod tests {
         assert_eq!(k.poll_in().unwrap(), vec![0, 0, 4, 0, 0, 0, 0, 0]);
         k.key(0x04, false);
         assert_eq!(k.poll_in().unwrap(), vec![0; 8]);
+    }
+
+    /// The wheel and sideways wheel of every report waiting.
+    fn turns(d: &mut HidDevice) -> Vec<(i8, i8)> {
+        std::iter::from_fn(|| d.poll_in()).map(|r| (r[5] as i8, r[6] as i8)).collect()
+    }
+
+    fn set_multipliers(d: &mut HidDevice, report: u8) {
+        d.control(&[0x21, 9, 0, 3, 0, 0, 1, 0], &[]).unwrap();
+        assert!(d.awaits_data());
+        d.data_out(&[report]);
+    }
+
+    #[test]
+    fn a_tablet_scrolls_in_notches_until_asked_for_finer_steps() {
+        let mut t = HidDevice::new(Kind::Tablet);
+        for _ in 0..3 {
+            t.pointer(0, 0, 0, 40, 0);
+        }
+        assert_eq!(turns(&mut t), [(1, 0)]);
+
+        set_multipliers(&mut t, FINE_WHEEL | FINE_PAN);
+        assert_eq!(t.control(&[0xa1, 1, 0, 3, 0, 0, 1, 0], &[]).unwrap(), [5]);
+        for (wheel, pan) in [(3, 0), (3, -12)] {
+            t.pointer(0, 0, 0, wheel, pan);
+            assert_eq!(turns(&mut t).len(), usize::from(pan != 0));
+        }
+        // More than one report holds.
+        t.pointer(0, 0, 0, 200 * 5, 0);
+        assert_eq!(turns(&mut t), [(127, 0), (73, 0)]);
+
+        // Configured anew, as after a restart of the system: notches again.
+        t.control(&[0, 9, 1, 0, 0, 0, 0, 0], &[]).unwrap();
+        t.pointer(0, 0, 0, NOTCH, 0);
+        assert_eq!(turns(&mut t), [(1, 0)]);
+    }
+
+    #[test]
+    fn unread_scrolling_adds_up_and_the_multiplier_survives_a_suspend() {
+        let mut t = HidDevice::new(Kind::Tablet);
+        set_multipliers(&mut t, FINE_WHEEL);
+        t.pointer(0, 0, 0, 5, 0);
+        t.pointer(0, 0, 0, 10, 0);
+        t.pointer(0, 0, 1, 0, 0); // a press keeps its own report
+        t.pointer(0, 0, 1, 5, 0);
+        assert_eq!(turns(&mut t), [(3, 0), (0, 0), (1, 0)]);
+
+        let mut w = Writer::default();
+        t.save(&mut w);
+        let mut back = HidDevice::new(Kind::Tablet);
+        back.restore(&mut Reader::new(&w.0)).unwrap();
+        turns(&mut back); // the button let go
+        back.pointer(0, 0, 0, 5, 0);
+        assert_eq!(turns(&mut back), [(1, 0)]);
+    }
+
+    /// The report descriptor's items as (bytes of input, bytes of feature) per report.
+    #[test]
+    fn the_tablets_reports_are_as_long_as_its_descriptor_says() {
+        let (mut size, mut count, mut input, mut feature) = (0, 0, 0, 0);
+        let mut at = 0;
+        while at < TABLET_REPORT_DESC.len() {
+            let item = TABLET_REPORT_DESC[at];
+            let length = [0, 1, 2, 4][usize::from(item & 3)];
+            let value = TABLET_REPORT_DESC.get(at + 1).map_or(0, |&v| u32::from(v));
+            match item & !3 {
+                0x74 => size = value,
+                0x94 => count = value,
+                0x80 => input += size * count,
+                0xb0 => feature += size * count,
+                _ => {}
+            }
+            at += 1 + length;
+        }
+        assert_eq!((input, feature), (7 * 8, 8));
     }
 }

@@ -193,6 +193,11 @@ impl Inner {
         self.er_segs.clear();
         self.slots = vec![Slot::default(); NSLOTS + 1];
         self.workers.clear();
+        for d in self.devs.iter_mut() {
+            if let Some(Attached::Hid(hid)) = d {
+                hid.reset();
+            }
+        }
         for (p, d) in self.ports.iter_mut().zip(self.devs.iter()) {
             let c = d.is_some();
             let speed = match d {
@@ -717,6 +722,19 @@ impl Inner {
                             self.mwrite(buf, &chunk);
                         }
                     }
+                    // Data for the device, in the TRB itself if it is marked as immediate.
+                    if matches!(&self.devs[port], Some(Attached::Hid(hid)) if hid.awaits_data()) && len > 0 {
+                        let mut data = [0u8; 8];
+                        if d[3] & (1 << 6) != 0 {
+                            data[..4].copy_from_slice(&d[0].to_le_bytes());
+                            data[4..].copy_from_slice(&d[1].to_le_bytes());
+                        } else {
+                            self.mread(buf, &mut data[..len.min(8)]);
+                        }
+                        if let Some(Attached::Hid(hid)) = &mut self.devs[port] {
+                            hid.data_out(&data[..len.min(8)]);
+                        }
+                    }
                     let short = n < len;
                     (moved, cut) = (moved + n as u32, cut || short);
                     if short && d[3] & (1 << 2) != 0 {
@@ -932,6 +950,9 @@ impl Inner {
             p.ped = true;
             p.pls = 0;
             p.prc = true;
+            if let Some(Attached::Hid(hid)) = &mut self.devs[n] {
+                hid.reset();
+            }
             self.port_event(n);
         }
     }
@@ -950,12 +971,13 @@ impl XhciInput {
         s.poll_port(0);
     }
 
-    pub fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8) {
+    pub fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i16) {
         self.with_pointer(|d| d.mouse(dx, dy, buttons, wheel), Kind::Mouse);
     }
 
-    /// Put the tablet's pointer somewhere. Nothing happens if the machine has a mouse instead.
-    pub fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i8, pan: i8) {
+    /// Put the tablet's pointer somewhere. Nothing happens if the machine has a mouse instead. Scrolling is in parts
+    /// of a [`usb::NOTCH`].
+    pub fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i16, pan: i16) {
         self.with_pointer(|d| d.pointer(x, y, buttons, wheel, pan), Kind::Tablet);
     }
 
@@ -1359,6 +1381,38 @@ mod tests {
         x.bar_write(0, DB + 4, 4, 1);
         assert_eq!(event(ep0 + 32), (CC_SUCCESS, 0));
         assert_eq!(get(&ram, buf + 64), 0x0100_0680);
+    }
+
+    /// Linux sends so little data in the TRB itself, others point at it: both must reach the tablet.
+    #[test]
+    fn the_resolution_multiplier_is_set_over_the_ring() {
+        for immediate in [true, false] {
+            let ram = Arc::new(GuestRam::new(BASE, 1 << 16));
+            let (mut x, input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+            x.use_tablet();
+            let at = |n: u64| BASE + 0x1000 * n;
+            let (dcbaa, cmd, inp, out, ep0, buf) = (at(1), at(2), at(3), at(4), at(5), at(6));
+            x.bar_write(0, OP + 0x30, 8, dcbaa);
+            x.bar_write(0, OP + 0x18, 8, cmd | 1);
+            x.bar_write(0, OP, 4, 1);
+            put(&ram, cmd, &[0, 0, 0, 9 << 10 | 1]);
+            put(&ram, dcbaa + 8, &[out as u32, 0]);
+            put(&ram, inp + 0x24, &[2 << 16]);
+            put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, 0]);
+            put(&ram, cmd + 16, &[inp as u32, 0, 0, 11 << 10 | 1 << 24 | 1]);
+            x.bar_write(0, DB, 4, 0);
+            // SET_REPORT of the feature, one byte turning both multipliers on.
+            put(&ram, ep0, &[0x0300_0921, 1 << 16, 8, 2 << 10 | 1 << 6 | 2 << 16 | 1]);
+            ram.write(buf, &[5]);
+            let (first, mark) = if immediate { (5, 1 << 6) } else { (buf as u32, 0) };
+            put(&ram, ep0 + 16, &[first, 0, 1, 3 << 10 | mark | 1]);
+            put(&ram, ep0 + 32, &[0, 0, 0, 4 << 10 | 1 << 16 | 1 << 5 | 1]);
+            x.bar_write(0, DB + 4, 4, 1);
+            input.pointer(0, 0, 0, 5, 0);
+            let s = x.inner.lock().unwrap();
+            let Some(Attached::Hid(tablet)) = &s.devs[1] else { panic!("no tablet") };
+            assert!(tablet.has_report(), "immediate: {immediate}");
+        }
     }
 
     /// Wait for the transfer event whose first word is `param`: completion code, length and whether it is event data.

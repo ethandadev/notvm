@@ -7,12 +7,13 @@
 mod immersive;
 mod input;
 mod layer;
+mod mackeys;
 mod shortcuts;
 mod text;
 
 pub use input::{Input, POINTER_MAX};
 pub use shortcuts::{Chord, Shortcuts};
-pub use text::{chord, keystrokes, Stroke};
+pub use text::{chord, keystrokes, Layout, Stroke};
 
 use immersive::{Fit, Immersive};
 use input::{guest_position, Action, Translator};
@@ -27,8 +28,9 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::Key;
 use winit::platform::macos::EventLoopBuilderExtMacOS;
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 const FRAME: Duration = Duration::from_micros(8_333);
@@ -256,7 +258,7 @@ impl<I: Input> App<I> {
             Ok(text) => {
                 let skipped = self.input.paste(&text);
                 if skipped > 0 {
-                    eprintln!("notvm: {skipped} pasted characters are not on a US keyboard and were left out");
+                    eprintln!("notvm: {skipped} pasted characters have no key on the guest's layout (--guest-layout) and were left out");
                 }
             }
             Err(e) => eprintln!("notvm: cannot paste: {e}"),
@@ -294,8 +296,12 @@ impl<I: Input> ApplicationHandler for App<I> {
                 self.hint(what);
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
-                if let PhysicalKey::Code(code) = event.physical_key {
-                    if let Some(action) = self.input.key(code, event.state == ElementState::Pressed) {
+                if let Some(code) = mackeys::key_code(event.physical_key) {
+                    let typed = match event.key_without_modifiers() {
+                        Key::Character(c) => c.chars().next(),
+                        _ => None,
+                    };
+                    if let Some(action) = self.input.key(code, typed, event.state == ElementState::Pressed) {
                         self.act(action);
                     }
                 }
@@ -320,6 +326,7 @@ impl<I: Input> ApplicationHandler for App<I> {
                 // opposite.
                 self.input.scroll(-x, y);
             }
+            WindowEvent::PinchGesture { delta, phase, .. } => self.input.pinch(delta, phase),
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some((window, _)) = &self.window {
                     let size = window.inner_size();

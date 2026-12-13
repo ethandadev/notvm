@@ -43,10 +43,10 @@ second. No entitlement or other permission is added.
 
 | Asked of such a mode | Why not |
 | --- | --- |
-| Pinch, rotate, three-finger swipes, force click | The machine has a keyboard and a pointer, no touchpad. Scrolling, sideways too, does reach it. |
+| Rotate, three-finger swipes, force click | The machine has a keyboard and a pointer, no touchpad. Scrolling, sideways too, does reach it, and a pinch arrives as Control and the wheel. |
 | Shared clipboard | Needs a program inside the machine, which notvm does not have. |
 | Media and brightness keys in the machine | The virtual keyboard has no such keys. They work on the Mac, where the machine's sound plays. |
-| Following the Mac's keyboard layout | Keys are sent by their place on the keyboard; choose the layout inside. |
+| Following the Mac's keyboard layout | Keys are sent by their place on the keyboard; choose the layout inside (see [keyboard layouts](command-line.md#keyboard-layouts)). |
 
 Shared folders (`--share`) and sound, which follows the Mac's output device, work as in a window.
 
