@@ -25,6 +25,9 @@ const USB2_PORTS: usize = 6;
 const USB3_PORTS: usize = 4;
 pub const NPORTS: usize = USB2_PORTS + USB3_PORTS;
 const NSLOTS: usize = 16;
+/// The sizes of a device context and an input context, of 32-byte contexts.
+const DEVICE_CONTEXT: usize = 32 * 32;
+const INPUT_CONTEXT: usize = 33 * 32;
 
 const TRB_NORMAL: u32 = 1;
 const TRB_SETUP: u32 = 2;
@@ -503,8 +506,15 @@ impl Inner {
         }
     }
 
+    /// The slot's output device context, or 0 if it is not all in memory: the guest chooses where it is, and the
+    /// places of its parts are added to that.
     fn out_ctx(&self, slot: usize) -> u64 {
-        self.mread64(self.dcbaap + 8 * slot as u64) & !0x3f
+        let out = self.mread64(self.dcbaap.wrapping_add(8 * slot as u64)) & !0x3f;
+        if self.ram.contains(out, DEVICE_CONTEXT) {
+            out
+        } else {
+            0
+        }
     }
 
     fn exec_command(&mut self, ty: u32, d: &[u32; 4], slot: usize) -> (u32, usize) {
@@ -526,6 +536,9 @@ impl Inner {
             return (CC_SLOT_NOT_ENABLED, slot);
         }
         let inp = param & !0xf;
+        if (11..=13).contains(&ty) && !self.ram.contains(inp, INPUT_CONTEXT) {
+            return (CC_TRB_ERROR, slot);
+        }
         let out = self.out_ctx(slot);
         let code = match ty {
             10 => {
@@ -1523,6 +1536,164 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A device of the host's that does whatever it likes: moves some bytes, more than asked, or none, stalls, fails.
+    struct Fickle(std::sync::atomic::AtomicU64);
+
+    impl Fickle {
+        fn outcome(&self, data: &mut [u8]) -> Outcome {
+            use std::sync::atomic::Ordering;
+            let mut rng = crate::fuzz::Rng::new(self.0.fetch_add(1, Ordering::Relaxed));
+            data.iter_mut().for_each(|b| *b = rng.below(256) as u8);
+            match rng.below(4) {
+                0 => Outcome::Stall,
+                1 => Outcome::Failed,
+                _ => Outcome::Done(rng.below(data.len() as u64 + 16) as usize),
+            }
+        }
+    }
+
+    impl HostDevice for Fickle {
+        fn speed(&self) -> Speed {
+            Speed::High
+        }
+        fn control(&self, _: [u8; 8], data: &mut [u8]) -> Outcome {
+            self.outcome(data)
+        }
+        fn transfer(&self, _: u8, _: bool, data: &mut [u8], _: &dyn Fn() -> bool) -> Outcome {
+            self.outcome(data)
+        }
+    }
+
+    /// Commands and transfers that make sense, mostly, with contexts, rings and buffers that may not.
+    #[test]
+    fn survives_any_command_or_transfer() {
+        use crate::fuzz::{Rng, BASE};
+        // Where things go: the controller's own structures at the start of memory, then rings, then contexts.
+        let (dcbaa, cmd, erst, ev) = (BASE, BASE + 0x1000, BASE + 0x2000, BASE + 0x3000);
+        fn ring(k: u64) -> u64 {
+            BASE + 0x4000 + k * 0x1000
+        }
+        const RINGS: u64 = 8;
+        fn context(k: u64) -> u64 {
+            BASE + 0x10000 + k * 0x1000
+        }
+        const CMD_TRBS: u64 = 255;
+        for seed in 0..100 {
+            let mut rng = Rng::new(seed);
+            let ram = rng.ram();
+            let (mut x, input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+            if seed % 2 == 1 {
+                assert!(x.attach(Arc::new(Fickle(seed.into()))));
+            }
+            // A place: in memory and where it belongs, mostly; anywhere at all now and then.
+            let somewhere = |rng: &mut Rng, usual: fn(u64) -> u64, n: u64| {
+                if rng.below(8) == 0 {
+                    rng.value()
+                } else {
+                    usual(rng.below(n))
+                }
+            };
+            for slot in 0..=NSLOTS as u64 {
+                let at = somewhere(&mut rng, context, 16);
+                put(&ram, dcbaa + 8 * slot, &[at as u32, (at >> 32) as u32]);
+            }
+            put(&ram, erst, &[ev as u32, 0, 64, 0]);
+            x.bar_write(0, OP + 0x30, 8, dcbaa);
+            x.bar_write(0, OP + 0x18, 8, cmd | 1);
+            x.bar_write(0, 0x2028, 4, 1 + rng.below(2));
+            x.bar_write(0, 0x2038, 8, ev);
+            x.bar_write(0, 0x2030, 8, erst);
+            x.bar_write(0, OP, 4, 1 | 4);
+            let (mut next, mut cycle) = (0, 1);
+            for _ in 0..150 {
+                match rng.below(8) {
+                    // A command.
+                    0..=2 => {
+                        let kinds = [9, 9, 10, 11, 11, 12, 12, 13, 14, 15, 16, 17, 23, rng.below(64) as u32];
+                        let kind = kinds[rng.below(kinds.len() as u64) as usize];
+                        let inp = somewhere(&mut rng, context, 16);
+                        let param = if kind == 16 { somewhere(&mut rng, ring, RINGS) } else { inp };
+                        // An input context to go with it: which contexts it adds, its port, its rings.
+                        if kind == 11 || kind == 12 || kind == 13 {
+                            let (drop, add) = (rng.next() as u32 & !3, rng.next() as u32 | (rng.below(2) as u32) << 1);
+                            let port = if rng.below(4) == 0 { rng.below(256) } else { 1 + rng.below(NPORTS as u64) };
+                            if ram.contains(inp, 0x420) {
+                                put(&ram, inp, &[drop, add]);
+                                put(&ram, inp + 0x24, &[(port as u32) << 16]);
+                                for dci in 1..32 {
+                                    let at = somewhere(&mut rng, ring, RINGS) | rng.below(2);
+                                    let kind = rng.below(8) as u32;
+                                    put(
+                                        &ram,
+                                        inp + 0x20 * (dci + 1),
+                                        &[0, kind << 3 | 64 << 16, at as u32, (at >> 32) as u32],
+                                    );
+                                }
+                            }
+                        }
+                        // Mostly one of the first few, which are the ones enabled.
+                        let slot = match rng.below(8) {
+                            0 => rng.below(256),
+                            1 => 1 + rng.below(NSLOTS as u64),
+                            _ => 1 + rng.below(4),
+                        } as u32;
+                        let flags = (rng.below(2) as u32) << 9 | (rng.below(32) as u32) << 16;
+                        let words = [param as u32, (param >> 32) as u32, 0, kind << 10 | slot << 24 | flags | cycle];
+                        put(&ram, cmd + 16 * next, &words);
+                        next += 1;
+                        // Round again at the end, by a link that toggles the cycle.
+                        if next == CMD_TRBS {
+                            put(&ram, cmd + 16 * next, &[cmd as u32, 0, 0, TRB_LINK << 10 | 2 | cycle]);
+                            (next, cycle) = (0, cycle ^ 1);
+                        }
+                        x.bar_write(0, DB, 4, 0);
+                    }
+                    // A ring of transfers, and its doorbell.
+                    3..=5 => {
+                        let at = ring(rng.below(RINGS));
+                        let kinds = [TRB_NORMAL, TRB_SETUP, TRB_DATA, TRB_STATUS, TRB_EVDATA, TRB_LINK, 8, 0];
+                        for i in 0..rng.below(256) {
+                            let kind = kinds[rng.below(kinds.len() as u64) as usize];
+                            let kind = if kind == 0 { rng.below(64) as u32 } else { kind };
+                            let pointer = match kind {
+                                TRB_LINK => somewhere(&mut rng, ring, RINGS),
+                                TRB_SETUP => rng.next() & !0xffff_0000_0000_0000 | rng.below(64) << 48,
+                                _ => rng.value(),
+                            };
+                            let length = if rng.below(8) == 0 { rng.next() as u32 } else { rng.below(80) as u32 };
+                            let flags = rng.next() as u32 & (1 << 2 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 16 | 3 << 16 | 2);
+                            let cycle = if rng.below(16) == 0 { 0 } else { 1 };
+                            put(
+                                &ram,
+                                at + 16 * i,
+                                &[pointer as u32, (pointer >> 32) as u32, length, kind << 10 | flags | cycle],
+                            );
+                        }
+                        let slot = if rng.below(4) == 0 { 1 + rng.below(NSLOTS as u64 + 1) } else { 1 + rng.below(4) };
+                        x.bar_write(
+                            0,
+                            DB + 4 * slot,
+                            4,
+                            if rng.below(4) == 0 { rng.value() } else { 1 + rng.below(31) },
+                        );
+                    }
+                    6 => {
+                        input.key(rng.below(256) as u8, rng.below(2) == 0);
+                        input.mouse(rng.below(256) as i8, rng.below(256) as i8, rng.below(8) as u8, 0);
+                    }
+                    _ => match rng.below(4) {
+                        0 => x.bar_write(0, PORT0 + rng.below(NPORTS as u64) * 16, 4, rng.next() & !2),
+                        1 => x.bar_write(0, 0x2020, 4, rng.below(4)),
+                        2 => x.bar_write(0, 0x2028, 4, rng.below(4)),
+                        _ => x.bar_write(0, OP + 4, 4, rng.value()),
+                    },
+                }
+            }
+            // The threads of the host's device let go of the controller as it goes.
+            x.settle(Duration::from_secs(2));
         }
     }
 
