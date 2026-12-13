@@ -391,6 +391,10 @@ struct OnboardingView: View {
     private func make() {
         guard !zooming, !covering else { return }
         onboarded = true
+        // Written here as well as as it is picked, so that the form makes what is shown even when the second step
+        // was never touched. It is not written as the welcome opens: a welcome closed with Skip leaves the next New
+        // Machine plain.
+        library.preferredInstaller = currentPick.installer?.id
         if reduceMotion {
             withAnimation(.easeInOut(duration: 0.2), completionCriteria: .logicallyComplete) { covering = true } completion: {
                 onMake()
@@ -416,8 +420,6 @@ struct OnboardingView: View {
     // MARK: Arriving and leaving
 
     private func arrive() {
-        // Written at once, so that Make on the last step makes what is shown even if the second step was skipped.
-        library.preferredInstaller = currentPick.installer?.id
         pointer.touched()
         guard step == .hello, entering, !stillFrame else { return }
         if reduceMotion {
