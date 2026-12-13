@@ -81,6 +81,8 @@ final class Library {
     @ObservationIgnored var moveToTrash: (URL) throws -> Void = {
         try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
     }
+    /// Starts a machine the app has just made; tests start nothing.
+    @ObservationIgnored var launch: @MainActor (Library, Machine) -> Void = { $0.start($1) }
     /// The list on disk could be neither read nor set aside, so saving would write over it.
     private var listIsKept = false
 

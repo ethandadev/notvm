@@ -11,39 +11,62 @@ struct NewMachineView: View {
     @State private var gigabytes = Settings.newDisk
     @State private var installer: URL?
     @State private var choosing = false
+    /// The system to fetch, rather than an image of the user's own.
+    @State private var fetched: Installer?
+
+    private var state: Downloads.State? { fetched.flatMap { library.downloads.states[$0.id] } }
+    private var offer: Downloads.Offer? { if case .offered(let offer) = state { offer } else { nil } }
 
     var body: some View {
         Form {
             TextField("Name", text: $name)
-            Picker("System", selection: $system) {
-                ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
+            Picker("Install", selection: chosen) {
+                Text("From my own image").tag(String?.none)
+                ForEach(Installer.all + [Installer.macos]) { Text($0.name).tag(String?.some($0.id)) }
+            }
+            if fetched == nil {
+                Picker("System", selection: $system) {
+                    ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
+                }
             }
             Stepper(value: $gigabytes, in: 16...1024, step: 16) {
                 LabeledContent("Disk size", value: "\(gigabytes) GB")
             }
-            LabeledContent("Installer image") {
-                Text(installer?.lastPathComponent ?? "None").lineLimit(1).truncationMode(.middle)
-                Button("Choose…") { choosing = true }
+            if let fetched {
+                download(fetched)
+            } else {
+                LabeledContent("Installer image") {
+                    Text(installer?.lastPathComponent ?? "None").lineLimit(1).truncationMode(.middle)
+                    Button("Choose…") { choosing = true }
+                }
+                Text("An arm64 .iso. Windows has no lasting download address, so bring your own Windows image. The disk takes up space on the Mac only as the machine fills it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Text("An arm64 .iso. The disk takes up space on the Mac only as the machine fills it.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
         .frame(width: 460)
         .onAppear { system = library.preferredSystem }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
+                Button("Cancel") {
+                    turnDown()
+                    dismiss()
+                }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Create") {
-                    if let id = library.create(name: name, system: system, gigabytes: gigabytes, installer: installer) {
+                Button(fetched == nil ? "Create" : offer?.kept == true ? "Install" : "Download and Install") {
+                    if let fetched {
+                        library.downloads.download(fetched, into: library, name: name, gigabytes: gigabytes)
+                        // Where its progress shows, and where it can be stopped.
+                        library.page = .installers
+                    } else if let id = library.create(
+                        name: name, system: system, gigabytes: gigabytes, installer: installer) {
                         made(id)
                     }
                     dismiss()
                 }
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (fetched != nil && offer == nil))
             }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.data, .diskImage]) { result in
@@ -52,5 +75,54 @@ struct NewMachineView: View {
                 system = Machine.System.guess(from: url.lastPathComponent)
             }
         }
+    }
+
+    private var chosen: Binding<String?> {
+        Binding { fetched?.id } set: { id in
+            turnDown()
+            let untouched = name == "New machine" || name == fetched?.shortName
+            fetched = (Installer.all + [Installer.macos]).first { $0.id == id }
+            if untouched { name = fetched?.shortName ?? "New machine" }
+            guard let fetched else { return }
+            system = fetched.system
+            // macOS does not install on less.
+            if fetched.system == .macos { gigabytes = max(gigabytes, 64) }
+            // Asks only what the newest image is called and how large it is.
+            if offer == nil { library.downloads.find(fetched, into: library) }
+        }
+    }
+
+    /// Stop looking for an image, or forget the one offered. A download under way is left to finish.
+    private func turnDown() {
+        guard let fetched else { return }
+        switch state {
+        case .finding, .offered, .failed: library.downloads.cancel(fetched)
+        default: break
+        }
+    }
+
+    @ViewBuilder
+    private func download(_ installer: Installer) -> some View {
+        switch state {
+        case .offered(let offer):
+            LabeledContent("Download") { OfferText(offer: offer, fallback: installer.size) }
+        case .failed(let why):
+            LabeledContent("Download") {
+                Text(why).font(.caption).foregroundStyle(.red)
+                Button("Try Again") { library.downloads.find(installer, into: library) }
+            }
+        case .fetching, .checking:
+            Text("Already downloading. Get an Installer shows how far it is.")
+                .font(.caption).foregroundStyle(.secondary)
+        case .finding:
+            LabeledContent("Download") { ProgressView().controlSize(.small) }
+        case nil:
+            LabeledContent("Download") {
+                Button("Look Again") { library.downloads.find(installer, into: library) }
+            }
+        }
+        Text("The installer opens in the machine's window, where you answer its questions.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 }

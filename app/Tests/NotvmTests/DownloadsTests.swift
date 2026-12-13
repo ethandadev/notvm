@@ -36,3 +36,147 @@ import os
     #expect(steps.last == 1)
     #expect(steps == steps.sorted())
 }
+
+/// A distributor's server: a listing, a list of checksums and an image, on this Mac.
+private func server(_ files: [String: Data]) async throws -> (NWListener, URL, OSAllocatedUnfairLock<[String]>) {
+    let listener = try NWListener(using: .tcp, on: .any)
+    let asked = OSAllocatedUnfairLock(initialState: [String]())
+    listener.newConnectionHandler = { connection in
+        connection.start(queue: .global())
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+            let words = String(decoding: data ?? Data(), as: UTF8.self).split(separator: " ")
+            guard words.count > 1 else { return connection.cancel() }
+            asked.withLock { $0.append("\(words[0]) \(words[1])") }
+            let body = files[String(words[1])]
+            let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : "200 OK")\r\n"
+                + "Content-Length: \(body?.count ?? 0)\r\nConnection: close\r\n\r\n"
+            let sent = words[0] == "HEAD" ? Data() : body ?? Data()
+            connection.send(content: Data(head.utf8) + sent, isComplete: true, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
+        }
+    }
+    let port = await withCheckedContinuation { continuation in
+        listener.stateUpdateHandler = { state in
+            if case .ready = state { continuation.resume(returning: listener.port!.rawValue) }
+        }
+        listener.start(queue: .global())
+    }
+    return (listener, URL(string: "http://127.0.0.1:\(port)/iso/")!, asked)
+}
+
+private func installer(at folder: URL) -> Installer {
+    Installer(name: "Test (network install)", system: .linux, folder: folder, pattern: #"test-[0-9.]+\.iso"#,
+              sums: "SHA256SUMS", size: "tiny")
+}
+
+/// A listing with two versions of an image, the checksum of the newer one and the newer one itself.
+private func distribution(checksum: String? = nil) throws -> [String: Data] {
+    let image = Data(repeating: 3, count: 1 << 16)
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try image.write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let sum = try checksum ?? Installer.sha256(of: file)
+    return [
+        "/iso/": Data(#"<a href="test-1.9.iso">a</a> <a href="test-1.10.iso">b</a> <a href="SHA256SUMS">c</a>"#.utf8),
+        "/iso/SHA256SUMS": Data("\(sum)  test-1.10.iso\n".utf8),
+        "/iso/test-1.10.iso": image,
+    ]
+}
+
+@MainActor private func settle(_ downloads: Downloads) async throws {
+    for _ in 0..<500 where !downloads.active.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(downloads.active.isEmpty)
+}
+
+@MainActor private func library(_ dir: URL) -> Library {
+    setenv("NOTVM_LIBRARY", dir.path, 1)
+    return Library()
+}
+
+@Test @MainActor func nothingIsFetchedUntilTheSizeHasBeenOfferedAndAccepted() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (listener, folder, asked) = try await server(distribution())
+    defer { listener.cancel() }
+    let library = library(dir)
+    var started: [Machine] = []
+    library.launch = { started.append($1) }
+    library.downloads.trusts = { _ in true }
+    let test = installer(at: folder)
+
+    // Nothing to accept yet.
+    library.downloads.download(test, into: library)
+    #expect(library.downloads.active.isEmpty)
+
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    guard case .offered(let offer) = library.downloads.states[test.id] else {
+        Issue.record("\(String(describing: library.downloads.states[test.id]))")
+        return
+    }
+    #expect(offer.file == "test-1.10.iso")
+    #expect(offer.bytes == 1 << 16)
+    #expect(!offer.kept)
+    #expect(!asked.withLock { $0 }.contains("GET /iso/test-1.10.iso"))
+    #expect(library.machines.isEmpty)
+
+    library.downloads.download(test, into: library, name: "Mine", gigabytes: 16)
+    try await settle(library.downloads)
+    #expect(library.downloads.states[test.id] == nil)
+    let machine = try #require(library.machines.last)
+    #expect(machine.name == "Mine")
+    #expect(machine.installer == library.installers.appendingPathComponent("test-1.10.iso").path)
+    #expect(DiskSpace(machine.disk)?.size == 16 << 30)
+    #expect(started.map(\.id) == [machine.id])
+}
+
+@Test @MainActor func anImageThatDoesNotMatchItsChecksumIsThrownAway() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (listener, folder, _) = try await server(distribution(checksum: String(repeating: "0", count: 64)))
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.launch = { _, _ in Issue.record("nothing to start") }
+    library.downloads.trusts = { _ in true }
+    let test = installer(at: folder)
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    library.downloads.download(test, into: library)
+    try await settle(library.downloads)
+    guard case .failed = library.downloads.states[test.id] else {
+        Issue.record("accepted")
+        return
+    }
+    #expect(library.machines.isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: library.installers.path).isEmpty)
+}
+
+@Test @MainActor func checksumsAreNotTakenOverAPlainConnectionAndAnOfferCanBeTurnedDown() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (listener, folder, asked) = try await server(distribution())
+    defer { listener.cancel() }
+    let library = library(dir)
+    let test = installer(at: folder)
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    guard case .failed = library.downloads.states[test.id] else {
+        Issue.record("trusted http")
+        return
+    }
+    #expect(asked.withLock { $0 }.isEmpty)
+    library.downloads.trusts = { _ in true }
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    library.downloads.cancel(test)
+    #expect(library.downloads.states[test.id] == nil)
+}
+
+@Test func everyInstallerIsFetchedSecurelyAndHasAChecksum() {
+    #expect(Installer.all.allSatisfy { $0.folder.scheme == "https" && $0.sums != nil })
+    let alpine = Installer.all.first { $0.name.hasPrefix("Alpine") }!
+    let listing = #"<a href="alpine-standard-3.25.0-aarch64.iso">a</a> <a href="alpine-standard-3.25.0-aarch64.iso.sha256">b</a> <a href="alpine-virt-3.25.0-aarch64.iso">c</a> <a href="alpine-standard-3.26.0_rc1-aarch64.iso">d</a>"#
+    #expect(Installer.newest(in: listing, matching: alpine.pattern) == "alpine-standard-3.25.0-aarch64.iso")
+    #expect(Installer.newest(in: listing, matching: alpine.sums!) == "alpine-standard-3.25.0-aarch64.iso.sha256")
+}

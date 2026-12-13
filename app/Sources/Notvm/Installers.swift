@@ -11,19 +11,28 @@ struct Installer: Identifiable, Equatable, Sendable {
     let pattern: String
     /// Matches the name of the file in the folder that lists checksums, if there is one.
     let sums: String?
+    /// Roughly, to say before the server has been asked.
     let size: String
+
+    /// What a machine made with it is called.
+    var shortName: String { name.components(separatedBy: " (").first ?? name }
 
     static let all: [Installer] = [
         Installer(name: "Debian (network install)", system: .linux,
                   folder: URL(string: "https://cdimage.debian.org/debian-cd/current/arm64/iso-cd/")!,
-                  pattern: #"debian-[0-9.]+-arm64-netinst\.iso"#, sums: "SHA256SUMS", size: "about 0.8 GB"),
+                  pattern: #"debian-[0-9.]+-arm64-netinst\.iso"#, sums: "SHA256SUMS", size: "about 0.7 GB"),
         Installer(name: "Ubuntu Server 24.04 LTS", system: .linux,
                   folder: URL(string: "https://cdimage.ubuntu.com/releases/24.04/release/")!,
-                  pattern: #"ubuntu-[0-9.]+-live-server-arm64\.iso"#, sums: "SHA256SUMS", size: "about 2 GB"),
+                  pattern: #"ubuntu-[0-9.]+-live-server-arm64\.iso"#, sums: "SHA256SUMS", size: "about 4 GB"),
         Installer(name: "Fedora Server (network install)", system: .linux,
                   folder: URL(string: "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Server/aarch64/iso/")!,
                   pattern: #"Fedora-Server-netinst-aarch64-[0-9.-]+\.iso"#, sums: #"Fedora-Server-[0-9.-]+-aarch64-CHECKSUM"#,
-                  size: "about 1 GB"),
+                  size: "about 1.4 GB"),
+        // Alpine lists each image's checksum in a file of its own, beside it.
+        Installer(name: "Alpine Linux (standard)", system: .linux,
+                  folder: URL(string: "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/")!,
+                  pattern: #"alpine-standard-[0-9.]+-aarch64\.iso"#,
+                  sums: #"alpine-standard-[0-9.]+-aarch64\.iso\.sha256"#, size: "about 0.4 GB"),
     ]
 
     /// The newest macOS this Mac can run. Where it is comes from Apple's framework rather than a folder's listing, and
