@@ -329,9 +329,9 @@ private func arguments(_ machine: Machine) -> [String] {
     let args = arguments(machine)
     #expect(args.contains("--stealth"))
     #expect(!args.contains("--gpu") && !args.contains("--share-ro") && !args.contains("--balloon"))
-    // Not tried with Windows, which therefore keeps what it has.
     machine.system = .windows
-    #expect(!arguments(machine).contains("--stealth"))
+    #expect(arguments(machine).contains("--stealth"))
+    #expect(!arguments(machine).contains("--share-ro") && !arguments(machine).contains("--balloon"))
 }
 
 @Test func onlyWindowsIsGivenAClockOfLocalTime() {
