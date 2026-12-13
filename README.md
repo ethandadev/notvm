@@ -61,7 +61,7 @@ You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 
 <table>
 <tr>
 <td width="50%" valign="top"><b>Suspend it</b><br>Close a running machine and pick it up later with everything still open.</td>
-<td width="50%" valign="top"><b>Go back</b><br>Snapshot a disk before an update, or duplicate a whole machine.</td>
+<td width="50%" valign="top"><b>Go back</b><br>Snapshot a disk before an update, duplicate a whole machine, keep one as a template, or export it as one <code>.notvm</code> file for another Mac.</td>
 </tr>
 <tr>
 <td valign="top"><b>Fill the screen</b><br><kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>↩</kbd> hands over the display and the whole keyboard, ⌘Tab included. <a href="docs/immersive.md">Immersive mode</a></td>

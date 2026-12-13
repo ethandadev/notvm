@@ -287,7 +287,11 @@ final class Library {
     /// Run the notvm command line with `arguments`, away from the main thread. What it prints, or nil (and the
     /// problem shown) when it fails.
     private func tool(_ arguments: [String]) async -> String? {
-        let binary = binary
+        await run(binary, arguments)
+    }
+
+    /// Run `program` with `arguments`, away from the main thread. What it prints, or nil (and the problem shown).
+    private func run(_ binary: URL, _ arguments: [String]) async -> String? {
         let result: (Int32, String, String)? = await Task.detached {
             let process = Process()
             let output = Pipe(), errors = Pipe()
@@ -310,6 +314,86 @@ final class Library {
             return nil
         }
         return out
+    }
+
+    /// The name of the settings inside an exported machine.
+    nonisolated static let exportedSettings = "notvm-machine.json"
+
+    /// Put everything a machine is into one file that notvm on another Mac can open: its disk, what is kept beside it
+    /// (UEFI variables, TPM, a Mac's model files) and its settings. Empty parts of the disk stay empty in the file.
+    func export(_ machine: Machine, to file: URL) async {
+        guard !running.contains(machine.id), busy.insert(machine.id).inserted else { return }
+        defer { busy.remove(machine.id) }
+        let disk = URL(fileURLWithPath: machine.disk)
+        if disk.pathExtension == "ndisk", machine.system != .macos,
+           let info = await tool(["img", "info", disk.path]), info.contains("on top of") {
+            problem = String(localized: "This disk is kept on top of another image, which would be left behind. Duplicate the machine with “notvm img convert” first.")
+            return
+        }
+        var settings = machine
+        settings.disk = disk.lastPathComponent
+        // Files of this Mac's, which another has not got.
+        (settings.installer, settings.secondDisk, settings.share, settings.advanced.profile) = (nil, nil, nil, nil)
+        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("notvm-export-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: staging) }
+        do {
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+            try JSONEncoder().encode(settings).write(to: staging.appendingPathComponent(Self.exportedSettings))
+        } catch {
+            problem = error.localizedDescription
+            return
+        }
+        let folder = disk.deletingLastPathComponent()
+        let beside = ([".nvram", ".tpm"] + Self.macFiles).map { disk.lastPathComponent + $0 }
+            .filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        let arguments = ["-c", "-f", file.path, "-C", staging.path, Self.exportedSettings, "-C", folder.path,
+                         disk.lastPathComponent] + beside
+        if await run(URL(fileURLWithPath: "/usr/bin/tar"), arguments) == nil {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    /// A machine from a file that `export` made, with its files kept among the app's disks.
+    func importMachine(from file: URL) async -> UUID? {
+        try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
+        // On the same volume as where the files end up, so that moving them copies nothing.
+        let staging = disks.appendingPathComponent(".import-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        // tar refuses names that climb out of the folder or start at the root.
+        guard await run(URL(fileURLWithPath: "/usr/bin/tar"), ["-x", "-f", file.path, "-C", staging.path]) != nil else {
+            return nil
+        }
+        guard let data = try? Data(contentsOf: staging.appendingPathComponent(Self.exportedSettings)),
+              var machine = try? JSONDecoder().decode(Machine.self, from: data),
+              !machine.disk.isEmpty, !machine.disk.contains("/"), !machine.disk.hasPrefix("."),
+              FileManager.default.fileExists(atPath: staging.appendingPathComponent(machine.disk).path) else {
+            problem = String(localized: "\(file.lastPathComponent) is not a machine exported by notvm.")
+            return nil
+        }
+        machine.id = UUID()
+        let ending = URL(fileURLWithPath: machine.disk).pathExtension
+        let disk = disks.appendingPathComponent(machine.id.uuidString).appendingPathExtension(ending)
+        do {
+            for suffix in [""] + [".nvram", ".tpm"] + Self.macFiles {
+                let from = staging.appendingPathComponent(machine.disk + suffix)
+                if FileManager.default.fileExists(atPath: from.path) {
+                    try FileManager.default.moveItem(at: from, to: URL(fileURLWithPath: disk.path + suffix))
+                }
+            }
+        } catch {
+            problem = error.localizedDescription
+            return nil
+        }
+        machine.disk = disk.path
+        let names = Set(machines.map(\.name))
+        if names.contains(machine.name) {
+            machine.name = (2...).lazy.map { "\(machine.name) \($0)" }.first { !names.contains($0) } ?? machine.name
+        }
+        machine.startWithApp = nil
+        machines.append(machine)
+        save()
+        return machine.id
     }
 
     /// What is plugged into the Mac's USB ports, for handing to a machine.
@@ -492,7 +576,10 @@ final class Library {
         }
         var taken = false
         for url in files {
-            if ["iso", "ipsw"].contains(url.pathExtension.lowercased()) {
+            if url.pathExtension.lowercased() == "notvm" {
+                Task { if let id = await importMachine(from: url) { page = .machine(id) } }
+                taken = true
+            } else if ["iso", "ipsw"].contains(url.pathExtension.lowercased()) {
                 if keep(installer: url) != nil { taken = true }
             } else if let id = add(disk: url) {
                 page = .machine(id)

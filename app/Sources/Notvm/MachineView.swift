@@ -143,6 +143,9 @@ struct MachineView: View {
                             Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
                         }
                         .disabled(running || library.busy.contains(machine.id))
+                        Button("Export…") { exportMachine() }
+                            .disabled(running || library.busy.contains(machine.id))
+                            .help("Save the machine as one file, which notvm on another Mac can open")
                         Button("Remove…", role: .destructive) { library.removing = machine }
                             .disabled(running || library.busy.contains(machine.id))
                     }
@@ -428,6 +431,16 @@ struct MachineView: View {
 
     private func reveal(_ file: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([file])
+    }
+
+    /// Ask where to save the machine, then save it there as one file.
+    private func exportMachine() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(machine.name).notvm"
+        panel.allowedContentTypes = [.init(filenameExtension: "notvm") ?? .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let machine = machine
+        Task { await library.export(machine, to: url) }
     }
 
     private func attachment(

@@ -312,7 +312,12 @@ struct ContentView: View {
             }
         }
         .fileImporter(isPresented: $library.adding, allowedContentTypes: [.data, .diskImage]) { result in
-            if case .success(let url) = result, let id = library.add(disk: url) { library.page = .machine(id) }
+            guard case .success(let url) = result else { return }
+            if url.pathExtension.lowercased() == "notvm" {
+                Task { if let id = await library.importMachine(from: url) { library.page = .machine(id) } }
+            } else if let id = library.add(disk: url) {
+                library.page = .machine(id)
+            }
         }
         .sheet(isPresented: $library.creating) {
             NewMachineView { library.page = .machine($0) }

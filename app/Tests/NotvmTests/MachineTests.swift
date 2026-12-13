@@ -478,3 +478,42 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(library.problem?.contains("template") == true)
     #expect(!library.running.contains(machine.id))
 }
+
+@MainActor @Test func anExportedMachineOpensAsANewOne() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(getpid())")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let disk = dir.appendingPathComponent("arch.img")
+    // Mostly empty, as a disk is: the file stays small.
+    let handle = try FileHandle(forWritingTo: { FileManager.default.createFile(atPath: disk.path, contents: nil); return disk }())
+    try handle.truncate(atOffset: 1 << 30)
+    try handle.seek(toOffset: 1 << 29)
+    handle.write(Data("hello".utf8))
+    try handle.close()
+    try Data("variables".utf8).write(to: URL(fileURLWithPath: disk.path + ".nvram"))
+    let added = try #require(library.add(disk: disk))
+    var machine = try #require(library.machines.first { $0.id == added })
+    machine.share = "/Users/someone"
+    library.update(machine)
+    let file = dir.appendingPathComponent("Arch.notvm")
+    await library.export(machine, to: file)
+    #expect(library.problem == nil)
+    let exported = try #require(FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int)
+    #expect(exported < 1 << 20)
+    let id = try #require(await library.importMachine(from: file))
+    let copy = try #require(library.machines.first { $0.id == id })
+    #expect(copy.name == "\(machine.name) 2")
+    #expect(copy.share == nil)
+    #expect(copy.disk != disk.path)
+    #expect(DiskSpace(copy.disk)?.size == 1 << 30)
+    let read = try FileHandle(forReadingFrom: URL(fileURLWithPath: copy.disk))
+    try read.seek(toOffset: 1 << 29)
+    #expect(read.readData(ofLength: 5) == Data("hello".utf8))
+    #expect(try String(contentsOfFile: copy.disk + ".nvram", encoding: .utf8) == "variables")
+    // Anything else is refused, and leaves nothing behind.
+    let other = dir.appendingPathComponent("other.notvm")
+    try Data("not a machine".utf8).write(to: other)
+    #expect(await library.importMachine(from: other) == nil)
+}

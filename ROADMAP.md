@@ -100,7 +100,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Hot-plug disks
 - [x] ISO and CD drive (as a USB CD drive; the guest must be restarted to change discs)
 - [ ] Import `qcow2`, `vmdk` and raw images (partly: raw, and the `qcow2` cloud images that are fetched)
-- [ ] Export a VM as a single file
+- [x] Export a VM as a single file (Export… in the machine settings makes a `.notvm` file; drop it on the window to open it)
 - [ ] Disk encryption
 
 ## Networking
