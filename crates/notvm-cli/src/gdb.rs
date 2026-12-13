@@ -116,7 +116,9 @@ impl Decoder {
             0x03 => Some(Input::Interrupt),
             b'+' => Some(Input::Ack),
             b'-' => Some(Input::Nak),
-            _ => None,
+            // A debugger sends nothing else between packets. Something that does, such as an HTTP request a web page
+            // sent to the port, must not have the packets it carries obeyed.
+            _ => Some(Input::Invalid),
         }
     }
 }
@@ -599,13 +601,16 @@ pub fn listen(
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            if let Err(e) = connection(stream, &machine, &debugger, &*kill) {
+            let mut attached = false;
+            if let Err(e) = connection(stream, &machine, &debugger, &*kill, &mut attached) {
                 eprintln!("notvm: the debugger's connection: {e}\r");
             }
-            // However it ended, the machine runs on.
-            debugger.remove_all();
-            debugger.set_attached(false);
-            machine.debug_go(None);
+            // However a debugger's connection ended, the machine runs on.
+            if attached {
+                debugger.remove_all();
+                debugger.set_attached(false);
+                machine.debug_go(None);
+            }
         }
     });
     Ok(())
@@ -662,22 +667,43 @@ impl Wire {
             }
         }
     }
+
+    /// The next packet, acknowledged, or None if the connection closed. Interrupts are of no use while stopped.
+    fn packet(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        loop {
+            match self.next()? {
+                None => return Ok(None),
+                Some(Some(Input::Packet(packet))) => {
+                    if !self.no_ack {
+                        self.stream.write_all(b"+")?;
+                    }
+                    return Ok(Some(packet));
+                }
+                Some(_) => {}
+            }
+        }
+    }
 }
 
-fn connection(stream: TcpStream, machine: &Machine, debugger: &Arc<Debugger>, kill: &dyn Fn()) -> std::io::Result<()> {
+/// One connection. It is a debugger's, and `attached` is set, only once a well-formed packet has come: until then it
+/// could be anything that reached the port, and the machine runs on.
+fn connection(
+    stream: TcpStream,
+    machine: &Machine,
+    debugger: &Arc<Debugger>,
+    kill: &dyn Fn(),
+    attached: &mut bool,
+) -> std::io::Result<()> {
     stream.set_nodelay(true)?;
+    let mut wire = Wire { stream, decoder: Decoder::default(), last: Vec::new(), no_ack: false };
+    let Some(mut packet) = wire.packet()? else { return Ok(()) };
     debugger.set_attached(true);
+    *attached = true;
     stop(machine, debugger);
     let first = debugger.online().first().copied().unwrap_or(0);
     let mut session = Session::new(debugger.interrupted(first));
     let mut target = Live { debugger: debugger.clone(), cache: HashMap::new() };
-    let mut wire = Wire { stream, decoder: Decoder::default(), last: Vec::new(), no_ack: false };
     loop {
-        let Some(input) = wire.next()? else { return Ok(()) };
-        let Some(Input::Packet(packet)) = input else { continue };
-        if !wire.no_ack {
-            wire.stream.write_all(b"+")?;
-        }
         match session.handle(&mut target, &packet) {
             Action::Reply(packets) => {
                 for p in packets {
@@ -701,6 +727,8 @@ fn connection(stream: TcpStream, machine: &Machine, debugger: &Arc<Debugger>, ki
                 wire.send(&session.stop_reply())?;
             }
         }
+        let Some(next) = wire.packet()? else { return Ok(()) };
+        packet = next;
     }
 }
 
@@ -765,6 +793,9 @@ mod tests {
         assert_eq!(decode_all(&x), [Input::Packet(b"X10,2:#}".to_vec())]);
         // A packet cut short by another.
         assert_eq!(decode_all(b"$m1$g#67"), [Input::Packet(b"g".to_vec())]);
+        // Anything else between packets is not a debugger talking.
+        assert_eq!(decode_all(b"P"), [Input::Invalid]);
+        assert_eq!(decode_all(b"$g#67\n"), [Input::Packet(b"g".to_vec()), Input::Invalid]);
         // One that never ends is given up before it takes all memory.
         let mut d = Decoder::default();
         assert_eq!(d.push(b'$'), None);
@@ -926,6 +957,51 @@ mod tests {
         assert_eq!(ask(&mut s, &mut t, "D"), "Detach");
         assert_eq!(ask(&mut s, &mut t, "k"), "Kill");
         assert_eq!(ask(&mut s, &mut t, "vMustReplyEmpty"), "");
+    }
+
+    /// A machine with a debugger, which has no processors to stop, and a connection to the stub for it.
+    fn connect(send: &[u8]) -> (Arc<Debugger>, bool, std::io::Result<()>, Vec<u8>) {
+        let ram = Arc::new(notvm_core::mem::GuestRam::new(0x4000_0000, 1 << 20));
+        let machine = Machine::new(notvm_core::bus::Bus::default(), ram.clone(), Box::new(|| {}));
+        let debugger = Arc::new(Debugger::new(1, ram, false));
+        machine.attach_debugger(debugger.clone());
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client.write_all(send).unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let killed = std::cell::Cell::new(false);
+        let mut attached = false;
+        let ended = connection(stream, &machine, &debugger, &|| killed.set(true), &mut attached);
+        assert!(!killed.get(), "the machine was killed");
+        let mut answer = Vec::new();
+        // Closing with what was sent unread resets the connection, which is not the point here.
+        let _ = client.read_to_end(&mut answer);
+        (debugger, attached, ended, answer)
+    }
+
+    #[test]
+    fn what_is_not_a_debugger_is_not_obeyed_and_stops_nothing() {
+        // What a web page's fetch() sends, with packets in its body: `Qqemu.PhyMemMode:1`, a write, and a kill.
+        let mut http = b"POST / HTTP/1.1\r\nHost: 127.0.0.1:1234\r\nContent-Type: text/plain\r\n\r\n".to_vec();
+        for p in [&b"Qqemu.PhyMemMode:1"[..], b"M40001000,4:00000000", b"k"] {
+            http.extend(frame(p));
+        }
+        let (debugger, attached, ended, answer) = connect(&http);
+        assert_eq!(ended.unwrap_err().kind(), ErrorKind::InvalidData);
+        assert!(!attached && !debugger.is_attached() && !debugger.is_halted());
+        assert!(answer.is_empty());
+    }
+
+    #[test]
+    fn a_debugger_is_attached_by_its_first_packet() {
+        let (debugger, attached, ended, answer) = connect(b"+$?#3f");
+        assert!(ended.is_ok() && attached && debugger.is_attached() && debugger.is_halted());
+        assert!(answer.starts_with(b"+$T05thread:1;#"), "{}", String::from_utf8_lossy(&answer));
+        // Nothing comes of a connection that closes without a packet.
+        let (debugger, attached, ended, answer) = connect(b"+");
+        assert!(ended.is_ok() && !attached && !debugger.is_attached() && !debugger.is_halted());
+        assert!(answer.is_empty());
     }
 
     #[test]
