@@ -113,11 +113,18 @@ struct OnboardingView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             stage
+            // Once Make is pressed nothing is left to press: a hidden button, or its key, would close the welcome
+            // under the zoom and leave the New Machine form to open some other time.
             page
                 .id(step)
                 .transition(pageTransition)
                 .opacity(chromeShown)
-            chrome.opacity(chromeShown)
+                .allowsHitTesting(!zooming && !covering)
+                .disabled(zooming || covering)
+            chrome
+                .opacity(chromeShown)
+                .allowsHitTesting(!zooming && !covering)
+                .disabled(zooming || covering)
             if covering {
                 GuestScreenView(screen: GuestScreen(system: system, mode: .desktop), size: CGSize(width: 720, height: 540))
                     .transition(.opacity)
@@ -375,6 +382,7 @@ struct OnboardingView: View {
     }
 
     private func close() {
+        guard !zooming, !covering else { return }
         onboarded = true
         dismiss()
     }
