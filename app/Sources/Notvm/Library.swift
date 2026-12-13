@@ -29,17 +29,17 @@ final class Library {
     private(set) var busy: Set<UUID> = []
     var problem: String? {
         didSet {
-            guard let problem else {
-                crashReport = nil
-                return
-            }
+            // A report goes with the message it was set after, never with one that replaces it.
+            crashReport = nil
+            guard let problem else { return }
             // Read with: log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
             // The words can hold file names, which the system keeps out of the log unless it is asked for them.
             Self.log.error("\(problem, privacy: .private)")
             showMainWindow?()
         }
     }
-    /// The report notvm wrote when the machine of `problem` crashed, to show in the Finder.
+    /// The report notvm wrote when the machine of `problem` crashed, to show in the Finder. Set it after `problem`,
+    /// which clears it.
     var crashReport: URL?
     private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "library")
     /// Brings the main window back, which is where problems and questions are shown.
@@ -1055,16 +1055,16 @@ final class Library {
         if let machine = machines.first(where: { $0.id == id }), machine.isThrowaway {
             discard(machine)
             if !cut, status != 0 {
-                crashReport = Self.crashReport(in: consoles[id] ?? "")
                 problem = String(localized: "\(machine.name) stopped with an error and was thrown away. \(why ?? "")")
+                crashReport = Self.crashReport(in: consoles[id] ?? "")
             }
             return
         }
         if cut { return }
         if status != 0 {
             let name = machines.first { $0.id == id }?.name ?? "The machine"
-            crashReport = Self.crashReport(in: consoles[id] ?? "")
             problem = String(localized: "\(name) stopped with an error. ") + (why ?? String(localized: "Its console, at the bottom of its page, says why."))
+            crashReport = Self.crashReport(in: consoles[id] ?? "")
         }
     }
 

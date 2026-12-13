@@ -537,6 +537,23 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(await library.importMachine(from: other) == nil)
 }
 
+@Test @MainActor func aCrashReportIsOfferedOnlyWithTheMessageItCameWith() {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reports-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    // A library of its own, so that nothing of the user's is read.
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    library.problem = "A stopped with an error."
+    library.crashReport = URL(fileURLWithPath: "/reports/a-2026-12-13-101500.txt")
+    // Another message before the first is dismissed: the report of the first is not offered with it.
+    library.problem = "Could not start B."
+    #expect(library.crashReport == nil)
+    library.problem = "A stopped with an error."
+    library.crashReport = URL(fileURLWithPath: "/reports/a-2026-12-13-101500.txt")
+    library.problem = nil
+    #expect(library.crashReport == nil)
+}
+
 @Test func theCrashReportShownIsTheOneTheMachineSaidItWrote() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notvm-reports-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
