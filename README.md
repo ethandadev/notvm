@@ -29,7 +29,13 @@ Inside, the machine reports itself as a ThinkPad X1 Carbon (or a Dell, HP, ASUS,
 
 ## Getting started
 
-1. Open the `.dmg` and drag notvm into Applications.
+1. Open the `.dmg` and drag notvm into Applications, or install it with Homebrew, which also puts the `notvm`
+   command on your path:
+
+   ```bash
+   brew install --cask ethandadev/tap/notvm
+   ```
+
 2. Choose **Get an Installer** and pick Debian, Ubuntu Server, Fedora Server or Alpine. notvm shows how large the download is before fetching it.
 3. The installer starts in the machine's window; answer its questions there.
 
