@@ -16,10 +16,11 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
         }
 
         /* The host's power state, from the VMM (BATTERY_BASE in boot.rs). */
-        OperationRegion (PWRR, SystemMemory, 0x90010000, 0x18)
+        OperationRegion (PWRR, SystemMemory, 0x90010000, 0x20)
         Field (PWRR, DWordAcc, NoLock, Preserve)
         {
-            ACON, 32, STAT, 32, RCAP, 32, RATE, 32, VOLT, 32, PRES, 32
+            ACON, 32, STAT, 32, RCAP, 32, RATE, 32, VOLT, 32, PRES, 32,
+            TEMP, 32, FANR, 32
         }
 
         // The power button, reported the way a laptop's is: through the generic event device on interrupt 41.
@@ -105,16 +106,15 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
             {
                 Name (FSTS, Package () { Zero, Zero, Zero })
                 FSTS [1] = LEVL
-                If (LEVL == 40) { FSTS [2] = 2400 }
-                If (LEVL == 70) { FSTS [2] = 3600 }
-                If (LEVL == 100) { FSTS [2] = 5200 }
+                /* What the fan is turning at, which follows the load, and faster the higher the level asked for. */
+                If (LEVL) { FSTS [2] = FANR + ((LEVL - 40) * 45) }
                 Return (FSTS)
             }
         }
 
         ThermalZone (TZ00)
         {
-            Method (_TMP, 0, NotSerialized) { Return (3231) }
+            Method (_TMP, 0, NotSerialized) { Return (\_SB.TEMP) }
             Method (_CRT, 0, NotSerialized) { Return (3731) }
         }
 

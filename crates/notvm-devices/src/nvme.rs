@@ -9,6 +9,7 @@ use notvm_core::mem::GuestRam;
 use notvm_core::state::{damaged, Reader, Writer};
 use notvm_hv::Gic;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const PAGE: u64 = 4096;
 const LBA: u64 = 512;
@@ -53,6 +54,35 @@ struct Cq {
 
 const CC_SHN: u32 = 3 << 14;
 const CSTS_SHST_COMPLETE: u32 = 2 << 2;
+
+/// The SMART / health page of a drive that has been in use: a new one with no hours, no writes and a temperature
+/// of absolute zero is no drive at all. The numbers are this drive's own, and only ever grow.
+fn health_log(serial: &str, now: u64) -> Vec<u8> {
+    let own = serial.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    // A few hours of use a day, from before notvm first ran.
+    let since = now.saturating_sub(1_750_000_000) / 3600 / 5;
+    let hours = 300 + own % 1500 + since;
+    let cycles = 120 + (own >> 16) % 600 + since / 6;
+    let mut page = vec![0u8; 512];
+    let celsius = 34 + ((now / 90 + own) % 7) as u16;
+    page[1..3].copy_from_slice(&(273 + celsius).to_le_bytes());
+    page[3] = 100; // spare left
+    page[4] = 10; // and where to warn
+    page[5] = (hours / 900).min(100) as u8; // worn
+    for (at, value) in [
+        (32, hours * 41_000 + (own >> 8) % 90_000),  // thousands of sectors read
+        (48, hours * 27_000 + (own >> 24) % 90_000), // and written
+        (64, hours * 610_000),                       // read commands
+        (80, hours * 430_000),                       // write commands
+        (96, hours * 4),                             // minutes busy
+        (112, cycles),
+        (128, hours),
+        (144, 3 + own % 20), // power lost without warning
+    ] {
+        page[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    page
+}
 
 pub struct Nvme {
     cfg: PciConfig,
@@ -393,10 +423,17 @@ impl Nvme {
                 }
             }
             0x02 => {
-                // get log page: return zeroes
+                // get log page: health is page 2, the others are empty
                 let numd = ((cdw10 >> 16) & 0xfff) as usize + 1;
                 let len = (numd * 4).min(4096);
-                self.copy_to_guest(prp1, prp2, &vec![0u8; len]);
+                let mut page = if cdw10 & 0xff == 2 {
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+                    health_log(&self.serial, now.as_secs())
+                } else {
+                    Vec::new()
+                };
+                page.resize(len, 0);
+                self.copy_to_guest(prp1, prp2, &page);
                 (0, SC_OK, 0)
             }
             0x18 => (0, SC_OK, 0), // keep alive
@@ -450,6 +487,7 @@ impl Nvme {
         d[4..24].copy_from_slice(&Self::pad(&self.serial, 20));
         d[24..64].copy_from_slice(&Self::pad(&self.model, 40));
         d[64..72].copy_from_slice(&Self::pad("4B2QEXM7", 8));
+        d[73..76].copy_from_slice(&[0x38, 0x25, 0x00]); // Samsung's number with the IEEE
         d[77] = MDTS;
         d[78..80].copy_from_slice(&1u16.to_le_bytes()); // controller id
         d[80..84].copy_from_slice(&0x0001_0400u32.to_le_bytes()); // NVMe 1.4
@@ -656,6 +694,20 @@ impl PciFunction for Nvme {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_health_page_is_that_of_a_used_drive() {
+        let read = |page: &[u8], at: usize| u64::from_le_bytes(page[at..at + 8].try_into().unwrap());
+        let (then, later) =
+            (health_log("S4EVNM0R603821J", 1_800_000_000), health_log("S4EVNM0R603821J", 1_830_000_000));
+        let celsius = u16::from_le_bytes([then[1], then[2]]) - 273;
+        assert!((34..=40).contains(&celsius), "{celsius}");
+        assert!(read(&then, 128) > 300 && read(&then, 112) > 100);
+        for at in [32, 48, 112, 128] {
+            assert!(read(&later, at) > read(&then, at), "{at}");
+        }
+        assert_ne!(read(&then, 128), read(&health_log("S4EVNM0R000001J", 1_800_000_000), 128));
+    }
+
     use super::*;
     use std::fs::File;
     use std::os::unix::fs::FileExt;

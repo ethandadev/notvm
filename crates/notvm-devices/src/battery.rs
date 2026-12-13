@@ -4,7 +4,7 @@ use notvm_core::bus::Device;
 use notvm_core::state::{Reader, Writer};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Capacity the guest is told a full battery holds, in mWh. Matches `_BIF` in the DSDT.
 const FULL: u32 = 47820;
@@ -48,24 +48,76 @@ fn host_power() -> Option<Power> {
     parse(&String::from_utf8_lossy(&out.stdout))
 }
 
-pub struct Battery(Arc<Mutex<Power>>);
+/// How warm the processor is and how fast the fan turns, made up from how hard the guest is working: a sensor that
+/// never moves is not one.
+#[derive(Clone, Copy, Debug)]
+pub struct Cooling {
+    /// Degrees Celsius.
+    celsius: f64,
+    fan_rpm: u32,
+}
 
-impl Battery {
-    /// A battery that follows the host's, looked at every ten seconds.
-    pub fn of_host() -> Battery {
-        let power = Arc::new(Mutex::new(host_power().unwrap_or_default()));
-        let shared = power.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(10));
-            if let Some(p) = host_power() {
-                *shared.lock().unwrap() = p;
-            }
-        });
-        Battery(power)
+impl Default for Cooling {
+    fn default() -> Cooling {
+        Cooling { celsius: 39.0, fan_rpm: 2300 }
     }
 }
 
-/// The registers, one 32-bit word each: adapter, state, remaining mWh, rate mW, millivolts, battery present.
+impl Cooling {
+    /// Two seconds on. `load` is the share of its processors' time the guest used, `chance` any number.
+    pub fn step(&mut self, load: f64, chance: u32) {
+        let load = load.clamp(0.0, 1.0);
+        // Heat follows the work slowly, as a heat sink does, and no two readings are quite alike.
+        self.celsius += (38.0 + 47.0 * load - self.celsius) * 0.12;
+        self.celsius += f64::from(chance % 11) / 10.0 - 0.5;
+        self.celsius = self.celsius.clamp(34.0, 92.0);
+        let fan = 2300.0 + (self.celsius - 45.0).max(0.0) * 70.0;
+        self.fan_rpm = fan as u32 + (chance >> 8) % 60;
+    }
+}
+
+/// Processor time this process has used so far, which is the guest's and what it takes to run it.
+fn used() -> Duration {
+    // SAFETY: the call fills the structure it is given.
+    let usage = unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        libc::getrusage(libc::RUSAGE_SELF, &mut usage);
+        usage
+    };
+    let of = |t: libc::timeval| Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
+    of(usage.ru_utime) + of(usage.ru_stime)
+}
+
+pub struct Battery(Arc<Mutex<(Power, Cooling)>>);
+
+impl Battery {
+    /// A battery that follows the host's, looked at every ten seconds, and sensors that follow the load on a
+    /// machine of `cpus` processors.
+    pub fn of_host(cpus: u32) -> Battery {
+        let state = Arc::new(Mutex::new((host_power().unwrap_or_default(), Cooling::default())));
+        let shared = state.clone();
+        std::thread::spawn(move || {
+            let (mut before, mut at) = (used(), Instant::now());
+            for turn in 1u32.. {
+                std::thread::sleep(Duration::from_secs(2));
+                let (now, then) = (used(), Instant::now());
+                let load = (now - before).as_secs_f64() / (then - at).as_secs_f64() / f64::from(cpus.max(1));
+                (before, at) = (now, then);
+                let chance = then.elapsed().subsec_nanos() ^ now.subsec_micros().wrapping_mul(0x9e37_79b9);
+                shared.lock().unwrap().1.step(load, chance);
+                if turn % 5 == 0 {
+                    if let Some(p) = host_power() {
+                        shared.lock().unwrap().0 = p;
+                    }
+                }
+            }
+        });
+        Battery(state)
+    }
+}
+
+/// The registers, one 32-bit word each: adapter, state, remaining mWh, rate mW, millivolts, battery present,
+/// temperature in tenths of a kelvin, fan speed.
 fn register(p: Power, index: u64) -> u32 {
     match index {
         0 => p.on_ac as u32,
@@ -81,7 +133,12 @@ fn register(p: Power, index: u64) -> u32 {
 
 impl Device for Battery {
     fn read(&mut self, off: u64, _size: usize) -> u64 {
-        register(*self.0.lock().unwrap(), off / 4).into()
+        let (power, cooling) = *self.0.lock().unwrap();
+        match off / 4 {
+            6 => (2732.0 + cooling.celsius * 10.0) as u64,
+            7 => cooling.fan_rpm.into(),
+            index => register(power, index).into(),
+        }
     }
 
     fn write(&mut self, _off: u64, _size: usize, _val: u64) {}
@@ -98,6 +155,16 @@ impl Device for Battery {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_sensors_follow_the_load() {
+        let mut cooling = Cooling::default();
+        (0..60).for_each(|turn| cooling.step(1.0, turn * 7919));
+        let (hot, fast) = (cooling.celsius, cooling.fan_rpm);
+        (0..60).for_each(|turn| cooling.step(0.0, turn * 7919));
+        assert!(hot > 75.0 && cooling.celsius < 45.0, "{hot} then {}", cooling.celsius);
+        assert!(fast > 4000 && cooling.fan_rpm < 2700, "{fast} then {}", cooling.fan_rpm);
+    }
+
     use super::*;
 
     #[test]
