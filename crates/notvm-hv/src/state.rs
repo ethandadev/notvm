@@ -45,9 +45,17 @@ extern "C" {
     fn os_release(object: *mut c_void);
 }
 
+/// A vector register, V0 to V31.
+pub fn vector(vcpu: &Vcpu, reg: u32) -> Result<[u8; 16], HvError> {
+    let mut value = [0; 16];
+    // SAFETY: a vector register is 16 bytes, and `value` is that large.
+    check(unsafe { hv_vcpu_get_simd_fp_reg(vcpu.id(), reg, &mut value) }, "hv_vcpu_get_simd_fp_reg")?;
+    Ok(value)
+}
+
 /// `hv_vcpu_set_simd_fp_reg`, which takes the value itself in `q0`. Rust cannot yet pass a vector to C, so the call is
 /// made by hand.
-fn set_vector(vcpu: &Vcpu, reg: u32, value: &[u8; 16]) -> Result<(), HvError> {
+pub fn set_vector(vcpu: &Vcpu, reg: u32, value: &[u8; 16]) -> Result<(), HvError> {
     let result: u64;
     // SAFETY: the arguments go where the C calling convention puts them (x0, x1, q0), everything a C function may
     // change is declared changed, and `value` is 16 readable bytes.
@@ -87,9 +95,7 @@ impl CpuState {
         }
         let mut vectors = [[0; 16]; VECTORS];
         for (i, value) in vectors.iter_mut().enumerate() {
-            // SAFETY: a vector register is 16 bytes, and `value` is that large.
-            let r = unsafe { hv_vcpu_get_simd_fp_reg(vcpu.id(), i as u32, value) };
-            check(r, "hv_vcpu_get_simd_fp_reg")?;
+            *value = vector(vcpu, i as u32)?;
         }
         let system = SYSTEM.iter().chain(&TIMER).map(|&r| Ok((r, vcpu.get_sys_reg(r)?)));
         let interrupt = INTERRUPT.iter().map(|&r| {

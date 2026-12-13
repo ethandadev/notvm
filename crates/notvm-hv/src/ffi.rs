@@ -68,6 +68,11 @@ pub const HV_SYS_REG_SCTLR_EL1: u16 = 0xc080;
 pub const HV_SYS_REG_TTBR0_EL1: u16 = 0xc100;
 pub const HV_SYS_REG_TTBR1_EL1: u16 = 0xc101;
 pub const HV_SYS_REG_TCR_EL1: u16 = 0xc102;
+pub const HV_SYS_REG_MDSCR_EL1: u16 = 0x8012;
+pub const HV_SYS_REG_SP_EL0: u16 = 0xc208;
+pub const HV_SYS_REG_VBAR_EL1: u16 = 0xc600;
+pub const HV_SYS_REG_MAIR_EL1: u16 = 0xc510;
+pub const HV_SYS_REG_TPIDR_EL1: u16 = 0xc684;
 
 #[link(name = "Hypervisor", kind = "framework")]
 extern "C" {
@@ -75,6 +80,7 @@ extern "C" {
     pub fn hv_vcpu_set_vtimer_offset(vcpu: hv_vcpu_t, offset: u64) -> hv_return_t;
     pub fn hv_vcpus_exit(vcpus: *const hv_vcpu_t, count: u32) -> hv_return_t;
     pub fn hv_vcpu_get_sys_reg(vcpu: hv_vcpu_t, reg: u16, value: *mut u64) -> hv_return_t;
+    pub fn hv_vcpu_set_trap_debug_exceptions(vcpu: hv_vcpu_t, value: bool) -> hv_return_t;
 
     // GICv3 (macOS 15+)
     pub fn hv_gic_config_create() -> *mut core::ffi::c_void;

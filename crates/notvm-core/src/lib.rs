@@ -3,6 +3,7 @@ pub mod acpi;
 pub mod boot;
 pub mod bus;
 pub mod cpus;
+pub mod debug;
 pub mod emulate;
 pub mod fb;
 pub mod fdt;
