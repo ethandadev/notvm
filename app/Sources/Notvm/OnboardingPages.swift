@@ -241,10 +241,9 @@ struct HabitsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        // The headline first, at the top as on every other step; then the stage, a menu bar over a smaller laptop,
+        // where the menu and the notification play; then the switches, clear of the buttons below.
         ZStack(alignment: .top) {
-            MockMenuBar(showsItem: menuBar, peeking: peeking, machine: machine)
-                .padding(.top, 52)
-                .dropsIn()
             VStack(spacing: 4) {
                 RisingHeadline(lines: [String(localized: "Make it feel at home.")], size: 30, tracking: -0.9, delay: 0.05)
                     .foregroundStyle(Ink.primary(scheme))
@@ -254,8 +253,10 @@ struct HabitsPage: View {
                     .foregroundStyle(Ink.muted(scheme))
                     .unblurs(delay: 0.15)
             }
-            // Under the laptop, so that the menu and the notification have the top of the stage to themselves.
-            .padding(.top, 272)
+            .padding(.top, 50)
+            MockMenuBar(showsItem: menuBar, peeking: peeking, machine: machine)
+                .padding(.top, 116)
+                .dropsIn()
             GlassEffectContainer {
                 VStack(spacing: 0) {
                     HabitRow(symbol: "menubar.rectangle", title: String(localized: "Show machines in the menu bar"),
@@ -277,10 +278,10 @@ struct HabitsPage: View {
                 .welcomeGlass(.rect(cornerRadius: 16))
             }
             .frame(width: 480)
-            .padding(.top, 340)
+            .padding(.top, 318)
             if banner {
                 MockNotification(machine: machine)
-                    .padding(.top, 84)
+                    .padding(.top, 148)
                     .padding(.trailing, 22)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .transition(reduceMotion ? .opacity : .offset(x: 260).combined(with: .opacity))

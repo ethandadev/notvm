@@ -256,7 +256,7 @@ struct OnboardingView: View {
             asleep
                 ? LaptopPose(opening: 0, pitch: -28, yaw: -20, width: 280, x: 360, y: 126, lift: -10)
                 : LaptopPose(width: 280, x: 360, y: 218)
-        case .habits: LaptopPose(width: 200, x: 360, y: 152)
+        case .habits: LaptopPose(width: 172, x: 360, y: 204)
         case .ready: zooming ? zoomed : LaptopPose(width: 240, x: 360, y: 318)
         }
     }
