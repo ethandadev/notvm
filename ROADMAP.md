@@ -16,6 +16,31 @@ Where it stands: 3D is experimental and for Linux only; Windows draws in softwar
 its own for ARM, which is the largest piece of this. A fast GPU on a Mac has to be a virtual device, so a machine
 using one can tell; hiding it and speeding it up pull against each other, and that trade-off has to be worked out.
 
+## Then: usable every day
+
+Fixes first, in this order:
+
+1. Clipboard both ways (today only text from the Mac can be pasted).
+2. A screen that follows the window, sharp on Retina.
+3. Trackpad and keyboard: smooth scrolling, pinch to zoom, non-US layouts.
+4. Windows proven in daily use; little beyond installing it has been tested.
+
+Features worth showing people:
+
+- One-click machines: pick a system and it installs itself.
+- Try it safely: drag an installer onto notvm and it opens in a throwaway machine.
+- Its own identity: choosing which laptop a machine believes it is.
+
+## Then: getting people to use it
+
+For privacy, testing and tinkering, not for getting past exam monitoring or game anti-cheat.
+
+- A 30-second video: resume a desktop, fill the screen, show it reporting itself as a ThinkPad.
+- The engineering story: a virtual machine written from scratch in Rust, and the bugs behind it.
+- Post where Mac and Linux users are, with an honest list of limits.
+- A Homebrew tap, for an easy install.
+- A few real testers first, including a Mac that never had Homebrew.
+
 ## Graphics and display
 
 - [ ] 3D acceleration: guest OpenGL and Vulkan drawn by the Mac's GPU (partly: OpenGL with `NOTVM_3D=1`, no Vulkan)
