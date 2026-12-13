@@ -13,6 +13,8 @@ struct OnboardingView: View {
     @AppStorage(Settings.menuBar) private var menuBar = true
     @AppStorage(Settings.keepAwake) private var keepAwake = false
     @AppStorage(Settings.notify) private var notify = true
+    /// Asks for the New Machine form once this sheet has gone.
+    var onMake: () -> Void = {}
 
     private enum Step: Int, CaseIterable { case welcome, tour, system, settings, ready }
     @State private var step = Step.welcome
@@ -59,8 +61,8 @@ struct OnboardingView: View {
     private func finish(creating: Bool) {
         onboarded = true
         library.preferredSystem = system
+        if creating { onMake() }
         dismiss()
-        if creating { library.creating = true }
     }
 
     @ViewBuilder

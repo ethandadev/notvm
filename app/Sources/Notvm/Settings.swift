@@ -9,11 +9,21 @@ enum Settings {
     static let cpus = "newMachineCPUs"
     static let memory = "newMachineMemory"
     static let disk = "newMachineDisk"
+    /// The laptop new Linux and Windows machines pass for: an id from `Model.all`, or empty for notvm's own ThinkPad.
+    static let model = "newMachineModel"
 
     /// What a new machine gets: what was chosen, or what suits this Mac.
     static var newCPUs: Int { chosen(cpus, or: Machine.defaultCPUs, in: 1...ProcessInfo.processInfo.processorCount) }
     static var newMemory: Int { chosen(memory, or: Machine.defaultMemoryGB, in: 2...max(2, Machine.mostMemoryGB)) }
     static var newDisk: Int { chosen(disk, or: 64, in: 16...1024) }
+    /// The laptop a new machine passes for, or nil for the ThinkPad that every machine is without being told.
+    static var newModel: String? { knownModel(UserDefaults.standard.string(forKey: model)) }
+
+    /// The id itself when it is one of `Model.all`. An id from an older or newer version of the app reads as nil, so
+    /// that a machine is never given names the app cannot write out.
+    static func knownModel(_ id: String?) -> String? {
+        Model.all.contains { $0.id == id } ? id : nil
+    }
 
     private static func chosen(_ key: String, or usual: Int, in range: ClosedRange<Int>) -> Int {
         let value = UserDefaults.standard.integer(forKey: key)
@@ -30,6 +40,7 @@ struct SettingsView: View {
     @AppStorage(Settings.cpus) private var cpus = 0
     @AppStorage(Settings.memory) private var memory = 0
     @AppStorage(Settings.disk) private var disk = 0
+    @AppStorage(Settings.model) private var model = ""
     @State private var atLogin = SMAppService.mainApp.status
     @State private var loginProblem: String?
 
@@ -44,6 +55,11 @@ struct SettingsView: View {
                 }
                 Stepper(value: shown($disk, Settings.newDisk), in: 16...1024, step: 16) {
                     LabeledContent("Disk size", value: "\(Settings.newDisk) GB")
+                }
+                // The same choices as a machine's Names, which can change it for any one machine later.
+                Picker("Laptop model", selection: $model) {
+                    Text("ThinkPad X1 Carbon").tag("")
+                    ForEach(Model.all) { Text($0.id).tag($0.id) }
                 }
             }
             Toggle("Open notvm when you log in", isOn: openAtLogin)

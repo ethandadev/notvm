@@ -15,7 +15,7 @@ struct NotvmApp: App {
                 .environment(library)
                 .environment(wifi)
                 .environment(bluetooth)
-                .frame(minWidth: 780, minHeight: 520)
+                .frame(minWidth: 780, minHeight: 600)
                 .onAppear { delegate.library = library }
                 .onOpenURL { url in if let link = MachineLink(url) { library.follow(link) } }
         }
@@ -122,7 +122,11 @@ struct MachineCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .help) {
-            Button("Welcome to notvm") { NotificationCenter.default.post(name: .welcome, object: nil) }
+            Button("Welcome to notvm") {
+                // The welcome is a sheet on the main window, so there has to be one for it to open on.
+                openWindow(id: "main")
+                NotificationCenter.default.post(name: .welcome, object: nil)
+            }
         }
         CommandGroup(before: .toolbar) {
             Button("Command Palette…") {
@@ -209,6 +213,8 @@ struct ContentView: View {
     @Environment(Library.self) private var library
     @AppStorage(Settings.onboarded) private var onboarded = false
     @State private var welcoming = false
+    /// Set by the welcome's last button. The form opens only once the welcome has gone, as one sheet after another.
+    @State private var makeAfterWelcome = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -287,7 +293,14 @@ struct ContentView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .welcome)) { _ in welcoming = true }
-        .sheet(isPresented: $welcoming) { OnboardingView() }
+        .sheet(isPresented: $welcoming, onDismiss: {
+            if makeAfterWelcome {
+                makeAfterWelcome = false
+                library.creating = true
+            }
+        }) {
+            OnboardingView(onMake: { makeAfterWelcome = true })
+        }
         .dropDestination(for: URL.self) { urls, _ in
             library.accept(urls)
         }
