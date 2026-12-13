@@ -887,4 +887,144 @@ mod tests {
         }
         std::fs::remove_file(&path).unwrap();
     }
+
+    /// Commands that make sense, mostly, with queues, block ranges and PRPs (lists included) that may not.
+    #[test]
+    fn survives_any_command() {
+        use crate::fuzz::{Rng, BASE, SIZE};
+        let path = std::env::temp_dir().join(format!("notvm-nvme-commands-{}", std::process::id()));
+        // Admin queues at the start of memory, out of the way of the rest.
+        let (asq, acq) = (BASE, BASE + 0x1000);
+        for seed in 0..100 {
+            let mut rng = Rng::new(seed);
+            let ram = rng.ram();
+            let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+            let mut n = Nvme::new(ram.clone(), disk, 40, |_, _| (), "model", "serial", 8 << 20).unwrap();
+            let blocks = n.blocks;
+            n.bar_write(0, 0x24, 4, 0x003f_003f);
+            n.bar_write(0, 0x28, 8, asq);
+            n.bar_write(0, 0x30, 8, acq);
+            n.bar_write(0, 0x14, 4, 0x0046_0001);
+            // A queue's place: inside memory, mostly, clear of the admin queues, and now and then anywhere.
+            let place = |rng: &mut Rng| {
+                if rng.below(8) == 0 {
+                    rng.value()
+                } else {
+                    BASE + 0x2000 + (rng.below(SIZE as u64 - 0x2000) & !0xfff)
+                }
+            };
+            // A block number near either end of the disk, or anything at all.
+            let lba = |rng: &mut Rng| match rng.below(4) {
+                0 => rng.below(64),
+                1 => blocks - rng.below(64),
+                2 => rng.value(),
+                _ => rng.below(blocks),
+            };
+            // Where data goes: in memory, mostly, at the start of a page or anywhere in one.
+            let buffer = |rng: &mut Rng| {
+                let at = BASE + rng.below(SIZE as u64);
+                match rng.below(4) {
+                    0 => rng.value(),
+                    1 => at,
+                    _ => at & !0xfff,
+                }
+            };
+            for _ in 0..200 {
+                let (mut prp1, mut prp2) = (buffer(&mut rng), buffer(&mut rng));
+                if rng.below(4) == 0 {
+                    // A PRP list of pages, the last entry of each list page leading on to another such list.
+                    prp2 = place(&mut rng);
+                    let mut list = prp2;
+                    for _ in 0..rng.below(3) {
+                        if !ram.contains(list, 4096) {
+                            break;
+                        }
+                        for i in 0..512 {
+                            ram.write(list + i * 8, &buffer(&mut rng).to_le_bytes());
+                        }
+                        let next = place(&mut rng);
+                        ram.write(list + 511 * 8, &next.to_le_bytes());
+                        list = next;
+                    }
+                }
+                let active = |queues: &[bool]| {
+                    let ids: Vec<usize> = (1..MAX_QUEUES).filter(|&i| queues[i]).collect();
+                    move |rng: &mut Rng| match ids.len() {
+                        0 => 1 + rng.below(MAX_QUEUES as u64 - 1) as usize,
+                        n => ids[rng.below(n as u64) as usize],
+                    }
+                };
+                let some_sq = active(&n.sqs.map(|q| q.active));
+                let some_cq = active(&n.cqs.map(|q| q.active));
+                let q = match rng.below(6) {
+                    0 | 1 => 0,
+                    2 => 1 + rng.below(MAX_QUEUES as u64) as usize,
+                    _ => some_sq(&mut rng),
+                };
+                let mut cmd = [0u8; 64];
+                let mut put = |dw: usize, v: u32| cmd[dw * 4..dw * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                put(1, if rng.below(8) == 0 { rng.value() as u32 } else { 1 });
+                if q == 0 {
+                    let ops = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x08, 0x09, 0x0a, 0x0c, 0x18, 0x7f];
+                    let op = ops[rng.below(ops.len() as u64) as usize];
+                    let qid = rng.below(MAX_QUEUES as u64 + 2) as u32;
+                    let qsize = if rng.below(4) == 0 { rng.value() as u32 } else { rng.below(64) as u32 };
+                    match op {
+                        0x01 | 0x05 => {
+                            prp1 = place(&mut rng);
+                            put(10, qid | qsize << 16);
+                            let cq = if rng.below(4) == 0 {
+                                rng.below(MAX_QUEUES as u64 + 2) as usize
+                            } else {
+                                some_cq(&mut rng)
+                            };
+                            put(11, (cq as u32) << 16 | rng.below(4) as u32);
+                        }
+                        _ => {
+                            put(10, if rng.below(2) == 0 { qid } else { rng.value() as u32 });
+                            put(11, rng.value() as u32);
+                        }
+                    }
+                    put(0, op);
+                } else {
+                    let ops = [0x00, 0x01, 0x02, 0x01, 0x02, 0x09, 0x55];
+                    let op = ops[rng.below(ops.len() as u64) as usize];
+                    put(0, op);
+                    let slba = lba(&mut rng);
+                    put(10, slba as u32);
+                    put(11, (slba >> 32) as u32);
+                    // Mostly a few blocks, sometimes up to the largest count there is.
+                    let nlb = if rng.below(8) == 0 { rng.below(1 << 16) } else { rng.below(20) } as u32;
+                    put(12, nlb | if rng.below(16) == 0 { FUA } else { 0 });
+                    if op == 0x09 {
+                        put(10, rng.below(256) as u32);
+                        put(11, rng.below(8) as u32);
+                    }
+                }
+                put(6, prp1 as u32);
+                put(7, (prp1 >> 32) as u32);
+                put(8, prp2 as u32);
+                put(9, (prp2 >> 32) as u32);
+                cmd[2] = rng.below(256) as u8;
+                // Into the queue's next slot, if that is anywhere, and ring its doorbell.
+                let q = q.min(MAX_QUEUES - 1);
+                let sq = n.sqs[q];
+                let slot = sq.base.wrapping_add(sq.tail as u64 * 64);
+                if sq.active && ram.contains(slot, 64) {
+                    ram.write(slot, &cmd);
+                }
+                let tail = if rng.below(16) == 0 { rng.value() } else { (sq.tail as u64 + 1) % sq.size.max(1) as u64 };
+                n.bar_write(0, 0x1000 + q as u64 * 8, 4, tail);
+                // Take completions now and then, or not.
+                if rng.below(4) == 0 {
+                    let cq = rng.below(MAX_QUEUES as u64);
+                    n.bar_write(0, 0x1000 + cq * 8 + 4, 4, rng.below(64));
+                }
+                if rng.below(64) == 0 {
+                    n.bar_write(0, rng.below(0x40) & !3, 4, rng.value());
+                }
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
 }
