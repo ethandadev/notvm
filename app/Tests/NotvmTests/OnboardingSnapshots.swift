@@ -52,6 +52,9 @@ struct OnboardingSnapshots {
         Shot(name: "17-suspend-windows", step: .suspend, system: .windows, installer: nil),
         Shot(name: "18-suspend-macos", step: .suspend, system: .macos, installer: Installer.macos.id),
         Shot(name: "19-system-custom", step: .system, system: .custom, installer: nil),
+        // A button as long as some languages make it, which the marks rise above rather than crowd.
+        Shot(name: "20-ready-crowded", step: .ready, preset: .init(primary: "Eine Maschine mit Windows 11 erstellen"),
+             system: .windows, installer: nil),
     ]
 
     @Test func renderEveryStep() throws {

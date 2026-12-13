@@ -29,6 +29,8 @@ struct OnboardingView: View {
         var zoomed = false
         /// The zoom's last frame, where the full-size screen has taken the laptop's place.
         var covered = false
+        /// The last step's button, worded as a long translation might word it, to see the footer bear it.
+        var primary: String?
     }
 
     /// How the suspend button has last been used.
@@ -79,6 +81,7 @@ struct OnboardingView: View {
     @State private var scenes: [Habit: Task<Void, Never>] = [:]
     @State private var entrance: Task<Void, Never>?
     private let restingRow: Int?
+    private let presetPrimary: String?
 
     init(onMake: @escaping () -> Void = {}, step: Step = .hello, preset: Preset = Preset()) {
         self.onMake = onMake
@@ -95,6 +98,7 @@ struct OnboardingView: View {
         _chromeShown = State(initialValue: preset.zoomed || preset.covered ? 0 : 1)
         _auroraShown = State(initialValue: preset.zoomed || preset.covered || step == .hello ? 0 : 1)
         restingRow = preset.lensRow
+        presetPrimary = preset.primary
     }
 
     /// Where the laptop stands and whether it is shut, which under Reduce Motion is what makes it a new laptop.
@@ -240,7 +244,7 @@ struct OnboardingView: View {
     private var primaryTitle: String {
         switch step {
         case .hello: String(localized: "Show Me")
-        case .ready: Self.primaryTitle(system: system, pick: currentPick)
+        case .ready: presetPrimary ?? Self.primaryTitle(system: system, pick: currentPick)
         default: String(localized: "Continue")
         }
     }
@@ -560,22 +564,21 @@ struct OnboardingFooter: View {
     let next: () -> Void
     var notNow: (() -> Void)?
     var magnetic = false
-    @State private var width = 0.0
-    @State private var trailing = 0.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button("Back", action: back)
-                .welcomeButton(.glass)
-                .controlSize(.large)
-                .keyboardShortcut("[", modifiers: .command)
-                .opacity(step == .hello ? 0 : 1)
-                .disabled(step == .hello)
-            Spacer()
-            HStack(spacing: 14) {
+        FooterLayout {
+            // The quiet ways out on the leading side, and only the way on at the trailing, so that the marks between
+            // them stand alone in the middle.
+            HStack(spacing: 18) {
+                Button("Back", action: back)
+                    .welcomeButton(.glass)
+                    .controlSize(.large)
+                    .keyboardShortcut("[", modifiers: .command)
+                    .opacity(step == .hello ? 0 : 1)
+                    .disabled(step == .hello)
                 if let notNow {
                     // As quiet as Skip on the steps before, whose place it takes.
                     Button("Not Now", action: notNow)
@@ -585,28 +588,18 @@ struct OnboardingFooter: View {
                         .keyboardShortcut(.cancelAction)
                         .transition(.opacity)
                 }
-                Group {
-                    if magnetic {
-                        primaryButton.magnet()
-                    } else {
-                        primaryButton
-                    }
+            }
+            StepMarks(current: step)
+            Group {
+                if magnetic {
+                    primaryButton.magnet()
+                } else {
+                    primaryButton
                 }
             }
-            .onGeometryChange(for: Double.self) { $0.size.width } action: { trailing = $0 }
-        }
-        .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
-        // Laid over the row rather than in it, so that the marks stay in the middle of the welcome whatever the widths
-        // of the buttons on either side. Where a long button would reach them, they move up above the buttons instead.
-        .overlay {
-            StepMarks(current: step)
-                .offset(y: crowded ? -26 : 0)
         }
         .animation(reduceMotion ? nil : .flow, value: step)
-    }
-
-    private var crowded: Bool {
-        width > 0 && width / 2 + StepMarks.width / 2 + 12 > width - trailing
+        .animation(reduceMotion ? nil : .flow, value: primary)
     }
 
     private var primaryButton: some View {
@@ -619,14 +612,43 @@ struct OnboardingFooter: View {
     }
 }
 
+/// Lays out the footer's three parts: the leading buttons, the step marks in the very middle, and the trailing
+/// button. The marks keep `clearance` from the buttons on either side; where a long button, in some language, would
+/// come nearer, they rise to sit above the buttons instead, still in the middle, and move there as any change does.
+struct FooterLayout: Layout {
+    static let clearance = 32.0
+    /// How far above the middle of the row the marks sit when they rise.
+    static let lift = 30.0
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let width = proposal.width ?? sizes.reduce(0) { $0 + $1.width } + 2 * Self.clearance
+        return CGSize(width: width, height: proposal.height ?? (sizes.map(\.height).max() ?? 0))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let (leading, marks, trailing) = (subviews[0], subviews[1], subviews[2])
+        let sizes = [leading, marks, trailing].map { $0.sizeThatFits(.unspecified) }
+        leading.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        trailing.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+        let rises = Self.crowded(width: bounds.width, leading: sizes[0].width, marks: sizes[1].width,
+                                 trailing: sizes[2].width)
+        marks.place(at: CGPoint(x: bounds.midX, y: bounds.midY - (rises ? Self.lift : 0)), anchor: .center,
+                    proposal: .unspecified)
+    }
+
+    /// Whether either side would come within `clearance` of the marks, were they in the row.
+    static func crowded(width: Double, leading: Double, marks: Double, trailing: Double) -> Bool {
+        let room = (width - marks) / 2 - clearance
+        return leading > room || trailing > room
+    }
+}
+
 /// Six marks, one for each step: the current one long and tinted, the ones passed darker than the ones to come.
 struct StepMarks: View {
     let current: OnboardingView.Step
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// How wide the six marks are together, with the current one long.
-    static let width = 22.0 + 7 * Double(OnboardingView.Step.allCases.count - 1)
-        + 6 * Double(OnboardingView.Step.allCases.count - 1)
 
     var body: some View {
         HStack(spacing: 6) {

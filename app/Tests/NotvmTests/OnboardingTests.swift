@@ -138,3 +138,12 @@ import Testing
         #expect(unpadded.contains("\"\(name)\""), "\(name)")
     }
 }
+
+@Test func theStepMarksRiseOnlyWhenAButtonWouldCrowdThem() {
+    // The footer is 680 points wide and the marks 87; Back and Not Now take about 140, and the longest English
+    // button about 210.
+    #expect(!FooterLayout.crowded(width: 680, leading: 140, marks: 87, trailing: 210))
+    #expect(!FooterLayout.crowded(width: 680, leading: 140, marks: 87, trailing: 260))
+    #expect(FooterLayout.crowded(width: 680, leading: 140, marks: 87, trailing: 300))
+    #expect(FooterLayout.crowded(width: 680, leading: 300, marks: 87, trailing: 120))
+}
