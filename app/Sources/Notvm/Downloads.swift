@@ -56,7 +56,7 @@ final class Downloads {
                 let machine = library.machines.first(where: { $0.id == id }) else { return }
             // Show the new machine, unless the user has since gone to look at something else.
             if library.page == .installers { library.page = .machine(id) }
-            library.launch(library, machine)
+            _ = library.launch(library, machine)
         }
     }
 

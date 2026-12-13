@@ -61,6 +61,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var clipboard: Bool?
     /// Run on a copy of the disk that is thrown away at power off.
     var disposable: Bool?
+    /// Made to try an image in: deleted, with its disk, once it powers off.
+    var throwaway: Bool?
     /// Let Linux give memory it has freed back to the Mac.
     var returnMemory: Bool?
     /// Give the machine a mouse, which has to be captured, rather than a pointer that follows the Mac's.
@@ -129,6 +131,9 @@ struct Machine: Identifiable, Codable, Equatable {
         get { custom ?? Hardware() }
         set { custom = newValue }
     }
+
+    /// Turning off the throwing away of changes keeps the machine too.
+    var isThrowaway: Bool { throwaway == true && disposable == true }
 
     var hasUSB: Bool { system != .macos && (system != .custom || hardware.usb) }
 

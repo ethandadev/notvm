@@ -4,10 +4,16 @@
     "%@ (not connected)" : {
 
     },
+    "%@ did not answer over a secure connection." : {
+
+    },
     "%@ did not answer." : {
 
     },
     "%@ does not answer. Force Stop cuts its power." : {
+
+    },
+    "%@ is a packed disk image, not an installer." : {
 
     },
     "%@ is already in use." : {
@@ -22,6 +28,16 @@
     "%@ is not a raw disk image. notvm uses .img, .raw and .ndisk files; other kinds, such as qcow2 or VMDK, have to be converted first." : {
 
     },
+    "%@ stopped with an error and was thrown away. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ stopped with an error and was thrown away. %2$@"
+          }
+        }
+      }
+    },
     "%@ stopped with an error. " : {
 
     },
@@ -34,6 +50,19 @@
           }
         }
       }
+    },
+    "%@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$@"
+          }
+        }
+      }
+    },
+    "%@, already downloaded" : {
+
     },
     "%@: %@." : {
       "localizations" : {
@@ -97,6 +126,12 @@
     "A snapshot of a suspended machine holds its disk only, as after cutting the power." : {
 
     },
+    "A throwaway machine starts with an empty disk and a copy of this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Used as a disk instead, the file itself is written to." : {
+
+    },
+    "A throwaway machine starts with an empty disk and this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Your file is not changed." : {
+
+    },
     "Add a machine" : {
 
     },
@@ -112,7 +147,10 @@
     "Allowed" : {
 
     },
-    "An arm64 .iso. The disk takes up space on the Mac only as the machine fills it." : {
+    "Already downloading. Get an Installer shows how far it is." : {
+
+    },
+    "An arm64 .iso. Windows has no lasting download address, so bring your own Windows image. The disk takes up space on the Mac only as the machine fills it." : {
 
     },
     "Anything not saved inside the machine is lost. This cannot be undone." : {
@@ -179,6 +217,9 @@
 
     },
     "Copying the disk…" : {
+
+    },
+    "Could not copy the image: %@" : {
 
     },
     "Could not discard the saved state: %@" : {
@@ -267,7 +308,10 @@
     "Display and sound" : {
 
     },
-    "Download and Make a Machine" : {
+    "Download" : {
+
+    },
+    "Download and Install" : {
 
     },
     "Download limit" : {
@@ -288,7 +332,10 @@
     "Extras" : {
 
     },
-    "Fetched from the distribution's own server, checked against its published checksum where it gives one, and made into a machine ready to install." : {
+    "Fetched from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once." : {
+
+    },
+    "Fetched from the distribution's own server and checked against its published checksum. notvm then makes a machine and starts the installer in its window, where you answer its questions: it does not install unattended." : {
 
     },
     "Fill the display. %@ brings the Mac back." : {
@@ -303,10 +350,19 @@
     "Freeze a machine, with its clock, and resume it where it was." : {
 
     },
+    "From my own image" : {
+
+    },
     "From the hardware profile" : {
 
     },
     "From the model" : {
+
+    },
+    "Get %@" : {
+
+    },
+    "Get…" : {
 
     },
     "GPU" : {
@@ -363,6 +419,9 @@
     "In the machine, open a terminal, press Command+V and Return, then restart it." : {
 
     },
+    "Install" : {
+
+    },
     "Installer image" : {
 
     },
@@ -396,6 +455,9 @@
     "Live pictures of every running machine, in the app and the menu bar." : {
 
     },
+    "Look Again" : {
+
+    },
     "MAC address" : {
 
     },
@@ -408,7 +470,13 @@
     "Machines are running" : {
 
     },
+    "Made to try an image: deleted, disk and all, when it powers off. Turning this off keeps the machine, but not what was done before its next start." : {
+
+    },
     "Make a Machine" : {
+
+    },
+    "Make a Machine to Keep" : {
 
     },
     "Make a new machine, or drop a disk image or an installer here." : {
@@ -723,6 +791,9 @@
     "The image is no longer where it was. Try the distribution's own page." : {
 
     },
+    "The installer opens in the machine's window, where you answer its questions." : {
+
+    },
     "The list of machines at %@ is damaged and could not be moved aside: %@ Changes will not be saved." : {
       "localizations" : {
         "en" : {
@@ -775,6 +846,15 @@
     "Try Again" : {
 
     },
+    "Try It in a Throwaway Machine" : {
+
+    },
+    "Try “%@” in a throwaway machine?" : {
+
+    },
+    "Trying %@" : {
+
+    },
     "Type Clipboard" : {
 
     },
@@ -800,6 +880,9 @@
 
     },
     "Use an Existing Disk…" : {
+
+    },
+    "Use It as a Machine's Disk" : {
 
     },
     "Vulkan (experimental, Linux)" : {

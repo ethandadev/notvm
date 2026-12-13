@@ -189,12 +189,15 @@ private func arguments(_ machine: Machine) -> [String] {
     for file in [iso, img, note] { try Data(count: 4).write(to: file) }
     #expect(library.accept([note]) == false)
     #expect(library.accept([dir]) == false)
+    // An installer image alone is asked about first.
     #expect(library.accept([iso]))
+    #expect(library.trying == iso && library.machines.isEmpty)
+    #expect(library.keep(installer: iso) != nil)
     #expect(library.machines.last?.system == .windows)
     #expect(library.machines.last?.installer == iso.path)
     let made = try #require(library.machines.last)
     #expect(library.owns(made))
-    #expect(library.accept([img]))
+    #expect(library.add(disk: img) != nil)
     let pointed = try #require(library.machines.last)
     #expect(!library.owns(pointed))
     // Removing a disk that was only pointed at leaves the file alone, even when asked to trash it.
@@ -206,6 +209,74 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!FileManager.default.fileExists(atPath: made.disk))
     #expect(!FileManager.default.fileExists(atPath: made.disk + ".nvram"))
     #expect(library.machines.isEmpty)
+}
+
+@Test @MainActor func aThrowawayMachineIsDeletedWhenItPowersOffAndTheImageIsLeftAlone() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    var started: [Machine] = []
+    library.launch = {
+        started.append($1)
+        return true
+    }
+    for name in ["live.iso", "stick.img"] {
+        let image = dir.appendingPathComponent(name)
+        try Data(count: 4096).write(to: image)
+        let made = await library.tryOut(image)
+        let id = try #require(made)
+        let machine = try #require(library.machines.first { $0.id == id })
+        #expect(started.last?.id == id && started.last?.isThrowaway == true)
+        #expect(arguments(machine).contains("--disposable"))
+        let drive = try #require(machine.installer)
+        // A CD is attached where it is; a disk the machine could write to is a copy.
+        #expect((drive == image.path) == name.hasSuffix("iso"))
+        #expect(FileManager.default.fileExists(atPath: drive))
+        try Data(count: 1).write(to: URL(fileURLWithPath: machine.disk + ".nvram"))
+
+        library.ended(id, status: 0)
+        #expect(library.machines.isEmpty && library.problem == nil)
+        #expect(!FileManager.default.fileExists(atPath: machine.disk))
+        #expect(!FileManager.default.fileExists(atPath: machine.disk + ".nvram"))
+        #expect(FileManager.default.fileExists(atPath: drive) == name.hasSuffix("iso"))
+        #expect(FileManager.default.fileExists(atPath: image.path))
+    }
+}
+
+@Test @MainActor func aThrowawayThatDoesNotStartOrIsFoundToBeOffIsDeletedAndAKeptOneIsNot() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let image = dir.appendingPathComponent("live.iso")
+    try Data(count: 4).write(to: image)
+
+    library.launch = { _, _ in false }
+    let refused = await library.tryOut(image)
+    #expect(refused == nil && library.machines.isEmpty)
+
+    library.launch = { _, _ in true }
+    let made = await library.tryOut(image)
+    let id = try #require(made)
+    // Still running, then not answering for a short while, as during a restart.
+    library.sweepThrowaways(alive: [id])
+    for _ in 0..<9 { library.sweepThrowaways(alive: []) }
+    #expect(library.machines.count == 1)
+    library.sweepThrowaways(alive: [])
+    #expect(library.machines.isEmpty)
+
+    // Told not to throw changes away, it stays.
+    let second = await library.tryOut(image)
+    var kept = try #require(library.machines.first { $0.id == second })
+    kept.disposable = false
+    library.update(kept)
+    library.ended(kept.id, status: 0)
+    for _ in 0..<20 { library.sweepThrowaways(alive: []) }
+    #expect(library.machines.map(\.id) == [kept.id])
+    #expect(FileManager.default.fileExists(atPath: kept.disk))
 }
 
 @Test func theNewestInstallerIsPickedFromAListing() {

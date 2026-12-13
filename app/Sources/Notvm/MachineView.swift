@@ -168,6 +168,10 @@ struct MachineView: View {
                     }
                     if machine.system != .macos {
                         Toggle("Throw away changes at power off", isOn: flag(\.disposable))
+                        if machine.isThrowaway {
+                            Text("Made to try an image: deleted, disk and all, when it powers off. Turning this off keeps the machine, but not what was done before its next start.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .disabled(frozen)

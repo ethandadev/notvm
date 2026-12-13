@@ -101,7 +101,10 @@ private func distribution(checksum: String? = nil) throws -> [String: Data] {
     defer { listener.cancel() }
     let library = library(dir)
     var started: [Machine] = []
-    library.launch = { started.append($1) }
+    library.launch = {
+        started.append($1)
+        return true
+    }
     library.downloads.trusts = { _ in true }
     let test = installer(at: folder)
 
@@ -137,7 +140,10 @@ private func distribution(checksum: String? = nil) throws -> [String: Data] {
     let (listener, folder, _) = try await server(distribution(checksum: String(repeating: "0", count: 64)))
     defer { listener.cancel() }
     let library = library(dir)
-    library.launch = { _, _ in Issue.record("nothing to start") }
+    library.launch = { _, _ in
+        Issue.record("nothing to start")
+        return false
+    }
     library.downloads.trusts = { _ in true }
     let test = installer(at: folder)
     library.downloads.find(test, into: library)
