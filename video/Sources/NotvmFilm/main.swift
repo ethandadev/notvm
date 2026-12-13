@@ -27,6 +27,7 @@ func parse() -> Options {
     case "--stills": o.stills = (args.next() ?? "").split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
     case "--probe": o.probe = (args.next() ?? "").split(separator: ",").compactMap { Double($0) }
     case "--stills-dir": o.stillsDir = args.next() ?? o.stillsDir
+    case "--shutter-report": break
     default: FileHandle.standardError.write("unknown option \(a)\n".data(using: .utf8)!); exit(2)
     }
   }
@@ -37,6 +38,20 @@ func parse() -> Options {
   _ = NSApplication.shared
   let o = parse()
   if !o.probe.isEmpty { probe(o.probe); return }
+  if CommandLine.arguments.contains("--shutter-report") {
+    var runs: [(Double, Double)] = []
+    var n = 0
+    for i in 0..<Int(filmLength * fps) {
+      let t = Double(i) / fps
+      if Shutter.subframes(t) > 1 {
+        n += 1
+        if let last = runs.last, abs(last.1 - (t - 1 / fps)) < 1e-6 { runs[runs.count - 1].1 = t } else { runs.append((t, t)) }
+      }
+    }
+    for r in runs { print(String(format: "%.3f - %.3f", r.0, r.1)) }
+    print("frames with subframes: \(n)")
+    return
+  }
   let r = FrameRenderer()
   Assets.prepare()
   if !o.stills.isEmpty {

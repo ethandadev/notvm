@@ -160,7 +160,8 @@ struct FileFlight: View {
   let target: CGPoint
   var body: some View {
     let t0 = 47.8125, t1 = 48.4375
-    let start = CGPoint(x: 1752, y: 610)
+    // it comes out of Share with it's folder icon
+    let start = CGPoint(x: 1439, y: 545)
     let lift = ease(t, t0, 0.18)
     let u = prog(t, t0, t1 - t0)
     let e = u < 0.5 ? 4 * u * u * u : 1 - pow(-2 * u + 2, 3) / 2
@@ -176,8 +177,8 @@ struct FileFlight: View {
     let vx = Double(pb.x - pa.x) / (2 * dt)
     let tilt = max(-6, min(6, vx / 2200 * 6))
     let drop = ease(t, t1, 0.3)
-    let scale = (1 + 0.08 * lift) * (1 - 0.4 * drop)
-    let appear = ease(t, t0 - 0.12, 0.2)
+    let scale = (0.4 + 0.68 * lift) * (1 - 0.4 * drop)
+    let appear = ease(t, t0, 0.15)
     return VStack(spacing: 6) {
       AuroraThumb().frame(width: 64, height: 80)
       Text("aurora.png").styled(TStyle(size: 14, weight: 600, color: Palette.ink)).lineLimit(1).fixedSize()

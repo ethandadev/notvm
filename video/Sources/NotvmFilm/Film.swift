@@ -8,6 +8,8 @@ enum Shutter {
   /// the frame faster than about 600 px/s, otherwise 1.
   static func subframes(_ t: Double) -> Int {
     if (12.5...13.75).contains(t) || (21.875...22.8125).contains(t) || (47.8125...48.4375).contains(t) { return 4 }
+    // the push into the screen and the pull back out: the bezel crosses the frame's edges fast
+    if (28.4...30.0).contains(t) || (32.5...33.7).contains(t) { return 4 }
     let h = 1.0 / 120
     let a = Rig(pose(t - h)), b = Rig(pose(t + h))
     var v = 0.0
@@ -173,7 +175,8 @@ struct Words: View {
 struct Wordmark: View {
   let t: Double
   var body: some View {
-    let look = fadeUpOut(t, 0.625, 3.125)
+    // leaves on the bar 2 downbeat, before the opening lid reaches it
+    let look = fadeUpOut(t, 0.625, 2.5)
     let name = TStyle(size: 48, weight: 650, tracking: -0.02)
     return HStack(spacing: 14) {
       AppIcon(size: 56)
