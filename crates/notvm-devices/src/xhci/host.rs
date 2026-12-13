@@ -185,7 +185,7 @@ impl Inner {
         }
         let control = dci == 1;
         let (mut setup, mut data, mut status, mut all) = (None, Vec::new(), None, Vec::new());
-        for count in 0.. {
+        loop {
             let Some((addr, d)) = self.fetch(&mut ring) else {
                 // Each stage of a control request is a transfer of its own, and some guests (FreeBSD) queue the next one
                 // only once it has completed. A request can be made as soon as all it moves is here.
@@ -206,7 +206,7 @@ impl Inner {
             ring.deq += 16;
             let trb = Trb { addr, d };
             let chained = d[3] & CHAIN != 0;
-            if count >= MAX_TRBS {
+            if all.len() >= MAX_TRBS {
                 return None;
             }
             all.push(trb);
