@@ -20,8 +20,8 @@ keeps drawing on the firmware's screen.
 | The virtual display adapter, which a desktop needs | a DisplayLink USB display adapter, a real product that Linux drives with `udl`. KDE Plasma runs on it, drawn by the processor |
 | USB and audio IDs that VirtualBox, VMware and QEMU use | IDs of a current Intel chipset in a Lenovo laptop |
 | A desktop network card from 2002 in a laptop | a TP-Link USB adapter |
-| QEMU's network (10.0.2.15, `52:55:0a:00:02:02`) | a 192.168 subnet with a TP-Link router's address |
-| Every answer from the internet one hop away | a lower TTL, and a router as the first hop of a traceroute |
+| QEMU's network (10.0.2.15, `52:55:0a:00:02:02`) and the same IPv6 network (`fd00:a::/64`) on every machine | a 192.168 subnet with a TP-Link router's address, and a unique local IPv6 network of the machine's own |
+| Every answer from the internet one hop away | a lower TTL and hop limit, and a router as the first hop of a traceroute, over IPv4 and IPv6 |
 
 Without it, machines stay as they were, so a suspended one resumes and Windows sees no new hardware.
 

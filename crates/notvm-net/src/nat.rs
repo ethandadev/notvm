@@ -3,6 +3,10 @@
 //! Guest network: 10.0.2.0/24, guest 10.0.2.15, gateway 10.0.2.2 (also reaches the host's loopback),
 //! DNS 10.0.2.3 (forwarded to the host's resolver). Host ports can be forwarded to the guest (e.g. for SSH); the
 //! guest sees those connections coming from the gateway.
+//!
+//! IPv6: the gateway advertises fd00:a::/64, from which the guest makes its own address (SLAAC), and itself at
+//! fd00:a::2 as the name server (on a network of the guest's own, a random unique local prefix and its ::1). Over
+//! IPv6 the gateway answers for names only, and the Mac itself is out of reach at any of its addresses.
 use crate::dav::Dav;
 use crate::helper::{self, Helper};
 use crate::limit::Limit;
@@ -11,7 +15,7 @@ use crate::pkt::*;
 use crate::printing::{self, Printing};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -21,12 +25,24 @@ pub const GUEST_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
 pub const GW_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
 pub const DNS_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 3);
 pub const GW_MAC: [u8; 6] = [0x52, 0x55, 0x0a, 0x00, 0x02, 0x02];
+/// The guest's IPv6 network, a unique local one, fd00:a::/64.
+pub const PREFIX6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0xa, 0, 0, 0, 0, 0, 0);
+/// The gateway's IPv6 address on it, which also answers for names.
+pub const GW6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0xa, 0, 0, 0, 0, 0, 2);
 const MSS: usize = 1460;
+/// The same over IPv6, whose header is 20 bytes longer.
+const MSS6: usize = MSS - 20;
+/// How long the guest may keep the gateway as its IPv6 router without hearing from it again, in seconds.
+const ROUTER_LIFETIME: u16 = 1800;
+/// How often the gateway says so again.
+const ADVERTISE_EVERY: Duration = Duration::from_secs(600);
 /// The most read from a host connection at once.
 const READ_SIZE: usize = 64 << 10;
 
-type TcpKey = (u16, Ipv4Addr, u16); // guest port, remote ip, remote port
-type UdpKey = (u16, Ipv4Addr, u16);
+/// Guest port, remote ip, remote port, and the guest's own address: over IPv4 always the one it was given, over IPv6
+/// whichever of its addresses it chose.
+type TcpKey = (u16, IpAddr, u16, IpAddr);
+type UdpKey = (u16, IpAddr, u16, IpAddr);
 
 fn seq_lt(a: u32, b: u32) -> bool {
     (a.wrapping_sub(b) as i32) < 0
@@ -86,6 +102,14 @@ struct Inner {
     later: OnceLock<Sender<(Instant, TcpKey, u32)>>,
     /// Frames from the guest, waiting for the thread that handles them.
     outbound: OnceLock<SyncSender<Vec<u8>>>,
+    /// Set once router advertisements are sent every so often.
+    advertising: OnceLock<()>,
+    /// Lets tests reach a listener on the Mac's IPv6 loopback, which the guest never may.
+    #[cfg(test)]
+    loopback6: std::sync::atomic::AtomicBool,
+    /// Addresses tests have the Mac take as its own, besides those it has.
+    #[cfg(test)]
+    own6: Mutex<Vec<Ipv6Addr>>,
 }
 
 #[derive(Clone)]
@@ -146,6 +170,16 @@ fn hops(ip: Ipv4Addr) -> u8 {
     8 + ((u32::from_be_bytes([0, a, b, c]).wrapping_mul(0x9e37_79b1) >> 24) % 9) as u8
 }
 
+/// The same over IPv6, the same for every address of a site (its /48).
+fn hops6(ip: Ipv6Addr) -> u8 {
+    if ip.segments()[0] & 0xfe00 == 0xfc00 || ip.is_loopback() {
+        return 2;
+    }
+    let o = ip.octets();
+    let site = u64::from_be_bytes([0, 0, o[0], o[1], o[2], o[3], o[4], o[5]]);
+    8 + ((site.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 56) % 9) as u8
+}
+
 /// The network the guest finds itself on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lan {
@@ -153,21 +187,47 @@ pub struct Lan {
     pub gateway: Ipv4Addr,
     pub dns: Ipv4Addr,
     pub gateway_mac: [u8; 6],
+    /// The gateway's IPv6 address, which also answers for names. Its /64 is the guest's IPv6 network.
+    pub router6: Ipv6Addr,
 }
 
 /// The usual one. It is the one QEMU makes, address for address, and so is known by it.
-const USUAL: Lan = Lan { guest: GUEST_IP, gateway: GW_IP, dns: DNS_IP, gateway_mac: GW_MAC };
+const USUAL: Lan = Lan { guest: GUEST_IP, gateway: GW_IP, dns: DNS_IP, gateway_mac: GW_MAC, router6: GW6 };
 
 impl Lan {
-    /// One like a home router's: it hands out the addresses and answers for names itself.
-    pub fn private(gateway_mac: [u8; 6], subnet: u8, host: u8) -> Lan {
+    /// One like a home router's: it hands out the addresses and answers for names itself. Over IPv6 it has a unique
+    /// local network of its own, made from `global_id` as RFC 4193 says, and is the first address on it.
+    pub fn private(gateway_mac: [u8; 6], subnet: u8, host: u8, global_id: [u8; 5]) -> Lan {
         let gateway = Ipv4Addr::new(192, 168, subnet, 1);
-        Lan { guest: Ipv4Addr::new(192, 168, subnet, host.max(2)), gateway, dns: gateway, gateway_mac }
+        let [a, b, c, d, e] = global_id;
+        let router6 = Ipv6Addr::from([0xfd, a, b, c, d, e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        Lan { guest: Ipv4Addr::new(192, 168, subnet, host.max(2)), gateway, dns: gateway, gateway_mac, router6 }
+    }
+
+    /// The guest's IPv6 network, a /64.
+    fn prefix6(&self) -> Ipv6Addr {
+        Ipv6Addr::from(u128::from(self.router6) & !u128::from(u64::MAX))
+    }
+
+    /// Whether `ip` is on the guest's own link over IPv6, where nothing but the gateway answers.
+    fn on_link6(&self, ip: Ipv6Addr) -> bool {
+        ip.is_unicast_link_local() || ip.segments()[..4] == self.router6.segments()[..4]
     }
 
     /// Whether the gateway answers for `ip`: any address of its network but the guest's own.
     fn neighbour(&self, ip: Ipv4Addr) -> bool {
         ip.octets()[..3] == self.gateway.octets()[..3] && ip != self.guest
+    }
+
+    /// The gateway's IPv6 link-local address, made from its MAC address as SLAAC makes one (EUI-64).
+    fn link_local(&self) -> Ipv6Addr {
+        let m = self.gateway_mac;
+        Ipv6Addr::from([0xfe, 0x80, 0, 0, 0, 0, 0, 0, m[0] ^ 2, m[1], m[2], 0xff, 0xfe, m[3], m[4], m[5]])
+    }
+
+    /// Whether `ip` is one of the gateway's IPv6 addresses.
+    fn gateway6(&self, ip: Ipv6Addr) -> bool {
+        ip == self.router6 || ip == self.link_local()
     }
 
     /// The real address to reach for `ip`, at `port`. The gateway is this Mac, and names are asked of its resolver.
@@ -199,6 +259,11 @@ impl Nat {
             lan: OnceLock::new(),
             later: OnceLock::new(),
             outbound: OnceLock::new(),
+            advertising: OnceLock::new(),
+            #[cfg(test)]
+            loopback6: Default::default(),
+            #[cfg(test)]
+            own6: Default::default(),
         }))
     }
 
@@ -292,9 +357,68 @@ impl Nat {
 
     fn send_frame(&self, ethertype: u16, payload: &[u8]) {
         let mac = *self.0.guest_mac.lock().unwrap();
+        self.send_frame_to(mac, ethertype, payload);
+    }
+
+    fn send_frame_to(&self, mac: [u8; 6], ethertype: u16, payload: &[u8]) {
         let frame = eth_frame(mac, self.lan().gateway_mac, ethertype, payload);
         self.record(&frame);
         let _ = self.0.tx.send(frame);
+    }
+
+    fn send_ip6(&self, src: Ipv6Addr, dst: Ipv6Addr, next: u8, l4: &[u8]) {
+        // As `send_ip`: on a network of the guest's own, what comes from beyond it has been through routers.
+        let far = self.0.lan.get().is_some_and(|lan| !lan.on_link6(src));
+        let hop_limit = if far { 64 - hops6(src) } else { 64 };
+        self.send_frame(ETH_IPV6, &ipv6_packet(src, dst, next, hop_limit, l4));
+    }
+
+    /// Send `l4` from `src` to the guest at `to`, over whichever IP they are addresses of.
+    fn send_l4(&self, src: IpAddr, to: IpAddr, proto: u8, l4: &[u8]) {
+        match (src, to) {
+            (IpAddr::V4(src), _) => self.send_ip(src, proto, l4),
+            (IpAddr::V6(src), IpAddr::V6(to)) => self.send_ip6(src, to, proto, l4),
+            _ => {}
+        }
+    }
+
+    /// The guest's address that answers to what it sent from `src` go to, if any can.
+    fn guest_addr(&self, src: IpAddr) -> Option<IpAddr> {
+        match src {
+            IpAddr::V4(_) => Some(IpAddr::V4(self.lan().guest)),
+            IpAddr::V6(ip) if ip.is_unspecified() || ip.is_multicast() => None,
+            IpAddr::V6(_) => Some(src),
+        }
+    }
+
+    /// The real address to reach for `ip`, at `port`, or none if the guest may not reach it.
+    fn destination(&self, ip: IpAddr, port: u16) -> Option<SocketAddr> {
+        let lan = self.lan();
+        match ip {
+            IpAddr::V4(ip) => Some(SocketAddr::from((lan.real_dst(ip, port), port))),
+            // Over IPv6 the gateway answers for names and nothing else.
+            IpAddr::V6(ip) if lan.gateway6(ip) => (port == 53).then(|| SocketAddr::from((host_resolver(), 53))),
+            IpAddr::V6(ip) => self.reachable6(ip).then(|| SocketAddr::from((ip, port))),
+        }
+    }
+
+    fn reachable6(&self, ip: Ipv6Addr) -> bool {
+        #[cfg(test)]
+        if ip.is_loopback() && self.0.loopback6.load(Ordering::Relaxed) {
+            return true;
+        }
+        // Not the guest's own network, where there is only the gateway, nor the Mac, which a connection to one of its
+        // own addresses would reach from within, past any firewall.
+        reachable6(ip) && !self.lan().on_link6(ip) && !self.own6(ip)
+    }
+
+    /// Whether `ip` is one of the Mac's own addresses.
+    fn own6(&self, ip: Ipv6Addr) -> bool {
+        #[cfg(test)]
+        if self.0.own6.lock().unwrap().contains(&ip) {
+            return true;
+        }
+        own6(ip)
     }
 
     fn send_ip(&self, src: Ipv4Addr, proto: u8, l4: &[u8]) {
@@ -348,10 +472,31 @@ impl Nat {
             ETH_IPV4 if self.expires(frame) => {}
             ETH_IPV4 => {
                 if let Some(ip) = parse_ipv4(frame) {
+                    let (src, dst) = (IpAddr::V4(ip.src), IpAddr::V4(ip.dst));
                     match ip.proto {
-                        PROTO_UDP => self.udp(&ip),
+                        PROTO_UDP => {
+                            self.udp(src, dst, ip.payload);
+                        }
                         PROTO_ICMP => self.icmp(&ip),
-                        PROTO_TCP => self.tcp(&ip),
+                        PROTO_TCP => self.tcp(src, dst, ip.payload),
+                        _ => {}
+                    }
+                }
+            }
+            ETH_IPV6 => {
+                if let Some(ip) = parse_ipv6(frame) {
+                    if self.expires6(&ip) {
+                        return;
+                    }
+                    let (src, dst) = (IpAddr::V6(ip.src), IpAddr::V6(ip.dst));
+                    match ip.next {
+                        PROTO_ICMPV6 => self.icmp6(&ip),
+                        PROTO_UDP => {
+                            if let Some(code) = self.udp(src, dst, ip.payload) {
+                                self.icmp6_error(&ip, 1, code);
+                            }
+                        }
+                        PROTO_TCP if !ip.dst.is_multicast() => self.tcp(src, dst, ip.payload),
                         _ => {}
                     }
                 }
@@ -402,6 +547,19 @@ impl Nat {
         true
     }
 
+    /// As `expires`, over IPv6, where the router says so with an ICMPv6 time exceeded.
+    fn expires6(&self, ip: &Ipv6<'_>) -> bool {
+        let lan = self.lan();
+        if self.0.lan.get().is_none() || ip.dst.is_multicast() || lan.on_link6(ip.dst) || ip.hop_limit >= hops6(ip.dst)
+        {
+            return false;
+        }
+        if ip.hop_limit == 1 {
+            self.icmp6_error(ip, 3, 0);
+        }
+        true
+    }
+
     // ---- ICMP ----
 
     fn icmp(&self, ip: &Ipv4<'_>) {
@@ -432,38 +590,158 @@ impl Nat {
         self.send_ip(from, PROTO_ICMP, &r);
     }
 
-    // ---- UDP ----
+    // ---- ICMPv6: neighbours, the router, echo ----
 
-    fn udp(&self, ip: &Ipv4<'_>) {
+    fn icmp6(&self, ip: &Ipv6<'_>) {
         let p = ip.payload;
         if p.len() < 8 {
             return;
         }
-        let (sport, dport) = (u16::from_be_bytes([p[0], p[1]]), u16::from_be_bytes([p[2], p[3]]));
-        let data = &p[8..];
-        if dport == 67 {
-            return self.dhcp(data);
+        match p[0] {
+            // Neighbour discovery comes only from the link itself, which 255 hops left proves.
+            133 if ip.hop_limit == 255 => self.solicited(),
+            135 if ip.hop_limit == 255 && p.len() >= 24 => self.neighbour_advert(ip),
+            128 => self.echo6(ip),
+            _ => {}
         }
-        if ip.dst.is_broadcast() || ip.dst.is_multicast() {
+    }
+
+    /// A router solicitation: advertise, and from then on every so often, as the router lifetime runs out.
+    fn solicited(&self) {
+        self.router_advert();
+        if self.0.advertising.set(()).is_ok() {
+            let inner = Arc::downgrade(&self.0);
+            std::thread::spawn(move || loop {
+                std::thread::sleep(ADVERTISE_EVERY);
+                let Some(inner) = inner.upgrade() else { return };
+                Nat(inner).router_advert();
+            });
+        }
+    }
+
+    /// Tell every node on the link that the gateway routes, the prefix to make addresses from, and the name server.
+    fn router_advert(&self) {
+        let lan = self.lan();
+        // Hop limit 64, no DHCPv6, then reachable time and retransmission timer left to the guest.
+        let mut m = vec![134, 0, 0, 0, 64, 0];
+        m.extend_from_slice(&ROUTER_LIFETIME.to_be_bytes());
+        m.extend_from_slice(&[0; 8]);
+        // Source link-layer address.
+        m.extend_from_slice(&[1, 1]);
+        m.extend_from_slice(&lan.gateway_mac);
+        // MTU.
+        m.extend_from_slice(&[5, 1, 0, 0]);
+        m.extend_from_slice(&1500u32.to_be_bytes());
+        // Prefix information: on the link, and for addresses of the guest's own making, for good.
+        m.extend_from_slice(&[3, 4, 64, 0xc0]);
+        m.extend_from_slice(&u32::MAX.to_be_bytes());
+        m.extend_from_slice(&u32::MAX.to_be_bytes());
+        m.extend_from_slice(&[0; 4]);
+        m.extend_from_slice(&lan.prefix6().octets());
+        // Recursive DNS server (RFC 8106): the gateway, which passes questions to the Mac's resolver.
+        m.extend_from_slice(&[25, 3, 0, 0]);
+        m.extend_from_slice(&(3 * ROUTER_LIFETIME as u32).to_be_bytes());
+        m.extend_from_slice(&lan.router6.octets());
+        let (src, all_nodes) = (lan.link_local(), Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1));
+        let msg = icmpv6_message(src, all_nodes, &m);
+        self.send_frame_to([0x33, 0x33, 0, 0, 0, 1], ETH_IPV6, &ipv6_packet(src, all_nodes, PROTO_ICMPV6, 255, &msg));
+    }
+
+    /// Answer a neighbour solicitation for one of the gateway's addresses. Not one of a guest checking that an address
+    /// is free (from the unspecified address): the guest's addresses are all its own to choose.
+    fn neighbour_advert(&self, ip: &Ipv6<'_>) {
+        let lan = self.lan();
+        let target = Ipv6Addr::from(<[u8; 16]>::try_from(&ip.payload[8..24]).unwrap());
+        if ip.src.is_unspecified() || ip.src.is_multicast() || !lan.gateway6(target) {
             return;
         }
-        let key = (sport, ip.dst, dport);
+        // Router, solicited, override.
+        let mut m = vec![136, 0, 0, 0, 0xe0, 0, 0, 0];
+        m.extend_from_slice(&target.octets());
+        m.extend_from_slice(&[2, 1]);
+        m.extend_from_slice(&lan.gateway_mac);
+        let msg = icmpv6_message(target, ip.src, &m);
+        self.send_frame(ETH_IPV6, &ipv6_packet(target, ip.src, PROTO_ICMPV6, 255, &msg));
+    }
+
+    fn echo6(&self, ip: &Ipv6<'_>) {
+        let (dst, req) = (ip.dst, ip.payload.to_vec());
+        let Some(IpAddr::V6(guest)) = self.guest_addr(IpAddr::V6(ip.src)) else { return };
+        if dst.is_multicast() {
+            return;
+        }
+        if self.lan().gateway6(dst) {
+            return self.echo6_reply(dst, guest, &req);
+        }
+        if !self.reachable6(dst) {
+            return self.icmp6_error(ip, 1, 1);
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            if host_ping6(dst, &req) {
+                me.echo6_reply(dst, guest, &req);
+            }
+        });
+    }
+
+    fn echo6_reply(&self, from: Ipv6Addr, to: Ipv6Addr, req: &[u8]) {
+        let mut r = req.to_vec();
+        r[0] = 129;
+        self.send_ip6(from, to, PROTO_ICMPV6, &icmpv6_message(from, to, &r));
+    }
+
+    /// Tell the guest, from the gateway, that what it sent in `ip` went no further: of `kind` 1 (unreachable), `code`
+    /// 1 for somewhere it may not go and 0 for no route; of `kind` 3, its hop limit ran out.
+    fn icmp6_error(&self, ip: &Ipv6<'_>, kind: u8, code: u8) {
+        let Some(IpAddr::V6(guest)) = self.guest_addr(IpAddr::V6(ip.src)) else { return };
+        if ip.dst.is_multicast() {
+            return;
+        }
+        let lan = self.lan();
+        let from = if guest.is_unicast_link_local() { lan.link_local() } else { lan.router6 };
+        let mut m = vec![kind, code, 0, 0, 0, 0, 0, 0];
+        // As much of it as fits in the smallest packet IPv6 allows.
+        m.extend_from_slice(&ip.packet[..ip.packet.len().min(1280 - 48)]);
+        self.send_ip6(from, guest, PROTO_ICMPV6, &icmpv6_message(from, guest, &m));
+    }
+
+    // ---- UDP ----
+
+    /// If the datagram has nowhere to go, why, as an ICMPv6 unreachable code: 1 if the guest may not reach its
+    /// destination, 0 if the Mac cannot.
+    fn udp(&self, src: IpAddr, dst: IpAddr, p: &[u8]) -> Option<u8> {
+        if p.len() < 8 {
+            return None;
+        }
+        let (sport, dport) = (u16::from_be_bytes([p[0], p[1]]), u16::from_be_bytes([p[2], p[3]]));
+        let data = &p[8..];
+        if dport == 67 && dst.is_ipv4() {
+            self.dhcp(data);
+            return None;
+        }
+        let guest = self.guest_addr(src)?;
+        if dst == IpAddr::V4(Ipv4Addr::BROADCAST) || dst.is_multicast() {
+            return None;
+        }
+        let Some(to) = self.destination(dst, dport) else { return Some(1) };
+        let key = (sport, dst, dport, guest);
         let sock = {
             let mut map = self.0.udp.lock().unwrap();
             match map.get(&key) {
                 Some(s) => s.clone(),
                 None => {
-                    let Ok(s) = UdpSocket::bind("0.0.0.0:0") else { return };
+                    let any = if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+                    let Ok(s) = UdpSocket::bind(any) else { return None };
                     let _ = s.set_read_timeout(Some(Duration::from_secs(60)));
                     let s = Arc::new(s);
                     map.insert(key, s.clone());
-                    let (me, rs, dst, guest) = (self.clone(), s.clone(), ip.dst, self.lan().guest);
+                    let (me, rs) = (self.clone(), s.clone());
                     std::thread::spawn(move || {
                         let mut buf = vec![0u8; 65536];
                         while let Ok((n, _)) = rs.recv_from(&mut buf) {
                             me.pace(n);
                             let d = udp_datagram(dst, guest, dport, sport, &buf[..n]);
-                            me.send_ip(dst, PROTO_UDP, &d);
+                            me.send_l4(dst, guest, PROTO_UDP, &d);
                         }
                         me.0.udp.lock().unwrap().remove(&key);
                     });
@@ -472,9 +750,9 @@ impl Nat {
             }
         };
         if !self.admit(data.len()) {
-            return;
+            return None;
         }
-        let _ = sock.send_to(data, SocketAddr::V4(SocketAddrV4::new(self.lan().real_dst(ip.dst, dport), dport)));
+        sock.send_to(data, to).err().map(|_| 0)
     }
 
     // ---- DHCP ----
@@ -533,15 +811,15 @@ impl Nat {
     // ---- TCP ----
 
     fn emit_tcp(&self, key: &TcpKey, seq: u32, ack: u32, flags: u8, opts: &[u8], payload: &[u8]) {
-        let seg = tcp_segment(key.1, self.lan().guest, key.2, key.0, seq, ack, flags, 65535, opts, payload);
-        self.send_ip(key.1, PROTO_TCP, &seg);
+        let seg = tcp_segment(key.1, key.3, key.2, key.0, seq, ack, flags, 65535, opts, payload);
+        self.send_l4(key.1, key.3, PROTO_TCP, &seg);
     }
 
-    fn tcp(&self, ip: &Ipv4<'_>) {
-        let p = ip.payload;
+    fn tcp(&self, src: IpAddr, dst: IpAddr, p: &[u8]) {
         if p.len() < 20 {
             return;
         }
+        let Some(guest) = self.guest_addr(src) else { return };
         let (sport, dport) = (u16::from_be_bytes([p[0], p[1]]), u16::from_be_bytes([p[2], p[3]]));
         let seq = u32::from_be_bytes(p[4..8].try_into().unwrap());
         let ack = u32::from_be_bytes(p[8..12].try_into().unwrap());
@@ -552,7 +830,7 @@ impl Nat {
             return;
         }
         let payload = &p[doff..];
-        let key: TcpKey = (sport, ip.dst, dport);
+        let key: TcpKey = (sport, dst, dport, guest);
         let flow = self.0.tcp.lock().unwrap().get(&key).cloned();
 
         let Some(flow) = flow else {
@@ -731,16 +1009,18 @@ impl Nat {
         self.0.tcp.lock().unwrap().insert(key, flow.clone());
         let me = self.clone();
         std::thread::spawn(move || {
-            let share = me.0.share.get().filter(|_| key.1 == me.lan().gateway && key.2 == 80);
-            let help = me.0.helper.get().filter(|_| key.1 == me.lan().gateway && key.2 == helper::PORT);
-            let print = me.0.printing.get().filter(|_| key.1 == me.lan().gateway && key.2 == printing::PORT);
+            let gateway = key.1 == IpAddr::V4(me.lan().gateway);
+            let share = me.0.share.get().filter(|_| gateway && key.2 == 80);
+            let help = me.0.helper.get().filter(|_| gateway && key.2 == helper::PORT);
+            let print = me.0.printing.get().filter(|_| gateway && key.2 == printing::PORT);
             let addr = share
                 .map(Dav::address)
                 .or_else(|| help.map(Helper::address))
                 .or_else(|| print.map(Printing::address))
-                .unwrap_or_else(|| SocketAddr::V4(SocketAddrV4::new(me.lan().real_dst(key.1, key.2), key.2)));
-            let stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(8)) {
-                Ok(s) => {
+                .or_else(|| me.destination(key.1, key.2));
+            // Somewhere the guest may not go is answered as one where nothing listens.
+            let stream = match addr.map(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(8))) {
+                Some(Ok(s)) => {
                     // The shared folder answers only connections it knows to be the guest's.
                     if let (Some(dav), Ok(from)) = (share, s.local_addr()) {
                         dav.admit(from.port());
@@ -753,7 +1033,7 @@ impl Nat {
                     }
                     s
                 }
-                Err(_) => {
+                _ => {
                     let g_next = flow.st.lock().unwrap().g_next;
                     me.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);
                     me.0.tcp.lock().unwrap().remove(&key);
@@ -769,7 +1049,8 @@ impl Nat {
                 st.our_seq = isn.wrapping_add(1);
                 st.acked = st.our_seq;
                 st.connected = true;
-                let mut options = MSS_OPTION.to_vec();
+                let mss = if key.1.is_ipv4() { MSS } else { MSS6 };
+                let mut options = vec![2, 4, (mss >> 8) as u8, mss as u8];
                 if scale.is_some() {
                     options.extend_from_slice(&[1, 3, 3, WINDOW_SHIFT]);
                 }
@@ -782,7 +1063,8 @@ impl Nat {
     /// Open a connection into the guest for one accepted on a forwarded port.
     fn tcp_accept(&self, stream: TcpStream, guest_port: u16) {
         let Ok(peer) = stream.peer_addr() else { return };
-        let key: TcpKey = (guest_port, self.lan().gateway, peer.port());
+        let lan = self.lan();
+        let key: TcpKey = (guest_port, IpAddr::V4(lan.gateway), peer.port(), IpAddr::V4(lan.guest));
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
         let isn = initial_seq();
@@ -831,6 +1113,7 @@ impl Nat {
     fn tcp_reader(&self, key: TcpKey, flow: Arc<Flow>, mut stream: TcpStream) {
         // As much as the Mac has ready, in one call; it is cut into segments here.
         let mut buf = vec![0u8; READ_SIZE];
+        let mss = if key.1.is_ipv4() { MSS } else { MSS6 };
         loop {
             let n = match stream.read(&mut buf) {
                 Ok(0) | Err(_) => 0,
@@ -850,7 +1133,7 @@ impl Nat {
                         st = flow.cv.wait(st).unwrap();
                         continue;
                     }
-                    let (now, later) = data.split_at(room.min(data.len()).min(MSS));
+                    let (now, later) = data.split_at(room.min(data.len()).min(mss));
                     let (seq, g_next) = (st.our_seq, st.g_next);
                     st.our_seq = seq.wrapping_add(now.len() as u32);
                     data = later;
@@ -873,6 +1156,111 @@ impl Nat {
                 return;
             }
         }
+    }
+}
+
+/// Whether the guest may be put through to `ip` over IPv6: addresses out in the world (global, unique local, and
+/// NAT64), never the Mac itself through its loopback or link-local addresses or an IPv4 address written as IPv6. The
+/// Mac's other addresses are left to [`own6`].
+fn reachable6(ip: Ipv6Addr) -> bool {
+    let s = ip.segments();
+    let global = s[0] & 0xe000 == 0x2000;
+    let unique_local = s[0] & 0xfe00 == 0xfc00;
+    let nat64 = s[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
+    // The Mac's loopback, written into a 6to4 or NAT64 address.
+    let v4 = |hi: u16, lo: u16| Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo));
+    let embedded = match s[0] {
+        0x2002 => Some(v4(s[1], s[2])),
+        _ if nat64 => Some(v4(s[6], s[7])),
+        _ => None,
+    };
+    let local = embedded.is_some_and(|v4| v4.is_loopback() || v4.is_unspecified());
+    (global || unique_local || nat64) && !local
+}
+
+/// The IPv6 addresses the Mac's network interfaces have now, or none if they cannot be listed.
+fn own_addresses6() -> Option<Vec<Ipv6Addr>> {
+    let mut found = Vec::new();
+    // SAFETY: the list getifaddrs makes is read while it is there, then freed once.
+    unsafe {
+        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut list) != 0 {
+            return None;
+        }
+        let mut at = list;
+        while !at.is_null() {
+            let addr = (*at).ifa_addr;
+            if !addr.is_null() && i32::from((*addr).sa_family) == libc::AF_INET6 {
+                found.push(Ipv6Addr::from((*addr.cast::<libc::sockaddr_in6>()).sin6_addr.s6_addr));
+            }
+            at = (*at).ifa_next;
+        }
+        libc::freeifaddrs(list);
+    }
+    Some(found)
+}
+
+/// How long the Mac's addresses are taken to stay as they were last listed. They are asked about for every datagram.
+const OWN_FOR: Duration = Duration::from_secs(1);
+
+/// Whether `ip` is one of the Mac's own addresses.
+fn own6(ip: Ipv6Addr) -> bool {
+    static OWN: Mutex<Option<(Instant, Vec<Ipv6Addr>)>> = Mutex::new(None);
+    let mut own = OWN.lock().unwrap();
+    if own.as_ref().is_none_or(|(at, _)| at.elapsed() >= OWN_FOR) {
+        if let Some(now) = own_addresses6() {
+            *own = Some((Instant::now(), now));
+        }
+    }
+    own.as_ref().is_some_and(|(_, addresses)| addresses.contains(&ip))
+}
+
+/// Send one ICMPv6 echo through an unprivileged datagram socket; true if its reply arrived.
+fn host_ping6(dst: Ipv6Addr, req: &[u8]) -> bool {
+    unsafe {
+        let fd = libc::socket(libc::AF_INET6, libc::SOCK_DGRAM, libc::IPPROTO_ICMPV6);
+        if fd < 0 {
+            return false;
+        }
+        let tv = libc::timeval { tv_sec: 1, tv_usec: 0 };
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_RCVTIMEO,
+            &tv as *const _ as *const _,
+            std::mem::size_of::<libc::timeval>() as u32,
+        );
+        let mut addr: libc::sockaddr_in6 = std::mem::zeroed();
+        addr.sin6_len = std::mem::size_of::<libc::sockaddr_in6>() as u8;
+        addr.sin6_family = libc::AF_INET6 as u8;
+        addr.sin6_addr.s6_addr = dst.octets();
+        let sent = libc::sendto(
+            fd,
+            req.as_ptr() as *const _,
+            req.len(),
+            0,
+            &addr as *const _ as *const _,
+            std::mem::size_of::<libc::sockaddr_in6>() as u32,
+        );
+        let mut ok = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        // Other messages may come to the socket too: only the reply to this one counts.
+        while sent >= 0 && !ok && Instant::now() < deadline {
+            let mut buf = [0u8; 2048];
+            let n = libc::recv(fd, buf.as_mut_ptr() as *mut _, buf.len(), 0);
+            if n <= 0 {
+                use std::io::ErrorKind::{Interrupted, WouldBlock};
+                if matches!(std::io::Error::last_os_error().kind(), Interrupted | WouldBlock) {
+                    continue;
+                }
+                break;
+            }
+            let m = &buf[..n as usize];
+            let m = if m[0] >> 4 == 6 && m.len() >= 40 { &m[40..] } else { m };
+            ok = m.len() >= 8 && m[0] == 129 && m[4..8] == req[4..8];
+        }
+        libc::close(fd);
+        ok
     }
 }
 
@@ -1280,7 +1668,7 @@ mod tests {
     #[test]
     fn another_network_is_offered_when_asked_for() {
         let (nat, rx) = setup();
-        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23);
+        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23, [0x3c, 0x91, 0x07, 0xd2, 0x5e]);
         nat.set_lan(lan);
         let mut d = vec![0u8; 240];
         (d[0], d[1], d[2]) = (1, 1, 6);
@@ -1301,7 +1689,7 @@ mod tests {
     #[test]
     fn the_internet_is_some_routers_away_on_a_network_of_its_own() {
         let (nat, rx) = setup();
-        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23);
+        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23, [0x3c, 0x91, 0x07, 0xd2, 0x5e]);
         nat.set_lan(lan);
         let far = Ipv4Addr::new(93, 184, 215, 14);
         // The first hop of a traceroute is the router.
@@ -1323,6 +1711,67 @@ mod tests {
         assert_eq!(checksum(&from_far[14..34], 0), 0);
         nat.send_ip(lan.gateway, PROTO_ICMP, &[0; 8]);
         assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap()[22], 64);
+    }
+
+    #[test]
+    fn over_ipv6_too_a_network_of_its_own_has_the_internet_some_routers_away() {
+        let (nat, rx) = setup();
+        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23, [0x3c, 0x91, 0x07, 0xd2, 0x5e]);
+        nat.set_lan(lan);
+        // Its own prefix, not the one every machine has, with the router first on it and answering for names.
+        let router6: Ipv6Addr = "fd3c:9107:d25e::1".parse().unwrap();
+        assert_eq!(lan.router6, router6);
+        let all_routers = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 2);
+        nat.handle(&icmp6_from_guest(GUEST_LL, all_routers, 255, &[133, 0, 0, 0, 0, 0, 0, 0]));
+        let (_, ra) = next_ip6_from(&rx, lan.gateway_mac);
+        let ra = ra.payload;
+        let at = |kind: u8| {
+            let mut at = 16;
+            while ra[at] != kind {
+                at += ra[at + 1] as usize * 8;
+            }
+            at
+        };
+        let prefix = at(3);
+        assert_eq!(&ra[prefix + 16..prefix + 32], &"fd3c:9107:d25e::".parse::<Ipv6Addr>().unwrap().octets());
+        assert_eq!(&ra[at(25) + 8..at(25) + 24], &router6.octets());
+        assert!(!ra.windows(4).any(|w| w == [0xfd, 0, 0, 0xa]));
+        let guest = Ipv6Addr::new(0xfd3c, 0x9107, 0xd25e, 0, 0x021b, 0x21ff, 0xfe3a, 0x5c7e);
+        // The router is the first hop of a traceroute, and the rest keep quiet.
+        let far: Ipv6Addr = "2606:4700::1111".parse().unwrap();
+        let probe = icmp6_from_guest(guest, far, 1, &[128, 0, 0, 0, 0, 1, 0, 1]);
+        nat.handle(&probe);
+        let (_, ip) = next_ip6_from(&rx, lan.gateway_mac);
+        assert_eq!((ip.src, ip.dst, ip.next), (router6, guest, PROTO_ICMPV6));
+        assert_eq!(&ip.payload[..2], &[3, 0]);
+        assert_eq!(&ip.payload[8..], &probe[14..]);
+        let hops = hops6(far);
+        assert!((8..=16).contains(&hops));
+        for (hop_limit, stops) in [(2, true), (hops - 1, true), (hops, false), (64, false)] {
+            let probe = icmp6_from_guest(guest, far, hop_limit, &[128, 0, 0, 0, 0, 1, 0, 1]);
+            assert_eq!(nat.expires6(&parse_ipv6(&probe).unwrap()), stops, "{hop_limit}");
+        }
+        // Not on the way to the router itself.
+        assert!(!nat.expires6(&parse_ipv6(&icmp6_from_guest(guest, router6, 1, &[128, 0, 0, 0, 0, 1, 0, 1])).unwrap()));
+        // What comes from far away has been through them; what comes from the router has not.
+        nat.send_ip6(far, guest, PROTO_ICMPV6, &icmpv6_message(far, guest, &[129, 0, 0, 0]));
+        assert_eq!(next_ip6_from(&rx, lan.gateway_mac).1.hop_limit, 64 - hops);
+        nat.send_ip6(router6, guest, PROTO_ICMPV6, &icmpv6_message(router6, guest, &[129, 0, 0, 0]));
+        assert_eq!(next_ip6_from(&rx, lan.gateway_mac).1.hop_limit, 64);
+        // Its own network is the router's alone; the usual one is somewhere else now.
+        assert!(!nat.reachable6("fd3c:9107:d25e::9".parse().unwrap()));
+        assert!(nat.reachable6(PREFIX6));
+        assert_eq!(nat.destination(IpAddr::V6(router6), 53), Some(SocketAddr::from((host_resolver(), 53))));
+    }
+
+    #[test]
+    fn the_usual_network_keeps_its_ipv6_hop_limits() {
+        let (nat, rx) = setup();
+        let far: Ipv6Addr = "2606:4700::1111".parse().unwrap();
+        let probe = icmp6_from_guest(GUEST6, far, 1, &[128, 0, 0, 0, 0, 1, 0, 1]);
+        assert!(!nat.expires6(&parse_ipv6(&probe).unwrap()));
+        nat.send_ip6(far, GUEST6, PROTO_ICMPV6, &icmpv6_message(far, GUEST6, &[129, 0, 0, 0]));
+        assert_eq!(next_ip6(&rx).1.hop_limit, 64);
     }
 
     #[test]
@@ -1358,5 +1807,270 @@ mod tests {
             nat.from_guest(&arp);
         }
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "they are handled all the same");
+    }
+
+    // ---- IPv6 ----
+
+    /// The guest's addresses, made from its MAC address: link-local, and on the gateway's prefix.
+    const GUEST_LL: Ipv6Addr = Ipv6Addr::new(0xfe80, 0, 0, 0, 0x021b, 0x21ff, 0xfe3a, 0x5c7e);
+    const GUEST6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0xa, 0, 0, 0x021b, 0x21ff, 0xfe3a, 0x5c7e);
+
+    fn guest_ip6_frame(src: Ipv6Addr, dst: Ipv6Addr, next: u8, hop_limit: u8, l4: &[u8]) -> Vec<u8> {
+        eth_frame(GW_MAC, GMAC, ETH_IPV6, &ipv6_packet(src, dst, next, hop_limit, l4))
+    }
+
+    fn icmp6_from_guest(src: Ipv6Addr, dst: Ipv6Addr, hop_limit: u8, msg: &[u8]) -> Vec<u8> {
+        guest_ip6_frame(src, dst, PROTO_ICMPV6, hop_limit, &icmpv6_message(src, dst, msg))
+    }
+
+    /// The next IPv6 frame for the guest: its Ethernet destination and the packet, whose checksum is checked.
+    fn next_ip6(rx: &Receiver<Vec<u8>>) -> ([u8; 6], Ipv6<'static>) {
+        next_ip6_from(rx, GW_MAC)
+    }
+
+    /// As `next_ip6`, from a gateway whose MAC address is `gateway_mac`.
+    fn next_ip6_from(rx: &Receiver<Vec<u8>>, gateway_mac: [u8; 6]) -> ([u8; 6], Ipv6<'static>) {
+        let f: &'static [u8] = rx.recv_timeout(Duration::from_secs(5)).expect("no frame").leak();
+        let ip = parse_ipv6(f).expect("not IPv6");
+        assert_eq!(&f[6..12], &gateway_mac);
+        let sum = checksum(ip.payload, pseudo_sum(ip.src.into(), ip.dst.into(), ip.next, ip.payload.len()));
+        assert_eq!(sum, 0, "bad checksum");
+        (f[..6].try_into().unwrap(), ip)
+    }
+
+    fn tcp6_from_guest(dst: Ipv6Addr, dport: u16, seq: u32, ack: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
+        let seg = tcp_segment(GUEST6, dst, 40000, dport, seq, ack, flags, 65535, &[], payload);
+        guest_ip6_frame(GUEST6, dst, PROTO_TCP, 64, &seg)
+    }
+
+    /// The next TCP segment for the guest over IPv6: flags, seq, ack, options and payload.
+    fn next_tcp6(rx: &Receiver<Vec<u8>>) -> (u8, u32, u32, Vec<u8>, Vec<u8>) {
+        let (_, ip) = next_ip6(rx);
+        assert_eq!((ip.next, ip.dst), (PROTO_TCP, GUEST6));
+        let p = ip.payload;
+        let doff = (p[12] >> 4) as usize * 4;
+        let word = |at: usize| u32::from_be_bytes(p[at..at + 4].try_into().unwrap());
+        (p[13], word(4), word(8), p[20..doff].to_vec(), p[doff..].to_vec())
+    }
+
+    #[test]
+    fn a_router_solicitation_is_answered_with_the_prefix_and_name_server() {
+        let (nat, rx) = setup();
+        let all_routers = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 2);
+        let mut rs = vec![133, 0, 0, 0, 0, 0, 0, 0, 1, 1];
+        rs.extend_from_slice(&GMAC);
+        // Only from the link itself.
+        nat.handle(&icmp6_from_guest(GUEST_LL, all_routers, 64, &rs));
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        nat.handle(&icmp6_from_guest(GUEST_LL, all_routers, 255, &rs));
+        let (mac, ip) = next_ip6(&rx);
+        assert_eq!(mac, [0x33, 0x33, 0, 0, 0, 1]);
+        assert_eq!(ip.src, Ipv6Addr::new(0xfe80, 0, 0, 0, 0x5055, 0x0aff, 0xfe00, 0x0202));
+        assert_eq!((ip.dst, ip.next, ip.hop_limit), ("ff02::1".parse().unwrap(), PROTO_ICMPV6, 255));
+        let ra = ip.payload;
+        assert_eq!((ra[0], ra[1]), (134, 0));
+        assert_eq!(u16::from_be_bytes([ra[6], ra[7]]), ROUTER_LIFETIME);
+        // Walk the options.
+        let (mut at, mut prefix, mut dns, mut lladdr) = (16, None, None, None);
+        while at + 8 <= ra.len() {
+            let (kind, len) = (ra[at], ra[at + 1] as usize * 8);
+            assert!(len > 0 && at + len <= ra.len());
+            let o = &ra[at..at + len];
+            match kind {
+                1 => lladdr = Some(o[2..8].to_vec()),
+                3 => prefix = Some((o[2], o[3], Ipv6Addr::from(<[u8; 16]>::try_from(&o[16..32]).unwrap()))),
+                25 => dns = Some(Ipv6Addr::from(<[u8; 16]>::try_from(&o[8..24]).unwrap())),
+                _ => {}
+            }
+            at += len;
+        }
+        assert_eq!(lladdr.as_deref(), Some(&GW_MAC[..]));
+        assert_eq!(prefix, Some((64, 0xc0, PREFIX6)));
+        assert_eq!(dns, Some(GW6));
+    }
+
+    #[test]
+    fn neighbour_solicitations_for_the_gateway_are_answered() {
+        let (nat, rx) = setup();
+        let solicit = |target: Ipv6Addr| {
+            let mut ns = vec![135, 0, 0, 0, 0, 0, 0, 0];
+            ns.extend_from_slice(&target.octets());
+            ns
+        };
+        let link_local = USUAL.link_local();
+        for target in [GW6, link_local] {
+            nat.handle(&icmp6_from_guest(GUEST6, target, 255, &solicit(target)));
+            let (mac, ip) = next_ip6(&rx);
+            assert_eq!(mac, GMAC);
+            assert_eq!((ip.src, ip.dst, ip.hop_limit), (target, GUEST6, 255));
+            let na = ip.payload;
+            assert_eq!((na[0], na[4]), (136, 0xe0));
+            assert_eq!(&na[8..24], &target.octets());
+            assert_eq!(&na[24..32], &[2, 1, 0x52, 0x55, 0x0a, 0x00, 0x02, 0x02]);
+        }
+        // Not for the guest's own addresses, nor for one it is checking is free, nor for anyone else's.
+        let solicited_node = |a: Ipv6Addr| {
+            let s = a.segments();
+            Ipv6Addr::new(0xff02, 0, 0, 0, 0, 1, 0xff00 | (s[6] & 0xff), s[7])
+        };
+        nat.handle(&icmp6_from_guest(Ipv6Addr::UNSPECIFIED, solicited_node(GUEST6), 255, &solicit(GUEST6)));
+        nat.handle(&icmp6_from_guest(Ipv6Addr::UNSPECIFIED, solicited_node(GW6), 255, &solicit(GW6)));
+        let other = Ipv6Addr::new(0xfd00, 0xa, 0, 0, 0, 0, 0, 9);
+        nat.handle(&icmp6_from_guest(GUEST6, solicited_node(other), 255, &solicit(other)));
+        nat.handle(&icmp6_from_guest(GUEST6, GW6, 64, &solicit(GW6)));
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn the_gateway_answers_pings_over_ipv6() {
+        let (nat, rx) = setup();
+        for (from, to) in [(GUEST6, GW6), (GUEST_LL, USUAL.link_local())] {
+            nat.handle(&icmp6_from_guest(from, to, 64, &[128, 0, 0, 0, 0x12, 0x34, 0, 7, b'h', b'i']));
+            let (_, ip) = next_ip6(&rx);
+            assert_eq!((ip.src, ip.dst, ip.next), (to, from, PROTO_ICMPV6));
+            assert_eq!(ip.payload[0], 129);
+            assert_eq!(&ip.payload[4..], &[0x12, 0x34, 0, 7, b'h', b'i']);
+        }
+    }
+
+    #[test]
+    fn tcp_echo_through_nat_over_ipv6() {
+        let l = TcpListener::bind("[::1]:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut b = [0u8; 64];
+            let n = s.read(&mut b).unwrap();
+            s.write_all(&b[..n]).unwrap();
+        });
+        let (nat, rx) = setup();
+        // The guest itself never reaches the Mac's loopback: see `the_macs_loopback_is_out_of_reach_over_ipv6`.
+        nat.0.loopback6.store(true, Ordering::Relaxed);
+        nat.handle(&tcp6_from_guest(Ipv6Addr::LOCALHOST, port, 1000, 0, TCP_SYN, &[]));
+        let (flags, isn, ack, options, _) = next_tcp6(&rx);
+        assert_eq!((flags, ack), (TCP_SYN | TCP_ACK, 1001));
+        // Segments that fit a 1500-byte frame under the longer header.
+        assert_eq!(options, [2, 4, 0x05, 0xa0]);
+        nat.handle(&tcp6_from_guest(Ipv6Addr::LOCALHOST, port, 1001, isn + 1, TCP_ACK | TCP_PSH, b"ping"));
+        let mut got = Vec::new();
+        while got.len() < 4 {
+            got.extend(next_tcp6(&rx).4);
+        }
+        assert_eq!(got, b"ping");
+    }
+
+    #[test]
+    fn the_macs_loopback_is_out_of_reach_over_ipv6() {
+        let l = TcpListener::bind("[::]:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (nat, rx) = setup();
+        let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        let mapped = Ipv4Addr::LOCALHOST.to_ipv6_mapped();
+        let compatible = Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0x7f00, 1);
+        let our_net = Ipv6Addr::new(0xfd00, 0xa, 0, 0, 0, 0, 0, 1);
+        let six_to_four = Ipv6Addr::new(0x2002, 0x7f00, 1, 0, 0, 0, 0, 1);
+        let nat64 = Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, 0x7f00, 1);
+        for dst in
+            [Ipv6Addr::LOCALHOST, Ipv6Addr::UNSPECIFIED, mapped, compatible, link_local, our_net, six_to_four, nat64]
+        {
+            nat.handle(&tcp6_from_guest(dst, port, 1000, 0, TCP_SYN, &[]));
+            let (flags, _, ack, _, _) = next_tcp6(&rx);
+            assert_eq!((flags, ack), (TCP_RST | TCP_ACK, 1001), "{dst}");
+        }
+        // Nor the gateway, but for names.
+        nat.handle(&tcp6_from_guest(GW6, port, 1000, 0, TCP_SYN, &[]));
+        assert_eq!(next_tcp6(&rx).0, TCP_RST | TCP_ACK);
+        assert!(l.accept().is_err(), "the guest reached the Mac");
+        // A datagram there is told it may not go.
+        let udp = udp_datagram(GUEST6, Ipv6Addr::LOCALHOST, 40000, port, b"hello");
+        let sent = ipv6_packet(GUEST6, Ipv6Addr::LOCALHOST, PROTO_UDP, 64, &udp);
+        nat.handle(&eth_frame(GW_MAC, GMAC, ETH_IPV6, &sent));
+        let (_, ip) = next_ip6(&rx);
+        assert_eq!((ip.src, ip.dst, ip.next), (GW6, GUEST6, PROTO_ICMPV6));
+        assert_eq!(&ip.payload[..2], &[1, 1]);
+        assert_eq!(&ip.payload[8..], &sent[..]);
+        // The world beyond is not.
+        for open in ["2606:4700::1111", "2001:db8::1", "fd12:3456::1", "64:ff9b::1.1.1.1", "2002:0101:0101::1"] {
+            assert!(reachable6(open.parse().unwrap()), "{open}");
+        }
+        assert!(!reachable6("ff02::1".parse().unwrap()));
+        assert!(!reachable6("fec0::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn the_mac_is_out_of_reach_at_its_own_addresses_over_ipv6() {
+        let own = own_addresses6().expect("the Mac's addresses");
+        assert!(own.contains(&Ipv6Addr::LOCALHOST), "{own:?}");
+        let (nat, rx) = setup();
+        for ip in &own {
+            assert!(!nat.reachable6(*ip), "{ip}");
+            assert!(nat.destination(IpAddr::V6(*ip), 22).is_none(), "{ip}");
+        }
+        // One out in the world as reachable6 sees it, as a Mac on a network with IPv6 has, cannot be connected to. A
+        // Mac without one is lent one, which it is not.
+        let outward = own.iter().copied().find(|ip| reachable6(*ip)).unwrap_or_else(|| {
+            let lent: Ipv6Addr = "2001:db8::abcd".parse().unwrap();
+            nat.0.own6.lock().unwrap().push(lent);
+            lent
+        });
+        assert!(!nat.reachable6(outward), "{outward}");
+        assert!(nat.destination(IpAddr::V6(outward), 22).is_none(), "{outward}");
+        let l = TcpListener::bind("[::]:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        nat.handle(&tcp6_from_guest(outward, port, 1000, 0, TCP_SYN, &[]));
+        assert_eq!(next_tcp6(&rx).0, TCP_RST | TCP_ACK, "{outward}");
+        assert!(l.accept().is_err(), "the guest reached the Mac at {outward}");
+    }
+
+    #[test]
+    fn names_are_asked_of_the_macs_resolver_over_ipv6() {
+        let (nat, _rx) = setup();
+        assert_eq!(nat.destination(IpAddr::V6(GW6), 53), Some(SocketAddr::from((host_resolver(), 53))));
+        assert_eq!(nat.destination(IpAddr::V6(USUAL.link_local()), 53), Some(SocketAddr::from((host_resolver(), 53))));
+        assert_eq!(nat.destination(IpAddr::V6(GW6), 80), None);
+        let far: Ipv6Addr = "2606:4700::1111".parse().unwrap();
+        assert_eq!(nat.destination(IpAddr::V6(far), 443), Some(SocketAddr::from((far, 443))));
+        // IPv4 is as it was: the gateway is the Mac.
+        assert_eq!(nat.destination(IpAddr::V4(GW_IP), 80), Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 80))));
+    }
+
+    #[test]
+    fn the_macs_ipv6_loopback_answers_pings() {
+        // The socket behind pings to the world beyond, tried where it is always there.
+        assert!(host_ping6(Ipv6Addr::LOCALHOST, &[128, 0, 0, 0, 0x12, 0x34, 0, 1, 1, 2, 3]));
+    }
+
+    /// As `survives_anything_the_guest_sends`, over IPv6, at the gateway, which answers it all itself.
+    #[test]
+    fn survives_anything_the_guest_sends_over_ipv6() {
+        let (nat, rx) = setup();
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for _ in 0..20_000 {
+            let mut f: Vec<u8> = (0..next(400)).map(|_| next(256) as u8).collect();
+            if f.len() >= 14 {
+                f[12..14].copy_from_slice(&ETH_IPV6.to_be_bytes());
+            }
+            if f.len() >= 54 {
+                if next(8) != 0 {
+                    f[14] = 0x60;
+                }
+                f[38..54].copy_from_slice(&[GW6, USUAL.link_local()][next(2) as usize].octets());
+                f[20] = [PROTO_ICMPV6, PROTO_UDP, PROTO_TCP, 99][next(4) as usize];
+                // Never port 53, the one that goes out to the Mac's resolver.
+                if f[20] != PROTO_ICMPV6 && f.len() >= 58 && f[56..58] == [0, 53] {
+                    f[57] = 54;
+                }
+            }
+            nat.handle(&f);
+            while rx.try_recv().is_ok() {}
+        }
     }
 }
