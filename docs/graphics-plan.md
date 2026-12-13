@@ -22,9 +22,13 @@ Arch Linux ARM, Mesa 26.3, M3 Max, 1280×720 off screen, desktop stopped:
 | `glmark2-drm --off-screen -s 1280x720` (OpenGL, virgl) | 628 | none |
 | `vkmark --winsys headless -s 1280x720` (Vulkan, Venus; needs `NOTVM_VULKAN=1`) | 714 | none |
 
-Both work. But simple scenes all stop at 700 to 800 frames a second, about 1.3 ms a frame, whatever they draw: a fixed
-cost per frame, not the GPU. Checking fences five times as often changed nothing, so the cost is elsewhere (the trip
-from the guest's command to the Mac's GPU and back). Finding it is the first job of step 2. `glmark2` and `vkmark` come
+Both work. Simple scenes all stop at 700 to 800 frames a second, about 1.3 ms a frame, whatever they draw, because
+both benchmarks wait for each frame to finish before drawing the next. Timing it inside notvm: the Mac takes about
+1.2 ms from a frame's commands to its completion, and the guest about 0.1 ms to send the next one. Most of that is
+Metal itself: a plain Mac program that clears a 1280×720 picture and waits for it takes 0.4 ms typically and up to
+1.6 to 1.9 ms for the slowest tenth. Checking for completion five times as often, and waking idle virtual CPUs sooner,
+changed nothing. This limits only programs that wait for every frame; at 60 or 120 frames a second it is under a tenth
+of each frame's time. `glmark2` and `vkmark` come
 from `pacman -S glmark2 vkmark vulkan-virtio`.
 
 ## The order
