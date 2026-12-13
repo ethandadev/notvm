@@ -1181,6 +1181,13 @@ mod tests {
         put(&ram, ep0 + 32, &[0, 0, 0, 4 << 10 | 1 << 5 | 1]);
         x.bar_write(0, DB + 4, 4, 1);
         assert_eq!(event_for(ep0 + 32), CC_SUCCESS);
+        // A request with nothing to move, SET_CONFIGURATION: the setup stage is all there is to begin with.
+        put(&ram, ep0 + 48, &[0x0001_0900, 0, 8, 2 << 10 | 1 << 6 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 1);
+        assert_eq!(event_for(ep0 + 48), CC_SUCCESS);
+        put(&ram, ep0 + 64, &[0, 0, 0, 4 << 10 | 1 << 16 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 1);
+        assert_eq!(event_for(ep0 + 64), CC_SUCCESS);
     }
 
     #[test]

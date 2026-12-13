@@ -187,10 +187,17 @@ impl Inner {
         let (mut setup, mut data, mut status, mut all) = (None, Vec::new(), None, Vec::new());
         for count in 0.. {
             let Some((addr, d)) = self.fetch(&mut ring) else {
-                // A control request's data stage is a transfer of its own, and some guests (FreeBSD) queue the status
-                // stage only once it has completed.
+                // Each stage of a control request is a transfer of its own, and some guests (FreeBSD) queue the next one
+                // only once it has completed. A request can be made as soon as all it moves is here.
+                let nothing_to_move = setup.is_some_and(|t: Trb| t.d[1] >> 16 == 0);
                 let last = all.last().map(|t: &Trb| (t.kind(), t.d[3] & CHAIN != 0));
-                if control && !data.is_empty() && matches!(last, Some((TRB_DATA | TRB_NORMAL, false))) {
+                if control
+                    && match last {
+                        Some((TRB_DATA | TRB_NORMAL, false)) => true,
+                        Some((TRB_SETUP, false)) => nothing_to_move,
+                        _ => false,
+                    }
+                {
                     break;
                 }
                 // Not all written yet: the guest will ring again.
@@ -253,12 +260,16 @@ impl Inner {
             Outcome::Done(n) => n,
             Outcome::Stall | Outcome::Failed => {
                 let code = if outcome == Outcome::Stall { CC_STALL } else { CC_USB_TRANSACTION };
-                if let Some(t) = job.setup.filter(|t| t.d[3] & INTERRUPT_ON_COMPLETION != 0) {
+                // The ring stays here; the guest resets the endpoint and says where to go on. A setup stage queued on
+                // its own has nothing after it to carry the failure.
+                let failed = job.data.first().or(job.status.as_ref());
+                if let Some(t) = job.setup.filter(|t| failed.is_some() && t.d[3] & INTERRUPT_ON_COMPLETION != 0) {
                     self.xfer_event(t.addr, CC_SUCCESS, 0, dci, slot, false);
                 }
-                // The ring stays here; the guest resets the endpoint and says where to go on.
-                if let Some(t) = job.data.first().or(job.status.as_ref()) {
+                if let Some(t) = failed {
                     self.xfer_event(t.addr, code, t.len() as u32, dci, slot, false);
+                } else if let Some(t) = &job.setup {
+                    self.xfer_event(t.addr, code, 0, dci, slot, false);
                 }
                 self.halt(slot, dci);
                 return;
