@@ -16,6 +16,7 @@ struct MachineView: View {
     @Environment(Library.self) private var library
     @State var machine: Machine
     @AppStorage("machineTab") private var tab = MachineTab.general
+    @State private var plugged: [USBDevice] = []
     @State private var showingNames = false
     @State private var typed = ""
     @State private var choosing: Choice?
@@ -142,6 +143,19 @@ struct MachineView: View {
                         Toggle("The machine may change the folder", isOn: flag(\.shareWritable))
                         shareHelp
                     }
+                    if machine.hasUSB {
+                        Picker("USB device from this Mac", selection: $machine.advanced.usbDevice) {
+                            Text("None").tag("")
+                            ForEach(plugged) { Text($0.name).tag($0.id) }
+                            // Chosen, and not plugged in just now.
+                            if !machine.advanced.usbDevice.isEmpty,
+                               !plugged.contains(where: { $0.id == machine.advanced.usbDevice }) {
+                                Text("\(machine.advanced.usbDevice) (not plugged in)").tag(machine.advanced.usbDevice)
+                            }
+                        }
+                        .task { plugged = await library.usbDevices() }
+                        .help("The machine takes the device over while it runs: a security key, a serial adapter, or a Wi-Fi or Bluetooth stick. macOS keeps some devices for itself.")
+                    }
                     Toggle("Throw away changes at power off", isOn: flag(\.disposable))
                 }
                 .disabled(frozen)
@@ -187,6 +201,9 @@ struct MachineView: View {
                     Group {
                         Picker("Resolution", selection: size) {
                             ForEach(ScreenSize.all) { Text($0.label).tag($0) }
+                            if let own = ScreenSize.ofThisMac, !ScreenSize.all.contains(own) {
+                                Text("\(own.label) (this display)").tag(own)
+                            }
                         }
                         Toggle("Sound", isOn: $machine.sound)
                         Toggle("Microphone (the machine can hear you)", isOn: flag(\.microphone))

@@ -276,6 +276,23 @@ final class Library {
         return out
     }
 
+    /// What is plugged into the Mac's USB ports, for handing to a machine.
+    func usbDevices() async -> [USBDevice] {
+        let binary = binary
+        return await Task.detached {
+            let process = Process()
+            let output = Pipe()
+            process.executableURL = binary
+            process.arguments = ["--usb", "list"]
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            guard (try? process.run()) != nil else { return [] }
+            let out = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return USBDevice.list(from: String(decoding: out, as: UTF8.self))
+        }.value
+    }
+
     func loadSnapshots(_ machine: Machine) async {
         // The disk of a running machine is locked, and the list does not need it.
         let list = await snapshot([machine.disk, "list"]) ?? ""

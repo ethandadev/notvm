@@ -333,3 +333,14 @@ private func arguments(_ machine: Machine) -> [String] {
     machine.system = .windows
     #expect(!arguments(machine).contains("--stealth"))
 }
+
+@Test func onlyWindowsIsGivenAClockOfLocalTime() {
+    #expect(arguments(Machine(name: "w", system: .windows, disk: "d")).contains("--local-clock"))
+    #expect(!arguments(Machine(name: "l", system: .linux, disk: "d")).contains("--local-clock"))
+}
+
+@Test func usbDevicesAreReadFromTheList() {
+    let found = USBDevice.list(from: "1050:0407  Full speed Yubico YubiKey\n0bda:8179  High speed \nno USB devices are plugged in\n")
+    #expect(found.map(\.id) == ["1050:0407", "0bda:8179"])
+    #expect(found.map(\.name) == ["Yubico YubiKey", "0bda:8179"])
+}

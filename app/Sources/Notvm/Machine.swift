@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// A virtual machine as the app remembers it.
@@ -150,7 +151,8 @@ struct Machine: Identifiable, Codable, Equatable {
         switch system {
         case .windows:
             // Windows on arm64 has a driver for the USB adapter and none for the Intel card.
-            args += ["--secure-boot", "--nic", "usb"]
+            // Windows also takes a PC's hardware clock to show local time.
+            args += ["--secure-boot", "--nic", "usb", "--local-clock"]
         case .linux:
             if graphics, !hidden { args.append("--gpu") }
         case .custom:
@@ -200,6 +202,35 @@ struct Machine: Identifiable, Codable, Equatable {
 }
 
 /// Screen sizes offered, the common ones of laptops and monitors.
+/// A USB device plugged into the Mac, as `notvm --usb list` names it.
+struct USBDevice: Hashable, Identifiable {
+    let id: String
+    let name: String
+
+    /// From lines of `vendor:product name`; anything else, such as the line saying there are none, is left out.
+    static func list(from output: String) -> [USBDevice] {
+        output.split(separator: "\n").compactMap { line in
+            let words = line.split(separator: " ", maxSplits: 1)
+            guard let id = words.first, id.wholeMatch(of: #/[0-9a-fA-F]{4}:[0-9a-fA-F]{4}/#) != nil else { return nil }
+            var name = words.count > 1 ? words[1].trimmingCharacters(in: .whitespaces) : ""
+            // The list says how fast each one is, which means little to a person.
+            if let speed = name.firstMatch(of: #/^[A-Za-z]+ speed/#) { name.removeSubrange(speed.range) }
+            name = name.trimmingCharacters(in: .whitespaces)
+            return USBDevice(id: String(id), name: name.isEmpty ? String(id) : name)
+        }
+    }
+}
+
+extension ScreenSize {
+    /// The pixels of the display the app is on, if a machine can have a screen that large.
+    @MainActor static var ofThisMac: ScreenSize? {
+        guard let screen = NSScreen.main else { return nil }
+        let pixels = screen.convertRectToBacking(screen.frame).size
+        let size = ScreenSize(width: Int(pixels.width) & ~7, height: Int(pixels.height) & ~1)
+        return size.width <= 6144 && size.height <= 3456 ? size : nil
+    }
+}
+
 struct ScreenSize: Hashable, Identifiable {
     let width: Int
     let height: Int
