@@ -344,3 +344,22 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(found.map(\.id) == ["1050:0407", "0bda:8179"])
     #expect(found.map(\.name) == ["Yubico YubiKey", "0bda:8179"])
 }
+
+@Test func aMacIsStartedWithItsOwnProgramsOptions() {
+    var machine = Machine(name: "m", system: .macos, disk: "m.img")
+    machine.installer = "UniversalMac_26.ipsw"
+    machine.share = "/tmp/folder"
+    let args = arguments(machine)
+    #expect(args.prefix(2) == ["run", "m.img"])
+    #expect(args.firstIndex(of: "--install").map { args[$0 + 1] } == "UniversalMac_26.ipsw")
+    #expect(args.contains("--share-ro"))
+    #expect(!args.contains("--firmware"))
+    #expect(!machine.hidden && !machine.hasUSB)
+    #expect(Machine.System.guess(from: "UniversalMac_26.6.2_25G83_Restore.ipsw") == .macos)
+}
+
+@Test func theRestoreImagesAddressIsReadFromWhatTheProgramPrints() {
+    let url = Installer.restoreImage(in: "26.6.2 https://updates.cdn-apple.com/a/UniversalMac_Restore.ipsw\n")
+    #expect(url?.lastPathComponent == "UniversalMac_Restore.ipsw")
+    #expect(Installer.restoreImage(in: "notvm: This Mac cannot run that version of macOS.\n") == nil)
+}

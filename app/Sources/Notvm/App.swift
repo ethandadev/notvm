@@ -364,6 +364,7 @@ struct ContentView: View {
 func symbol(_ system: Machine.System) -> String {
     switch system {
     case .windows: "macwindow"
+    case .macos: "apple.logo"
     case .linux: "terminal"
     case .custom: "cpu"
     }

@@ -22,10 +22,12 @@ final class Downloads {
         tasks[installer.id] = Task {
             defer { tasks[installer.id] = nil }
             do {
-                let file = try await fetch(installer, into: library.installers)
+                let file = installer.system == .macos
+                    ? try await restoreImage(for: installer, with: library.macBinary, into: library.installers)
+                    : try await fetch(installer, into: library.installers)
                 states[installer.id] = nil
                 let name = installer.name.components(separatedBy: " (").first ?? installer.name
-                if let id = library.create(name: name, system: installer.system, gigabytes: 64, installer: file) {
+                if let id = library.create(name: name, system: installer.system, gigabytes: max(Settings.newDisk, 64), installer: file) {
                     // Show the new machine, unless the user has since gone to look at something else.
                     if library.page == .installers { library.page = .machine(id) }
                 }
@@ -91,10 +93,43 @@ final class Downloads {
         return destination
     }
 
+    /// Ask `notvm-mac` where the newest macOS for this Mac is, and fetch it.
+    private func restoreImage(for installer: Installer, with program: URL, into folder: URL) async throws -> URL {
+        let output: String = await Task.detached {
+            let process = Process()
+            let pipe = Pipe()
+            process.executableURL = program
+            process.arguments = ["latest"]
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            guard (try? process.run()) != nil else { return "" }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return String(decoding: data, as: UTF8.self)
+        }.value
+        guard let url = Installer.restoreImage(in: output) else {
+            // The program says why on a line of its own.
+            let why = output.split(separator: "\n").last(where: { $0.hasPrefix("notvm: ") })
+            throw Failure.noMac(why.map { String($0.dropFirst("notvm: ".count)) } ?? "")
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let destination = folder.appendingPathComponent(url.lastPathComponent)
+        if FileManager.default.fileExists(atPath: destination.path) { return destination }
+        let id = installer.id
+        let temporary = try await Self.download(url) { [weak self] done in
+            Task { @MainActor in self?.fetched(id, done) }
+        }
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try Task.checkCancellation()
+        try FileManager.default.moveItem(at: temporary, to: destination)
+        return destination
+    }
+
     enum Failure: LocalizedError {
-        case refused(String), notListed, corrupt
+        case refused(String), notListed, corrupt, noMac(String)
         var errorDescription: String? {
             switch self {
+            case .noMac(let why): String(localized: "Apple did not say where macOS is. \(why)")
             case .refused(let host): String(localized: "\(host) did not answer.")
             case .notListed: String(localized: """
                 The image is no longer where it was. Try the distribution's own page.

@@ -5,6 +5,8 @@ import Foundation
 struct Machine: Identifiable, Codable, Equatable {
     enum System: String, Codable, CaseIterable, Identifiable {
         case windows = "Windows"
+        /// On Apple's Virtualization framework, not notvm's own engine.
+        case macos = "macOS"
         case linux = "Linux"
         /// Anything else: the hardware is picked piece by piece.
         case custom = "Custom"
@@ -13,6 +15,7 @@ struct Machine: Identifiable, Codable, Equatable {
         /// What an installer or disk image of this name most likely holds.
         static func guess(from name: String) -> System {
             let name = name.lowercased()
+            if name.hasSuffix(".ipsw") || name.contains("macos") || name.contains("universalmac") { return .macos }
             // "darwin" has "win" in it too.
             if name.contains("windows") || name.wholeMatch(of: #/(.*[^a-z])?win[ _-]?(7|8|10|11)?([^a-z].*)?/#) != nil {
                 return .windows
@@ -125,7 +128,24 @@ struct Machine: Identifiable, Codable, Equatable {
         set { custom = newValue }
     }
 
-    var hasUSB: Bool { system != .custom || hardware.usb }
+    var hasUSB: Bool { system != .macos && (system != .custom || hardware.usb) }
+
+    /// What `notvm-mac` is started with: a Mac has no firmware to choose and no hardware to swap.
+    private func macArguments() -> [String] {
+        var args = [
+            "run", disk, "--cpus", String(cpus), "--mem", String(memoryGB * 1024),
+            "--screen", "\(width)x\(height)", "--title", name,
+        ]
+        // A restore image is installed from, once; anything else is a drive to plug in.
+        if let installer {
+            args += [installer.lowercased().hasSuffix(".ipsw") ? "--install" : "--usb-image", installer]
+        }
+        if fullScreen == true { args.append("--fullscreen") }
+        if let share { args += [shareWritable == true ? "--share" : "--share-ro", share] }
+        if offline == true { args.append("--no-net") }
+        if !sound { args.append("--no-audio") } else if microphone == true { args.append("--microphone") }
+        return args
+    }
 
     /// Whether the machine has a network to reach the shared folder over.
     var hasNetwork: Bool {
@@ -136,10 +156,11 @@ struct Machine: Identifiable, Codable, Equatable {
     var shareAddress: String? { hidden ? nil : "http://10.0.2.2/" }
 
     /// Hiding has only been tried with Linux, so a Windows machine never does it.
-    var hidden: Bool { stealth == true && system != .windows }
+    var hidden: Bool { stealth == true && system != .windows && system != .macos }
 
     /// The command line of `notvm` for this machine.
     func arguments(firmware: String, capture: String, identity: String? = nil, window: [String] = []) -> [String] {
+        if system == .macos { return macArguments() }
         var args = [
             "--firmware", firmware, "--disk", disk, "--cpus", String(cpus), "--mem", String(memoryGB * 1024),
             "--screen", "\(width)x\(height)", "--window", "--title", name,
@@ -149,6 +170,7 @@ struct Machine: Identifiable, Codable, Equatable {
         if immersive == true { args.append("--immersive") }
         args += window
         switch system {
+        case .macos: break
         case .windows:
             // Windows on arm64 has a driver for the USB adapter and none for the Intel card.
             // Windows also takes a PC's hardware clock to show local time.

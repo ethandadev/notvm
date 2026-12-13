@@ -35,6 +35,8 @@ Inside, the machine reports itself as a ThinkPad X1 Carbon (or a Dell, HP, ASUS,
 
 You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 ARM installer and licence.
 
+**macOS machines** (new in the source, not yet in a release): **Get an Installer** also fetches the newest macOS from Apple, about 17 GB. These run on Apple's Virtualization framework rather than notvm's own engine, so they have the shared folder, sound, microphone and network, but not notvm's snapshots, suspend, hardware names or USB passthrough. This path has not yet installed a macOS in testing.
+
 <table>
 <tr>
 <td width="50%"><img src="docs/images/linux-desktop.jpg" alt="A KDE Plasma desktop running in notvm"></td>
@@ -55,7 +57,7 @@ You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 
 </tr>
 <tr>
 <td valign="top"><b>Fill the screen</b><br><kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>↩</kbd> hands over the display and the whole keyboard, ⌘Tab included. <a href="docs/immersive.md">Immersive mode</a></td>
-<td valign="top"><b>Share a folder</b><br>Give the machine a folder from your Mac, read-only if you like.</td>
+<td valign="top"><b>Share a folder</b><br>Give any system a folder from your Mac, read-only if you like.</td>
 </tr>
 <tr>
 <td valign="top"><b>Use your camera and mic</b><br>Both are off until you turn them on.</td>
@@ -121,7 +123,7 @@ The benchmarks are `run.py`, `host.py` and `net.py` in [scripts/bench](scripts/b
 - **Run x86.** ARM guests on Apple silicon only.
 - **Promise much about Windows yet.** Windows 11 installs with TPM and Secure Boot and runs to the desktop. Little beyond that has been tested.
 - **Accelerate Windows graphics.** 3D (OpenGL and Vulkan, experimental, off by default) is for Linux only. Use it only with a machine you trust.
-- **Take over your Wi-Fi or Bluetooth.** macOS doesn't allow it. The machine shares your Mac's connection.
+- **Take over your built-in Wi-Fi or Bluetooth.** macOS doesn't allow it; the machine shares your Mac's connection. A USB Wi-Fi or Bluetooth stick can be handed to a machine, which then controls it itself.
 
 Found a bug? [Open an issue](https://github.com/ethandadev/notvm/issues/new/choose).
 

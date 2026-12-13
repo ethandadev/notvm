@@ -26,6 +26,22 @@ struct Installer: Identifiable, Equatable, Sendable {
                   size: "about 1 GB"),
     ]
 
+    /// The newest macOS this Mac can run. Where it is comes from Apple's framework rather than a folder's listing, and
+    /// the installer itself checks that it is Apple's.
+    static let macos = Installer(name: "macOS (newest for this Mac)", system: .macos,
+                                 folder: URL(string: "https://updates.cdn-apple.com")!, pattern: "", sums: nil,
+                                 size: "about 17 GB, and as much again or more once installed")
+
+    /// The address in what `notvm-mac latest` prints: a line of the version and where it is.
+    static func restoreImage(in output: String) -> URL? {
+        output.split(separator: "\n").compactMap { line -> URL? in
+            let words = line.split(separator: " ")
+            guard words.count == 2, let url = URL(string: String(words[1])), url.scheme == "https",
+                  url.pathExtension == "ipsw" else { return nil }
+            return url
+        }.first
+    }
+
     /// Where Microsoft gives out its ARM64 Windows 11 disk image: it asks for a click, so notvm cannot fetch it.
     static let windowsPage = URL(string: "https://www.microsoft.com/software-download/windows11arm64")!
 

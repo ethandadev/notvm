@@ -74,7 +74,7 @@ struct MachineHeader: View {
                 Specs(machine: machine).transition(.rise)
             }
             actions
-            if running { tools.transition(.rise) }
+            if running && machine.system != .macos { tools.transition(.rise) }
         }
     }
 
@@ -113,19 +113,21 @@ struct MachineHeader: View {
                     Button("Show Window", systemImage: "macwindow") { library.showWindow(of: machine.id) }
                         .buttonStyle(.glassProminent)
                         .glassEffectID("main", in: glass)
-                    Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
-                        library.togglePause(machine.id)
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .help(paused ? "Resume" : "Pause")
-                    .contentTransition(.symbolEffect(.replace))
-                    .disabled(suspending)
-                    Button("Suspend", systemImage: "moon.zzz") { library.suspend(machine.id) }
+                    if machine.system != .macos {
+                        Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
+                            library.togglePause(machine.id)
+                        }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.glass)
-                        .disabled(machine.disposable == true || suspending)
-                        .help("Save the machine as it is and stop it")
+                        .help(paused ? "Resume" : "Pause")
+                        .contentTransition(.symbolEffect(.replace))
+                        .disabled(suspending)
+                        Button("Suspend", systemImage: "moon.zzz") { library.suspend(machine.id) }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.glass)
+                            .disabled(machine.disposable == true || suspending)
+                            .help("Save the machine as it is and stop it")
+                    }
                     Menu("Power", systemImage: "power") {
                         Button("Shut Down") { library.shutDown(machine.id) }
                         Button("Force Stop…") { library.stopping = machine.id }
@@ -322,6 +324,7 @@ extension Machine {
     var tint: Color {
         switch system {
         case .windows: .blue
+        case .macos: .gray
         case .linux: .indigo
         case .custom: .teal
         }

@@ -318,7 +318,26 @@ final class Library {
         let kind = URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" ? "ndisk" : "img"
         twin.disk = disks.appendingPathComponent("\(twin.id.uuidString).\(kind)").path
         try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
-        guard await snapshot([machine.disk, "duplicate", twin.disk]) != nil else { return nil }
+        if machine.system == .macos {
+            let (from, to) = (machine.disk, twin.disk)
+            let failed: String? = await Task.detached {
+                do {
+                    // Copies on an APFS volume share their room until one is written to.
+                    for suffix in [""] + Self.macFiles where FileManager.default.fileExists(atPath: from + suffix) {
+                        try FileManager.default.copyItem(atPath: from + suffix, toPath: to + suffix)
+                    }
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+            if let failed {
+                problem = failed
+                return nil
+            }
+        } else {
+            guard await snapshot([machine.disk, "duplicate", twin.disk]) != nil else { return nil }
+        }
         machines.append(twin)
         save()
         return twin.id
@@ -343,7 +362,7 @@ final class Library {
         }
         if trash && owns(machine) {
             // With the disk gone, what was kept beside it follows. One that will not go is no reason to stay listed.
-            for suffix in [".nvram", ".tpm", ".identity", ".suspend", ".snapshots"] {
+            for suffix in [".nvram", ".tpm", ".identity", ".suspend", ".snapshots"] + Self.macFiles {
                 try? moveToTrash(URL(fileURLWithPath: machine.disk + suffix))
             }
         }
@@ -355,6 +374,9 @@ final class Library {
         if page == .machine(id) { page = machines.first.map { .machine($0.id) } }
         save()
     }
+
+    /// What `notvm-mac` keeps beside a disk: the machine's boot memory, model and number.
+    nonisolated static let macFiles = [".aux", ".hardware", ".machine"]
 
     /// Whether the app made the disk, rather than being pointed at it.
     func owns(_ machine: Machine) -> Bool {
@@ -372,9 +394,9 @@ final class Library {
     func accept(_ urls: [URL]) -> Bool {
         var taken = false
         for url in urls where !url.hasDirectoryPath {
-            if url.pathExtension.lowercased() == "iso" {
+            if ["iso", "ipsw"].contains(url.pathExtension.lowercased()) {
                 let name = url.deletingPathExtension().lastPathComponent
-                let system = Machine.System.guess(from: name)
+                let system = Machine.System.guess(from: url.lastPathComponent)
                 if let id = create(name: name, system: system, gigabytes: Settings.newDisk, installer: url) {
                     page = .machine(id)
                     taken = true
@@ -616,6 +638,9 @@ final class Library {
     /// The program and firmware inside the app, or those of a checkout when there are none (`swift run`), or when
     /// `NOTVM_ROOT` asks for them.
     private var binary: URL { bundled("Contents/Helpers/notvm") ?? root.appendingPathComponent("target/release/notvm") }
+    /// The program that runs macOS machines.
+    var macBinary: URL { bundled("Contents/Helpers/notvm-mac") ?? root.appendingPathComponent("target/release/notvm-mac") }
+    private func program(for machine: Machine) -> URL { machine.system == .macos ? macBinary : binary }
     private var firmware: URL {
         bundled("Contents/Resources/notvm-efi.fd") ?? root.appendingPathComponent("artifacts/notvm-efi.fd")
     }
@@ -663,7 +688,7 @@ final class Library {
 
     func commandLine(_ machine: Machine) -> String {
         let set = Self.environment(for: machine).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value) " }.joined()
-        let words = [binary.path] + arguments(machine)
+        let words = [program(for: machine).path] + arguments(machine)
         return set + words.map { word in
             word.allSatisfy { $0.isLetter || $0.isNumber || "-_./:".contains($0) }
                 ? word : "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
@@ -696,7 +721,7 @@ final class Library {
             problem = String(localized: "\(machine.name) is already running.")
             return
         }
-        for needed in [binary, firmware] where !FileManager.default.fileExists(atPath: needed.path) {
+        for needed in (machine.system == .macos ? [macBinary] : [binary, firmware]) where !FileManager.default.fileExists(atPath: needed.path) {
             problem = String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
             return
         }
@@ -709,7 +734,7 @@ final class Library {
         }
         let process = Process()
         let input = Pipe()
-        process.executableURL = binary
+        process.executableURL = program(for: machine)
         // Where relative paths among a machine's options are looked for.
         process.currentDirectoryURL = store.deletingLastPathComponent()
         do {

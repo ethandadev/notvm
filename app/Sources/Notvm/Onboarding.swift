@@ -123,6 +123,8 @@ struct OnboardingView: View {
         switch system {
         case .windows:
             "You need an ARM64 Windows 11 disk image (.iso) and a licence of your own. notvm gives it a TPM and Secure Boot, so Windows 11 installs. Give it 4 cores and 8 GB of memory or more."
+        case .macos:
+            "Fetch macOS from the Installers page, or drop a restore image (.ipsw) on the window. It needs 64 GB of disk and installs the first time the machine starts."
         case .linux:
             "Any ARM64 distribution with an installer image (.iso) works: Debian, Ubuntu, Fedora, Arch. Give it 2 cores and 4 GB of memory to begin with."
         default:

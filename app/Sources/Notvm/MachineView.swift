@@ -35,10 +35,15 @@ struct MachineView: View {
     private let cores = ProcessInfo.processInfo.processorCount
     private let memory = Int(ProcessInfo.processInfo.physicalMemory >> 30)
 
+    /// Snapshots and the developer options are notvm's own engine's.
+    private var tabs: [MachineTab] {
+        machine.system == .macos ? [.general, .hardware, .display, .console] : MachineTab.allCases
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             MachineHeader(machine: machine)
-            SlidingPicker(values: MachineTab.allCases, selection: $tab) { $0.title }
+            SlidingPicker(values: tabs, selection: $tab) { $0.title }
                 .padding(.horizontal, 20)
             Form {
                 if running && tab != .console && tab != .snapshots {
@@ -50,7 +55,7 @@ struct MachineView: View {
                           + "down, or discard its saved state.", systemImage: "moon.zzz")
                         .foregroundStyle(.secondary)
                 }
-                switch tab {
+                switch tabs.contains(tab) ? tab : .general {
                 case .general:
                     general
                 case .hardware:
@@ -156,7 +161,9 @@ struct MachineView: View {
                         .task { plugged = await library.usbDevices() }
                         .help("The machine takes the device over while it runs: a security key, a serial adapter, or a Wi-Fi or Bluetooth stick. macOS keeps some devices for itself.")
                     }
-                    Toggle("Throw away changes at power off", isOn: flag(\.disposable))
+                    if machine.system != .macos {
+                        Toggle("Throw away changes at power off", isOn: flag(\.disposable))
+                    }
                 }
                 .disabled(frozen)
     }
@@ -169,16 +176,20 @@ struct MachineView: View {
                     Stepper(value: $machine.memoryGB, in: 2...max(2, Machine.mostMemoryGB), step: 2) {
                         LabeledContent("Memory", value: "\(machine.memoryGB) GB of \(memory) GB")
                     }
-                    if machine.system != .windows {
+                    if machine.system != .windows && machine.system != .macos {
                         Toggle("Give unused memory back to the Mac (Linux)", isOn: flag(\.returnMemory))
                     }
-                    Toggle("Run quietly (slower, leaves the Mac responsive)", isOn: flag(\.background))
+                    if machine.system != .macos {
+                        Toggle("Run quietly (slower, leaves the Mac responsive)", isOn: flag(\.background))
+                    }
                 }
                 .disabled(frozen)
                 Section("Network") {
                     Toggle("Offline", isOn: flag(\.offline))
-                    speed("Download limit", $machine.downloadLimit)
-                    speed("Upload limit", $machine.uploadLimit)
+                    if machine.system != .macos {
+                        speed("Download limit", $machine.downloadLimit)
+                        speed("Upload limit", $machine.uploadLimit)
+                    }
                 }
                 .disabled(frozen)
                 if machine.system == .custom {
@@ -192,8 +203,10 @@ struct MachineView: View {
                     }
                     .disabled(frozen)
                 }
-                identitySection
-                    .disabled(frozen)
+                if machine.system != .macos {
+                    identitySection
+                        .disabled(frozen)
+                }
     }
 
     @ViewBuilder private var displayTab: some View {
@@ -208,26 +221,30 @@ struct MachineView: View {
                         Toggle("Sound", isOn: $machine.sound)
                         Toggle("Microphone (the machine can hear you)", isOn: flag(\.microphone))
                             .disabled(!machine.sound)
-                        Toggle("Camera (the machine can see you)", isOn: flag(\.camera))
-                            .disabled(!machine.hasUSB)
-                    }
-                    .disabled(frozen)
-                    Toggle("Start in full screen", isOn: flag(\.fullScreen))
-                    Toggle("Start in immersive mode", isOn: flag(\.immersive))
-                        .help("The whole display and keyboard go to the machine. \(Shortcut.stored(.immersive).label) gets out.")
-                    Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
-                    Group {
-                        if machine.system != .windows {
-                            Toggle("Graphics adapter (needed for a desktop)", isOn: $machine.graphics)
-                            Toggle("3D acceleration (experimental)", isOn: $machine.acceleration)
-                                .disabled(!machine.graphics)
-                            Toggle("Vulkan (experimental, Linux)", isOn: flag(\.vulkan))
-                                .disabled(!machine.graphics || !machine.acceleration)
-                        } else {
-                            LabeledContent("3D acceleration", value: "No Windows driver")
+                        if machine.system != .macos {
+                            Toggle("Camera (the machine can see you)", isOn: flag(\.camera))
+                                .disabled(!machine.hasUSB)
                         }
                     }
                     .disabled(frozen)
+                    Toggle("Start in full screen", isOn: flag(\.fullScreen))
+                    if machine.system != .macos {
+                        Toggle("Start in immersive mode", isOn: flag(\.immersive))
+                            .help("The whole display and keyboard go to the machine. \(Shortcut.stored(.immersive).label) gets out.")
+                        Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
+                        Group {
+                            if machine.system != .windows {
+                                Toggle("Graphics adapter (needed for a desktop)", isOn: $machine.graphics)
+                                Toggle("3D acceleration (experimental)", isOn: $machine.acceleration)
+                                    .disabled(!machine.graphics)
+                                Toggle("Vulkan (experimental, Linux)", isOn: flag(\.vulkan))
+                                    .disabled(!machine.graphics || !machine.acceleration)
+                            } else {
+                                LabeledContent("3D acceleration", value: "No Windows driver")
+                            }
+                        }
+                        .disabled(frozen)
+                    }
                 }
     }
 
@@ -391,7 +408,10 @@ struct MachineView: View {
 
     /// How to open the shared folder from inside the machine.
     @ViewBuilder private var shareHelp: some View {
-        if !machine.hasNetwork {
+        if machine.system == .macos {
+            Text("In the machine, open “My Shared Files” in Finder.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if !machine.hasNetwork {
             Text("The folder is shared over the network, which this machine has none of.")
                 .font(.caption).foregroundStyle(.secondary)
         } else {

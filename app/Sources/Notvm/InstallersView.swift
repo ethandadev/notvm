@@ -16,6 +16,13 @@ struct InstallersView: View {
                 Text("Fetched from the distribution's own server, checked against its published checksum where it gives one, and made into a machine ready to install.")
             }
             Section {
+                row(Installer.macos)
+            } header: {
+                Text("macOS")
+            } footer: {
+                Text("Fetched from Apple, and installed the first time the machine starts, which takes a while. Apple allows two macOS machines to run at once.")
+            }
+            Section {
                 LabeledContent {
                     Link("Open Microsoft's Page", destination: Installer.windowsPage)
                 } label: {

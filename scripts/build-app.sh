@@ -16,6 +16,9 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 ./build.sh
 swift build -c release --package-path app
+# The program that runs macOS machines, also left beside notvm for running from the checkout.
+cp "$(swift build -c release --package-path app --show-bin-path)/notvm-mac" target/release/notvm-mac
+codesign --force --sign - --entitlements app/mac.entitlements target/release/notvm-mac
 APP=build/notvm.app
 mkdir -p "$APP/Contents/MacOS"
 cp "$(swift build -c release --package-path app --show-bin-path)/Notvm" "$APP/Contents/MacOS/Notvm"
@@ -131,6 +134,8 @@ if [ -f "$APP/Contents/Helpers/virgl_render_server" ]; then
     sign "" app/Renderer.entitlements "$APP/Contents/Helpers/virgl_render_server"
 fi
 sign entitlements.plist app/Helper.entitlements "$APP/Contents/Helpers/notvm"
+cp target/release/notvm-mac "$APP/Contents/Helpers/notvm-mac"
+sign app/mac.entitlements app/mac.entitlements "$APP/Contents/Helpers/notvm-mac"
 if [ -f artifacts/notvm-efi.fd ]; then
     cp artifacts/notvm-efi.fd "$APP/Contents/Resources/notvm-efi.fd"
 else
