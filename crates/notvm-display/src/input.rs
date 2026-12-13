@@ -139,9 +139,11 @@ impl<I: Input> Translator<I> {
         self.sink.absolute()
     }
 
-    /// A key went down or up.
-    pub fn key(&mut self, code: KeyCode, down: bool) -> Option<Action> {
+    /// A key went down or up. `typed` is what the Mac's layout has on it: the shortcuts go by the letters printed on
+    /// the keys, while the guest is sent the key's place.
+    pub fn key(&mut self, code: KeyCode, typed: Option<char>, down: bool) -> Option<Action> {
         let usage = usage(code)?;
+        let letter = lettered(usage, typed);
         if usage == CAPS_LOCK {
             // macOS reports the lock state (down = on, up = off), so each report is one press of the key.
             self.sink.key(usage, true);
@@ -169,7 +171,7 @@ impl<I: Input> Translator<I> {
         let Shortcuts { immersive, pause, shut_down } = self.shortcuts;
         let pressed = [(immersive, Action::Immersive), (pause, Action::Pause), (shut_down, Action::ShutDown)]
             .into_iter()
-            .find(|(chord, _)| chord.key == usage && chord.modifiers == modifiers);
+            .find(|(chord, _)| chord.key == letter && chord.modifiers == modifiers);
         if let Some((_, action)) = pressed {
             // The guest must not see the shortcut: let go of what it was told is down.
             self.let_go();
@@ -191,7 +193,7 @@ impl<I: Input> Translator<I> {
             return Some(Action::ReleaseMouse);
         }
         if control && command {
-            let action = match usage {
+            let action = match letter {
                 KEY_F => Some(Action::FullScreen),
                 KEY_C => Some(Action::CopyScreen),
                 KEY_BACKSPACE => None,
@@ -211,7 +213,7 @@ impl<I: Input> Translator<I> {
                 return action;
             }
         }
-        if usage == KEY_V && command {
+        if letter == KEY_V && command {
             self.pending_command = None;
             return Some(Action::Paste);
         }
@@ -400,6 +402,18 @@ const ALT: u8 = 0xe2;
 const CONTROL: [u8; 2] = [0xe0, 0xe4];
 const COMMAND: [u8; 2] = [0xe3, 0xe7];
 
+/// The key a shortcut takes this one to be, as the usage code of its letter on a US keyboard: on a Dvorak or AZERTY
+/// layout the letter is elsewhere. Where the layout has no Latin letters at all, the key's place counts.
+fn lettered(usage: u8, typed: Option<char>) -> u8 {
+    const LETTERS: std::ops::RangeInclusive<u8> = 4..=29;
+    match typed {
+        Some(c) if c.is_ascii_alphabetic() => 4 + (c.to_ascii_lowercase() as u8 - b'a'),
+        // Punctuation where US keyboards have a letter: that letter is somewhere else.
+        Some(c) if c.is_ascii() && LETTERS.contains(&usage) => 0,
+        _ => usage,
+    }
+}
+
 /// USB HID usage code (keyboard page) of a physical key.
 fn usage(code: KeyCode) -> Option<u8> {
     use KeyCode::*;
@@ -469,11 +483,11 @@ mod tests {
     fn ignores_repeats_and_taps_caps_lock() {
         let log = Log::default();
         let mut t = Translator::new(&log);
-        t.key(KeyCode::KeyA, true);
-        t.key(KeyCode::KeyA, true);
-        t.key(KeyCode::KeyA, false);
+        t.key(KeyCode::KeyA, None, true);
+        t.key(KeyCode::KeyA, None, true);
+        t.key(KeyCode::KeyA, None, false);
         assert_eq!(taken(&log), ["key 4 true", "key 4 false"]);
-        t.key(KeyCode::CapsLock, false);
+        t.key(KeyCode::CapsLock, None, false);
         assert_eq!(taken(&log), ["key 57 true", "key 57 false"]);
     }
 
@@ -508,11 +522,11 @@ mod tests {
     fn command_v_pastes_without_touching_the_guest_keys() {
         let log = Log::default();
         let mut t = Translator::new(&log);
-        assert_eq!(t.key(KeyCode::SuperLeft, true), None);
-        assert_eq!(t.key(KeyCode::KeyV, true), Some(Action::Paste));
+        assert_eq!(t.key(KeyCode::SuperLeft, None, true), None);
+        assert_eq!(t.key(KeyCode::KeyV, None, true), Some(Action::Paste));
         assert_eq!(t.paste("ls\n"), 0);
-        t.key(KeyCode::KeyV, false);
-        t.key(KeyCode::SuperLeft, false);
+        t.key(KeyCode::KeyV, None, false);
+        t.key(KeyCode::SuperLeft, None, false);
         assert_eq!(taken(&log), ["type 3"]);
     }
 
@@ -520,11 +534,11 @@ mod tests {
     fn command_is_still_the_super_key() {
         let log = Log::default();
         let mut t = Translator::new(&log);
-        t.key(KeyCode::SuperLeft, true);
-        t.key(KeyCode::SuperLeft, false);
+        t.key(KeyCode::SuperLeft, None, true);
+        t.key(KeyCode::SuperLeft, None, false);
         assert_eq!(taken(&log), ["key 227 true", "key 227 false"]);
-        t.key(KeyCode::SuperLeft, true);
-        t.key(KeyCode::KeyC, true);
+        t.key(KeyCode::SuperLeft, None, true);
+        t.key(KeyCode::KeyC, None, true);
         assert_eq!(taken(&log), ["key 227 true", "key 6 true"]);
     }
 
@@ -534,9 +548,9 @@ mod tests {
         let mut t = Translator::new(&log);
         t.button(1, true);
         t.button(2, true);
-        t.key(KeyCode::ControlLeft, true);
+        t.key(KeyCode::ControlLeft, None, true);
         taken(&log);
-        assert_eq!(t.key(KeyCode::SuperLeft, true), Some(Action::ReleaseMouse));
+        assert_eq!(t.key(KeyCode::SuperLeft, None, true), Some(Action::ReleaseMouse));
         assert!(!t.captured());
         assert_eq!(taken(&log), ["key 224 false", "mouse 0 0 0 0"]);
     }
@@ -590,12 +604,12 @@ mod tests {
     fn host_shortcuts_stay_on_the_mac() {
         let log = Log::default();
         let mut t = Translator::new(Tablet(&log));
-        t.key(KeyCode::ControlLeft, true);
-        t.key(KeyCode::SuperLeft, true);
-        assert_eq!(t.key(KeyCode::KeyF, true), Some(Action::FullScreen));
-        t.key(KeyCode::KeyF, false);
-        t.key(KeyCode::SuperLeft, false);
-        t.key(KeyCode::ControlLeft, false);
+        t.key(KeyCode::ControlLeft, None, true);
+        t.key(KeyCode::SuperLeft, None, true);
+        assert_eq!(t.key(KeyCode::KeyF, None, true), Some(Action::FullScreen));
+        t.key(KeyCode::KeyF, None, false);
+        t.key(KeyCode::SuperLeft, None, false);
+        t.key(KeyCode::ControlLeft, None, false);
         assert_eq!(taken(&log), ["key 224 true", "key 224 false"]);
     }
 
@@ -603,9 +617,9 @@ mod tests {
     fn control_command_delete_is_control_alt_delete() {
         let log = Log::default();
         let mut t = Translator::new(Tablet(&log));
-        t.key(KeyCode::ControlLeft, true);
-        t.key(KeyCode::SuperLeft, true);
-        t.key(KeyCode::Backspace, true);
+        t.key(KeyCode::ControlLeft, None, true);
+        t.key(KeyCode::SuperLeft, None, true);
+        t.key(KeyCode::Backspace, None, true);
         let sent = taken(&log);
         assert_eq!(sent[2..5], ["key 224 true", "key 226 true", "key 76 true"]);
         assert_eq!(sent[5..], ["key 224 false", "key 226 false", "key 76 false"]);
@@ -617,19 +631,19 @@ mod tests {
         let mut t = Translator::new(Tablet(&log));
         t.set_immersive(true);
         // Command+V and Control+Command+F are the guest's now.
-        t.key(KeyCode::SuperLeft, true);
-        assert_eq!(t.key(KeyCode::KeyV, true), None);
-        t.key(KeyCode::KeyV, false);
-        t.key(KeyCode::ControlLeft, true);
-        assert_eq!(t.key(KeyCode::KeyF, true), None);
+        t.key(KeyCode::SuperLeft, None, true);
+        assert_eq!(t.key(KeyCode::KeyV, None, true), None);
+        t.key(KeyCode::KeyV, None, false);
+        t.key(KeyCode::ControlLeft, None, true);
+        assert_eq!(t.key(KeyCode::KeyF, None, true), None);
         t.set_immersive(true);
         taken(&log);
-        t.key(KeyCode::ControlLeft, true);
-        t.key(KeyCode::AltLeft, true);
-        assert_eq!(t.key(KeyCode::Enter, true), Some(Action::Immersive));
-        t.key(KeyCode::Enter, false);
-        assert_eq!(t.key(KeyCode::KeyP, true), Some(Action::Pause));
-        assert_eq!(t.key(KeyCode::KeyQ, true), Some(Action::ShutDown));
+        t.key(KeyCode::ControlLeft, None, true);
+        t.key(KeyCode::AltLeft, None, true);
+        assert_eq!(t.key(KeyCode::Enter, None, true), Some(Action::Immersive));
+        t.key(KeyCode::Enter, None, false);
+        assert_eq!(t.key(KeyCode::KeyP, None, true), Some(Action::Pause));
+        assert_eq!(t.key(KeyCode::KeyQ, None, true), Some(Action::ShutDown));
         let sent = taken(&log);
         assert!(
             !sent.iter().any(|s| s.contains("key 40") || s.contains("key 19 ") || s.contains("key 20 ")),
@@ -661,14 +675,14 @@ mod tests {
     fn a_pinch_leaves_the_control_key_as_it_found_it() {
         let log = Log::default();
         let mut t = Translator::new(Tablet(&log));
-        t.key(KeyCode::ControlLeft, true);
+        t.key(KeyCode::ControlLeft, None, true);
         t.pinch(0.125, TouchPhase::Moved);
         t.pinch(0.0, TouchPhase::Ended);
-        t.key(KeyCode::ControlLeft, false);
+        t.key(KeyCode::ControlLeft, None, false);
         assert_eq!(taken(&log), ["key 224 true", "at 0 0 0 120 0", "key 224 false"]);
         // Typing, or losing the window, lets go of the pinch's Control.
         t.pinch(0.125, TouchPhase::Moved);
-        t.key(KeyCode::KeyA, true);
+        t.key(KeyCode::KeyA, None, true);
         t.pinch(0.125, TouchPhase::Moved);
         t.release_all();
         assert_eq!(
@@ -684,6 +698,24 @@ mod tests {
                 "key 4 false"
             ]
         );
+    }
+
+    #[test]
+    fn shortcuts_go_by_the_letter_on_the_key() {
+        let log = Log::default();
+        let mut t = Translator::new(&log);
+        // Dvorak: V is where US keyboards have the period, and K where they have V.
+        t.key(KeyCode::SuperLeft, None, true);
+        assert_eq!(t.key(KeyCode::Period, Some('v'), true), Some(Action::Paste));
+        t.key(KeyCode::Period, Some('v'), false);
+        t.key(KeyCode::SuperLeft, None, false);
+        t.key(KeyCode::SuperLeft, None, true);
+        assert_eq!(t.key(KeyCode::KeyV, Some('k'), true), None);
+        // The guest is told the key's place, whatever the Mac has on it.
+        assert_eq!(taken(&log), ["key 227 true", "key 25 true"]);
+        assert_eq!(lettered(16, Some(',')), 0);
+        assert_eq!(lettered(25, Some('м')), 25);
+        assert_eq!(lettered(30, Some('&')), 30);
     }
 
     #[test]

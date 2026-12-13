@@ -27,7 +27,9 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::Key;
 use winit::platform::macos::EventLoopBuilderExtMacOS;
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 const FRAME: Duration = Duration::from_micros(8_333);
@@ -288,7 +290,11 @@ impl<I: Input> ApplicationHandler for App<I> {
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 if let Some(code) = mackeys::key_code(event.physical_key) {
-                    if let Some(action) = self.input.key(code, event.state == ElementState::Pressed) {
+                    let typed = match event.key_without_modifiers() {
+                        Key::Character(c) => c.chars().next(),
+                        _ => None,
+                    };
+                    if let Some(action) = self.input.key(code, typed, event.state == ElementState::Pressed) {
                         self.act(action);
                     }
                 }
