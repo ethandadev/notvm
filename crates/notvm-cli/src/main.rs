@@ -146,7 +146,9 @@ fn print_usage() {
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
     eprintln!("       notvm ps");
-    eprintln!("       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|type|key|move|click|screenshot …");
+    eprintln!(
+        "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|type|key|move|click|screenshot …"
+    );
 }
 
 /// The address of the USB adapter. The profile's default is one of Intel's, which a TP-Link adapter would not have.
@@ -563,6 +565,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         false => None,
     };
+    // The machine's network, for ports forwarded while it runs.
+    let mut network: Option<Nat> = None;
     if args.net && !args.usb_nic {
         pcie_irqs.push((boot::PCIE_NIC_DEV, boot::PCIE_NIC_SPI));
     }
@@ -692,6 +696,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.net && !args.usb_nic {
         let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
+        network = Some(nic.nat().clone());
         forward(nic.nat(), &args.forwards);
         nic.nat().limit(args.net_down, args.net_up);
         if let Some(dav) = &web_share {
@@ -721,6 +726,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(seed) = args.stealth {
                 nic.nat().set_lan(stealth::lan(seed));
             }
+            network = Some(nic.nat().clone());
             forward(nic.nat(), &args.forwards);
             nic.nat().limit(args.net_down, args.net_up);
             if let Some(dav) = &web_share {
@@ -925,7 +931,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.guest_layout,
             suspender,
             window,
-            helper.clone(),
+            Network { helper: helper.clone(), nat: network.clone() },
         );
         if let Err(e) = control::listen(disk.as_ref(), actions, !args.disposable) {
             eprintln!("notvm: no control socket: {e}");
@@ -1047,6 +1053,12 @@ impl Suspender {
     }
 }
 
+/// What the machine's network offers that `notvm ctl` can use.
+struct Network {
+    helper: Option<Helper>,
+    nat: Option<Nat>,
+}
+
 /// What `notvm ctl` and the app can ask of the running machine.
 fn actions(
     machine: &Arc<Machine>,
@@ -1055,8 +1067,9 @@ fn actions(
     layout: notvm_display::Layout,
     suspender: Option<Suspender>,
     window: Option<Arc<AtomicU8>>,
-    helper: Option<Helper>,
+    network: Network,
 ) -> control::Actions {
+    let Network { helper, nat } = network;
     use control::Request;
     let paused = machine.clone();
     let machine = machine.clone();
@@ -1086,6 +1099,10 @@ fn actions(
                     restore_terminal();
                     std::process::exit(0);
                 });
+            }
+            Request::Forward(host, guest) => {
+                let nat = nat.as_ref().ok_or("this machine has no network")?;
+                nat.forward(host, guest).map_err(|e| format!("cannot forward port {host}: {e}"))?;
             }
             Request::Send(path) => {
                 helper.as_ref().ok_or("this machine was not started with --helper")?.give(&path)?;

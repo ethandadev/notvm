@@ -107,6 +107,11 @@ struct Machine: Identifiable, Codable, Equatable {
     struct Developer: Codable, Equatable {
         /// Ports of the Mac that lead into the machine, as "2222:22, 8080:80".
         var forward = ""
+
+        /// The pairs in `forward`, as "2222:22".
+        var ports: [String] {
+            forward.split(whereSeparator: { ", ".contains($0) }).map(String.init)
+        }
         var capture = false
         var timings = false
         var mac = ""
@@ -224,7 +229,7 @@ struct Machine: Identifiable, Codable, Equatable {
         if disposable == true { args.append("--disposable") }
         if hidden { args.append("--stealth") }
         let extra = advanced
-        for ports in extra.forward.split(whereSeparator: { ", ".contains($0) }) { args += ["--forward", String(ports)] }
+        for ports in extra.ports { args += ["--forward", ports] }
         if extra.capture { args += ["--pcap", capture] }
         if extra.timings { args.append("--timings") }
         if !extra.mac.isEmpty { args += ["--mac", extra.mac] }

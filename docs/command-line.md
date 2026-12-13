@@ -39,6 +39,7 @@ forward = ["2222:22"]
 ./target/release/notvm ps                                  # the machines that are running
 ./target/release/notvm ctl artifacts/win11.img shutdown    # press its power button (also: status, stop)
 ./target/release/notvm ctl artifacts/arch-uefi.img resize 1600x1000
+./target/release/notvm ctl artifacts/arch-uefi.img forward 8080:80   # open a port while it runs
 ```
 
 ## With a screen

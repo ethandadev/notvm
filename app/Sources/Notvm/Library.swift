@@ -14,6 +14,8 @@ final class Library {
     private(set) var running: Set<UUID> = []
     /// What each running machine says of itself, and what it is using.
     private(set) var statuses: [UUID: Control.Status] = [:]
+    /// The ports each running machine has been asked to forward.
+    private var forwarded: [UUID: Set<String>] = [:]
     private(set) var usage: [UUID: Usage] = [:]
     /// The latest of those, a second apart, for the graphs.
     private(set) var history: [UUID: [Usage]] = [:]
@@ -572,6 +574,17 @@ final class Library {
         return false
     }
 
+    /// Open the ports added to a running machine's forwarding since it started. Removed ones close when it next starts.
+    func forwardNewPorts(of machine: Machine) {
+        guard statuses[machine.id] != nil, let open = forwarded[machine.id] else { return }
+        let new = machine.advanced.ports.filter { !open.contains($0) }
+        Task {
+            for ports in new where await ask("forward \(ports)", of: machine.id) {
+                forwarded[machine.id, default: []].insert(ports)
+            }
+        }
+    }
+
     func togglePause(_ id: UUID) {
         guard let status = statuses[id] else { return }
         Task { if await ask(status.paused ? "resume" : "pause", of: id) { refresh() } }
@@ -874,6 +887,7 @@ final class Library {
             return
         }
         process.arguments = arguments(machine)
+        forwarded[machine.id] = Set(machine.advanced.ports)
         process.environment = ProcessInfo.processInfo.environment.merging(Self.environment(for: machine)) { $1 }
         process.standardInput = input
         process.standardOutput = output

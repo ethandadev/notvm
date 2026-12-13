@@ -65,6 +65,8 @@ pub enum Request {
     },
     /// Send this file to the guest, as dropping it on the window does.
     Send(PathBuf),
+    /// Forward connections to a port on the Mac's loopback to a port in the guest, from now on.
+    Forward(u16, u16),
     /// Put the pointer at a place on the screen.
     Move {
         x: u32,
@@ -110,6 +112,10 @@ fn parse(line: &str) -> Option<Request> {
         "click" => place(1, 1)?,
         "doubleclick" => place(1, 2)?,
         "rightclick" => place(2, 1)?,
+        "forward" => {
+            let (host, guest) = rest.split_once(':')?;
+            Request::Forward(host.parse().ok().filter(|&p| p != 0)?, guest.parse().ok()?)
+        }
         "send" => Request::Send(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "move" => match numbers()?[..] {
             [x, y] => Request::Move { x, y },
@@ -302,11 +308,23 @@ mod tests {
         assert_eq!(parse("click 3 4"), Some(Request::Click { x: 3, y: 4, button: 1, count: 1 }));
         assert_eq!(parse("rightclick 3 4"), Some(Request::Click { x: 3, y: 4, button: 2, count: 1 }));
         assert_eq!(parse("resize 800x600"), Some(Request::Resize(800, 600)));
+        assert_eq!(parse("forward 8080:80"), Some(Request::Forward(8080, 80)));
         assert_eq!(
             parse("screenshot 400 /tmp/a b.png"),
             Some(Request::Screenshot { path: "/tmp/a b.png".into(), width: Some(400) })
         );
-        for wrong in ["", "format the disk", "shutdown now", "click 1", "screenshot 0 a.png", "resize big", "type"] {
+        for wrong in [
+            "",
+            "format the disk",
+            "shutdown now",
+            "click 1",
+            "screenshot 0 a.png",
+            "resize big",
+            "type",
+            "forward 0:80",
+            "forward 80",
+            "forward 70000:1",
+        ] {
             assert_eq!(parse(wrong), None, "{wrong}");
         }
     }

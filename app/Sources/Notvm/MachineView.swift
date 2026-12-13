@@ -381,6 +381,8 @@ struct MachineView: View {
         Section("For developers") {
             Group {
                 TextField("Port forwarding", text: $machine.advanced.forward, prompt: Text("2222:22, 8080:80"))
+                    .onSubmit { library.forwardNewPorts(of: machine) }
+                    .help("Ports added while the machine runs open when you press Return. Removed ones close when it next starts.")
                 TextField("MAC address", text: $machine.advanced.mac, prompt: Text("From the hardware profile"))
                 TextField("USB device", text: $machine.advanced.usbDevice, prompt: Text("vendor:product, as 1050:0407"))
                 attachment("Hardware profile", path: machine.advanced.profile, choose: .profile) {
