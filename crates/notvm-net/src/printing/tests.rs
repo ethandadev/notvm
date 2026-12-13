@@ -3,6 +3,9 @@ use crate::printing::raster::tests::raster;
 
 type Printed = Arc<Mutex<Vec<(Ticket, Vec<u8>)>>>;
 
+/// The documents of the jobs that were made to fail.
+static FAILED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
 /// In place of `lp`: keeps what it is given.
 struct Fake {
     printed: Printed,
@@ -17,6 +20,7 @@ impl Spool for Fake {
     fn print(&self, ticket: &Ticket, document: &Path) -> Result<(), String> {
         self.printed.lock().unwrap().push((ticket.clone(), fs::read(document).unwrap()));
         if self.fails {
+            FAILED.lock().unwrap().push(document.to_path_buf());
             Err("no default destination".into())
         } else {
             Ok(())
@@ -214,7 +218,33 @@ fn a_printer_says_what_it_takes_and_a_failure_is_told() {
     assert!(has(&answer, "aborted-by-system"));
     // And the document is not left behind.
     assert_eq!(printed.lock().unwrap().len(), 1);
-    let left = format!("notvm-print-{}-", std::process::id());
-    let files = fs::read_dir(std::env::temp_dir()).unwrap().flatten();
-    assert_eq!(files.filter(|f| f.file_name().to_string_lossy().starts_with(&left)).count(), 0);
+    assert!(!FAILED.lock().unwrap()[0].exists());
+}
+
+#[test]
+fn the_guest_reaches_it_on_the_gateway() {
+    use crate::nat::{Nat, GUEST_IP, GW_IP, GW_MAC};
+    use crate::pkt::*;
+    let (printing, _) = server(false);
+    let (tx, frames) = std::sync::mpsc::sync_channel(256);
+    let nat = Nat::new(tx);
+    nat.printing(printing);
+    let segment = |seq: u32, ack: u32, flags: u8, data: &[u8]| {
+        let tcp = tcp_segment(GUEST_IP, GW_IP, 40000, PORT, seq, ack, flags, 65535, &[], data);
+        let packet = ipv4_packet(GUEST_IP, GW_IP, PROTO_TCP, &tcp);
+        nat.from_guest(&eth_frame(GW_MAC, [2; 6], ETH_IPV4, &packet));
+    };
+    let next = || {
+        let frame: Vec<u8> = frames.recv_timeout(Duration::from_secs(5)).expect("no frame");
+        let tcp = parse_ipv4(&frame).unwrap().payload.to_vec();
+        (tcp[13], u32::from_be_bytes(tcp[4..8].try_into().unwrap()), tcp[usize::from(tcp[12] >> 4) * 4..].to_vec())
+    };
+    segment(100, 0, TCP_SYN, &[]);
+    let (flags, theirs, _) = next();
+    assert_eq!(flags, TCP_SYN | TCP_ACK);
+    segment(101, theirs + 1, TCP_ACK, &post("/ipp/print", HEAD, &ipp(11, &[], b"")));
+    let mut got = Vec::new();
+    while !has(&got, "notvm Mac printer") {
+        got.extend(next().2);
+    }
 }

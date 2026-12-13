@@ -35,6 +35,7 @@ use notvm_hv::{ffi::*, Gic, Vm};
 use notvm_net::clipboard::{Clipboard, Pasteboard};
 use notvm_net::dav::Dav;
 use notvm_net::nat::Nat;
+use notvm_net::printing::{Lp, Printing};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -78,6 +79,8 @@ struct Args {
     web_share: Option<(String, bool)>,
     /// The guest may read and set the Mac's clipboard, with a script it gets from the gateway.
     clipboard: bool,
+    /// The guest may print on the Mac's printers, offered to it as a network printer.
+    printing: bool,
     /// A hidden machine is given no USB display adapter: its system draws on the firmware's screen.
     no_usb_display: bool,
     /// The firmware's tables name no serial console, as a laptop's do not, so systems put theirs on the screen.
@@ -134,7 +137,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--clipboard] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--clipboard] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -199,6 +202,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         share: None,
         web_share: None,
         clipboard: false,
+        printing: false,
         local_clock: false,
         no_serial_console: false,
         no_usb_display: false,
@@ -271,6 +275,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--no-serial-console" => a.no_serial_console = true,
             "--local-clock" => a.local_clock = true,
             "--clipboard" => a.clipboard = true,
+            "--printing" => a.printing = true,
             "--web-share" => a.web_share = Some((val(), false)),
             "--web-share-ro" => a.web_share = Some((val(), true)),
             "--usb" => match val().as_str() {
@@ -523,6 +528,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         false => None,
     };
+    let printing = match args.printing {
+        true if !args.net => {
+            eprintln!("notvm: --printing needs the network, which --no-net leaves out");
+            None
+        }
+        true => {
+            let at = format!("ipp://{gateway}:{}/ipp/print", notvm_net::printing::PORT);
+            eprintln!("notvm: the Mac's default printer is at {at} in the guest");
+            Some(Printing::start(gateway, Box::new(Lp))?)
+        }
+        false => None,
+    };
     if args.net && !args.usb_nic {
         pcie_irqs.push((boot::PCIE_NIC_DEV, boot::PCIE_NIC_SPI));
     }
@@ -657,6 +674,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(clipboard) = &clipboard {
             nic.nat().clipboard(clipboard.clone());
         }
+        if let Some(printing) = &printing {
+            nic.nat().printing(printing.clone());
+        }
         if let Some(path) = &args.pcap {
             capture(nic.nat(), path)?;
         }
@@ -682,6 +702,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some(clipboard) = &clipboard {
                 nic.nat().clipboard(clipboard.clone());
+            }
+            if let Some(printing) = &printing {
+                nic.nat().printing(printing.clone());
             }
             if let Some(path) = &args.pcap {
                 capture(nic.nat(), path)?;
