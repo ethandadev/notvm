@@ -51,6 +51,7 @@ struct OnboardingSnapshots {
         Shot(name: "16-ready-made", step: .ready, preset: .init(covered: true)),
         Shot(name: "17-suspend-windows", step: .suspend, system: .windows, installer: nil),
         Shot(name: "18-suspend-macos", step: .suspend, system: .macos, installer: Installer.macos.id),
+        Shot(name: "19-system-custom", step: .system, system: .custom, installer: nil),
     ]
 
     @Test func renderEveryStep() throws {

@@ -259,7 +259,7 @@ struct OnboardingView: View {
     private func station(for step: Step) -> LaptopPose {
         switch step {
         case .hello: LaptopPose(width: 280, x: 360, y: 326)
-        case .system: LaptopPose(width: 262, x: 360, y: 196)
+        case .system: LaptopPose(width: 250, x: 360, y: 194)
         case .disguise: LaptopPose(pitch: -8, yaw: 16, width: 194, x: 134, y: 250)
         case .suspend:
             // Shut, the laptop lies at the height of its keyboard and nearer, so it is placed higher to stay put.
@@ -668,12 +668,14 @@ enum Pick: Hashable, CaseIterable {
         self = pick
     }
 
-    /// What each system offers, in order. Windows has no lasting download address, and Custom is the user's own.
+    /// What each system offers, in order. Windows has no lasting download address, and Custom is for systems notvm
+    /// knows nothing of, so each is installed from an image of the user's own, which is still said, as a choice of
+    /// one, so that every system's step has the same shape.
     static func choices(for system: Machine.System) -> [Pick] {
         switch system {
         case .linux: [.debian, .ubuntu, .fedora, .alpine, .ownImage]
         case .macos: [.newestMac, .ownImage]
-        case .windows, .custom: []
+        case .windows, .custom: [.ownImage]
         }
     }
 

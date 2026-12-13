@@ -51,16 +51,16 @@ struct SystemPage: View {
                                      title: OnboardingView.systemTitle, focusOnAppear: true)
                     .frame(width: 380)
                     .arrives(1)
+                // Every system has this row, Windows and Custom with their one choice, so that the step keeps one
+                // shape and nothing below the picker moves as the system changes.
                 ZStack {
-                    if !choices.isEmpty {
-                        HStack(spacing: 10) {
-                            Text("Install").font(.system(size: 12)).foregroundStyle(Ink.muted(scheme))
-                            ChipRow(values: choices, selection: $pick, title: \.title)
-                                .fixedSize()
-                        }
-                        .id(system)
-                        .transition(reduceMotion ? .opacity : .rise)
+                    HStack(spacing: 10) {
+                        Text("Install").font(.system(size: 12)).foregroundStyle(Ink.muted(scheme))
+                        ChipRow(values: choices, selection: $pick, title: \.title)
+                            .fixedSize()
                     }
+                    .id(system)
+                    .transition(reduceMotion ? .opacity : .rise)
                 }
                 .frame(height: 34)
                 .arrives(2)
