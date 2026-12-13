@@ -98,7 +98,7 @@ impl Battery {
         let shared = state.clone();
         std::thread::spawn(move || {
             let (mut before, mut at) = (used(), Instant::now());
-            for turn in 1u32.. {
+            for turn in 1u32..=u32::MAX {
                 std::thread::sleep(Duration::from_secs(2));
                 let (now, then) = (used(), Instant::now());
                 let load = (now - before).as_secs_f64() / (then - at).as_secs_f64() / f64::from(cpus.max(1));
