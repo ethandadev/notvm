@@ -44,6 +44,9 @@ final class Library {
     /// The installer the welcome was told, by its id, for the form that makes a machine. Kept only until that form has
     /// read it, so that a later New Machine starts plain.
     var preferredInstaller: String?
+    /// Whether the welcome is shown on the main window. Kept here, rather than sent as a one-off message, so that a
+    /// request made while the window is still being opened is there for it when it appears.
+    var welcoming = false
 
     /// What the window shows, and the sheets and questions that menus open.
     var page: Page? {

@@ -22,7 +22,7 @@ struct NotvmApp: App {
         .defaultSize(width: 940, height: 660)
         .commands { MachineCommands(library: library) }
 
-        SwiftUI.Settings { SettingsView() }
+        SwiftUI.Settings { SettingsView().environment(library) }
 
         MenuBarExtra("notvm", systemImage: "notequal", isInserted: $menuBar) {
             MenuBarMenu().environment(library)
@@ -125,7 +125,7 @@ struct MachineCommands: Commands {
             Button("Welcome to notvm") {
                 // The welcome is a sheet on the main window, so there has to be one for it to open on.
                 openWindow(id: "main")
-                NotificationCenter.default.post(name: .welcome, object: nil)
+                library.welcoming = true
             }
         }
         CommandGroup(before: .toolbar) {
@@ -212,7 +212,6 @@ struct MachineCommands: Commands {
 struct ContentView: View {
     @Environment(Library.self) private var library
     @AppStorage(Settings.onboarded) private var onboarded = false
-    @State private var welcoming = false
     /// Set by the welcome's last button. The form opens only once the welcome has gone, as one sheet after another.
     @State private var makeAfterWelcome = false
     @Environment(\.openWindow) private var openWindow
@@ -284,7 +283,7 @@ struct ContentView: View {
         .onAppear {
             library.showMainWindow = { openWindow(id: "main") }
             library.page = library.page ?? library.lastPage
-            welcoming = !onboarded
+            if !onboarded { library.welcoming = true }
         }
         .overlay {
             if library.showingPalette {
@@ -292,8 +291,7 @@ struct ContentView: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .welcome)) { _ in welcoming = true }
-        .sheet(isPresented: $welcoming, onDismiss: {
+        .sheet(isPresented: $library.welcoming, onDismiss: {
             if makeAfterWelcome {
                 makeAfterWelcome = false
                 library.creating = true
@@ -411,8 +409,4 @@ func symbol(_ system: Machine.System) -> String {
     case .linux: "terminal"
     case .custom: "cpu"
     }
-}
-
-extension Notification.Name {
-    static let welcome = Notification.Name("notvm.welcome")
 }

@@ -33,6 +33,8 @@ enum Settings {
 }
 
 struct SettingsView: View {
+    @Environment(Library.self) private var library
+    @Environment(\.openWindow) private var openWindow
     @AppStorage(Settings.menuBar) private var menuBar = true
     @AppStorage(Immersion.commandAsControl) private var commandAsControl = false
     @AppStorage(Settings.keepAwake) private var keepAwake = false
@@ -72,7 +74,11 @@ struct SettingsView: View {
             Toggle("Show running machines in the menu bar", isOn: $menuBar)
             Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
             Toggle("Tell me when a machine stops", isOn: $notify)
-            Button("Show the Welcome Again") { NotificationCenter.default.post(name: .welcome, object: nil) }
+            Button("Show the Welcome Again") {
+                // The welcome is a sheet on the main window, so there has to be one for it to open on.
+                openWindow(id: "main")
+                library.welcoming = true
+            }
             Section {
                 Toggle("Command key acts as Control", isOn: $commandAsControl)
             } footer: {
