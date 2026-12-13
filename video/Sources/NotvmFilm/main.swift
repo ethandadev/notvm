@@ -25,7 +25,7 @@ func parse() -> Options {
     case "--stills": o.stills = (args.next() ?? "").split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
     case "--probe": o.probe = (args.next() ?? "").split(separator: ",").compactMap { Double($0) }
     case "--stills-dir": o.stillsDir = args.next() ?? o.stillsDir
-    case "--shutter-report": break
+    case "--shutter-report", "--rig-report": break
     default: FileHandle.standardError.write("unknown option \(a)\n".data(using: .utf8)!); exit(2)
     }
   }
@@ -35,7 +35,15 @@ func parse() -> Options {
 @MainActor func run() throws {
   _ = NSApplication.shared
   let o = parse()
-  if CommandLine.arguments.contains("--shutter-report") {
+  if CommandLine.arguments.contains("--rig-report") {
+  for (name, p) in [("full", TW.fullPose), ("threeQuarter", TW.threeQuarter)] {
+    let r = Rig(p)
+    print(name, "s", r.s, "screen", r.screenBounds, "width", r.screenWidthOnFrame, "lidTop", r.lidTopY)
+  }
+  exit(0)
+}
+
+if CommandLine.arguments.contains("--shutter-report") {
     var runs: [(Double, Double)] = []
     var n = 0
     for i in 0..<Int(filmLength * fps) {
@@ -52,6 +60,8 @@ func parse() -> Options {
   let r = FrameRenderer()
   Assets.prepare()
   FieldArt.prepare()
+Desk.linux = Assets.linux
+Desk.windows = Assets.windows
   if !o.stills.isEmpty {
     try FileManager.default.createDirectory(atPath: o.stillsDir, withIntermediateDirectories: true)
     for s in o.stills {

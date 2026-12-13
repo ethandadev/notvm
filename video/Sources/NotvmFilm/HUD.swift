@@ -69,6 +69,7 @@ let footnotes: [(String, Double, Double)] = [
   ("DISK READ, GB/S", 28.6, 30.0),
   ("4 KIB READS, ONE AT A TIME", 30.05, 31.5),
   ("M3 MAX / SAME LINUX", 31.55, 32.5),
+  ("EFFICIENCY CORES", 32.6, 33.6),
 ]
 
 /// The time the timecode shows: it freezes while the machine is suspended and runs backwards

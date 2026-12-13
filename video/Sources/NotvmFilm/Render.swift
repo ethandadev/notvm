@@ -35,16 +35,29 @@ let ss = Int(ProcessInfo.processInfo.environment["SS"] ?? "2") ?? 2
   private func draw(_ t: Double) {
     memset(big, 0, bigW * bigH * 4)
     let k = CGFloat(ss)
-    let view = Film(t: t).frame(width: Frame.w, height: Frame.h)
-      .environment(\.colorScheme, .light)
-    let renderer = ImageRenderer(content: view)
-    renderer.proposedSize = ProposedViewSize(width: Frame.w, height: Frame.h)
-    renderer.isOpaque = true
-    renderer.render(rasterizationScale: k) { _, paint in
-      ctx.saveGState()
-      ctx.scaleBy(x: k, y: k)
-      paint(ctx)
-      ctx.restoreGState()
+    if Film.projected(t) || ProcessInfo.processInfo.environment["RENDERPATH"] == "scale" {
+      // Views with projectionEffect (the laptop) only keep their perspective right when the
+      // whole view is scaled up and rasterized at 1x.
+      let view = Film(t: t).frame(width: Frame.w, height: Frame.h)
+        .scaleEffect(k, anchor: .topLeading)
+        .frame(width: CGFloat(bigW), height: CGFloat(bigH), alignment: .topLeading)
+        .environment(\.colorScheme, .light)
+      let renderer = ImageRenderer(content: view)
+      renderer.proposedSize = ProposedViewSize(width: CGFloat(bigW), height: CGFloat(bigH))
+      renderer.isOpaque = true
+      renderer.render(rasterizationScale: 1) { _, paint in paint(ctx) }
+    } else {
+      let view = Film(t: t).frame(width: Frame.w, height: Frame.h)
+        .environment(\.colorScheme, .light)
+      let renderer = ImageRenderer(content: view)
+      renderer.proposedSize = ProposedViewSize(width: Frame.w, height: Frame.h)
+      renderer.isOpaque = true
+      renderer.render(rasterizationScale: k) { _, paint in
+        ctx.saveGState()
+        ctx.scaleBy(x: k, y: k)
+        paint(ctx)
+        ctx.restoreGState()
+      }
     }
     var src = vImage_Buffer(data: big, height: vImagePixelCount(bigH), width: vImagePixelCount(bigW), rowBytes: bigW * 4)
     var dst = vImage_Buffer(data: small, height: vImagePixelCount(outH), width: vImagePixelCount(outW), rowBytes: outW * 4)
