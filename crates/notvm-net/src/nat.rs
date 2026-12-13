@@ -8,6 +8,7 @@ use crate::helper::{self, Helper};
 use crate::limit::Limit;
 use crate::pcap::Pcap;
 use crate::pkt::*;
+use crate::printing::{self, Printing};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
@@ -79,6 +80,7 @@ struct Inner {
     /// A folder served to the guest at port 80 of the gateway.
     share: OnceLock<Dav>,
     helper: OnceLock<Helper>,
+    printing: OnceLock<Printing>,
     lan: OnceLock<Lan>,
     /// Acknowledgements held back to keep uploads to their speed: when each is due, whose, and up to where.
     later: OnceLock<Sender<(Instant, TcpKey, u32)>>,
@@ -193,6 +195,7 @@ impl Nat {
             up: OnceLock::new(),
             share: OnceLock::new(),
             helper: OnceLock::new(),
+            printing: OnceLock::new(),
             lan: OnceLock::new(),
             later: OnceLock::new(),
             outbound: OnceLock::new(),
@@ -207,6 +210,11 @@ impl Nat {
     /// Serve the clipboard and files to a guest that asks for them on the gateway.
     pub fn helper(&self, helper: Helper) {
         let _ = self.0.helper.set(helper);
+    }
+
+    /// Offer the guest the Mac's printers, as a network printer on the gateway.
+    pub fn printing(&self, printing: Printing) {
+        let _ = self.0.printing.set(printing);
     }
 
     /// Put the guest on another network. Only before its first frame.
@@ -718,9 +726,11 @@ impl Nat {
         std::thread::spawn(move || {
             let share = me.0.share.get().filter(|_| key.1 == me.lan().gateway && key.2 == 80);
             let help = me.0.helper.get().filter(|_| key.1 == me.lan().gateway && key.2 == helper::PORT);
+            let print = me.0.printing.get().filter(|_| key.1 == me.lan().gateway && key.2 == printing::PORT);
             let addr = share
                 .map(Dav::address)
                 .or_else(|| help.map(Helper::address))
+                .or_else(|| print.map(Printing::address))
                 .unwrap_or_else(|| SocketAddr::V4(SocketAddrV4::new(me.lan().real_dst(key.1, key.2), key.2)));
             let stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(8)) {
                 Ok(s) => {
@@ -730,6 +740,9 @@ impl Nat {
                     }
                     if let (Some(helper), Ok(from)) = (help, s.local_addr()) {
                         helper.admit(from.port());
+                    }
+                    if let (Some(print), Ok(from)) = (print, s.local_addr()) {
+                        print.admit(from.port());
                     }
                     s
                 }

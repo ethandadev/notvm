@@ -40,6 +40,9 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!arguments(machine).contains("--helper"))
     machine.helper = true
     #expect(arguments(machine).contains("--helper"))
+    #expect(!arguments(machine).contains("--printing"))
+    machine.printing = true
+    #expect(arguments(machine).contains("--printing"))
     machine.offline = true
     #expect(!arguments(machine).contains("--helper"))
 }

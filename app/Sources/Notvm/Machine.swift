@@ -59,6 +59,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var shareWritable: Bool?
     /// Share the clipboard and files with the machine, once a script is run in it.
     var helper: Bool?
+    /// Offer the Mac's printers to the machine as a network printer.
+    var printing: Bool?
     /// Run on a copy of the disk that is thrown away at power off.
     var disposable: Bool?
     /// Let Linux give memory it has freed back to the Mac.
@@ -213,6 +215,7 @@ struct Machine: Identifiable, Codable, Equatable {
             if system != .windows, !hidden { args += [writable ? "--share" : "--share-ro", share] }
         }
         if helper == true, !args.contains("--no-net") { args.append("--helper") }
+        if printing == true, !args.contains("--no-net") { args.append("--printing") }
         if disposable == true { args.append("--disposable") }
         if hidden { args.append("--stealth") }
         let extra = advanced

@@ -152,6 +152,10 @@ struct MachineView: View {
                     if machine.system != .macos {
                         Toggle("Share the clipboard and files", isOn: flag(\.helper))
                         if machine.helper == true { helperHelp }
+                        Toggle("Offer this Mac’s printers", isOn: flag(\.printing))
+                        if machine.printing == true {
+                            Text(printerHelp).font(.caption).textSelection(.enabled)
+                        }
                     }
                     if machine.hasUSB {
                         Picker("USB device from this Mac", selection: $machine.advanced.usbDevice) {
@@ -456,6 +460,13 @@ struct MachineView: View {
             }
             .font(.caption)
         }
+    }
+
+    /// Where the machine adds the printer. A hidden one is on a network of its own.
+    private var printerHelp: String {
+        if !machine.hasNetwork { return "Printing goes over the network, which this machine has none of." }
+        if machine.hidden { return "Start the machine, then add the printer at the address the Console tab shows." }
+        return "In the machine, add a network printer at ipp://10.0.2.2:631/ipp/print"
     }
 
     private func flag(_ key: WritableKeyPath<Machine, Bool?>) -> Binding<Bool> {

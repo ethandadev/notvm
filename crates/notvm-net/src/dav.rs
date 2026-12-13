@@ -48,7 +48,7 @@ impl Request {
 }
 
 /// The body of a request, however its length is told.
-enum Body<'a> {
+pub(crate) enum Body<'a> {
     Sized(io::Take<&'a mut BufReader<TcpStream>>),
     Chunked { from: &'a mut BufReader<TcpStream>, left: u64, done: bool },
 }
@@ -94,7 +94,7 @@ impl Read for Body<'_> {
 }
 
 /// One line, without its end.
-fn line(from: &mut impl BufRead, most: u64) -> io::Result<String> {
+pub(crate) fn line(from: &mut impl BufRead, most: u64) -> io::Result<String> {
     let mut text = Vec::new();
     from.take(most + 2).read_until(b'\n', &mut text)?;
     if text.last() != Some(&b'\n') {

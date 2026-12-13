@@ -220,6 +220,38 @@ With `--helper`, anything in the guest can read what the Mac has copied and add 
 pages in the guest cannot. `--stealth` machines have another gateway address, which `notvm` prints. Tried with KDE
 Plasma on Wayland; other desktops and Windows have not been.
 
+## Printing
+
+```bash
+NOTVM_ARGS="--window --printing" ./scripts/run-uefi.sh
+```
+
+The Mac's default printer is then a network printer (IPP) at `ipp://10.0.2.2:631/ipp/print`, and each of its printers
+is also at `ipp://10.0.2.2:631/printers/<name>`, with the names `lpstat -e` lists on the Mac. Nothing is installed in
+the guest. On Linux, with CUPS:
+
+```bash
+sudo lpadmin -p Mac -E -v ipp://10.0.2.2:631/ipp/print -m everywhere
+```
+
+On Windows, in an administrator's PowerShell:
+
+```powershell
+Add-Printer -IppURL http://10.0.2.2:631/ipp/print
+```
+
+or in Settings, **Printers & scanners**, **Add device**, **Add manually**: pick the choice to add by IP address or
+host name, choose the IPP device type, and give the same address.
+
+With `--printing`, anything in the guest can print, as often as it likes; web pages in the guest cannot. What it
+prints is handed to `lp`. The printer takes PDF, JPEG and PWG raster, and nothing else of the Mac's print system is at
+that port. `--stealth` machines have another gateway address, which `notvm` prints. Neither a Linux nor a Windows
+guest has tried this yet, and nothing has been printed on paper with it.
+
+Without `--printing`, as for any service that listens on the Mac's `localhost`, a program in the guest can still reach
+the Mac's own print server through `10.0.2.2:631` by saying it is asking for `localhost`, and can list the Mac's
+printers and print on them that way.
+
 ## Shared folders
 
 ```bash
