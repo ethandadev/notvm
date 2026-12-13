@@ -26,11 +26,16 @@ const MOST_FILE: u64 = 4 << 30;
 const MOST_ALL: u64 = 16 << 30;
 /// How long without asking before the script is taken not to be running.
 const GONE: Duration = Duration::from_secs(10);
+/// The most a notification may say, and how often the guest may show one on the Mac.
+const MOST_NOTICE: u64 = 4096;
+const NOTICE_EVERY: Duration = Duration::from_secs(2);
 
-/// The Mac's clipboard, or in tests something standing in for it.
+/// The Mac's clipboard and notifications, or in tests something standing in for them.
 pub trait Board: Send + Sync {
     fn get(&self) -> Vec<u8>;
     fn set(&self, text: &[u8]);
+    /// Show a notification that the guest showed.
+    fn notify(&self, _title: &str, _body: &str) {}
 }
 
 /// `pbpaste` and `pbcopy`. `NOTVM_PBOARD=find` has them use that pasteboard, for trying this out without touching
@@ -62,6 +67,26 @@ impl Board for Pasteboard {
         }
         let _ = child.wait();
     }
+
+    fn notify(&self, title: &str, body: &str) {
+        // `NOTVM_NOTICES=<file>`: written there instead, for trying this out without showing anything.
+        if let Some(file) = std::env::var_os("NOTVM_NOTICES") {
+            if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(file) {
+                let _ = writeln!(file, "{title}\t{body}");
+            }
+            return;
+        }
+        // The texts go in as arguments, never into the script, so that nothing in them is run.
+        let shown = Command::new("/usr/bin/osascript")
+            .args(["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)"])
+            .args(["-e", "end run", title, body])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if let Ok(mut child) = shown {
+            std::thread::spawn(move || child.wait());
+        }
+    }
 }
 
 struct Served {
@@ -75,6 +100,8 @@ struct Served {
     next: AtomicU64,
     /// When the guest's script last asked what is waiting.
     asked: Mutex<Option<Instant>>,
+    /// When the guest last had a notification shown.
+    noticed: Mutex<Option<Instant>>,
     /// Where files from the guest are put, and how much has come.
     downloads: PathBuf,
     received: AtomicU64,
@@ -104,6 +131,7 @@ impl Helper {
             waiting: Mutex::default(),
             next: AtomicU64::new(1),
             asked: Mutex::default(),
+            noticed: Mutex::default(),
             downloads,
             received: AtomicU64::new(0),
         });
@@ -207,6 +235,26 @@ impl Served {
                         from.read_exact(&mut text)?;
                         self.board.set(&text);
                         ("200 OK", Vec::new())
+                    }
+                    _ => ("413 Content Too Large", Vec::new()),
+                },
+                // A notification: its title, then a line break and what it says.
+                ("POST", "/notify") => match length {
+                    Some(length) if length <= MOST_NOTICE => {
+                        from.get_mut().set_limit(length);
+                        let mut text = vec![0; length as usize];
+                        from.read_exact(&mut text)?;
+                        let text = String::from_utf8_lossy(&text);
+                        let (title, body) = text.split_once('\n').unwrap_or((&text, ""));
+                        let mut noticed = self.noticed.lock().unwrap();
+                        if noticed.is_some_and(|at| at.elapsed() < NOTICE_EVERY) {
+                            ("429 Too Many Requests", Vec::new())
+                        } else {
+                            *noticed = Some(Instant::now());
+                            let clean = |t: &str| t.chars().filter(|c| !c.is_control()).collect::<String>();
+                            self.board.notify(&clean(title), &clean(body));
+                            ("200 OK", Vec::new())
+                        }
                     }
                     _ => ("413 Content Too Large", Vec::new()),
                 },
@@ -360,7 +408,7 @@ mod tests {
     use super::*;
 
     #[derive(Clone, Default)]
-    struct Kept(Arc<Mutex<Vec<u8>>>);
+    struct Kept(Arc<Mutex<Vec<u8>>>, Arc<Mutex<Vec<(String, String)>>>);
 
     impl Board for Kept {
         fn get(&self) -> Vec<u8> {
@@ -369,6 +417,27 @@ mod tests {
         fn set(&self, text: &[u8]) {
             *self.0.lock().unwrap() = text.to_vec();
         }
+        fn notify(&self, title: &str, body: &str) {
+            self.1.lock().unwrap().push((title.into(), body.into()));
+        }
+    }
+
+    #[test]
+    fn the_guests_notifications_show_now_and_then() {
+        let kept = Kept::default();
+        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(kept.clone()), std::env::temp_dir()).unwrap();
+        let post = |text: &str| {
+            format!(
+                "POST /notify HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\nContent-Length: {}\r\n\r\n{text}",
+                text.len()
+            )
+        };
+        assert!(ask(&helper, true, &post("Update\nThree packages\u{7}")).starts_with("HTTP/1.1 200"));
+        // Too soon after the last one: a guest cannot bury the Mac in them.
+        assert!(ask(&helper, true, &post("Again\nand again")).starts_with("HTTP/1.1 429"));
+        let page = post("x\ny").replace("X-Notvm: 1\r\n", "");
+        assert!(ask(&helper, true, &page).starts_with("HTTP/1.1 403"));
+        assert_eq!(*kept.1.lock().unwrap(), [("Update".to_string(), "Three packages".to_string())]);
     }
 
     fn ask(clipboard: &Helper, admitted: bool, request: &str) -> String {

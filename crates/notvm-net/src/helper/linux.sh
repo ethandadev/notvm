@@ -1,7 +1,7 @@
 #!/bin/sh
 # notvm's helper for Linux: run it in your desktop session. It shares the clipboard with your Mac (KDE as it comes;
 # others with wl-clipboard, xclip or xsel), puts files dropped on the machine's window into Downloads, and sends the Mac what you put into the
-# "To Mac" folder on the desktop. It needs curl.
+# "To Mac" folder on the desktop, and shows its notifications on the Mac. It needs curl.
 base=http://@ADDRESS@
 tab=$(printf '\t')
 # KDE's own clipboard service needs nothing installed.
@@ -39,6 +39,26 @@ unused() {
     done
     printf %s "$candidate"
 }
+
+# Notifications shown here are also shown on the Mac. dbus-monitor prints each call's arguments one a line, the
+# top-level ones indented by three spaces: the program's name, its number, its icon, the title, then the text.
+if command -v dbus-monitor >/dev/null && [ -n "$DBUS_SESSION_BUS_ADDRESS" ]; then
+    dbus-monitor --session "type='method_call',interface='org.freedesktop.Notifications',member='Notify'" 2>/dev/null |
+        while IFS= read -r line; do
+            case $line in
+            *member=Notify*) count=0 title= ;;
+            '   string "'*)
+                count=$((count + 1))
+                value=${line#   string \"}
+                value=${value%\"}
+                case $count in
+                3) title=$value ;;
+                4) printf '%s\n%s' "$title" "$value" | ask --data-binary @- "$base/notify" >/dev/null ;;
+                esac
+                ;;
+            esac
+        done &
+fi
 
 echo "notvm: sharing with your Mac. Put files for the Mac in: $outbox"
 echo "notvm: Ctrl-C stops it."

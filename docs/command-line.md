@@ -268,8 +268,11 @@ While the script runs:
 - A file dropped on the machine's window (or `notvm ctl <disk> send <file>`) is saved to the guest's Downloads.
 - A file put into the "To Mac" folder on the guest's desktop is saved to the Mac's Downloads, marked as downloaded.
 - Folders are not sent; compress them first.
+- On Linux, notifications shown in the guest are also shown on the Mac (at most one every two seconds). This needs
+  `dbus-monitor`, which desktops come with. Not on Windows.
 
-With `--helper`, anything in the guest can read what the Mac has copied and add files to Downloads, script or not; web
+With `--helper`, anything in the guest can read what the Mac has copied, add files to Downloads and show notifications,
+script or not; web
 pages in the guest cannot. `--stealth` machines have another gateway address, which `notvm` prints. Tried with KDE
 Plasma on Wayland; other desktops and Windows have not been.
 
