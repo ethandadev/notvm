@@ -344,6 +344,10 @@ struct ContentView: View {
             Text("Work that is not saved is lost, as on a real computer.")
         }
         .alert("notvm", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
+            if let report = library.crashReport {
+                Button("Show Crash Report") { NSWorkspace.shared.activateFileViewerSelecting([report]) }
+                Button("OK", role: .cancel) {}
+            }
         } message: {
             Text(library.problem ?? "")
         }

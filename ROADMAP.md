@@ -166,7 +166,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 - [ ] Fuzz testing of the device models
 - [ ] Sandboxing the VMM
-- [ ] Crash reports
+- [x] Crash reports: a local text file in `~/Library/Logs/notvm`, offered by the app (nothing is sent)
 - [ ] GDB stub
 - [ ] CI boot tests
 - [ ] Benchmarks page against UTM and Fusion

@@ -29,13 +29,18 @@ final class Library {
     private(set) var busy: Set<UUID> = []
     var problem: String? {
         didSet {
-            guard let problem else { return }
+            guard let problem else {
+                crashReport = nil
+                return
+            }
             // Read with: log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
             // The words can hold file names, which the system keeps out of the log unless it is asked for them.
             Self.log.error("\(problem, privacy: .private)")
             showMainWindow?()
         }
     }
+    /// The report notvm wrote when the machine of `problem` crashed, to show in the Finder.
+    var crashReport: URL?
     private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "library")
     /// Brings the main window back, which is where problems and questions are shown.
     @ObservationIgnored var showMainWindow: (() -> Void)?
@@ -1041,6 +1046,7 @@ final class Library {
         // The last of what it printed, while it still counts as running.
         readConsoles()
         let why = Self.reason(in: consoles[id] ?? "")
+        let started = since[id]
         Self.log.info("a machine ended with status \(status)")
         processes[id] = nil
         inputs[id] = nil
@@ -1050,15 +1056,40 @@ final class Library {
         if let machine = machines.first(where: { $0.id == id }), machine.isThrowaway {
             discard(machine)
             if !cut, status != 0 {
+                if let started { crashReport = Self.crashReport(for: machine.disk, since: started) }
                 problem = String(localized: "\(machine.name) stopped with an error and was thrown away. \(why ?? "")")
             }
             return
         }
         if cut { return }
         if status != 0 {
-            let name = machines.first { $0.id == id }?.name ?? "The machine"
+            let machine = machines.first { $0.id == id }
+            let name = machine?.name ?? "The machine"
+            if let machine, let started {
+                crashReport = Self.crashReport(for: machine.disk, since: started)
+            }
             problem = String(localized: "\(name) stopped with an error. ") + (why ?? String(localized: "Its console, at the bottom of its page, says why."))
         }
+    }
+
+    /// Where notvm writes what it knows of a crash.
+    nonisolated static let crashReports = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/notvm")
+
+    /// The newest crash report notvm wrote for `disk` since `since`: they are named after the disk, without its
+    /// extension, and the time.
+    nonisolated static func crashReport(for disk: String, since: Date, in folder: URL = crashReports) -> URL? {
+        let prefix = URL(fileURLWithPath: disk).deletingPathExtension().lastPathComponent + "-"
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return files
+            .filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "txt" }
+            .compactMap { url -> (Date, URL)? in
+                guard let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                      date >= since else { return nil }
+                return (date, url)
+            }
+            .max { $0.0 < $1.0 }?.1
     }
 
     /// What notvm last said of its own trouble, in the app's words where it names an option.

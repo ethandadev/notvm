@@ -418,3 +418,5 @@ report to `~/Library/Logs/notvm/<disk name>-<date>-<time>.txt`, which only you c
 console: `[notvm] a crash report is in …`. The report holds notvm's version, the command line it was started with
 (file paths included, nothing of the environment), what went wrong and where, a backtrace, and the processor's
 registers when it was a processor that stopped. Nothing is sent anywhere; attach the file to an issue if you like.
+When a machine the app started stops with an error and has left a new report, the app's message offers Show Crash
+Report, which shows the file in the Finder.

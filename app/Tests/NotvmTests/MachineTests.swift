@@ -517,3 +517,23 @@ private func arguments(_ machine: Machine) -> [String] {
     try Data("not a machine".utf8).write(to: other)
     #expect(await library.importMachine(from: other) == nil)
 }
+
+@Test func theCrashReportShownIsTheNewestForTheDiskSinceItStarted() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notvm-reports-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let started = Date.now.addingTimeInterval(-60)
+    func report(_ name: String, at date: Date) throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        try Data("report".utf8).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        return url
+    }
+    _ = try report("arch-2026-01-01-000000.txt", at: started.addingTimeInterval(-3600))
+    #expect(Library.crashReport(for: "/disks/arch.img", since: started, in: folder) == nil)
+    _ = try report("arch-2026-01-01-000100.txt", at: started.addingTimeInterval(10))
+    let newest = try report("arch-2026-01-01-000200.txt", at: started.addingTimeInterval(20))
+    _ = try report("other-2026-01-01-000300.txt", at: started.addingTimeInterval(30))
+    #expect(Library.crashReport(for: "/disks/arch.img", since: started, in: folder)?.lastPathComponent == newest.lastPathComponent)
+    #expect(Library.crashReport(for: "/disks/missing.img", since: started, in: folder) == nil)
+}
