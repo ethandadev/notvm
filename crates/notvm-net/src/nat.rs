@@ -3,6 +3,7 @@
 //! Guest network: 10.0.2.0/24, guest 10.0.2.15, gateway 10.0.2.2 (also reaches the host's loopback),
 //! DNS 10.0.2.3 (forwarded to the host's resolver). Host ports can be forwarded to the guest (e.g. for SSH); the
 //! guest sees those connections coming from the gateway.
+use crate::dav::Dav;
 use crate::limit::Limit;
 use crate::pcap::Pcap;
 use crate::pkt::*;
@@ -74,6 +75,8 @@ struct Inner {
     /// Speed limits towards the guest and from it.
     down: OnceLock<Limit>,
     up: OnceLock<Limit>,
+    /// A folder served to the guest at port 80 of the gateway.
+    share: OnceLock<Dav>,
     lan: OnceLock<Lan>,
     /// Acknowledgements held back to keep uploads to their speed: when each is due, whose, and up to where.
     later: OnceLock<Sender<(Instant, TcpKey, u32)>>,
@@ -186,10 +189,16 @@ impl Nat {
             capture: Mutex::new(None),
             down: OnceLock::new(),
             up: OnceLock::new(),
+            share: OnceLock::new(),
             lan: OnceLock::new(),
             later: OnceLock::new(),
             outbound: OnceLock::new(),
         }))
+    }
+
+    /// Serve `dav` to the guest as a web server on the gateway.
+    pub fn share(&self, dav: Dav) {
+        let _ = self.0.share.set(dav);
     }
 
     /// Put the guest on another network. Only before its first frame.
@@ -699,9 +708,19 @@ impl Nat {
         self.0.tcp.lock().unwrap().insert(key, flow.clone());
         let me = self.clone();
         std::thread::spawn(move || {
-            let addr = SocketAddr::V4(SocketAddrV4::new(me.lan().real_dst(key.1, key.2), key.2));
+            let share = me.0.share.get().filter(|_| key.1 == me.lan().gateway && key.2 == 80);
+            let addr = share.map_or_else(
+                || SocketAddr::V4(SocketAddrV4::new(me.lan().real_dst(key.1, key.2), key.2)),
+                Dav::address,
+            );
             let stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(8)) {
-                Ok(s) => s,
+                Ok(s) => {
+                    // The shared folder answers only connections it knows to be the guest's.
+                    if let (Some(dav), Ok(from)) = (share, s.local_addr()) {
+                        dav.admit(from.port());
+                    }
+                    s
+                }
                 Err(_) => {
                     let g_next = flow.st.lock().unwrap().g_next;
                     me.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);

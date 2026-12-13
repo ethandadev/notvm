@@ -1,0 +1,587 @@
+//! A folder of the host's, served to the guest over its own network as a web folder (WebDAV). Windows, Linux, BSD
+//! and macOS can all open one with what they come with, so it needs no driver and nothing that says "virtual".
+//!
+//! It listens on the loopback address, and answers only connections the NAT says are its own, so that no other
+//! program on the host can use it to get at the folder. Nothing outside the folder is reached, by name or by link.
+
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// The longest request head, and the most headers, that are read.
+const MAX_HEAD: u64 = 32 << 10;
+/// The longest body of a request that is only looked at, not stored.
+const MAX_XML: u64 = 1 << 20;
+/// How long a connection may say nothing.
+const IDLE: Duration = Duration::from_secs(300);
+
+struct Share {
+    root: PathBuf,
+    writable: bool,
+    /// The source ports of connections the NAT has made here.
+    ours: Mutex<HashSet<u16>>,
+    locks: AtomicU64,
+}
+
+/// The server of one shared folder.
+#[derive(Clone)]
+pub struct Dav {
+    share: Arc<Share>,
+    address: SocketAddr,
+}
+
+struct Request {
+    method: String,
+    target: String,
+    headers: Vec<(String, String)>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+}
+
+/// The body of a request, however its length is told.
+enum Body<'a> {
+    Sized(io::Take<&'a mut BufReader<TcpStream>>),
+    Chunked { from: &'a mut BufReader<TcpStream>, left: u64, done: bool },
+}
+
+impl Read for Body<'_> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Body::Sized(r) => {
+                let n = r.read(into)?;
+                if n == 0 && r.limit() != 0 {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+                Ok(n)
+            }
+            Body::Chunked { from, left, done } => {
+                if *done || into.is_empty() {
+                    return Ok(0);
+                }
+                if *left == 0 {
+                    let size = line(from, 1024)?;
+                    let size = size.split(';').next().unwrap_or("").trim();
+                    *left = u64::from_str_radix(size, 16).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
+                    if *left == 0 {
+                        // Trailers, up to the empty line.
+                        while !line(from, 1024)?.is_empty() {}
+                        *done = true;
+                        return Ok(0);
+                    }
+                }
+                let most = into.len().min(usize::try_from(*left).unwrap_or(usize::MAX));
+                let n = from.read(&mut into[..most])?;
+                if n == 0 {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+                *left -= n as u64;
+                if *left == 0 {
+                    line(from, 2)?;
+                }
+                Ok(n)
+            }
+        }
+    }
+}
+
+/// One line, without its end.
+fn line(from: &mut impl BufRead, most: u64) -> io::Result<String> {
+    let mut text = Vec::new();
+    from.take(most + 2).read_until(b'\n', &mut text)?;
+    if text.last() != Some(&b'\n') {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    while matches!(text.last(), Some(b'\n' | b'\r')) {
+        text.pop();
+    }
+    String::from_utf8(text).map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
+/// What `%xx` stands for, or `None` for a path that is not text.
+fn decode(path: &str) -> Option<String> {
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let coded = (bytes[at] == b'%')
+            .then(|| bytes.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match coded {
+            Some(b) => (out.push(b), at += 3),
+            None => (out.push(bytes[at]), at += 1),
+        };
+    }
+    String::from_utf8(out).ok().filter(|s| !s.contains('\0'))
+}
+
+fn encode(path: &str) -> String {
+    path.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn xml(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Year, month and day of the day `days` after 1 January 1970.
+fn date(days: u64) -> (u64, u64, u64) {
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let day_of_era = z % 146_097;
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let mp = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (year_of_era + era * 400 + u64::from(month <= 2), month, day)
+}
+
+/// A time as HTTP writes it: `Thu, 01 Jan 1970 00:00:00 GMT`.
+fn http_time(time: SystemTime) -> String {
+    let seconds = time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let days = seconds / 86_400;
+    let (year, month, day) = date(days);
+    let week = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][(days % 7) as usize];
+    let month =
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month as usize - 1];
+    let (h, m, s) = (seconds / 3600 % 24, seconds / 60 % 60, seconds % 60);
+    format!("{week}, {day:02} {month} {year} {h:02}:{m:02}:{s:02} GMT")
+}
+
+fn reply(to: &mut TcpStream, status: &str, headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
+    let mut head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\n", body.len());
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    let mut out = head.into_bytes();
+    out.extend_from_slice(body);
+    to.write_all(&out)
+}
+
+impl Share {
+    /// The file `target` names, inside the folder. `None` for anything that leads out of it.
+    fn find(&self, target: &str) -> Option<PathBuf> {
+        // A whole address, as `Destination` headers have, or only its path.
+        let path = match target.find("://") {
+            Some(at) => target[at + 3..].find('/').map_or("/", |slash| &target[at + 3 + slash..]),
+            None => target,
+        };
+        let path = decode(path.split(['?', '#']).next()?)?;
+        let mut found = self.root.clone();
+        for part in Path::new(path.trim_start_matches('/')).components() {
+            match part {
+                Component::Normal(name) => found.push(name),
+                Component::CurDir => {}
+                _ => return None,
+            }
+        }
+        // A link may point anywhere: what exists of the path has to lead back into the folder.
+        let mut existing = found.as_path();
+        while existing.symlink_metadata().is_err() {
+            existing = existing.parent()?;
+        }
+        existing.canonicalize().ok()?.starts_with(&self.root).then_some(found)
+    }
+
+    fn entry(&self, path: &Path, about: &fs::Metadata) -> String {
+        let relative = path.strip_prefix(&self.root).unwrap_or(Path::new("")).to_string_lossy();
+        let mut href = encode(&format!("/{relative}"));
+        if about.is_dir() && !href.ends_with('/') {
+            href.push('/');
+        }
+        let name = path.file_name().map(|n| xml(&n.to_string_lossy())).unwrap_or_default();
+        let name = if path == self.root { String::new() } else { name };
+        let modified = http_time(about.modified().unwrap_or(UNIX_EPOCH));
+        let kind = if about.is_dir() {
+            "<D:resourcetype><D:collection/></D:resourcetype>".to_string()
+        } else {
+            format!("<D:resourcetype/><D:getcontentlength>{}</D:getcontentlength>", about.len())
+        };
+        format!(
+            "<D:response><D:href>{href}</D:href><D:propstat><D:prop><D:displayname>{name}</D:displayname>{kind}\
+             <D:getlastmodified>{modified}</D:getlastmodified><D:supportedlock><D:lockentry><D:lockscope>\
+             <D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry></D:supportedlock>\
+             </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
+        )
+    }
+
+    fn list(&self, path: &Path, children: bool) -> io::Result<String> {
+        let about = fs::metadata(path)?;
+        let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
+        out.push_str(&self.entry(path, &about));
+        if about.is_dir() && children {
+            for child in fs::read_dir(path)?.flatten() {
+                let at = child.path();
+                // Links that lead out of the folder, or nowhere, are left out.
+                let inside = at.canonicalize().is_ok_and(|real| real.starts_with(&self.root));
+                if let (true, Ok(about)) = (inside, fs::metadata(&at)) {
+                    out.push_str(&self.entry(&at, &about));
+                }
+            }
+        }
+        out.push_str("</D:multistatus>");
+        Ok(out)
+    }
+
+    fn answer(&self, request: &Request, body: &mut Body, out: &mut TcpStream) -> io::Result<()> {
+        let method = request.method.as_str();
+        if method == "OPTIONS" {
+            let allow = "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, PROPFIND, PROPPATCH, LOCK, UNLOCK";
+            // Windows looks for the second before it will treat this as a folder.
+            let headers = [("DAV", "1, 2"), ("MS-Author-Via", "DAV"), ("Allow", allow)];
+            return reply(out, "200 OK", &headers, b"");
+        }
+        let changes = !matches!(method, "GET" | "HEAD" | "PROPFIND");
+        if changes && !self.writable {
+            return reply(out, "403 Forbidden", &[], b"");
+        }
+        let Some(path) = self.find(&request.target) else { return reply(out, "403 Forbidden", &[], b"") };
+        let missing = fs::symlink_metadata(&path).is_err();
+        match method {
+            "PROPFIND" if missing => reply(out, "404 Not Found", &[], b""),
+            "PROPFIND" => {
+                let children = request.header("Depth") != Some("0");
+                let list = self.list(&path, children)?;
+                let kind = [("Content-Type", "application/xml; charset=utf-8")];
+                reply(out, "207 Multi-Status", &kind, list.as_bytes())
+            }
+            "GET" | "HEAD" => self.send(request, &path, out),
+            "PUT" => {
+                if path.is_dir() || !path.parent().is_some_and(Path::is_dir) {
+                    return reply(out, "409 Conflict", &[], b"");
+                }
+                // Under another name until it is whole, so that a broken transfer leaves the old file.
+                let mut part = path.clone().into_os_string();
+                part.push(format!(".{}.part", std::process::id()));
+                let written = File::create(&part).and_then(|mut file| io::copy(body, &mut file));
+                if let Err(e) = written.and_then(|_| fs::rename(&part, &path)) {
+                    let _ = fs::remove_file(&part);
+                    return Err(e);
+                }
+                reply(out, if missing { "201 Created" } else { "204 No Content" }, &[], b"")
+            }
+            "MKCOL" if !missing => reply(out, "405 Method Not Allowed", &[], b""),
+            "MKCOL" => match fs::create_dir(&path) {
+                Ok(()) => reply(out, "201 Created", &[], b""),
+                Err(_) => reply(out, "409 Conflict", &[], b""),
+            },
+            "DELETE" if missing => reply(out, "404 Not Found", &[], b""),
+            "DELETE" if path == self.root => reply(out, "403 Forbidden", &[], b""),
+            "DELETE" => {
+                remove(&path)?;
+                reply(out, "204 No Content", &[], b"")
+            }
+            "COPY" | "MOVE" => {
+                let to = request.header("Destination").and_then(|d| self.find(d));
+                let Some(to) = to else { return reply(out, "403 Forbidden", &[], b"") };
+                if missing {
+                    return reply(out, "404 Not Found", &[], b"");
+                }
+                if path == self.root || to == self.root || to.starts_with(&path) || path.starts_with(&to) {
+                    return reply(out, "403 Forbidden", &[], b"");
+                }
+                let there = fs::symlink_metadata(&to).is_ok();
+                if there && request.header("Overwrite") == Some("F") {
+                    return reply(out, "412 Precondition Failed", &[], b"");
+                }
+                if there {
+                    remove(&to)?;
+                }
+                let done = if method == "MOVE" { fs::rename(&path, &to) } else { copy(&path, &to) };
+                match done {
+                    Ok(()) => reply(out, if there { "204 No Content" } else { "201 Created" }, &[], b""),
+                    Err(_) => reply(out, "409 Conflict", &[], b""),
+                }
+            }
+            // Windows and macOS set dates and lock before they write. The folder has one user, so both are
+            // agreed to and nothing is kept.
+            "PROPPATCH" => {
+                let href = xml(&request.target);
+                let text = format!(
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\"><D:response>\
+                     <D:href>{href}</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat>\
+                     </D:response></D:multistatus>"
+                );
+                let kind = [("Content-Type", "application/xml; charset=utf-8")];
+                reply(out, "207 Multi-Status", &kind, text.as_bytes())
+            }
+            "LOCK" => {
+                if missing {
+                    File::create_new(&path)?;
+                }
+                let token = format!("opaquelocktoken:{:016x}", self.locks.fetch_add(1, Ordering::Relaxed));
+                let text = format!(
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>\
+                     <D:activelock><D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope>\
+                     <D:depth>0</D:depth><D:timeout>Second-3600</D:timeout><D:locktoken><D:href>{token}</D:href>\
+                     </D:locktoken></D:activelock></D:lockdiscovery></D:prop>"
+                );
+                let token = format!("<{token}>");
+                let headers = [("Content-Type", "application/xml; charset=utf-8"), ("Lock-Token", token.as_str())];
+                reply(out, if missing { "201 Created" } else { "200 OK" }, &headers, text.as_bytes())
+            }
+            "UNLOCK" => reply(out, "204 No Content", &[], b""),
+            _ => reply(out, "405 Method Not Allowed", &[], b""),
+        }
+    }
+
+    /// A file, whole or the part asked for.
+    fn send(&self, request: &Request, path: &Path, out: &mut TcpStream) -> io::Result<()> {
+        let Ok(about) = fs::metadata(path) else { return reply(out, "404 Not Found", &[], b"") };
+        if about.is_dir() {
+            let text = "This is a shared folder. Open it in your file manager rather than a web browser.\n";
+            let body = if request.method == "HEAD" { "" } else { text };
+            return reply(out, "200 OK", &[("Content-Type", "text/plain; charset=utf-8")], body.as_bytes());
+        }
+        let size = about.len();
+        let range = request.header("Range").and_then(|r| range(r, size));
+        let (start, length, status) = match range {
+            Some((start, end)) => (start, end - start + 1, "206 Partial Content"),
+            None => (0, size, "200 OK"),
+        };
+        let modified = http_time(about.modified().unwrap_or(UNIX_EPOCH));
+        let mut head = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nLast-Modified: {modified}\r\n\
+             Accept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\n"
+        );
+        if range.is_some() {
+            head.push_str(&format!("Content-Range: bytes {start}-{}/{size}\r\n", start + length - 1));
+        }
+        head.push_str("\r\n");
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(start))?;
+        out.write_all(head.as_bytes())?;
+        if request.method != "HEAD" && io::copy(&mut file.take(length), out)? != length {
+            // Shorter than it was: the connection is no use any more.
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(())
+    }
+
+    fn serve(&self, stream: TcpStream) -> io::Result<()> {
+        let port = stream.peer_addr()?.port();
+        stream.set_read_timeout(Some(IDLE))?;
+        let mut out = stream.try_clone()?;
+        let mut from = BufReader::new(stream);
+        loop {
+            let first = line(&mut from, MAX_HEAD)?;
+            // Nothing is sent before the NAT has said which port it connected from, so by now it has.
+            if !self.ours.lock().unwrap().contains(&port) {
+                return Ok(());
+            }
+            let mut words = first.split(' ');
+            let (Some(method), Some(target)) = (words.next(), words.next()) else { return Ok(()) };
+            let mut headers = Vec::new();
+            let mut room = MAX_HEAD;
+            loop {
+                let text = line(&mut from, room)?;
+                if text.is_empty() {
+                    break;
+                }
+                room = room.saturating_sub(text.len() as u64 + 2);
+                let (name, value) = text.split_once(':').ok_or(io::ErrorKind::InvalidData)?;
+                headers.push((name.trim().to_string(), value.trim().to_string()));
+            }
+            let request = Request { method: method.to_string(), target: target.to_string(), headers };
+            if request.header("Expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue")) {
+                out.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+            }
+            let chunked = request.header("Transfer-Encoding").is_some_and(|e| e.eq_ignore_ascii_case("chunked"));
+            let length = request.header("Content-Length").and_then(|l| l.parse().ok()).unwrap_or(0);
+            let mut body = if chunked {
+                Body::Chunked { from: &mut from, left: 0, done: false }
+            } else {
+                Body::Sized((&mut from).take(length))
+            };
+            self.answer(&request, &mut body, &mut out)?;
+            // Whatever the answer did not need is read past, to where the next request starts.
+            if io::copy(&mut (&mut body).take(MAX_XML), &mut io::sink())? == MAX_XML {
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// `bytes=first-last` of a file of `size` bytes, as the two positions.
+fn range(header: &str, size: u64) -> Option<(u64, u64)> {
+    let (first, last) = header.strip_prefix("bytes=")?.split_once('-')?;
+    let end = size.checked_sub(1)?;
+    let (first, last) = match (first.parse::<u64>(), last.parse::<u64>()) {
+        (Ok(first), Ok(last)) => (first, last.min(end)),
+        (Ok(first), Err(_)) => (first, end),
+        (Err(_), Ok(tail)) => (size.saturating_sub(tail), end),
+        _ => return None,
+    };
+    (first <= last).then_some((first, last))
+}
+
+fn remove(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+/// Links are not followed: what they lead to may be outside the folder.
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    let about = fs::symlink_metadata(from)?;
+    if about.is_dir() {
+        fs::create_dir(to)?;
+        for child in fs::read_dir(from)? {
+            let child = child?;
+            copy(&child.path(), &to.join(child.file_name()))?;
+        }
+    } else if about.is_file() {
+        fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+impl Dav {
+    /// Serve `folder`, which the guest may change only if `writable`.
+    pub fn start(folder: &Path, writable: bool) -> io::Result<Dav> {
+        let root = folder.canonicalize()?;
+        if !root.is_dir() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let address = listener.local_addr()?;
+        let share = Arc::new(Share { root, writable, ours: Mutex::default(), locks: AtomicU64::new(1) });
+        let served = share.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let share = served.clone();
+                std::thread::spawn(move || {
+                    let port = stream.peer_addr().map(|a| a.port());
+                    let _ = share.serve(stream);
+                    if let Ok(port) = port {
+                        share.ours.lock().unwrap().remove(&port);
+                    }
+                });
+            }
+        });
+        Ok(Dav { share, address })
+    }
+
+    /// Where it listens.
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Answer the connection made from `port` of the loopback address.
+    pub fn admit(&self, port: u16) {
+        self.share.ours.lock().unwrap().insert(port);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("notvm-dav-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("share")).unwrap();
+        fs::write(dir.join("secret"), "outside").unwrap();
+        fs::write(dir.join("share/a file.txt"), "0123456789").unwrap();
+        dir
+    }
+
+    /// Send one request and return the whole answer.
+    fn ask(dav: &Dav, request: &str) -> String {
+        let mut stream = TcpStream::connect(dav.address()).unwrap();
+        dav.admit(stream.local_addr().unwrap().port());
+        stream.write_all(request.as_bytes()).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
+    }
+
+    fn request(method: &str, target: &str, headers: &str, body: &str) -> String {
+        format!("{method} {target} HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n{body}", body.len())
+    }
+
+    #[test]
+    fn files_can_be_listed_read_written_and_moved() {
+        let dir = folder("use");
+        let dav = Dav::start(&dir.join("share"), true).unwrap();
+        let list = ask(&dav, &request("PROPFIND", "/", "Depth: 1\r\n", ""));
+        assert!(list.starts_with("HTTP/1.1 207"), "{list}");
+        assert!(list.contains("<D:href>/a%20file.txt</D:href>"), "{list}");
+        assert!(list.contains("<D:getcontentlength>10</D:getcontentlength>"));
+        let part = ask(&dav, &request("GET", "/a%20file.txt", "Range: bytes=2-4\r\n", ""));
+        assert!(part.starts_with("HTTP/1.1 206") && part.ends_with("\r\n\r\n234"), "{part}");
+        assert!(ask(&dav, &request("MKCOL", "/new", "", "")).starts_with("HTTP/1.1 201"));
+        // Two requests on one connection, the first in chunks.
+        let two = "PUT /new/b HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n2\r\nlo\r\n0\r\n\r\n\
+                   GET /new/b HTTP/1.1\r\n\r\n";
+        let answers = ask(&dav, two);
+        assert!(answers.starts_with("HTTP/1.1 201") && answers.ends_with("\r\n\r\nhello"), "{answers}");
+        let moved = request("MOVE", "/new/b", "Destination: http://10.0.2.2/new/c\r\n", "");
+        assert!(ask(&dav, &moved).starts_with("HTTP/1.1 201"));
+        assert_eq!(fs::read_to_string(dir.join("share/new/c")).unwrap(), "hello");
+        assert!(ask(&dav, &request("LOCK", "/new/d", "", "<x/>")).contains("Lock-Token: <opaquelocktoken:"));
+        assert!(ask(&dav, &request("DELETE", "/new", "", "")).starts_with("HTTP/1.1 204"));
+        assert!(!dir.join("share/new").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn nothing_outside_the_folder_is_reached() {
+        let dir = folder("outside");
+        std::os::unix::fs::symlink(&dir, dir.join("share/way-out")).unwrap();
+        let dav = Dav::start(&dir.join("share"), true).unwrap();
+        for target in ["/../secret", "/%2e%2e/secret", "/way-out/secret", "http://h/..%2Fsecret"] {
+            let answer = ask(&dav, &request("GET", target, "", ""));
+            assert!(answer.starts_with("HTTP/1.1 403"), "{target}: {answer}");
+        }
+        let put = ask(&dav, &request("PUT", "/way-out/new", "", "x"));
+        assert!(put.starts_with("HTTP/1.1 403") && !dir.join("new").exists());
+        let listed = ask(&dav, &request("PROPFIND", "/", "Depth: 1\r\n", ""));
+        assert!(!listed.contains("way-out"));
+        assert!(ask(&dav, &request("DELETE", "/", "", "")).starts_with("HTTP/1.1 403"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_read_only_folder_is_not_changed_and_strangers_get_nothing() {
+        let dir = folder("read-only");
+        let dav = Dav::start(&dir.join("share"), false).unwrap();
+        for method in ["PUT", "DELETE", "MKCOL", "LOCK", "MOVE"] {
+            assert!(ask(&dav, &request(method, "/a%20file.txt", "", "")).starts_with("HTTP/1.1 403"));
+        }
+        assert_eq!(fs::read_to_string(dir.join("share/a file.txt")).unwrap(), "0123456789");
+        // A connection the NAT did not make.
+        let mut stranger = TcpStream::connect(dav.address()).unwrap();
+        stranger.write_all(b"GET /a%20file.txt HTTP/1.1\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        let _ = stranger.read_to_string(&mut answer);
+        assert_eq!(answer, "");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn dates_are_written_as_http_has_them() {
+        let time = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        assert_eq!(http_time(time), "Tue, 14 Nov 2023 22:13:20 GMT");
+        assert_eq!(http_time(UNIX_EPOCH), "Thu, 01 Jan 1970 00:00:00 GMT");
+    }
+}
