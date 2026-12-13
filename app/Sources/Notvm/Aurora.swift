@@ -53,9 +53,11 @@ struct Aurora: View, Animatable {
 
     private func draw(in canvas: inout GraphicsContext, size: CGSize, at t: Double, lean: CGPoint?) {
         let dark = scheme == .dark
-        var alpha = (dark ? 0.32 : 0.5) * strength
+        // Strong enough to colour the welcome, and faint enough that the muted words over it, wherever its blobs drift
+        // or lean, keep 4.5:1.
+        var alpha = (dark ? 0.22 : 0.38) * strength
         if contrast == .increased { alpha *= 0.25 }
-        if reduceTransparency { alpha *= 0.5 }
+        if reduceTransparency { alpha *= 0.35 }
         if dark && !reduceTransparency { canvas.blendMode = .plusLighter }
         let across = 0.76 * max(size.width, size.height)
         for (i, colour) in Self.colours.enumerated() {
