@@ -174,6 +174,13 @@ listens on your Mac's loopback address. The guest still has the distribution's d
 already exists is added to. Packets the guest left for its network card to finish show wrong checksums there. The
 file holds whatever the guest sent, passwords of unencrypted services included.
 
+The guest also has IPv6. The gateway advertises `fd00:a::/64`, from which the guest makes its own address, and is
+`fd00:a::2` (and the link-local address of its MAC), which answers pings and passes name lookups to the Mac's resolver.
+TCP and UDP to IPv6 addresses go out through the Mac, if the Mac has IPv6; if not, connections are refused at once.
+Over IPv6 the guest cannot reach the Mac itself: not its loopback (`::1`, `::ffff:127.0.0.1`), its link-local
+addresses, or anything at `fd00:a::2` but names. Over IPv4, `10.0.2.2` still reaches the Mac's loopback. Since the
+address is a private one, programs still prefer IPv4 for addresses on the internet; `curl -6` and the like use IPv6.
+
 Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
 (see [docs/stealth.md](stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
 Override the identity (DMI, disk model, MAC) with `--profile docs/profile.example`.

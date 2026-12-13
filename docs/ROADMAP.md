@@ -9,6 +9,7 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 
 ## Stage B: Arch Linux, realistic hardware
 - [x] PCIe ECAM host, NVMe disk (Samsung identity, sparse 500 GB), Intel e1000 NIC with NAT, xHCI USB keyboard and mouse
+- [x] IPv6 in the NAT: SLAAC on fd00:a::/64 with the gateway as name server, TCP and UDP out through the Mac's IPv6
 - [x] Non-QEMU memory map, Apple core MIDR, neutral board name
 - [x] PSCI over SMC, SMCCC TRNG (hardware RNG), PL031 RTC
 - [x] UEFI firmware: custom EDK2 platform using our memory map ([firmware.md](firmware.md))
