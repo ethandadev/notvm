@@ -60,7 +60,7 @@
     asleep = !asleep;
     nap.classList.toggle('asleep', asleep);
     napButton.textContent = asleep ? 'Resume' : 'Suspend';
-    said.textContent = asleep ? 'Suspended. The memory is your Mac’s again.' : 'Right where you left it.';
+    said.textContent = asleep ? 'Suspended. It’s no longer using your Mac’s memory.' : 'Running again, right where you left off.';
     lid.to = asleep ? -90 : 0;
     pitch.to = asleep ? -30 : -12;
     yaw.to = asleep ? -28 : 0;
