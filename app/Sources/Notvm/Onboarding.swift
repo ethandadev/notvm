@@ -27,6 +27,8 @@ struct OnboardingView: View {
         var peeking = false
         var banner = false
         var zoomed = false
+        /// The zoom's last frame, where the full-size screen has taken the laptop's place.
+        var covered = false
     }
 
     /// How the suspend button has last been used.
@@ -88,9 +90,10 @@ struct OnboardingView: View {
         _reveal = State(initialValue: preset.revealed)
         _peeking = State(initialValue: preset.peeking)
         _banner = State(initialValue: preset.banner)
-        _zooming = State(initialValue: preset.zoomed)
-        _chromeShown = State(initialValue: preset.zoomed ? 0 : 1)
-        _auroraShown = State(initialValue: preset.zoomed || step == .hello ? 0 : 1)
+        _zooming = State(initialValue: preset.zoomed || preset.covered)
+        _covering = State(initialValue: preset.covered)
+        _chromeShown = State(initialValue: preset.zoomed || preset.covered ? 0 : 1)
+        _auroraShown = State(initialValue: preset.zoomed || preset.covered || step == .hello ? 0 : 1)
         restingLens = preset.lens
     }
 
@@ -251,13 +254,16 @@ struct OnboardingView: View {
         }
     }
 
-    /// Square on, with its screen grown past the edges of the welcome.
+    /// Square on, with its screen grown past the edges of the welcome. The laptop is made larger rather than scaled
+    /// up, so that its screen is laid out again at the size it is seen and stays sharp; the camera stands off in
+    /// proportion to the width, so the picture is the same as scaling it.
     private var zoomed: LaptopPose {
         var pose = LaptopPose(opening: 90, pitch: 0, yaw: 0, width: 240, x: 360, y: 270)
         let screen = pose.screenSize
-        pose.scale = max(720 * 1.02 / screen.width, 540 * 1.02 / screen.height)
+        let grown = max(720 * 1.02 / screen.width, 540 * 1.02 / screen.height)
+        pose.width *= grown
         // The screen sits a little above the middle of the lid, by the difference of its top and bottom borders.
-        pose.y = 270 + 0.0035 * pose.lidHeight * pose.scale
+        pose.y = 270 + 0.0035 * pose.lidHeight
         return pose
     }
 
@@ -394,6 +400,9 @@ struct OnboardingView: View {
             onMake()
             dismiss()
         }
+        // The laptop's screen is wider than the welcome and has a notch, so the zoom ends on the whole desktop drawn at
+        // the welcome's own size, which fades in over the last moments.
+        withAnimation(.easeIn(duration: 0.15).delay(0.45)) { covering = true }
     }
 
     // MARK: Arriving and leaving

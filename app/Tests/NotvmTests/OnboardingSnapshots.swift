@@ -41,6 +41,7 @@ struct OnboardingSnapshots {
         Shot(name: "13-ready", step: .ready, settings: [Settings.model: "ASUS Zenbook 14"]),
         Shot(name: "14-ready-windows", step: .ready, system: .windows, installer: nil),
         Shot(name: "15-ready-zoom", step: .ready, preset: .init(zoomed: true)),
+        Shot(name: "16-ready-made", step: .ready, preset: .init(covered: true)),
     ]
 
     @Test func renderEveryStep() throws {

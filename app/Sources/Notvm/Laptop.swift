@@ -167,6 +167,9 @@ private struct PosedLaptop: View, Animatable {
                 .opacity(showsScreen ? 1 : 0)
                 .projectionEffect(camera.face(origin: top - (w / 2) * x, u: x, v: -along))
         }
+        // Every face is placed from the welcome's top leading corner, so a face larger than the welcome, as when the
+        // laptop grows past its edges, must not be centred in it. A frame of no size keeps that corner where it is.
+        .frame(width: 0, height: 0, alignment: .topLeading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
