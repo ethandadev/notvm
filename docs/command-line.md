@@ -186,10 +186,19 @@ for which a desktop such as KDE enlarges what it draws, chosen when it first see
 Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
 Elsewhere the picture is scaled to the window.
 
-## Network and CPU limits
+## Network and CPU limits, cores and battery
 
 `--net-down` and `--net-up` hold the machine's network to a speed in megabits a second, and `--no-net` unplugs it.
 `--background` runs the machine at low priority, mostly on the Mac's efficiency cores, so the Mac stays responsive.
+
+`--cores efficiency|performance|any` picks the Mac's cores the machine runs on, by the quality-of-service class of its
+threads. `efficiency` keeps the guest's processors on the efficiency cores alone (the background class) and puts the
+device threads at the utility class, which prefers them: slower, and easier on the battery. `performance` puts both at
+the user-interactive class. `any`, the default, is as before: the processors at the user-interactive class (utility
+with `--background`) and the device threads left to macOS. `--battery-saver` behaves as `--cores efficiency` while
+the Mac runs on its battery and as the `--cores` given otherwise; it asks IOKit for the power source every 30 seconds,
+and says so on the console when it switches. The device threads are those of the Intel network card, USB devices
+handed over from the Mac, the shared folder and the GPU; the network's own threads are left to macOS.
 In the app these are under Performance and Network.
 
 ## Disk images

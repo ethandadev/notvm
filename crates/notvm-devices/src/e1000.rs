@@ -372,7 +372,9 @@ impl E1000 {
 /// Deliver NAT frames into the guest RX ring, waiting for free descriptors (no drops).
 fn rx_loop(sh: Arc<Shared>, rx: Receiver<Vec<u8>>) {
     let mut backlog: VecDeque<Vec<u8>> = VecDeque::new();
+    let mut cores = notvm_core::cores::Follow::new(notvm_core::cores::Role::Worker);
     loop {
+        cores.keep_up();
         if backlog.is_empty() {
             match rx.recv() {
                 Ok(f) => backlog.push_back(f),

@@ -645,7 +645,9 @@ impl VirtioGpu {
             // GL contexts belong to a thread, so the renderer is created and used only here.
             let mut gl = if want_3d { Virgl::new() } else { None };
             let _ = started.send((gl.is_some(), gl.as_ref().is_some_and(Virgl::has_vulkan)));
+            let mut cores = notvm_core::cores::Follow::new(notvm_core::cores::Role::Worker);
             loop {
+                cores.keep_up();
                 // While something waits for the GPU, look at it again and again.
                 let idle = {
                     let engine = worker.lock().unwrap();

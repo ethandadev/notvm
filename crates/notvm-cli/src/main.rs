@@ -72,6 +72,9 @@ struct Args {
     net_down: Option<u32>,
     net_up: Option<u32>,
     background: bool,
+    /// Which of the Mac's cores the machine runs on, and whether it keeps to the efficiency ones on battery power.
+    cores: notvm_core::cores::Cores,
+    battery_saver: bool,
     camera: bool,
     /// A folder of the Mac for the guest, and whether it may only be read.
     share: Option<(String, bool)>,
@@ -147,7 +150,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -295,6 +298,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
         net_down: None,
         net_up: None,
         background: false,
+        cores: notvm_core::cores::Cores::Any,
+        battery_saver: false,
         camera: false,
         share: None,
         web_share: None,
@@ -368,6 +373,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--no-audio" => a.audio = false,
             "--microphone" => a.microphone = true,
             "--background" => a.background = true,
+            "--cores" => a.cores = notvm_core::cores::Cores::parse(&val()).unwrap_or_else(|| refuse(&k)),
+            "--battery-saver" => a.battery_saver = true,
             "--net-down" => a.net_down = Some(val().parse().unwrap_or_else(|_| refuse(&k))),
             "--net-up" => a.net_up = Some(val().parse().unwrap_or_else(|_| refuse(&k))),
             "--camera" => a.camera = true,
@@ -594,6 +601,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Only the arguments, as given: nothing of the environment.
     let disk = args.disk.as_deref().map(std::path::Path::new);
     notvm_core::crash::install(env!("CARGO_PKG_VERSION"), disk, std::env::args().collect());
+    // Before any thread that does the machine's work starts, so that each starts on the right cores.
+    notvm_core::cores::configure(args.cores, args.background, args.battery_saver);
+    if args.battery_saver {
+        notvm_core::cores::watch_battery();
+    }
     notvm_core::timing::init(args.timings);
     let kernel = if args.kernel.is_empty() { Vec::new() } else { std::fs::read(&args.kernel)? };
     let initrd = args.initrd.as_ref().map(std::fs::read).transpose()?;
@@ -1003,7 +1015,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             save_screenshot(&fb, &path);
         });
     }
-    notvm_core::machine::BACKGROUND.store(args.background, std::sync::atomic::Ordering::Relaxed);
     let machine = Arc::new(Machine::new(
         bus,
         ram.clone(),

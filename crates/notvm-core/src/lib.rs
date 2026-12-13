@@ -2,6 +2,7 @@
 pub mod acpi;
 pub mod boot;
 pub mod bus;
+pub mod cores;
 pub mod cpus;
 pub mod crash;
 pub mod emulate;
