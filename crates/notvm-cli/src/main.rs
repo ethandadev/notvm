@@ -484,6 +484,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         accelerated: std::env::var_os("NOTVM_3D").is_some_and(|v| v == "1"),
         vulkan: std::env::var_os("NOTVM_VULKAN").is_some(),
     };
+    if let Some(disk) = disk {
+        suspend::remove_unfinished(disk);
+    }
     let saved = match disk {
         Some(disk) if args.discard_state => match std::fs::remove_file(suspend::file_of(disk)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),

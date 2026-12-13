@@ -39,6 +39,19 @@ pub fn file_of(disk: &Path) -> PathBuf {
     name.into()
 }
 
+/// Where a saved state is written until it is whole.
+fn partial_of(disk: &Path) -> PathBuf {
+    let mut name = file_of(disk).into_os_string();
+    name.push(".partial");
+    name.into()
+}
+
+/// Remove what is left of a suspend that the process did not live to finish: as large as the machine's memory, and of
+/// no use. Only for whoever holds the disk's lock, as no other can then be writing it.
+pub fn remove_unfinished(disk: &Path) {
+    let _ = fs::remove_file(partial_of(disk));
+}
+
 /// What tells whether the disk has been written to: its length and when it last changed.
 fn stamp(disk: &Path) -> io::Result<[u64; 3]> {
     let m = fs::metadata(disk)?;
@@ -80,8 +93,7 @@ pub fn write(disk: &Path, shape: &Shape, processors: &Processors, bus: &Bus, mem
     processors.save(&mut cpus);
 
     let target = file_of(disk);
-    let mut partial = target.as_os_str().to_owned();
-    partial.push(".partial");
+    let partial = partial_of(disk);
     let written = (|| {
         stamp(disk)?.iter().for_each(|&v| header.u64(v));
         let _ = fs::remove_file(&partial);
@@ -206,6 +218,10 @@ mod tests {
         assert!(open(&disk, &shape).err().unwrap().contains("changed"));
         fs::write(file_of(&disk), "nonsense of some length").unwrap();
         assert!(open(&disk, &shape).is_err());
+        let left = dir.join("disk.img.suspend.partial");
+        fs::write(&left, "half").unwrap();
+        remove_unfinished(&disk);
+        assert!(!left.exists() && file_of(&disk).exists());
         fs::remove_dir_all(dir).unwrap();
     }
 }
