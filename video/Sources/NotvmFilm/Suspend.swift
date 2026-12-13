@@ -181,6 +181,9 @@ struct Suspend: View {
     let inflate = spring(t - Sus.cut, f: 3.2, z: 0.55)
     var top = Box.lerp(edgeTop, Sus.barTop, inflate)
     var bottom = Box.lerp(edgeBottom, Sus.barBottom, inflate)
+    // lid and base keep sliding apart a little while they wait
+    let slide = CGFloat(36 * E.sineOut(prog(t, Sus.cut, Sus.stand - Sus.cut)))
+    top.c.x += slide; bottom.c.x -= slide
     // stand up into a pause sign, the bars twisting opposite ways
     let up = spring(t - Sus.stand, f: 2.4, z: 0.5)
     if t >= Sus.stand {

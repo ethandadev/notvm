@@ -85,4 +85,21 @@ enum Shutter {
     for w in windows where t >= w.0 && t < w.1 { n = max(n, w.2) }
     return n
   }
+
+  /// Hard cuts: the countdown's fields, scene changes, the flips, the field swap, the slam, the
+  /// stop-hit, the drum, the strike. A frame's subframes never reach across one, so the frame on
+  /// a cut is clean instead of a double exposure of the two shots.
+  static let cuts: [Double] = [
+    0.5, 1.0, 1.5, 4.0, 7.0, 7.25, 7.5, 7.75, 8.0, 10.0, 11.0, 12.0, 17.0, 17.5, 19.0,
+    20.0, 20.25, 20.5, 20.625, 20.75, 20.875, 21.0, 22.5, 28.375, 28.5, 30.0, 34.5, 39.0, 39.5, 46.0,
+  ]
+
+  /// The open interval of the shot that t belongs to.
+  static func shot(_ t: Double) -> (Double, Double) {
+    var lo = -Double.infinity, hi = Double.infinity
+    for c in cuts {
+      if c <= t { lo = max(lo, c) } else { hi = min(hi, c) }
+    }
+    return (lo, hi)
+  }
 }

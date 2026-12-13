@@ -51,9 +51,10 @@ struct Dashboard: View {
     var c = baseCam(t)
     // tilted 8 degrees, turning level as the cards land
     c.rot += 8 * (1 - E.cubicInOut(prog(t, Dash.start, 1.0)))
-    // drifting diagonally with a roll
+    // drifting diagonally with a roll, gliding back to centre as the mark forms
     let d = max(0, min(t, Dash.collapse) - 35.5)
-    c.x -= CGFloat(40 * d); c.y -= CGFloat(22 * d)
+    let home = 1 - E.cubicInOut(prog(t, Dash.collapse, 0.9))
+    c.x -= CGFloat(40 * d * home); c.y -= CGFloat(22 * d * home)
     c.rot += 3 * sin(.pi * clamp01(d / 2.0)) * (t < Dash.collapse ? 1 : 1 - prog(t, Dash.collapse, 0.4))
     // push toward "From scratch."
     let push = E.cubicInOut(prog(t, 36.5, 1.0)) * (1 - E.cubicInOut(prog(t, Dash.collapse, 0.4)))
@@ -62,6 +63,8 @@ struct Dashboard: View {
     // the roll unwinds as the mark forms
     if t >= Dash.collapse { c.rot += 8 * (1 - E.cubicInOut(prog(t, Dash.swirl - 0.2, 0.6))) * E.cubicOut(prog(t, Dash.collapse, 0.3)) }
     if t >= Dash.strike { c.zoom *= CGFloat(1 + 0.06 * wobble(t, Dash.strike, f: 3, decay: 7)) }
+    // after the strike the camera eases back, so the mark is the end card's size on the cut
+    c.zoom *= CGFloat(1 - (1 - 400.0 / Double(Dash.markS)) * E.sineInOut(prog(t, Dash.strike + 0.08, 0.42)))
     return c
   }
 

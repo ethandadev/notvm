@@ -75,11 +75,14 @@ let ss = Int(ProcessInfo.processInfo.environment["SS"] ?? "2") ?? 2
     if n <= 1 {
       draw(t)
     } else {
-      // 180 degree shutter: subframes spread over half a frame, centred on t.
+      // 180 degree shutter: subframes spread over half a frame, centred on t, but kept inside
+      // t's own shot, so a cut never blends the shots either side of it.
       let count = outW * outH * 4
       acc.update(repeating: 0, count: count)
+      let (lo, hi) = Shutter.shot(t)
+      let a = max(t - 0.25 / fps, lo), b = min(t + 0.25 / fps, hi - 1e-7)
       for k in 0..<n {
-        let st = t + (Double(k) + 0.5 - Double(n) / 2) / Double(n) * (0.5 / fps)
+        let st = a + (Double(k) + 0.5) / Double(n) * (b - a)
         draw(st)
         vDSP.add(acc: acc, bytes: small.assumingMemoryBound(to: UInt8.self), count: count)
       }
