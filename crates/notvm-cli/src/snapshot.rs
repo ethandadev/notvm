@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// What the disk was before the last `restore`, so that going back can itself be undone.
 const BEFORE_RESTORE: &str = "before-restore";
 /// What is kept beside a disk as `<disk>.<kind>`.
-const STATE: [&str; 2] = ["nvram", "tpm"];
+const STATE: [&str; 3] = ["nvram", "tpm", "identity"];
 /// Where in the snapshot directory their copies are. Hidden, so that it is not listed as a snapshot.
 const STATE_DIRECTORY: &str = ".state";
 

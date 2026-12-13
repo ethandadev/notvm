@@ -2,6 +2,7 @@ mod config;
 mod control;
 mod img;
 mod snapshot;
+mod stealth;
 mod supervisor;
 mod suspend;
 
@@ -11,11 +12,13 @@ use notvm_core::fb::Framebuffer;
 use notvm_core::machine::{Boot, Machine};
 use notvm_core::mem::{self, GuestRam};
 use notvm_devices::balloon;
+use notvm_devices::chipset::Quiet;
 use notvm_devices::e1000::E1000;
 use notvm_devices::flash::Flash;
 use notvm_devices::hda::Hda;
 use notvm_devices::image::Image;
 use notvm_devices::nvme::Nvme;
+use notvm_devices::pci::PciFunction;
 use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO_BASE, MMIO_SIZE};
 use notvm_devices::pl011::Pl011;
 use notvm_devices::tpm::libtpms::Libtpms;
@@ -87,6 +90,8 @@ struct Args {
     immersive_display: Option<String>,
     shortcuts: notvm_display::Shortcuts,
     profile: notvm_core::smbios::HardwareProfile,
+    /// With `--stealth`, what this machine's serial numbers and network are drawn from.
+    stealth: Option<u64>,
 }
 
 fn list_usb() -> ! {
@@ -114,7 +119,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -192,7 +197,18 @@ fn parse_args(arguments: Vec<String>) -> Args {
         immersive_display: None,
         shortcuts: notvm_display::Shortcuts::default(),
         profile: notvm_core::smbios::HardwareProfile::default(),
+        stealth: None,
     };
+    // Known before the rest is read, so that what `--profile` and `--mac` say goes over the machine's own identity.
+    if arguments.iter().any(|a| a == "--stealth") {
+        let disk = arguments.iter().rposition(|a| a == "--disk").and_then(|at| arguments.get(at + 1));
+        let seed = stealth::seed(disk.map(std::path::Path::new)).unwrap_or_else(|e| {
+            eprintln!("notvm: cannot keep this machine's identity: {e}");
+            std::process::exit(1)
+        });
+        a.profile.personalize(seed);
+        a.stealth = Some(seed);
+    }
     let mut it = arguments.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().unwrap_or_else(|| refuse(&k));
@@ -262,6 +278,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
                 let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
                 a.profile.nic_mac = parts.try_into().unwrap_or_else(|_| refuse(&k));
             }
+            // Read above.
+            "--stealth" => {}
             "--profile" => {
                 let path = val();
                 let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
@@ -276,6 +294,16 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| refuse(&k)),
             _ => refuse(&k),
         }
+    }
+    if a.stealth.is_some() {
+        // Each of these is a device that says what it is.
+        let telling = [("--gpu", a.gpu), ("--share", a.share.is_some()), ("--balloon", a.balloon)];
+        if let Some((flag, _)) = telling.into_iter().find(|(_, asked)| *asked) {
+            eprintln!("notvm: --stealth cannot go with {flag}, which a guest sees is virtual");
+            std::process::exit(2);
+        }
+        // A laptop's network is not a desktop card from 2002.
+        a.usb_nic = a.usb;
     }
     if a.usb_nic && !a.usb {
         eprintln!("notvm: --nic usb needs the USB controller, which --no-usb takes away");
@@ -539,6 +567,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         host.add(boot::PCIE_NVME_DEV as u8, Box::new(nvme));
     }
+    if args.stealth.is_some() {
+        host.add(0, Box::new(Quiet::host_bridge()));
+        // Where Intel has it, and where the card this leaves out would be.
+        host.add(boot::PCIE_NIC_DEV as u8, Box::new(Quiet::display()));
+    }
     if args.net && !args.usb_nic {
         let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
         forward(nic.nat(), &args.forwards);
@@ -558,6 +591,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let (mut xhci, input) = Xhci::new(ram.clone(), 32 + boot::PCIE_XHCI_SPI);
         if args.net && args.usb_nic {
             let nic = UsbNet::new(usb_mac(args.profile.nic_mac));
+            if let Some(seed) = args.stealth {
+                nic.nat().set_lan(stealth::lan(seed));
+            }
             forward(nic.nat(), &args.forwards);
             nic.nat().limit(args.net_down, args.net_up);
             if let Some(path) = &args.pcap {
@@ -594,6 +630,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.tablet {
             xhci.use_tablet();
         }
+        if args.stealth.is_some() {
+            // The part this one mimics by default is what VirtualBox and VMware present.
+            xhci.config().set_ids(0x8086, 0x51ed, 0x17aa, 0x2315);
+        }
         host.add(boot::PCIE_XHCI_DEV as u8, Box::new(xhci));
         window_input = UsbInput(Some(input.clone()));
         let _ = MOUSE.set(input.clone());
@@ -604,7 +644,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.audio {
         let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_AUDIO_SPI, level));
-        host.add(boot::PCIE_AUDIO_DEV as u8, Box::new(Hda::new(ram.clone(), line, args.microphone)));
+        let mut audio = Hda::new(ram.clone(), line, args.microphone);
+        if args.stealth.is_some() {
+            // The default is QEMU's.
+            audio.config().set_ids(0x8086, 0x51ca, 0x17aa, 0x2315);
+        }
+        host.add(boot::PCIE_AUDIO_DEV as u8, Box::new(audio));
     }
     if let Some((dir, read_only)) = &args.share {
         let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_SHARE_SPI, level));

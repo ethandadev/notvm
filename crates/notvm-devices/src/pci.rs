@@ -45,6 +45,13 @@ impl PciConfig {
         PciConfig { data: d, bar_size, bar_kind, cap_link: 0x34, cap_free: 0x40, msix: None }
     }
 
+    /// Be another maker's part that works the same way. Before the guest has looked.
+    pub fn set_ids(&mut self, vendor: u16, device: u16, subsystem_vendor: u16, subsystem: u16) {
+        for (at, value) in [(0, vendor), (2, device), (0x2c, subsystem_vendor), (0x2e, subsystem)] {
+            self.data[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+
     fn add_bar(&mut self, idx: usize, size: u64, kind: BarKind, flags: u8) {
         assert!(size.is_power_of_two());
         self.bar_size[idx] = size;

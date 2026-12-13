@@ -325,7 +325,7 @@ final class Library {
         }
         if trash && owns(machine) {
             // With the disk gone, what was kept beside it follows. One that will not go is no reason to stay listed.
-            for suffix in [".nvram", ".tpm", ".suspend", ".snapshots"] {
+            for suffix in [".nvram", ".tpm", ".identity", ".suspend", ".snapshots"] {
                 try? moveToTrash(URL(fileURLWithPath: machine.disk + suffix))
             }
         }

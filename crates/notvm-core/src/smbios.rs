@@ -70,6 +70,25 @@ impl Default for HardwareProfile {
 }
 
 impl HardwareProfile {
+    /// Give this machine serial numbers, a UUID and an adapter address of its own, the same ones for the same seed.
+    /// Were they the same on every Mac, they would be the surest sign of what made them.
+    pub fn personalize(&mut self, seed: u64) {
+        let mut draw = Draw(seed);
+        self.serial_number = format!("PF{}", draw.of(b"0123456789ABCDEFGHJKLMNPRSTUVWXYZ", 6));
+        self.chassis_serial = self.serial_number.clone();
+        self.board_serial = format!("L1HF{}", draw.of(b"0123456789ABCDEFGHJKLMNPRSTUVWXYZ", 7));
+        self.disk_serial = format!("S4EVNM0R{}J", draw.of(b"0123456789", 6));
+        self.dimm_serial = draw.of(b"0123456789ABCDEF", 8);
+        for half in self.uuid.chunks_mut(8) {
+            half.copy_from_slice(&draw.next().to_le_bytes()[..half.len()]);
+        }
+        self.uuid[6] = self.uuid[6] & 0x0f | 0x40;
+        self.uuid[8] = self.uuid[8] & 0x3f | 0x80;
+        let own = draw.next().to_le_bytes();
+        // TP-Link's, as the USB adapter says it is.
+        self.nic_mac = [0x50, 0xc7, 0xbf, own[0], own[1], own[2]];
+    }
+
     /// Apply overrides from a simple `key = value` text file (`#` starts a comment). Unknown keys are errors
     /// so typos do not silently leave the default identity in place.
     pub fn apply_overrides(&mut self, text: &str) -> Result<(), String> {
@@ -120,6 +139,25 @@ impl HardwareProfile {
             }
         }
         Ok(())
+    }
+}
+
+/// Numbers from a seed (SplitMix64).
+pub struct Draw(pub u64);
+
+impl Draw {
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// So many of the characters in `set`.
+    fn of(&mut self, set: &[u8], count: usize) -> String {
+        (0..count).map(|_| set[(self.next() % set.len() as u64) as usize] as char).collect()
     }
 }
 
@@ -294,6 +332,41 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_seed_is_a_machine_of_its_own() {
+        let of = |seed| {
+            let mut p = HardwareProfile::default();
+            p.personalize(seed);
+            p
+        };
+        let (a, again, b, usual) = (of(1), of(1), of(2), HardwareProfile::default());
+        let marks = |p: &HardwareProfile| {
+            (
+                p.serial_number.clone(),
+                p.board_serial.clone(),
+                p.disk_serial.clone(),
+                p.dimm_serial.clone(),
+                p.uuid,
+                p.nic_mac,
+            )
+        };
+        assert_eq!(marks(&a), marks(&again));
+        for other in [&b, &usual] {
+            assert_ne!(a.serial_number, other.serial_number);
+            assert_ne!(a.board_serial, other.board_serial);
+            assert_ne!(a.disk_serial, other.disk_serial);
+            assert_ne!(a.uuid, other.uuid);
+            assert_ne!(a.nic_mac, other.nic_mac);
+        }
+        assert_eq!(a.chassis_serial, a.serial_number);
+        assert_eq!(a.serial_number.len(), usual.serial_number.len());
+        assert_eq!(a.disk_serial.len(), usual.disk_serial.len());
+        // The model stays; a random UUID says it is one; the adapter's maker is kept and is nobody's virtual one.
+        assert_eq!(a.product_version, usual.product_version);
+        assert_eq!((a.uuid[6] >> 4, a.uuid[8] >> 6), (4, 2));
+        assert_eq!(a.nic_mac[..3], [0x50, 0xc7, 0xbf]);
+    }
+
     use super::*;
 
     /// Walk the structure table and return (type, strings) for each structure.
