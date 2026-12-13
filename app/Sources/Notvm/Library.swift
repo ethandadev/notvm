@@ -203,7 +203,7 @@ final class Library {
             return nil
         }
         let name = disk.deletingPathExtension().lastPathComponent
-        let system: Machine.System = name.lowercased().contains("win") ? .windows : .linux
+        let system = Machine.System.guess(from: name)
         let machine = Machine(name: name, system: system, disk: disk.path)
         machines.append(machine)
         save()
@@ -225,6 +225,7 @@ final class Library {
     /// A machine with an empty disk of `gigabytes`, which takes up space only as it is written to.
     func create(name: String, system: Machine.System, gigabytes: Int, installer: URL?) -> UUID? {
         var machine = Machine(name: name, system: system, disk: "")
+        (machine.cpus, machine.memoryGB) = (Settings.newCPUs, Settings.newMemory)
         let disk = disks.appendingPathComponent("\(machine.id.uuidString).img")
         do {
             try FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
@@ -356,8 +357,8 @@ final class Library {
         for url in urls where !url.hasDirectoryPath {
             if url.pathExtension.lowercased() == "iso" {
                 let name = url.deletingPathExtension().lastPathComponent
-                let system: Machine.System = name.lowercased().contains("win") ? .windows : .linux
-                if let id = create(name: name, system: system, gigabytes: 64, installer: url) {
+                let system = Machine.System.guess(from: name)
+                if let id = create(name: name, system: system, gigabytes: Settings.newDisk, installer: url) {
                     page = .machine(id)
                     taken = true
                 }

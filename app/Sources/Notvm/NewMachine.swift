@@ -8,7 +8,7 @@ struct NewMachineView: View {
 
     @State private var name = "New machine"
     @State private var system = Machine.System.linux
-    @State private var gigabytes = 64
+    @State private var gigabytes = Settings.newDisk
     @State private var installer: URL?
     @State private var choosing = false
 
@@ -47,7 +47,10 @@ struct NewMachineView: View {
             }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.data, .diskImage]) { result in
-            if case .success(let url) = result { installer = url }
+            if case .success(let url) = result {
+                installer = url
+                system = Machine.System.guess(from: url.lastPathComponent)
+            }
         }
     }
 }

@@ -8,6 +8,17 @@ struct Machine: Identifiable, Codable, Equatable {
         /// Anything else: the hardware is picked piece by piece.
         case custom = "Custom"
         var id: String { rawValue }
+
+        /// What an installer or disk image of this name most likely holds.
+        static func guess(from name: String) -> System {
+            let name = name.lowercased()
+            // "darwin" has "win" in it too.
+            if name.contains("windows") || name.wholeMatch(of: #/(.*[^a-z])?win[ _-]?(7|8|10|11)?([^a-z].*)?/#) != nil {
+                return .windows
+            }
+            if ["bsd", "haiku", "reactos", "plan9", "illumos"].contains(where: name.contains) { return .custom }
+            return .linux
+        }
     }
 
     /// What a new machine gets: no more than leaves the Mac working, however small the Mac.
@@ -39,7 +50,7 @@ struct Machine: Identifiable, Codable, Equatable {
     // Optional, so that a list saved by an earlier version still reads.
     /// An installer image, attached as a USB DVD drive.
     var installer: String?
-    /// A folder of the Mac's that a Linux machine can mount.
+    /// A folder of the Mac's that the machine can open.
     var share: String?
     var shareWritable: Bool?
     /// Run on a copy of the disk that is thrown away at power off.
@@ -115,6 +126,14 @@ struct Machine: Identifiable, Codable, Equatable {
 
     var hasUSB: Bool { system != .custom || hardware.usb }
 
+    /// Whether the machine has a network to reach the shared folder over.
+    var hasNetwork: Bool {
+        offline != true && !(system == .custom && (hardware.network == .none || (hardware.network == .usb && !hardware.usb)))
+    }
+
+    /// Where the machine finds the shared folder. A hidden machine is on a network of its own.
+    var shareAddress: String? { hidden ? nil : "http://10.0.2.2/" }
+
     /// Hiding has only been tried with Linux, so a Windows machine never does it.
     var hidden: Bool { stealth == true && system != .windows }
 
@@ -156,7 +175,13 @@ struct Machine: Identifiable, Codable, Equatable {
         if camera == true, hasUSB { args.append("--camera") }
         if system != .windows, !hidden, returnMemory == true { args.append("--balloon") }
         if let installer { args += ["--usb-image", installer] }
-        if system != .windows, !hidden, let share { args += [shareWritable == true ? "--share" : "--share-ro", share] }
+        if let share {
+            let writable = shareWritable == true
+            // Over the network, which every system can open with what it comes with.
+            if !args.contains("--no-net") { args += [writable ? "--web-share" : "--web-share-ro", share] }
+            // Linux can also mount it directly, through a device that says it is virtual.
+            if system != .windows, !hidden { args += [writable ? "--share" : "--share-ro", share] }
+        }
         if disposable == true { args.append("--disposable") }
         if hidden { args.append("--stealth") }
         let extra = advanced

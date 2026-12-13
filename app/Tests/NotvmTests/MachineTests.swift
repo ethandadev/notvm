@@ -16,14 +16,33 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!args.contains("--no-audio"))
 }
 
-@Test func windowsIsNotOfferedASharedFolder() {
+@Test func everySystemIsGivenTheSharedFolderOverTheNetwork() {
     var machine = Machine(name: "w", system: .windows, disk: "w.img")
     machine.share = "/tmp/folder"
+    #expect(arguments(machine).contains("--web-share-ro"))
     #expect(!arguments(machine).contains("--share-ro"))
     machine.system = .linux
+    #expect(arguments(machine).contains("--web-share-ro"))
     #expect(arguments(machine).contains("--share-ro"))
     machine.shareWritable = true
+    #expect(arguments(machine).contains("--web-share"))
     #expect(arguments(machine).contains("--share"))
+    // Hidden, only the way that says nothing about being virtual.
+    machine.stealth = true
+    #expect(arguments(machine).contains("--web-share"))
+    #expect(!arguments(machine).contains("--share"))
+    machine.offline = true
+    #expect(!arguments(machine).contains("--web-share"))
+}
+
+@Test func theSystemIsGuessedFromAnImagesName() {
+    for name in ["Win11_25H2_Arm64.iso", "windows-10", "win10 pro", "Windows11_Client_arm64_en-gb"] {
+        #expect(Machine.System.guess(from: name) == .windows, "\(name)")
+    }
+    for name in ["debian-13-netinst", "darwin-test", "twin-peaks-linux", "Fedora-Workstation"] {
+        #expect(Machine.System.guess(from: name) == .linux, "\(name)")
+    }
+    #expect(Machine.System.guess(from: "FreeBSD-15.0-arm64") == .custom)
 }
 
 @Test func onlyLinuxAndCustomMachinesReturnMemory() {

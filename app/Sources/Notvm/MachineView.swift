@@ -137,11 +137,10 @@ struct MachineView: View {
                     attachment("Installer image", path: machine.installer, choose: .installer) {
                         machine.installer = nil
                     }
-                    if machine.system != .windows {
-                        attachment("Shared folder", path: machine.share, choose: .share) { machine.share = nil }
-                        if machine.share != nil {
-                            Toggle("The machine may change the folder", isOn: flag(\.shareWritable))
-                        }
+                    attachment("Shared folder", path: machine.share, choose: .share) { machine.share = nil }
+                    if machine.share != nil {
+                        Toggle("The machine may change the folder", isOn: flag(\.shareWritable))
+                        shareHelp
                     }
                     Toggle("Throw away changes at power off", isOn: flag(\.disposable))
                 }
@@ -370,6 +369,22 @@ struct MachineView: View {
             } else {
                 Button("Choose…") { choosing = choose }
             }
+        }
+    }
+
+    /// How to open the shared folder from inside the machine.
+    @ViewBuilder private var shareHelp: some View {
+        if !machine.hasNetwork {
+            Text("The folder is shared over the network, which this machine has none of.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            let address = machine.shareAddress ?? "http://, then the router's address as the machine shows it"
+            VStack(alignment: .leading, spacing: 4) {
+                Text("In the machine, open \(address)").textSelection(.enabled)
+                Text("Windows: in File Explorer, “Map network drive”. Linux: “dav://” in place of “http://” in the file manager. macOS: Finder, “Connect to Server”.")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.caption)
         }
     }
 
