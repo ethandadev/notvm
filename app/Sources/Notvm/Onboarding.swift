@@ -97,6 +97,12 @@ struct OnboardingView: View {
         restingLens = preset.lens
     }
 
+    /// Where the laptop stands and whether it is shut, which under Reduce Motion is what makes it a new laptop.
+    private struct Station: Hashable {
+        let step: Step
+        let asleep: Bool
+    }
+
     private struct Request: Equatable {
         let to: Step
         let id = UUID()
@@ -177,6 +183,10 @@ struct OnboardingView: View {
             Laptop(pose: shownPose, screen: shownScreen, entry: entry, lean: leanAmount,
                    sleeping: asleep && step == .suspend, label: laptopLabel)
                 .frame(width: 720, height: 540)
+                // Under Reduce Motion the laptop never travels, turns or shuts on screen: each place and pose is a
+                // laptop of its own, and one fades into the next.
+                .id(reduceMotion ? AnyHashable(Station(step: step, asleep: asleep && step == .suspend)) : AnyHashable(0))
+                .transition(.opacity)
             Color.black.opacity(dimmed).allowsHitTesting(false)
         }
         .frame(width: 720, height: 540)

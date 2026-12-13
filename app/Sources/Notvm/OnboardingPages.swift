@@ -30,6 +30,7 @@ struct SystemPage: View {
     @Binding var system: Machine.System
     @Binding var pick: Pick
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let choices = Pick.choices(for: system)
@@ -58,7 +59,7 @@ struct SystemPage: View {
                                 .fixedSize()
                         }
                         .id(system)
-                        .transition(.rise)
+                        .transition(reduceMotion ? .opacity : .rise)
                     }
                 }
                 .frame(height: 34)

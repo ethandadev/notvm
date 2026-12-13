@@ -68,6 +68,8 @@ struct NameplateCard: View {
     var restingLens: CGPoint?
 
     @State private var lens = Lens()
+    /// How much the truth shows where the lens is, which under Reduce Motion fades rather than the lens growing.
+    @State private var truthShown = 1.0
     @State private var inside = false
     @State private var size = CGSize(width: 380, height: 196)
     @State private var last: CGPoint?
@@ -98,6 +100,7 @@ struct NameplateCard: View {
         ZStack {
             face(values, truth: false)
             face(Self.truths, truth: true)
+                .opacity(truthShown)
                 .scaleEffect(shown.magnification, anchor: UnitPoint(x: shown.centre.x / max(size.width, 1),
                                                                      y: shown.centre.y / max(size.height, 1)))
                 .mask { lensShape(shown) }
@@ -252,9 +255,26 @@ struct NameplateCard: View {
     private func grow(_ open: Bool) {
         sweep?.cancel()
         if reduceMotion {
-            lens.centre = CGPoint(x: size.width / 2, y: size.height / 2)
-            lens.magnification = 1
-            withAnimation(.easeInOut(duration: 0.2)) { lens.radius = open ? fullRadius : (inside ? 52 : 0) }
+            // The lens takes its new size at once, unseen, and the truth fades in or out across the whole card.
+            if open {
+                withTransaction(Transaction(animation: nil)) {
+                    truthShown = 0
+                    lens.centre = CGPoint(x: size.width / 2, y: size.height / 2)
+                    lens.magnification = 1
+                    lens.radius = fullRadius
+                }
+                withAnimation(.easeInOut(duration: 0.2)) { truthShown = 1 }
+            } else {
+                withAnimation(.easeInOut(duration: 0.2), completionCriteria: .logicallyComplete) {
+                    truthShown = 0
+                } completion: {
+                    guard !revealed else { return }
+                    withTransaction(Transaction(animation: nil)) {
+                        lens.radius = inside ? 52 : 0
+                        truthShown = 1
+                    }
+                }
+            }
             return
         }
         withAnimation(.spring(duration: 0.6, bounce: 0.1)) {
