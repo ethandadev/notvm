@@ -19,20 +19,26 @@ use winit::keyboard::KeyCode;
 /// The virtual input devices. Keys are USB HID usage codes.
 pub trait Input {
     fn key(&self, usage: u8, down: bool);
-    /// Relative motion, button mask (bit 0 left, bit 1 right, bit 2 middle) and wheel steps (positive scrolls up).
-    fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8);
+    /// Relative motion, button mask (bit 0 left, bit 1 right, bit 2 middle) and how far the wheel has turned, in
+    /// parts of a [`NOTCH`] (positive scrolls up).
+    fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i16);
     /// Whether the pointer is told where it is ([`Input::pointer`]) rather than how far it moved.
     fn absolute(&self) -> bool {
         false
     }
     /// The pointer's place (0 to [`POINTER_MAX`] across and down the screen), buttons, wheel and sideways wheel.
-    fn pointer(&self, _x: u16, _y: u16, _buttons: u8, _wheel: i8, _pan: i8) {}
+    fn pointer(&self, _x: u16, _y: u16, _buttons: u8, _wheel: i16, _pan: i16) {}
     /// Press and release these keys in order, without blocking the caller.
     fn type_keys(&self, strokes: Vec<Stroke>);
 }
 
 /// The far edge of the screen, as an absolute pointer counts.
 pub const POINTER_MAX: u16 = 0x7fff;
+
+/// The parts a notch of the wheel is counted in, so that a trackpad's small movements are not lost.
+pub const NOTCH: f64 = 120.0;
+/// The most one event scrolls, in notches.
+const MOST_SCROLL: f64 = 127.0;
 
 /// Where on the picture a place in the window is: the picture is scaled to fit and centred, so there may be bars
 /// beside it, and a place on a bar counts as the nearest edge.
@@ -68,7 +74,7 @@ pub struct Translator<I> {
     pending_command: Option<u8>,
     buttons: u8,
     captured: bool,
-    /// Motion and scrolling not yet worth a whole step.
+    /// Motion not yet worth a whole step, and scrolling not yet worth a part of a notch.
     motion: (f64, f64),
     scroll: (f64, f64),
     /// Where an absolute pointer is.
@@ -276,21 +282,22 @@ impl<I: Input> Translator<I> {
         }
     }
 
-    fn point(&self, (x, y): (u16, u16), wheel: i8, pan: i8) {
+    fn point(&self, (x, y): (u16, u16), wheel: i16, pan: i16) {
         self.sink.pointer(x, y, self.buttons, wheel, pan);
     }
 
-    /// Scrolling, in wheel steps: positive `steps` scrolls up, positive `sideways` to the right.
+    /// Scrolling, in notches of a wheel, fractions and all: positive `steps` scrolls up, positive `sideways` to the
+    /// right.
     pub fn scroll(&mut self, sideways: f64, steps: f64) {
         let absolute = self.sink.absolute();
         if !self.captured && !absolute {
             return;
         }
-        self.scroll = (self.scroll.0 + sideways, self.scroll.1 + steps);
+        self.scroll = (self.scroll.0 + sideways * NOTCH, self.scroll.1 + steps * NOTCH);
         let take = |left: &mut f64| {
-            let whole = left.trunc().clamp(-127.0, 127.0);
-            *left -= whole;
-            whole as i8
+            let whole = left.trunc().clamp(-MOST_SCROLL * NOTCH, MOST_SCROLL * NOTCH);
+            *left = left.fract();
+            whole as i16
         };
         let (pan, wheel) = (take(&mut self.scroll.0), take(&mut self.scroll.1));
         if absolute && (pan, wheel) != (0, 0) {
@@ -363,7 +370,7 @@ mod tests {
         fn key(&self, usage: u8, down: bool) {
             self.0.borrow_mut().push(format!("key {usage} {down}"));
         }
-        fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8) {
+        fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i16) {
             self.0.borrow_mut().push(format!("mouse {dx} {dy} {buttons} {wheel}"));
         }
         fn type_keys(&self, strokes: Vec<Stroke>) {
@@ -413,7 +420,14 @@ mod tests {
         t.scroll(0.0, 0.6);
         assert_eq!(
             taken(&log),
-            ["mouse 127 -1 0 0", "mouse 73 0 0 0", "mouse 1 0 0 0", "mouse 0 0 1 0", "mouse 0 0 1 1"]
+            [
+                "mouse 127 -1 0 0",
+                "mouse 73 0 0 0",
+                "mouse 1 0 0 0",
+                "mouse 0 0 1 0",
+                "mouse 0 0 1 72",
+                "mouse 0 0 1 72"
+            ]
         );
     }
 
@@ -461,13 +475,13 @@ mod tests {
         fn key(&self, usage: u8, down: bool) {
             self.0 .0.borrow_mut().push(format!("key {usage} {down}"));
         }
-        fn mouse(&self, _: i8, _: i8, _: u8, _: i8) {
+        fn mouse(&self, _: i8, _: i8, _: u8, _: i16) {
             panic!("a tablet is not a mouse");
         }
         fn absolute(&self) -> bool {
             true
         }
-        fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i8, pan: i8) {
+        fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i16, pan: i16) {
             self.0 .0.borrow_mut().push(format!("at {x} {y} {buttons} {wheel} {pan}"));
         }
         fn type_keys(&self, _: Vec<Stroke>) {}
@@ -483,7 +497,20 @@ mod tests {
         t.scroll(1.0, -2.5);
         t.button(1, false);
         t.motion(5.0, 5.0);
-        assert_eq!(taken(&log), ["at 10 20 0 0 0", "at 10 20 1 0 0", "at 10 20 1 -2 1", "at 10 20 0 0 0"]);
+        assert_eq!(taken(&log), ["at 10 20 0 0 0", "at 10 20 1 0 0", "at 10 20 1 -300 120", "at 10 20 0 0 0"]);
+    }
+
+    #[test]
+    fn small_scrolls_are_not_lost() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        // Two thirds of a part of a notch: nothing yet, then both.
+        t.scroll(0.0, 2.0 / 3.0 / NOTCH);
+        assert_eq!(taken(&log), [""; 0]);
+        t.scroll(0.0, 2.0 / 3.0 / NOTCH);
+        assert_eq!(taken(&log), ["at 0 0 0 1 0"]);
+        t.scroll(0.0, -0.05);
+        assert_eq!(taken(&log), ["at 0 0 0 -5 0"]);
     }
 
     #[test]

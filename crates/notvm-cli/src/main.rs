@@ -1134,7 +1134,7 @@ impl notvm_display::Input for UsbInput {
         }
     }
 
-    fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i8) {
+    fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i16) {
         if let Some(usb) = &self.0 {
             usb.mouse(dx, dy, buttons, wheel);
         }
@@ -1144,7 +1144,7 @@ impl notvm_display::Input for UsbInput {
         self.0.as_ref().is_some_and(|usb| usb.absolute())
     }
 
-    fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i8, pan: i8) {
+    fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i16, pan: i16) {
         if let Some(usb) = &self.0 {
             usb.pointer(x, y, buttons, wheel, pan);
         }
