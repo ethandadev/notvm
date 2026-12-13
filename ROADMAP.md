@@ -95,7 +95,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 - [x] Sparse disks: only what is written takes space, and freed space is given back (TRIM)
 - [x] Copy-on-write images: many VMs share one base disk (`notvm img create --backing`)
-- [ ] Disk resize
+- [x] Disk resize (`notvm img grow`, or the machine settings; raw and `.ndisk`)
 - [ ] Multiple disks
 - [ ] Hot-plug disks
 - [x] ISO and CD drive (as a USB CD drive; the guest must be restarted to change discs)

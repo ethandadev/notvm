@@ -107,7 +107,7 @@ struct MachineView: View {
                     }
                     if let space = DiskSpace(machine.disk) {
                         LabeledContent("Space", value: space.label)
-                        if !running, !suspended, URL(fileURLWithPath: machine.disk).pathExtension != "ndisk" {
+                        if !running, !suspended {
                             Stepper(value: Binding(get: { biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk },
                                                    set: { biggerDisk = $0 }), in: 1...4096, step: 16) {
                                 LabeledContent("Make the disk bigger",

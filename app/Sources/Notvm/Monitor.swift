@@ -45,6 +45,13 @@ struct DiskSpace: Equatable {
         guard stat(path, &info) == 0 else { return nil }
         used = Int64(info.st_blocks) * 512
         size = Int64(info.st_size)
+        // notvm's own format holds the disk's size in its header; the file is only as long as what was written.
+        if URL(fileURLWithPath: path).pathExtension == "ndisk", let file = FileHandle(forReadingAtPath: path) {
+            defer { try? file.close() }
+            if (try? file.seek(toOffset: 16)) != nil, let bytes = try? file.read(upToCount: 8), bytes.count == 8 {
+                size = Int64(bitPattern: bytes.withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(as: UInt64.self)) })
+            }
+        }
     }
 
     var label: String {

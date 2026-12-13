@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: notvm img create <new.ndisk> [--size <GB>] [--backing <disk>]
        notvm img convert <disk> <new disk>    (raw or .ndisk, by their names)
-       notvm img info <disk>";
+       notvm img info <disk>
+       notvm img grow <disk> <GB>             (while no machine uses it; then grow the partition in the guest)";
 
 /// Hold `disk` so that no machine writes to it while it is read.
 fn hold(disk: &Path) -> io::Result<File> {
@@ -66,6 +67,28 @@ fn describe(disk: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Make the disk hold `gigabytes`, raw or `.ndisk`. Only bigger: what is on it stays where it is.
+fn grow(disk: &Path, gigabytes: &str) -> io::Result<()> {
+    let size = gigabytes
+        .parse::<u64>()
+        .ok()
+        .and_then(|g| g.checked_mul(1_000_000_000))
+        .ok_or_else(|| io::Error::other(format!("{gigabytes}: not a number of gigabytes")))?;
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .open(disk)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", disk.display())))?;
+    file.try_lock().map_err(|_| io::Error::other(format!("{} is in use by a machine", disk.display())))?;
+    if image::is_cow(disk) {
+        return image::grow(&file, size);
+    }
+    if size <= file.metadata()?.len() {
+        return Err(io::Error::other("a disk can only be made bigger"));
+    }
+    file.set_len(size)
+}
+
 /// The options of `create`, after the new image's name.
 fn options<'a>(mut rest: &[&'a str]) -> Option<(Option<u64>, Option<&'a str>)> {
     let (mut size, mut backing) = (None, None);
@@ -99,6 +122,7 @@ pub fn command(args: &[String]) -> ! {
         }
         ["convert", from, to] => convert(Path::new(from), Path::new(to)),
         ["info", disk] => describe(Path::new(disk)),
+        ["grow", disk, gigabytes] => grow(Path::new(disk), gigabytes),
         _ => usage(),
     };
     if let Err(e) = done {

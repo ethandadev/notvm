@@ -205,6 +205,10 @@ on top of another disk without changing it.
 `img convert` turns a disk from one format into the other, and `img info` describes it. The disk underneath must not
 be written to afterwards (running it counts); notvm refuses to open an image whose base has changed.
 
+`img grow <disk> <GB>` makes a raw or `.ndisk` disk bigger while no machine uses it (the app's machine settings do the
+same). Then let the system inside use the room, for example with `growpart` and `resize2fs` on Linux, or Disk
+Management on Windows.
+
 ## Memory
 
 With `--balloon`, memory that Linux frees goes back to the Mac a couple of seconds later (in a test, a machine that

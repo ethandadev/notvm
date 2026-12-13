@@ -220,6 +220,58 @@ pub fn create(path: &Path, size: u64, backing: Option<&Path>) -> io::Result<()> 
     written
 }
 
+/// Make the disk in the image at `path` hold `size` bytes, which must be more than it holds now. What the disk held
+/// stays as it was; the new part reads as zeros, or as the image underneath has it. `file` is the image, open for
+/// writing and held by nobody else.
+///
+/// The table grows into the clusters after it, so those move to the end of the file first. At every step the file on
+/// the drive is a whole image: the old one until the header says the new size, the new one after.
+pub fn grow(file: &File, size: u64) -> io::Result<()> {
+    let header = Header::read(file)?;
+    let size = size.next_multiple_of(CLUSTER);
+    if size <= header.size {
+        return Err(invalid("a disk can only be made bigger"));
+    }
+    if size > MAX_SIZE {
+        return Err(invalid("the size must be at most 8 TiB"));
+    }
+    let mut bytes = vec![0; clusters(header.size) * 8];
+    read_zero_filled(file, &mut bytes, TABLE)?;
+    let mut table: Vec<u64> = bytes.as_chunks::<8>().0.iter().map(|&e| u64::from_le_bytes(e)).collect();
+    let (old_start, new_start) = (data_start(header.size), data_start(size));
+    let length = file.metadata()?.len();
+    let mut end = length.max(new_start).next_multiple_of(CLUSTER);
+    let mut cluster = vec![0; CLUSTER as usize];
+    let mut moved = false;
+    for entry in table.iter_mut().filter(|e| (old_start..new_start).contains(*e)) {
+        read_zero_filled(file, &mut cluster, *entry)?;
+        file.write_all_at(&cluster, end)?;
+        *entry = end;
+        end += CLUSTER;
+        moved = true;
+    }
+    if moved {
+        barrier(file)?;
+        let bytes: Vec<u8> = table.iter().flat_map(|e| e.to_le_bytes()).collect();
+        file.write_all_at(&bytes, TABLE)?;
+        barrier(file)?;
+    }
+    // The new entries say "nothing written here": what was in their place has moved, and past the old end of the
+    // file there was nothing.
+    let new_entries = TABLE + table.len() as u64 * 8;
+    let used = length.clamp(new_entries, TABLE + clusters(size) as u64 * 8);
+    let zeros = vec![0; CLUSTER as usize];
+    for at in (new_entries..used).step_by(CLUSTER as usize) {
+        file.write_all_at(&zeros[..(used - at).min(CLUSTER) as usize], at)?;
+    }
+    if file.metadata()?.len() < new_start {
+        file.set_len(new_start)?;
+    }
+    barrier(file)?;
+    Header { size, ..header }.write(file)?;
+    file.sync_all()
+}
+
 fn clusters(size: u64) -> usize {
     size.div_ceil(CLUSTER) as usize
 }
@@ -584,6 +636,45 @@ mod tests {
         drop(image);
         assert_eq!(bytes(&open(&path).unwrap(), CLUSTER - 10, 100_000), vec![7; 100_000]);
         assert!(std::fs::metadata(&path).unwrap().blocks() * 512 < 1 << 20);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn grows_without_losing_what_it_holds() {
+        let dir = directory("grow");
+        let path = dir.join("a.ndisk");
+        // Small enough that its table ends in the first data cluster, and grows past several.
+        let small = 64 * CLUSTER;
+        create(&path, small, None).unwrap();
+        let mut image = open(&path).unwrap();
+        let mut rng = Rng::new(7);
+        let mut expected = vec![0u8; small as usize];
+        for _ in 0..40 {
+            let at = rng.below(small - 9000);
+            let value = rng.value() as u8;
+            image.write(&[value; 9000], at).unwrap();
+            expected[at as usize..at as usize + 9000].fill(value);
+        }
+        image.flush().unwrap();
+        drop(image);
+        let file = File::options().read(true).write(true).open(&path).unwrap();
+        assert!(grow(&file, small).is_err(), "never smaller or the same");
+        let big = 1 << 40;
+        grow(&file, big).unwrap();
+        assert!(data_start(big) > 4 * CLUSTER, "the table had to move data out of its way");
+        drop(file);
+        let mut image = open(&path).unwrap();
+        assert_eq!(image.size().unwrap(), big);
+        assert_eq!(bytes(&image, 0, small as usize), expected);
+        assert_eq!(bytes(&image, big - 8, 8), [0; 8]);
+        image.write(&[9; 8], big - 8).unwrap();
+        image.write(&[8; 8], 0).unwrap();
+        image.flush().unwrap();
+        drop(image);
+        let image = open(&path).unwrap();
+        assert_eq!(bytes(&image, big - 8, 8), [9; 8]);
+        assert_eq!(bytes(&image, 0, 8), [8; 8]);
+        assert_eq!(bytes(&image, 8, small as usize - 8), expected[8..]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

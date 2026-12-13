@@ -262,12 +262,18 @@ final class Library {
 
     /// Run `notvm snapshot`, which knows what belongs to a machine: its disk, UEFI variables and TPM.
     private func snapshot(_ arguments: [String]) async -> String? {
+        await tool(["snapshot"] + arguments)
+    }
+
+    /// Run the notvm command line with `arguments`, away from the main thread. What it prints, or nil (and the
+    /// problem shown) when it fails.
+    private func tool(_ arguments: [String]) async -> String? {
         let binary = binary
         let result: (Int32, String, String)? = await Task.detached {
             let process = Process()
             let output = Pipe(), errors = Pipe()
             process.executableURL = binary
-            process.arguments = ["snapshot"] + arguments
+            process.arguments = arguments
             process.standardOutput = output
             process.standardError = errors
             guard (try? process.run()) != nil else { return nil }
@@ -1007,8 +1013,17 @@ final class Library {
 
     /// Make a raw disk bigger. The system inside must then be told to use the room.
     func grow(_ machine: Machine, toGigabytes size: Int) {
-        guard !running.contains(machine.id), !busy.contains(machine.id),
-              URL(fileURLWithPath: machine.disk).pathExtension != "ndisk" else { return }
+        guard !running.contains(machine.id), !busy.contains(machine.id) else { return }
+        if URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" {
+            // notvm's own format has a table to grow with it. The command line counts in billions of bytes.
+            let gigabytes = ((UInt64(size) << 30) + 999_999_999) / 1_000_000_000
+            busy.insert(machine.id)
+            Task {
+                _ = await tool(["img", "grow", machine.disk, String(gigabytes)])
+                busy.remove(machine.id)
+            }
+            return
+        }
         do {
             let file = try FileHandle(forWritingTo: URL(fileURLWithPath: machine.disk))
             defer { try? file.close() }
