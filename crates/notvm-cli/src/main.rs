@@ -111,6 +111,8 @@ struct Args {
     shortcuts: notvm_display::Shortcuts,
     /// Command is the guest's Control key, and Control its Super key.
     swap_command: bool,
+    /// A Unix socket that the serial console is also reachable through.
+    serial_socket: Option<String>,
     /// The keyboard layout set inside the guest, for typing text into it.
     guest_layout: notvm_display::Layout,
     profile: notvm_core::smbios::HardwareProfile,
@@ -143,7 +145,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -159,6 +161,43 @@ fn usb_mac(configured: [u8; 6]) -> [u8; 6] {
         [0x00, 0x1b, 0x21, a, b, c] => [0x50, 0xc7, 0xbf, a, b, c],
         other => other,
     }
+}
+
+/// Make the serial console reachable through a Unix socket at `path` as well: what the guest prints goes to every
+/// program attached, and what they send is typed into it.
+fn serial_socket(path: &str, uart: Arc<Mutex<Pl011>>) -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    use std::os::unix::net::UnixListener;
+    // A socket left by an earlier run is replaced; anything else at that path is left alone.
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if !meta.file_type().is_socket() {
+            return Err(format!("--serial-socket: {path} is there already and is not a socket").into());
+        }
+        std::fs::remove_file(path)?;
+    }
+    let listener = UnixListener::bind(path).map_err(|e| format!("--serial-socket {path}: {e}"))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    let clients = Arc::new(Mutex::new(Vec::new()));
+    uart.lock().unwrap().share(clients.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            // A program that stops reading is let go rather than holding the console up.
+            let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(100)));
+            let Ok(mut reader) = stream.try_clone() else { continue };
+            clients.lock().unwrap().push(stream);
+            let uart = uart.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 256];
+                while let Ok(n @ 1..) = reader.read(&mut buf) {
+                    let mut uart = uart.lock().unwrap();
+                    for &b in &buf[..n] {
+                        uart.push_rx(b);
+                    }
+                }
+            });
+        }
+    });
+    Ok(())
 }
 
 /// `text` as it may stand in a URL's path.
@@ -240,6 +279,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         immersive_display: None,
         shortcuts: notvm_display::Shortcuts::default(),
         swap_command: false,
+        serial_socket: None,
         guest_layout: notvm_display::Layout::default(),
         profile: notvm_core::smbios::HardwareProfile::default(),
         stealth: None,
@@ -327,6 +367,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--immersive" => a.immersive = true,
             "--immersive-display" => a.immersive_display = Some(val()),
             "--command-as-control" => a.swap_command = true,
+            "--serial-socket" => a.serial_socket = Some(val()),
             "--shortcuts" => {
                 a.shortcuts = notvm_display::Shortcuts::parse(&val()).unwrap_or_else(|e| {
                     eprintln!("notvm: {e}");
@@ -880,6 +921,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+
+    if let Some(path) = &args.serial_socket {
+        serial_socket(path, uart.clone())?;
+    }
 
     let exit_uart = uart.clone();
     // NOTVM_DUMP_RAM=<file>: debugging aid. On exit, write the last 16 MiB of guest RAM (firmware debugging).

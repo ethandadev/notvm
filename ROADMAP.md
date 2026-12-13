@@ -89,7 +89,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] USB passthrough: drives, security keys and boards (partly: `--usb`, untried with real hardware)
 - [ ] Bluetooth through a USB Bluetooth adapter (untried; the Mac's built-in Bluetooth and Wi-Fi cannot be handed over)
 - [x] Virtual USB drive from a disk image
-- [ ] Serial ports connected to a socket or a real adapter
+- [ ] Serial ports connected to a socket or a real adapter (partly: the console on a Unix socket, `--serial-socket`)
 
 ## Storage
 

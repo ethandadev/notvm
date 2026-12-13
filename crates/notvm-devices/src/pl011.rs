@@ -4,6 +4,8 @@ use notvm_core::state::{Reader, Writer};
 use notvm_hv::Gic;
 use std::collections::VecDeque;
 use std::io::Write;
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex};
 
 const DR: u64 = 0x00;
 const FR: u64 = 0x18;
@@ -24,6 +26,8 @@ pub struct Pl011 {
     out: Vec<u8>,
     /// The machine is being saved: what is typed now is dropped.
     frozen: bool,
+    /// Programs attached to the console through a socket, which see what it prints.
+    clients: Option<Arc<Mutex<Vec<UnixStream>>>>,
 }
 
 impl Pl011 {
@@ -36,7 +40,13 @@ impl Pl011 {
             regs: [0; 0x400 / 4],
             out: Vec::with_capacity(4096),
             frozen: false,
+            clients: None,
         }
+    }
+
+    /// Show what the console prints to these programs too.
+    pub fn share(&mut self, clients: Arc<Mutex<Vec<UnixStream>>>) {
+        self.clients = Some(clients);
     }
 
     fn ris(&self) -> u32 {
@@ -53,6 +63,10 @@ impl Pl011 {
             let mut o = std::io::stdout().lock();
             let _ = o.write_all(&self.out);
             let _ = o.flush();
+            if let Some(clients) = &self.clients {
+                // One that has gone away, or is too slow to keep up, is let go.
+                clients.lock().unwrap().retain_mut(|c| c.write_all(&self.out).is_ok());
+            }
             self.out.clear();
         }
     }

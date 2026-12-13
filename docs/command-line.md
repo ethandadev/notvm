@@ -4,6 +4,10 @@ Everything the app does, and more, from a terminal. New here? Start with the [RE
 
 Press `Ctrl-A x` to quit a running machine. Add `--timings` to print boot phase times and VM exit counts.
 
+The guest's serial console is the terminal notvm runs in. `--serial-socket <path>` also makes it reachable through a
+Unix socket, for a machine started by the app or in the background: `nc -U <path>` attaches to it, and several programs
+can at once. Only your user can open the socket.
+
 Arch Linux ARM from an NVMe disk:
 
 ```sh
