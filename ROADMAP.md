@@ -152,7 +152,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] One-command start (`notvm run arch`: a machine file, or a machine of the app by name)
 - [x] Control API socket
 - [x] Menu bar item
-- [ ] Templates
+- [x] Templates (a machine marked "Use as a template" is not started; New Machine makes numbered copies)
 
 ## Guest support
 

@@ -221,7 +221,7 @@ struct ContentView: View {
                 Section("Machines") {
                     ForEach(library.machines) { machine in
                         HStack {
-                            Label(machine.name, systemImage: symbol(machine.system))
+                            Label(machine.name, systemImage: machine.template == true ? "doc.on.doc" : symbol(machine.system))
                             Spacer()
                             if library.running.contains(machine.id) {
                                 let paused = library.statuses[machine.id]?.paused == true
@@ -351,6 +351,11 @@ struct ContentView: View {
             Button("Shut Down") { library.shutDown(machine.id) }
             Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
             Button("Force Stop…") { library.stopping = machine.id }
+        } else if machine.template == true {
+            Button("New Machine from Template") {
+                Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+            }
+            .disabled(library.busy.contains(machine.id))
         } else {
             Button("Start") { library.start(machine) }
                 .disabled(library.busy.contains(machine.id))

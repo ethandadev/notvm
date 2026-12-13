@@ -42,7 +42,7 @@ struct MachineHeader: View {
     private var screen: some View {
         ScreenPreview(machine: machine)
             .overlay {
-                if !running {
+                if !running, machine.template != true {
                     Button {
                         library.start(machine)
                     } label: {
@@ -138,10 +138,20 @@ struct MachineHeader: View {
                     .fixedSize()
                     .disabled(suspending)
                 } else {
-                    Button(suspended ? "Resume" : "Start", systemImage: "play.fill") { library.start(machine) }
+                    if machine.template == true {
+                        Button("New Machine", systemImage: "plus.square.on.square") {
+                            Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+                        }
                         .buttonStyle(.glassProminent)
                         .glassEffectID("main", in: glass)
                         .disabled(busy)
+                        .help("Make a new machine from this template")
+                    } else {
+                        Button(suspended ? "Resume" : "Start", systemImage: "play.fill") { library.start(machine) }
+                            .buttonStyle(.glassProminent)
+                            .glassEffectID("main", in: glass)
+                            .disabled(busy)
+                    }
                     if suspended {
                         Button("Discard Saved State…") { discarding = true }
                             .buttonStyle(.glass)

@@ -464,3 +464,17 @@ private func arguments(_ machine: Machine) -> [String] {
     machine.disposable = true
     #expect(!arguments(machine).contains("--second-disk"))
 }
+
+@MainActor @Test func aTemplateIsNotStarted() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("template-\(getpid())")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    // A library of its own, so that nothing of the user's is read or started.
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    var machine = Machine(name: "t", system: .linux, disk: "/dev/null")
+    machine.template = true
+    library.start(machine)
+    #expect(library.problem?.contains("template") == true)
+    #expect(!library.running.contains(machine.id))
+}

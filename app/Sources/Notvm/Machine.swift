@@ -76,6 +76,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var immersive: Bool?
     /// Start this machine when the app opens.
     var startWithApp: Bool?
+    /// Kept as it is, to make new machines from: not started itself.
+    var template: Bool?
     var notes: String?
     /// Leave out or change what tells the machine that it is virtual.
     var stealth: Bool?

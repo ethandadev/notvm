@@ -350,6 +350,13 @@ final class Library {
         var twin = machine
         twin.id = UUID()
         twin.name = "\(machine.name) copy"
+        // A machine made from a template is a machine of its own, numbered after the template.
+        if machine.template == true {
+            twin.template = nil
+            twin.startWithApp = nil
+            let names = Set(machines.map(\.name))
+            twin.name = (2...).lazy.map { "\(machine.name) \($0)" }.first { !names.contains($0) } ?? twin.name
+        }
         // A copy is made to be kept.
         if twin.isThrowaway { (twin.throwaway, twin.disposable) = (nil, nil) }
         // The kind of a disk is told by its name, so the copy keeps the ending.
@@ -881,6 +888,10 @@ final class Library {
 
     func start(_ machine: Machine) {
         guard processes[machine.id] == nil, !busy.contains(machine.id) else { return }
+        guard machine.template != true else {
+            problem = String(localized: "\(machine.name) is a template. Make a new machine from it, or turn off “Use as a template” to change it.")
+            return
+        }
         guard FileManager.default.fileExists(atPath: machine.disk) else {
             problem = String(localized: "The disk \(machine.disk) is not there.")
             return

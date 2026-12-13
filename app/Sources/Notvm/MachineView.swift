@@ -130,6 +130,13 @@ struct MachineView: View {
                         }
                     }
                     Toggle("Start when notvm opens", isOn: flag(\.startWithApp))
+                        .disabled(machine.template == true)
+                    Toggle("Use as a template", isOn: flag(\.template))
+                        .disabled(running)
+                    if machine.template == true {
+                        Text("A template is not started. New machines are made from it with Duplicate, and take no room on the Mac until they change.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     TextField("Notes", text: notes, axis: .vertical).lineLimit(1...6)
                     HStack {
                         Button("Duplicate") {
