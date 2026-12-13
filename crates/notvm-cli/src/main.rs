@@ -109,6 +109,8 @@ struct Args {
     immersive: bool,
     immersive_display: Option<String>,
     shortcuts: notvm_display::Shortcuts,
+    /// Command is the guest's Control key, and Control its Super key.
+    swap_command: bool,
     /// The keyboard layout set inside the guest, for typing text into it.
     guest_layout: notvm_display::Layout,
     profile: notvm_core::smbios::HardwareProfile,
@@ -141,7 +143,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -227,6 +229,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         immersive: false,
         immersive_display: None,
         shortcuts: notvm_display::Shortcuts::default(),
+        swap_command: false,
         guest_layout: notvm_display::Layout::default(),
         profile: notvm_core::smbios::HardwareProfile::default(),
         stealth: None,
@@ -313,6 +316,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--fullscreen" => a.fullscreen = true,
             "--immersive" => a.immersive = true,
             "--immersive-display" => a.immersive_display = Some(val()),
+            "--command-as-control" => a.swap_command = true,
             "--shortcuts" => {
                 a.shortcuts = notvm_display::Shortcuts::parse(&val()).unwrap_or_else(|e| {
                     eprintln!("notvm: {e}");
@@ -960,6 +964,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             immersive: args.immersive,
             display: args.immersive_display.clone(),
             shortcuts: args.shortcuts,
+            swap_command: args.swap_command,
             remote,
         };
         let on_close = move || {

@@ -23,6 +23,7 @@ enum Settings {
 
 struct SettingsView: View {
     @AppStorage(Settings.menuBar) private var menuBar = true
+    @AppStorage(Immersion.commandAsControl) private var commandAsControl = false
     @AppStorage(Settings.keepAwake) private var keepAwake = false
     @AppStorage(Settings.notify) private var notify = true
     @AppStorage(Settings.cpus) private var cpus = 0
@@ -46,6 +47,13 @@ struct SettingsView: View {
             Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
             Toggle("Tell me when a machine stops", isOn: $notify)
             Button("Show the Welcome Again") { NotificationCenter.default.post(name: .welcome, object: nil) }
+            Section {
+                Toggle("Command key acts as Control", isOn: $commandAsControl)
+            } footer: {
+                Text(
+                    "Command-C, Command-V and other shortcuts then work in Linux and Windows as they do on the Mac, and "
+                        + "the Control key becomes the Windows or Super key. Applies the next time a machine starts.")
+            }
             ImmersiveSettings()
         }
         .formStyle(.grouped)

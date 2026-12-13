@@ -430,6 +430,8 @@ pub struct Looks {
     /// The name of the display for immersive mode, as macOS shows it; otherwise the window's.
     pub display: Option<String>,
     pub shortcuts: Shortcuts,
+    /// Send Command as Control and Control as Command.
+    pub swap_command: bool,
     /// Set to [`IMMERSIVE_ON`] or [`IMMERSIVE_OFF`] by whoever wants that.
     pub remote: Arc<AtomicU8>,
 }
@@ -453,6 +455,7 @@ pub fn run(
     }));
     let mut translator = Translator::new(input);
     translator.set_shortcuts(looks.shortcuts);
+    translator.set_swap_command(looks.swap_command);
     let now = Instant::now();
     let mut app = App {
         input: translator,

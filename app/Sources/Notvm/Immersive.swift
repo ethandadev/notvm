@@ -98,6 +98,8 @@ struct Shortcut: Equatable {
 /// What the settings say about immersive mode, as options of `notvm`.
 enum Immersion {
     static let display = "immersiveDisplay"
+    /// Command is sent as Control, and Control as Command.
+    static let commandAsControl = "commandAsControl"
 
     static func options(display: String, shortcuts: [Shortcut.Purpose: Shortcut]) -> [String] {
         var options: [String] = []
@@ -113,6 +115,7 @@ enum Immersion {
         options(
             display: UserDefaults.standard.string(forKey: display) ?? "",
             shortcuts: Dictionary(uniqueKeysWithValues: Shortcut.Purpose.allCases.map { ($0, Shortcut.stored($0)) }))
+            + (UserDefaults.standard.bool(forKey: commandAsControl) ? ["--command-as-control"] : [])
     }
 }
 

@@ -59,7 +59,11 @@ Typing goes to the guest, and the guest's pointer follows the Mac's: there is no
 | Control+Command+C | Copies a picture of the screen to the Mac's clipboard |
 | Control+Command+Delete | Sends Control+Alt+Delete |
 
-To copy text out, use the serial console in your terminal, for example `dmesg > /dev/ttyAMA0`. With
+Command is the guest's Super (Windows) key. With `--command-as-control` (in the app: Settings, "Command key acts as
+Control") Command and Control trade places, so Command+C and Command+X work in the guest as on the Mac and Control
+becomes Super. Command+V still types the Mac's clipboard, and the shortcuts above keep their Mac keys.
+
+To copy text out, use the clipboard script (below) or the serial console, for example `dmesg > /dev/ttyAMA0`. With
 `--pointer mouse` the guest gets an ordinary mouse instead: click in the window to capture it and press
 Control+Command to release it.
 

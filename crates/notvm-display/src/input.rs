@@ -100,6 +100,8 @@ pub struct Translator<I> {
     position: (u16, u16),
     shortcuts: Shortcuts,
     immersive: bool,
+    /// Command and Control trade places in the guest, so that Command+C copies there as on the Mac.
+    swap_command: bool,
 }
 
 impl<I: Input> Translator<I> {
@@ -117,11 +119,30 @@ impl<I: Input> Translator<I> {
             position: (0, 0),
             shortcuts: Shortcuts::default(),
             immersive: false,
+            swap_command: false,
         }
     }
 
     pub fn set_shortcuts(&mut self, shortcuts: Shortcuts) {
         self.shortcuts = shortcuts;
+    }
+
+    /// Send Command as Control and Control as Command (the guest's Super key), or stop doing so.
+    pub fn set_swap_command(&mut self, on: bool) {
+        self.release_all();
+        self.swap_command = on;
+    }
+
+    /// Tell the guest about a key, as the guest is to see it.
+    fn tell(&mut self, usage: u8, down: bool) {
+        let usage = match (self.swap_command, usage) {
+            (true, 0xe3) => 0xe0,
+            (true, 0xe0) => 0xe3,
+            (true, 0xe7) => 0xe4,
+            (true, 0xe4) => 0xe7,
+            _ => usage,
+        };
+        self.sink.key(usage, down);
     }
 
     /// Give the guest the whole keyboard and hold the mouse, or stop doing so. Nothing stays pressed across.
@@ -146,8 +167,8 @@ impl<I: Input> Translator<I> {
         let letter = lettered(usage, typed);
         if usage == CAPS_LOCK {
             // macOS reports the lock state (down = on, up = off), so each report is one press of the key.
-            self.sink.key(usage, true);
-            self.sink.key(usage, false);
+            self.tell(usage, true);
+            self.tell(usage, false);
             return None;
         }
         if !down {
@@ -205,7 +226,7 @@ impl<I: Input> Translator<I> {
             if usage == KEY_BACKSPACE {
                 for down in [true, false] {
                     for key in [CONTROL[0], ALT, DELETE] {
-                        self.sink.key(key, down);
+                        self.sink.key(key, down); // made here, so never swapped
                     }
                 }
             }
@@ -231,7 +252,7 @@ impl<I: Input> Translator<I> {
         // Nothing may stay down while typing, or the letters would act as shortcuts.
         self.end_pinch();
         for usage in std::mem::take(&mut self.sent) {
-            self.sink.key(usage, false);
+            self.tell(usage, false);
         }
         let (strokes, skipped) = self.sink.layout().keystrokes(text);
         self.sink.type_keys(strokes);
@@ -243,7 +264,7 @@ impl<I: Input> Translator<I> {
         self.pending_command = None;
         self.end_pinch();
         for usage in std::mem::take(&mut self.sent) {
-            self.sink.key(usage, false);
+            self.tell(usage, false);
         }
     }
 
@@ -253,7 +274,7 @@ impl<I: Input> Translator<I> {
         } else {
             self.sent.remove(&usage);
         }
-        self.sink.key(usage, down);
+        self.tell(usage, down);
     }
 
     fn flush_command(&mut self) {
@@ -346,7 +367,7 @@ impl<I: Input> Translator<I> {
         // Control goes down before the first notch is due, to be there when it arrives, and not for a mere twitch.
         let user_holds_it = CONTROL.iter().any(|u| self.sent.contains(u));
         if !pinch.control && !user_holds_it && pinch.left.abs() >= 0.5 {
-            self.sink.key(CONTROL[0], true);
+            self.sink.key(CONTROL[0], true); // made here, so never swapped
             pinch.control = true;
         }
         let notches = pinch.left.trunc();
@@ -375,7 +396,7 @@ impl<I: Input> Translator<I> {
     pub fn release_all(&mut self) {
         self.end_pinch();
         for usage in std::mem::take(&mut self.sent) {
-            self.sink.key(usage, false);
+            self.tell(usage, false);
         }
         self.held.clear();
         self.pending_command = None;
@@ -477,6 +498,21 @@ mod tests {
             assert_eq!(usage(code), Some(hid), "{code:?}");
         }
         assert_eq!(usage(KeyCode::Fn), None);
+    }
+
+    #[test]
+    fn command_and_control_can_trade_places() {
+        let log = Log::default();
+        let mut t = Translator::new(&log);
+        t.set_swap_command(true);
+        t.key(KeyCode::SuperLeft, None, true);
+        t.key(KeyCode::KeyC, None, true);
+        t.key(KeyCode::KeyC, None, false);
+        t.key(KeyCode::SuperLeft, None, false);
+        assert_eq!(taken(&log), ["key 224 true", "key 6 true", "key 6 false", "key 224 false"]);
+        t.key(KeyCode::ControlLeft, None, true);
+        t.key(KeyCode::ControlLeft, None, false);
+        assert_eq!(taken(&log), ["key 227 true", "key 227 false"]);
     }
 
     #[test]
