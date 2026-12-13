@@ -54,6 +54,8 @@ struct Machine: Identifiable, Codable, Equatable {
     /// Start this machine when the app opens.
     var startWithApp: Bool?
     var notes: String?
+    /// Leave out or change what tells the machine that it is virtual.
+    var stealth: Bool?
     /// Names other than notvm's own for the hardware.
     var identity: Identity?
     /// Unplug the network.
@@ -113,6 +115,9 @@ struct Machine: Identifiable, Codable, Equatable {
 
     var hasUSB: Bool { system != .custom || hardware.usb }
 
+    /// Hiding has only been tried with Linux, so a Windows machine never does it.
+    var hidden: Bool { stealth == true && system != .windows }
+
     /// The command line of `notvm` for this machine.
     func arguments(firmware: String, capture: String, identity: String? = nil, window: [String] = []) -> [String] {
         var args = [
@@ -128,9 +133,9 @@ struct Machine: Identifiable, Codable, Equatable {
             // Windows on arm64 has a driver for the USB adapter and none for the Intel card.
             args += ["--secure-boot", "--nic", "usb"]
         case .linux:
-            if graphics { args.append("--gpu") }
+            if graphics, !hidden { args.append("--gpu") }
         case .custom:
-            if graphics { args.append("--gpu") }
+            if graphics, !hidden { args.append("--gpu") }
             switch hardware.network {
             case .intel: break
             // The USB adapter needs USB; without it there is no network at all.
@@ -149,10 +154,11 @@ struct Machine: Identifiable, Codable, Equatable {
         // Neither does anything without its hardware: the sound card for one, USB for the other.
         if sound, microphone == true { args.append("--microphone") }
         if camera == true, hasUSB { args.append("--camera") }
-        if system != .windows, returnMemory == true { args.append("--balloon") }
+        if system != .windows, !hidden, returnMemory == true { args.append("--balloon") }
         if let installer { args += ["--usb-image", installer] }
-        if system != .windows, let share { args += [shareWritable == true ? "--share" : "--share-ro", share] }
+        if system != .windows, !hidden, let share { args += [shareWritable == true ? "--share" : "--share-ro", share] }
         if disposable == true { args.append("--disposable") }
+        if hidden { args.append("--stealth") }
         let extra = advanced
         for ports in extra.forward.split(whereSeparator: { ", ".contains($0) }) { args += ["--forward", String(ports)] }
         if extra.capture { args += ["--pcap", capture] }

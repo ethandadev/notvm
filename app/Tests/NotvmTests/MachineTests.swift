@@ -303,3 +303,14 @@ private func arguments(_ machine: Machine) -> [String] {
                  Immersion.display] + Shortcut.Purpose.allCases.map(\.setting)
     #expect(names.allSatisfy { !$0.contains(".") })
 }
+
+@Test func aHiddenMachineHasNothingThatSaysItIsVirtual() {
+    var machine = Machine(name: "l", system: .linux, disk: "l.img")
+    (machine.share, machine.returnMemory, machine.stealth) = ("/tmp/shared", true, true)
+    let args = arguments(machine)
+    #expect(args.contains("--stealth"))
+    #expect(!args.contains("--gpu") && !args.contains("--share-ro") && !args.contains("--balloon"))
+    // Not tried with Windows, which therefore keeps what it has.
+    machine.system = .windows
+    #expect(!arguments(machine).contains("--stealth"))
+}

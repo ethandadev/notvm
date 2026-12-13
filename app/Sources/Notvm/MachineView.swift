@@ -256,6 +256,13 @@ struct MachineView: View {
 
     private var identitySection: some View {
         Section("Names") {
+            if machine.system != .windows {
+                Toggle("Hide that it is a virtual machine", isOn: flag(\.stealth))
+                if machine.hidden {
+                    Text("Turns off the graphics adapter, shared folder and memory give-back, which say they are virtual. A Linux desktop will not start without the adapter.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Picker("Laptop model", selection: $machine.names.model) {
                 Text("ThinkPad X1 Carbon").tag(String?.none)
                 ForEach(Model.all) { Text($0.id).tag(String?.some($0.id)) }
