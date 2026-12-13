@@ -108,7 +108,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Bridged mode
 - [ ] Host-only network
 - [ ] VM-to-VM network
-- [ ] IPv6 in the NAT
+- [x] IPv6 in the NAT (a private `fd00:a::/64` prefix; out through the Mac only if the Mac has IPv6, and programs still
+  prefer IPv4 for addresses on the internet; the Mac itself is out of reach over IPv6)
 - [x] Port forwarding editor while running (new ports open at once; removed ones at the next start)
 - [ ] Keep working when the Mac's VPN toggles (partly: `notvm ctl <disk> replug` makes the guest ask again; untried with a VPN)
 - [x] Network throttling (`--net-down`, `--net-up`)
