@@ -128,7 +128,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 - [x] Shared folders
 - [ ] Two-way clipboard for text and images (partly: text both ways with the optional script)
-- [ ] Drag and drop (partly: files, not folders)
+- [x] Drag and drop (files and folders onto the window, through the helper script)
 - [ ] Optional guest tools installer
 - [ ] Time sync after the Mac sleeps (partly: Linux with the Intel card; not Windows)
 - [x] Guest notifications on macOS (Linux, through the helper script; not Windows)

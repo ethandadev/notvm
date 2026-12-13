@@ -265,9 +265,10 @@ While the script runs:
 
 - Plain text copied on either side (up to 1 MB) is on the other within a second or so. KDE needs nothing installed;
   other Linux desktops need wl-clipboard, xclip or xsel.
-- A file dropped on the machine's window (or `notvm ctl <disk> send <file>`) is saved to the guest's Downloads.
+- A file or folder dropped on the machine's window (or `notvm ctl <disk> send <path>`) is saved to the guest's
+  Downloads. A folder travels as a zip that the script unpacks (with bsdtar, unzip or Python on Linux).
 - A file put into the "To Mac" folder on the guest's desktop is saved to the Mac's Downloads, marked as downloaded.
-- Folders are not sent; compress them first.
+- Folders in "To Mac" are not sent; compress them first.
 - On Linux, notifications shown in the guest are also shown on the Mac (at most one every two seconds). This needs
   `dbus-monitor`, which desktops come with. Not on Windows.
 

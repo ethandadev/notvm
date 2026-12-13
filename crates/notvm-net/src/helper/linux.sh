@@ -1,6 +1,6 @@
 #!/bin/sh
 # notvm's helper for Linux: run it in your desktop session. It shares the clipboard with your Mac (KDE as it comes;
-# others with wl-clipboard, xclip or xsel), puts files dropped on the machine's window into Downloads, and sends the Mac what you put into the
+# others with wl-clipboard, xclip or xsel), puts files and folders dropped on the machine's window into Downloads, and sends the Mac what you put into the
 # "To Mac" folder on the desktop, and shows its notifications on the Mac. It needs curl.
 base=http://@ADDRESS@
 tab=$(printf '\t')
@@ -28,6 +28,17 @@ downloads=${downloads:-$HOME/Downloads}
 outbox="${desktop:-$HOME/Desktop}/To Mac"
 mkdir -p "$downloads" "$outbox/Sent"
 ask() { curl -fsS -H 'X-Notvm: 1' "$@" 2>/dev/null; }
+
+# Unpack zip $1 into folder $2, with whatever there is to do it.
+unpack() {
+    if command -v bsdtar >/dev/null; then
+        bsdtar -xf "$1" -C "$2"
+    elif command -v unzip >/dev/null; then
+        unzip -q "$1" -d "$2"
+    else
+        python3 -m zipfile -e "$1" "$2"
+    fi
+}
 
 # A name in folder $1 like $2 that no file has yet.
 unused() {
@@ -76,9 +87,20 @@ while :; do
         fi
     fi
 
-    ask "$base/files" | while IFS="$tab" read -r id size name; do
+    ask "$base/files" | while IFS="$tab" read -r id size name kind; do
         target=$(unused "$downloads" "$name")
-        if ask -o "$target.part" "$base/files/$id" && mv "$target.part" "$target"; then
+        if [ "$kind" = folder ]; then
+            # A folder comes as a zip of what is in it.
+            zip=$(mktemp) || continue
+            if ask -o "$zip" "$base/files/$id" && mkdir -p "$target.part" && unpack "$zip" "$target.part" &&
+                mv "$target.part" "$target"; then
+                ask -X POST "$base/done/$id" >/dev/null
+                echo "notvm: received $target"
+            else
+                rm -rf "$target.part"
+            fi
+            rm -f "$zip"
+        elif ask -o "$target.part" "$base/files/$id" && mv "$target.part" "$target"; then
             ask -X POST "$base/done/$id" >/dev/null
             echo "notvm: received $target"
         else

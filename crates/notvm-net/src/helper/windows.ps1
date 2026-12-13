@@ -1,4 +1,4 @@
-# notvm's helper for Windows: run it in PowerShell. It shares the clipboard with your Mac, puts files dropped on the
+# notvm's helper for Windows: run it in PowerShell. It shares the clipboard with your Mac, puts files and folders dropped on the
 # machine's window into Downloads, and sends the Mac what you put into the "To Mac" folder on the desktop. Closing the
 # window stops it.
 $base = 'http://@ADDRESS@'
@@ -44,11 +44,19 @@ while ($true) {
         $list = [Text.Encoding]::UTF8.GetString($reply.RawContentStream.ToArray())
         foreach ($line in $list -split "`n") {
             if (-not $line) { continue }
-            $id, $size, $name = $line -split "`t", 3
+            $id, $size, $name, $kind = $line -split "`t", 4
             $name = $name -replace '[<>:"/\\|?*]', '_'
             $target = Unused $downloads $name
-            Invoke-WebRequest -UseBasicParsing -Uri "$base/files/$id" -Headers $ours -OutFile "$target.part"
-            Move-Item -LiteralPath "$target.part" -Destination $target
+            if ($kind -eq 'folder') {
+                # A folder comes as a zip of what is in it.
+                $zip = Join-Path $env:TEMP "notvm-$id.zip"
+                Invoke-WebRequest -UseBasicParsing -Uri "$base/files/$id" -Headers $ours -OutFile $zip
+                Expand-Archive -LiteralPath $zip -DestinationPath $target
+                Remove-Item -LiteralPath $zip
+            } else {
+                Invoke-WebRequest -UseBasicParsing -Uri "$base/files/$id" -Headers $ours -OutFile "$target.part"
+                Move-Item -LiteralPath "$target.part" -Destination $target
+            }
             Invoke-WebRequest -UseBasicParsing -Uri "$base/done/$id" -Method Post -Headers $ours | Out-Null
             Write-Host "notvm: received $target"
         }

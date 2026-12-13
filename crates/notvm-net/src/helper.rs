@@ -111,6 +111,8 @@ struct Waiting {
     id: u64,
     path: PathBuf,
     name: String,
+    /// A folder, sent as a zip of what is in it that the guest unpacks. The zip is ours, and goes once sent.
+    folder: bool,
 }
 
 #[derive(Clone)]
@@ -156,15 +158,42 @@ impl Helper {
         self.address
     }
 
-    /// Have the guest fetch this file, and say what to tell the user about it.
+    /// Have the guest fetch this file or folder, and say what to tell the user about it.
     pub fn give(&self, path: &Path) -> Result<String, String> {
         let name = safe_name(&path.file_name().unwrap_or_default().to_string_lossy());
         let about = fs::metadata(path).map_err(|e| format!("cannot read {name}: {e}"))?;
-        if !about.is_file() {
-            return Err(format!("{name} is a folder; only files can be sent. Compress it first."));
-        }
         let id = self.served.next.fetch_add(1, Ordering::Relaxed);
-        self.served.waiting.lock().unwrap().push(Waiting { id, path: path.to_path_buf(), name: name.clone() });
+        if about.is_dir() {
+            // Compressing a large folder takes a while, and whoever dropped it should not wait for that.
+            let zip = std::env::temp_dir().join(format!("notvm-{}-{id}.zip", std::process::id()));
+            let (served, folder, shown) = (self.served.clone(), path.to_path_buf(), name.clone());
+            std::thread::spawn(move || {
+                let made = Command::new("/usr/bin/ditto")
+                    .args(["-c", "-k", "--norsrc", "--noextattr", "--noacl"])
+                    .arg(&folder)
+                    .arg(&zip)
+                    .status();
+                match made {
+                    Ok(status) if status.success() => {
+                        served.waiting.lock().unwrap().push(Waiting { id, path: zip, name: shown, folder: true })
+                    }
+                    _ => {
+                        eprintln!("notvm: cannot compress {} to send it", folder.display());
+                        let _ = fs::remove_file(&zip);
+                    }
+                }
+            });
+            return Ok(format!("Compressing {name} to send it to the machine's Downloads"));
+        }
+        if !about.is_file() {
+            return Err(format!("{name} is neither a file nor a folder"));
+        }
+        self.served.waiting.lock().unwrap().push(Waiting {
+            id,
+            path: path.to_path_buf(),
+            name: name.clone(),
+            folder: false,
+        });
         let running = self.served.asked.lock().unwrap().is_some_and(|at| at.elapsed() < GONE);
         Ok(if running {
             format!("Sending {name} to the machine's Downloads")
@@ -258,13 +287,14 @@ impl Served {
                     }
                     _ => ("413 Content Too Large", Vec::new()),
                 },
-                // One line a file: its number, its size and its name, with tabs between.
+                // One line a file: its number, its size and its name, with tabs between, and "folder" after a folder.
                 ("GET", "/files") => {
                     *self.asked.lock().unwrap() = Some(Instant::now());
                     let mut list = String::new();
                     for file in self.waiting.lock().unwrap().iter() {
                         let size = fs::metadata(&file.path).map_or(0, |m| m.len());
-                        list.push_str(&format!("{}\t{size}\t{}\n", file.id, file.name));
+                        let kind = if file.folder { "\tfolder" } else { "" };
+                        list.push_str(&format!("{}\t{size}\t{}{kind}\n", file.id, file.name));
                     }
                     ("200 OK", list.into_bytes())
                 }
@@ -279,7 +309,13 @@ impl Served {
                 ("POST", _) if target.starts_with("/done/") => {
                     let mut waiting = self.waiting.lock().unwrap();
                     let id = target.trim_start_matches("/done/").parse::<u64>().ok();
-                    waiting.retain(|f| Some(f.id) != id);
+                    waiting.retain(|f| {
+                        let sent = Some(f.id) == id;
+                        if sent && f.folder {
+                            let _ = fs::remove_file(&f.path);
+                        }
+                        !sent
+                    });
                     ("200 OK", Vec::new())
                 }
                 ("PUT", "/send") => {
@@ -482,7 +518,6 @@ mod tests {
         let helper =
             Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(Kept::default()), dir.join("downloads")).unwrap();
         let get = |target: &str| format!("GET {target} HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\n\r\n");
-        assert!(helper.give(&dir).unwrap_err().contains("folder"));
         assert!(helper.give(&dir.join("to the guest.txt")).unwrap().contains("run the helper"));
         assert!(ask(&helper, true, &get("/files")).ends_with("\r\n\r\n1\t8\tto the guest.txt\n"));
         assert!(helper.give(&dir.join("to the guest.txt")).unwrap().starts_with("Sending"));
@@ -503,6 +538,47 @@ mod tests {
         let huge = put.replace("Content-Length: 4", "Content-Length: 99999999999");
         assert!(ask(&helper, true, &huge).starts_with("HTTP/1.1 413"));
         assert_eq!(fs::read_dir(dir.join("downloads")).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_goes_as_a_zip_that_is_gone_once_sent() {
+        let dir = std::env::temp_dir().join(format!("notvm-helper-folder-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Photos/2026")).unwrap();
+        fs::write(dir.join("Photos/2026/a.txt"), "inside").unwrap();
+        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(Kept::default()), dir.clone()).unwrap();
+        let get = |target: &str| format!("GET {target} HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\n\r\n");
+        assert!(helper.give(&dir.join("Photos")).unwrap().starts_with("Compressing Photos"));
+        let mut list = String::new();
+        for _ in 0..100 {
+            list = ask(&helper, true, &get("/files"));
+            if list.ends_with("\tPhotos\tfolder\n") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(list.ends_with("\tPhotos\tfolder\n"), "{list}");
+        let id = list.rsplit("\r\n\r\n").next().unwrap().split('\t').next().unwrap().to_string();
+        let mut stream = TcpStream::connect(helper.address()).unwrap();
+        helper.admit(stream.local_addr().unwrap().port());
+        stream.write_all(get(&format!("/files/{id}")).as_bytes()).unwrap();
+        let mut zip = Vec::new();
+        stream.read_to_end(&mut zip).unwrap();
+        let zip = String::from_utf8_lossy(&zip);
+        assert!(zip.contains("2026/a.txt") && zip.contains("PK"), "a zip of what is in the folder");
+        let zips = || {
+            fs::read_dir(std::env::temp_dir())
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(&format!("notvm-{}-{id}.", std::process::id())))
+                .count()
+        };
+        assert_eq!(zips(), 1);
+        let done = format!("POST /done/{id} HTTP/1.1\r\nHost: 10.0.2.2:81\r\nX-Notvm: 1\r\nContent-Length: 0\r\n\r\n");
+        ask(&helper, true, &done);
+        assert_eq!(zips(), 0);
+        assert!(dir.join("Photos/2026/a.txt").exists(), "the folder itself stays");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
