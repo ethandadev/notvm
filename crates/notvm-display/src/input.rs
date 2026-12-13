@@ -14,7 +14,7 @@
 //! In immersive mode the whole keyboard is the guest's: none of the above, only the [`Shortcuts`].
 
 use crate::shortcuts::{modifier, Shortcuts};
-use crate::text::{keystrokes, Stroke};
+use crate::text::{Layout, Stroke};
 use std::collections::BTreeSet;
 use winit::event::TouchPhase;
 use winit::keyboard::KeyCode;
@@ -31,6 +31,10 @@ pub trait Input {
     }
     /// The pointer's place (0 to [`POINTER_MAX`] across and down the screen), buttons, wheel and sideways wheel.
     fn pointer(&self, _x: u16, _y: u16, _buttons: u8, _wheel: i16, _pan: i16) {}
+    /// The layout the guest reads the keyboard by, for typing text on it.
+    fn layout(&self) -> Layout {
+        Layout::Us
+    }
     /// Press and release these keys in order, without blocking the caller.
     fn type_keys(&self, strokes: Vec<Stroke>);
 }
@@ -227,7 +231,7 @@ impl<I: Input> Translator<I> {
         for usage in std::mem::take(&mut self.sent) {
             self.sink.key(usage, false);
         }
-        let (strokes, skipped) = keystrokes(text);
+        let (strokes, skipped) = self.sink.layout().keystrokes(text);
         self.sink.type_keys(strokes);
         skipped
     }

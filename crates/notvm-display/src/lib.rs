@@ -13,7 +13,7 @@ mod text;
 
 pub use input::{Input, POINTER_MAX};
 pub use shortcuts::{Chord, Shortcuts};
-pub use text::{chord, keystrokes, Stroke};
+pub use text::{chord, keystrokes, Layout, Stroke};
 
 use immersive::{Fit, Immersive};
 use input::{guest_position, Action, Translator};
@@ -253,7 +253,7 @@ impl<I: Input> App<I> {
             Ok(text) => {
                 let skipped = self.input.paste(&text);
                 if skipped > 0 {
-                    eprintln!("notvm: {skipped} pasted characters are not on a US keyboard and were left out");
+                    eprintln!("notvm: {skipped} pasted characters have no key on the guest's layout (--guest-layout) and were left out");
                 }
             }
             Err(e) => eprintln!("notvm: cannot paste: {e}"),
