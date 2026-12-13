@@ -12,6 +12,12 @@ struct MockMenuBar: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// How wide the bar is, and how tall.
+    static let width = 660.0
+    static let height = 24.0
+    /// How far in from the bar's ends a menu or a notification stops, as on a real screen.
+    static let inset = 8.0
+
     var body: some View {
         HStack(spacing: 14) {
             Text(verbatim: "notvm").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.primary(scheme))
@@ -24,23 +30,26 @@ struct MockMenuBar: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Ink.primary(scheme))
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
-                    .overlay(alignment: .topTrailing) {
-                        if peeking {
-                            Peek(machine: machine)
-                                .offset(x: 14, y: 22)
-                                .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .topTrailing).combined(with: .opacity))
-                        }
-                    }
             }
             Image(systemName: "wifi").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.primary(scheme))
             Text(verbatim: "Mon 9:41").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.primary(scheme))
         }
         .padding(.horizontal, 14)
-        .frame(width: 560, height: 24)
+        .frame(width: Self.width, height: Self.height)
         .background {
             if reduceTransparency { Capsule().fill(scheme == .dark ? Color(hex: 0x2A2A2E) : .white) }
         }
         .welcomeGlass(.capsule)
+        // The item's menu drops from just under the bar and, as a real one does near the edge of the screen, keeps
+        // clear of the bar's end rather than running past it.
+        .overlay(alignment: .topTrailing) {
+            if showsItem && peeking {
+                Peek(machine: machine)
+                    .padding(.trailing, Self.inset)
+                    .offset(y: Self.height + 4)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .top).combined(with: .opacity))
+            }
+        }
         .accessibilityHidden(true)
     }
 }
@@ -84,10 +93,11 @@ struct MockNotification: View {
                 Text("The machine has stopped.").font(.system(size: 12)).foregroundStyle(Ink.muted(scheme))
             }
             .lineLimit(1)
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 11)
-        .frame(width: 236, height: 52)
+        // As wide as its words, so that they are never cut short.
+        .padding(.horizontal, 12)
+        .frame(height: 52)
+        .fixedSize()
         .background {
             if reduceTransparency {
                 RoundedRectangle(cornerRadius: 14).fill(scheme == .dark ? Color(hex: 0x2A2A2E) : .white)

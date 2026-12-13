@@ -256,7 +256,7 @@ struct HabitsPage: View {
             }
             .padding(.top, 50)
             MockMenuBar(showsItem: menuBar, peeking: peeking, machine: machine)
-                .padding(.top, 116)
+                .padding(.top, Self.menuBarTop)
                 .dropsIn()
             GlassEffectContainer {
                 VStack(spacing: 0) {
@@ -281,10 +281,10 @@ struct HabitsPage: View {
             .frame(width: 480)
             .padding(.top, 318)
             if banner {
+                // At the top right of the drawn screen, just under its menu bar, where a real one comes in.
                 MockNotification(machine: machine)
-                    .padding(.top, 148)
-                    .padding(.trailing, 22)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .frame(width: MockMenuBar.width - 2 * MockMenuBar.inset, alignment: .trailing)
+                    .padding(.top, Self.menuBarTop + MockMenuBar.height + MockMenuBar.inset)
                     .transition(reduceMotion ? .opacity : .offset(x: 260).combined(with: .opacity))
                     .accessibilityHidden(true)
             }
@@ -295,6 +295,9 @@ struct HabitsPage: View {
     private var divider: some View {
         Rectangle().fill(Ink.muted(scheme).opacity(0.2)).frame(height: 0.5).padding(.leading, 52)
     }
+
+    /// Where the drawn menu bar's top is.
+    private static let menuBarTop = 116.0
 }
 
 /// The last step: one button that names what it makes.
