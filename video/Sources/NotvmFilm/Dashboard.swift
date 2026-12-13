@@ -18,13 +18,13 @@ struct DCard {
 enum Dash {
   static let start = 34.5
   static let cards: [DCard] = [
-    DCard(rect: CGRect(x: 140, y: 140, width: 500, height: 300), front: K.white, back: K.ink, arrive: 34.5, from: CGPoint(x: -500, y: -300), spin: -30),       // 0 spec
+    DCard(rect: CGRect(x: 140, y: 140, width: 500, height: 300), front: K.white, back: K.coral, arrive: 34.5, from: CGPoint(x: -500, y: -300), spin: -30),       // 0 spec
     DCard(rect: CGRect(x: 670, y: 140, width: 500, height: 190), front: K.blue, back: K.blue, arrive: 34.625, from: CGPoint(x: 900, y: -500), spin: 24),       // 1 0.4 s
     DCard(rect: Spd.slot, front: K.white, back: K.blue, arrive: 34.0, from: CGPoint(x: 1490, y: 350), spin: 0),                                                 // 2 speed (already here)
     DCard(rect: CGRect(x: 670, y: 360, width: 500, height: 200), front: K.ink, back: K.blue, arrive: 34.75, from: CGPoint(x: 2300, y: 500), spin: 36),         // 3 toggle
     DCard(rect: CGRect(x: 140, y: 470, width: 500, height: 250), front: K.pink, back: K.pink, arrive: 34.875, from: CGPoint(x: -500, y: 700), spin: -26),     // 4 rhythm
     DCard(rect: CGRect(x: 670, y: 590, width: 1110, height: 350), front: K.purple, back: K.coral, arrive: 35.0, from: CGPoint(x: 1300, y: 1600), spin: 20),  // 5 timeline
-    DCard(rect: CGRect(x: 140, y: 750, width: 500, height: 190), front: K.paper, back: K.ink, arrive: 35.125, from: CGPoint(x: -400, y: 1500), spin: -38),    // 6 from scratch
+    DCard(rect: CGRect(x: 140, y: 750, width: 500, height: 190), front: K.paper, back: K.blue, arrive: 35.125, from: CGPoint(x: -400, y: 1500), spin: -38),    // 6 from scratch
   ]
   static let flipAt = 37.5
   static let collapse = 38.0
@@ -74,6 +74,7 @@ struct Dashboard: View {
     var w = ctx
     w.camera(cam())
     dots(w)
+    if t < Dash.collapse + 0.45 { appWindow(w) }
     if t < Dash.collapse {
       for (i, c) in Dash.cards.enumerated() { card(w, i, c) }
       cursor(w)
@@ -84,6 +85,33 @@ struct Dashboard: View {
     if t >= Dash.strike && t < Dash.strike + 1 / 60.0 {
       ctx0.fill(Path(CGRect(x: 0, y: 0, width: 1920, height: 1080)), K.paper.opacity(0.6))
     }
+  }
+
+  /// The app's own window, the board the cards are laid on: it lands first and the cards fly in
+  /// around it, then it is pulled into the centre with them.
+  func appWindow(_ ctx: GraphicsContext) {
+    let img = Assets.pic("app.png")
+    let land = spring(t - 34.0, f: 1.8, z: 0.7)
+    let out = E.expoIn(prog(t, Dash.collapse, 0.42))
+    let breathe: Double = 1 + 0.025 * sin(2 * .pi * 0.35 * t)
+    let grow: Double = (0.55 + 0.5 * land) * (1 - out) * breathe
+    let s = CGFloat(grow)
+    guard s > 0.01 else { return }
+    var c = ctx
+    let tx: CGFloat = 960 + CGFloat(8 * sin(2 * .pi * 0.21 * t))
+    let ty: CGFloat = 560 + CGFloat(300 * (1 - land))
+    c.translateBy(x: tx, y: ty)
+    let tilt: Double = -3 + 5 * (1 - land) + 1.5 * sin(2 * .pi * 0.17 * t)
+    c.rotate(by: .degrees(tilt))
+    c.scaleBy(x: s, y: s)
+    let r = CGRect(x: -700, y: -492, width: 1400, height: 983)
+    let shape = Path(roundedRect: r, cornerRadius: 40, style: .continuous)
+    var sh = c
+    sh.addFilter(.shadow(color: .black.opacity(0.22), radius: 50, x: 0, y: 34))
+    sh.fill(shape, K.white)
+    var cc = c
+    cc.clip(to: shape)
+    cc.draw(Image(decorative: img, scale: 1), in: r)
   }
 
   func dots(_ ctx: GraphicsContext) {

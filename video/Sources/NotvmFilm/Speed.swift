@@ -22,7 +22,7 @@ enum Spd {
     (1, 1), (1, 6.0 / 8.2), (1, 23000.0 / 118000.0), (1700.0 / 6700.0, 1),
   ]
 
-  static func field(_ t: Double) -> Field { t < lanes ? .paper : .ink }
+  static func field(_ t: Double) -> Field { t < lanes ? .paper : (t < chip ? .blue : .paper) }
 
   // the chip
   static let chipRect = CGRect(x: 960 - 330, y: 540 - 245, width: 660, height: 490)
@@ -197,7 +197,7 @@ struct Speed: View {
       var p = Path()
       var x: CGFloat = -40 - CGFloat((t * 900).truncatingRemainder(dividingBy: 120))
       while x < 1960 { p.addRect(CGRect(x: x, y: y - 2, width: 60, height: 4)); x += 120 }
-      m.fill(p, K.paper)
+      m.fill(p, K.ink)
     }
   }
 
@@ -280,7 +280,7 @@ struct Speed: View {
     let out = E.expoIn(prog(t, Spd.chip - 0.1, 0.3))
     let x = CGFloat(mix(1500, 960, a)) - CGFloat(40 * (t - Spd.shatter)) - CGFloat(1400 * out)
     let w = Words.get("faster, mostly.", .serifItalic(400))
-    c.word(w, size: 150, at: CGPoint(x: x, y: 470), anchor: .center, color: K.paper) { i, _ in
+    c.word(w, size: 150, at: CGPoint(x: x, y: 470), anchor: .center, color: K.ink) { i, _ in
       var l = LetterXf()
       let li = prog(t, Spd.shatter + 0.1 + 0.015 * Double(i), 0.3)
       l.dy = CGFloat(40 * (1 - E.expoOut(li)))

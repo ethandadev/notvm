@@ -33,6 +33,7 @@ let ss = Int(ProcessInfo.processInfo.environment["SS"] ?? "2") ?? 2
 
   /// Draws one picture of the film at time t into `small` (BGRA, 8-bit, before dither).
   private func draw(_ t: Double) {
+    gT = t
     memset(big, 0, bigW * bigH * 4)
     let k = CGFloat(ss)
     if Film.projected(t) || ProcessInfo.processInfo.environment["RENDERPATH"] == "scale" {

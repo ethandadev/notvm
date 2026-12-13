@@ -163,8 +163,8 @@ struct Snapshot: View {
     var c = ctx
     c.translateBy(x: 0, y: CGFloat(500 * drop))
     let y = Sus.lineY
-    c.fill(Path(CGRect(x: -100, y: y - 2, width: 2120, height: 4)), K.paper.opacity(0.85))
-    Snap.ticks(c, t: t, y: y, color: K.paper, grow: { _ in 1 })
+    c.fill(Path(CGRect(x: -100, y: y - 2, width: 2120, height: 4)), K.ink.opacity(0.85))
+    Snap.ticks(c, t: t, y: y, color: K.ink, grow: { _ in 1 })
     let s = Snap.scroll(t)
     // keyframes
     for (k, tk) in Snap.keys.enumerated() where t >= tk {
@@ -172,12 +172,12 @@ struct Snapshot: View {
       let pop = E.backOut(prog(t, tk, 0.22), 3)
       var sz = 22 * CGFloat(pop)
       if k == 1 { sz *= CGFloat(1 + 0.25 * hit(t, Snap.restore, attack: 0.02, decay: 8)) }
-      c.fill(diamond(CGPoint(x: x, y: y), sz), K.paper)
+      c.fill(diamond(CGPoint(x: x, y: y), sz), K.ink)
       if k == 1 && t >= Snap.restore {
         let rp = prog(t, Snap.restore, 0.5)
         var ring = c
         ring.opacity = 1 - rp
-        ring.stroke(circle(CGPoint(x: x, y: y), 20 + 90 * CGFloat(E.expoOut(rp))), K.paper, 3)
+        ring.stroke(circle(CGPoint(x: x, y: y), 20 + 90 * CGFloat(E.expoOut(rp))), K.ink, 3)
       }
     }
     // the failed keyframe: a coral one that cracks
@@ -258,7 +258,7 @@ struct Snapshot: View {
     }
     var b = ctx
     b.opacity = 1 - prog(t, Snap.keys.first { t >= $0 && t < $0 + 0.3 } ?? t, 0.3) * 0.0
-    b.stroke(path, K.paper, 4)
+    b.stroke(path, K.ink, 4)
   }
 
   /// A snapshot card: a little picture of the machine at that moment.
@@ -271,7 +271,7 @@ struct Snapshot: View {
     let r = CGRect(x: -150, y: -95, width: 300, height: 190)
     var sh = g
     sh.addFilter(.shadow(color: .black.opacity(0.3), radius: 18, x: 0, y: 12))
-    sh.fill(Path(roundedRect: r, cornerRadius: 16), K.paper)
+    sh.fill(Path(roundedRect: r, cornerRadius: 16), K.white)
     let inner = r.insetBy(dx: 7, dy: 7)
     var ic = g
     ic.clip(to: Path(roundedRect: inner, cornerRadius: 10))
@@ -281,13 +281,7 @@ struct Snapshot: View {
     }
     switch k {
     case 0:
-      ic.fill(Path(inner), K.ink)
-      let lines: [CGFloat] = [120, 180, 90, 150, 60]
-      for (i, lw) in lines.enumerated() {
-        let y = inner.minY + 22 + CGFloat(i) * 26
-        ic.fill(Path(roundedRect: CGRect(x: inner.minX + 18, y: y, width: 10, height: 10), cornerRadius: 2), K.coral)
-        ic.fill(Path(roundedRect: CGRect(x: inner.minX + 36, y: y, width: lw, height: 10), cornerRadius: 5), K.paper.opacity(0.7))
-      }
+      ic.draw(Image(decorative: Assets.pic("windows-setup.jpg"), scale: 1), in: inner)
     case 1:
       if let img = Desk.windows { ic.draw(Image(decorative: img, scale: 2), in: inner) }
     default:
@@ -421,7 +415,7 @@ struct Snapshot: View {
         }
       }
     }
-    let cols: [Color] = [K.paper, K.blue, K.pink, K.paper.opacity(0.92)]
+    let cols: [Color] = [K.ink, K.blue, K.pink, K.coral]
     for (k, p) in ghost { var g = ctx; g.opacity = 0.28; g.fill(p, cols[k]) }
     for (k, p) in paths { ctx.fill(p, cols[k]) }
   }

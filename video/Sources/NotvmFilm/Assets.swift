@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreImage
+import ImageIO
 
 // Things drawn once per run: the wallpapers, and the two desktops rendered into textures at 2x
 // the screen's size (3880x2458), so they stay sharp all the way through the push.
@@ -10,12 +11,31 @@ import CoreImage
   static var windows: CGImage!
 
   static func prepare() {
-    let w = Int(DesktopSize.w * 2), h = Int(DesktopSize.h * 2)
-    let lw = Wallpaper.linux(width: w, height: h)
-    let ww = Wallpaper.windows(width: w, height: h)
-    linux = snapshot(LinuxDesktop(wallpaper: lw))
-    windows = snapshot(WindowsDesktop(wallpaper: ww))
+    // the project's own screenshots, cropped to the desktop's proportions
+    linux = load("linux-desktop.jpg", fill: true)
+    windows = load("windows-desktop.jpg", fill: true)
     linuxWarm = hueShift(linux, degrees: 35)
+  }
+
+  /// A picture from Assets/ (cwd is the package folder). `fill` crops it to the desktop's aspect.
+  static func load(_ name: String, fill: Bool = false) -> CGImage {
+    let url = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Assets/" + name)
+    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+      fatalError("missing asset \(name)")
+    }
+    guard fill else { return img }
+    let target = DesktopSize.w / DesktopSize.h
+    let w = CGFloat(img.width), h = CGFloat(img.height)
+    var r = CGRect(x: 0, y: 0, width: w, height: h)
+    if w / h > target { r.size.width = h * target; r.origin.x = (w - r.width) / 2 } else { r.size.height = w / target; r.origin.y = 0 }
+    return img.cropping(to: r)!
+  }
+
+  nonisolated(unsafe) static var cache: [String: CGImage] = [:]
+  /// A cached asset picture.
+  static func pic(_ name: String) -> CGImage {
+    if let c = cache[name] { return c }
+    let i = load(name); cache[name] = i; return i
   }
 
   static func snapshot<V: View>(_ v: V) -> CGImage {

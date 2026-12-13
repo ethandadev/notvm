@@ -45,7 +45,7 @@ enum Dis {
   static let eruptAt = 9.5
 
   static func field(_ t: Double) -> Field {
-    if t < splitAt { return .blue }
+    if t < splitAt { return .bluePop }
     var f = Field.paper
     for (i, ft) in flips.enumerated() where t >= ft { f = flipFields[i] }
     if t >= 10.0 { f = .coral }
@@ -90,7 +90,7 @@ struct Disguise: View {
     var ctx = ctx0
     let c = cam()
     if t < Dis.splitAt {
-      ctx.field(.blue, breathe: 0.5 + 0.5 * sin(2 * .pi * t))
+      ctx.field(.bluePop)
       var w = ctx
       w.camera(c)
       vm(w)
@@ -98,6 +98,12 @@ struct Disguise: View {
       return
     }
     ctx.field(Dis.field(t), breathe: 0.5 + 0.5 * sin(2 * .pi * t))
+    if t < 8.12 {
+      // the real desktops behind the card, one per identity: Linux, then Windows, Linux...
+      let ident = identity()
+      let img = ident % 2 == 0 ? Assets.linux! : Assets.windows!
+      ctx.backdrop(img, cam: c, scale: 1.3 + CGFloat(0.04 * (t - 4.56)), blur: 16, veil: 0.18)
+    }
     var w = ctx
     w.camera(c)
     if t < 8.4 { card(w, c) }
@@ -157,7 +163,7 @@ struct Disguise: View {
       p.translateBy(x: n.x * d * s, y: n.y * d * s)
       p.rotate(deg: Double(10 * s) * E.expoIn(prog(t, Dis.splitAt, 0.44)), about: CGPoint(x: 960, y: 540))
       p.clip(to: side > 0 ? halfPlane(Dis.cutA, Dis.cutB) : halfPlane(Dis.cutB, Dis.cutA))
-      p.field(.blue)
+      p.field(.bluePop)
       var w = p
       w.camera(c)
       vm(w)
@@ -234,7 +240,7 @@ struct Disguise: View {
     // shadow, body
     var sh = ctx
     sh.addFilter(.shadow(color: .black.opacity(0.22 * (1 - shrink)), radius: 34, x: 0, y: 26))
-    sh.fill(body, shrink > 0.5 ? K.paper : K.white)
+    sh.fill(body, shrink > 0.5 ? K.paper : K.white.opacity(0.9))
     if shrink > 0.35 { return }
     var c = ctx
     c.opacity = 1 - shrink / 0.35

@@ -12,7 +12,7 @@ struct Film: View {
         Color.black
       } else {
         scene
-        HUD(t: t, fieldAt: { fieldAt(t, $0) })
+        Captions(t: t, dark: !fieldAt(t, CGPoint(x: 960, y: 990)).light)
       }
     }
     .frame(width: Frame.w, height: Frame.h, alignment: .topLeading)
@@ -33,18 +33,6 @@ struct Film: View {
     case ..<39.5: Dashboard(t: t)
     default: Finale(t: t)
     }
-  }
-}
-
-struct Placeholder: View {
-  let t: Double
-  var body: some View {
-    Canvas { ctx, _ in
-      ctx.field(.ink)
-      let w = Words.get(chapters[chapterIndex(t)].label, .compressed(900))
-      ctx.word(w, size: 120, at: CGPoint(x: 960, y: 580), color: K.paper)
-    }
-    .frame(width: 1920, height: 1080)
   }
 }
 

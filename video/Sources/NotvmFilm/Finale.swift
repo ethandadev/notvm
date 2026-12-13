@@ -54,10 +54,13 @@ struct Finale: View {
 
   func draw(_ ctx0: GraphicsContext) {
     var ctx = ctx0
-    ctx.field(.ink, breathe: 0.5 + 0.5 * sin(2 * .pi * t))
+    ctx.field(.indigo)
     var w = ctx
     w.camera(cam())
     let mc = Fin.markCenter(t), ms = Fin.markSize(t)
+    // the pane of glass on the colour, as on the site's closing panel
+    let pane = Path(roundedRect: CGRect(x: 360, y: 70, width: 1200, height: 940), cornerRadius: 64, style: .continuous)
+    w.glass(pane, opacity: 0.07, shadow: 0.9, tint: .white)
     glow(w, mc, ms)
     ring(w, mc, ms)
     // the mark: rocking ±2°, breathing; the slash flicks at the end
@@ -171,5 +174,5 @@ struct Finale: View {
     c.word(Words.get("notvm.ethandadev.com", .pro(500)), size: 44, at: CGPoint(x: 960, y: y), anchor: .center, color: K.paper)
   }
 
-  static func fieldAt(_ t: Double, _ p: CGPoint) -> Field { .ink }
+  static func fieldAt(_ t: Double, _ p: CGPoint) -> Field { .indigo }
 }

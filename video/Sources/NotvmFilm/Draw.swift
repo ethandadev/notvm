@@ -17,7 +17,7 @@ enum K {
 
 /// The full-bleed fields. Each knows its colour and whether ink or paper reads on it.
 enum Field: Int, CaseIterable {
-  case blue, ink, paper, coral, purple, pink, black
+  case blue, ink, paper, coral, purple, pink, black, bluePop, indigo
 
   var rgb: RGB {
     switch self {
@@ -28,13 +28,15 @@ enum Field: Int, CaseIterable {
     case .purple: return srgb(154, 91, 255)
     case .pink: return srgb(255, 95, 162)
     case .black: return srgb(0, 0, 0)
+    case .bluePop: return srgb(0, 113, 227)
+    case .indigo: return srgb(23, 18, 63)
     }
   }
   var color: Color { let c = rgb; return Color(red: Double(c.0), green: Double(c.1), blue: Double(c.2)) }
   /// Ink text reads on it (else paper).
   var light: Bool {
     switch self {
-    case .paper, .coral, .pink: return true
+    case .paper, .coral, .pink, .blue, .purple: return true
     default: return false
     }
   }

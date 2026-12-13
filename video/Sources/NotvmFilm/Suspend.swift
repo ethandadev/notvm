@@ -23,14 +23,14 @@ enum Sus {
   static let lineY: CGFloat = 720           // the timeline the next chapter runs on
 
   static let drum: [(Double, Bool)] = [(20.0, false), (20.25, true), (20.5, false), (20.625, true), (20.75, false), (20.875, true)]
-  static let drumFields: [Field] = [.ink, .coral, .blue, .paper, .ink, .blue]
+  static let drumFields: [Field] = [.bluePop, .coral, .blue, .paper, .purple, .blue]
 
   static func field(_ t: Double) -> Field {
-    if t < cut { return .ink }
+    if t < cut { return .paper }
     if t < hit { return .coral }
-    if t < 20.0 { return .ink }
+    if t < 20.0 { return .bluePop }
     if t < sink {
-      var f = Field.ink
+      var f = Field.bluePop
       for (i, d) in drum.enumerated() where t >= d.0 { f = drumFields[i] }
       return f
     }
@@ -279,11 +279,11 @@ struct Suspend: View {
     }
     var a = c
     a.scale(sc, sc * sy, about: CGPoint(x: x0 + wN / 2, y: base.y))
-    a.word(num, size: size, at: CGPoint(x: x0, y: base.y), anchor: .left, color: Sus.field(t) == .paper ? K.ink : K.paper)
+    a.word(num, size: size, at: CGPoint(x: x0, y: base.y), anchor: .left, color: Sus.field(t).light ? K.ink : K.paper)
     if t >= Sus.hit + eighth / 2 {
       var b = c
       b.scale(ssc, ssc * sy, about: CGPoint(x: x0 + wN + wS / 2, y: base.y))
-      b.word(s, size: size, at: CGPoint(x: x0 + wN + size * 0.01, y: base.y), anchor: .left, color: Sus.field(t) == .paper ? K.ink : K.coral)
+      b.word(s, size: size, at: CGPoint(x: x0 + wN + size * 0.01, y: base.y), anchor: .left, color: Sus.field(t).light ? K.coral : K.paper.opacity(0.85))
     }
   }
 

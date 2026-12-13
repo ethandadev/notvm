@@ -118,7 +118,7 @@ struct TwoWorlds: View {
     } else {
       morphs(w, c)
     }
-    if t < 12.9 { ctx0.stroke(sl, K.paper.opacity(0.9), 2) }
+    if t < 12.9 { ctx0.stroke(sl, Color.white.opacity(0.9), 3) }
     // the doors: the swallowed disc split in half, sliding apart
     if t < 11.45 {
       let d = CGFloat(1400 * E.quartOut(prog(t, 11.0, 0.42)))
@@ -134,7 +134,7 @@ struct TwoWorlds: View {
     for (path, f) in [(r.left, r.leftField), (r.right, r.rightField)] {
       var cc = ctx
       cc.clip(to: path)
-      body(cc, f == .coral ? K.ink : K.paper)
+      _ = f; body(cc, K.ink)
     }
   }
 
@@ -261,9 +261,9 @@ struct TwoWorlds: View {
             }
           }
           // colour: from the field's text colour toward the window's own
-          let target: Field = isLinux ? .ink : .paper
+          let target: Field = .ink
           let startOnCoral = (isLinux ? r.leftField : r.rightField) == .coral
-          let start: Field = startOnCoral ? .ink : .paper
+          _ = startOnCoral; let start: Field = .ink
           let col = mixColor(start, target, lp)
           c.fill(path, with: .color(col), style: FillStyle(eoFill: true))
         }
@@ -285,7 +285,7 @@ struct TwoWorlds: View {
 
   func desktop(_ ctx0: GraphicsContext) {
     var ctx = ctx0
-    ctx.fill(Path(CGRect(x: 0, y: 0, width: 1920, height: 1080)), K.ink)
+    ctx.field(.paper)
     let c = cam()
     ctx.camera(c)
     // scaled a touch so the drift never shows an edge; exact again by 16.0
@@ -394,14 +394,14 @@ struct DesktopFX {
   let t: Double
 
   // the Documents folder in Explorer's quick access, in desktop coordinates
-  static let folder = CGPoint(x: 1239, y: 492)
+  static let folder = CGPoint(x: 70, y: 392)
 
   /// Desktop coordinates to frame coordinates at the full pose.
   func f(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - 10, y: p.y - (1229 - 1080)) }
 
   func draw(_ ctx: GraphicsContext) {
     // the Start button pulses on the beat
-    let start = f(CGPoint(x: 42, y: 1229 - 36))
+    let start = f(CGPoint(x: 630, y: 1229 - 37))
     let k = 1 + 0.18 * kickEnv(t)
     var sc = ctx
     sc.translateBy(x: start.x, y: start.y)
@@ -414,7 +414,7 @@ struct DesktopFX {
     let fp = f(DesktopFX.folder)
     if t >= 13.45 && t < 13.95 {
       let p = E.cubicInOut(prog(t, 13.45, 0.36))
-      let a = CGPoint(x: -120, y: -160), ctrl = CGPoint(x: 600, y: -260)
+      let a = CGPoint(x: -120, y: -260), ctrl = CGPoint(x: 700, y: -120)
       let q = bez2(a, ctrl, fp, p)
       let s = CGFloat(mix(1.6, 0.35, E.cubicIn(p)))
       let rot = mix(-30, 0, p)
@@ -434,7 +434,10 @@ struct DesktopFX {
       var fc = ctx
       fc.translateBy(x: fp.x, y: fp.y + 22)
       fc.scaleBy(x: sx * 1.0, y: sy)
-      folderIcon(fc, glow: glow)
+      fc.translateBy(x: 0, y: -4)
+      docIcon(fc)
+      fc.fill(Path(roundedRect: CGRect(x: -34, y: 54, width: 68, height: 10), cornerRadius: 5), K.white.opacity(0.9))
+      if glow > 0.01 { var gl = fc; gl.opacity = glow; gl.stroke(Path(roundedRect: CGRect(x: -44, y: -54, width: 88, height: 112), cornerRadius: 14), K.blue, 4) }
     }
     // the clipboard pours into a note that springs open
     if t >= 13.9 && t < 15.6 {
@@ -575,7 +578,7 @@ struct PullBack: View {
     look.screenRadius = Mac.screenW * 0.01 * CGFloat(f)
     look.shadowAlpha = f
     return ZStack(alignment: .topLeading) {
-      Canvas { ctx, _ in ctx.field(.ink, breathe: 0.5 + 0.5 * sin(2 * .pi * t)) }
+      Canvas { ctx, _ in ctx.field(.paper) }
       Laptop(rig: rig, look: look) { Tex(image: Assets.windows) }
         .transformEffect(baseCam(t).affine(depth: CGFloat(f)))
     }

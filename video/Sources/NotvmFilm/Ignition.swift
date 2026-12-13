@@ -22,10 +22,10 @@ enum Ign {
 
   static func field(_ t: Double) -> Field {
     if t < 0.5 { return .blue }
-    if t < 1.0 { return .ink }
+    if t < 1.0 { return .purple }
     if t < 1.5 { return .coral }
     if t < 3.5 { return .paper }
-    return t < 3.9 ? .paper : .blue
+    return t < 3.9 ? .paper : .bluePop
   }
 
   /// The numeral glyph's outline, centred on x = 0, baseline at y = 0, at the reel's size.
@@ -128,7 +128,7 @@ struct Ignition: View {
       let glyph = front ? Ign.numeral("3") : Ign.numeral("2")
       let path = glyph.applying(CGAffineTransform(translationX: cx, y: base)).subdivided(maxLength: 18)
         .mapped(flipY(ax: cx, ay: 540, deg: front ? th : th - 180, d: 2000))
-      ctx.fill(path, front ? K.ink : K.paper)
+      ctx.fill(path, K.ink)
       return
     }
     // the spin: the 2 unwinds into a 1 over half a turn, fastest on the cut to coral
@@ -142,7 +142,7 @@ struct Ignition: View {
       .applying(CGAffineTransform(scaleX: CGFloat(stretch), y: CGFloat(1 / (0.5 + 0.5 * stretch))))
       .applying(CGAffineTransform(rotationAngle: th * .pi / 180))
       .applying(CGAffineTransform(translationX: cx, y: base - b1.height / 2))
-    ctx.fill(path, t < 1.0 ? K.paper : K.ink)
+    ctx.fill(path, K.ink)
   }
 
   // MARK: = and the slash
@@ -302,7 +302,7 @@ extension Ignition {
   static func fieldAt(_ t: Double, _ p: CGPoint) -> Field {
     if t >= 3.5 {
       // inside the dive the square's blue takes the frame from the middle out
-      return t > 3.86 ? .blue : .paper
+      return t > 3.86 ? .bluePop : .paper
     }
     return Ign.field(t)
   }
