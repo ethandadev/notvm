@@ -117,7 +117,7 @@ The benchmarks are `run.py`, `host.py` and `net.py` in [scripts/bench](scripts/b
 
 ## What it can't do
 
-- **Hide completely.** A text-mode Linux passes the usual checks (`systemd-detect-virt` says `none`), but timing is never quite like real hardware, and the display adapter a desktop needs, shared folders and 3D are virtual devices that say so. More in [docs/stealth.md](docs/stealth.md).
+- **Hide completely.** A text-mode Linux passes the usual checks (`systemd-detect-virt` says `none`), and `--stealth` hides more, but timing is never quite like real hardware, and the display adapter a desktop needs, shared folders and 3D are virtual devices that say so. More in [docs/stealth.md](docs/stealth.md).
 - **Run x86.** ARM guests on Apple silicon only.
 - **Promise much about Windows yet.** Windows 11 installs with TPM and Secure Boot and runs to the desktop. Little beyond that has been tested.
 - **Accelerate Windows graphics.** 3D (OpenGL and Vulkan, experimental, off by default) is for Linux only. Use it only with a machine you trust.
