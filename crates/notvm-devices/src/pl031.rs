@@ -19,6 +19,8 @@ pub struct Pl031 {
     offset: u32,
     match_reg: u32,
     imsc: u32,
+    /// The clock shows the time of day where the Mac is, not UTC: Windows takes a PC's clock that way.
+    local: bool,
 }
 
 impl Default for Pl031 {
@@ -29,15 +31,43 @@ impl Default for Pl031 {
 
 impl Pl031 {
     pub fn new() -> Pl031 {
-        Pl031 { offset: 0, match_reg: 0, imsc: 0 }
+        Pl031 { offset: 0, match_reg: 0, imsc: 0, local: false }
     }
 
     fn host_secs() -> u32 {
         SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0)
     }
 
+    /// A clock that shows local time, following the Mac's time zone and daylight saving.
+    pub fn showing_local_time() -> Pl031 {
+        Pl031 { local: true, ..Pl031::new() }
+    }
+
+    /// How far the Mac's time of day is ahead of UTC at `secs`, in seconds, wrapping when behind.
+    fn zone(secs: u32) -> u32 {
+        let time = secs as libc::time_t;
+        // SAFETY: both point to memory of the right type, and the call fills the second.
+        unsafe {
+            let mut parts: libc::tm = std::mem::zeroed();
+            if libc::localtime_r(&time, &mut parts).is_null() {
+                return 0;
+            }
+            parts.tm_gmtoff as u32
+        }
+    }
+
+    /// What the clock counts from: the Mac's time, in the zone it shows.
+    fn base(&self) -> u32 {
+        let secs = Self::host_secs();
+        if self.local {
+            secs.wrapping_add(Self::zone(secs))
+        } else {
+            secs
+        }
+    }
+
     fn now(&self) -> u32 {
-        Self::host_secs().wrapping_add(self.offset)
+        self.base().wrapping_add(self.offset)
     }
 }
 
@@ -79,7 +109,7 @@ impl Device for Pl031 {
     fn write(&mut self, off: u64, _size: usize, value: u64) {
         match off {
             MR => self.match_reg = value as u32,
-            LR => self.offset = (value as u32).wrapping_sub(Self::host_secs()),
+            LR => self.offset = (value as u32).wrapping_sub(self.base()),
             IMSC => self.imsc = value as u32 & 1,
             _ => {}
         }
@@ -99,6 +129,16 @@ mod tests {
         r.write(LR, 4, 1_000_000);
         let t = r.read(DR, 4) as u32;
         assert!((1_000_000..=1_000_001).contains(&t));
+    }
+
+    #[test]
+    fn a_local_clock_is_as_far_from_utc_as_the_mac_is() {
+        let (mut utc, mut local) = (Pl031::new(), Pl031::showing_local_time());
+        let apart = (local.read(DR, 4) as u32).wrapping_sub(utc.read(DR, 4) as u32);
+        let zone = Pl031::zone(Pl031::host_secs());
+        assert!(apart.wrapping_sub(zone) <= 1);
+        local.write(LR, 4, 1_000_000);
+        assert!((1_000_000..=1_000_001).contains(&(local.read(DR, 4) as u32)));
     }
 
     #[test]

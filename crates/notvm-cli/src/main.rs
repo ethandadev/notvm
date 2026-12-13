@@ -22,6 +22,7 @@ use notvm_devices::nvme::Nvme;
 use notvm_devices::pci::PciFunction;
 use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO_BASE, MMIO_SIZE};
 use notvm_devices::pl011::Pl011;
+use notvm_devices::pl031::Pl031;
 use notvm_devices::tpm::libtpms::Libtpms;
 use notvm_devices::tpm::Tpm;
 use notvm_devices::usb_camera::UsbCamera;
@@ -74,6 +75,8 @@ struct Args {
     share: Option<(String, bool)>,
     /// A folder served to the guest over its network, and whether only to read.
     web_share: Option<(String, bool)>,
+    /// The hardware clock shows the Mac's local time rather than UTC.
+    local_clock: bool,
     /// Devices of the Mac to give the guest, by vendor and product ID.
     usb_devices: Vec<(u16, u16)>,
     /// Where to record the guest's network traffic.
@@ -124,7 +127,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -188,6 +191,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         camera: false,
         share: None,
         web_share: None,
+        local_clock: false,
         usb_devices: Vec::new(),
         usb_images: Vec::new(),
         pcap: None,
@@ -253,6 +257,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--camera" => a.camera = true,
             "--share" => a.share = Some((val(), false)),
             "--share-ro" => a.share = Some((val(), true)),
+            "--local-clock" => a.local_clock = true,
             "--web-share" => a.web_share = Some((val(), false)),
             "--web-share-ro" => a.web_share = Some((val(), true)),
             "--usb" => match val().as_str() {
@@ -561,7 +566,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let uart = Arc::new(Mutex::new(Pl011::new(32 + boot::UART_SPI)));
     let mut bus = Bus::default();
     bus.add(boot::UART_BASE, 0x1000, uart.clone());
-    bus.add(boot::RTC_BASE, 0x1000, Arc::new(Mutex::new(notvm_devices::pl031::Pl031::new())));
+    let clock = if args.local_clock { Pl031::showing_local_time() } else { Pl031::new() };
+    bus.add(boot::RTC_BASE, 0x1000, Arc::new(Mutex::new(clock)));
     bus.add(
         boot::BATTERY_BASE,
         0x1000,
