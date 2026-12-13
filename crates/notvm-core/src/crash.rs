@@ -1,5 +1,6 @@
 //! Crash reports: when the VMM panics or a processor stops in a way it cannot go on from, a plain-text report is
-//! left in `~/Library/Logs/notvm/<disk name>-<time>.txt`, readable only by its owner. Nothing is sent anywhere.
+//! left in `~/Library/Logs/notvm/<disk name>-<time>.txt`, readable only by its owner, and the process says where on
+//! its own console. Nothing is sent anywhere.
 
 use notvm_hv::ffi::*;
 use std::cell::Cell;
@@ -64,11 +65,23 @@ pub fn fault(problem: &str, id: hv_vcpu_t) {
     report(problem, None, Some(&registers(id)));
 }
 
-/// Write a report of `problem` where reports go. Returns where, if it could be written.
+/// How the line that says where a report is begins. Not a "notvm:" line, which the app takes for the reason the
+/// machine stopped.
+pub const NOTICE: &str = "[notvm] a crash report is in ";
+
+/// The line a process prints on its console when it has written the report at `path`. It is the only way a report is
+/// tied to its machine: reports of disks with the same name, or names one of which begins another, share a folder.
+pub fn notice(path: &Path) -> String {
+    format!("{NOTICE}{}", path.display())
+}
+
+/// Write a report of `problem` where reports go, and say where. Returns where, if it could be written.
 fn report(problem: &str, place: Option<&str>, registers: Option<&str>) -> Option<PathBuf> {
     let context = CONTEXT.get()?;
     let text = compose(context, problem, place, registers, &std::backtrace::Backtrace::force_capture().to_string());
-    write(&folder()?, &context.name, &text).ok()
+    let path = write(&folder()?, &context.name, &text).ok()?;
+    eprintln!("{}", notice(&path));
+    Some(path)
 }
 
 /// The words of a report.
@@ -127,19 +140,6 @@ pub fn write(dir: &Path, name: &str, text: &str) -> io::Result<PathBuf> {
     unreachable!()
 }
 
-/// The newest report for `name` in `dir` written since `since`.
-pub fn latest(dir: &Path, name: &str, since: SystemTime) -> Option<PathBuf> {
-    let prefix = format!("{name}-");
-    std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(|f| f.starts_with(&prefix) && f.ends_with(".txt")))
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-        .filter(|(modified, _)| *modified >= since)
-        .max_by_key(|(modified, _)| *modified)
-        .map(|(_, path)| path)
-}
-
 /// What the processor `id` holds. Only its own thread can read it.
 fn registers(id: hv_vcpu_t) -> String {
     let reg = |r| {
@@ -187,9 +187,8 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn a_report_is_private_and_found_again() {
+    fn a_report_is_private_and_says_where_it_is() {
         let dir = std::env::temp_dir().join(format!("notvm-crash-{}", std::process::id())).join("Logs/notvm");
-        let before = SystemTime::now() - std::time::Duration::from_secs(2);
         let context =
             Context { version: "1.2.3".into(), name: "c".into(), arguments: vec!["--disk".into(), "/x/c.img".into()] };
         let text = compose(&context, "panic: oh no", Some("src/x.rs:1:2"), Some("pc 0x0"), "0: main");
@@ -203,9 +202,9 @@ mod tests {
         for part in ["notvm 1.2.3", "--disk /x/c.img", "panic: oh no", "Where: src/x.rs:1:2", "pc 0x0", "0: main"] {
             assert!(read.contains(part), "{part} missing from {read}");
         }
-        assert!(latest(&dir, "c", before).is_some());
-        assert!(latest(&dir, "other", before).is_none());
-        assert!(latest(&dir, "c", SystemTime::now() + std::time::Duration::from_secs(60)).is_none());
+        // The console line names this very file, which the supervisor and the app take as it is.
+        assert_eq!(notice(&first), format!("[notvm] a crash report is in {}", first.display()));
+        assert!(!notice(&first).starts_with("notvm: "));
         std::fs::remove_dir_all(dir.parent().unwrap().parent().unwrap()).unwrap();
     }
 

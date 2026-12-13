@@ -1046,7 +1046,6 @@ final class Library {
         // The last of what it printed, while it still counts as running.
         readConsoles()
         let why = Self.reason(in: consoles[id] ?? "")
-        let started = since[id]
         Self.log.info("a machine ended with status \(status)")
         processes[id] = nil
         inputs[id] = nil
@@ -1056,18 +1055,15 @@ final class Library {
         if let machine = machines.first(where: { $0.id == id }), machine.isThrowaway {
             discard(machine)
             if !cut, status != 0 {
-                if let started { crashReport = Self.crashReport(for: machine.disk, since: started) }
+                crashReport = Self.crashReport(in: consoles[id] ?? "")
                 problem = String(localized: "\(machine.name) stopped with an error and was thrown away. \(why ?? "")")
             }
             return
         }
         if cut { return }
         if status != 0 {
-            let machine = machines.first { $0.id == id }
-            let name = machine?.name ?? "The machine"
-            if let machine, let started {
-                crashReport = Self.crashReport(for: machine.disk, since: started)
-            }
+            let name = machines.first { $0.id == id }?.name ?? "The machine"
+            crashReport = Self.crashReport(in: consoles[id] ?? "")
             problem = String(localized: "\(name) stopped with an error. ") + (why ?? String(localized: "Its console, at the bottom of its page, says why."))
         }
     }
@@ -1076,20 +1072,19 @@ final class Library {
     nonisolated static let crashReports = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/notvm")
 
-    /// The newest crash report notvm wrote for `disk` since `since`: they are named after the disk, without its
-    /// extension, and the time.
-    nonisolated static func crashReport(for disk: String, since: Date, in folder: URL = crashReports) -> URL? {
-        let prefix = URL(fileURLWithPath: disk).deletingPathExtension().lastPathComponent + "-"
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        return files
-            .filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "txt" }
-            .compactMap { url -> (Date, URL)? in
-                guard let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                      date >= since else { return nil }
-                return (date, url)
-            }
-            .max { $0.0 < $1.0 }?.1
+    /// The crash report a machine's own notvm wrote, from the line it printed on its console: reports are named
+    /// after the disk, which another machine's can share. Only a file among the reports that is there counts, as the
+    /// system in the machine prints on the same console.
+    nonisolated static func crashReport(in console: String, folder: URL = crashReports) -> URL? {
+        let notice = "[notvm] a crash report is in "
+        guard let line = console.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix(notice) }) else {
+            return nil
+        }
+        let report = URL(fileURLWithPath: String(line.dropFirst(notice.count))).standardizedFileURL
+        guard report.deletingLastPathComponent().path == folder.standardizedFileURL.path,
+              report.pathExtension == "txt",
+              FileManager.default.fileExists(atPath: report.path) else { return nil }
+        return report
     }
 
     /// What notvm last said of its own trouble, in the app's words where it names an option.
