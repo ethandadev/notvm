@@ -59,6 +59,7 @@ struct Inner {
     /// Speed limits towards the guest and from it.
     down: OnceLock<Limit>,
     up: OnceLock<Limit>,
+    lan: OnceLock<Lan>,
     /// Acknowledgements held back to keep uploads to their speed: when each is due, whose, and up to where.
     later: OnceLock<Sender<(Instant, TcpKey, u32)>>,
     /// Frames from the guest, waiting for the thread that handles them.
@@ -112,14 +113,39 @@ fn initial_seq() -> u32 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()
 }
 
-/// Map a guest-visible address to the real host address to connect to.
-fn real_dst(ip: Ipv4Addr) -> Ipv4Addr {
-    if ip == GW_IP {
-        Ipv4Addr::LOCALHOST
-    } else if ip == DNS_IP {
-        host_resolver()
-    } else {
-        ip
+/// The network the guest finds itself on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lan {
+    pub guest: Ipv4Addr,
+    pub gateway: Ipv4Addr,
+    pub dns: Ipv4Addr,
+    pub gateway_mac: [u8; 6],
+}
+
+/// The usual one. It is the one QEMU makes, address for address, and so is known by it.
+const USUAL: Lan = Lan { guest: GUEST_IP, gateway: GW_IP, dns: DNS_IP, gateway_mac: GW_MAC };
+
+impl Lan {
+    /// One like a home router's: it hands out the addresses and answers for names itself.
+    pub fn private(gateway_mac: [u8; 6], subnet: u8, host: u8) -> Lan {
+        let gateway = Ipv4Addr::new(192, 168, subnet, 1);
+        Lan { guest: Ipv4Addr::new(192, 168, subnet, host.max(2)), gateway, dns: gateway, gateway_mac }
+    }
+
+    /// Whether the gateway answers for `ip`: any address of its network but the guest's own.
+    fn neighbour(&self, ip: Ipv4Addr) -> bool {
+        ip.octets()[..3] == self.gateway.octets()[..3] && ip != self.guest
+    }
+
+    /// The real address to reach for `ip`, at `port`. The gateway is this Mac, and names are asked of its resolver.
+    fn real_dst(&self, ip: Ipv4Addr, port: u16) -> Ipv4Addr {
+        if ip == self.dns && (port == 53 || self.dns != self.gateway) {
+            host_resolver()
+        } else if ip == self.gateway {
+            Ipv4Addr::LOCALHOST
+        } else {
+            ip
+        }
     }
 }
 
@@ -134,9 +160,19 @@ impl Nat {
             capture: Mutex::new(None),
             down: OnceLock::new(),
             up: OnceLock::new(),
+            lan: OnceLock::new(),
             later: OnceLock::new(),
             outbound: OnceLock::new(),
         }))
+    }
+
+    /// Put the guest on another network. Only before its first frame.
+    pub fn set_lan(&self, lan: Lan) {
+        let _ = self.0.lan.set(lan);
+    }
+
+    fn lan(&self) -> Lan {
+        self.0.lan.get().copied().unwrap_or(USUAL)
     }
 
     /// Record the guest's traffic from now on.
@@ -205,13 +241,13 @@ impl Nat {
 
     fn send_frame(&self, ethertype: u16, payload: &[u8]) {
         let mac = *self.0.guest_mac.lock().unwrap();
-        let frame = eth_frame(mac, GW_MAC, ethertype, payload);
+        let frame = eth_frame(mac, self.lan().gateway_mac, ethertype, payload);
         self.record(&frame);
         let _ = self.0.tx.send(frame);
     }
 
     fn send_ip(&self, src: Ipv4Addr, proto: u8, l4: &[u8]) {
-        self.send_frame(ETH_IPV4, &ipv4_packet(src, GUEST_IP, proto, l4));
+        self.send_frame(ETH_IPV4, &ipv4_packet(src, self.lan().guest, proto, l4));
     }
 
     /// Take one Ethernet frame transmitted by the guest. This never waits: it is called by the guest's processors,
@@ -264,12 +300,12 @@ impl Nat {
         }
         let target = Ipv4Addr::new(f[38], f[39], f[40], f[41]);
         let o = target.octets();
-        if o[..3] != [10, 0, 2] || target == GUEST_IP {
+        if !self.lan().neighbour(target) {
             return;
         }
         let mut a = Vec::with_capacity(28);
         a.extend_from_slice(&[0, 1, 8, 0, 6, 4, 0, 2]);
-        a.extend_from_slice(&GW_MAC);
+        a.extend_from_slice(&self.lan().gateway_mac);
         a.extend_from_slice(&o);
         a.extend_from_slice(&f[22..28]); // target = requester
         a.extend_from_slice(&f[28..32]);
@@ -285,12 +321,12 @@ impl Nat {
         }
         let (dst, req) = (ip.dst, p.to_vec());
         let me = self.clone();
-        if dst == GW_IP || dst == DNS_IP {
+        if dst == self.lan().gateway || dst == self.lan().dns {
             me.icmp_reply(dst, &req);
             return;
         }
         std::thread::spawn(move || {
-            if host_ping(real_dst(dst), &req) {
+            if host_ping(me.lan().real_dst(dst, 0), &req) {
                 me.icmp_reply(dst, &req);
             }
         });
@@ -331,12 +367,12 @@ impl Nat {
                     let _ = s.set_read_timeout(Some(Duration::from_secs(60)));
                     let s = Arc::new(s);
                     map.insert(key, s.clone());
-                    let (me, rs, dst) = (self.clone(), s.clone(), ip.dst);
+                    let (me, rs, dst, guest) = (self.clone(), s.clone(), ip.dst, self.lan().guest);
                     std::thread::spawn(move || {
                         let mut buf = vec![0u8; 65536];
                         while let Ok((n, _)) = rs.recv_from(&mut buf) {
                             me.pace(n);
-                            let d = udp_datagram(dst, GUEST_IP, dport, sport, &buf[..n]);
+                            let d = udp_datagram(dst, guest, dport, sport, &buf[..n]);
                             me.send_ip(dst, PROTO_UDP, &d);
                         }
                         me.0.udp.lock().unwrap().remove(&key);
@@ -348,7 +384,7 @@ impl Nat {
         if !self.admit(data.len()) {
             return;
         }
-        let _ = sock.send_to(data, SocketAddr::V4(SocketAddrV4::new(real_dst(ip.dst), dport)));
+        let _ = sock.send_to(data, SocketAddr::V4(SocketAddrV4::new(self.lan().real_dst(ip.dst, dport), dport)));
     }
 
     // ---- DHCP ----
@@ -381,8 +417,9 @@ impl Nat {
         r[2] = 6;
         r[4..8].copy_from_slice(&d[4..8]); // xid
         r[10..12].copy_from_slice(&d[10..12]); // flags
-        r[16..20].copy_from_slice(&GUEST_IP.octets()); // yiaddr
-        r[20..24].copy_from_slice(&GW_IP.octets()); // siaddr
+        let lan = self.lan();
+        r[16..20].copy_from_slice(&lan.guest.octets()); // yiaddr
+        r[20..24].copy_from_slice(&lan.gateway.octets()); // siaddr
         r[28..44].copy_from_slice(&d[28..44]); // chaddr
         r[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
         let opt = |r: &mut Vec<u8>, code: u8, val: &[u8]| {
@@ -391,21 +428,22 @@ impl Nat {
             r.extend_from_slice(val);
         };
         opt(&mut r, 53, &[reply_type]);
-        opt(&mut r, 54, &GW_IP.octets());
+        opt(&mut r, 54, &lan.gateway.octets());
         opt(&mut r, 51, &86400u32.to_be_bytes());
         opt(&mut r, 1, &[255, 255, 255, 0]);
-        opt(&mut r, 3, &GW_IP.octets());
-        opt(&mut r, 6, &DNS_IP.octets());
-        opt(&mut r, 28, &[10, 0, 2, 255]);
+        opt(&mut r, 3, &lan.gateway.octets());
+        opt(&mut r, 6, &lan.dns.octets());
+        let [a, b, c, _] = lan.gateway.octets();
+        opt(&mut r, 28, &[a, b, c, 255]);
         r.push(255);
-        let udp = udp_datagram(GW_IP, Ipv4Addr::BROADCAST, 67, 68, &r);
-        self.send_frame(ETH_IPV4, &ipv4_packet(GW_IP, Ipv4Addr::BROADCAST, PROTO_UDP, &udp));
+        let udp = udp_datagram(lan.gateway, Ipv4Addr::BROADCAST, 67, 68, &r);
+        self.send_frame(ETH_IPV4, &ipv4_packet(lan.gateway, Ipv4Addr::BROADCAST, PROTO_UDP, &udp));
     }
 
     // ---- TCP ----
 
     fn emit_tcp(&self, key: &TcpKey, seq: u32, ack: u32, flags: u8, opts: &[u8], payload: &[u8]) {
-        let seg = tcp_segment(key.1, GUEST_IP, key.2, key.0, seq, ack, flags, 65535, opts, payload);
+        let seg = tcp_segment(key.1, self.lan().guest, key.2, key.0, seq, ack, flags, 65535, opts, payload);
         self.send_ip(key.1, PROTO_TCP, &seg);
     }
 
@@ -571,7 +609,7 @@ impl Nat {
         self.0.tcp.lock().unwrap().insert(key, flow.clone());
         let me = self.clone();
         std::thread::spawn(move || {
-            let addr = SocketAddr::V4(SocketAddrV4::new(real_dst(key.1), key.2));
+            let addr = SocketAddr::V4(SocketAddrV4::new(me.lan().real_dst(key.1, key.2), key.2));
             let stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(8)) {
                 Ok(s) => s,
                 Err(_) => {
@@ -603,7 +641,7 @@ impl Nat {
     /// Open a connection into the guest for one accepted on a forwarded port.
     fn tcp_accept(&self, stream: TcpStream, guest_port: u16) {
         let Ok(peer) = stream.peer_addr() else { return };
-        let key: TcpKey = (guest_port, GW_IP, peer.port());
+        let key: TcpKey = (guest_port, self.lan().gateway, peer.port());
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
         let isn = initial_seq();
@@ -957,6 +995,27 @@ mod tests {
         f.extend_from_slice(&ping);
         nat.handle(&f);
         assert!(rx.try_recv().is_ok());
+    }
+
+    #[test]
+    fn another_network_is_offered_when_asked_for() {
+        let (nat, rx) = setup();
+        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23);
+        nat.set_lan(lan);
+        let mut d = vec![0u8; 240];
+        (d[0], d[1], d[2]) = (1, 1, 6);
+        d[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
+        d.extend_from_slice(&[53, 1, 1, 255]);
+        let udp = udp_datagram(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, 68, 67, &d);
+        let ip = ipv4_packet(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, PROTO_UDP, &udp);
+        nat.handle(&eth_frame([0xff; 6], GMAC, ETH_IPV4, &ip));
+        let offer = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(&offer[6..12], &[0x50, 0xc7, 0xbf, 1, 2, 3]);
+        let b = &offer[14 + 20 + 8..];
+        assert_eq!(b[16..20], [192, 168, 137, 23]);
+        assert_eq!(b[20..24], [192, 168, 137, 1]);
+        // Nothing of the usual network is left in it.
+        assert!(!offer.windows(3).any(|w| w == [10, 0, 2]));
     }
 
     #[test]
