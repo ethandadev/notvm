@@ -213,6 +213,38 @@ While the script runs, plain text copied on either side (up to 1 MB) is on the o
 `--stealth` machines have another gateway address, which `notvm` prints. The Linux script has been tried with a
 stand-in for `xclip`, not yet on a desktop, and the Windows script not yet at all.
 
+## Printing
+
+```bash
+NOTVM_ARGS="--window --printing" ./scripts/run-uefi.sh
+```
+
+The Mac's default printer is then a network printer (IPP) at `ipp://10.0.2.2:631/ipp/print`, and each of its printers
+is also at `ipp://10.0.2.2:631/printers/<name>`, with the names `lpstat -e` lists on the Mac. Nothing is installed in
+the guest. On Linux, with CUPS:
+
+```bash
+sudo lpadmin -p Mac -E -v ipp://10.0.2.2:631/ipp/print -m everywhere
+```
+
+On Windows, in an administrator's PowerShell:
+
+```powershell
+Add-Printer -IppURL http://10.0.2.2:631/ipp/print
+```
+
+or in Settings, **Printers & scanners**, **Add device**, **Add manually**: pick the choice to add by IP address or
+host name, choose the IPP device type, and give the same address.
+
+With `--printing`, anything in the guest can print, as often as it likes; web pages in the guest cannot. What it
+prints is handed to `lp`. The printer takes PDF, JPEG and PWG raster, and nothing else of the Mac's print system is at
+that port. `--stealth` machines have another gateway address, which `notvm` prints. Neither a Linux nor a Windows
+guest has tried this yet, and nothing has been printed on paper with it.
+
+Without `--printing`, as for any service that listens on the Mac's `localhost`, a program in the guest can still reach
+the Mac's own print server through `10.0.2.2:631` by saying it is asking for `localhost`, and can list the Mac's
+printers and print on them that way.
+
 ## Shared folders
 
 ```bash
