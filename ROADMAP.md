@@ -31,6 +31,20 @@ Features worth showing people:
 - Try it safely: drag an installer onto notvm and it opens in a throwaway machine.
 - Its own identity: choosing which laptop a machine believes it is.
 
+## What Parallels has that notvm should
+
+- DirectX 11 and 12: part of the graphics work above.
+- A screen that resizes and scales by itself: fix 2 above.
+- Clipboard both ways, without setting anything up: fix 1 above. Reading a machine's clipboard needs a small program
+  inside it, which must be optional, since a machine with one is easier to tell from a laptop.
+- Drag and drop between the Mac and a machine: needs the same program.
+- Windows apps in their own windows on the Mac's desktop (Parallels calls it Coherence): needs the same program, and
+  is large.
+- Printing to the Mac's printers, offered to the machine as a network printer, with nothing installed in it.
+- Camera: done, and off until turned on.
+
+Microsoft's authorisation of Parallels for Windows 11 is an agreement between companies; no code adds it.
+
 ## Then: getting people to use it
 
 For privacy, testing and tinkering, not for getting past exam monitoring or game anti-cheat.
