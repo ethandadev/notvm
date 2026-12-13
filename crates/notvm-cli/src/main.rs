@@ -75,6 +75,8 @@ struct Args {
     share: Option<(String, bool)>,
     /// A folder served to the guest over its network, and whether only to read.
     web_share: Option<(String, bool)>,
+    /// A hidden machine is given no USB display adapter: its system draws on the firmware's screen.
+    no_usb_display: bool,
     /// The hardware clock shows the Mac's local time rather than UTC.
     local_clock: bool,
     /// Devices of the Mac to give the guest, by vendor and product ID.
@@ -127,7 +129,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -192,6 +194,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         share: None,
         web_share: None,
         local_clock: false,
+        no_usb_display: false,
         usb_devices: Vec::new(),
         usb_images: Vec::new(),
         pcap: None,
@@ -257,6 +260,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--camera" => a.camera = true,
             "--share" => a.share = Some((val(), false)),
             "--share-ro" => a.share = Some((val(), true)),
+            "--no-usb-display" => a.no_usb_display = true,
             "--local-clock" => a.local_clock = true,
             "--web-share" => a.web_share = Some((val(), false)),
             "--web-share-ro" => a.web_share = Some((val(), true)),
@@ -653,7 +657,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         // In place of the adapter this leaves out: a display that is a real product, which Linux drives itself.
-        if let (Some(seed), Some(fb)) = (args.stealth, &screen) {
+        if let (Some(seed), Some(fb), false) = (args.stealth, &screen, args.no_usb_display) {
             if !xhci.attach(Arc::new(UsbDisplay::new(fb.clone(), Draw(seed).next() >> 16))) {
                 return Err("no free USB port for the display adapter".into());
             }

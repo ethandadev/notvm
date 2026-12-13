@@ -289,9 +289,12 @@ struct MachineView: View {
 
     private var identitySection: some View {
         Section("Names") {
-            if machine.system != .windows {
-                Toggle("Hide that it is a virtual machine", isOn: flag(\.stealth))
-                if machine.hidden {
+            Toggle("Hide that it is a virtual machine", isOn: flag(\.stealth))
+            if machine.hidden {
+                if machine.system == .windows {
+                    Text("Gives the machine hardware numbers and a network of its own, in place of the ones every notvm machine shares. Tried only as far as Windows Setup; an installed Windows may ask to be activated again.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
                     Text("Leaves out the devices that say they are virtual: 3D graphics, memory give-back and direct folder mounting. The screen becomes a USB display adapter, and the shared folder stays reachable over the network.")
                         .font(.caption).foregroundStyle(.secondary)
                 }

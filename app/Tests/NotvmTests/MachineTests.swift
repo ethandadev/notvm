@@ -363,3 +363,13 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(url?.lastPathComponent == "UniversalMac_Restore.ipsw")
     #expect(Installer.restoreImage(in: "notvm: This Mac cannot run that version of macOS.\n") == nil)
 }
+
+@Test func aHiddenWindowsIsGivenNoUSBScreen() {
+    var machine = Machine(name: "w", system: .windows, disk: "d")
+    #expect(!arguments(machine).contains("--stealth"))
+    machine.stealth = true
+    #expect(arguments(machine).contains("--stealth"))
+    #expect(arguments(machine).contains("--no-usb-display"))
+    machine.system = .linux
+    #expect(!arguments(machine).contains("--no-usb-display"))
+}

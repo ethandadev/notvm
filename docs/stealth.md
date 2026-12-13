@@ -9,7 +9,8 @@ for a working desktop. The shared folder (`--share`) and the memory balloon (`--
 ## `--stealth`
 
 For where being taken for a real machine matters more than speed of drawing. In the app: "Hide that it is a virtual
-machine". Tried with Linux.
+machine". Tried with Linux, and with Windows only as far as its installer, which is given `--no-usb-display` and
+keeps drawing on the firmware's screen.
 
 | What gives it away | What `--stealth` does |
 |--------------------|-----------------------|

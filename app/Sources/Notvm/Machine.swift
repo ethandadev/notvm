@@ -156,7 +156,7 @@ struct Machine: Identifiable, Codable, Equatable {
     var shareAddress: String? { hidden ? nil : "http://10.0.2.2/" }
 
     /// Hiding has only been tried with Linux, so a Windows machine never does it.
-    var hidden: Bool { stealth == true && system != .windows && system != .macos }
+    var hidden: Bool { stealth == true && system != .macos }
 
     /// The command line of `notvm` for this machine.
     func arguments(firmware: String, capture: String, identity: String? = nil, window: [String] = []) -> [String] {
@@ -175,6 +175,8 @@ struct Machine: Identifiable, Codable, Equatable {
             // Windows on arm64 has a driver for the USB adapter and none for the Intel card.
             // Windows also takes a PC's hardware clock to show local time.
             args += ["--secure-boot", "--nic", "usb", "--local-clock"]
+            // Windows draws on the screen its firmware set up, and has no use for the adapter Linux needs.
+            if hidden { args.append("--no-usb-display") }
         case .linux:
             if graphics, !hidden { args.append("--gpu") }
         case .custom:
