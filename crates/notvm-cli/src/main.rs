@@ -77,6 +77,8 @@ struct Args {
     web_share: Option<(String, bool)>,
     /// A hidden machine is given no USB display adapter: its system draws on the firmware's screen.
     no_usb_display: bool,
+    /// The firmware's tables name no serial console, as a laptop's do not, so systems put theirs on the screen.
+    no_serial_console: bool,
     /// The hardware clock shows the Mac's local time rather than UTC.
     local_clock: bool,
     /// Devices of the Mac to give the guest, by vendor and product ID.
@@ -129,7 +131,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -194,6 +196,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         share: None,
         web_share: None,
         local_clock: false,
+        no_serial_console: false,
         no_usb_display: false,
         usb_devices: Vec::new(),
         usb_images: Vec::new(),
@@ -261,6 +264,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--share" => a.share = Some((val(), false)),
             "--share-ro" => a.share = Some((val(), true)),
             "--no-usb-display" => a.no_usb_display = true,
+            "--no-serial-console" => a.no_serial_console = true,
             "--local-clock" => a.local_clock = true,
             "--web-share" => a.web_share = Some((val(), false)),
             "--web-share-ro" => a.web_share = Some((val(), true)),
@@ -526,7 +530,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let pack = args.firmware.as_ref().map(|_| {
         let base = boot::RAM_BASE + boot::TABLES_OFFSET;
-        notvm_core::tablepack::build(&notvm_core::acpi::tables(args.cpus, tpm.is_some()), &args.profile, base)
+        let mut tables = notvm_core::acpi::tables(args.cpus, tpm.is_some());
+        if args.no_serial_console {
+            tables.retain(|t| !t.starts_with(b"SPCR"));
+        }
+        notvm_core::tablepack::build(&tables, &args.profile, base)
     });
     let bootcfg = boot::BootConfig {
         kernel: &kernel,

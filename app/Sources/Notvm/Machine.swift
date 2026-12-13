@@ -164,6 +164,8 @@ struct Machine: Identifiable, Codable, Equatable {
         var args = [
             "--firmware", firmware, "--disk", disk, "--cpus", String(cpus), "--mem", String(memoryGB * 1024),
             "--screen", "\(width)x\(height)", "--window", "--title", name,
+            // Or an installer may run on the serial console while the window shows its boot menu.
+            "--no-serial-console",
         ]
         if captureMouse == true { args += ["--pointer", "mouse"] }
         if fullScreen == true { args.append("--fullscreen") }
