@@ -269,7 +269,7 @@ struct HabitsPage: View {
                     divider
                     HabitRow(symbol: notify ? "bell.badge.fill" : "bell.slash.fill",
                              title: String(localized: "Tell me when a machine stops"),
-                             detail: String(localized: "A notification, even when notvm is in the background."),
+                             detail: String(localized: "A notification while you're using another app."),
                              isOn: $notify, tint: .red)
                         .arrives(3)
                 }
