@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 ///
 ///     NOTVM_SNAPSHOTS=/tmp/app swift test --filter AppSnapshots
 ///
-/// Each screen is shown in a real window, placed far off every display so that nobody sees it, and taken from the
+/// Each screen is shown in a real window that sits beneath the desktop picture, where nobody sees it, and taken from the
 /// window server as the Mac shows it: glass, sheets, alerts and the window's own toolbar included, which drawing the
 /// views in the process leaves out. That needs the permission to record the screen. Nothing of the user's is read, no
 /// machine is asked anything and no tool is run.
@@ -407,7 +407,7 @@ struct AppSnapshots {
         }
     }
 
-    /// Show `view` in a window of `size`, or of its own size, off every display, and take the window as the Mac draws it.
+    /// Show `view` in a window of `size`, or of its own size, beneath the desktop picture, and take the window as the Mac draws it.
     private func capture(
         _ view: some View, size: CGSize?, scheme: ColorScheme, title: String? = nil
     ) async throws -> CGImage {
@@ -426,9 +426,9 @@ struct AppSnapshots {
         return try await take(window)
     }
 
-    /// Take `window` off every display, as the Mac draws it.
+    /// Take `window`, kept beneath the desktop picture, as the Mac draws it.
     private func take(_ window: NSWindow) async throws -> CGImage {
-        // An alert's window is AppKit's own; it becomes one that stays off every display too (no stored properties
+        // An alert's window is AppKit's own; it becomes one that is never pulled onto a display too (no stored properties
         // are added, so the change of class is safe).
         if !(window is OffDisplayWindow) { object_setClass(window, OffDisplayWindow.self) }
         window.animationBehavior = .none
@@ -695,7 +695,7 @@ enum Samples {
 }
 
 /// A window that is never pulled back onto a display: AppKit moves a titled window onto a screen when it is ordered in
-/// or moved, which put the snapshot windows in front of the user. This one stays where it is put, off every display.
+/// or moved, which put the snapshot windows in front of the user. This one stays where it is put.
 final class OffDisplayWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
