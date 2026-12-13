@@ -8,14 +8,15 @@ for a working desktop. The shared folder (`--share`) and the memory balloon (`--
 
 ## `--stealth`
 
-For where being taken for a real machine matters more than a desktop. In the app: "Hide that it is a virtual
-machine". Tried with Linux only.
+For where being taken for a real machine matters more than speed of drawing. In the app: "Hide that it is a virtual
+machine". Tried with Linux.
 
 | What gives it away | What `--stealth` does |
 |--------------------|-----------------------|
 | Virtio devices | refuses `--gpu`, `--share` and `--balloon` |
 | The same serial numbers, UUID and MAC on every Mac | draws them once for each disk, kept in `<disk>.identity` |
-| No host bridge or display adapter, as no PC is without | lists Intel's (13th generation). Neither has a driver; the screen stays `efifb` |
+| No host bridge or display adapter, as no PC is without | lists Intel's (13th generation). Neither has a driver |
+| The virtual display adapter, which a desktop needs | a DisplayLink USB display adapter, a real product that Linux drives with `udl`. KDE Plasma runs on it, drawn by the processor |
 | USB and audio IDs that VirtualBox, VMware and QEMU use | IDs of a current Intel chipset in a Lenovo laptop |
 | A desktop network card from 2002 in a laptop | a TP-Link USB adapter |
 | QEMU's network (10.0.2.15, `52:55:0a:00:02:02`) | a 192.168 subnet with a TP-Link router's address |
@@ -34,7 +35,7 @@ Without it, machines stay as they were, so a suspended one resumes and Windows s
 | NIC | Intel 82540EM with an Intel OUI MAC | `lspci -nn` |
 | Sensors | lid, battery (the Mac's), and a temperature and fan that follow the load | `/sys/class/thermal`, `/sys/class/hwmon` |
 | Drive health | a temperature, power-on hours, power cycles and data read and written | `smartctl -a`, `nvme smart-log` |
-| Screen | a plain framebuffer (`efifb`), only with `--screen` or `--window` | `cat /proc/fb` |
+| Screen | a plain framebuffer (`efifb`), only with `--screen` or `--window`; `--stealth` adds a USB display adapter | `cat /proc/fb` |
 | USB | xHCI with a Logitech keyboard and a Holtek pointing device that reports positions, as KVM switches do (`--pointer mouse` for a Logitech mouse) | `lsusb` |
 | Power/clock | PSCI over SMC, SMCCC TRNG hardware RNG, PL031 RTC | `dmesg`, `/dev/rtc0` |
 | Memory map | not QEMU's `virt` layout | `/proc/iomem` |
@@ -43,6 +44,13 @@ Without it, machines stay as they were, so a suspended one resumes and Windows s
 guest sees "hypervisor", virtio, QEMU/VMware strings, a known virtual MAC OUI, `systemd-detect-virt` output, or lacks
 an RTC or hardware RNG, or if the kernel logged a stack trace or a firmware complaint. Under UEFI it also checks DMI,
 ACPI OEM IDs and the EFI vendor.
+
+## Shared folders on any system
+
+`--web-share <dir>` (or `--web-share-ro`) serves a folder to the guest at `http://10.0.2.2/`, or the router's address
+with `--stealth`, as a WebDAV folder. Windows (Map network drive), Linux (`dav://` in the file manager), BSD and macOS
+open it without extra drivers. Only the guest can reach it, and nothing outside the folder can be reached through it.
+Windows itself limits files fetched this way to 50 MB unless its `FileSizeLimitInBytes` setting is raised.
 
 ## Known residual tells
 
@@ -55,8 +63,10 @@ ACPI OEM IDs and the EFI vendor.
 - The SMBIOS identity is a Lenovo laptop, but the processor reports itself as Apple's. Real machines do not. Calling it a Mac instead would not help:
   no Apple-processor Mac starts through UEFI and ACPI.
 - Direct boot has no DMI or ACPI at all, which a physical PC would have; use the UEFI path.
-- Without `--gpu` there is no monitor EDID, and no `/dev/dri` on a kernel without `simpledrm` (Arch Linux ARM's has
-  none), so a Wayland desktop does not start.
+- Without `--gpu` or `--stealth` there is no monitor EDID, and no `/dev/dri` on a kernel without `simpledrm` (Arch
+  Linux ARM's has none), so a Wayland desktop does not start.
+- The USB display adapter takes pictures far faster than a real one could over USB 2.0, and Linux's older `udlfb`
+  driver logs that it could not use it (it is told no screen size fits, so that `udl` takes it).
 - Ping times and everything behind them are the Mac's network, but a traceroute shows one router and then silence.
 
 ## Regenerating the DSDT

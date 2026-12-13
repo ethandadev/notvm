@@ -258,7 +258,7 @@ struct MachineView: View {
             if machine.system != .windows {
                 Toggle("Hide that it is a virtual machine", isOn: flag(\.stealth))
                 if machine.hidden {
-                    Text("Turns off the graphics adapter, shared folder and memory give-back, which say they are virtual. A Linux desktop will not start without the adapter.")
+                    Text("Leaves out the devices that say they are virtual: 3D graphics, memory give-back and direct folder mounting. The screen becomes a USB display adapter, and the shared folder stays reachable over the network.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
