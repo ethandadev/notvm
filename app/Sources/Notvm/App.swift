@@ -15,14 +15,14 @@ struct NotvmApp: App {
                 .environment(library)
                 .environment(wifi)
                 .environment(bluetooth)
-                .frame(minWidth: 780, minHeight: 520)
+                .frame(minWidth: 780, minHeight: 600)
                 .onAppear { delegate.library = library }
                 .onOpenURL { url in if let link = MachineLink(url) { library.follow(link) } }
         }
         .defaultSize(width: 940, height: 660)
         .commands { MachineCommands(library: library) }
 
-        SwiftUI.Settings { SettingsView() }
+        SwiftUI.Settings { SettingsView().environment(library) }
 
         MenuBarExtra("notvm", systemImage: "notequal", isInserted: $menuBar) {
             MenuBarMenu().environment(library)
@@ -122,7 +122,11 @@ struct MachineCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .help) {
-            Button("Welcome to notvm") { NotificationCenter.default.post(name: .welcome, object: nil) }
+            Button("Welcome to notvm") {
+                // The welcome is a sheet on the main window, so there has to be one for it to open on.
+                openWindow(id: "main")
+                library.welcoming = true
+            }
         }
         CommandGroup(before: .toolbar) {
             Button("Command Palette…") {
@@ -208,7 +212,8 @@ struct MachineCommands: Commands {
 struct ContentView: View {
     @Environment(Library.self) private var library
     @AppStorage(Settings.onboarded) private var onboarded = false
-    @State private var welcoming = false
+    /// Set by the welcome's last button. The form opens only once the welcome has gone, as one sheet after another.
+    @State private var makeAfterWelcome = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -278,7 +283,7 @@ struct ContentView: View {
         .onAppear {
             library.showMainWindow = { openWindow(id: "main") }
             library.page = library.page ?? library.lastPage
-            welcoming = !onboarded
+            if !onboarded { library.welcoming = true }
         }
         .overlay {
             if library.showingPalette {
@@ -286,8 +291,14 @@ struct ContentView: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .welcome)) { _ in welcoming = true }
-        .sheet(isPresented: $welcoming) { OnboardingView() }
+        .sheet(isPresented: $library.welcoming, onDismiss: {
+            if makeAfterWelcome {
+                makeAfterWelcome = false
+                library.creating = true
+            }
+        }) {
+            OnboardingView(onMake: { makeAfterWelcome = true })
+        }
         .dropDestination(for: URL.self) { urls, _ in
             library.accept(urls)
         }
@@ -402,8 +413,4 @@ func symbol(_ system: Machine.System) -> String {
     case .linux: "terminal"
     case .custom: "cpu"
     }
-}
-
-extension Notification.Name {
-    static let welcome = Notification.Name("notvm.welcome")
 }

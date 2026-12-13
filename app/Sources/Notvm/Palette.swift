@@ -199,7 +199,7 @@ struct CommandPalette: View {
         app("bluetooth", String(localized: "Bluetooth"), "dot.radiowaves.left.and.right") { library.page = .bluetooth }
         app("settings", String(localized: "Settings…"), "gearshape") { openSettings() }
         app("welcome", String(localized: "Welcome to notvm"), "hand.wave") {
-            NotificationCenter.default.post(name: .welcome, object: nil)
+            library.welcoming = true
         }
         return commands
     }

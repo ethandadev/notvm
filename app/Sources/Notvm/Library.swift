@@ -46,6 +46,12 @@ final class Library {
     @ObservationIgnored var showMainWindow: (() -> Void)?
     /// The system the welcome was told, for the form that makes a machine.
     var preferredSystem: Machine.System = .linux
+    /// The installer the welcome was told, by its id, for the form that makes a machine. Kept only until that form has
+    /// read it, so that a later New Machine starts plain.
+    var preferredInstaller: String?
+    /// Whether the welcome is shown on the main window. Kept here, rather than sent as a one-off message, so that a
+    /// request made while the window is still being opened is there for it when it appears.
+    var welcoming = false
 
     /// What the window shows, and the sheets and questions that menus open.
     var page: Page? {
@@ -238,10 +244,20 @@ final class Library {
         }
     }
 
-    /// A machine with an empty disk of `gigabytes`, which takes up space only as it is written to.
-    func create(name: String, system: Machine.System, gigabytes: Int, installer: URL?) -> UUID? {
+    /// The installer the welcome chose, which only the first form after it is given.
+    func takePreferredInstaller() -> String? {
+        defer { preferredInstaller = nil }
+        return preferredInstaller
+    }
+
+    /// A machine with an empty disk of `gigabytes`, which takes up space only as it is written to. It passes for
+    /// `model`, one of `Model.all`; a macOS machine is a Mac whatever it is told.
+    func create(
+        name: String, system: Machine.System, gigabytes: Int, installer: URL?, model: String? = Settings.newModel
+    ) -> UUID? {
         var machine = Machine(name: name, system: system, disk: "")
         (machine.cpus, machine.memoryGB) = (Settings.newCPUs, Settings.newMemory)
+        if system != .macos, let model { machine.identity = Identity(model: model) }
         let disk = disks.appendingPathComponent("\(machine.id.uuidString).img")
         do {
             try FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)

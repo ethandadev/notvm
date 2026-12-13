@@ -46,7 +46,11 @@ struct NewMachineView: View {
         }
         .formStyle(.grouped)
         .frame(width: 460)
-        .onAppear { system = library.preferredSystem }
+        .onAppear {
+            system = library.preferredSystem
+            // As if picked here: the name, the size of the download and the button all follow.
+            if let id = library.takePreferredInstaller() { chosen.wrappedValue = id }
+        }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
