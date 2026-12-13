@@ -410,3 +410,29 @@ NOTVM_ARGS="--window --usb-image installer.iso --usb-image stick.img" ./scripts/
 
 Each file appears as a USB drive: an `.iso` as a read-only CD, anything else as a disk the guest can write. The
 firmware can boot from them, and no guest needs a driver beyond what it ships with.
+
+## Debugging the guest's kernel
+
+`--gdb <port>` lets GDB or LLDB debug the guest over GDB's remote protocol, on 127.0.0.1 only. Add `--gdb-wait` to
+hold the processors at power-on until a debugger lets them go, for the firmware or early boot.
+
+```sh
+NOTVM_ARGS="--gdb 1234" ./scripts/run-uefi.sh
+gdb vmlinux -ex 'target remote :1234'        # or: lldb, then  gdb-remote 1234
+```
+
+Boot Linux with `nokaslr` on its command line, or its addresses will not be those in `vmlinux`.
+
+Connecting stops every processor, and each is a thread (`info threads`, `thread 2`). The debugger sees x0 to x30, sp,
+pc, cpsr, the vector registers, fpsr and fpcr, and EL1's stack pointers, ELR, SPSR, ESR, FAR, VBAR, SCTLR, TCR, TTBR0,
+TTBR1, MAIR and TPIDR. Memory is read and written at virtual addresses through the current thread's page tables, or at
+physical ones after `monitor phys on` (`monitor phys off` goes back). Breakpoints are BRK instructions put into guest
+memory; `hbreak` and watchpoints are not supported. A step moves only the thread stepped, with its interrupts masked for
+that one instruction, while the others stay stopped. Ctrl-C stops the machine, `detach` (or quitting the debugger) takes
+the breakpoints out and lets it run on, and `kill` cuts its power. The guest's clock stands still while it is stopped,
+as it does while paused.
+
+While a debugger is attached, the guest's own debug exceptions come to notvm and are handed back to it: a BRK in the
+guest (a kernel `BUG()` or a program's breakpoint) still reaches the guest. The guest's own hardware breakpoints and
+single steps (a debugger inside the guest) are not dependable meanwhile. A machine with a debugger attached cannot be
+suspended, and one that is also paused from the app or `notvm ctl` runs on only when both let it go.

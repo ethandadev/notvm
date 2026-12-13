@@ -167,7 +167,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Fuzz testing of the device models
 - [ ] Sandboxing the VMM
 - [ ] Crash reports
-- [ ] GDB stub
+- [x] GDB stub (`--gdb <port>`: registers, memory, software breakpoints, stepping and Ctrl-C, tried with LLDB;
+  no hardware breakpoints or watchpoints yet)
 - [ ] CI boot tests
 - [ ] Benchmarks page against UTM and Fusion
 - [x] Signed releases and Homebrew install
