@@ -11,6 +11,7 @@ use notvm_core::bus::Bus;
 use notvm_core::fb::Framebuffer;
 use notvm_core::machine::{Boot, Machine};
 use notvm_core::mem::{self, GuestRam};
+use notvm_core::smbios::Draw;
 use notvm_devices::balloon;
 use notvm_devices::chipset::Quiet;
 use notvm_devices::e1000::E1000;
@@ -24,11 +25,13 @@ use notvm_devices::pl011::Pl011;
 use notvm_devices::tpm::libtpms::Libtpms;
 use notvm_devices::tpm::Tpm;
 use notvm_devices::usb_camera::UsbCamera;
+use notvm_devices::usb_display::UsbDisplay;
 use notvm_devices::usb_net::UsbNet;
 use notvm_devices::virtio_gpu::VirtioGpu;
 use notvm_devices::virtiofs;
 use notvm_devices::xhci::Xhci;
 use notvm_hv::{ffi::*, Gic, Vm};
+use notvm_net::dav::Dav;
 use notvm_net::nat::Nat;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -69,6 +72,8 @@ struct Args {
     camera: bool,
     /// A folder of the Mac for the guest, and whether it may only be read.
     share: Option<(String, bool)>,
+    /// A folder served to the guest over its network, and whether only to read.
+    web_share: Option<(String, bool)>,
     /// Devices of the Mac to give the guest, by vendor and product ID.
     usb_devices: Vec<(u16, u16)>,
     /// Where to record the guest's network traffic.
@@ -119,7 +124,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -182,6 +187,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         background: false,
         camera: false,
         share: None,
+        web_share: None,
         usb_devices: Vec::new(),
         usb_images: Vec::new(),
         pcap: None,
@@ -247,6 +253,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--camera" => a.camera = true,
             "--share" => a.share = Some((val(), false)),
             "--share-ro" => a.share = Some((val(), true)),
+            "--web-share" => a.web_share = Some((val(), false)),
+            "--web-share-ro" => a.web_share = Some((val(), true)),
             "--usb" => match val().as_str() {
                 "list" => list_usb(),
                 id => a.usb_devices.push(notvm_devices::libusb::parse_id(id).unwrap_or_else(|| refuse(&k))),
@@ -458,6 +466,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.disk.is_some() {
         pcie_irqs.push((boot::PCIE_NVME_DEV, boot::PCIE_NVME_SPI));
     }
+    let web_share = match &args.web_share {
+        Some(_) if !args.net => {
+            eprintln!("notvm: --web-share needs the network, which --no-net leaves out");
+            None
+        }
+        Some((dir, read_only)) => Some(Dav::start(dir.as_ref(), !read_only).map_err(|e| format!("{dir}: {e}"))?),
+        None => None,
+    };
+    if web_share.is_some() {
+        let gateway = args.stealth.map_or(std::net::Ipv4Addr::new(10, 0, 2, 2), |seed| stealth::lan(seed).gateway);
+        eprintln!("notvm: the shared folder is at http://{gateway}/ in the guest");
+    }
     if args.net && !args.usb_nic {
         pcie_irqs.push((boot::PCIE_NIC_DEV, boot::PCIE_NIC_SPI));
     }
@@ -580,6 +600,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
         forward(nic.nat(), &args.forwards);
         nic.nat().limit(args.net_down, args.net_up);
+        if let Some(dav) = &web_share {
+            nic.nat().share(dav.clone());
+        }
         if let Some(path) = &args.pcap {
             capture(nic.nat(), path)?;
         }
@@ -600,11 +623,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             forward(nic.nat(), &args.forwards);
             nic.nat().limit(args.net_down, args.net_up);
+            if let Some(dav) = &web_share {
+                nic.nat().share(dav.clone());
+            }
             if let Some(path) = &args.pcap {
                 capture(nic.nat(), path)?;
             }
             if !xhci.attach(Arc::new(nic)) {
                 return Err("no free USB port for the network adapter".into());
+            }
+        }
+        // In place of the adapter this leaves out: a display that is a real product, which Linux drives itself.
+        if let (Some(seed), Some(fb)) = (args.stealth, &screen) {
+            if !xhci.attach(Arc::new(UsbDisplay::new(fb.clone(), Draw(seed).next() >> 16))) {
+                return Err("no free USB port for the display adapter".into());
             }
         }
         if args.camera && !xhci.attach(Arc::new(UsbCamera::new())) {
