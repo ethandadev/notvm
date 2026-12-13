@@ -9,7 +9,8 @@ use crate::pkt::*;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
-use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,20 @@ struct Flow {
     st: Mutex<TcpState>,
     cv: Condvar,
     writer: Mutex<Option<TcpStream>>,
+    /// What the guest sent and is still to be written to the host: each connection has a thread for that, so that
+    /// one the other end is slow to read holds up nothing but itself.
+    upload: Mutex<Option<Sender<Upload>>>,
+    queued: Arc<AtomicUsize>,
+}
+
+/// Part of what the guest sent, to be written and then acknowledged.
+struct Upload {
+    data: Vec<u8>,
+    /// Nothing comes after this.
+    fin: bool,
+    /// The acknowledgement that writing it earns.
+    ack: (u32, u32),
+    need_ack: bool,
 }
 
 struct Inner {
@@ -90,6 +105,8 @@ const WINDOW_SHIFT: u8 = 4;
 /// The most sent to the guest without its acknowledgement. Some adapters and drivers hold acknowledgements back, so
 /// more than 64 KiB has to be on the way for a fast download.
 const MAX_IN_FLIGHT: u32 = 512 << 10;
+/// The most of one connection's upload held while the host has yet to take it. More than the guest's window.
+const UPLOAD_HELD: usize = 2 << 20;
 
 /// The window scale a SYN offers, from its options.
 fn offered_scale(mut options: &[u8]) -> Option<u8> {
@@ -577,6 +594,12 @@ impl Nat {
             }
         }
         let mut need_ack = !payload.is_empty();
+        let held = flow.queued.load(Ordering::Acquire);
+        if in_order && held > 0 && held + data.len() > UPLOAD_HELD {
+            // No room: it is as if this had not arrived, and the guest will send it again. An acknowledgement of what
+            // came before, repeated for every segment, would make it send all the faster.
+            (data, in_order, need_ack) = (&[], false, false);
+        }
         if in_order && !data.is_empty() {
             st.g_next = st.g_next.wrapping_add(data.len() as u32);
         }
@@ -593,40 +616,64 @@ impl Nat {
         let fin_rcvd_now = fin_in_order;
         drop(st);
 
-        if !data.is_empty() {
-            let failed = flow.writer.lock().unwrap().as_mut().is_some_and(|w| w.write_all(data).is_err());
-            if failed {
-                // The bytes are lost: the guest has to hear that the connection is broken, not that they arrived.
+        if !data.is_empty() || fin_rcvd_now {
+            let upload = Upload { data: data.to_vec(), fin: fin_rcvd_now, ack: (our_seq, g_next), need_ack };
+            self.upload(key, &flow, upload);
+        } else if need_ack {
+            self.emit_tcp(&key, our_seq, g_next, TCP_ACK, &[], &[]);
+        }
+        if done {
+            self.0.tcp.lock().unwrap().remove(&key);
+        }
+    }
+
+    /// Hand `upload` to the connection's writer, starting one with the first.
+    fn upload(&self, key: TcpKey, flow: &Flow, upload: Upload) {
+        let mut queue = flow.upload.lock().unwrap();
+        let queue = queue.get_or_insert_with(|| {
+            let (queue, uploads) = channel::<Upload>();
+            let stream = flow.writer.lock().unwrap().as_ref().and_then(|s| s.try_clone().ok());
+            let (me, queued) = (self.clone(), flow.queued.clone());
+            std::thread::spawn(move || me.tcp_writer(key, stream, uploads, &queued));
+            queue
+        });
+        flow.queued.fetch_add(upload.data.len(), Ordering::AcqRel);
+        let _ = queue.send(upload);
+    }
+
+    /// Guest -> host direction. Ends when the connection is forgotten and everything it sent is written.
+    fn tcp_writer(&self, key: TcpKey, mut stream: Option<TcpStream>, uploads: Receiver<Upload>, queued: &AtomicUsize) {
+        for Upload { data, fin, ack: (seq, g_next), need_ack } in uploads {
+            if !data.is_empty() && stream.as_mut().is_some_and(|w| w.write_all(&data).is_err()) {
+                // The bytes are lost: the guest has to hear that the connection is broken, not that all is well.
+                let Some(flow) = self.0.tcp.lock().unwrap().remove(&key) else { return };
                 flow.st.lock().unwrap().closed = true;
                 flow.cv.notify_all();
                 if let Some(w) = flow.writer.lock().unwrap().take() {
                     let _ = w.shutdown(Shutdown::Both);
                 }
-                self.0.tcp.lock().unwrap().remove(&key);
-                self.emit_tcp(&key, our_seq, g_next, TCP_RST | TCP_ACK, &[], &[]);
+                self.emit_tcp(&key, seq, g_next, TCP_RST | TCP_ACK, &[], &[]);
                 return;
             }
-        }
-        if fin_rcvd_now {
-            if let Some(w) = flow.writer.lock().unwrap().as_ref() {
-                let _ = w.shutdown(Shutdown::Write);
+            queued.fetch_sub(data.len(), Ordering::AcqRel);
+            if fin {
+                if let Some(w) = &stream {
+                    let _ = w.shutdown(Shutdown::Write);
+                }
             }
-        }
-        // Over the upload speed the acknowledgement waits, and the guest, with only so much it may send ahead of
-        // it, slows to match.
-        let wait = match self.0.up.get() {
-            Some(limit) if !data.is_empty() => limit.reserve(data.len(), Instant::now()),
-            _ => Duration::ZERO,
-        };
-        match self.0.later.get() {
-            Some(later) if !wait.is_zero() && !fin_rcvd_now => {
-                let _ = later.send((Instant::now() + wait, key, g_next));
+            // Over the upload speed the acknowledgement waits, and the guest, with only so much it may send ahead of
+            // it, slows to match.
+            let wait = match self.0.up.get() {
+                Some(limit) if !data.is_empty() => limit.reserve(data.len(), Instant::now()),
+                _ => Duration::ZERO,
+            };
+            match self.0.later.get() {
+                Some(later) if !wait.is_zero() && !fin => {
+                    let _ = later.send((Instant::now() + wait, key, g_next));
+                }
+                _ if need_ack => self.emit_tcp(&key, seq, g_next, TCP_ACK, &[], &[]),
+                _ => {}
             }
-            _ if need_ack => self.emit_tcp(&key, our_seq, g_next, TCP_ACK, &[], &[]),
-            _ => {}
-        }
-        if done {
-            self.0.tcp.lock().unwrap().remove(&key);
         }
     }
 
@@ -646,6 +693,8 @@ impl Nat {
             }),
             cv: Condvar::new(),
             writer: Mutex::new(None),
+            upload: Mutex::new(None),
+            queued: Arc::default(),
         });
         self.0.tcp.lock().unwrap().insert(key, flow.clone());
         let me = self.clone();
@@ -701,6 +750,8 @@ impl Nat {
             }),
             cv: Condvar::new(),
             writer: Mutex::new(stream.try_clone().ok()),
+            upload: Mutex::new(None),
+            queued: Arc::default(),
         });
         self.0.tcp.lock().unwrap().insert(key, flow.clone());
         let me = self.clone();
@@ -1084,6 +1135,26 @@ mod tests {
         assert_eq!(checksum(&from_far[14..34], 0), 0);
         nat.send_ip(lan.gateway, PROTO_ICMP, &[0; 8]);
         assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap()[22], 64);
+    }
+
+    #[test]
+    fn a_server_that_reads_nothing_does_not_hold_up_the_network() {
+        let (nat, rx) = setup();
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = server.local_addr().unwrap().port();
+        nat.handle(&tcp_from_guest(GW_IP, port, 1000, 0, TCP_SYN, &[]));
+        let (quiet, _) = server.accept().unwrap();
+        let syn_ack = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let isn = u32::from_be_bytes(syn_ack[38..42].try_into().unwrap());
+        std::thread::spawn(move || rx.into_iter().for_each(drop));
+        // Far more than the Mac's socket will hold.
+        let (chunk, started) = (vec![7u8; 32 << 10], Instant::now());
+        for n in 0..400u32 {
+            let seq = 1001 + n * chunk.len() as u32;
+            nat.handle(&tcp_from_guest(GW_IP, port, seq, isn + 1, TCP_ACK, &chunk));
+        }
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        drop(quiet);
     }
 
     #[test]
