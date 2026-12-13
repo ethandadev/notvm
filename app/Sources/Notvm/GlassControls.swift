@@ -303,7 +303,8 @@ private struct WelcomeGlass<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         if stillFrame {
             content.background {
-                shape.fill(.white.opacity(scheme == .dark ? 0.1 : 0.6))
+                // Nearly solid, because without the blur of real glass anything behind would show through.
+                shape.fill(scheme == .dark ? Color(white: 0.17).opacity(0.94) : Color.white.opacity(0.82))
                     .overlay(shape.stroke(.white.opacity(scheme == .dark ? 0.2 : 0.9), lineWidth: 1))
                     .shadow(color: .black.opacity(scheme == .dark ? 0.3 : 0.08), radius: 10, y: 4)
             }

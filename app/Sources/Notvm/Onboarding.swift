@@ -235,8 +235,8 @@ struct OnboardingView: View {
     private func station(for step: Step) -> LaptopPose {
         switch step {
         case .hello: LaptopPose(width: 280, x: 360, y: 326)
-        case .system: LaptopPose(width: 280, x: 360, y: 204)
-        case .disguise: LaptopPose(pitch: -8, yaw: 16, width: 205, x: 140, y: 250)
+        case .system: LaptopPose(width: 262, x: 360, y: 196)
+        case .disguise: LaptopPose(pitch: -8, yaw: 16, width: 194, x: 134, y: 250)
         case .suspend:
             // Shut, the laptop lies at the height of its keyboard and nearer, so it is placed higher to stay put.
             asleep
