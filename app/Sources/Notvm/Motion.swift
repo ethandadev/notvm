@@ -214,7 +214,10 @@ struct RisingHeadline: View {
 
     var body: some View {
         let risen = up || stillFrame
-        VStack(spacing: 0) {
+        // Set as tight as the website's headline, about 0.98 of the size from one line to the next, rather than the
+        // font's own 1.19. Each line keeps its whole height inside its own edge, so no letter of it is cut as it
+        // rises; the edges simply overlap.
+        VStack(spacing: -size * 0.21) {
             ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                 Text(line)
                     .font(.system(size: size, weight: .bold))
