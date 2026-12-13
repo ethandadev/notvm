@@ -140,8 +140,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Near-zero CPU when idle
 - [ ] Multiqueue I/O
 - [ ] I/O threads
-- [ ] Performance or efficiency cores per VM
-- [ ] Battery saver
+- [x] Performance or efficiency cores per VM (`--cores`; a CPU loop in the guest took 15.5 s on efficiency cores, 4.5 s otherwise)
+- [x] Battery saver (`--battery-saver`: efficiency cores on battery power; on AC power it changes nothing, and the switch is unit-tested but not tried on an unplugged Mac)
 - [x] Live stats
 
 ## App and CLI
@@ -166,7 +166,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 - [ ] Fuzz testing of the device models
 - [ ] Sandboxing the VMM
-- [x] Crash reports: a local text file in `~/Library/Logs/notvm`, offered by the app (nothing is sent)
+- [x] Crash reports: a local text file in `~/Library/Logs/notvm` (tried with a forced panic), offered by the app (the alert's button not tried on screen); nothing is sent
 - [ ] GDB stub
 - [ ] CI boot tests
 - [ ] Benchmarks page against UTM and Fusion
