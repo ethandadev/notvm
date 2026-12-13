@@ -113,6 +113,15 @@ fn initial_seq() -> u32 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()
 }
 
+/// How many routers away `ip` is made to seem.
+fn hops(ip: Ipv4Addr) -> u8 {
+    if ip.is_private() || ip.is_loopback() {
+        return 2;
+    }
+    let [a, b, c, _] = ip.octets();
+    8 + ((u32::from_be_bytes([0, a, b, c]).wrapping_mul(0x9e37_79b1) >> 24) % 9) as u8
+}
+
 /// The network the guest finds itself on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lan {
@@ -247,7 +256,16 @@ impl Nat {
     }
 
     fn send_ip(&self, src: Ipv4Addr, proto: u8, l4: &[u8]) {
-        self.send_frame(ETH_IPV4, &ipv4_packet(src, self.lan().guest, proto, l4));
+        let lan = self.lan();
+        let mut packet = ipv4_packet(src, lan.guest, proto, l4);
+        // A network of the guest's own has the internet behind it, and every router on the way takes one off.
+        if self.0.lan.get().is_some() && !lan.neighbour(src) {
+            packet[8] = 64 - hops(src);
+            packet[10..12].fill(0);
+            let sum = checksum(&packet[..20], 0);
+            packet[10..12].copy_from_slice(&sum.to_be_bytes());
+        }
+        self.send_frame(ETH_IPV4, &packet);
     }
 
     /// Take one Ethernet frame transmitted by the guest. This never waits: it is called by the guest's processors,
@@ -278,6 +296,7 @@ impl Nat {
         *self.0.guest_mac.lock().unwrap() = src_mac;
         match u16::from_be_bytes([frame[12], frame[13]]) {
             ETH_ARP => self.arp(frame),
+            ETH_IPV4 if self.expires(frame) => {}
             ETH_IPV4 => {
                 if let Some(ip) = parse_ipv4(frame) {
                     match ip.proto {
@@ -310,6 +329,28 @@ impl Nat {
         a.extend_from_slice(&f[22..28]); // target = requester
         a.extend_from_slice(&f[28..32]);
         self.send_frame(ETH_ARP, &a);
+    }
+
+    /// On a network of the guest's own, a packet with too little time to live stops on the way: the router says so
+    /// for the first hop, and the rest keep quiet, as many do. True if this one stops.
+    fn expires(&self, frame: &[u8]) -> bool {
+        let lan = self.lan();
+        if self.0.lan.get().is_none() || frame.len() < 34 || frame[12..14] != ETH_IPV4.to_be_bytes() {
+            return false;
+        }
+        let dst = Ipv4Addr::new(frame[30], frame[31], frame[32], frame[33]);
+        let (ttl, header) = (frame[22], usize::from(frame[14] & 15) * 4);
+        if dst.is_broadcast() || dst.is_multicast() || lan.neighbour(dst) || ttl >= hops(dst) {
+            return false;
+        }
+        if ttl == 1 {
+            let mut reply = vec![11, 0, 0, 0, 0, 0, 0, 0];
+            reply.extend_from_slice(&frame[14..frame.len().min(14 + header + 8)]);
+            let sum = checksum(&reply, 0);
+            reply[2..4].copy_from_slice(&sum.to_be_bytes());
+            self.send_ip(lan.gateway, PROTO_ICMP, &reply);
+        }
+        true
     }
 
     // ---- ICMP ----
@@ -1016,6 +1057,33 @@ mod tests {
         assert_eq!(b[20..24], [192, 168, 137, 1]);
         // Nothing of the usual network is left in it.
         assert!(!offer.windows(3).any(|w| w == [10, 0, 2]));
+    }
+
+    #[test]
+    fn the_internet_is_some_routers_away_on_a_network_of_its_own() {
+        let (nat, rx) = setup();
+        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23);
+        nat.set_lan(lan);
+        let far = Ipv4Addr::new(93, 184, 215, 14);
+        // The first hop of a traceroute is the router.
+        let mut probe =
+            eth_frame(GW_MAC, GMAC, ETH_IPV4, &ipv4_packet(lan.guest, far, PROTO_ICMP, &[8, 0, 0, 0, 0, 1, 0, 1]));
+        probe[22] = 1;
+        nat.handle(&probe);
+        let answer = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(answer[26..30], lan.gateway.octets());
+        assert_eq!(answer[34..36], [11, 0]);
+        assert_eq!(&answer[42..], &probe[14..42]);
+        assert_eq!(checksum(&answer[34..], 0), 0);
+        // What comes from far away has been through them; what comes from the router has not.
+        let hops = hops(far);
+        assert!((8..=16).contains(&hops));
+        nat.send_ip(far, PROTO_ICMP, &[0; 8]);
+        let from_far = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(from_far[22], 64 - hops);
+        assert_eq!(checksum(&from_far[14..34], 0), 0);
+        nat.send_ip(lan.gateway, PROTO_ICMP, &[0; 8]);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap()[22], 64);
     }
 
     #[test]
