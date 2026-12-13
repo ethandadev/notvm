@@ -35,11 +35,14 @@ pub fn seed(disk: Option<&Path>) -> io::Result<u64> {
     }
 }
 
-/// A home network of this machine's own: a router's address, its maker and the address it gave out.
+/// A home network of this machine's own: a router's address, its maker, the address it gave out, and its IPv6
+/// network's global ID.
 pub fn lan(seed: u64) -> Lan {
-    let [a, b, c, subnet, host, ..] = Draw(!seed).next().to_le_bytes();
+    let mut draw = Draw(!seed);
+    let [a, b, c, subnet, host, ..] = draw.next().to_le_bytes();
+    let [g0, g1, g2, g3, g4, ..] = draw.next().to_le_bytes();
     // TP-Link's. The third number stays clear of those that real routers come set to.
-    Lan::private([0x50, 0xc7, 0xbf, a, b, c], 80 + subnet % 100, 20 + host % 200)
+    Lan::private([0x50, 0xc7, 0xbf, a, b, c], 80 + subnet % 100, 20 + host % 200, [g0, g1, g2, g3, g4])
 }
 
 #[cfg(test)]
@@ -56,6 +59,11 @@ mod tests {
         assert_eq!(seed(Some(&disk)).unwrap(), first);
         assert_eq!(lan(first), lan(first));
         assert_ne!(lan(first), lan(first ^ 1));
+        // Over IPv6 too: a unique local network of its own, not the usual fd00:a::/64.
+        let (router6, other) = (lan(first).router6, lan(first ^ 1).router6);
+        assert_ne!(router6.segments()[..4], other.segments()[..4]);
+        assert_eq!(router6.octets()[0], 0xfd);
+        assert_ne!(router6.segments()[..4], notvm_net::nat::PREFIX6.segments()[..4]);
         assert_ne!(seed(None).unwrap(), seed(None).unwrap());
         fs::write(dir.join("disk.img.identity"), "not a number").unwrap();
         assert!(seed(Some(&disk)).is_err());
