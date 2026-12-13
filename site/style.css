@@ -144,7 +144,10 @@ main > section.wrap { padding-top: 150px; }
 .flip { border: 0; background: none; color: var(--blue); font-weight: 600; padding: 4px 0; }
 
 /* features */
-.features { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; margin-top: 40px; }
+/* one, two or three across; in two, a last tile on its own takes the whole row */
+.features { list-style: none; display: grid; gap: 14px; margin-top: 40px; }
+@media (min-width: 642px) { .features { grid-template-columns: repeat(2, 1fr); } .features li:last-child:nth-child(odd) { grid-column: 1 / -1; } }
+@media (min-width: 946px) { .features { grid-template-columns: repeat(3, 1fr); } .features li:last-child:nth-child(odd) { grid-column: auto; } }
 .features li { padding: 32px; }
 .features h3, .steps h3 { font-size: 1.45rem; letter-spacing: -.022em; margin-bottom: 8px; }
 .features p, .steps li p { color: var(--muted); }
