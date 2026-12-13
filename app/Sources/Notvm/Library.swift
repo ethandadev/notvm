@@ -29,6 +29,8 @@ final class Library {
     private(set) var busy: Set<UUID> = []
     var problem: String? {
         didSet {
+            // A report goes with the message it was set after, never with one that replaces it.
+            crashReport = nil
             guard let problem else { return }
             // Read with: log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
             // The words can hold file names, which the system keeps out of the log unless it is asked for them.
@@ -36,6 +38,9 @@ final class Library {
             showMainWindow?()
         }
     }
+    /// The report notvm wrote when the machine of `problem` crashed, to show in the Finder. Set it after `problem`,
+    /// which clears it.
+    var crashReport: URL?
     private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "library")
     /// Brings the main window back, which is where problems and questions are shown.
     @ObservationIgnored var showMainWindow: (() -> Void)?
@@ -1051,6 +1056,7 @@ final class Library {
             discard(machine)
             if !cut, status != 0 {
                 problem = String(localized: "\(machine.name) stopped with an error and was thrown away. \(why ?? "")")
+                crashReport = Self.crashReport(in: consoles[id] ?? "")
             }
             return
         }
@@ -1058,7 +1064,27 @@ final class Library {
         if status != 0 {
             let name = machines.first { $0.id == id }?.name ?? "The machine"
             problem = String(localized: "\(name) stopped with an error. ") + (why ?? String(localized: "Its console, at the bottom of its page, says why."))
+            crashReport = Self.crashReport(in: consoles[id] ?? "")
         }
+    }
+
+    /// Where notvm writes what it knows of a crash.
+    nonisolated static let crashReports = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/notvm")
+
+    /// The crash report a machine's own notvm wrote, from the line it printed on its console: reports are named
+    /// after the disk, which another machine's can share. Only a file among the reports that is there counts, as the
+    /// system in the machine prints on the same console.
+    nonisolated static func crashReport(in console: String, folder: URL = crashReports) -> URL? {
+        let notice = "[notvm] a crash report is in "
+        guard let line = console.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix(notice) }) else {
+            return nil
+        }
+        let report = URL(fileURLWithPath: String(line.dropFirst(notice.count))).standardizedFileURL
+        guard report.deletingLastPathComponent().path == folder.standardizedFileURL.path,
+              report.pathExtension == "txt",
+              FileManager.default.fileExists(atPath: report.path) else { return nil }
+        return report
     }
 
     /// What notvm last said of its own trouble, in the app's words where it names an option.

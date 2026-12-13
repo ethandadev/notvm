@@ -74,6 +74,7 @@ pub fn enter(disk: Option<&Path>, disposable: bool) {
         })
     });
     let code = supervise(|| {
+        // A VMM that writes a crash report says where on the console it shares with this process.
         let status = std::env::current_exe().and_then(|exe| {
             let mut child = Command::new(exe);
             child.args(std::env::args_os().skip(1)).env(VMM_ENV, std::process::id().to_string());

@@ -106,6 +106,25 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(args.contains("--background"))
 }
 
+@Test func theCoresAndTheBatterySaverReachTheCommandLine() throws {
+    var machine = Machine(name: "m", system: .linux, disk: "d")
+    #expect(!arguments(machine).contains("--cores"))
+    #expect(!arguments(machine).contains("--battery-saver"))
+    machine.cores = .any
+    #expect(!arguments(machine).contains("--cores"))
+    machine.cores = .efficiency
+    var args = arguments(machine)
+    #expect(args.firstIndex(of: "--cores").map { args[$0 + 1] } == "efficiency")
+    machine.cores = .performance
+    machine.batterySaver = true
+    args = arguments(machine)
+    #expect(args.firstIndex(of: "--cores").map { args[$0 + 1] } == "performance")
+    #expect(args.contains("--battery-saver"))
+    // A list saved before these settings existed still reads.
+    let old = try JSONDecoder().decode(Machine.self, from: Data(#"{"id":"\#(UUID().uuidString)","name":"o","system":"Linux","disk":"o.img","cpus":2,"memoryGB":4,"width":1920,"height":1200,"sound":true,"graphics":true,"acceleration":false}"#.utf8))
+    #expect(old.cores == nil && old.batterySaver == nil)
+}
+
 @Test func developerOptionsComeLast() {
     var machine = Machine(name: "l", system: .linux, disk: "l.img")
     machine.advanced.forward = "2222:22, 8080:80"
@@ -516,4 +535,45 @@ private func arguments(_ machine: Machine) -> [String] {
     let other = dir.appendingPathComponent("other.notvm")
     try Data("not a machine".utf8).write(to: other)
     #expect(await library.importMachine(from: other) == nil)
+}
+
+@Test @MainActor func aCrashReportIsOfferedOnlyWithTheMessageItCameWith() {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reports-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    // A library of its own, so that nothing of the user's is read.
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    library.problem = "A stopped with an error."
+    library.crashReport = URL(fileURLWithPath: "/reports/a-2026-12-13-101500.txt")
+    // Another message before the first is dismissed: the report of the first is not offered with it.
+    library.problem = "Could not start B."
+    #expect(library.crashReport == nil)
+    library.problem = "A stopped with an error."
+    library.crashReport = URL(fileURLWithPath: "/reports/a-2026-12-13-101500.txt")
+    library.problem = nil
+    #expect(library.crashReport == nil)
+}
+
+@Test func theCrashReportShownIsTheOneTheMachineSaidItWrote() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notvm-reports-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func report(_ name: String) throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        try Data("report".utf8).write(to: url)
+        return url
+    }
+    // Another machine, whose disk's name begins with this one's, crashed while this one ran: its report is not this
+    // machine's, though it is newer and its name fits.
+    _ = try report("ubuntu-server-2026-12-13-101500.txt")
+    #expect(Library.crashReport(in: "booting\nnotvm: the disk is busy\n", folder: folder) == nil)
+    // This machine says which is its own, the last it said counting.
+    let first = try report("ubuntu-2026-12-13-101400.txt")
+    let own = try report("ubuntu-2026-12-13-101600.txt")
+    let console = "[notvm] a crash report is in \(first.path)\nresetting\n[notvm] a crash report is in \(own.path)\n"
+    #expect(Library.crashReport(in: console, folder: folder)?.lastPathComponent == own.lastPathComponent)
+    // Lines the guest could print about files elsewhere, or that are not there, are not believed.
+    #expect(Library.crashReport(in: "[notvm] a crash report is in /etc/hosts\n", folder: folder) == nil)
+    let gone = folder.appendingPathComponent("ubuntu-2026-12-13-101700.txt").path
+    #expect(Library.crashReport(in: "[notvm] a crash report is in \(gone)\n", folder: folder) == nil)
 }

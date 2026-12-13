@@ -41,7 +41,9 @@ pub fn new(
     let (pci, shared, doorbell) = VirtioPci::new(device, ram, line);
     // File access can take long, so it runs off the vCPU thread that rang the doorbell.
     std::thread::spawn(move || {
+        let mut cores = notvm_core::cores::Follow::new(notvm_core::cores::Role::Worker);
         while let Ok(work) = doorbell.recv() {
+            cores.keep_up();
             let Work::Queue(q) = work else {
                 server.lock().unwrap().reset();
                 continue;

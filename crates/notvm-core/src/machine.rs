@@ -59,9 +59,6 @@ extern "C" {
     fn mach_absolute_time() -> u64;
 }
 
-/// Set before a machine runs, to run it at low priority.
-pub static BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 pub struct Machine {
     pub bus: Bus,
     /// For reading the guest's page tables and instructions (see [`crate::emulate`]).
@@ -179,15 +176,23 @@ impl Machine {
     /// Create all vCPU threads (in order, so GIC redistributors line up) and boot CPU 0, or set them all going where
     /// they were. Returns when the last processor has stopped, or at once if a saved state is refused.
     pub fn run(self: Arc<Self>, ncpus: u32, boot: Boot) -> Result<(), String> {
-        let mut handles = Vec::new();
+        // Each processor's thread holds a sender until it ends. Waiting for them on a channel rather than joining
+        // them matters: a thread being joined takes on the class of the one joining it, which would put a processor
+        // meant for the efficiency cores back on the performance ones (see `cores`).
+        let (running, stopped) = channel::<()>();
         for idx in 0..ncpus {
             let (tx, rx) = channel::<Start>();
             let (ready_tx, ready_rx) = channel::<()>();
             self.starters.lock().unwrap().push(Some(tx));
             let m = self.clone();
-            handles.push(std::thread::spawn(move || m.vcpu_thread(idx, rx, ready_tx)));
+            let running = running.clone();
+            std::thread::spawn(move || {
+                m.vcpu_thread(idx, rx, ready_tx);
+                drop(running);
+            });
             ready_rx.recv().expect("vcpu failed to initialise");
         }
+        drop(running);
         match boot {
             Boot::Fresh { entry, x0 } => {
                 self.cpu_on(0, entry, x0);
@@ -212,9 +217,8 @@ impl Machine {
                 }
             }
         }
-        for h in handles {
-            let _ = h.join();
-        }
+        // Ends when every thread has dropped its sender.
+        while stopped.recv().is_ok() {}
         Ok(())
     }
 
@@ -247,14 +251,11 @@ impl Machine {
     }
 
     fn vcpu_thread(self: Arc<Self>, idx: u32, start: Receiver<Start>, ready: Sender<()>) {
-        // Run vCPU threads on the performance cores, unless the machine is to stay out of the way of the Mac.
-        let class = if BACKGROUND.load(Ordering::Relaxed) {
-            libc::qos_class_t::QOS_CLASS_UTILITY
-        } else {
-            libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE
-        };
-        unsafe { libc::pthread_set_qos_class_self_np(class, 0) };
+        // On the cores asked for (see `cores`): by default the performance ones, unless the machine is to stay out of
+        // the way of the Mac.
+        let mut cores = crate::cores::Follow::new(crate::cores::Role::Processor);
         let vcpu = Vcpu::new().expect("hv_vcpu_create");
+        crate::crash::running(vcpu.id());
         vcpu.set_sys_reg(HV_SYS_REG_MPIDR_EL1, idx as u64).expect("set MPIDR");
         // Present a real Apple core identity (implementer 0x61, part 0x039 = M2 Max "Avalanche") instead of part 0.
         let _ = vcpu.set_sys_reg(HV_SYS_REG_MIDR_EL1, 0x610f_0390);
@@ -290,7 +291,7 @@ impl Machine {
                 }
                 Start::Carry(state) => state.write(&vcpu).expect("put the processor back as it was"),
             }
-            self.run_loop(&vcpu, idx);
+            self.run_loop(&vcpu, idx, &mut cores);
             // The guest powered this core off (CPU_OFF): park the thread until the next CPU_ON.
             let (tx, rx) = channel();
             self.starters.lock().unwrap()[idx as usize] = Some(tx);
@@ -298,10 +299,11 @@ impl Machine {
         }
     }
 
-    fn run_loop(&self, vcpu: &Vcpu, idx: u32) {
+    fn run_loop(&self, vcpu: &Vcpu, idx: u32, cores: &mut crate::cores::Follow) {
         let mut idle_streak = 0u32;
         let mut offset = 0;
         loop {
+            cores.keep_up();
             let mut handed_in = false;
             while self.pause.is_held() {
                 if !handed_in && self.capture.load(Ordering::Acquire) {
@@ -389,10 +391,12 @@ impl Machine {
                 0x24 => self.mmio(vcpu, idx, &exit.exception),
                 ec => {
                     let pc = vcpu.get_reg(HV_REG_PC).unwrap_or(0);
-                    eprintln!(
+                    let problem = format!(
                         "cpu{idx}: unhandled exception class 0x{ec:x} esr=0x{esr:x} pc=0x{pc:x} far=0x{:x}",
                         exit.exception.virtual_address
                     );
+                    eprintln!("{problem}");
+                    crate::crash::fault(&problem, vcpu.id());
                     self.end();
                     std::process::exit(1);
                 }

@@ -346,7 +346,9 @@ fn perform(job: &mut Job, dci: usize, cancelled: &dyn Fn() -> bool) -> Outcome {
 }
 
 fn run(inner: Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, slot: usize, dci: usize) {
+    let mut cores = notvm_core::cores::Follow::new(notvm_core::cores::Role::Worker);
     while rung.recv().is_ok() {
+        cores.keep_up();
         loop {
             let Some(inner) = inner.upgrade() else { return };
             let (began, job) = {
