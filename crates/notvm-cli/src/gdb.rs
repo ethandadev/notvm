@@ -320,8 +320,10 @@ impl Session {
             let written = t.write(self.current, address, data, self.physical);
             return reply(if written == len { OK } else { FAULT });
         }
-        let text = String::from_utf8_lossy(packet);
-        let text = text.as_ref();
+        // Every other packet is ASCII, and splitting what is not could cut a character in two.
+        let Some(text) = packet.is_ascii().then(|| std::str::from_utf8(packet).ok()).flatten() else {
+            return reply("");
+        };
         let (kind, rest) = text.split_at(text.len().min(1));
         match kind {
             "?" => reply(self.stop_reply()),
@@ -902,6 +904,18 @@ mod tests {
         assert_eq!(ask(&mut s, &mut t, "D"), "Detach");
         assert_eq!(ask(&mut s, &mut t, "k"), "Kill");
         assert_eq!(ask(&mut s, &mut t, "vMustReplyEmpty"), "");
+    }
+
+    #[test]
+    fn a_packet_that_is_not_ascii_is_not_understood() {
+        let mut t = Fake { regs: registers(), memory: vec![0; 0x10000], ..Fake::default() };
+        let mut s = Session::new(Stop { cpu: 0, why: Why::Interrupted });
+        // A byte that is not UTF-8, which would be read as the three bytes of U+FFFD, and a character of two bytes.
+        assert_eq!(s.handle(&mut t, b"\xff"), reply(""));
+        assert_eq!(s.handle(&mut t, "é".as_bytes()), reply(""));
+        assert_eq!(s.handle(&mut t, "Hé".as_bytes()), reply(""));
+        assert_eq!(s.handle(&mut t, b"H\xc3"), reply(""));
+        assert_eq!(ask(&mut s, &mut t, "Hg1"), "OK");
     }
 
     #[test]
