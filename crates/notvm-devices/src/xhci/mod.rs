@@ -25,6 +25,9 @@ const USB2_PORTS: usize = 6;
 const USB3_PORTS: usize = 4;
 pub const NPORTS: usize = USB2_PORTS + USB3_PORTS;
 const NSLOTS: usize = 16;
+/// The sizes of a device context and an input context, of 32-byte contexts.
+const DEVICE_CONTEXT: usize = 32 * 32;
+const INPUT_CONTEXT: usize = 33 * 32;
 
 const TRB_NORMAL: u32 = 1;
 const TRB_SETUP: u32 = 2;
@@ -503,8 +506,15 @@ impl Inner {
         }
     }
 
+    /// The slot's output device context, or 0 if it is not all in memory: the guest chooses where it is, and the
+    /// places of its parts are added to that.
     fn out_ctx(&self, slot: usize) -> u64 {
-        self.mread64(self.dcbaap + 8 * slot as u64) & !0x3f
+        let out = self.mread64(self.dcbaap.wrapping_add(8 * slot as u64)) & !0x3f;
+        if self.ram.contains(out, DEVICE_CONTEXT) {
+            out
+        } else {
+            0
+        }
     }
 
     fn exec_command(&mut self, ty: u32, d: &[u32; 4], slot: usize) -> (u32, usize) {
@@ -526,6 +536,11 @@ impl Inner {
             return (CC_SLOT_NOT_ENABLED, slot);
         }
         let inp = param & !0xf;
+        // Configure Endpoint with Deconfigure set ignores the input context, and FreeBSD passes 0 for it.
+        let needs_input = ty == 11 || ty == 13 || (ty == 12 && d[3] >> 9 & 1 == 0);
+        if needs_input && !self.ram.contains(inp, INPUT_CONTEXT) {
+            return (CC_TRB_ERROR, slot);
+        }
         let out = self.out_ctx(slot);
         let code = match ty {
             10 => {
@@ -693,7 +708,7 @@ impl Inner {
             return;
         }
         // Bytes moved since the last Event Data TRB, and whether that was fewer than asked.
-        let (mut moved, mut cut) = (0, false);
+        let (mut moved, mut cut) = (0u32, false);
         for _ in 0..RING_MOST {
             let Some((addr, d)) = self.fetch(&mut ring) else { break };
             let ioc = d[3] & (1 << 5) != 0;
@@ -736,7 +751,8 @@ impl Inner {
                         }
                     }
                     let short = n < len;
-                    (moved, cut) = (moved + n as u32, cut || short);
+                    // A ring linked back on itself is walked RING_MOST times, which would carry this past u32.
+                    (moved, cut) = (moved.saturating_add(n as u32), cut || short);
                     if short && d[3] & (1 << 2) != 0 {
                         self.xfer_event(addr, CC_SHORT, (len - n) as u32, 1, slot, false);
                     } else if ioc {
@@ -761,6 +777,8 @@ impl Inner {
                 TRB_EVDATA => {
                     if ioc {
                         let code = if cut { CC_SHORT } else { CC_SUCCESS };
+                        // The length field has 24 bits; more would spill into the completion code.
+                        let moved = moved.min(0xff_ffff);
                         self.xfer_event(d[0] as u64 | (d[1] as u64) << 32, code, moved, 1, slot, true);
                     }
                     moved = 0;
@@ -1271,6 +1289,48 @@ mod tests {
         assert_eq!(get(&ram, rep + 2) & 0xff, 4, "usage 'a' in report byte 2");
     }
 
+    /// FreeBSD deconfigures a device with Configure Endpoint, Deconfigure set and no input context at all.
+    #[test]
+    fn deconfigure_needs_no_input_context() {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let (mut x, _input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        let [dcbaa, cmd, ev, erst, inp, out, ep0, ring3] = [1, 2, 3, 4, 5, 6, 7, 8].map(|n| BASE + n * 0x1000);
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        x.bar_write(0, OP + 0x18, 8, cmd | 1);
+        put(&ram, erst, &[ev as u32, (ev >> 32) as u32, 64, 0]);
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, ev);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP, 4, 1 | 4);
+        put(&ram, cmd, &[0, 0, 0, 9 << 10 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        // Slot 1 on the keyboard's port, with its interrupt-IN endpoint configured.
+        put(&ram, dcbaa + 8, &[out as u32, (out >> 32) as u32]);
+        put(&ram, inp, &[0, 3]);
+        put(&ram, inp + 0x24, &[1 << 16]);
+        put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, (ep0 >> 32) as u32]);
+        put(&ram, cmd + 16, &[inp as u32, (inp >> 32) as u32, 0, 11 << 10 | 1 << 24 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        put(&ram, inp, &[0, 1 | 1 << 3]);
+        put(&ram, inp + 0x20 * 4, &[0, 7 << 3, ring3 as u32 | 1, (ring3 >> 32) as u32]);
+        put(&ram, cmd + 32, &[inp as u32, (inp >> 32) as u32, 0, 12 << 10 | 1 << 24 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        assert!(x.inner.lock().unwrap().slots[1].eps[3].valid, "endpoint configured");
+        // Deconfigure, with an input context pointer of 0.
+        put(&ram, cmd + 48, &[0, 0, 0, 12 << 10 | 1 << 24 | 1 << 9 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        let done = (0..64)
+            .map(|i| ev + 16 * i)
+            .find(|&a| {
+                get(&ram, a + 12) & 1 == 1
+                    && get(&ram, a + 12) >> 10 & 63 == EV_CMD
+                    && get(&ram, a) == (cmd + 48) as u32
+            })
+            .expect("command completion");
+        assert_eq!(get(&ram, done + 8) >> 24, CC_SUCCESS);
+        assert!(!x.inner.lock().unwrap().slots[1].eps[3].valid, "endpoint deconfigured");
+    }
+
     use host::{Outcome, Speed};
     use std::time::Duration;
 
@@ -1498,6 +1558,47 @@ mod tests {
         }
     }
 
+    /// Data stages that add up to more than the length field holds, or more than u32 does on a ring that loops.
+    #[test]
+    fn bytes_moved_on_the_control_ring_do_not_overflow() {
+        const ED: u32 = TRB_EVDATA << 10 | 1 << 5 | 1;
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let (mut x, _input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        let at = |n: u64| BASE + 0x1000 * n;
+        let (dcbaa, cmd, ev, erst, inp, buf) = (at(1), at(2), at(3), at(4), at(5), at(6));
+        let (out1, looped, out2, long) = (at(7), at(8), at(9), at(16));
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        x.bar_write(0, OP + 0x18, 8, cmd | 1);
+        put(&ram, erst, &[ev as u32, (ev >> 32) as u32, 64, 0]);
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, ev);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP, 4, 1 | 4);
+        // Slot 1 on the keyboard's port, slot 2 on the pointer's.
+        let mut next = cmd;
+        for (slot, port, out, ep0) in [(1u64, 1u32, out1, looped), (2, 2, out2, long)] {
+            put(&ram, next, &[0, 0, 0, 9 << 10 | 1]);
+            put(&ram, dcbaa + 8 * slot, &[out as u32, (out >> 32) as u32]);
+            put(&ram, inp, &[0, 3]);
+            put(&ram, inp + 0x24, &[port << 16]);
+            put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, (ep0 >> 32) as u32]);
+            put(&ram, next + 16, &[inp as u32, (inp >> 32) as u32, 0, 11 << 10 | (slot as u32) << 24 | 1]);
+            next += 32;
+            x.bar_write(0, DB, 4, 0);
+        }
+        // A full-length data TRB and a link back to it, walked until the controller gives up on the ring.
+        put(&ram, looped, &[buf as u32, (buf >> 32) as u32, 0x1ffff, 3 << 10 | 1]);
+        put(&ram, looped + 16, &[looped as u32, (looped >> 32) as u32, 0, TRB_LINK << 10 | 1]);
+        x.bar_write(0, DB + 4, 4, 1);
+        // 384 of them, 0x2fffe80 bytes in all, then an Event Data TRB: its length is all ones, its code untouched.
+        for i in 0..384 {
+            put(&ram, long + 16 * i, &[buf as u32, (buf >> 32) as u32, 0x1ffff, 3 << 10 | 1]);
+        }
+        put(&ram, long + 16 * 384, &[0x777, 0, 0, ED]);
+        x.bar_write(0, DB + 8, 4, 1);
+        assert_eq!(transfer_event(&ram, ev, 0x777), (CC_SUCCESS, 0xff_ffff, true));
+    }
+
     #[test]
     fn survives_anything_the_guest_does() {
         use crate::fuzz::Rng;
@@ -1523,6 +1624,236 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A device that refuses every request, and counts them.
+    struct Refusing(std::sync::atomic::AtomicUsize);
+
+    impl HostDevice for Refusing {
+        fn speed(&self) -> Speed {
+            Speed::High
+        }
+        fn control(&self, _: [u8; 8], _: &mut [u8]) -> Outcome {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Outcome::Stall
+        }
+        fn transfer(&self, _: u8, _: bool, _: &mut [u8], _: &dyn Fn() -> bool) -> Outcome {
+            self.control([0; 8], &mut [])
+        }
+    }
+
+    /// A stall halts the endpoint until the guest resets it, even where the guest has taken its context away.
+    #[test]
+    fn a_stalled_request_is_not_made_again_and_again() {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let (mut x, _input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        let device = Arc::new(Refusing(Default::default()));
+        assert!(x.attach(device.clone()));
+        let [dcbaa, cmd, ev, erst, inp, out, ep0] = [1, 2, 3, 4, 5, 6, 7].map(|n| BASE + n * 0x1000);
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        x.bar_write(0, OP + 0x18, 8, cmd | 1);
+        put(&ram, erst, &[ev as u32, (ev >> 32) as u32, 64, 0]);
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, ev);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP, 4, 1 | 4);
+        put(&ram, cmd, &[0, 0, 0, 9 << 10 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        put(&ram, dcbaa + 8, &[out as u32, (out >> 32) as u32]);
+        put(&ram, inp, &[0, 3]);
+        put(&ram, inp + 0x24, &[3 << 16]);
+        put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, (ep0 >> 32) as u32]);
+        put(&ram, cmd + 16, &[inp as u32, (inp >> 32) as u32, 0, 11 << 10 | 1 << 24 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        assert_eq!(get(&ram, out + 12) >> 27, 2, "slot addressed");
+        // The context is gone from where it was.
+        put(&ram, dcbaa + 8, &[0, 0]);
+        put(&ram, ep0, &[0x0100_0680, 18 << 16, 8, 2 << 10 | 1 << 6 | 3 << 16 | 1]);
+        put(&ram, ep0 + 16, &[ev as u32, (ev >> 32) as u32, 18, 3 << 10 | 1 << 16 | 1]);
+        put(&ram, ep0 + 32, &[0, 0, 0, 4 << 10 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 1);
+        // The request is made on a thread of its own, which a busy machine may not run for a while.
+        let made = || device.0.load(std::sync::atomic::Ordering::SeqCst);
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while made() == 0 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(made(), 1);
+        // And once it is over, it is not made again.
+        assert!(x.settle(Duration::from_secs(10)), "the endpoint goes quiet");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(made(), 1);
+    }
+
+    /// A device of the host's that does whatever it likes: moves some bytes, more than asked, or none, stalls, fails.
+    struct Fickle(u64);
+
+    impl Fickle {
+        /// What to do is drawn from the request itself, not from the order requests arrive in from the endpoints'
+        /// threads, so that a seed that fails fails again.
+        fn outcome(&self, request: &[u8], data: &mut [u8]) -> Outcome {
+            let words = request.iter().chain(data.iter()).map(|&b| b as u64).chain([data.len() as u64]);
+            let hash = words.fold(self.0, |h, w| (h ^ w).wrapping_mul(0x100_0000_01b3));
+            let mut rng = crate::fuzz::Rng::new(hash);
+            data.iter_mut().for_each(|b| *b = rng.below(256) as u8);
+            match rng.below(4) {
+                0 => Outcome::Stall,
+                1 => Outcome::Failed,
+                _ => Outcome::Done(rng.below(data.len() as u64 + 16) as usize),
+            }
+        }
+    }
+
+    impl HostDevice for Fickle {
+        fn speed(&self) -> Speed {
+            Speed::High
+        }
+        fn control(&self, setup: [u8; 8], data: &mut [u8]) -> Outcome {
+            self.outcome(&setup, data)
+        }
+        fn transfer(&self, endpoint: u8, interrupt: bool, data: &mut [u8], _: &dyn Fn() -> bool) -> Outcome {
+            self.outcome(&[endpoint, interrupt as u8], data)
+        }
+    }
+
+    /// Commands and transfers that make sense, mostly, with contexts, rings and buffers that may not.
+    #[test]
+    fn survives_any_command_or_transfer() {
+        use crate::fuzz::{Rng, BASE};
+        // Where things go: the controller's own structures at the start of memory, then rings, then contexts.
+        let (dcbaa, cmd, erst, ev) = (BASE, BASE + 0x1000, BASE + 0x2000, BASE + 0x3000);
+        fn ring(k: u64) -> u64 {
+            BASE + 0x4000 + k * 0x1000
+        }
+        const RINGS: u64 = 8;
+        fn context(k: u64) -> u64 {
+            BASE + 0x10000 + k * 0x1000
+        }
+        const CMD_TRBS: u64 = 255;
+        // The threads of the host's device still run as they are scheduled: name the seed of a failure.
+        struct Seed(u64);
+        impl Drop for Seed {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    eprintln!("survives_any_command_or_transfer failed with seed {}", self.0);
+                }
+            }
+        }
+        for seed in 0..100 {
+            let _seed = Seed(seed);
+            let mut rng = Rng::new(seed);
+            let ram = rng.ram();
+            let (mut x, input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+            if seed % 2 == 1 {
+                assert!(x.attach(Arc::new(Fickle(seed))));
+            }
+            // A place: in memory and where it belongs, mostly; anywhere at all now and then.
+            let somewhere = |rng: &mut Rng, usual: fn(u64) -> u64, n: u64| {
+                if rng.below(8) == 0 {
+                    rng.value()
+                } else {
+                    usual(rng.below(n))
+                }
+            };
+            for slot in 0..=NSLOTS as u64 {
+                let at = somewhere(&mut rng, context, 16);
+                put(&ram, dcbaa + 8 * slot, &[at as u32, (at >> 32) as u32]);
+            }
+            put(&ram, erst, &[ev as u32, 0, 64, 0]);
+            x.bar_write(0, OP + 0x30, 8, dcbaa);
+            x.bar_write(0, OP + 0x18, 8, cmd | 1);
+            x.bar_write(0, 0x2028, 4, 1 + rng.below(2));
+            x.bar_write(0, 0x2038, 8, ev);
+            x.bar_write(0, 0x2030, 8, erst);
+            x.bar_write(0, OP, 4, 1 | 4);
+            let (mut next, mut cycle) = (0, 1);
+            for _ in 0..150 {
+                match rng.below(8) {
+                    // A command.
+                    0..=2 => {
+                        let kinds = [9, 9, 10, 11, 11, 12, 12, 13, 14, 15, 16, 17, 23, rng.below(64) as u32];
+                        let kind = kinds[rng.below(kinds.len() as u64) as usize];
+                        let inp = somewhere(&mut rng, context, 16);
+                        let param = if kind == 16 { somewhere(&mut rng, ring, RINGS) } else { inp };
+                        // An input context to go with it: which contexts it adds, its port, its rings.
+                        if kind == 11 || kind == 12 || kind == 13 {
+                            let (drop, add) = (rng.next() as u32 & !3, rng.next() as u32 | (rng.below(2) as u32) << 1);
+                            let port = if rng.below(4) == 0 { rng.below(256) } else { 1 + rng.below(NPORTS as u64) };
+                            if ram.contains(inp, 0x420) {
+                                put(&ram, inp, &[drop, add]);
+                                put(&ram, inp + 0x24, &[(port as u32) << 16]);
+                                for dci in 1..32 {
+                                    let at = somewhere(&mut rng, ring, RINGS) | rng.below(2);
+                                    let kind = rng.below(8) as u32;
+                                    put(
+                                        &ram,
+                                        inp + 0x20 * (dci + 1),
+                                        &[0, kind << 3 | 64 << 16, at as u32, (at >> 32) as u32],
+                                    );
+                                }
+                            }
+                        }
+                        // Mostly one of the first few, which are the ones enabled.
+                        let slot = match rng.below(8) {
+                            0 => rng.below(256),
+                            1 => 1 + rng.below(NSLOTS as u64),
+                            _ => 1 + rng.below(4),
+                        } as u32;
+                        let flags = (rng.below(2) as u32) << 9 | (rng.below(32) as u32) << 16;
+                        let words = [param as u32, (param >> 32) as u32, 0, kind << 10 | slot << 24 | flags | cycle];
+                        put(&ram, cmd + 16 * next, &words);
+                        next += 1;
+                        // Round again at the end, by a link that toggles the cycle.
+                        if next == CMD_TRBS {
+                            put(&ram, cmd + 16 * next, &[cmd as u32, 0, 0, TRB_LINK << 10 | 2 | cycle]);
+                            (next, cycle) = (0, cycle ^ 1);
+                        }
+                        x.bar_write(0, DB, 4, 0);
+                    }
+                    // A ring of transfers, and its doorbell.
+                    3..=5 => {
+                        let at = ring(rng.below(RINGS));
+                        let kinds = [TRB_NORMAL, TRB_SETUP, TRB_DATA, TRB_STATUS, TRB_EVDATA, TRB_LINK, 8, 0];
+                        for i in 0..rng.below(256) {
+                            let kind = kinds[rng.below(kinds.len() as u64) as usize];
+                            let kind = if kind == 0 { rng.below(64) as u32 } else { kind };
+                            let pointer = match kind {
+                                TRB_LINK => somewhere(&mut rng, ring, RINGS),
+                                TRB_SETUP => rng.next() & !0xffff_0000_0000_0000 | rng.below(64) << 48,
+                                _ => rng.value(),
+                            };
+                            let length = if rng.below(8) == 0 { rng.next() as u32 } else { rng.below(80) as u32 };
+                            let flags = rng.next() as u32 & (1 << 2 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 16 | 3 << 16 | 2);
+                            let cycle = if rng.below(16) == 0 { 0 } else { 1 };
+                            put(
+                                &ram,
+                                at + 16 * i,
+                                &[pointer as u32, (pointer >> 32) as u32, length, kind << 10 | flags | cycle],
+                            );
+                        }
+                        let slot = if rng.below(4) == 0 { 1 + rng.below(NSLOTS as u64 + 1) } else { 1 + rng.below(4) };
+                        x.bar_write(
+                            0,
+                            DB + 4 * slot,
+                            4,
+                            if rng.below(4) == 0 { rng.value() } else { 1 + rng.below(31) },
+                        );
+                    }
+                    6 => {
+                        input.key(rng.below(256) as u8, rng.below(2) == 0);
+                        input.mouse(rng.below(256) as i8, rng.below(256) as i8, rng.below(8) as u8, 0);
+                    }
+                    _ => match rng.below(4) {
+                        0 => x.bar_write(0, PORT0 + rng.below(NPORTS as u64) * 16, 4, rng.next() & !2),
+                        1 => x.bar_write(0, 0x2020, 4, rng.below(4)),
+                        2 => x.bar_write(0, 0x2028, 4, rng.below(4)),
+                        _ => x.bar_write(0, OP + 4, 4, rng.value()),
+                    },
+                }
+            }
+            // The threads of the host's device let go of the controller as it goes.
+            x.settle(Duration::from_secs(2));
         }
     }
 

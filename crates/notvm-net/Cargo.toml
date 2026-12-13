@@ -9,3 +9,7 @@ repository.workspace = true
 [dependencies]
 libc.workspace = true
 objc2 = "0.6"
+
+[lints.rust]
+# Set by cargo-fuzz for the fuzz targets in `fuzz/`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

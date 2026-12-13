@@ -424,4 +424,43 @@ mod tests {
             }
         }
     }
+
+    /// Any request on the control endpoint, and blocks taken into buffers of any size. What goes out to the
+    /// network is left alone: the translator would send it on.
+    #[test]
+    fn survives_any_request() {
+        use crate::fuzz::Rng;
+        let net = UsbNet::new([0, 0x1b, 0x21, 0x3a, 0x5c, 0x7e]);
+        let mut rng = Rng::new(1);
+        for _ in 0..20_000 {
+            let mut setup = rng.bytes(8);
+            // Mostly requests it knows, of either direction.
+            if rng.below(2) == 0 {
+                let known = [(0x80, 6), (0x80, 0), (0x81, 10), (0x01, 11), (0xa1, 0x80), (0xa1, 0x85), (0x21, 0x86)];
+                (setup[0], setup[1]) = known[rng.below(known.len() as u64) as usize];
+            }
+            let length = rng.below(300) as usize;
+            let mut data = rng.bytes(length);
+            if let Outcome::Done(n) = net.control(setup.try_into().unwrap(), &mut data) {
+                assert!(n <= data.len());
+            }
+        }
+        // ARP requests for the gateway, which the translator answers itself.
+        let mut arp = [0u8; 42];
+        arp[12..14].copy_from_slice(&0x0806u16.to_be_bytes());
+        arp[20..22].copy_from_slice(&1u16.to_be_bytes());
+        arp[38..42].copy_from_slice(&[10, 0, 2, 2]);
+        for _ in 0..30 {
+            for _ in 0..rng.below(50) {
+                net.nat().from_guest(&arp);
+            }
+            let size = rng.below(5000) as u32;
+            net.control([0x21, 0x86, 0, 0, 0, 0, 4, 0], &mut size.to_le_bytes());
+            let mut data = vec![0; rng.below(20_000) as usize];
+            if let Outcome::Done(n) = net.transfer(EP_IN, false, &mut data, &|| true) {
+                assert!(n <= data.len());
+                assert!(n == 0 || !unpack(&data[..n]).is_empty());
+            }
+        }
+    }
 }

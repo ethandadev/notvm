@@ -426,6 +426,49 @@ mod tests {
         }
     }
 
+    /// The registers, with the queues they set up served as they change.
+    #[test]
+    fn survives_any_register() {
+        for seed in 0..200 {
+            let mut rng = Rng::new(seed);
+            let length = rng.below(64) as usize;
+            let device = Device {
+                pci_device: 0x1045,
+                class: 0,
+                features: rng.next(),
+                queues: 1 + rng.below(3) as usize,
+                max_request: 1 << 12,
+                config: rng.bytes(length),
+                extra: None,
+            };
+            let (mut pci, shared, _doorbell) = VirtioPci::new(device, rng.ram(), Box::new(|_| {}));
+            for _ in 0..300 {
+                let size = 1 << rng.below(4);
+                match rng.below(6) {
+                    0 => {
+                        pci.bar_read(0, rng.below(BAR_SIZE + 16), size);
+                    }
+                    1 => pci.bar_write(0, NOTIFY + rng.below(0x1000), size, rng.value()),
+                    2 => {
+                        // Serve a queue as a device's thread would.
+                        let q = rng.below(4) as usize;
+                        let mut shared = shared.lock().unwrap();
+                        if let Some(request) = shared.take(q) {
+                            let n = rng.below(256) as usize;
+                            shared.complete(q, &request, &rng.bytes(n));
+                        }
+                    }
+                    _ => {
+                        // Mostly the queue's own registers, set to places in memory or sizes it takes.
+                        let at = if rng.below(4) == 0 { rng.below(0x40) } else { 0x16 + (rng.below(16) & !1) };
+                        let value = if rng.below(2) == 0 { 1 << rng.below(12) } else { rng.value() };
+                        pci.bar_write(0, at, size, value);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn an_answer_from_before_a_reset_goes_nowhere() {
         let (mut pci, shared, _doorbell) = VirtioPci::new(

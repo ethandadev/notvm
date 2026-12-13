@@ -250,4 +250,58 @@ mod tests {
         tpm.write(SIZE - 1, 8, u64::MAX);
         assert_eq!(tpm.read(SIZE - 1, 8), 0xff);
     }
+
+    /// An engine that answers anything with anything, often a properties list for the identity to be put in.
+    struct Babbling(crate::fuzz::Rng);
+
+    impl Engine for Babbling {
+        fn process(&mut self, _command: &[u8]) -> Vec<u8> {
+            let rng = &mut self.0;
+            let n = rng.below(BUFFER as u64 + 64) as usize;
+            let mut response = rng.bytes(n);
+            if response.len() >= 19 && rng.below(2) == 0 {
+                response[6..10].fill(0);
+                response[11..15].copy_from_slice(&6u32.to_be_bytes());
+                let count = if rng.below(4) == 0 { rng.value() } else { rng.below(8) };
+                response[15..19].copy_from_slice(&(count as u32).to_be_bytes());
+                for entry in response[19..].as_chunks_mut::<8>().0 {
+                    entry[..4].copy_from_slice(&(0x100 + rng.below(16) as u32).to_be_bytes());
+                }
+            }
+            response
+        }
+    }
+
+    #[test]
+    fn survives_anything_the_guest_does() {
+        use crate::fuzz::Rng;
+        for seed in 0..300 {
+            let mut rng = Rng::new(seed);
+            let mut tpm = Tpm::new(BASE, Box::new(Babbling(Rng::new(!seed))));
+            for _ in 0..300 {
+                let size = 1 << rng.below(4);
+                let at = match rng.below(4) {
+                    0 => rng.below(SIZE + 16),
+                    1 => SIZE - rng.below(16),
+                    _ => rng.below(DATA + 16) & !3,
+                };
+                match rng.below(5) {
+                    0 => {
+                        tpm.read(at, size);
+                    }
+                    1 => {
+                        // A command, mostly a GetCapability, with a length that may be anything.
+                        let mut c = command(if rng.below(2) == 0 { 0x17a } else { rng.next() as u32 });
+                        c[2..6].copy_from_slice(&(rng.value() as u32).to_be_bytes());
+                        for (i, b) in c.iter().enumerate() {
+                            tpm.write(DATA + i as u64, 1, *b as u64);
+                        }
+                        tpm.write(LOC_CTRL, 4, rng.below(4));
+                        tpm.write(CTRL_START, 4, rng.below(2));
+                    }
+                    _ => tpm.write(at, size, rng.value()),
+                }
+            }
+        }
+    }
 }

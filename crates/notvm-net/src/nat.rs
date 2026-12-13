@@ -328,6 +328,13 @@ impl Nat {
         let _ = queue.try_send(frame.to_vec());
     }
 
+    /// Handle one frame from the guest on this thread, at once: for the fuzz targets (see `fuzz/`), which have to see
+    /// it handled. Only in a build for fuzzing.
+    #[cfg(fuzzing)]
+    pub fn handle_now(&self, frame: &[u8]) {
+        self.handle(frame);
+    }
+
     fn handle(&self, frame: &[u8]) {
         self.record(frame);
         if frame.len() < 14 {
@@ -1131,6 +1138,143 @@ mod tests {
         f.extend_from_slice(&ping);
         nat.handle(&f);
         assert!(rx.try_recv().is_ok());
+    }
+
+    /// A repeatable random number generator (xorshift), for the tests that throw anything at the translator.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+
+        fn bytes(&mut self, n: usize) -> Vec<u8> {
+            (0..n).map(|_| self.below(256) as u8).collect()
+        }
+
+        /// Fewer than `n` of them.
+        fn some(&mut self, n: u64) -> Vec<u8> {
+            let n = self.below(n) as usize;
+            self.bytes(n)
+        }
+    }
+
+    /// On a network of its own, where packets can run out of time to live, and with DHCP requests whose options are
+    /// anything. Only what the translator answers by itself: to the gateway, or dying on the way to anywhere else.
+    #[test]
+    fn survives_anything_the_guest_sends_on_a_network_of_its_own() {
+        let (nat, rx) = setup();
+        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23);
+        nat.set_lan(lan);
+        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+        for _ in 0..20_000 {
+            let proto = [PROTO_ICMP, PROTO_UDP, PROTO_TCP, 99][rng.below(4) as usize];
+            let far = rng.below(2) == 0;
+            let dst = if far {
+                // Anywhere, except where the translator would let it through: it dies on the way.
+                let o = rng.bytes(4);
+                Ipv4Addr::new(o[0].clamp(1, 223), o[1], o[2], o[3])
+            } else {
+                lan.gateway
+            };
+            let mut l4 = rng.some(600);
+            match proto {
+                PROTO_UDP if l4.len() >= 8 => {
+                    l4[2..4].copy_from_slice(&67u16.to_be_bytes());
+                    // A DHCP message with its header in place, and options of any kind and length.
+                    if l4.len() >= 8 + 241 && rng.below(2) == 0 {
+                        let d = &mut l4[8..];
+                        d[0] = 1;
+                        d[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
+                        let mut i = 240;
+                        while i + 3 < d.len() {
+                            let len = if rng.below(4) == 0 { rng.below(256) } else { 1 } as u8;
+                            d[i..i + 3].copy_from_slice(&[53, len, 1 + rng.below(8) as u8]);
+                            i += 2 + rng.below(8) as usize;
+                        }
+                    }
+                }
+                PROTO_UDP => l4.clear(),
+                PROTO_TCP if l4.len() > 13 => l4[13] &= !TCP_SYN,
+                _ => {}
+            }
+            let mut packet = ipv4_packet(lan.guest, dst, proto, &l4);
+            packet[8] = if far { rng.below(2) as u8 } else { rng.below(256) as u8 };
+            if rng.below(8) == 0 {
+                // A header of the wrong length, or a total length that is not the packet's.
+                packet[0] = 0x40 | rng.below(16) as u8;
+                packet[2..4].copy_from_slice(&(rng.below(1 << 16) as u16).to_be_bytes());
+                packet.truncate(rng.below(packet.len() as u64 + 1) as usize);
+            }
+            if far && packet.len() > 8 && packet[8] > 1 {
+                continue;
+            }
+            nat.handle(&eth_frame(lan.gateway_mac, GMAC, ETH_IPV4, &packet));
+            while rx.try_recv().is_ok() {}
+        }
+    }
+
+    /// A connection forwarded into the guest, and segments of every kind on it: out of order, overlapping, beyond
+    /// the window, acknowledging what was never sent, closing, resetting.
+    #[test]
+    fn survives_anything_the_guest_sends_on_a_connection() {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        for _ in 0..20 {
+            let (nat, rx) = setup();
+            let port = nat.forward(0, 22).unwrap();
+            let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let peer = client.local_addr().unwrap().port();
+            let (_, isn, _, _) = next_tcp(&rx);
+            nat.handle(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 65535, &[]));
+            // The host reads all it is sent and writes now and then, until it is done.
+            let mut reader = client.try_clone().unwrap();
+            let drain = std::thread::spawn(move || while reader.read(&mut [0; 4096]).is_ok_and(|n| n > 0) {});
+            let (mut seq, mut ack) = (501u32, isn + 1);
+            for _ in 0..500 {
+                let near = |rng: &mut Rng, at: u32| at.wrapping_add(rng.below(4096) as u32).wrapping_sub(2048);
+                // Mostly where the conversation is, sometimes near it, sometimes anywhere.
+                let at = |rng: &mut Rng, now: u32| match rng.below(8) {
+                    0 => rng.below(1 << 32) as u32,
+                    1..=3 => near(rng, now),
+                    _ => now,
+                };
+                let (s, a) = (at(&mut rng, seq), at(&mut rng, ack));
+                let flags = rng.below(64) as u8 & !TCP_SYN;
+                // The end now and then, and a reset once in a long while, so that the connection lasts.
+                let flags = if rng.below(256) == 0 { flags } else { flags & !TCP_FIN };
+                let flags = if rng.below(1024) == 0 { flags } else { flags & !TCP_RST };
+                let payload = if rng.below(4) == 0 { rng.some(3000) } else { rng.some(100) };
+                let win = rng.below(1 << 16) as u16;
+                nat.handle(&reply_from_guest(peer, s, a, flags, win, &payload));
+                if s == seq {
+                    seq = seq.wrapping_add(payload.len() as u32);
+                }
+                if rng.below(16) == 0 {
+                    let _ = client.write_all(&rng.some(5000));
+                }
+                while let Ok(f) = rx.try_recv() {
+                    if let Some(ip) = parse_ipv4(&f).filter(|ip| ip.proto == PROTO_TCP && ip.payload.len() >= 20) {
+                        let p = ip.payload;
+                        let doff = (p[12] >> 4) as usize * 4;
+                        let end = u32::from_be_bytes(p[4..8].try_into().unwrap()).wrapping_add((p.len() - doff) as u32);
+                        if seq_lt(ack, end) {
+                            ack = end;
+                        }
+                    }
+                }
+            }
+            let _ = client.shutdown(Shutdown::Both);
+            drain.join().unwrap();
+        }
+        // The window scale of any options at all.
+        let mut rng = Rng(7);
+        for _ in 0..100_000 {
+            let options = rng.some(48);
+            assert!(offered_scale(&options).is_none_or(|shift| shift <= 14));
+        }
     }
 
     #[test]

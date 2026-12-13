@@ -128,8 +128,12 @@ impl Device for Flash {
     fn read(&mut self, off: u64, size: usize) -> u64 {
         match self.mode {
             Mode::Array => {
+                // Only the part of the access inside the flash: one at its last bytes may run past the end.
                 let mut b = [0u8; 8];
-                self.mem.read(self.base + off, &mut b[..size]);
+                let inside = (self.mem.size as u64).saturating_sub(off).min(size.min(8) as u64) as usize;
+                if inside > 0 {
+                    self.mem.read(self.base + off, &mut b[..inside]);
+                }
                 u64::from_le_bytes(b)
             }
             // Offset 8 in a block is its lock status: never locked.
@@ -299,5 +303,33 @@ mod tests {
         assert_eq!(array(&mut f, 4), 0xffff_ffff);
         assert_eq!(std::fs::metadata(&path).unwrap().len(), SIZE as u64);
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// Commands and data of every kind, at every offset and width, in every mode.
+    #[test]
+    fn survives_anything_the_guest_does() {
+        use crate::fuzz::Rng;
+        for seed in 0..100 {
+            let mut rng = Rng::new(seed);
+            let (mut f, _) = flash(None);
+            let commands = [0xff, 0x70, 0x50, 0x90, 0x98, 0x60, 0x20, 0x40, 0x10, 0xe8, 0xd0, 0x01];
+            for _ in 0..500 {
+                let size = 1 << rng.below(4);
+                let off = match rng.below(4) {
+                    0 => SIZE as u64 - rng.below(16),
+                    1 => rng.below(SIZE as u64),
+                    _ => rng.below(SIZE as u64) & !3,
+                };
+                if rng.below(2) == 0 {
+                    f.read(off, size);
+                } else if rng.below(2) == 0 {
+                    // A count for a buffered write that is small, mostly.
+                    let c = if rng.below(4) == 0 { rng.below(1 << 16) } else { commands[rng.below(12) as usize] };
+                    f.write(off, size, c << 16 | c);
+                } else {
+                    f.write(off, size, rng.value());
+                }
+            }
+        }
     }
 }

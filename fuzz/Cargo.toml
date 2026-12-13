@@ -1,0 +1,42 @@
+[package]
+name = "notvm-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+notvm-core = { path = "../crates/notvm-core" }
+notvm-devices = { path = "../crates/notvm-devices" }
+notvm-net = { path = "../crates/notvm-net" }
+
+# A workspace of its own: the main one leaves this directory out, so that building notvm never needs nightly.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "nat"
+path = "fuzz_targets/nat.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nvme"
+path = "fuzz_targets/nvme.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xhci"
+path = "fuzz_targets/xhci.rs"
+test = false
+doc = false
+bench = false

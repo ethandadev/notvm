@@ -164,7 +164,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 ## Quality and safety
 
-- [ ] Fuzz testing of the device models
+- [ ] Fuzz testing of the device models (partly: randomized tests in `cargo test` for NVMe, xHCI, virtio and virtio-gpu,
+  HDA, USB networking, disk, display and camera, the TPM, PCI configuration, the variable flash, e1000 and the NAT; `fuzz/`
+  has cargo-fuzz targets for the NAT, NVMe and xHCI, not yet run for long)
 - [ ] Sandboxing the VMM
 - [ ] Crash reports
 - [ ] GDB stub

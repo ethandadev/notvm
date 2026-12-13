@@ -619,4 +619,69 @@ mod tests {
             }
         }
     }
+
+    /// Verbs of every kind for the codec, and buffer lists of every shape for both streams, in places that work.
+    #[test]
+    fn survives_any_verb_or_buffer_list() {
+        use crate::fuzz::{Rng, BASE, SIZE};
+        let (corb, rirb, list, positions) = (BASE, BASE + 0x1000, BASE + 0x3000, BASE + 0x4000);
+        for seed in 0..200 {
+            let mut rng = Rng::new(seed);
+            let ram = rng.ram();
+            let (output, _commands) = std::sync::mpsc::channel();
+            let (input, _recording) = std::sync::mpsc::channel();
+            let mut s = State::new(ram.clone(), Box::new(|_| {}), output, Some(input));
+            s.write(GCTL, 4, 1);
+            s.write(CORBLBASE, 8, corb);
+            s.write(RIRBLBASE, 8, rirb);
+            s.write(DPLBASE, 8, positions | rng.below(2));
+            s.write(CORBCTL, 1, RUN as u64);
+            s.write(RIRBCTL, 1, 3);
+            s.write(INTCTL, 4, 0xc000_0003);
+            let mut wp = 0u8;
+            for _ in 0..200 {
+                match rng.below(4) {
+                    0 => {
+                        // Verbs: for codec 0 mostly, to the nodes there are, with any payload.
+                        for _ in 0..rng.below(16) {
+                            wp = wp.wrapping_add(1);
+                            let node = if rng.below(4) == 0 { rng.below(128) } else { rng.below(7) };
+                            let codec = if rng.below(8) == 0 { rng.below(16) } else { 0 };
+                            let verb = (codec << 28 | node << 20 | (rng.next() & 0xf_ffff)) as u32;
+                            ram.write(corb + wp as u64 * 4, &verb.to_le_bytes());
+                        }
+                        s.write(CORBWP, 2, wp as u64);
+                    }
+                    1 => {
+                        // A buffer list, its entries mostly in memory, of any length, some marked to interrupt.
+                        let sd = SD + rng.below(2) as usize * SD_SIZE;
+                        for i in 0..256 {
+                            let at = if rng.below(8) == 0 {
+                                rng.value()
+                            } else {
+                                BASE + 0x8000 + rng.below(SIZE as u64 - 0x9000)
+                            };
+                            let size = if rng.below(4) == 0 { rng.next() as u32 } else { rng.below(4096) as u32 };
+                            let mut entry = [0u8; 16];
+                            entry[..8].copy_from_slice(&at.to_le_bytes());
+                            entry[8..12].copy_from_slice(&size.to_le_bytes());
+                            entry[12] = rng.below(2) as u8;
+                            ram.write(list + i * 16, &entry);
+                        }
+                        s.write(sd + SDBDPL, 8, if rng.below(8) == 0 { rng.value() } else { list });
+                        s.write(sd + SDCBL, 4, rng.value());
+                        s.write(sd + SDLVI, 2, rng.below(256));
+                        s.write(sd + SDFMT, 2, rng.next());
+                        s.write(sd + SDCTL, 1, rng.below(8) | RUN as u64);
+                    }
+                    2 if rng.below(2) == 0 => s.push(&mut vec![0; rng.below(8192) as usize]),
+                    2 => s.pull(&mut vec![0; rng.below(8192) as usize]),
+                    _ => {
+                        s.read(rng.below(REGISTERS as u64) as usize, 1 << rng.below(3));
+                        s.write(SD + rng.below(2) as usize * SD_SIZE + SDSTS, 1, rng.below(256));
+                    }
+                }
+            }
+        }
+    }
 }
