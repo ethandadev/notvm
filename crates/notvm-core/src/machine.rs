@@ -187,9 +187,10 @@ impl Machine {
     /// `freeze` is called once the processors are held and before the interrupt controller is read: it has to stop
     /// whatever else raises interrupts, or one raised after the reading would be lost.
     pub fn suspend(&self, freeze: &dyn Fn()) -> Result<Processors, String> {
-        // Its breakpoints are in memory, and would be saved with it.
-        if self.debugger.get().is_some_and(|d| d.is_attached()) {
-            return Err("a debugger is attached; detach it first".into());
+        // Its breakpoints are in memory, and would be saved with it: none is attached, and none can attach until the
+        // suspend is given up.
+        if let Some(debugger) = self.debugger.get() {
+            debugger.shut_out()?;
         }
         if self.suspending.swap(true, Ordering::AcqRel) {
             return Err("the machine is already being suspended".into());
@@ -207,6 +208,9 @@ impl Machine {
     /// The suspend did not happen after all: carry on as before, which for a paused machine is staying paused.
     pub fn abandon_suspend(&self) {
         self.suspending.store(false, Ordering::Release);
+        if let Some(debugger) = self.debugger.get() {
+            debugger.let_in();
+        }
         if !self.paused_before.load(Ordering::Acquire) {
             self.resume();
         }
@@ -676,5 +680,15 @@ mod tests {
         assert!(machine.paused());
         machine.debug_go(None);
         assert!(!machine.paused());
+    }
+
+    #[test]
+    fn a_debugger_is_let_in_again_when_a_suspend_is_given_up() {
+        let (machine, debugger) = machine(false);
+        debugger.shut_out().unwrap();
+        assert!(!debugger.attach());
+        machine.abandon_suspend();
+        assert!(debugger.attach());
+        assert!(machine.suspend(&|| {}).is_err());
     }
 }

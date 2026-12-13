@@ -697,7 +697,9 @@ fn connection(
     stream.set_nodelay(true)?;
     let mut wire = Wire { stream, decoder: Decoder::default(), last: Vec::new(), no_ack: false };
     let Some(mut packet) = wire.packet()? else { return Ok(()) };
-    debugger.set_attached(true);
+    if !debugger.attach() {
+        return Err(std::io::Error::other("the machine is being suspended"));
+    }
     *attached = true;
     stop(machine, debugger);
     let first = debugger.online().first().copied().unwrap_or(0);
@@ -960,11 +962,15 @@ mod tests {
     }
 
     /// A machine with a debugger, which has no processors to stop, and a connection to the stub for it.
-    fn connect(send: &[u8]) -> (Arc<Debugger>, bool, std::io::Result<()>, Vec<u8>) {
+    /// With `suspending`, the machine is being suspended.
+    fn connect(send: &[u8], suspending: bool) -> (Arc<Debugger>, bool, std::io::Result<()>, Vec<u8>) {
         let ram = Arc::new(notvm_core::mem::GuestRam::new(0x4000_0000, 1 << 20));
         let machine = Machine::new(notvm_core::bus::Bus::default(), ram.clone(), Box::new(|| {}));
         let debugger = Arc::new(Debugger::new(1, ram, false));
         machine.attach_debugger(debugger.clone());
+        if suspending {
+            debugger.shut_out().unwrap();
+        }
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         client.write_all(send).unwrap();
@@ -987,7 +993,7 @@ mod tests {
         for p in [&b"Qqemu.PhyMemMode:1"[..], b"M40001000,4:00000000", b"k"] {
             http.extend(frame(p));
         }
-        let (debugger, attached, ended, answer) = connect(&http);
+        let (debugger, attached, ended, answer) = connect(&http, false);
         assert_eq!(ended.unwrap_err().kind(), ErrorKind::InvalidData);
         assert!(!attached && !debugger.is_attached() && !debugger.is_halted());
         assert!(answer.is_empty());
@@ -995,13 +1001,16 @@ mod tests {
 
     #[test]
     fn a_debugger_is_attached_by_its_first_packet() {
-        let (debugger, attached, ended, answer) = connect(b"+$?#3f");
+        let (debugger, attached, ended, answer) = connect(b"+$?#3f", false);
         assert!(ended.is_ok() && attached && debugger.is_attached() && debugger.is_halted());
         assert!(answer.starts_with(b"+$T05thread:1;#"), "{}", String::from_utf8_lossy(&answer));
         // Nothing comes of a connection that closes without a packet.
-        let (debugger, attached, ended, answer) = connect(b"+");
+        let (debugger, attached, ended, answer) = connect(b"+", false);
         assert!(ended.is_ok() && !attached && !debugger.is_attached() && !debugger.is_halted());
         assert!(answer.is_empty());
+        // Nor of one while the machine is being suspended, whose memory is being saved.
+        let (debugger, attached, ended, _) = connect(b"+$?#3f", true);
+        assert!(ended.is_err() && !attached && !debugger.is_attached() && !debugger.is_halted());
     }
 
     #[test]

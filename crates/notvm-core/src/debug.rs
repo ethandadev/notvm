@@ -204,6 +204,8 @@ struct Breakpoint {
 struct State {
     /// Debug exceptions come to us while a debugger is attached.
     attached: bool,
+    /// No debugger may attach: the machine is being suspended.
+    shut_out: bool,
     /// Every processor is to stay held.
     halted: bool,
     /// While not halted, only this processor runs, for one instruction.
@@ -231,6 +233,7 @@ impl Debugger {
     pub fn new(cpus: usize, ram: Arc<GuestRam>, halted: bool) -> Debugger {
         let state = State {
             attached: halted,
+            shut_out: false,
             halted,
             step: None,
             stop: halted.then_some(Stop { cpu: 0, why: Why::Interrupted }),
@@ -272,6 +275,32 @@ impl Debugger {
         s.step = step;
         s.stop = None;
         self.changed.notify_all();
+    }
+
+    /// A debugger attaches, unless the machine is being suspended. False if it may not.
+    pub fn attach(&self) -> bool {
+        let mut s = self.lock();
+        if s.shut_out {
+            return false;
+        }
+        s.attached = true;
+        self.changed.notify_all();
+        true
+    }
+
+    /// No debugger may attach from now on, until [`Debugger::let_in`]: the machine is being suspended, and the
+    /// breakpoints it put in memory would be saved with it. Fails if one is attached already.
+    pub fn shut_out(&self) -> Result<(), String> {
+        let mut s = self.lock();
+        if s.attached {
+            return Err("a debugger is attached; detach it first".into());
+        }
+        s.shut_out = true;
+        Ok(())
+    }
+
+    pub fn let_in(&self) {
+        self.lock().shut_out = false;
     }
 
     pub fn is_attached(&self) -> bool {
@@ -806,6 +835,18 @@ mod tests {
         // A hardware breakpoint from EL1 becomes one "from the current level".
         assert_eq!(entry(0x30 << 26, 0x5, 1 << 23).0, 0x31 << 26);
         assert_eq!(entry(0x32 << 26, 0x4, 1 << 23), (0x33 << 26, 0x000, 0x3c5));
+    }
+
+    #[test]
+    fn no_debugger_attaches_while_the_machine_is_suspended() {
+        let d = Debugger::new(1, ram(), false);
+        d.shut_out().unwrap();
+        assert!(!d.attach() && !d.is_attached());
+        d.let_in();
+        assert!(d.attach() && d.is_attached());
+        assert!(d.shut_out().is_err());
+        d.set_attached(false);
+        assert!(d.shut_out().is_ok());
     }
 
     #[test]
