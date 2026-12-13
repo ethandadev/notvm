@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 /// The names under which the app keeps its own settings.
@@ -29,6 +30,8 @@ struct SettingsView: View {
     @AppStorage(Settings.cpus) private var cpus = 0
     @AppStorage(Settings.memory) private var memory = 0
     @AppStorage(Settings.disk) private var disk = 0
+    @State private var atLogin = SMAppService.mainApp.status
+    @State private var loginProblem: String?
 
     var body: some View {
         Form {
@@ -42,6 +45,13 @@ struct SettingsView: View {
                 Stepper(value: shown($disk, Settings.newDisk), in: 16...1024, step: 16) {
                     LabeledContent("Disk size", value: "\(Settings.newDisk) GB")
                 }
+            }
+            Toggle("Open notvm when you log in", isOn: openAtLogin)
+            if atLogin == .requiresApproval {
+                Text("Allow notvm under Login Items in System Settings.").font(.callout).foregroundStyle(.secondary)
+            }
+            if let loginProblem {
+                Text(loginProblem).font(.callout).foregroundStyle(.red)
             }
             Toggle("Show running machines in the menu bar", isOn: $menuBar)
             Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
@@ -59,6 +69,19 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Whether macOS opens the app at login. Machines set to start when notvm opens then start with the Mac.
+    private var openAtLogin: Binding<Bool> {
+        Binding { atLogin == .enabled || atLogin == .requiresApproval } set: { on in
+            do {
+                if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                loginProblem = nil
+            } catch {
+                loginProblem = error.localizedDescription
+            }
+            atLogin = SMAppService.mainApp.status
+        }
     }
 
     /// The stored number, read as what a new machine would get while none has been chosen.

@@ -78,7 +78,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 - [ ] Trackpad gestures: smooth scrolling and pinch to zoom (partly: pinch is Control and the wheel; untried in guests)
 - [ ] Keyboard layouts: non-US and Unicode input (partly: `--guest-layout` for pasting; no other Unicode)
-- [ ] Shortcut remapping: Command as Super or Ctrl
+- [x] Shortcut remapping: Command as Super or Ctrl (`--command-as-control`)
 - [x] Seamless mouse with an absolute pointer
 - [ ] Game controllers
 
@@ -109,7 +109,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Host-only network
 - [ ] VM-to-VM network
 - [ ] IPv6 in the NAT
-- [ ] Port forwarding editor while running
+- [x] Port forwarding editor while running (new ports open at once; removed ones at the next start)
 - [ ] Keep working when the Mac's VPN toggles
 - [x] Network throttling (`--net-down`, `--net-up`)
 - [x] Packet capture to `pcap` (`--pcap`)
@@ -120,7 +120,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Snapshots and a snapshot tree (partly: `notvm snapshot` saves the disk of a VM that is off)
 - [ ] Instant fork of a running VM
 - [x] Disposable mode
-- [ ] Autostart at login
+- [x] Autostart at login ("Open notvm when you log in", with a machine's "Start when notvm opens")
 - [x] Headless mode (the command line without `--window`, driven by `notvm ctl`)
 - [x] Clean shutdown with the power button
 
