@@ -5,6 +5,8 @@
 //! Command+V pastes the host clipboard, Control+Command+F toggles full screen, Control+Command+C copies a picture of
 //! the screen and Control+Command+Delete sends Control+Alt+Delete.
 //!
+//! Pinching the trackpad is Control and the wheel, which zooms in browsers, editors and viewers on any system.
+//!
 //! Command is the guest's Super key, but its press is held back until another key or button needs it, so that
 //! Command+V never reaches the guest (a lone Super press opens menus on many desktops).
 
@@ -14,6 +16,7 @@
 use crate::shortcuts::{modifier, Shortcuts};
 use crate::text::{keystrokes, Stroke};
 use std::collections::BTreeSet;
+use winit::event::TouchPhase;
 use winit::keyboard::KeyCode;
 
 /// The virtual input devices. Keys are USB HID usage codes.
@@ -39,6 +42,8 @@ pub const POINTER_MAX: u16 = 0x7fff;
 pub const NOTCH: f64 = 120.0;
 /// The most one event scrolls, in notches.
 const MOST_SCROLL: f64 = 127.0;
+/// How many notches of zoom a pinch that doubles the size on the Mac is worth.
+const PINCH_NOTCHES: f64 = 8.0;
 
 /// Where on the picture a place in the window is: the picture is scaled to fit and centred, so there may be bars
 /// beside it, and a place on a bar counts as the nearest edge.
@@ -65,6 +70,15 @@ pub enum Action {
     ShutDown,
 }
 
+/// A pinch under way.
+#[derive(Default)]
+struct Pinch {
+    /// Zooming not yet worth a notch.
+    left: f64,
+    /// Control is held down for it.
+    control: bool,
+}
+
 pub struct Translator<I> {
     sink: I,
     /// Keys down on the host, and the ones the guest has been told are down.
@@ -77,6 +91,7 @@ pub struct Translator<I> {
     /// Motion not yet worth a whole step, and scrolling not yet worth a part of a notch.
     motion: (f64, f64),
     scroll: (f64, f64),
+    pinch: Option<Pinch>,
     /// Where an absolute pointer is.
     position: (u16, u16),
     shortcuts: Shortcuts,
@@ -94,6 +109,7 @@ impl<I: Input> Translator<I> {
             captured: false,
             motion: (0.0, 0.0),
             scroll: (0.0, 0.0),
+            pinch: None,
             position: (0, 0),
             shortcuts: Shortcuts::default(),
             immersive: false,
@@ -143,6 +159,8 @@ impl<I: Input> Translator<I> {
         if !self.held.insert(usage) {
             return None; // auto-repeat, which the guest does itself
         }
+        // A key is not to be read as Control and that key because fingers rest on the trackpad.
+        self.end_pinch();
         let modifiers = self.held.iter().fold(0, |all, &u| all | modifier(u));
         let Shortcuts { immersive, pause, shut_down } = self.shortcuts;
         let pressed = [(immersive, Action::Immersive), (pause, Action::Pause), (shut_down, Action::ShutDown)]
@@ -205,6 +223,7 @@ impl<I: Input> Translator<I> {
     /// Type `text` in the guest. Returns how many characters could not be typed.
     pub fn paste(&mut self, text: &str) -> usize {
         // Nothing may stay down while typing, or the letters would act as shortcuts.
+        self.end_pinch();
         for usage in std::mem::take(&mut self.sent) {
             self.sink.key(usage, false);
         }
@@ -216,6 +235,7 @@ impl<I: Input> Translator<I> {
     /// Tell the guest that no key is down.
     fn let_go(&mut self) {
         self.pending_command = None;
+        self.end_pinch();
         for usage in std::mem::take(&mut self.sent) {
             self.sink.key(usage, false);
         }
@@ -307,8 +327,47 @@ impl<I: Input> Translator<I> {
         }
     }
 
+    /// Two fingers moved apart (positive `magnification`, the part by which the size grows) or together. The guest
+    /// gets Control and whole notches of the wheel: finer steps would each count as one in some programs.
+    pub fn pinch(&mut self, magnification: f64, phase: TouchPhase) {
+        if !self.captured && !self.sink.absolute() {
+            return;
+        }
+        let mut pinch = self.pinch.take().unwrap_or_default();
+        if magnification.is_finite() {
+            pinch.left = (pinch.left + magnification * PINCH_NOTCHES).clamp(-MOST_SCROLL, MOST_SCROLL);
+        }
+        // Control goes down before the first notch is due, to be there when it arrives, and not for a mere twitch.
+        let user_holds_it = CONTROL.iter().any(|u| self.sent.contains(u));
+        if !pinch.control && !user_holds_it && pinch.left.abs() >= 0.5 {
+            self.sink.key(CONTROL[0], true);
+            pinch.control = true;
+        }
+        let notches = pinch.left.trunc();
+        if notches != 0.0 {
+            pinch.left -= notches;
+            let wheel = (notches * NOTCH) as i16;
+            if self.sink.absolute() {
+                self.point(self.position, wheel, 0);
+            } else {
+                self.sink.mouse(0, 0, self.buttons, wheel);
+            }
+        }
+        self.pinch = Some(pinch);
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.end_pinch();
+        }
+    }
+
+    fn end_pinch(&mut self) {
+        if self.pinch.take().is_some_and(|p| p.control) && !self.sent.contains(&CONTROL[0]) {
+            self.sink.key(CONTROL[0], false);
+        }
+    }
+
     /// Let go of everything, so nothing stays pressed in the guest, and free the mouse.
     pub fn release_all(&mut self) {
+        self.end_pinch();
         for usage in std::mem::take(&mut self.sent) {
             self.sink.key(usage, false);
         }
@@ -561,6 +620,55 @@ mod tests {
         assert!(
             !sent.iter().any(|s| s.contains("key 40") || s.contains("key 19 ") || s.contains("key 20 ")),
             "{sent:?}"
+        );
+    }
+
+    #[test]
+    fn a_pinch_is_control_and_the_wheel() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        t.pinch(0.0, TouchPhase::Started);
+        t.pinch(0.03, TouchPhase::Moved);
+        assert_eq!(taken(&log), [""; 0]);
+        t.pinch(0.05, TouchPhase::Moved);
+        assert_eq!(taken(&log), ["key 224 true"]);
+        t.pinch(0.2, TouchPhase::Moved);
+        t.pinch(f64::NAN, TouchPhase::Moved);
+        t.pinch(-0.5, TouchPhase::Moved);
+        t.pinch(0.0, TouchPhase::Ended);
+        assert_eq!(taken(&log), ["at 0 0 0 240 0", "at 0 0 0 -360 0", "key 224 false"]);
+        // A pinch that goes nowhere presses nothing.
+        t.pinch(0.01, TouchPhase::Started);
+        t.pinch(0.0, TouchPhase::Cancelled);
+        assert_eq!(taken(&log), [""; 0]);
+    }
+
+    #[test]
+    fn a_pinch_leaves_the_control_key_as_it_found_it() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        t.key(KeyCode::ControlLeft, true);
+        t.pinch(0.125, TouchPhase::Moved);
+        t.pinch(0.0, TouchPhase::Ended);
+        t.key(KeyCode::ControlLeft, false);
+        assert_eq!(taken(&log), ["key 224 true", "at 0 0 0 120 0", "key 224 false"]);
+        // Typing, or losing the window, lets go of the pinch's Control.
+        t.pinch(0.125, TouchPhase::Moved);
+        t.key(KeyCode::KeyA, true);
+        t.pinch(0.125, TouchPhase::Moved);
+        t.release_all();
+        assert_eq!(
+            taken(&log),
+            [
+                "key 224 true",
+                "at 0 0 0 120 0",
+                "key 224 false",
+                "key 4 true",
+                "key 224 true",
+                "at 0 0 0 120 0",
+                "key 224 false",
+                "key 4 false"
+            ]
         );
     }
 

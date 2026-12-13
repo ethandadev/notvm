@@ -313,6 +313,7 @@ impl<I: Input> ApplicationHandler for App<I> {
                 // opposite.
                 self.input.scroll(-x, y);
             }
+            WindowEvent::PinchGesture { delta, phase, .. } => self.input.pinch(delta, phase),
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some((window, _)) = &self.window {
                     let size = window.inner_size();
