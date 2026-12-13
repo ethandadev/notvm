@@ -1,0 +1,929 @@
+//! `--gdb <port>`: a stub for GDB's remote serial protocol, so that GDB or LLDB can debug the guest's kernel.
+//!
+//! It listens on 127.0.0.1 only. A debugger that connects stops every processor; each processor is a thread to it.
+//! Registers are those of `org.gnu.gdb.aarch64.core` and `.fpu`, and some of EL1's system registers besides; memory
+//! is read and written at virtual addresses, through the page tables of the processor being looked at, or at physical
+//! ones after `monitor phys on`. Breakpoints are BRK instructions put into guest memory (`Z0`), stepping steps one
+//! processor while the others stay stopped, and Ctrl-C stops them all. `D` (or the debugger going away) takes the
+//! breakpoints out and lets the machine run on; `k` cuts its power.
+
+use notvm_core::debug::{Debugger, Reg, Registers, Stop, Why, SYSTEM};
+use notvm_core::machine::Machine;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Most bytes in a packet, either way. Said in `qSupported`, in hexadecimal.
+const PACKET_SIZE: usize = 0x4000;
+
+pub fn checksum(data: &[u8]) -> u8 {
+    data.iter().fold(0, |sum, &b| sum.wrapping_add(b))
+}
+
+/// A packet as it goes out: `$`, the data with `$ # } *` escaped, `#` and the checksum.
+pub fn frame(data: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(data.len() + 4);
+    for &b in data {
+        if matches!(b, b'$' | b'#' | b'}' | b'*') {
+            body.extend([b'}', b ^ 0x20]);
+        } else {
+            body.push(b);
+        }
+    }
+    let mut out = Vec::with_capacity(body.len() + 4);
+    out.push(b'$');
+    out.extend_from_slice(&body);
+    out.extend(format!("#{:02x}", checksum(&body)).bytes());
+    out
+}
+
+/// What comes in.
+#[derive(Debug, PartialEq)]
+pub enum Input {
+    /// A packet's data, unescaped.
+    Packet(Vec<u8>),
+    /// One whose checksum is wrong, to be asked for again.
+    Damaged,
+    /// Ctrl-C.
+    Interrupt,
+    Ack,
+    Nak,
+}
+
+/// Turns the bytes that come in into packets.
+#[derive(Default)]
+pub struct Decoder {
+    /// Inside a packet: the bytes as they came, for the checksum, and unescaped.
+    raw: Option<(Vec<u8>, Vec<u8>)>,
+    escaped: bool,
+    /// After `#`: the checksum's digits so far.
+    sum: Option<Vec<u8>>,
+}
+
+impl Decoder {
+    pub fn push(&mut self, byte: u8) -> Option<Input> {
+        if let Some(sum) = &mut self.sum {
+            sum.push(byte);
+            if sum.len() < 2 {
+                return None;
+            }
+            let given = std::str::from_utf8(sum).ok().and_then(|s| u8::from_str_radix(s, 16).ok());
+            let (raw, data) = self.raw.take().unwrap_or_default();
+            self.sum = None;
+            return Some(if given == Some(checksum(&raw)) { Input::Packet(data) } else { Input::Damaged });
+        }
+        if let Some((raw, data)) = &mut self.raw {
+            match byte {
+                b'#' => self.sum = Some(Vec::new()),
+                // A new packet begins: the one before was cut short.
+                b'$' => {
+                    raw.clear();
+                    data.clear();
+                    self.escaped = false;
+                }
+                _ => {
+                    raw.push(byte);
+                    if self.escaped {
+                        data.push(byte ^ 0x20);
+                        self.escaped = false;
+                    } else if byte == b'}' {
+                        self.escaped = true;
+                    } else {
+                        data.push(byte);
+                    }
+                }
+            }
+            return None;
+        }
+        match byte {
+            b'$' => {
+                self.raw = Some((Vec::new(), Vec::new()));
+                self.escaped = false;
+                None
+            }
+            0x03 => Some(Input::Interrupt),
+            b'+' => Some(Input::Ack),
+            b'-' => Some(Input::Nak),
+            _ => None,
+        }
+    }
+}
+
+fn hex(data: &[u8]) -> String {
+    data.iter().fold(String::with_capacity(data.len() * 2), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len()).step_by(2).map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok()).collect()
+}
+
+fn number(text: &str) -> Option<u64> {
+    u64::from_str_radix(text, 16).ok()
+}
+
+/// `addr,len`.
+fn range(text: &str) -> Option<(u64, usize)> {
+    let (addr, len) = text.split_once(',')?;
+    Some((number(addr)?, usize::try_from(number(len)?).ok()?))
+}
+
+// Registers, numbered as GDB numbers them for arm64: x0 to x30, sp, pc, cpsr, v0 to v31, fpsr, fpcr; then ours.
+
+const FIRST_VECTOR: usize = 34;
+const FIRST_SYSTEM: usize = 68;
+pub const REGISTERS: usize = FIRST_SYSTEM + SYSTEM.len();
+
+/// Register `n`, and its size in bytes.
+pub fn register(n: usize) -> Option<(Reg, usize)> {
+    Some(match n {
+        0..=30 => (Reg::X(n as u8), 8),
+        31 => (Reg::Sp, 8),
+        32 => (Reg::Pc, 8),
+        33 => (Reg::Cpsr, 4),
+        34..=65 => (Reg::V((n - FIRST_VECTOR) as u8), 16),
+        66 => (Reg::Fpsr, 4),
+        67 => (Reg::Fpcr, 4),
+        _ => (Reg::Sys(SYSTEM.get(n - FIRST_SYSTEM)?.1), 8),
+    })
+}
+
+fn value(r: &Registers, reg: Reg) -> u128 {
+    match reg {
+        Reg::X(n) => r.x[usize::from(n)].into(),
+        Reg::Sp => r.sp.into(),
+        Reg::Pc => r.pc.into(),
+        Reg::Cpsr => r.cpsr.into(),
+        Reg::V(n) => u128::from_le_bytes(r.v[usize::from(n)]),
+        Reg::Fpsr => r.fpsr.into(),
+        Reg::Fpcr => r.fpcr.into(),
+        Reg::Sys(s) => r.system(s).into(),
+    }
+}
+
+/// Register `n` as the protocol has it: its bytes in the target's order, little-endian, in hexadecimal.
+pub fn encode(r: &Registers, n: usize) -> Option<String> {
+    let (reg, size) = register(n)?;
+    Some(hex(&value(r, reg).to_le_bytes()[..size]))
+}
+
+/// A register's value from the protocol's hexadecimal.
+pub fn decode(text: &str, size: usize) -> Option<u128> {
+    let bytes = unhex(text).filter(|b| b.len() == size)?;
+    let mut all = [0; 16];
+    all[..size].copy_from_slice(&bytes);
+    Some(u128::from_le_bytes(all))
+}
+
+/// What the debugger is told the machine is: GDB's arm64 features, with the system registers in one of ours.
+pub fn target_xml() -> String {
+    let mut x = String::from(
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE target SYSTEM \"gdb-target.dtd\">\n<target version=\"1.0\">\n\
+         <architecture>aarch64</architecture>\n<feature name=\"org.gnu.gdb.aarch64.core\">\n",
+    );
+    for n in 0..=30 {
+        let generic = match n {
+            29 => " generic=\"fp\"",
+            30 => " generic=\"ra\"",
+            _ => "",
+        };
+        let _ = writeln!(x, "<reg name=\"x{n}\" bitsize=\"64\" type=\"int\" regnum=\"{n}\"{generic}/>");
+    }
+    x.push_str(
+        "<reg name=\"sp\" bitsize=\"64\" type=\"data_ptr\" regnum=\"31\" generic=\"sp\"/>\n\
+         <reg name=\"pc\" bitsize=\"64\" type=\"code_ptr\" regnum=\"32\" generic=\"pc\"/>\n\
+         <reg name=\"cpsr\" bitsize=\"32\" type=\"int\" regnum=\"33\" generic=\"flags\"/>\n</feature>\n\
+         <feature name=\"org.gnu.gdb.aarch64.fpu\">\n\
+         <vector id=\"v2d\" type=\"ieee_double\" count=\"2\"/>\n<vector id=\"v2u\" type=\"uint64\" count=\"2\"/>\n\
+         <vector id=\"v4f\" type=\"ieee_single\" count=\"4\"/>\n<vector id=\"v4u\" type=\"uint32\" count=\"4\"/>\n\
+         <vector id=\"v8u\" type=\"uint16\" count=\"8\"/>\n<vector id=\"v16u\" type=\"uint8\" count=\"16\"/>\n\
+         <union id=\"vnd\"><field name=\"f\" type=\"v2d\"/><field name=\"u\" type=\"v2u\"/></union>\n\
+         <union id=\"vns\"><field name=\"f\" type=\"v4f\"/><field name=\"u\" type=\"v4u\"/></union>\n\
+         <union id=\"vnh\"><field name=\"u\" type=\"v8u\"/></union>\n\
+         <union id=\"vnb\"><field name=\"u\" type=\"v16u\"/></union>\n\
+         <union id=\"vnq\"><field name=\"u\" type=\"uint128\"/></union>\n\
+         <union id=\"aarch64v\"><field name=\"d\" type=\"vnd\"/><field name=\"s\" type=\"vns\"/>\
+         <field name=\"h\" type=\"vnh\"/><field name=\"b\" type=\"vnb\"/><field name=\"q\" type=\"vnq\"/></union>\n",
+    );
+    for n in 0..32 {
+        let regnum = FIRST_VECTOR + n;
+        let _ = writeln!(x, "<reg name=\"v{n}\" bitsize=\"128\" type=\"aarch64v\" regnum=\"{regnum}\"/>");
+    }
+    x.push_str(
+        "<reg name=\"fpsr\" bitsize=\"32\" type=\"int\" regnum=\"66\"/>\n\
+         <reg name=\"fpcr\" bitsize=\"32\" type=\"int\" regnum=\"67\"/>\n</feature>\n\
+         <feature name=\"org.notvm.aarch64.system\">\n",
+    );
+    for (i, (name, _)) in SYSTEM.iter().enumerate() {
+        let regnum = FIRST_SYSTEM + i;
+        let _ = writeln!(x, "<reg name=\"{name}\" bitsize=\"64\" type=\"int\" regnum=\"{regnum}\" group=\"system\"/>");
+    }
+    x.push_str("</feature>\n</target>\n");
+    x
+}
+
+/// What the stub needs of the machine, so that the protocol can be tried without one.
+pub trait Target {
+    /// The processors that are switched on, by number.
+    fn threads(&self) -> Vec<usize>;
+    fn registers(&mut self, cpu: usize) -> Result<Registers, String>;
+    fn set_registers(&mut self, cpu: usize, writes: Vec<(Reg, u128)>) -> Result<(), String>;
+    /// Memory at a virtual address as `cpu` sees it, or at a physical one.
+    fn read(&mut self, cpu: usize, address: u64, len: usize, physical: bool) -> Vec<u8>;
+    fn write(&mut self, cpu: usize, address: u64, data: &[u8], physical: bool) -> usize;
+    fn insert(&mut self, cpu: usize, address: u64, physical: bool) -> Result<(), String>;
+    fn remove(&mut self, address: u64) -> bool;
+}
+
+/// What is to be done after a packet.
+#[derive(Debug, PartialEq)]
+pub enum Action {
+    /// Send these packets.
+    Reply(Vec<Vec<u8>>),
+    /// Set the processors going; with a processor, step only it.
+    Resume(Option<usize>),
+    Detach,
+    Kill,
+}
+
+fn reply(data: impl Into<Vec<u8>>) -> Action {
+    Action::Reply(vec![data.into()])
+}
+
+const OK: &str = "OK";
+/// EFAULT, as gdbserver says it.
+const FAULT: &str = "E14";
+const INVALID: &str = "E16";
+
+/// The thread ids are the processors' numbers from 1.
+fn thread(cpu: usize) -> usize {
+    cpu + 1
+}
+
+pub struct Session {
+    /// The processor registers and memory are read for (`Hg`), and the one that steps (`Hc`).
+    current: usize,
+    resumed: Option<usize>,
+    /// Addresses are physical.
+    physical: bool,
+    stop: Stop,
+    /// The signal the last stop is reported with.
+    signal: u8,
+    /// Set when the debugger asked for no more `+`.
+    pub no_ack: bool,
+}
+
+impl Session {
+    pub fn new(stop: Stop) -> Session {
+        Session { current: stop.cpu, resumed: None, physical: false, stop, signal: 5, no_ack: false }
+    }
+
+    /// The processors stopped, for `stop`.
+    pub fn stopped(&mut self, stop: Stop) {
+        self.stop = stop;
+        self.signal = if stop.why == Why::Interrupted { 2 } else { 5 };
+        self.current = stop.cpu;
+        self.resumed = None;
+    }
+
+    pub fn stop_reply(&self) -> Vec<u8> {
+        format!("T{:02x}thread:{:x};", self.signal, thread(self.stop.cpu)).into_bytes()
+    }
+
+    /// Which processor a thread id names; for 0 or -1, the one given.
+    fn cpu(&self, t: &impl Target, id: &str, any: usize) -> Option<usize> {
+        if id == "0" || id == "-1" {
+            return Some(any);
+        }
+        let cpu = usize::try_from(number(id)?).ok()?.checked_sub(1)?;
+        t.threads().contains(&cpu).then_some(cpu)
+    }
+
+    pub fn handle(&mut self, t: &mut impl Target, packet: &[u8]) -> Action {
+        // Binary data, which is not text.
+        if let Some(rest) = packet.strip_prefix(b"X") {
+            let Some(colon) = rest.iter().position(|&b| b == b':') else { return reply(INVALID) };
+            let header = String::from_utf8_lossy(&rest[..colon]);
+            let Some((address, len)) = range(&header) else { return reply(INVALID) };
+            let data = &rest[colon + 1..];
+            if data.len() != len {
+                return reply(INVALID);
+            }
+            let written = t.write(self.current, address, data, self.physical);
+            return reply(if written == len { OK } else { FAULT });
+        }
+        let text = String::from_utf8_lossy(packet);
+        let text = text.as_ref();
+        let (kind, rest) = text.split_at(text.len().min(1));
+        match kind {
+            "?" => reply(self.stop_reply()),
+            "g" => {
+                let r = match t.registers(self.current) {
+                    Ok(r) => r,
+                    Err(_) => return reply(FAULT),
+                };
+                reply((0..REGISTERS).filter_map(|n| encode(&r, n)).collect::<String>())
+            }
+            "G" => {
+                let mut writes = Vec::new();
+                let mut at = 0;
+                for n in 0..REGISTERS {
+                    let (reg, size) = register(n).unwrap();
+                    let Some(field) = rest.get(at..at + size * 2) else { break };
+                    at += size * 2;
+                    // `x` is a register the debugger does not know.
+                    if let Some(v) = decode(field, size) {
+                        writes.push((reg, v));
+                    }
+                }
+                reply(if t.set_registers(self.current, writes).is_ok() { OK } else { FAULT })
+            }
+            "p" => {
+                let Some(n) = number(rest).map(|n| n as usize).filter(|&n| n < REGISTERS) else { return reply("E45") };
+                match t.registers(self.current) {
+                    Ok(r) => reply(encode(&r, n).unwrap_or_default()),
+                    Err(_) => reply(FAULT),
+                }
+            }
+            "P" => {
+                let parsed = rest.split_once('=').and_then(|(n, v)| {
+                    let (reg, size) = register(number(n)? as usize)?;
+                    Some((reg, decode(v, size)?))
+                });
+                match parsed {
+                    Some(w) => reply(if t.set_registers(self.current, vec![w]).is_ok() { OK } else { FAULT }),
+                    None => reply(INVALID),
+                }
+            }
+            "m" => match range(rest) {
+                Some((address, len)) => {
+                    let data = t.read(self.current, address, len.min(PACKET_SIZE / 2 - 8), self.physical);
+                    reply(if data.is_empty() && len > 0 { FAULT.to_string() } else { hex(&data) })
+                }
+                None => reply(INVALID),
+            },
+            "M" => {
+                let parsed = rest.split_once(':').and_then(|(r, data)| Some((range(r)?, unhex(data)?)));
+                match parsed {
+                    Some(((address, len), data)) if data.len() == len => {
+                        let written = t.write(self.current, address, &data, self.physical);
+                        reply(if written == len { OK } else { FAULT })
+                    }
+                    _ => reply(INVALID),
+                }
+            }
+            "Z" | "z" => {
+                let mut fields = rest.split(',');
+                let (Some(kind_), Some(address)) = (fields.next(), fields.next().and_then(number)) else {
+                    return reply(INVALID);
+                };
+                // Only software breakpoints; GDB puts in the others itself or says it cannot.
+                if kind_ != "0" {
+                    return reply("");
+                }
+                if kind == "z" {
+                    t.remove(address);
+                    return reply(OK);
+                }
+                reply(if t.insert(self.current, address, self.physical).is_ok() { OK } else { FAULT })
+            }
+            "c" | "s" | "C" | "S" => {
+                // `C sig;addr`: the signal means nothing here.
+                let address =
+                    if kind == "C" || kind == "S" { rest.split_once(';').map(|(_, a)| a) } else { Some(rest) };
+                let cpu = self.resumed.unwrap_or(self.current);
+                if let Some(pc) = address.filter(|a| !a.is_empty()).and_then(number) {
+                    if t.set_registers(cpu, vec![(Reg::Pc, pc.into())]).is_err() {
+                        return reply(FAULT);
+                    }
+                }
+                Action::Resume((kind == "s" || kind == "S").then_some(cpu))
+            }
+            "H" => {
+                let (op, id) = rest.split_at(rest.len().min(1));
+                match (op, self.cpu(t, id, self.current)) {
+                    ("g", Some(cpu)) => self.current = cpu,
+                    ("c", Some(cpu)) => self.resumed = (id != "-1" && id != "0").then_some(cpu),
+                    _ => return reply("E01"),
+                }
+                reply(OK)
+            }
+            "T" => reply(if self.cpu(t, rest, usize::MAX).is_some_and(|c| c != usize::MAX) { OK } else { "E01" }),
+            "D" => Action::Detach,
+            "k" => Action::Kill,
+            "v" => self.v(t, text),
+            "q" | "Q" => self.query(t, text),
+            _ => reply(""),
+        }
+    }
+
+    fn v(&mut self, t: &mut impl Target, text: &str) -> Action {
+        if text == "vCont?" {
+            return reply("vCont;c;C;s;S");
+        }
+        if text.starts_with("vKill") {
+            return Action::Kill;
+        }
+        let Some(actions) = text.strip_prefix("vCont;") else { return reply("") };
+        // Only one processor ever moves on its own: the first to be stepped. Otherwise they all go.
+        for action in actions.split(';') {
+            let (what, id) = action.split_once(':').unwrap_or((action, "-1"));
+            if what.starts_with('s') || what.starts_with('S') {
+                let cpu = self.cpu(t, id, self.resumed.unwrap_or(self.current));
+                return cpu.map_or_else(|| reply("E01"), |cpu| Action::Resume(Some(cpu)));
+            }
+        }
+        Action::Resume(None)
+    }
+
+    fn query(&mut self, t: &mut impl Target, text: &str) -> Action {
+        let (name, args) = text.split_once(':').unwrap_or((text, ""));
+        match name {
+            "qSupported" => reply(format!(
+                "PacketSize={PACKET_SIZE:x};qXfer:features:read+;QStartNoAckMode+;vContSupported+;qRcmd+"
+            )),
+            "QStartNoAckMode" => {
+                self.no_ack = true;
+                reply(OK)
+            }
+            "qAttached" => reply("1"),
+            "qC" => reply(format!("QC{:x}", thread(self.current))),
+            "qfThreadInfo" => {
+                let ids: Vec<String> = t.threads().into_iter().map(|c| format!("{:x}", thread(c))).collect();
+                reply(format!("m{}", ids.join(",")))
+            }
+            "qsThreadInfo" => reply("l"),
+            "qSymbol" => reply(OK),
+            "qOffsets" => reply("Text=0;Data=0;Bss=0"),
+            "qHostInfo" => reply(format!("triple:{};ptrsize:8;endian:little;", hex(b"aarch64-unknown-none"))),
+            "qProcessInfo" => reply(format!("pid:1;triple:{};ptrsize:8;endian:little;", hex(b"aarch64-unknown-none"))),
+            "qXfer" => {
+                // features:read:target.xml:offset,length
+                let Some(rest) = args.strip_prefix("features:read:target.xml:") else { return reply("E00") };
+                let Some((offset, len)) = range(rest) else { return reply(INVALID) };
+                let xml = target_xml();
+                let start = (offset as usize).min(xml.len());
+                let end = start.saturating_add(len.min(PACKET_SIZE / 2)).min(xml.len());
+                let more = if end < xml.len() { "m" } else { "l" };
+                reply(format!("{more}{}", &xml[start..end]))
+            }
+            _ if name.starts_with("qThreadExtraInfo,") => {
+                let id = &name["qThreadExtraInfo,".len()..];
+                match self.cpu(t, id, self.current) {
+                    Some(cpu) => reply(hex(format!("CPU {cpu}").as_bytes())),
+                    None => reply("E01"),
+                }
+            }
+            _ if name.starts_with("qThreadStopInfo") => {
+                let id = &name["qThreadStopInfo".len()..];
+                match self.cpu(t, id, self.current) {
+                    Some(cpu) if cpu == self.stop.cpu => reply(self.stop_reply()),
+                    Some(cpu) => reply(format!("T00thread:{:x};", thread(cpu))),
+                    None => reply("E01"),
+                }
+            }
+            _ if name.starts_with("qRcmd,") => {
+                let command = unhex(&name["qRcmd,".len()..]).map(|c| String::from_utf8_lossy(&c).into_owned());
+                let said = match command.as_deref().map(str::trim) {
+                    Some("phys on") => {
+                        self.physical = true;
+                        "Addresses are physical.\n".to_string()
+                    }
+                    Some("phys off") => {
+                        self.physical = false;
+                        "Addresses are virtual, through the page tables of the current thread.\n".to_string()
+                    }
+                    Some("phys") => format!("Addresses are {}.\n", if self.physical { "physical" } else { "virtual" }),
+                    _ => "notvm: monitor phys on|off  (addresses in memory and breakpoints are physical, or virtual)\n"
+                        .to_string(),
+                };
+                Action::Reply(vec![format!("O{}", hex(said.as_bytes())).into_bytes(), OK.into()])
+            }
+            // QEMU's way to the same, which some scripts use.
+            "Qqemu.PhyMemMode" => {
+                self.physical = args == "1";
+                reply(OK)
+            }
+            "qqemu.PhyMemMode" => reply(if self.physical { "1" } else { "0" }),
+            _ => reply(""),
+        }
+    }
+}
+
+/// The machine itself.
+struct Live {
+    debugger: Arc<Debugger>,
+    /// Registers read since the processors stopped.
+    cache: HashMap<usize, Registers>,
+}
+
+impl Target for Live {
+    fn threads(&self) -> Vec<usize> {
+        self.debugger.online()
+    }
+
+    fn registers(&mut self, cpu: usize) -> Result<Registers, String> {
+        if let Some(r) = self.cache.get(&cpu) {
+            return Ok(r.clone());
+        }
+        let r = self.debugger.registers(cpu)?;
+        self.cache.insert(cpu, r.clone());
+        Ok(r)
+    }
+
+    fn set_registers(&mut self, cpu: usize, writes: Vec<(Reg, u128)>) -> Result<(), String> {
+        self.cache.remove(&cpu);
+        self.debugger.set_registers(cpu, writes)
+    }
+
+    fn read(&mut self, cpu: usize, address: u64, len: usize, physical: bool) -> Vec<u8> {
+        let translation = if physical {
+            None
+        } else {
+            match self.registers(cpu) {
+                Ok(r) => Some(r.translation()),
+                Err(_) => return Vec::new(),
+            }
+        };
+        self.debugger.read(translation.as_ref(), address, len)
+    }
+
+    fn write(&mut self, cpu: usize, address: u64, data: &[u8], physical: bool) -> usize {
+        let translation = if physical {
+            None
+        } else {
+            match self.registers(cpu) {
+                Ok(r) => Some(r.translation()),
+                Err(_) => return 0,
+            }
+        };
+        self.debugger.write(translation.as_ref(), address, data)
+    }
+
+    fn insert(&mut self, cpu: usize, address: u64, physical: bool) -> Result<(), String> {
+        let translation = if physical { None } else { Some(self.registers(cpu)?.translation()) };
+        self.debugger.insert(translation.as_ref(), address)
+    }
+
+    fn remove(&mut self, address: u64) -> bool {
+        self.debugger.remove(address)
+    }
+}
+
+/// Listen on 127.0.0.1:`port`, one debugger at a time. `kill` cuts the machine's power.
+pub fn listen(
+    port: u16,
+    machine: Arc<Machine>,
+    debugger: Arc<Debugger>,
+    kill: Box<dyn Fn() + Send>,
+) -> std::io::Result<()> {
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            if let Err(e) = connection(stream, &machine, &debugger, &*kill) {
+                eprintln!("notvm: the debugger's connection: {e}\r");
+            }
+            // However it ended, the machine runs on.
+            debugger.remove_all();
+            debugger.set_attached(false);
+            machine.debug_go(None);
+        }
+    });
+    Ok(())
+}
+
+/// Stop every processor and wait until they are.
+fn stop(machine: &Machine, debugger: &Debugger) {
+    machine.debug_stop();
+    if !debugger.wait_parked(Instant::now() + Duration::from_secs(2)) {
+        eprintln!("notvm: not every processor stopped for the debugger\r");
+    }
+}
+
+struct Wire {
+    stream: TcpStream,
+    decoder: Decoder,
+    /// The last packet sent, for sending again when the debugger asks.
+    last: Vec<u8>,
+    no_ack: bool,
+}
+
+impl Wire {
+    fn send(&mut self, data: &[u8]) -> std::io::Result<()> {
+        self.last = frame(data);
+        self.stream.write_all(&self.last)
+    }
+
+    /// The next thing that comes in, or None if the connection closed. With a timeout, `Some(None)` when it passed.
+    fn next(&mut self) -> std::io::Result<Option<Option<Input>>> {
+        let mut byte = [0];
+        loop {
+            match self.stream.read(&mut byte) {
+                Ok(0) => return Ok(None),
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return Ok(Some(None)),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+            match self.decoder.push(byte[0]) {
+                Some(Input::Nak) => {
+                    let last = self.last.clone();
+                    self.stream.write_all(&last)?;
+                }
+                Some(Input::Ack) | None => {}
+                Some(Input::Damaged) => {
+                    if !self.no_ack {
+                        self.stream.write_all(b"-")?;
+                    }
+                }
+                Some(input) => return Ok(Some(Some(input))),
+            }
+        }
+    }
+}
+
+fn connection(stream: TcpStream, machine: &Machine, debugger: &Arc<Debugger>, kill: &dyn Fn()) -> std::io::Result<()> {
+    stream.set_nodelay(true)?;
+    debugger.set_attached(true);
+    stop(machine, debugger);
+    let first = debugger.online().first().copied().unwrap_or(0);
+    let mut session = Session::new(debugger.interrupted(first));
+    let mut target = Live { debugger: debugger.clone(), cache: HashMap::new() };
+    let mut wire = Wire { stream, decoder: Decoder::default(), last: Vec::new(), no_ack: false };
+    loop {
+        let Some(input) = wire.next()? else { return Ok(()) };
+        let Some(Input::Packet(packet)) = input else { continue };
+        if !wire.no_ack {
+            wire.stream.write_all(b"+")?;
+        }
+        match session.handle(&mut target, &packet) {
+            Action::Reply(packets) => {
+                for p in packets {
+                    wire.send(&p)?;
+                }
+                wire.no_ack = session.no_ack;
+            }
+            Action::Detach => {
+                wire.send(OK.as_bytes())?;
+                return Ok(());
+            }
+            Action::Kill => {
+                kill();
+                return Ok(());
+            }
+            Action::Resume(step) => {
+                target.cache.clear();
+                machine.debug_go(step);
+                let Some(stopped) = run(&mut wire, machine, debugger, session.current)? else { return Ok(()) };
+                session.stopped(stopped);
+                wire.send(&session.stop_reply())?;
+            }
+        }
+    }
+}
+
+/// While the processors run: wait for them to stop, or for the debugger to stop them. None if it went away.
+fn run(wire: &mut Wire, machine: &Machine, debugger: &Debugger, current: usize) -> std::io::Result<Option<Stop>> {
+    wire.stream.set_read_timeout(Some(Duration::from_millis(20)))?;
+    let stopped = loop {
+        if let Some(stop) = debugger.wait_stop(Duration::from_millis(20)) {
+            break Some(stop);
+        }
+        match wire.next()? {
+            None => break None,
+            Some(Some(Input::Interrupt)) => {
+                machine.debug_stop();
+                break Some(debugger.interrupted(current));
+            }
+            // Nothing else is asked of a running machine in all-stop mode.
+            Some(_) => {}
+        }
+    };
+    wire.stream.set_read_timeout(None)?;
+    if stopped.is_some() {
+        stop(machine, debugger);
+    }
+    Ok(stopped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packets_are_framed_with_their_checksum() {
+        assert_eq!(frame(b"OK"), b"$OK#9a");
+        assert_eq!(frame(b""), b"$#00");
+        // `}` `#` `$` `*` are escaped, and the checksum is of what is sent.
+        assert_eq!(frame(b"a}b*"), b"$a}]b}\x0a#24".to_vec());
+        assert_eq!(checksum(b"a}]b}\x0a"), 0x24);
+    }
+
+    fn decode_all(bytes: &[u8]) -> Vec<Input> {
+        let mut d = Decoder::default();
+        bytes.iter().filter_map(|&b| d.push(b)).collect()
+    }
+
+    #[test]
+    fn packets_acks_and_interrupts_come_out_of_the_stream() {
+        let got = decode_all(b"+$g#67-\x03$m10,4#ff$qC#b4");
+        assert_eq!(
+            got,
+            [
+                Input::Ack,
+                Input::Packet(b"g".to_vec()),
+                Input::Nak,
+                Input::Interrupt,
+                Input::Damaged,
+                Input::Packet(b"qC".to_vec())
+            ]
+        );
+        // Escaped binary data comes out as it was.
+        let x = frame(b"X10,2:#}");
+        assert_eq!(decode_all(&x), [Input::Packet(b"X10,2:#}".to_vec())]);
+        // A packet cut short by another.
+        assert_eq!(decode_all(b"$m1$g#67"), [Input::Packet(b"g".to_vec())]);
+    }
+
+    fn registers() -> Registers {
+        let mut r = Registers::default();
+        r.x[0] = 0x1122_3344_5566_7788;
+        r.x[30] = 0xffff_8000_0000_1234;
+        r.sp = 0xffff_8000_0001_0000;
+        r.pc = 0xffff_8000_0800_0000;
+        r.cpsr = 0x3c5;
+        r.v[1] = std::array::from_fn(|i| i as u8);
+        r.fpcr = 0x0300_0000;
+        r.sys[SYSTEM.iter().position(|&(n, _)| n == "ttbr1_el1").unwrap()] = 0x4000_1000;
+        r
+    }
+
+    #[test]
+    fn registers_are_little_endian_in_their_own_sizes() {
+        let r = registers();
+        assert_eq!(encode(&r, 0).unwrap(), "8877665544332211");
+        assert_eq!(encode(&r, 32).unwrap(), "000000080080ffff");
+        assert_eq!(encode(&r, 33).unwrap(), "c5030000");
+        assert_eq!(encode(&r, 35).unwrap(), "000102030405060708090a0b0c0d0e0f");
+        assert_eq!(encode(&r, 67).unwrap(), "00000003");
+        assert_eq!(encode(&r, FIRST_SYSTEM + 10).unwrap(), "0010004000000000");
+        assert_eq!(encode(&r, REGISTERS), None);
+        assert_eq!(decode("c5030000", 4), Some(0x3c5));
+        assert_eq!(decode("c50300", 4), None);
+        assert_eq!(decode("xxxxxxxx", 4), None);
+        let total: usize = (0..REGISTERS).map(|n| register(n).unwrap().1).sum();
+        assert_eq!(total, 31 * 8 + 8 + 8 + 4 + 32 * 16 + 4 + 4 + SYSTEM.len() * 8);
+    }
+
+    #[test]
+    fn the_target_description_numbers_every_register() {
+        let xml = target_xml();
+        assert!(xml.contains("<architecture>aarch64</architecture>"));
+        assert!(xml.contains("name=\"org.gnu.gdb.aarch64.core\"") && xml.contains("name=\"org.gnu.gdb.aarch64.fpu\""));
+        for n in 0..REGISTERS {
+            assert!(xml.contains(&format!("regnum=\"{n}\"")), "register {n}");
+        }
+        assert!(xml.contains("<reg name=\"cpsr\" bitsize=\"32\""));
+        assert!(!xml.contains(['$', '#', '}', '*']));
+    }
+
+    /// Two processors, the second switched off, and 64 KiB of memory at 0x1000 that reads the same at any address
+    /// with `virtual` set.
+    #[derive(Default)]
+    struct Fake {
+        regs: Registers,
+        memory: Vec<u8>,
+        breakpoints: Vec<u64>,
+        physical_reads: usize,
+    }
+
+    impl Target for Fake {
+        fn threads(&self) -> Vec<usize> {
+            vec![0]
+        }
+        fn registers(&mut self, cpu: usize) -> Result<Registers, String> {
+            if cpu == 0 {
+                Ok(self.regs.clone())
+            } else {
+                Err("off".into())
+            }
+        }
+        fn set_registers(&mut self, _: usize, writes: Vec<(Reg, u128)>) -> Result<(), String> {
+            for (reg, v) in writes {
+                match reg {
+                    Reg::X(n) => self.regs.x[n as usize] = v as u64,
+                    Reg::Pc => self.regs.pc = v as u64,
+                    Reg::Cpsr => self.regs.cpsr = v as u64,
+                    Reg::V(n) => self.regs.v[n as usize] = v.to_le_bytes(),
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        fn read(&mut self, _: usize, address: u64, len: usize, physical: bool) -> Vec<u8> {
+            self.physical_reads += usize::from(physical);
+            let start = (address as usize).saturating_sub(0x1000).min(self.memory.len());
+            if address < 0x1000 {
+                return Vec::new();
+            }
+            self.memory[start..(start + len).min(self.memory.len())].to_vec()
+        }
+        fn write(&mut self, _: usize, address: u64, data: &[u8], _: bool) -> usize {
+            let start = address as usize - 0x1000;
+            self.memory[start..start + data.len()].copy_from_slice(data);
+            data.len()
+        }
+        fn insert(&mut self, _: usize, address: u64, _: bool) -> Result<(), String> {
+            self.breakpoints.push(address);
+            Ok(())
+        }
+        fn remove(&mut self, address: u64) -> bool {
+            self.breakpoints.retain(|&a| a != address);
+            true
+        }
+    }
+
+    fn ask(s: &mut Session, t: &mut Fake, packet: &str) -> String {
+        match s.handle(t, packet.as_bytes()) {
+            Action::Reply(p) => p.iter().map(|p| String::from_utf8_lossy(p).into_owned()).collect::<Vec<_>>().join("|"),
+            other => format!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_session_answers_what_gdb_asks() {
+        let mut t = Fake { regs: registers(), memory: vec![0; 0x10000], ..Fake::default() };
+        let mut s = Session::new(Stop { cpu: 0, why: Why::Interrupted });
+        assert!(ask(&mut s, &mut t, "qSupported:multiprocess+;xmlRegisters=i386").contains("qXfer:features:read+"));
+        assert_eq!(ask(&mut s, &mut t, "?"), "T05thread:1;");
+        assert_eq!(ask(&mut s, &mut t, "qfThreadInfo"), "m1");
+        assert_eq!(ask(&mut s, &mut t, "qsThreadInfo"), "l");
+        assert_eq!(ask(&mut s, &mut t, "Hg2"), "E01");
+        assert_eq!(ask(&mut s, &mut t, "Hg1"), "OK");
+        assert_eq!(ask(&mut s, &mut t, "p20"), "000000080080ffff");
+        assert_eq!(ask(&mut s, &mut t, "p100"), "E45");
+        let g = ask(&mut s, &mut t, "g");
+        assert_eq!(g.len(), (0..REGISTERS).map(|n| register(n).unwrap().1 * 2).sum());
+        assert!(g.starts_with("8877665544332211"));
+        // G writes what it is given back; P one register.
+        let changed = format!("0100000000000000{}", &g[16..]);
+        assert_eq!(ask(&mut s, &mut t, &format!("G{changed}")), "OK");
+        assert_eq!(t.regs.x[0], 1);
+        assert_eq!(ask(&mut s, &mut t, "P20=0010000000000000"), "OK");
+        assert_eq!(t.regs.pc, 0x1000);
+        // Memory, as hex and as binary.
+        assert_eq!(ask(&mut s, &mut t, "M1004,3:abcdef"), "OK");
+        assert_eq!(ask(&mut s, &mut t, "m1003,5"), "00abcdef00");
+        assert_eq!(s.handle(&mut t, b"X1008,2:}\x03"), reply(OK));
+        assert_eq!(ask(&mut s, &mut t, "m1008,2"), "}\x03".bytes().map(|b| format!("{b:02x}")).collect::<String>());
+        assert_eq!(ask(&mut s, &mut t, "m10,4"), "E14");
+        // Breakpoints of the software kind only.
+        assert_eq!(ask(&mut s, &mut t, "Z0,1010,4"), "OK");
+        assert_eq!(ask(&mut s, &mut t, "Z1,1010,4"), "");
+        assert_eq!(t.breakpoints, [0x1010]);
+        assert_eq!(ask(&mut s, &mut t, "z0,1010,4"), "OK");
+        assert!(t.breakpoints.is_empty());
+        // Going on.
+        assert_eq!(ask(&mut s, &mut t, "vCont?"), "vCont;c;C;s;S");
+        assert_eq!(ask(&mut s, &mut t, "c"), "Resume(None)");
+        assert_eq!(ask(&mut s, &mut t, "s"), "Resume(Some(0))");
+        assert_eq!(ask(&mut s, &mut t, "vCont;s:1;c"), "Resume(Some(0))");
+        assert_eq!(ask(&mut s, &mut t, "vCont;c"), "Resume(None)");
+        assert_eq!(ask(&mut s, &mut t, "c2000"), "Resume(None)");
+        assert_eq!(t.regs.pc, 0x2000);
+        assert_eq!(ask(&mut s, &mut t, "D"), "Detach");
+        assert_eq!(ask(&mut s, &mut t, "k"), "Kill");
+        assert_eq!(ask(&mut s, &mut t, "vMustReplyEmpty"), "");
+    }
+
+    #[test]
+    fn a_session_reports_stops_and_switches_to_physical_addresses() {
+        let mut t = Fake { regs: registers(), memory: vec![0; 0x10000], ..Fake::default() };
+        let mut s = Session::new(Stop { cpu: 0, why: Why::Interrupted });
+        s.stopped(Stop { cpu: 0, why: Why::Interrupted });
+        assert_eq!(ask(&mut s, &mut t, "?"), "T02thread:1;");
+        s.stopped(Stop { cpu: 0, why: Why::Breakpoint });
+        assert_eq!(ask(&mut s, &mut t, "qThreadStopInfo1"), "T05thread:1;");
+        let said = ask(&mut s, &mut t, &format!("qRcmd,{}", hex(b"phys on")));
+        assert!(said.starts_with('O') && said.ends_with("|OK"));
+        ask(&mut s, &mut t, "m1000,4");
+        assert_eq!(t.physical_reads, 1);
+        assert_eq!(ask(&mut s, &mut t, "Qqemu.PhyMemMode:0"), "OK");
+        ask(&mut s, &mut t, "m1000,4");
+        assert_eq!(t.physical_reads, 1);
+        // The description comes in pieces.
+        let xml = target_xml();
+        let first = ask(&mut s, &mut t, "qXfer:features:read:target.xml:0,10");
+        assert_eq!(first, format!("m{}", &xml[..16]));
+        let end = ask(&mut s, &mut t, &format!("qXfer:features:read:target.xml:{:x},1000", xml.len() - 5));
+        assert_eq!(end, format!("l{}", &xml[xml.len() - 5..]));
+    }
+}

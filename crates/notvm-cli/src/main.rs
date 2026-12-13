@@ -1,5 +1,6 @@
 mod config;
 mod control;
+mod gdb;
 mod img;
 mod snapshot;
 mod stealth;
@@ -120,6 +121,9 @@ struct Args {
     profile: notvm_core::smbios::HardwareProfile,
     /// With `--stealth`, what this machine's serial numbers and network are drawn from.
     stealth: Option<u64>,
+    /// A port on 127.0.0.1 for GDB's remote protocol, and whether the processors wait for it before they start.
+    gdb: Option<u16>,
+    gdb_wait: bool,
 }
 
 fn list_usb() -> ! {
@@ -147,7 +151,7 @@ fn usage() -> ! {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--gdb <port> [--gdb-wait]] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -324,6 +328,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
         guest_layout: notvm_display::Layout::default(),
         profile: notvm_core::smbios::HardwareProfile::default(),
         stealth: None,
+        gdb: None,
+        gdb_wait: false,
     };
     // Known before the rest is read, so that what `--profile` and `--mac` say goes over the machine's own identity.
     if arguments.iter().any(|a| a == "--stealth") {
@@ -440,6 +446,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
                 }
             }
             "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| refuse(&k)),
+            "--gdb" => a.gdb = Some(val().parse().ok().filter(|&p| p != 0).unwrap_or_else(|| refuse(&k))),
+            "--gdb-wait" => a.gdb_wait = true,
             _ => refuse(&k),
         }
     }
@@ -459,6 +467,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
     }
     if a.screenshot.is_some() || a.window || a.gpu {
         a.screen.get_or_insert((1920, 1200));
+    }
+    if a.gdb_wait && a.gdb.is_none() {
+        eprintln!("notvm: --gdb-wait goes with --gdb <port>");
+        usage();
     }
     if a.kernel.is_empty() && a.firmware.is_none() || a.disposable && a.disk.is_none() {
         usage();
@@ -1020,6 +1032,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }),
     ));
     let _ = RUNNING.set(machine.clone());
+    if let Some(port) = args.gdb {
+        let debugger = Arc::new(notvm_core::debug::Debugger::new(args.cpus as usize, ram.clone(), args.gdb_wait));
+        machine.attach_debugger(debugger.clone());
+        let killed = machine.clone();
+        let kill = Box::new(move || {
+            killed.bus.power_down();
+            restore_terminal();
+            std::process::exit(0);
+        });
+        gdb::listen(port, machine.clone(), debugger, kill).map_err(|e| format!("--gdb {port}: {e}"))?;
+        let waiting = if args.gdb_wait { "; the machine waits for it to start" } else { "" };
+        eprintln!("notvm: a debugger can connect to 127.0.0.1:{port}{waiting}\r");
+    }
     let how = match saved {
         None => Boot::Fresh { entry: entry.0, x0: entry.1 },
         Some(saved) => {
