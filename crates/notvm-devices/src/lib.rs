@@ -20,6 +20,7 @@ pub mod shared_memory;
 pub mod tpm;
 pub mod usb_camera;
 pub mod usb_disk;
+pub mod usb_display;
 pub mod usb_net;
 pub mod virgl;
 pub mod virtio;
