@@ -20,7 +20,8 @@ using one can tell; hiding it and speeding it up pull against each other, and th
 
 Fixes first, in this order:
 
-1. Clipboard both ways (today only text from the Mac can be pasted).
+1. Clipboard both ways: done for plain text, with an optional script; still to be tried on real Linux and Windows
+   desktops.
 2. A screen that follows the window, sharp on Retina.
 3. Trackpad and keyboard: smooth scrolling, pinch to zoom, non-US layouts.
 4. Windows proven in daily use; little beyond installing it has been tested.

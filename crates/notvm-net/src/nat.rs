@@ -3,6 +3,7 @@
 //! Guest network: 10.0.2.0/24, guest 10.0.2.15, gateway 10.0.2.2 (also reaches the host's loopback),
 //! DNS 10.0.2.3 (forwarded to the host's resolver). Host ports can be forwarded to the guest (e.g. for SSH); the
 //! guest sees those connections coming from the gateway.
+use crate::clipboard::{self, Clipboard};
 use crate::dav::Dav;
 use crate::limit::Limit;
 use crate::pcap::Pcap;
@@ -77,6 +78,7 @@ struct Inner {
     up: OnceLock<Limit>,
     /// A folder served to the guest at port 80 of the gateway.
     share: OnceLock<Dav>,
+    clipboard: OnceLock<Clipboard>,
     lan: OnceLock<Lan>,
     /// Acknowledgements held back to keep uploads to their speed: when each is due, whose, and up to where.
     later: OnceLock<Sender<(Instant, TcpKey, u32)>>,
@@ -190,6 +192,7 @@ impl Nat {
             down: OnceLock::new(),
             up: OnceLock::new(),
             share: OnceLock::new(),
+            clipboard: OnceLock::new(),
             lan: OnceLock::new(),
             later: OnceLock::new(),
             outbound: OnceLock::new(),
@@ -199,6 +202,11 @@ impl Nat {
     /// Serve `dav` to the guest as a web server on the gateway.
     pub fn share(&self, dav: Dav) {
         let _ = self.0.share.set(dav);
+    }
+
+    /// Share the clipboard with a guest that asks for it on the gateway.
+    pub fn clipboard(&self, clipboard: Clipboard) {
+        let _ = self.0.clipboard.set(clipboard);
     }
 
     /// Put the guest on another network. Only before its first frame.
@@ -709,15 +717,19 @@ impl Nat {
         let me = self.clone();
         std::thread::spawn(move || {
             let share = me.0.share.get().filter(|_| key.1 == me.lan().gateway && key.2 == 80);
-            let addr = share.map_or_else(
-                || SocketAddr::V4(SocketAddrV4::new(me.lan().real_dst(key.1, key.2), key.2)),
-                Dav::address,
-            );
+            let clip = me.0.clipboard.get().filter(|_| key.1 == me.lan().gateway && key.2 == clipboard::PORT);
+            let addr = share
+                .map(Dav::address)
+                .or_else(|| clip.map(Clipboard::address))
+                .unwrap_or_else(|| SocketAddr::V4(SocketAddrV4::new(me.lan().real_dst(key.1, key.2), key.2)));
             let stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(8)) {
                 Ok(s) => {
                     // The shared folder answers only connections it knows to be the guest's.
                     if let (Some(dav), Ok(from)) = (share, s.local_addr()) {
                         dav.admit(from.port());
+                    }
+                    if let (Some(clip), Ok(from)) = (clip, s.local_addr()) {
+                        clip.admit(from.port());
                     }
                     s
                 }

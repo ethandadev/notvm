@@ -148,6 +148,11 @@ struct MachineView: View {
                         Toggle("The machine may change the folder", isOn: flag(\.shareWritable))
                         shareHelp
                     }
+                    // A Mac machine's network is Apple's, where notvm has nothing to answer with.
+                    if machine.system != .macos {
+                        Toggle("Share the clipboard", isOn: flag(\.clipboard))
+                        if machine.clipboard == true { clipboardHelp }
+                    }
                     if machine.hasUSB {
                         Picker("USB device from this Mac", selection: $machine.advanced.usbDevice) {
                             Text("None").tag("")
@@ -422,6 +427,30 @@ struct MachineView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("In the machine, open \(address)").textSelection(.enabled)
                 Text("Windows: in File Explorer, “Map network drive”. Linux: “dav://” in place of “http://” in the file manager. macOS: Finder, “Connect to Server”.")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.caption)
+        }
+    }
+
+    /// What to run inside the machine for the clipboard.
+    @ViewBuilder private var clipboardHelp: some View {
+        if !machine.hasNetwork {
+            Text("The clipboard is shared over the network, which this machine has none of.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                if machine.hidden {
+                    Text("Start the machine, then run the command the Console tab shows.")
+                } else {
+                    if machine.system != .windows {
+                        Text("Linux, in a terminal: curl -s http://10.0.2.2:81/linux.sh | sh").textSelection(.enabled)
+                    }
+                    if machine.system != .linux {
+                        Text("Windows, in PowerShell: irm http://10.0.2.2:81/windows.ps1 | iex").textSelection(.enabled)
+                    }
+                }
+                Text("While it is on, anything in the machine can read what you copy on this Mac.")
                     .foregroundStyle(.secondary)
             }
             .font(.caption)

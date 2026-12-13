@@ -57,6 +57,8 @@ struct Machine: Identifiable, Codable, Equatable {
     /// A folder of the Mac's that the machine can open.
     var share: String?
     var shareWritable: Bool?
+    /// Let the machine read and set the Mac's clipboard, once a script is run in it.
+    var clipboard: Bool?
     /// Run on a copy of the disk that is thrown away at power off.
     var disposable: Bool?
     /// Let Linux give memory it has freed back to the Mac.
@@ -210,6 +212,7 @@ struct Machine: Identifiable, Codable, Equatable {
             // Linux can also mount it directly, through a device that says it is virtual.
             if system != .windows, !hidden { args += [writable ? "--share" : "--share-ro", share] }
         }
+        if clipboard == true, !args.contains("--no-net") { args.append("--clipboard") }
         if disposable == true { args.append("--disposable") }
         if hidden { args.append("--stealth") }
         let extra = advanced

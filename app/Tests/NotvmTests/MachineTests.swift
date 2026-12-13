@@ -35,6 +35,15 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!arguments(machine).contains("--web-share"))
 }
 
+@Test func theClipboardIsSharedOnlyWhenAskedForAndOnlyWithANetwork() {
+    var machine = Machine(name: "l", system: .linux, disk: "l.img")
+    #expect(!arguments(machine).contains("--clipboard"))
+    machine.clipboard = true
+    #expect(arguments(machine).contains("--clipboard"))
+    machine.offline = true
+    #expect(!arguments(machine).contains("--clipboard"))
+}
+
 @Test func theSystemIsGuessedFromAnImagesName() {
     for name in ["Win11_25H2_Arm64.iso", "windows-10", "win10 pro", "Windows11_Client_arm64_en-gb"] {
         #expect(Machine.System.guess(from: name) == .windows, "\(name)")
