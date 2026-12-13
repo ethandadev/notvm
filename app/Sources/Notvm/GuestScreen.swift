@@ -111,12 +111,13 @@ struct ScreenContent: View {
     var screen: GuestScreen
     var entry: ScreenEntry
     var size: CGSize
+    var visible: CGRect?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             Color.black
-            GuestScreenView(screen: screen, size: size)
+            GuestScreenView(screen: screen, size: size, visible: visible)
                 .id(screen)
                 .transition(entry.transition(reduceMotion: reduceMotion))
         }
@@ -129,28 +130,33 @@ struct ScreenContent: View {
 struct GuestScreenView: View {
     var screen: GuestScreen
     var size: CGSize
+    /// The part of the screen that can be seen, in the screen's own points, when that is not all of it: its bars,
+    /// windows and dock are laid out in this part, so that none is cut off when the screen is larger than what shows
+    /// it, as when the laptop's screen grows past the edges of the welcome. Its wallpaper still fills the whole screen.
+    var visible: CGRect?
 
     var body: some View {
+        let area = visible ?? CGRect(origin: .zero, size: size)
         switch screen.mode {
         case .off:
             Color.black
         case .splash(let maker):
-            MakerSplash(maker: maker, size: size)
+            MakerSplash(maker: maker, size: size, area: area)
         case .desktop:
-            desktop(terminal: true)
+            desktop(terminal: true, area: area)
         case .windows:
             // The terminal is one of the two windows here, at a place of its own, rather than left under them.
-            desktop(terminal: false).overlay { AppWindows(system: screen.system, size: size) }
+            desktop(terminal: false, area: area).overlay { AppWindows(system: screen.system, size: size, area: area) }
         }
     }
 
     @ViewBuilder
-    private func desktop(terminal: Bool) -> some View {
+    private func desktop(terminal: Bool, area: CGRect) -> some View {
         switch screen.system {
-        case .linux: LinuxDesktop(size: size, showsTerminal: terminal)
-        case .windows: WindowsDesktop(size: size)
-        case .macos: MacDesktop(size: size)
-        case .custom: FirmwareScreen(size: size)
+        case .linux: LinuxDesktop(size: size, area: area, showsTerminal: terminal)
+        case .windows: WindowsDesktop(size: size, area: area)
+        case .macos: MacDesktop(size: size, area: area)
+        case .custom: FirmwareScreen(size: size, area: area)
         }
     }
 }
@@ -158,11 +164,13 @@ struct GuestScreenView: View {
 /// A desktop with a bar along the top, a terminal, and a dock: Linux as most people first see it.
 private struct LinuxDesktop: View {
     let size: CGSize
+    let area: CGRect
     var showsTerminal = true
 
     var body: some View {
-        let h = size.height, w = size.width
-        ZStack(alignment: .top) {
+        let h = area.height, w = area.width
+        let bar = area.minY + h * 0.06
+        ZStack(alignment: .topLeading) {
             MeshGradient(
                 width: 3, height: 3,
                 points: [[0, 0], [0.5, 0], [1, 0], [0, 0.5], [0.42, 0.55], [1, 0.45], [0, 1], [0.5, 1], [1, 1]],
@@ -171,25 +179,26 @@ private struct LinuxDesktop: View {
                     Color(hex: 0x9A5BFF), Color(hex: 0x3B2196), Color(hex: 0x1E5FC0),
                     Color(hex: 0xFF5FA2), Color(hex: 0xFF7A59), Color(hex: 0x5A2BB0),
                 ])
+            // The bar runs from the screen's top edge; its words sit in the part that can be seen.
             Rectangle()
                 .fill(.black.opacity(0.82))
-                .frame(height: h * 0.06)
-                .overlay {
-                    // Beside the notch rather than under it.
-                    HStack(spacing: w * 0.012) {
-                        Text(verbatim: "Activities")
-                        Spacer()
-                        Text(verbatim: "Mon 9:41")
-                        Image(systemName: "wifi")
-                        Image(systemName: "battery.75percent")
-                    }
-                    .font(.system(size: h * 0.032, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .padding(.horizontal, w * 0.025)
-                }
+                .frame(width: size.width, height: bar)
+            // Beside the notch rather than under it.
+            HStack(spacing: w * 0.012) {
+                Text(verbatim: "Activities")
+                Spacer()
+                Text(verbatim: "Mon 9:41")
+                Image(systemName: "wifi")
+                Image(systemName: "battery.75percent")
+            }
+            .font(.system(size: h * 0.032, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, w * 0.025)
+            .frame(width: w, height: h * 0.06)
+            .position(x: area.midX, y: bar - h * 0.03)
             if showsTerminal {
                 Terminal(system: .linux, size: CGSize(width: w * 0.5, height: h * 0.42))
-                    .position(x: w * 0.36, y: h * 0.42)
+                    .position(x: area.minX + w * 0.36, y: area.minY + h * 0.42)
             }
             Capsule()
                 .fill(.black.opacity(0.45))
@@ -201,9 +210,9 @@ private struct LinuxDesktop: View {
                         }
                     }
                 }
-                .position(x: w / 2, y: h * 0.92)
+                .position(x: area.midX, y: area.minY + h * 0.92)
         }
-        .frame(width: w, height: h)
+        .frame(width: size.width, height: size.height)
     }
 }
 
@@ -291,9 +300,10 @@ private struct TitleBar: View {
 /// Deep blue with a bloom of light, and a taskbar of six tiles along the bottom.
 private struct WindowsDesktop: View {
     let size: CGSize
+    let area: CGRect
 
     var body: some View {
-        let h = size.height, w = size.width
+        let h = area.height, w = area.width
         let blue = Color(red: 47 / 255, green: 155 / 255, blue: 1)
         ZStack {
             Color(hex: 0x0B1F4A)
@@ -303,7 +313,7 @@ private struct WindowsDesktop: View {
                                          startRadius: 0, endRadius: w * 0.3))
                     .frame(width: w * 0.62, height: h * 0.42)
                     .rotationEffect(.degrees(angle))
-                    .offset(x: w * shift, y: -h * 0.04)
+                    .offset(x: w * shift + area.midX - size.width / 2, y: -h * 0.04 + area.midY - size.height / 2)
             }
             HStack(spacing: w * 0.014) {
                 ForEach(0..<6, id: \.self) { index in
@@ -321,10 +331,9 @@ private struct WindowsDesktop: View {
             }
             .frame(width: w * 0.42, height: h * 0.07)
             .background(.white.opacity(0.14), in: .rect(cornerRadius: h * 0.018))
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            .padding(.bottom, h * 0.02)
+            .position(x: area.midX, y: area.maxY - h * 0.055)
         }
-        .frame(width: w, height: h)
+        .frame(width: size.width, height: size.height)
     }
 
     private static let tiles: [Color] = [
@@ -335,10 +344,12 @@ private struct WindowsDesktop: View {
 /// Warm colour, a bar of words along the top and a dock of six tiles: a Mac inside the Mac, without its mark.
 private struct MacDesktop: View {
     let size: CGSize
+    let area: CGRect
 
     var body: some View {
-        let h = size.height, w = size.width
-        ZStack(alignment: .top) {
+        let h = area.height, w = area.width
+        let bar = area.minY + h * 0.05
+        ZStack(alignment: .topLeading) {
             MeshGradient(
                 width: 3, height: 3,
                 points: [[0, 0], [0.5, 0], [1, 0], [0, 0.5], [0.6, 0.5], [1, 0.5], [0, 1], [0.5, 1], [1, 1]],
@@ -347,6 +358,9 @@ private struct MacDesktop: View {
                     Color(hex: 0xFF6F7D), Color(hex: 0xE2549A), Color(hex: 0x9A5BFF),
                     Color(hex: 0xC4478F), Color(hex: 0x8A4BE0), Color(hex: 0x4B2FA8),
                 ])
+            Rectangle()
+                .fill(.white.opacity(0.2))
+                .frame(width: size.width, height: bar)
             HStack(spacing: w * 0.025) {
                 Text(verbatim: "Finder").fontWeight(.bold)
                 ForEach(["File", "Edit", "View", "Go"], id: \.self) { Text(verbatim: $0) }
@@ -356,8 +370,8 @@ private struct MacDesktop: View {
             .font(.system(size: h * 0.032))
             .foregroundStyle(.white)
             .padding(.horizontal, w * 0.03)
-            .frame(height: h * 0.05)
-            .background(.white.opacity(0.2))
+            .frame(width: w, height: h * 0.05)
+            .position(x: area.midX, y: bar - h * 0.025)
             HStack(spacing: w * 0.012) {
                 ForEach([0x2F9BFF, 0x34C759, 0xF5C04A, 0xFF5F57, 0x9A5BFF, 0xF5F5F7] as [UInt32], id: \.self) {
                     RoundedRectangle(cornerRadius: h * 0.016).fill(Color(hex: $0)).frame(width: h * 0.065, height: h * 0.065)
@@ -366,25 +380,28 @@ private struct MacDesktop: View {
             .padding(h * 0.016)
             .background(.white.opacity(0.28), in: .rect(cornerRadius: h * 0.03))
             .overlay(RoundedRectangle(cornerRadius: h * 0.03).strokeBorder(.white.opacity(0.45), lineWidth: 0.6))
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            .padding(.bottom, h * 0.025)
+            .fixedSize()
+            .position(x: area.midX, y: area.maxY - h * 0.025 - h * 0.0485)
         }
-        .frame(width: w, height: h)
+        .frame(width: size.width, height: size.height)
     }
 }
 
 /// What a machine with nothing on its disk yet says, in notvm's own firmware.
 private struct FirmwareScreen: View {
     let size: CGSize
+    let area: CGRect
 
     var body: some View {
-        VStack(alignment: .leading, spacing: size.height * 0.03) {
+        VStack(alignment: .leading, spacing: area.height * 0.03) {
             Text(verbatim: "notvm firmware")
             Text("Looking for a disk to start from…")
         }
-        .font(.system(size: size.height * 0.055, design: .monospaced))
+        .font(.system(size: area.height * 0.055, design: .monospaced))
         .foregroundStyle(Color(hex: 0x9A9AA2))
-        .padding(size.height * 0.08)
+        .padding(area.height * 0.08)
+        .frame(width: area.width, height: area.height, alignment: .topLeading)
+        .offset(x: area.minX, y: area.minY)
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .background(.black)
     }
@@ -395,16 +412,17 @@ private struct FirmwareScreen: View {
 private struct AppWindows: View {
     let system: Machine.System
     let size: CGSize
+    let area: CGRect
 
     var body: some View {
-        let w = size.width, h = size.height
+        let w = area.width, h = area.height
         ZStack(alignment: .topLeading) {
             Terminal(system: system, size: CGSize(width: w * 0.46, height: h * 0.5))
-                .offset(x: w * 0.07, y: h * 0.14)
+                .offset(x: area.minX + w * 0.07, y: area.minY + h * 0.14)
             NotesWindow(system: system, size: CGSize(width: w * 0.42, height: h * 0.46))
-                .offset(x: w * 0.5, y: h * 0.32)
+                .offset(x: area.minX + w * 0.5, y: area.minY + h * 0.32)
         }
-        .frame(width: w, height: h, alignment: .topLeading)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 }
 
@@ -456,20 +474,24 @@ private struct NotesWindow: View {
 struct MakerSplash: View {
     let maker: String
     let size: CGSize
+    var area: CGRect?
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stillFrame) private var stillFrame
 
     var body: some View {
         let on = shown || reduceMotion || stillFrame
+        let area = area ?? CGRect(origin: .zero, size: size)
         ZStack {
             Color.black
             Text(verbatim: maker)
-                .font(.system(size: size.width * 0.16, weight: .heavy))
+                .font(.system(size: area.width * 0.16, weight: .heavy))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
-                .padding(.horizontal, size.width * 0.06)
+                .padding(.horizontal, area.width * 0.06)
+                .frame(width: area.width)
+                .position(x: area.midX, y: area.midY)
                 .opacity(on ? 1 : 0)
                 .blur(radius: on ? 0 : 6)
         }

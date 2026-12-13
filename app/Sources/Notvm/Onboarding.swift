@@ -27,6 +27,8 @@ struct OnboardingView: View {
         var peeking = false
         var banner = false
         var zoomed = false
+        /// How far the zoom has gone, for a picture of a moment on its way: 0 is where it starts, and 1 is `zoomed`.
+        var zoom: Double?
         /// The zoom's last frame, where the full-size screen has taken the laptop's place.
         var covered = false
         /// The last step's button, worded as a long translation might word it, to see the footer bear it.
@@ -67,6 +69,10 @@ struct OnboardingView: View {
     @State private var reveal: Bool
     @State private var swept = false
     @State private var zooming: Bool
+    /// How far the zoom has gone, from 0 to 1: always all the way, but for a picture of a moment on its way.
+    private let zoomProgress: Double
+    /// How far the laptop's screen is shown bare, without its notch and glare, as it becomes the welcome.
+    @State private var bare: Double
     @State private var covering = false
     @State private var chromeShown = 1.0
     @State private var auroraShown: Double
@@ -93,10 +99,14 @@ struct OnboardingView: View {
         _reveal = State(initialValue: preset.revealed)
         _peeking = State(initialValue: preset.peeking)
         _banner = State(initialValue: preset.banner)
-        _zooming = State(initialValue: preset.zoomed || preset.covered)
+        let zoomed = preset.zoomed || preset.covered || preset.zoom != nil
+        _zooming = State(initialValue: zoomed)
+        zoomProgress = min(max(preset.zoom ?? 1, 0), 1)
+        // The notch and the glare fade over the zoom's second half, as `make()` fades them.
+        _bare = State(initialValue: zoomed ? min(max((zoomProgress - 0.5) / 0.42, 0), 1) : 0)
         _covering = State(initialValue: preset.covered)
-        _chromeShown = State(initialValue: preset.zoomed || preset.covered ? 0 : 1)
-        _auroraShown = State(initialValue: preset.zoomed || preset.covered || step == .hello ? 0 : 1)
+        _chromeShown = State(initialValue: zoomed ? 0 : 1)
+        _auroraShown = State(initialValue: zoomed || step == .hello ? 0 : 1)
         restingRow = preset.lensRow
         presetPrimary = preset.primary
     }
@@ -135,11 +145,7 @@ struct OnboardingView: View {
                 .opacity(chromeShown)
                 .allowsHitTesting(!zooming && !covering)
                 .disabled(zooming || covering)
-            if covering {
-                GuestScreenView(screen: GuestScreen(system: system, mode: .desktop), size: CGSize(width: 720, height: 540))
-                    .transition(.opacity)
-                    .accessibilityHidden(true)
-            }
+            if covering { cover }
         }
         .frame(width: 720, height: 540)
         .background {
@@ -185,7 +191,7 @@ struct OnboardingView: View {
                     .transition(.opacity)
             }
             Laptop(pose: shownPose, screen: shownScreen, entry: entry, lean: leanAmount,
-                   sleeping: asleep && step == .suspend, label: laptopLabel)
+                   sleeping: asleep && step == .suspend, label: laptopLabel, stage: Self.stage, bare: bare)
                 .frame(width: 720, height: 540)
                 // Under Reduce Motion the laptop never travels, turns or shuts on screen: each place and pose is a
                 // laptop of its own, and one fades into the next.
@@ -262,17 +268,35 @@ struct OnboardingView: View {
     /// Where the laptop stands on each step.
     private func station(for step: Step) -> LaptopPose {
         switch step {
-        case .hello: LaptopPose(width: 280, x: 360, y: 326)
-        case .system: LaptopPose(width: 250, x: 360, y: 194)
-        case .disguise: LaptopPose(pitch: -8, yaw: 16, width: 194, x: 134, y: 250)
+        case .hello: return LaptopPose(width: 280, x: 360, y: 326)
+        case .system: return LaptopPose(width: 250, x: 360, y: 194)
+        case .disguise: return LaptopPose(pitch: -8, yaw: 16, width: 194, x: 134, y: 250)
         case .suspend:
             // Shut, the laptop lies at the height of its keyboard and nearer, so it is placed higher to stay put.
-            asleep
+            return asleep
                 ? LaptopPose(opening: 0, pitch: -28, yaw: -20, width: 280, x: 360, y: 126, lift: -10)
                 : LaptopPose(width: 280, x: 360, y: 218)
-        case .habits: LaptopPose(width: 164, x: 360, y: 206)
-        case .ready: zooming ? zoomed : LaptopPose(width: 240, x: 360, y: 318)
+        case .habits: return LaptopPose(width: 164, x: 360, y: 206)
+        case .ready:
+            let resting = LaptopPose(width: 240, x: 360, y: 318)
+            guard zooming else { return resting }
+            guard zoomProgress < 1 else { return zoomed }
+            var pose = resting
+            pose.animatableData += (zoomed.animatableData - resting.animatableData).scaled(by: zoomProgress)
+            return pose
         }
+    }
+
+    /// The welcome's size, which is the stage's.
+    static let stage = CGSize(width: 720, height: 540)
+
+    /// The laptop's lid as it is at the end of the zoom, alone, drawn in the same place by the same means, with its
+    /// screen's bars and dock in the part the welcome shows: the very picture the zoom ends on, so that it takes the
+    /// laptop's place without a visible change, and the welcome closes on it.
+    private var cover: some View {
+        BareLid(pose: zoomed, screen: GuestScreen(system: system, mode: .desktop), stage: Self.stage)
+            .transition(.opacity)
+            .accessibilityHidden(true)
     }
 
     /// Square on, with its screen grown past the edges of the welcome. The laptop is made larger rather than scaled
@@ -420,15 +444,16 @@ struct OnboardingView: View {
             chromeShown = 0
             auroraShown = 0
         }
+        // The notch and the glare belong to the laptop, so they fade as its screen grows to become the welcome.
+        withAnimation(.easeInOut(duration: 0.25).delay(0.3)) { bare = 1 }
         withAnimation(.timingCurve(0.6, 0, 0.2, 1, duration: 0.6), completionCriteria: .logicallyComplete) {
             zooming = true
         } completion: {
+            // The zoom ends on exactly the picture the cover is, which takes its place unseen as the welcome closes.
+            withTransaction(Transaction(animation: nil)) { covering = true }
             onMake()
             dismiss()
         }
-        // The laptop's screen is wider than the welcome and has a notch, so the zoom ends on the whole desktop drawn at
-        // the welcome's own size, which fades in over the last moments.
-        withAnimation(.easeIn(duration: 0.15).delay(0.45)) { covering = true }
     }
 
     // MARK: Arriving and leaving

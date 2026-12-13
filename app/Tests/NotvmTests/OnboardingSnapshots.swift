@@ -47,8 +47,15 @@ struct OnboardingSnapshots {
              settings: [Settings.keepAwake: true]),
         Shot(name: "13-ready", step: .ready, settings: [Settings.model: "ASUS Zenbook 14"]),
         Shot(name: "14-ready-windows", step: .ready, system: .windows, installer: nil),
-        Shot(name: "15-ready-zoom", step: .ready, preset: .init(zoomed: true)),
+        // The zoom on its way, as the screen passes the welcome's edges, at its end, and the cover that takes its place,
+        // which should be the same picture as the end.
+        Shot(name: "15-ready-zoom-a-half", step: .ready, preset: .init(zoom: 0.5)),
+        Shot(name: "15-ready-zoom-b-edges", step: .ready, preset: .init(zoom: 0.88)),
+        Shot(name: "15-ready-zoom-c-end", step: .ready, preset: .init(zoomed: true)),
         Shot(name: "16-ready-made", step: .ready, preset: .init(covered: true)),
+        Shot(name: "16-ready-made-windows", step: .ready, preset: .init(covered: true), system: .windows, installer: nil),
+        Shot(name: "16-ready-made-macos", step: .ready, preset: .init(covered: true), system: .macos,
+             installer: Installer.macos.id),
         Shot(name: "17-suspend-windows", step: .suspend, system: .windows, installer: nil),
         Shot(name: "18-suspend-macos", step: .suspend, system: .macos, installer: Installer.macos.id),
         Shot(name: "19-system-custom", step: .system, system: .custom, installer: nil),
@@ -92,5 +99,44 @@ struct OnboardingSnapshots {
                 #expect(CGImageDestinationFinalize(destination), "\(file.lastPathComponent) was not written")
             }
         }
+    }
+}
+
+/// The zoom at the end of the welcome is a match cut: its last frame and the flat cover that takes its place must be
+/// the same picture, for every system, or the hand-off shows.
+@MainActor
+@Suite struct ZoomHandOff {
+    @Test(arguments: [Machine.System.linux, .windows, .macos, .custom])
+    func theZoomEndsExactlyOnTheCover(system: Machine.System) throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("handoff-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        setenv("NOTVM_LIBRARY", scratch.path, 1)
+        let library = Library()
+        library.preferredSystem = system
+        library.preferredInstaller = Pick.standard(for: system).installer?.id
+        func pixels(_ preset: OnboardingView.Preset) throws -> [UInt8] {
+            let view = OnboardingView(step: .ready, preset: preset)
+                .environment(library)
+                .environment(\.stillFrame, true)
+                .frame(width: 720, height: 540)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            let image = try #require(renderer.cgImage)
+            var bytes = [UInt8](repeating: 0, count: 720 * 540 * 4)
+            let context = try #require(CGContext(
+                data: &bytes, width: 720, height: 540, bitsPerComponent: 8, bytesPerRow: 720 * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 720, height: 540))
+            return bytes
+        }
+        let end = try pixels(.init(zoomed: true)), cover = try pixels(.init(covered: true))
+        var differing = 0, largest = 0
+        for index in stride(from: 0, to: end.count, by: 4) {
+            let d = (0..<3).map { abs(Int(end[index + $0]) - Int(cover[index + $0])) }.max() ?? 0
+            largest = max(largest, d)
+            if d > 6 { differing += 1 }
+        }
+        // Gradients may dither a level or two apart; no pixel may differ by more.
+        #expect(differing == 0, "\(differing) pixels differ, by up to \(largest)")
     }
 }

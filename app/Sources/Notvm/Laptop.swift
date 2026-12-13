@@ -46,6 +46,30 @@ struct LaptopPose: Equatable, Animatable {
     var screenSize: CGSize {
         CGSize(width: width * (1 - 0.028), height: lidHeight * (1 - 0.019 - 0.026))
     }
+
+    /// Where the screen is on the stage, as it is when the lid stands square on to the viewer, as at the end of the
+    /// zoom. Turned or tilted, the laptop is well inside the stage, and this is near enough to say so.
+    var screenFrame: CGRect {
+        let size = screenSize, inset = screenInset
+        let lid = CGRect(x: x - width / 2, y: y - lift - lidHeight / 2, width: width, height: lidHeight)
+        let flat = CGRect(x: lid.minX + inset.leading, y: lid.minY + inset.top, width: size.width, height: size.height)
+        // Grown about the middle of the lid, as the camera grows the whole laptop.
+        let (cx, cy) = (x, y - lift)
+        return CGRect(x: cx + (flat.minX - cx) * scale, y: cy + (flat.minY - cy) * scale,
+                      width: flat.width * scale, height: flat.height * scale)
+    }
+
+    /// The part of the screen that a stage of `size` shows, in the screen's own points, once the screen has grown past
+    /// the stage's edges; nil while all of it shows.
+    func visibleScreen(on stage: CGSize) -> CGRect? {
+        let frame = screenFrame, bounds = CGRect(origin: .zero, size: stage)
+        guard !bounds.contains(frame) else { return nil }
+        let shown = frame.intersection(bounds)
+        guard !shown.isNull, frame.width > 0, frame.height > 0 else { return nil }
+        let unit = screenSize.width / frame.width
+        return CGRect(x: (shown.minX - frame.minX) * unit, y: (shown.minY - frame.minY) * unit,
+                      width: shown.width * unit, height: shown.height * unit)
+    }
 }
 
 /// The pointer's pull on the laptop, in degrees.
@@ -70,6 +94,10 @@ struct Laptop: View {
     var sleeping = false
     /// What VoiceOver says it is.
     var label: String
+    /// The stage it stands on, whose edges its screen keeps its bars and dock inside.
+    var stage = CGSize(width: 720, height: 540)
+    /// How far the screen is shown bare, without the notch and the glare, from 0 to 1: as it becomes the welcome.
+    var bare = 0.0
 
     @Environment(Pointer.self) private var pointer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -83,7 +111,8 @@ struct Laptop: View {
         let glare = pointer.location.map {
             UnitPoint(x: $0.x / max(pointer.size.width, 1), y: $0.y / max(pointer.size.height, 1))
         }
-        LeaningLaptop(lean: leaning, pose: pose, screen: screen, entry: entry, sleeping: sleeping, glare: glare)
+        LeaningLaptop(lean: leaning, pose: pose, screen: screen, entry: entry, sleeping: sleeping, glare: glare,
+                      stage: stage, bare: bare)
             .animation(reduceMotion ? nil : .follow, value: leaning)
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
@@ -101,6 +130,8 @@ private struct LeaningLaptop: View, Animatable {
     var entry: ScreenEntry
     var sleeping: Bool
     var glare: UnitPoint?
+    var stage: CGSize
+    var bare: Double
 
     var animatableData: Lean.AnimatableData {
         get { lean.animatableData }
@@ -108,7 +139,8 @@ private struct LeaningLaptop: View, Animatable {
     }
 
     var body: some View {
-        PosedLaptop(pose: pose, lean: lean, screen: screen, entry: entry, sleeping: sleeping, glare: glare)
+        PosedLaptop(pose: pose, lean: lean, screen: screen, entry: entry, sleeping: sleeping, glare: glare, stage: stage,
+                    bare: bare)
     }
 }
 
@@ -120,6 +152,8 @@ private struct PosedLaptop: View, Animatable {
     var entry: ScreenEntry
     var sleeping: Bool
     var glare: UnitPoint?
+    var stage: CGSize
+    var bare: Double
 
     var animatableData: LaptopPose.AnimatableData {
         get { pose.animatableData }
@@ -163,9 +197,10 @@ private struct PosedLaptop: View, Animatable {
             LidBack(width: w)
                 .opacity(showsScreen ? 0 : 1)
                 .projectionEffect(camera.face(origin: top + (w / 2) * x - lidThickness * out, u: -x, v: -along))
-            LidFront(pose: pose, screen: screen, entry: entry, light: light, glare: glare)
+            LidFront(pose: pose, screen: screen, entry: entry, light: light, glare: glare,
+                     visible: pose.visibleScreen(on: stage), bare: bare)
                 .opacity(showsScreen ? 1 : 0)
-                .projectionEffect(camera.face(origin: top - (w / 2) * x, u: x, v: -along))
+                .projectionEffect(camera.lidFace(pose))
         }
         // Every face is placed from the welcome's top leading corner, so a face larger than the welcome, as when the
         // laptop grows past its edges, must not be centred in it. A frame of no size keeps that corner where it is.
@@ -194,6 +229,15 @@ private struct Camera {
         scale = pose.scale
     }
 
+    /// The lid's inner face, from its top leading corner.
+    func lidFace(_ pose: LaptopPose) -> ProjectionTransform {
+        let angle = pose.opening * .pi / 180
+        let along = SIMD3(0, -sin(angle), cos(angle))
+        let top = SIMD3(0, pose.lidHeight / 2, 0) + pose.lidHeight * along
+        let x = SIMD3(1.0, 0, 0)
+        return face(origin: top - (pose.width / 2) * x, u: x, v: -along)
+    }
+
     /// Whether a face turned toward `normal`, through `point`, faces the viewer.
     func sees(_ normal: SIMD3<Double>, at point: SIMD3<Double>) -> Bool {
         let n = rotation * normal, p = rotation * point
@@ -220,6 +264,22 @@ private struct Camera {
     }
 }
 
+/// The laptop's lid alone, bare of its notch and glare, drawn and placed exactly as the laptop draws it at `pose`: what
+/// takes the laptop's place at the end of the zoom, which shows the same picture to the pixel.
+struct BareLid: View {
+    var pose: LaptopPose
+    var screen: GuestScreen
+    var stage: CGSize
+
+    var body: some View {
+        LidFront(pose: pose, screen: screen, entry: .cut, light: 1, glare: nil, visible: pose.visibleScreen(on: stage),
+                 bare: 1)
+            .projectionEffect(Camera(pose: pose, lean: Lean()).lidFace(pose))
+            .frame(width: 0, height: 0, alignment: .topLeading)
+            .frame(width: stage.width, height: stage.height, alignment: .topLeading)
+    }
+}
+
 /// The lid as it is used: a black bezel with a notch, the screen inside, and a glare where the pointer is.
 private struct LidFront: View {
     var pose: LaptopPose
@@ -227,6 +287,8 @@ private struct LidFront: View {
     var entry: ScreenEntry
     var light: Double
     var glare: UnitPoint?
+    var visible: CGRect?
+    var bare: Double
 
     var body: some View {
         let w = pose.width, size = pose.screenSize, inset = pose.screenInset
@@ -234,12 +296,13 @@ private struct LidFront: View {
             LidShape(width: w).fill(Color(hex: 0x0B0B0E))
             LidShape(width: w).strokeBorder(Color(hex: 0x8E9098), lineWidth: 1.5)
             ZStack(alignment: .top) {
-                ScreenContent(screen: screen, entry: entry, size: size)
+                ScreenContent(screen: screen, entry: entry, size: size, visible: visible)
                 Color.black.opacity(1 - light)
                 Notch(width: size.width * 0.124, height: size.height * 0.035)
+                    .opacity(1 - bare)
                 RadialGradient(colors: [.white.opacity(0.16), .clear], center: glare ?? .top,
                                startRadius: 0, endRadius: w * 0.7)
-                    .opacity(glare == nil ? 0 : light)
+                    .opacity(glare == nil ? 0 : light * (1 - bare))
             }
             .frame(width: size.width, height: size.height)
             .clipShape(.rect(cornerRadius: size.width * 0.01))
