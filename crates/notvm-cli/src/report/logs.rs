@@ -254,18 +254,38 @@ pub fn scrub_report(text: &str) -> Option<String> {
     Some(out)
 }
 
-/// What a `log show` that ended with `code` printed, if it is of any use.
-fn logged(code: Option<i32>, printed: &str) -> Option<String> {
+/// How a `log show` ended, and what it printed. The code is None if it had to be stopped.
+type Shown = Option<(Option<i32>, String)>;
+
+/// What is of use of the last hour's log, and of the last few minutes' for when the hour took too long to read.
+fn logged(hour: Shown, minutes: Shown) -> Option<String> {
     // The first line names the columns, and is all there is where the log may not be read.
-    let lines = printed.lines().filter(|line| !line.is_empty()).count();
-    if !matches!(code, None | Some(0)) || lines < 2 {
-        return None;
+    let any = |printed: &str| printed.lines().filter(|line| !line.is_empty()).count() > 1;
+    // What had to be stopped may have been stopped in the middle of a line.
+    let whole = |(code, mut printed): (Option<i32>, String)| {
+        if code.is_none() {
+            printed.truncate(printed.rfind('\n').map_or(0, |end| end + 1));
+        }
+        (code, printed)
+    };
+    let (code, mut text) = whole(hour?);
+    match code {
+        Some(0) if any(&text) => {}
+        None => {
+            let recent = minutes.map(whole).filter(|(code, recent)| matches!(code, Some(0) | None) && any(recent));
+            if !any(&text) && recent.is_none() {
+                return None;
+            }
+            // The hour is read from its start, so what was not reached is its newest part.
+            text.push_str("(cut off)\n");
+            if let Some((_, recent)) = recent {
+                text.push_str("The last five minutes:\n");
+                text.push_str(&recent);
+            }
+        }
+        _ => return None,
     }
-    let mut text = last_lines(&clean(printed), 2000).to_string();
-    if code.is_none() {
-        text.push_str("(cut off)\n");
-    }
-    Some(text)
+    Some(last_lines(&clean(&text), 2000).to_string())
 }
 
 /// What macOS logged about notvm in the last hour. None if it cannot be had, as for accounts that are not
@@ -277,9 +297,16 @@ pub fn system_log() -> Option<String> {
         r#"AND (messageType == error OR messageType == fault)) "#,
         r#"OR (process IN {"kernel","amfid","syspolicyd"} AND eventMessage CONTAINS[c] "notvm")"#
     );
-    let args = ["show", "--style", "compact", "--info", "--last", "1h", "--predicate", WHAT];
-    let (code, printed) = facts::run("/usr/bin/log", &args, Duration::from_secs(20), 4 << 20)?;
-    logged(code, &String::from_utf8_lossy(&printed))
+    let show = |last: &'static str| -> Shown {
+        let args = ["show", "--style", "compact", "--info", "--last", last, "--predicate", WHAT];
+        let (code, printed) = facts::run("/usr/bin/log", &args, Duration::from_secs(20), 4 << 20)?;
+        Some((code, String::from_utf8_lossy(&printed).into_owned()))
+    };
+    // Read at the same time, so that waiting for both is no longer than waiting for one.
+    std::thread::scope(|scope| {
+        let minutes = scope.spawn(move || show("5m"));
+        logged(show("1h"), minutes.join().ok().flatten())
+    })
 }
 
 #[cfg(test)]
@@ -401,9 +428,17 @@ mod tests {
         assert_eq!(first_bytes("ab\ncd\n".into(), 6), "ab\ncd\n");
         assert_eq!((end_of("ab\ncd\n", 6), end_of("ab\ncd\n", 3), end_of("ab\ncd\n", 2)), ("ab\ncd\n", "cd\n", ""));
         assert_eq!(first_bytes("ab\ncd\n".into(), 5), "ab\n(cut short)\n");
-        assert_eq!(logged(Some(0), "Timestamp Ty Process\n"), None);
-        assert_eq!(logged(Some(1), "a\nb\n"), None);
-        assert_eq!(logged(None, "a\nb\n").unwrap(), "a\nb\n(cut off)\n");
+        let shown = |code, text: &str| Some((code, text.to_string()));
+        assert_eq!(logged(shown(Some(0), "Timestamp Ty Process\n"), None), None);
+        assert_eq!(logged(shown(Some(1), "names\nb\n"), None), None);
+        assert_eq!(logged(shown(Some(0), "names\nold\n"), shown(Some(0), "names\nnew\n")).unwrap(), "names\nold\n");
+        assert_eq!(
+            logged(shown(None, "names\nold\n"), shown(Some(0), "names\nnew\n")).unwrap(),
+            "names\nold\n(cut off)\nThe last five minutes:\nnames\nnew\n"
+        );
+        assert_eq!(logged(shown(None, "names\nold\nha"), None).unwrap(), "names\nold\n(cut off)\n");
+        assert_eq!(logged(shown(None, "names\nha"), None), None);
+        assert_eq!(logged(shown(None, "names\n"), shown(None, "")), None);
         assert_eq!(field("notvm crash report\nProblem: oh\nWhere: x.rs:1\n", "Problem"), Some("oh"));
     }
 }
