@@ -329,6 +329,9 @@
     "Choose…" : {
 
     },
+    "Closes the film" : {
+
+    },
     "Command" : {
 
     },
@@ -493,6 +496,9 @@
 
     },
     "Display and sound" : {
+
+    },
+    "Done" : {
 
     },
     "Down Arrow" : {
@@ -1041,6 +1047,9 @@
     "Pick up where you left off." : {
 
     },
+    "Plays a short film about notvm, with sound" : {
+
+    },
     "Port forwarding" : {
 
     },
@@ -1439,6 +1448,9 @@
     "The machine takes the device over while it runs: a security key, a serial adapter, or a Wi-Fi or Bluetooth stick. macOS keeps some devices for itself." : {
 
     },
+    "The notvm film" : {
+
+    },
     "The one the window is on" : {
 
     },
@@ -1542,6 +1554,9 @@
 
     },
     "Vulkan (experimental, Linux)" : {
+
+    },
+    "Watch the Film" : {
 
     },
     "Welcome to notvm" : {
