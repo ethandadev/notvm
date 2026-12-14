@@ -64,9 +64,10 @@ enum Support {
             sysctl("hw.model"), sysctl("machdep.cpu.brand_string"),
             "\(ProcessInfo.processInfo.processorCount) cores", "\(ProcessInfo.processInfo.physicalMemory >> 30) GB",
         ]
+        let system = [sysctl("kern.osproductversion"), sysctl("kern.osversion").map { "(\($0))" }]
         return """
             \(["notvm", version].compactMap { $0 }.joined(separator: " "))\(built)
-            macOS \(ProcessInfo.processInfo.operatingSystemVersionString)
+            macOS \(system.compactMap { $0 }.joined(separator: " "))
             \(mac.compactMap { $0 }.joined(separator: ", "))
             """
     }

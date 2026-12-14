@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Notvm
@@ -92,7 +93,8 @@ private func stub(_ script: String, in folder: URL) throws -> URL {
         .components(separatedBy: "\n")
     #expect(lines.count == 3)
     #expect(lines[0] == "notvm 0.5.0 (763dbe1abcde)")
-    #expect(lines[1].hasPrefix("macOS Version "))
+    // As `notvm report` writes it.
+    #expect(lines[1].wholeMatch(of: #/macOS \d+(\.\d+)* \(\w+\)/#) != nil, "\(lines[1])")
     #expect(lines[2].hasSuffix(" GB") && lines[2].contains(" cores, "))
     let first = { (info: [String: Any]?) in Support.versionBlock(info: info).components(separatedBy: "\n")[0] }
     // Built where there is no git, and run from a checkout without being made into an app.
@@ -287,6 +289,51 @@ private func stub(_ script: String, in folder: URL) throws -> URL {
             ReportOptions(), to: folder, issueURL: false, program: folder.appendingPathComponent("not there"))
     }
     #expect(library.problem == nil)
+}
+
+@Test @MainActor func aSavedReportReplacesAFileOnlyOnceItIsMade() async throws {
+    let folder = try scratch()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let library = library(in: folder)
+    let file = folder.appendingPathComponent("chosen.zip")
+    try write("the old one", to: file)
+    let failing = try stub("echo 'notvm: cannot write the report: no room' >&2; exit 1", in: folder)
+    await #expect(throws: ReportFailure.self) {
+        _ = try await library.saveReport(ReportOptions(), as: file, program: failing)
+    }
+    #expect(text(file) == "the old one")
+
+    // It is asked for elsewhere, by a name that ends in .zip, and nothing is there yet.
+    let program = try stub("""
+        case "$3" in *.zip) test ! -e "$3" || exit 1 ;; *) exit 1 ;; esac
+        printf new > "$3"
+        echo "$3" > where
+        echo "report: $3"
+        """, in: folder)
+    let given = Task { try await library.saveReport(ReportOptions(), as: file, program: program) }
+    given.cancel()
+    #expect(try await given.value == false)
+    #expect(text(file) == "the old one")
+
+    #expect(try await library.saveReport(ReportOptions(), as: file, program: program))
+    #expect(text(file) == "new" && mode(of: file) == 0o600)
+    let apart = try #require(text(folder.appendingPathComponent("where"))).trimmingCharacters(in: .newlines)
+    #expect(apart != file.path && !FileManager.default.fileExists(atPath: apart))
+
+    // Where there was nothing, and never over a folder.
+    let new = folder.appendingPathComponent("new.zip")
+    #expect(try await library.saveReport(ReportOptions(), as: new, program: program))
+    #expect(text(new) == "new")
+    await #expect(throws: ReportFailure.self) {
+        _ = try await library.saveReport(ReportOptions(), as: folder, program: program)
+    }
+    #expect(text(file) == "new")
+}
+
+@Test @MainActor func theSettingsAreNoTallerThanTheyAreLet() {
+    let inside = Color.clear.frame(width: 100, height: 500)
+    #expect(NSHostingView(rootView: NoTallerThan(most: 300) { inside }).fittingSize == CGSize(width: 100, height: 300))
+    #expect(NSHostingView(rootView: NoTallerThan(most: 900) { inside }).fittingSize == CGSize(width: 100, height: 500))
 }
 
 @Test func aReportIsZippedWithOnlyWhatIsLeftInIt() async throws {

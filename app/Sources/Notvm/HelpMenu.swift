@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Everything that leads to help or to a report: the About and Help menus, the item for the menus that act on a
-/// machine, the buttons of the message when a machine fails, and a section of Settings.
+/// machine, the buttons of the message when a machine fails, and a switch in Settings.
 struct HelpCommands: Commands {
     let library: Library
 
@@ -78,22 +78,13 @@ struct ReportMachineButton: View {
     }
 }
 
-/// Help and debugging, at the end of the app's settings.
+/// The debug log's switch, at the end of the app's settings. What else helps with a fault is in the Help menu.
 struct HelpSettings: View {
-    @Environment(Library.self) private var library
-    @Environment(\.openWindow) private var openWindow
     @AppStorage(Settings.debugLog) private var debugLog = false
 
     var body: some View {
         Section {
             Toggle("Debug log for every machine", isOn: $debugLog)
-            Button("Show Logs Folder") { Support.showLogs() }
-            Button("Collect Diagnostics…") {
-                openWindow(id: "main")
-                library.reporting = ReportRequest(mode: .collect)
-            }
-        } header: {
-            Text("Help and debugging")
         } footer: {
             Text("The debug log adds what notvm does to each machine's log, from its next start. Nothing is sent anywhere.")
         }

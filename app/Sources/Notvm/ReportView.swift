@@ -49,6 +49,8 @@ struct ReportView: View {
     @State private var madeUpHidden: Bool?
     @State private var screenshot = false
     @State private var made: MadeReport?
+    /// Whether the files of what was made are listed.
+    @State private var listed: Bool
     @State private var working: Bool
     @State private var failure: String?
     /// Making or zipping a report, which comes to nothing if the sheet goes first.
@@ -62,6 +64,7 @@ struct ReportView: View {
         (drawsButtons, whole) = (preset.drawsButtons, preset.whole)
         _what = State(initialValue: preset.what)
         _made = State(initialValue: preset.made)
+        _listed = State(initialValue: preset.whole)
         _working = State(initialValue: preset.working)
         _failure = State(initialValue: preset.failure)
     }
@@ -151,11 +154,20 @@ struct ReportView: View {
                 // Its name above it: beside it, as a form has it, what is written would be set against the far edge.
                 VStack(alignment: .leading, spacing: 6) {
                     Text("What happened?").accessibilityHidden(true)
-                    TextField("What happened?", text: $what,
-                              prompt: Text("What you did, what you expected, and what happened instead"), axis: .vertical)
-                        .labelsHidden()
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(4...10)
+                    // An editor, not a field: Return in a field would press the sheet's button and make the report.
+                    TextEditor(text: $what)
+                        .font(.body)
+                        .scrollContentBackground(.hidden)
+                        .frame(height: 80)
+                        .overlay(alignment: .topLeading) {
+                            if what.isEmpty {
+                                Text("What you did, what you expected, and what happened instead")
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.leading, 5)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .accessibilityLabel("What happened?")
                 }
             }
             if request.kept != nil {
@@ -173,28 +185,40 @@ struct ReportView: View {
             if machine != nil {
                 Toggle("Machine settings", isOn: part(.settings))
                 Toggle("The machine's log", isOn: part(.log))
-                Toggle("Serial console (what the system inside printed)", isOn: part(.serial))
+                // Part of the log, and so not in a report without it.
+                Toggle("Serial console (what the system inside printed)", isOn: Binding {
+                    include.contains(.log) && include.contains(.serial)
+                } set: { part(.serial).wrappedValue = $0 })
+                    .disabled(!include.contains(.log))
+                    .padding(.leading, 16)
             }
             Toggle("notvm's crash reports", isOn: part(.crashes))
             Toggle("macOS crash reports for notvm", isOn: part(.systemCrashes))
             Toggle("macOS log lines about notvm (last hour)", isOn: part(.systemLog))
             if machine != nil {
                 Toggle("A picture of the machine's screen", isOn: $screenshot)
-                Toggle("Hide the made-up serial numbers too", isOn: Binding { hideMadeUp } set: { madeUpHidden = $0 })
             }
         } header: {
             Text("In the report")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Versions and facts about this Mac are always included. Your home folder, names, this Mac's serial number, real network addresses, Wi-Fi names and email addresses are taken out. Nothing is sent.")
+                Text("No filter is perfect, and what the system inside printed can name anything. Look through the report before you share it.")
                 if screenshot, machine != nil {
                     Text("Nothing is taken out of the picture of the screen.")
                 }
                 // Only for one there is still a page of, with a debug log to turn on.
                 if let machine, request.kept == nil, machine.system != .macos,
                    machine.advanced.debugLog != true, !debugLog {
-                    Text("If it keeps happening, turn on Debug log on the machine's page and make it happen again first.")
+                    Text("If it keeps happening, turn on Debug log on the machine's Advanced tab and make it happen again first.")
                 }
+            }
+        }
+        // By itself, as it takes something out where every other switch puts something in.
+        if machine != nil {
+            Section {
+                Toggle("Also hide the serial numbers and MAC addresses notvm made up",
+                       isOn: Binding { hideMadeUp } set: { madeUpHidden = $0 })
             }
         }
         progress
@@ -242,23 +266,33 @@ struct ReportView: View {
     @ViewBuilder private func result(_ made: MadeReport) -> some View {
         // Read, so that the files are looked at again.
         let _ = returned
+        // First, where it is seen without scrolling: the button that opens the page is always in sight.
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                if made.issue != nil {
+                    Text("Opening the page sends the filled-in text to GitHub. Then drag the zip that Finder shows into Diagnostics report.")
+                }
+                Text("Issues are public. Look through the files first; delete any you would rather not send.")
+            }
+        }
         Section("Report") {
-            ForEach(Self.items(in: made.folder)) { item in
-                LabeledContent(item.name, value: Int64(item.size).formatted(.byteCount(style: .file)))
+            let items = Self.items(in: made.folder)
+            DisclosureGroup(isExpanded: $listed) {
+                ForEach(items) { item in
+                    LabeledContent(item.name, value: Int64(item.size).formatted(.byteCount(style: .file)))
+                }
+            } label: {
+                LabeledContent("Files", value: items.count.formatted())
             }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([made.folder]) }
         }
         Section("Summary") {
             listing((try? String(contentsOf: made.folder.appendingPathComponent("summary.txt"), encoding: .utf8)) ?? "",
-                    height: 200)
+                    height: 110)
         }
         if let issue = made.issue {
-            Section {
+            Section("Filled in on GitHub") {
                 ForEach(Self.fields(of: issue), content: row)
-            } header: {
-                Text("Filled in on GitHub")
-            } footer: {
-                Text("Opening the page sends this text to GitHub. Then drag the zip that Finder shows into Diagnostics report.")
             }
         }
         progress
@@ -347,19 +381,11 @@ struct ReportView: View {
         panel.nameFieldStringValue = "notvm-report-\(Support.stamp()).zip"
         panel.allowedContentTypes = [.zip]
         guard panel.runModal() == .OK, let file = panel.url else { return }
-        // The panel asked before it agreed to replace a file, and `notvm report` writes over nothing.
-        var folder: ObjCBool = false
-        if FileManager.default.fileExists(atPath: file.path, isDirectory: &folder), !folder.boolValue {
-            try? FileManager.default.removeItem(at: file)
-        }
         (working, failure) = (true, nil)
         let (options, kept) = (options, request.kept)
         task = Task {
             do {
-                _ = try await library.makeReport(options, to: file, kept: kept, issueURL: false)
-                if Task.isCancelled {
-                    try? FileManager.default.removeItem(at: file)
-                } else {
+                if try await library.saveReport(options, as: file, kept: kept) {
                     NSWorkspace.shared.activateFileViewerSelecting([file])
                     dismiss()
                 }

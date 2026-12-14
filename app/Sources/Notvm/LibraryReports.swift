@@ -117,6 +117,33 @@ extension Library {
         return made
     }
 
+    /// Make a report as the file the user chose, which the save panel may have agreed to replace. It is made apart, as
+    /// `notvm report` writes over nothing, and takes the file's place only once it is whole: one that fails or is given
+    /// up on leaves what was there. False if it was given up on.
+    func saveReport(_ options: ReportOptions, as file: URL, kept: URL? = nil, program: URL? = nil) async throws -> Bool {
+        let files = FileManager.default
+        var folder: ObjCBool = false
+        if files.fileExists(atPath: file.path, isDirectory: &folder), folder.boolValue {
+            throw ReportFailure(String(localized: "\(file.path) is a folder."))
+        }
+        // On the file's own volume, to be moved into its place in one step.
+        let apart = try files.url(
+            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file.deletingLastPathComponent(),
+            create: true)
+        defer { try? files.removeItem(at: apart) }
+        let new = apart.appendingPathComponent("report.zip")
+        _ = try await makeReport(options, to: new, kept: kept, issueURL: false, program: program)
+        if Task.isCancelled { return false }
+        if files.fileExists(atPath: file.path) {
+            _ = try files.replaceItemAt(file, withItemAt: new)
+        } else {
+            try files.moveItem(at: new, to: file)
+        }
+        // Not those of a file it replaced.
+        try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return true
+    }
+
     /// A report's folder as one file to attach, holding only what is in the folder now: what was taken out of it stays
     /// out. An older one is replaced.
     nonisolated static func zip(report folder: URL) async throws -> URL {

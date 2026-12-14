@@ -47,8 +47,13 @@ struct SettingsView: View {
     @AppStorage(Settings.model) private var model = ""
     @State private var atLogin = SMAppService.mainApp.status
     @State private var loginProblem: String?
+    var tallest = NoTallerThan.screen
 
     var body: some View {
+        NoTallerThan(most: tallest) { form }
+    }
+
+    private var form: some View {
         Form {
             Section("New machines") {
                 Stepper(value: shown($cpus, Settings.newCPUs), in: 1...ProcessInfo.processInfo.processorCount) {
@@ -93,7 +98,6 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 440)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Whether macOS opens the app at login. Machines set to start when notvm opens then start with the Mac.

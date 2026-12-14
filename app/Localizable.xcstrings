@@ -13,6 +13,9 @@
     "%@ does not answer. Force Stop cuts its power." : {
 
     },
+    "%@ is a folder." : {
+
+    },
     "%@ is a packed disk image, not an installer." : {
 
     },
@@ -157,6 +160,9 @@
 
     },
     "Already downloading. Get an Installer shows how far it is." : {
+
+    },
+    "Also hide the serial numbers and MAC addresses notvm made up" : {
 
     },
     "An arm64 .iso. Windows has no lasting download address, so bring your own Windows image. The disk takes up space on the Mac only as the machine fills it." : {
@@ -365,6 +371,9 @@
     "Fetched from the distribution's own server and checked against its published checksum. notvm then makes a machine and starts the installer in its window, where you answer its questions: it does not install unattended." : {
 
     },
+    "Files" : {
+
+    },
     "Fill the display. %@ brings the Mac back." : {
 
     },
@@ -437,19 +446,13 @@
     "Hardware profile" : {
 
     },
-    "Help and debugging" : {
-
-    },
-    "Hide the made-up serial numbers too" : {
-
-    },
     "Hold two of Control, Option and Command with another key." : {
 
     },
-    "Immersive" : {
+    "If it keeps happening, turn on Debug log on the machine's Advanced tab and make it happen again first." : {
 
     },
-    "If it keeps happening, turn on Debug log on the machine's page and make it happen again first." : {
+    "Immersive" : {
 
     },
     "Immersive mode" : {
@@ -468,6 +471,9 @@
 
     },
     "Installers" : {
+
+    },
+    "Issues are public. Look through the files first; delete any you would rather not send." : {
 
     },
     "Its console, at the bottom of its page, says why." : {
@@ -587,6 +593,9 @@
     "No capturing the mouse: it follows the Mac's, in and out of the window." : {
 
     },
+    "No filter is perfect, and what the system inside printed can name anything. Look through the report before you share it." : {
+
+    },
     "No machine" : {
 
     },
@@ -626,7 +635,7 @@
     "Open notvm" : {
 
     },
-    "Opening the page sends this text to GitHub. Then drag the zip that Finder shows into Diagnostics report." : {
+    "Opening the page sends the filled-in text to GitHub. Then drag the zip that Finder shows into Diagnostics report." : {
 
     },
     "Paired devices" : {

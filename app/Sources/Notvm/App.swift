@@ -196,13 +196,13 @@ struct MachineCommands: Commands {
                 }
             }
             .disabled(selected == nil)
+            ReportMachineButton(library: library, machine: selected?.id)
+            Divider()
             Button("Remove…") {
                 openWindow(id: "main")
                 library.removing = selected
             }
             .disabled(selected == nil || running || busy)
-            Divider()
-            ReportMachineButton(library: library, machine: selected?.id)
         }
     }
 }
