@@ -44,7 +44,8 @@ struct UpdateWindow: View {
         VStack(alignment: .leading, spacing: 16) { content }
             .padding(20)
             .frame(width: 520, alignment: .leading)
-            .onDisappear { updater.windowClosed() }
+            // A picture has no window to watch.
+            .background { if !stillFrame { CloseProbe { updater.windowClosed() }.accessibilityHidden(true) } }
     }
 
     private func close() {
@@ -233,6 +234,32 @@ struct UpdateWindow: View {
     private func buttons(@ViewBuilder _ content: () -> some View) -> some View {
         HStack(spacing: 8, content: content).controlSize(.large).padding(.top, 4)
     }
+}
+
+/// Says when the window it is in closes. A window that closes does not take the views in it away, so nothing else
+/// would tell them.
+private struct CloseProbe: NSViewRepresentable {
+    let closed: () -> Void
+
+    final class Probe: NSView {
+        var closed: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+            if let window {
+                center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification,
+                                   object: window)
+            }
+        }
+
+        @objc private func windowWillClose(_: Notification) { closed?() }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ probe: Probe, context: Context) { probe.closed = closed }
 }
 
 private extension Button {

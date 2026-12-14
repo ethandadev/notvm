@@ -1,6 +1,8 @@
+import AppKit
 import Darwin
 import Foundation
 import Network
+import SwiftUI
 import Testing
 import os
 
@@ -1121,6 +1123,29 @@ func nothingOlderOrTheSameIsOffered(current: String) async throws {
     #expect(!rig.said.contains("stage"))
     updater.windowClosed()
     #expect(updater.phase == .idle)
+}
+
+@Test @MainActor func closingTheWindowEndsWhatItWasShowing() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    rig.downloadForEver = true
+    let updater = rig.updater()
+    // A window that is never ordered in: nothing shows.
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 500), styleMask: [.titled, .closable],
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: UpdateWindow(updater: updater, icon: nil).environment(rig.library))
+    window.contentView?.layoutSubtreeIfNeeded()
+    updater.check(userInitiated: true)
+    await updater.settle()
+    updater.install(library: rig.library)
+    while !rig.said.contains("download") { try await Task.sleep(for: .milliseconds(10)) }
+    window.close()
+    await updater.settle()
+    #expect(updater.phase == .idle)
+    #expect(!rig.said.contains("stage"))
+    #expect(!window.isVisible)
+    window.contentView = nil
 }
 
 // MARK: - The published release
