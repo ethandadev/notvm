@@ -130,18 +130,21 @@ final class Downloads {
             url = try await restoreImage(with: macBinary)
         } else {
             let listing = try await text(installer.folder)
-            guard let name = Installer.newest(in: listing, matching: installer.pattern) else { throw Failure.notListed }
+            let path = installer.folder.path(percentEncoded: true)
+            let folderPath = path.hasSuffix("/") ? path : path + "/"
+            guard let name = Installer.newest(in: listing, matching: installer.pattern, at: folderPath)
+            else { throw Failure.notListed }
             // An installer that has checksums is not taken without one.
             switch installer.sums {
             case .sha256(let pattern):
-                guard let sums = Installer.newest(in: listing, matching: pattern),
+                guard let sums = Installer.newest(in: listing, matching: pattern, at: folderPath),
                     let found = Installer.checksum(of: name, in: try await text(installer.folder.appendingPathComponent(sums)))
                 else { throw Failure.notListed }
                 wanted = .sha256(found)
             case .blake2b(let list):
                 // The list is a folder above the images, and names them from there.
-                let path = "\(installer.folder.lastPathComponent)/\(name)"
-                guard let found = Installer.checksum(of: path, in: try await text(list), tag: "BLAKE2b", digits: 128)
+                let listed = "\(installer.folder.lastPathComponent)/\(name)"
+                guard let found = Installer.checksum(of: listed, in: try await text(list), tag: "BLAKE2b", digits: 128)
                 else { throw Failure.notListed }
                 wanted = .blake2b(found)
             case nil:

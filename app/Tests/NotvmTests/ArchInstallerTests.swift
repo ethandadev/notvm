@@ -27,18 +27,52 @@ private let b2sums = """
 
 private var arch: Installer { Installer.all.first { $0.name.hasPrefix("Arch") }! }
 
+/// The path of the folder the listing is of.
+private let folder = "/aarch64/latest/iso/"
+
 @Test func theArchInstallerIsPickedFromArchbootsListing() {
-    #expect(Installer.newest(in: listing, matching: arch.pattern)
+    #expect(Installer.newest(in: listing, matching: arch.pattern, at: folder)
         == "archboot-2026.12.11-02.31-7.3.8-2-aarch64-ARCH-aarch64.iso")
     // Neither of the other two images, whose names are newer by the same count, nor a signature.
     for other in ["ARCH-latest-aarch64.iso", "ARCH-local-aarch64.iso", "ARCH-aarch64.iso.sig"] {
         let only = #"<a href="/aarch64/latest/iso/archboot-2027.01.01-02.31-7.4.0-1-aarch64-\#(other)">x</a>"#
-        #expect(Installer.newest(in: only, matching: arch.pattern) == nil, "\(other)")
+        #expect(Installer.newest(in: only, matching: arch.pattern, at: folder) == nil, "\(other)")
+    }
+}
+
+@Test func aLinkThatLeavesTheFolderIsNotAnImage() {
+    let name = "archboot-2027.01.01-02.31-7.4.0-1-aarch64-ARCH-aarch64.iso"
+    for link in [
+        "https://elsewhere.example/aarch64/latest/iso/\(name)", "//elsewhere.example/aarch64/latest/iso/\(name)",
+        "/aarch64/2027.01/iso/\(name)", "/aarch64/latest/iso/../../\(name)", "/aarch64/latest/iso/old/\(name)",
+        "../\(name)", "\(name)/", "/\(name)",
+    ] {
+        let only = #"<a href="\#(link)">x</a>"#
+        #expect(Installer.newest(in: only, matching: arch.pattern, at: folder) == nil, "\(link)")
+        // Nor does it win over one that is in the folder.
+        let both = listing + only
+        #expect(Installer.newest(in: both, matching: arch.pattern, at: folder)?.hasPrefix("archboot-2026.12.11") == true,
+                "\(link)")
+    }
+}
+
+@Test func aListThatDisagreesWithItselfGivesNoChecksum() {
+    let one = String(repeating: "a", count: 128), two = String(repeating: "b", count: 128)
+    func read(_ sums: String) -> String? {
+        Installer.checksum(of: "iso/a.iso", in: sums, tag: "BLAKE2b", digits: 128)
+    }
+    #expect(read("BLAKE2b (iso/a.iso) = \(one)\nBLAKE2b (iso/a.iso) = \(two)\n") == nil)
+    #expect(read("BLAKE2b (iso/a.iso) = \(one)\n\(two)  iso/a.iso\n") == nil)
+    // The same one said twice is no disagreement.
+    #expect(read("BLAKE2b (iso/a.iso) = \(one)\n\(one.uppercased()) *iso/a.iso\n") == one)
+    // Too short, too long, and not hexadecimal.
+    for bad in [String(one.dropLast()), one + "a", String(repeating: "g", count: 128), ""] {
+        #expect(read("BLAKE2b (iso/a.iso) = \(bad)\n") == nil, "\(bad)")
     }
 }
 
 @Test func theArchInstallersChecksumIsReadFromArchbootsList() throws {
-    let name = try #require(Installer.newest(in: listing, matching: arch.pattern))
+    let name = try #require(Installer.newest(in: listing, matching: arch.pattern, at: folder))
     let hash = try #require(Installer.checksum(of: "iso/\(name)", in: b2sums, tag: "BLAKE2b", digits: 128))
     #expect(hash.hasPrefix("1e07158c5b834516") && hash.hasSuffix("a56ff22fe") && hash.count == 128)
     // Only by the path the list gives it, and only as the kind of checksum it says it is.

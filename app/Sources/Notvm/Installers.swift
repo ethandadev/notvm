@@ -91,31 +91,36 @@ struct Installer: Identifiable, Equatable, Sendable {
     /// Where Microsoft gives out its ARM64 Windows 11 disk image: it asks for a click, so notvm cannot fetch it.
     static let windowsPage = URL(string: "https://www.microsoft.com/software-download/windows11arm64")!
 
-    /// The newest file in a folder's listing that matches. Names sort by version, so the last is the newest.
-    static func newest(in listing: String, matching pattern: String) -> String? {
+    /// The newest file in a folder's listing that matches. Names sort by version, so the last is the newest. `path`
+    /// is the folder's own, ending in a slash: some servers link to a file by its whole path rather than its name.
+    static func newest(in listing: String, matching pattern: String, at path: String = "") -> String? {
         guard let expression = try? Regex(pattern), let hrefs = try? Regex(#"href="([^"]+)""#) else { return nil }
-        // Some servers link to a file by its whole path, so only the end of a link is its name.
-        let names = listing.matches(of: hrefs).compactMap {
-            $0.output[1].substring?.split(separator: "/").last.map(String.init)
+        // A link into another folder, or to another server, keeps its slashes and so matches no installer's pattern.
+        let names = listing.matches(of: hrefs).compactMap { match -> String? in
+            guard let link = match.output[1].substring else { return nil }
+            return String(link.hasPrefix(path) ? link.dropFirst(path.count) : link)
         }
         return names.filter { $0.wholeMatch(of: expression) != nil }
             .max { $0.compare($1, options: .numeric) == .orderedAscending }
     }
 
     /// The checksum of `file` in a list of them: lines of `hash  name` or `hash *name`, or `SHA256 (name) = hash`,
-    /// with the kind's own `tag` and number of `digits`.
+    /// with the kind's own `tag` and number of `digits`. A list that gives the file two different ones gives none.
     static func checksum(of file: String, in sums: String, tag: String = "SHA256", digits: Int = 64) -> String? {
+        var found: Set<String> = []
         for line in sums.split(separator: "\n") {
             let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-            if parts.count == 4, parts[0] == tag, parts[1] == "(\(file))", parts[2] == "=", parts[3].count == digits {
-                return String(parts[3]).lowercased()
+            let hash: Substring
+            if parts.count == 4, parts[0] == tag, parts[1] == "(\(file))", parts[2] == "=" {
+                hash = parts[3]
+            } else if parts.count == 2, parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "*")) == file {
+                hash = parts[0]
+            } else {
+                continue
             }
-            if parts.count == 2, parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "*")) == file,
-               parts[0].count == digits {
-                return String(parts[0]).lowercased()
-            }
+            if hash.count == digits, hash.allSatisfy(\.isHexDigit) { found.insert(hash.lowercased()) }
         }
-        return nil
+        return found.count == 1 ? found.first : nil
     }
 
     /// The SHA-256 of a file, read in pieces.
