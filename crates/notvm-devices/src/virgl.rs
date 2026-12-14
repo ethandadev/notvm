@@ -55,6 +55,7 @@ extern "C" {
     fn glClientWaitSync(sync: Sync, flags: u32, timeout: u64) -> u32;
     fn glDeleteSync(sync: Sync);
     fn glGenTextures(n: c_int, names: *mut u32);
+    fn glDeleteTextures(n: c_int, names: *const u32);
     fn glBindTexture(target: u32, texture: u32);
     fn glGenFramebuffers(n: c_int, names: *mut u32);
     fn glBindFramebuffer(target: u32, framebuffer: u32);
@@ -360,14 +361,18 @@ pub struct Virgl {
     venus: HashSet<u32>,
 }
 
+/// The most surfaces to keep a texture for; a screen uses four at a time.
+const MOST_FRAMES: usize = 8;
+
 /// A context of our own, in the same share group as the renderer's, for copying frames into IOSurfaces without
 /// disturbing the state the renderer keeps.
 struct Presenter {
     context: CglObject,
     read: u32,
     draw: u32,
-    /// A texture for each surface frames have gone into, by its `IOSurfaceRef`.
-    textures: HashMap<usize, u32>,
+    /// A texture for each surface frames have gone into, by the surface's serial number, and the size of it. A
+    /// texture keeps its surface alive, so the ones for a size no longer in use are dropped.
+    textures: HashMap<u64, (u32, (c_int, c_int))>,
 }
 
 impl Virgl {
@@ -778,7 +783,17 @@ impl Virgl {
             }
             // The GPU, not we, waits for the drawing to reach this context.
             self.pending.iter().for_each(|&sync| glWaitSync(sync, 0, u64::MAX));
-            let texture = *p.textures.entry(surface.raw() as usize).or_insert_with(|| {
+            // Surfaces of another size are from before the screen changed, and will not come again. The count is a
+            // bound for surfaces replaced at the same size.
+            let full = p.textures.len() >= MOST_FRAMES && !p.textures.contains_key(&surface.serial());
+            p.textures.retain(|_, &mut (texture, size)| {
+                let keep = size == (width, height) && !full;
+                if !keep {
+                    glDeleteTextures(1, &texture);
+                }
+                keep
+            });
+            let (texture, _) = *p.textures.entry(surface.serial()).or_insert_with(|| {
                 let mut texture = 0;
                 glGenTextures(1, &mut texture);
                 glBindTexture(GL_TEXTURE_RECTANGLE, texture);
@@ -793,7 +808,7 @@ impl Virgl {
                     surface.raw(),
                     0,
                 );
-                texture
+                (texture, (width, height))
             });
             glBindFramebuffer(GL_READ_FRAMEBUFFER, p.read);
             glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, info.tex_id, 0);
@@ -898,6 +913,40 @@ mod tests {
             assert_eq!(shown, wanted, "resource flags {flags}");
             gl.resource_unref(handle);
         }
+
+        // Frames made after others were freed, as when the screen changes size, get the picture too. One of them
+        // may well be where an old one was.
+        let target = ResourceArgs {
+            handle: 4,
+            target: 2,
+            format: 1,
+            bind: 2,
+            width: 64,
+            height: 32,
+            depth: 1,
+            array_size: 1,
+            flags: 1,
+            ..ResourceArgs::default()
+        };
+        assert!(gl.resource_create(target));
+        let iov = vec![libc::iovec { iov_base: guest.as_mut_ptr() as *mut c_void, iov_len: guest.len() * 4 }];
+        // SAFETY: `guest` outlives the resource.
+        assert!(unsafe { gl.attach(4, iov) });
+        let area = Box3 { x: 0, y: 0, z: 0, width: 64, height: 32, depth: 1 };
+        assert!(gl.upload(Transfer { resource: 4, context: 0, level: 0, stride: 0, layer_stride: 0, area, offset: 0 }));
+        let mut black = 0;
+        for turn in 0..200 {
+            let (width, height) = if turn % 2 == 0 { (48, 16) } else { (32, 24) };
+            let surface = Surface::new(width, height).unwrap();
+            assert!(gl.present(4, 0, 0, &surface));
+            gl.finish();
+            let mut shown = vec![0; width * height];
+            surface.read_into(&mut shown);
+            let last = shown[width * height - 1];
+            black += usize::from(last != (0x0010_0000 | (height as u32 - 1) << 8 | (width as u32 - 1)));
+        }
+        gl.resource_unref(4);
+        assert_eq!(black, 0, "frames that did not get the picture");
     }
 
     #[test]

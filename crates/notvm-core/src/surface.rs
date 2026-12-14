@@ -3,6 +3,7 @@
 
 use std::ffi::c_void;
 use std::ptr::null;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 type Ref = *const c_void;
 
@@ -32,6 +33,7 @@ extern "C" {
 /// A `width`×`height` picture of 32-bit BGRA pixels.
 pub struct Surface {
     raw: Ref,
+    serial: u64,
     pub width: usize,
     pub height: usize,
 }
@@ -61,7 +63,9 @@ impl Surface {
             CFRelease(properties);
             raw
         };
-        (!raw.is_null()).then_some(Surface { raw, width, height })
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let serial = MADE.fetch_add(1, Ordering::Relaxed);
+        (!raw.is_null()).then_some(Surface { raw, serial, width, height })
     }
 
     /// The `IOSurfaceRef`, for the frameworks that take one.
@@ -75,6 +79,12 @@ impl Surface {
 
     pub fn raw(&self) -> *const c_void {
         self.raw
+    }
+
+    /// Tells this surface from every other there has been. Its address does not: a new surface may well be where a
+    /// freed one was.
+    pub fn serial(&self) -> u64 {
+        self.serial
     }
 
     /// Whether someone (the window server) is still reading it.
