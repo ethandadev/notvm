@@ -114,6 +114,10 @@ impl Layer {
                 let origin = Point { x: (bounds.size.width - width) / 2.0, y };
                 let _: () = msg_send![&*self.words, setContentsScale: scale];
                 let _: () = msg_send![&*self.words, setFrame: Rect { origin, size }];
+                // Stays centred and as far above the bottom as the window changes size: the sides give, and the margin
+                // towards the top, whichever that is in this layer's count.
+                let towards_top: u32 = if flipped { 8 } else { 32 };
+                let _: () = msg_send![&*self.words, setAutoresizingMask: 1u32 | 4 | towards_top];
                 let _: () = msg_send![&*self.words, setString: &*string(text)];
             }
             let _: () = msg_send![class!(CATransaction), commit];
