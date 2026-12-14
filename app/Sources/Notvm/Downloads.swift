@@ -36,9 +36,18 @@ final class Downloads {
     /// Whether what an address says can be believed: the checksums are only worth as much as the way they came.
     @ObservationIgnored var trusts: (URL) -> Bool = { $0.scheme == "https" }
 
+    /// Set for pictures of the app: nothing is looked for or fetched.
+    @ObservationIgnored var stillLife = false
+
+    /// Show `installer` as `state`, for a picture of the app.
+    func pose(_ installer: Installer, _ state: State?) {
+        stillLife = true
+        states[installer.id] = state
+    }
+
     /// Find the newest image and how large it is. Nothing of the image is fetched.
     func find(_ installer: Installer, into library: Library) {
-        guard tasks[installer.id] == nil else { return }
+        guard tasks[installer.id] == nil, !stillLife else { return }
         run(installer, .finding) { [self] in
             states[installer.id] = .offered(try await offer(installer, with: library.macBinary, into: library.installers))
         }
@@ -46,7 +55,7 @@ final class Downloads {
 
     /// Fetch what `find` offered, make a machine with a disk of `gigabytes` and start its installer.
     func download(_ installer: Installer, into library: Library, name: String? = nil, gigabytes: Int? = nil) {
-        guard tasks[installer.id] == nil, case .offered(let offer) = states[installer.id] else { return }
+        guard tasks[installer.id] == nil, !stillLife, case .offered(let offer) = states[installer.id] else { return }
         run(installer, offer.kept ? .checking : .fetching(0)) { [self] in
             let file = try await fetch(offer, of: installer, into: library.installers)
             states[installer.id] = nil
@@ -190,15 +199,15 @@ final class Downloads {
         case refused(String), insecure(String), notListed, corrupt, noMac(String)
         var errorDescription: String? {
             switch self {
-            case .noMac(let why): String(localized: "Apple did not say where macOS is. \(why)")
+            case .noMac(let why): why.isEmpty
+                ? String(localized: "Could not get macOS from Apple. Check your internet connection and try again.")
+                : String(localized: "Could not get macOS from Apple. \(why)")
             case .refused(let host): String(localized: "\(host) did not answer.")
             case .insecure(let host): String(localized: "\(host) did not answer over a secure connection.")
             case .notListed: String(localized: """
                 The image is no longer where it was. Try the distribution's own page.
                 """)
-            case .corrupt: String(localized: """
-                The download did not match its checksum, so it was thrown away. Try again.
-                """)
+            case .corrupt: String(localized: "The download was damaged, so it was deleted. Try again.")
             }
         }
     }

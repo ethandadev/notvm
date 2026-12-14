@@ -162,7 +162,23 @@ struct Machine: Identifiable, Codable, Equatable {
     /// Turning off the throwing away of changes keeps the machine too.
     var isThrowaway: Bool { throwaway == true && disposable == true }
 
+    /// What cutting the machine's power loses, as the question asked before it says.
+    var lostByCuttingPower: String {
+        if isThrowaway {
+            String(localized: "This throwaway machine, its disk and everything done in it will be deleted.")
+        } else if disposable == true {
+            String(localized: "Everything done since it started is thrown away.")
+        } else {
+            String(localized: "Work that is not saved is lost, as on a real computer.")
+        }
+    }
+
     var hasUSB: Bool { system != .macos && (system != .custom || hardware.usb) }
+
+    /// Whether the app can work the machine: pause it, suspend it, type into it, take pictures of its screen and
+    /// snapshots of its disk. A macOS machine runs on Apple's engine (notvm-mac), which opens no control socket, so
+    /// all that can be asked of it is to show its window and to shut down.
+    var hasControls: Bool { system != .macos }
 
     /// What `notvm-mac` is started with: a Mac has no firmware to choose and no hardware to swap.
     private func macArguments() -> [String] {

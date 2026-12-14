@@ -1,6 +1,7 @@
 import CoreLocation
 import CoreWLAN
 import Observation
+import os
 import SwiftUI
 
 /// The Mac's Wi-Fi. Machines reach the network through the Mac, so what is chosen here is what they use.
@@ -24,6 +25,7 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
     private(set) var namesAllowed = false
     var problem: String?
 
+    private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "wifi")
     private let location = CLLocationManager()
     private var interface: CWInterface? { CWWiFiClient.shared().interface() }
 
@@ -32,7 +34,18 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
         location.delegate = self
     }
 
+    /// Set for pictures of the app: the Mac's own Wi-Fi is neither asked about nor changed.
+    @ObservationIgnored var stillLife = false
+
+    /// Show these, for a picture of the app.
+    func pose(on: Bool, current: String?, networks: [(name: String, signal: Int, secured: Bool)], namesAllowed: Bool) {
+        stillLife = true
+        (self.on, self.current, self.namesAllowed) = (on, current, namesAllowed)
+        self.networks = networks.map { Network(name: $0.name, signal: $0.signal, secured: $0.secured, handle: CWNetwork()) }
+    }
+
     func appear() {
+        guard !stillLife else { return }
         if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
         refresh()
         scan()
@@ -46,6 +59,7 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
     }
 
     func refresh() {
+        guard !stillLife else { return }
         let status = location.authorizationStatus
         namesAllowed = status == .authorizedAlways
         available = interface != nil
@@ -54,7 +68,7 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
     }
 
     func scan() {
-        guard on, !busy else { return }
+        guard on, !busy, !stillLife else { return }
         busy = true
         Task.detached {
             let result = Result { try CWWiFiClient.shared().interface()?.scanForNetworks(withName: nil) ?? [] }
@@ -78,15 +92,21 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
                         handle: $0.value)
             }.sorted { $0.signal > $1.signal }
         case .failure(let error):
-            problem = error.localizedDescription
+            failed(String(localized: "Could not look for networks. Try again."), error)
         }
+    }
+
+    /// Say what could not be done in the app's words, and keep the system's for the log.
+    private func failed(_ words: String, _ error: Error) {
+        Self.log.error("\(error.localizedDescription, privacy: .private)")
+        problem = words
     }
 
     func setPower(_ wanted: Bool) {
         do {
             try interface?.setPower(wanted)
         } catch {
-            problem = error.localizedDescription
+            failed(String(localized: "Could not turn Wi-Fi on or off. Try in System Settings."), error)
         }
         refresh()
         if wanted { scan() } else { networks = [] }
@@ -94,19 +114,25 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
 
     func join(_ network: Network, password: String) {
         busy = true
-        let handle = network.handle
+        let handle = network.handle, name = network.name, secured = network.secured
         Task.detached {
             let result = Result {
                 try CWWiFiClient.shared().interface()?.associate(to: handle, password: password.isEmpty ? nil : password)
             }
-            await self.joined(result)
+            await self.joined(result, name: name, secured: secured)
         }
     }
 
-    private func joined(_ result: Result<Void?, Error>) {
+    private func joined(_ result: Result<Void?, Error>, name: String, secured: Bool) {
         busy = false
-        if case .failure(let error) = result { problem = error.localizedDescription }
+        if case .failure(let error) = result { failed(Self.couldNotJoin(name, secured: secured), error) }
         refresh()
+    }
+
+    /// What is said of a network that would not be joined. Only one with a password has one to check.
+    nonisolated static func couldNotJoin(_ name: String, secured: Bool) -> String {
+        secured ? String(localized: "Could not join “\(name)”. Check the password and try again.")
+            : String(localized: "Could not join “\(name)”. Try again.")
     }
 }
 
@@ -114,6 +140,12 @@ struct WiFiView: View {
     @Environment(WiFi.self) private var wifi
     @State private var joining: WiFi.Network?
     @State private var password = ""
+    @FocusState private var typing: Bool
+
+    /// `joining` opens with the password asked for, as in a picture of the app.
+    init(joining: WiFi.Network? = nil) {
+        _joining = State(initialValue: joining)
+    }
 
     var body: some View {
         @Bindable var wifi = wifi
@@ -134,30 +166,38 @@ struct WiFiView: View {
                     }
                 }
             }
-            Section {
-                ForEach(wifi.networks) { network in
-                    HStack {
-                        Image(systemName: "wifi", variableValue: strength(network.signal)).frame(width: 22)
-                        Text(network.name)
-                        if network.secured { Image(systemName: "lock.fill").foregroundStyle(.secondary) }
-                        Spacer()
-                        if network.name == wifi.current {
-                            Image(systemName: "checkmark").foregroundStyle(.tint)
-                        } else {
-                            Button("Join") {
-                                password = ""
-                                if network.secured { joining = network } else { wifi.join(network, password: "") }
+            // Without leave to see the names there is nothing to list, and the section above says why.
+            if wifi.namesAllowed || !wifi.networks.isEmpty {
+                Section {
+                    if wifi.networks.isEmpty { Text(noNetworks).foregroundStyle(.secondary) }
+                    ForEach(wifi.networks) { network in
+                        HStack {
+                            Image(systemName: "wifi", variableValue: strength(network.signal)).frame(width: 22)
+                                .accessibilityHidden(true)
+                            Text(network.name)
+                            if network.secured {
+                                Image(systemName: "lock.fill").foregroundStyle(.secondary).accessibilityLabel("Secured")
+                            }
+                            Spacer()
+                            if network.name == wifi.current {
+                                Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityLabel("Connected")
+                            } else {
+                                Button("Join") {
+                                    password = ""
+                                    if network.secured { joining = network } else { wifi.join(network, password: "") }
+                                }
+                                .accessibilityLabel("Join \(network.name)")
                             }
                         }
                     }
-                }
-            } header: {
-                HStack {
-                    Text("Networks")
-                    if wifi.busy { ProgressView().controlSize(.small) }
-                    Spacer()
-                    Button("Scan", systemImage: "arrow.clockwise") { wifi.scan() }
-                        .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(wifi.busy || !wifi.on)
+                } header: {
+                    HStack {
+                        Text("Networks")
+                        if wifi.busy { ProgressView().controlSize(.small) }
+                        Spacer()
+                        Button("Scan", systemImage: "arrow.clockwise") { wifi.scan() }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(wifi.busy || !wifi.on)
+                    }
                 }
             }
         }
@@ -168,9 +208,11 @@ struct WiFiView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Password for “\(network.name)”").font(.headline)
                 SecureField("Password", text: $password)
+                    .focused($typing)
                 HStack {
                     Spacer()
                     Button("Cancel", role: .cancel) { joining = nil }
+                        .keyboardShortcut(.cancelAction)
                     Button("Join") {
                         wifi.join(network, password: password)
                         password = ""
@@ -180,11 +222,17 @@ struct WiFiView: View {
                 }
             }
             .padding(20).frame(width: 340)
+            .defaultFocus($typing, true)
         }
         .alert("Wi-Fi", isPresented: Binding(get: { wifi.problem != nil }, set: { if !$0 { wifi.problem = nil } })) {
         } message: {
             Text(wifi.problem ?? "")
         }
+    }
+
+    /// Why there is no network to list.
+    private var noNetworks: LocalizedStringKey {
+        if !wifi.on { "Wi-Fi is off." } else if wifi.busy { "Looking for networks…" } else { "No networks found." }
     }
 
     private func strength(_ signal: Int) -> Double {

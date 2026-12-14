@@ -11,7 +11,8 @@ final class Bluetooth {
         let name: String
         let symbol: String
         let connected: Bool
-        let handle: IOBluetoothDevice
+        /// Nil only in a picture of the app.
+        let handle: IOBluetoothDevice?
     }
 
     private(set) var on = false
@@ -19,14 +20,26 @@ final class Bluetooth {
     private(set) var busy: Set<String> = []
     var problem: String?
 
+    /// Set for pictures of the app: the Mac's own Bluetooth is neither asked about nor changed.
+    @ObservationIgnored var stillLife = false
+
+    /// Show these, for a picture of the app.
+    func pose(on: Bool, devices: [(name: String, symbol: String, connected: Bool)], busy: Set<String> = []) {
+        stillLife = true
+        self.on = on
+        self.devices = devices.map { Device(id: $0.name, name: $0.name, symbol: $0.symbol, connected: $0.connected, handle: nil) }
+        self.busy = busy
+    }
+
     func refresh() {
+        guard !stillLife else { return }
         on = IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateON
         let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
         devices = paired.map { device in
             let symbol: String
             switch Int(device.deviceClassMajor) {
             case kBluetoothDeviceClassMajorAudio: symbol = "headphones"
-            case kBluetoothDeviceClassMajorPeripheral: symbol = "keyboard"
+            case kBluetoothDeviceClassMajorPeripheral: symbol = Self.peripheralSymbol(minor: device.deviceClassMinor)
             case kBluetoothDeviceClassMajorPhone: symbol = "iphone"
             case kBluetoothDeviceClassMajorComputer: symbol = "laptopcomputer"
             default: symbol = "dot.radiowaves.left.and.right"
@@ -39,10 +52,21 @@ final class Bluetooth {
         devices.removeAll { !seen.insert($0.name).inserted }
     }
 
+    /// The picture for a peripheral, from its minor class: two bits say whether it types or points, and the four below
+    /// them what else it is. One that says neither is taken for a keyboard.
+    nonisolated static func peripheralSymbol(minor: UInt32) -> String {
+        switch (minor & 0x30, minor & 0x0F) {
+        case (0x20, _): "computermouse"
+        case (0, 1), (0, 2): "gamecontroller"
+        default: "keyboard"
+        }
+    }
+
     func toggle(_ device: Device) {
+        guard let handle = device.handle else { return }
         busy.insert(device.id)
         // Both calls block until the device answers or times out.
-        let handle = device.handle, id = device.id, name = device.name, connected = device.connected
+        let id = device.id, name = device.name, connected = device.connected
         Task.detached {
             let status = connected ? handle.closeConnection() : handle.openConnection()
             await self.done(id, name: name, failed: status != kIOReturnSuccess)
@@ -71,10 +95,12 @@ struct BluetoothView: View {
                     .foregroundStyle(.secondary)
             }
             Section("Paired devices") {
-                if bluetooth.devices.isEmpty { Text("None").foregroundStyle(.secondary) }
+                if bluetooth.devices.isEmpty {
+                    Text(bluetooth.on ? "None" : "Bluetooth is off.").foregroundStyle(.secondary)
+                }
                 ForEach(bluetooth.devices) { device in
                     HStack {
-                        Image(systemName: device.symbol).frame(width: 22)
+                        Image(systemName: device.symbol).frame(width: 22).accessibilityHidden(true)
                         Text(device.name)
                         if device.connected { Text("Connected").font(.caption).foregroundStyle(.secondary) }
                         Spacer()
@@ -83,6 +109,7 @@ struct BluetoothView: View {
                         } else {
                             Button(device.connected ? "Disconnect" : "Connect") { bluetooth.toggle(device) }
                                 .disabled(!bluetooth.on)
+                                .accessibilityLabel(device.connected ? "Disconnect \(device.name)" : "Connect \(device.name)")
                         }
                     }
                 }

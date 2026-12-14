@@ -252,7 +252,7 @@ Both have been tried in Linux with a test tone and test colour bars in place of 
 
 ## Names
 
-A machine calls itself a ThinkPad X1 Carbon. In the app, under Names, it can be a Dell XPS 15, HP EliteBook 840,
+A machine calls itself a ThinkPad X1 Carbon. In the app, on the Hardware tab, it can be a Dell XPS 15, HP EliteBook 840,
 ASUS Zenbook 14 or Framework Laptop 13 instead, and the maker, model, serial numbers, processor, memory maker, disk
 and MAC address can each be typed. On the command line, the same is `--profile <file>`, a file of `key = "value"`
 lines.
