@@ -9,7 +9,22 @@ enum MachineTab: String, CaseIterable, Identifiable {
     case console = "Console"
     case advanced = "Advanced"
     var id: String { rawValue }
-    var title: LocalizedStringKey { LocalizedStringKey(rawValue) }
+    /// Spelled out, so that the string catalog gathers them.
+    var title: LocalizedStringKey {
+        switch self {
+        case .general: "General"
+        case .hardware: "Hardware"
+        case .display: "Display"
+        case .snapshots: "Snapshots"
+        case .console: "Console"
+        case .advanced: "Advanced"
+        }
+    }
+
+    /// The parts the page of `machine` has. Snapshots and the developer options are notvm's own engine's.
+    static func tabs(for machine: Machine) -> [MachineTab] {
+        machine.system == .macos ? [.general, .hardware, .display, .console] : allCases
+    }
 }
 
 struct MachineView: View {
@@ -35,10 +50,7 @@ struct MachineView: View {
     private let cores = ProcessInfo.processInfo.processorCount
     private let memory = Int(ProcessInfo.processInfo.physicalMemory >> 30)
 
-    /// Snapshots and the developer options are notvm's own engine's.
-    private var tabs: [MachineTab] {
-        machine.system == .macos ? [.general, .hardware, .display, .console] : MachineTab.allCases
-    }
+    private var tabs: [MachineTab] { MachineTab.tabs(for: machine) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -88,7 +100,18 @@ struct MachineView: View {
             default: machine.installer = url.path
             }
         }
+        // The window is still named for the machine, but the name is not written twice: the header has it, large.
         .navigationTitle(machine.name)
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .onAppear { if library.asked == .names { showingNames = true } }
+        .task {
+            // For a picture of the app: the form has to show the bigger size before it can ask about it.
+            guard case .grow(let gigabytes) = library.asked else { return }
+            biggerDisk = gigabytes
+            try? await Task.sleep(for: .milliseconds(300))
+            growing = true
+        }
         .onChange(of: machine) { _, changed in library.update(changed) }
         // Changes made elsewhere, such as on resume or from the command palette, show here.
         .onChange(of: library.machines.first { $0.id == machine.id }) { _, listed in
@@ -109,11 +132,10 @@ struct MachineView: View {
                     if let space = DiskSpace(machine.disk) {
                         LabeledContent("Space", value: space.label)
                         if !running, !suspended {
-                            Stepper(value: Binding(get: { biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk },
-                                                   set: { biggerDisk = $0 }), in: 1...4096, step: 16) {
-                                LabeledContent("Make the disk bigger",
-                                               value: "\(biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk) GB")
-                            }
+                            let size = biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk
+                            ValueStepper(title: "Make the disk bigger", shown: "\(size) GB",
+                                         value: Binding(get: { size }, set: { biggerDisk = $0 }),
+                                         range: 1...4096, step: 16)
                             if biggerDisk > Int(space.size >> 30) {
                                 Button("Grow to \(biggerDisk) GB…") { growing = true }
                                     .confirmationDialog("Make the disk \(biggerDisk) GB?", isPresented: $growing) {
@@ -134,12 +156,12 @@ struct MachineView: View {
                     Toggle("Use as a template", isOn: flag(\.template))
                         .disabled(running)
                     if machine.template == true {
-                        Text("A template is not started. New machines are made from it with Duplicate, and take no room on the Mac until they change.")
+                        Text("A template is not started. Use New Machine from Template to make copies; they take no extra room until they change.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     TextField("Notes", text: notes, axis: .vertical).lineLimit(1...6)
                     HStack {
-                        Button("Duplicate") {
+                        Button(machine.template == true ? "New Machine from Template" : "Duplicate") {
                             Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
                         }
                         .disabled(running || library.busy.contains(machine.id))
@@ -151,11 +173,11 @@ struct MachineView: View {
                     }
                 }
                 Section("Extras") {
-                    attachment("Installer image", path: machine.installer, choose: .installer) {
+                    attachment("Installer image", path: machine.installer, choose: .installer, removal: "Eject") {
                         machine.installer = nil
                     }
                     if machine.system != .macos {
-                        attachment("Second disk", path: machine.secondDisk, choose: .secondDisk) {
+                        attachment("Second disk", path: machine.secondDisk, choose: .secondDisk, removal: "Detach") {
                             machine.secondDisk = nil
                         }
                         if machine.secondDisk == nil {
@@ -165,7 +187,9 @@ struct MachineView: View {
                             Text("Left out while changes are thrown away.").font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    attachment("Shared folder", path: machine.share, choose: .share) { machine.share = nil }
+                    attachment("Shared folder", path: machine.share, choose: .share, removal: "Stop Sharing") {
+                        machine.share = nil
+                    }
                     if machine.share != nil {
                         Toggle("The machine may change the folder", isOn: flag(\.shareWritable))
                         shareHelp
@@ -197,6 +221,9 @@ struct MachineView: View {
                         if machine.isThrowaway {
                             Text("Made to try an image: deleted, disk and all, when it powers off. Turning this off keeps the machine, but not what was done before its next start.")
                                 .font(.caption).foregroundStyle(.secondary)
+                        } else if machine.disposable == true {
+                            Text("Anything done in the machine is lost when it powers off. The disk stays as it was before it started.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -205,12 +232,10 @@ struct MachineView: View {
 
     @ViewBuilder private var hardwareTab: some View {
                 Section("Performance") {
-                    Stepper(value: $machine.cpus, in: 1...cores) {
-                        LabeledContent("Processor cores", value: "\(machine.cpus) of \(cores)")
-                    }
-                    Stepper(value: $machine.memoryGB, in: 2...max(2, Machine.mostMemoryGB), step: 2) {
-                        LabeledContent("Memory", value: "\(machine.memoryGB) GB of \(memory) GB")
-                    }
+                    ValueStepper(title: "Processor cores", shown: String(localized: "\(machine.cpus) of \(cores)"),
+                                 value: $machine.cpus, range: 1...cores)
+                    ValueStepper(title: "Memory", shown: String(localized: "\(machine.memoryGB) GB of \(memory) GB"),
+                                 value: $machine.memoryGB, range: 2...max(2, Machine.mostMemoryGB), step: 2)
                     if machine.system != .windows && machine.system != .macos {
                         Toggle("Give unused memory back to the Mac (Linux)", isOn: flag(\.returnMemory))
                     }
@@ -292,24 +317,44 @@ struct MachineView: View {
 
     @ViewBuilder private var consoleTab: some View {
                 Section {
-                    ScrollView {
-                        Text(library.consoles[machine.id] ?? "Nothing yet. What the machine prints on its serial port shows here.")
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    Group {
+                        if let console = library.consoles[machine.id], !console.isEmpty {
+                            ScrollView {
+                                Text(console)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            // Opens at the end and follows what is printed. A short one starts at the top.
+                            .defaultScrollAnchor(.bottom, for: .initialOffset)
+                            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+                            .defaultScrollAnchor(.top, for: .alignment)
+                        } else {
+                            ContentUnavailableView {
+                                Label("Nothing Yet", systemImage: "terminal")
+                            } description: {
+                                Text(machine.hasControls
+                                    ? "Start-up messages from the machine appear here; its screen is in its own window."
+                                    : "Messages about the machine appear here; its screen is in its own window.")
+                            }
+                        }
                     }
-                    .defaultScrollAnchor(.bottom)
+                    // The full width of the row, or the words with nothing yet would sit to one side of it.
+                    .frame(maxWidth: .infinity)
                     .frame(height: 260)
                     // One that is off shows what it printed last time.
                     .task(id: machine.id) { library.loadConsole(machine.id) }
-                    TextField("Type into the serial console", text: $typed, prompt: Text("Press Return to send"))
-                        .labelsHidden()
-                        .font(.system(.body, design: .monospaced))
-                        .disabled(!library.hasConsole(machine.id))
-                        .onSubmit {
-                            library.type(typed, into: machine.id)
-                            typed = ""
-                        }
+                    // A macOS machine reads nothing typed here.
+                    if machine.hasControls {
+                        TextField("Type into the serial console", text: $typed, prompt: Text("Press Return to send"))
+                            .labelsHidden()
+                            .font(.system(.body, design: .monospaced))
+                            .disabled(!library.hasConsole(machine.id))
+                            .onSubmit {
+                                library.type(typed, into: machine.id)
+                                typed = ""
+                            }
+                    }
                     HStack {
                         Button("Copy All", systemImage: "doc.on.doc") {
                             NSPasteboard.general.clearContents()
@@ -332,7 +377,7 @@ struct MachineView: View {
     }
 
     private var identitySection: some View {
-        Section("Names") {
+        Section("What the machine reports") {
             Toggle("Hide that it is a virtual machine", isOn: flag(\.stealth))
             if machine.hidden {
                 if machine.system == .windows {
@@ -347,7 +392,7 @@ struct MachineView: View {
                 Text("ThinkPad X1 Carbon").tag(String?.none)
                 ForEach(Model.all) { Text($0.id).tag(String?.some($0.id)) }
             }
-            Toggle("Show every name", isOn: $showingNames.animation())
+            Toggle("Show all hardware names", isOn: $showingNames.animation())
             if showingNames {
                 name("Maker", \.maker)
                 name("Model name", \.product)
@@ -379,7 +424,7 @@ struct MachineView: View {
             name("GPU name", \.gpu)
             name("GPU maker", \.gpuMaker)
         }
-        LabeledContent("To rename it") {
+        LabeledContent("Rename graphics card") {
             Button("Copy Command") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(machine.names.renameGraphics, forType: .string)
@@ -416,7 +461,7 @@ struct MachineView: View {
                     .help("Ports added while the machine runs open when you press Return. Removed ones close when it next starts.")
                 TextField("MAC address", text: $machine.advanced.mac, prompt: Text("From the hardware profile"))
                 TextField("USB device", text: $machine.advanced.usbDevice, prompt: Text("vendor:product, as 1050:0407"))
-                attachment("Hardware profile", path: machine.advanced.profile, choose: .profile) {
+                attachment("Hardware profile", path: machine.advanced.profile, choose: .profile, removal: "Detach") {
                     machine.advanced.profile = nil
                 }
                 Toggle("Capture network traffic (.pcap)", isOn: $machine.advanced.capture)
@@ -425,10 +470,16 @@ struct MachineView: View {
                     .help("Adds what notvm does to this machine's log. Settings can turn it on for every machine.")
                     .onChange(of: machine.advanced.debugLog) { library.applyDebugLog(machine) }
                 TextField("More options", text: $machine.advanced.options, prompt: Text("--no-audio"))
-                LabeledContent("Command") {
+                // On a line of its own, from the left: beside its name it was a ragged column against the right edge.
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Command")
                     Text(library.commandLine(machine))
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
                 }
                 HStack {
                     Button("Copy Command") { library.copyCommandLine(machine) }
@@ -455,13 +506,15 @@ struct MachineView: View {
         Task { await library.export(machine, to: url) }
     }
 
+    /// A file or folder given to the machine. `removal` says what taking it away does, which never deletes it.
     private func attachment(
-        _ title: LocalizedStringKey, path: String?, choose: Choice, remove: @escaping () -> Void
+        _ title: LocalizedStringKey, path: String?, choose: Choice, removal: LocalizedStringKey,
+        remove: @escaping () -> Void
     ) -> some View {
         LabeledContent(title) {
             if let path {
                 Text(URL(fileURLWithPath: path).lastPathComponent).lineLimit(1).truncationMode(.middle).help(path)
-                Button("Remove", action: remove)
+                Button(removal, action: remove)
             } else {
                 Button("Choose…") { choosing = choose }
             }
@@ -498,10 +551,12 @@ struct MachineView: View {
                     Text("Start the machine, then run the command the Console tab shows.")
                 } else {
                     if machine.system != .windows {
-                        Text("Linux, in a terminal: curl -s http://10.0.2.2:81/linux.sh | sh").textSelection(.enabled)
+                        Text("Linux, in a terminal")
+                        command("curl -s http://10.0.2.2:81/linux.sh | sh")
                     }
                     if machine.system != .linux {
-                        Text("Windows, in PowerShell: irm http://10.0.2.2:81/windows.ps1 | iex").textSelection(.enabled)
+                        Text("Windows, in PowerShell")
+                        command("irm http://10.0.2.2:81/windows.ps1 | iex")
                     }
                 }
                 Text("Drop files on the machine’s window to send them. Put files in its “To Mac” folder to get them in Downloads.")
@@ -510,6 +565,11 @@ struct MachineView: View {
             }
             .font(.caption)
         }
+    }
+
+    /// A line to type in the machine.
+    private func command(_ line: String) -> some View {
+        Text(verbatim: line).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
     }
 
     /// Where the machine adds the printer. A hidden one is on a network of its own.

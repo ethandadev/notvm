@@ -33,6 +33,8 @@ struct OnboardingView: View {
         var covered = false
         /// The last step's button, worded as a long translation might word it, to see the footer bear it.
         var primary: String?
+        /// The film showing over the first step.
+        var watching = false
     }
 
     /// How the suspend button has last been used.
@@ -88,9 +90,16 @@ struct OnboardingView: View {
     @State private var entrance: Task<Void, Never>?
     private let restingRow: Int?
     private let presetPrimary: String?
+    /// The film the first step offers, if the app carries one.
+    private let film: URL?
+    @State private var screening = FilmScreening()
+    private let presetWatching: Bool
 
-    init(onMake: @escaping () -> Void = {}, step: Step = .hello, preset: Preset = Preset()) {
+    init(onMake: @escaping () -> Void = {}, step: Step = .hello, preset: Preset = Preset(),
+         film: URL? = FilmScreening.bundled) {
         self.onMake = onMake
+        self.film = film
+        presetWatching = preset.watching
         _step = State(initialValue: step)
         _entering = State(initialValue: step == .hello)
         _powered = State(initialValue: step != .hello)
@@ -129,10 +138,12 @@ struct OnboardingView: View {
         pick ?? Pick(installerID: library.preferredInstaller, system: system) ?? Pick.standard(for: system)
     }
     private var still: Bool { reduceMotion || stillFrame }
+    private var watching: Bool { screening.player != nil || presetWatching }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             stage
+                .accessibilityHidden(true, isEnabled: watching)
             // Once Make is pressed nothing is left to press: a hidden button, or its key, would close the welcome
             // under the zoom and leave the New Machine form to open some other time.
             page
@@ -140,16 +151,24 @@ struct OnboardingView: View {
                 .transition(pageTransition)
                 .opacity(chromeShown)
                 .allowsHitTesting(!zooming && !covering)
-                .disabled(zooming || covering)
+                .disabled(zooming || covering || watching)
+                .accessibilityHidden(true, isEnabled: watching)
             chrome
                 .opacity(chromeShown)
                 .allowsHitTesting(!zooming && !covering)
-                .disabled(zooming || covering)
+                .disabled(zooming || covering || watching)
+                .accessibilityHidden(true, isEnabled: watching)
             if covering { cover }
+            // Over everything, with what is under it disabled, so that Escape and Return are the film's alone.
+            if watching {
+                FilmScreen(player: screening.player, done: closeFilm)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                    .zIndex(1)
+            }
         }
         .frame(width: 720, height: 540)
         .background {
-            OnboardingBackdrop(drifting: (step == .hello || step == .ready) && !zooming,
+            OnboardingBackdrop(drifting: (step == .hello || step == .ready) && !zooming && !watching,
                                strength: step == .hello || step == .ready ? 1 : 0.55,
                                shown: stillFrame && !zooming ? 1 : auroraShown)
         }
@@ -165,6 +184,7 @@ struct OnboardingView: View {
         .tracksWindowLiveness()
         .presentationBackground { OnboardingBackdrop.Base() }
         .presentationSizing(.fitted)
+        .interactiveDismissDisabled(watching)
         .onKeyPress { _ in
             pointer.touched()
             return .ignored
@@ -240,7 +260,8 @@ struct OnboardingView: View {
             Spacer(minLength: 0)
             OnboardingFooter(
                 step: step, primary: primaryTitle, back: { go(by: -1) }, next: primary,
-                notNow: step == .ready ? close : nil, magnetic: step == .hello || step == .ready)
+                notNow: step == .ready ? close : nil, magnetic: step == .hello || step == .ready,
+                watch: step == .hello && film != nil ? watchFilm : nil)
                 .padding(.horizontal, 20)
                 .frame(height: 64)
         }
@@ -486,7 +507,23 @@ struct OnboardingView: View {
         onboarded = true
         entrance?.cancel()
         scenes.values.forEach { $0.cancel() }
+        screening.stop()
         pointer.stop()
+    }
+
+    // MARK: The film
+
+    private var filmMotion: Animation { reduceMotion ? .easeInOut(duration: 0.2) : .flow }
+
+    private func watchFilm() {
+        guard let film, !zooming, !covering else { return }
+        pointer.touched()
+        withAnimation(filmMotion) { screening.start(film) }
+    }
+
+    private func closeFilm() {
+        pointer.touched()
+        withAnimation(filmMotion) { screening.stop() }
     }
 
     // MARK: Suspend and resume
@@ -589,6 +626,8 @@ struct OnboardingFooter: View {
     let next: () -> Void
     var notNow: (() -> Void)?
     var magnetic = false
+    /// Plays the film, from the place Back takes on the later steps.
+    var watch: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -598,12 +637,18 @@ struct OnboardingFooter: View {
             // The quiet ways out on the leading side, and only the way on at the trailing, so that the marks between
             // them stand alone in the middle.
             HStack(spacing: 18) {
-                Button("Back", action: back)
-                    .welcomeButton(.glass)
-                    .controlSize(.large)
-                    .keyboardShortcut("[", modifiers: .command)
-                    .opacity(step == .hello ? 0 : 1)
-                    .disabled(step == .hello)
+                ZStack(alignment: .leading) {
+                    Button("Back", action: back)
+                        .welcomeButton(.glass)
+                        .controlSize(.large)
+                        .keyboardShortcut("[", modifiers: .command)
+                        .opacity(step == .hello ? 0 : 1)
+                        .disabled(step == .hello)
+                    if let watch {
+                        FilmButton(action: watch)
+                            .transition(.opacity)
+                    }
+                }
                 if let notNow {
                     // As quiet as Skip on the steps before, whose place it takes.
                     Button("Not Now", action: notNow)

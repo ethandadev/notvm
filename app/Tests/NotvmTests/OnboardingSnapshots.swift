@@ -20,10 +20,19 @@ struct OnboardingSnapshots {
         var system = Machine.System.linux
         var installer: String? = Installer.all.first?.id
         var settings: [String: Any] = [:]
+        /// The film the first step offers; only the app's own copy has one.
+        var film: URL?
     }
 
+    /// The film as the checkout has it, before it is put into the app.
+    nonisolated static let film = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Resources/Film.mp4")
+
     static let shots: [Shot] = [
-        Shot(name: "01-welcome", step: .hello),
+        Shot(name: "01-welcome", step: .hello, film: film),
+        Shot(name: "01-welcome-film", step: .hello, preset: .init(watching: true), film: film),
+        Shot(name: "01-welcome-no-film", step: .hello),
         Shot(name: "02-system", step: .system),
         Shot(name: "03-system-windows", step: .system, system: .windows, installer: nil),
         Shot(name: "04-system-macos", step: .system, system: .macos, installer: Installer.macos.id),
@@ -84,7 +93,7 @@ struct OnboardingSnapshots {
                     store.removeObject(forKey: key)
                 }
                 for (key, value) in shot.settings { store.set(value, forKey: key) }
-                let view = OnboardingView(step: shot.step, preset: shot.preset)
+                let view = OnboardingView(step: shot.step, preset: shot.preset, film: shot.film)
                     .environment(library)
                     .environment(\.stillFrame, true)
                     .environment(\.colorScheme, scheme)

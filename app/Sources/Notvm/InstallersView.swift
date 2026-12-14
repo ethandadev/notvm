@@ -13,14 +13,14 @@ struct InstallersView: View {
             } header: {
                 Text("Linux")
             } footer: {
-                Text("Fetched from the distribution's own server and checked against its published checksum. notvm then makes a machine and starts the installer in its window, where you answer its questions: it does not install unattended.")
+                Text("Downloaded from each system's own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions.")
             }
             Section {
                 row(Installer.macos)
             } header: {
                 Text("macOS")
             } footer: {
-                Text("Fetched from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once.")
+                Text("Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once.")
             }
             Section {
                 LabeledContent {
@@ -37,7 +37,8 @@ struct InstallersView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Installers")
+        // The name it has in the sidebar, the command palette and the empty All Machines page.
+        .navigationTitle("Get an Installer")
     }
 
     @ViewBuilder
@@ -51,11 +52,13 @@ struct InstallersView: View {
                     .accessibilityLabel("Get \(installer.name)")
             case .failed:
                 Button("Try Again") { downloads.find(installer, into: library) }
+                    .accessibilityLabel("Try Again for \(installer.name)")
             case .offered(let offer):
                 HStack {
                     Button(offer.kept ? "Install" : "Download and Install") {
                         downloads.download(installer, into: library)
                     }
+                    .accessibilityLabel(offer.kept ? "Install \(installer.name)" : "Download and Install \(installer.name)")
                     cancel(installer)
                 }
             case .finding:
@@ -67,11 +70,15 @@ struct InstallersView: View {
                 HStack {
                     ProgressView(value: done).frame(width: 140)
                         .accessibilityLabel("Downloading \(installer.name)")
+                    Text(done, format: .percent.precision(.fractionLength(0)))
+                        .monospacedDigit().foregroundStyle(.secondary)
+                        .frame(minWidth: 36, alignment: .trailing)
+                        .accessibilityHidden(true)
                     cancel(installer)
                 }
             case .checking:
                 HStack {
-                    Label("Checking", systemImage: "checkmark.shield").foregroundStyle(.secondary)
+                    Label("Checking download", systemImage: "checkmark.shield").foregroundStyle(.secondary)
                     cancel(installer)
                 }
             }
@@ -93,6 +100,7 @@ struct InstallersView: View {
         Button("Cancel", systemImage: "xmark.circle") { library.downloads.cancel(installer) }
             .labelStyle(.iconOnly).buttonStyle(.plain)
             .help("Cancel")
+            .accessibilityLabel("Cancel \(installer.name)")
     }
 }
 
@@ -101,6 +109,7 @@ struct OfferText: View {
     let offer: Downloads.Offer
     /// Said when the server did not say how large the file is.
     let fallback: String
+    var font = Font.caption
 
     var body: some View {
         Group {
@@ -110,6 +119,6 @@ struct OfferText: View {
                 Text("\(offer.file), \(offer.size ?? fallback)")
             }
         }
-        .font(.caption).foregroundStyle(.secondary)
+        .font(font).foregroundStyle(.secondary)
     }
 }

@@ -108,6 +108,7 @@ struct SlidingPicker<Value: Hashable & Identifiable>: View {
     let title: (Value) -> LocalizedStringKey
     @Namespace private var space
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 2) {
@@ -125,8 +126,9 @@ struct SlidingPicker<Value: Hashable & Identifiable>: View {
                         .contentShape(.capsule)
                         .background {
                             if picked {
+                                // Lighter than the track in both appearances, as the welcome's picker is.
                                 Capsule()
-                                    .fill(.background)
+                                    .fill(.white.opacity(scheme == .dark ? 0.18 : 0.88))
                                     .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
                                     .matchedGeometryEffect(id: "pane", in: space)
                             }

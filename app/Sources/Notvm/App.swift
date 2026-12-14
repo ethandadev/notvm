@@ -21,6 +21,7 @@ struct NotvmApp: App {
         }
         .defaultSize(width: 940, height: 660)
         .commands {
+            SidebarCommands()
             MachineCommands(library: library)
             HelpCommands(library: library)
         }
@@ -38,29 +39,46 @@ struct NotvmApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var library: Library?
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let library else { return .terminateNow }
-        if !library.busy.isEmpty || !library.downloads.active.isEmpty {
-            let alert = NSAlert()
-            alert.messageText = library.busy.isEmpty
-                ? String(localized: "A download is not finished") : String(localized: "A disk is still being copied")
-            alert.informativeText = library.busy.isEmpty
-                ? String(localized: "Quitting stops it, and it starts from the beginning next time.")
-                : String(localized: "Quitting now can leave a copy that is not listed, or a machine that is half restored.")
-            alert.addButton(withTitle: String(localized: "Cancel"))
-            alert.addButton(withTitle: String(localized: "Quit Anyway"))
-            if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
-        }
-        guard !library.running.isEmpty else { return .terminateNow }
+    /// Quitting while a disk is being copied, or an installer fetched.
+    static func unfinishedAlert(copying: Bool) -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = library.running.count == 1
-            ? String(localized: "A machine is running") : String(localized: "Machines are running")
-        alert.informativeText = String(localized: """
-            Shut down asks the system inside to turn itself off, and quits once it has.
+        alert.messageText = copying
+            ? String(localized: "A disk is still being copied") : String(localized: "A download is not finished")
+        alert.informativeText = copying
+            ? String(localized: "Quitting now can leave a copy that is not listed, or a machine that is half restored.")
+            : String(localized: "Quitting stops it, and it starts from the beginning next time.")
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Quit Anyway"))
+        return alert
+    }
+
+    /// Quitting while machines are running.
+    static func runningAlert(count: Int) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? String(localized: "A machine is running") : String(localized: "Machines are running")
+        alert.informativeText = count == 1 ? String(localized: """
+            Shut Down and Quit asks the machine to turn itself off, then quits notvm. Leave Running quits notvm and the \
+            machine keeps running.
+            """) : String(localized: """
+            Shut Down and Quit asks each machine to turn itself off, then quits notvm. Leave Running quits notvm and \
+            the machines keep running.
             """)
         alert.addButton(withTitle: String(localized: "Shut Down and Quit"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         alert.addButton(withTitle: String(localized: "Leave Running"))
+        return alert
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let library else { return .terminateNow }
+        let copying = !library.busy.isEmpty || !library.working.isEmpty
+        if copying || !library.downloads.active.isEmpty {
+            if Self.unfinishedAlert(copying: copying).runModal() == .alertFirstButtonReturn {
+                return .terminateCancel
+            }
+        }
+        guard !library.running.isEmpty else { return .terminateNow }
+        let alert = Self.runningAlert(count: library.running.count)
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             library.running.forEach { library.shutDown($0) }
@@ -68,9 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // A system may refuse, or ask its user first; the app then stays.
                 for _ in 0..<90 where !library.running.isEmpty { try? await Task.sleep(for: .seconds(1)) }
                 if !library.running.isEmpty {
-                    library.problem = String(localized: """
-                        A machine has not shut down, so notvm is still open. Look at its window, or use Force Stop.
-                        """)
+                    library.alert(String(localized: "notvm is still open"), String(localized: """
+                        A machine has not shut down. Look at its window, or use Force Stop.
+                        """))
                 }
                 sender.reply(toApplicationShouldTerminate: library.running.isEmpty)
             }
@@ -122,14 +140,14 @@ struct MachineCommands: Commands {
     private var running: Bool { selected.map { library.running.contains($0.id) } ?? false }
     private var paused: Bool { selected.flatMap { library.statuses[$0.id]?.paused } ?? false }
     private var busy: Bool { selected.map { library.busy.contains($0.id) } ?? false }
+    private var template: Bool { selected?.template == true }
+    private var suspended: Bool { selected.map { library.isSuspended($0) } ?? false }
+    private var controls: Bool { selected?.hasControls ?? false }
 
     var body: some Commands {
         CommandGroup(before: .toolbar) {
-            Button("Command Palette…") {
-                openWindow(id: "main")
-                withAnimation(.flow) { library.showingPalette.toggle() }
-            }
-            .keyboardShortcut("k")
+            ViewMenuItems(library: library)
+            Divider()
         }
         CommandGroup(replacing: .newItem) {
             Button("New Machine…") {
@@ -143,67 +161,97 @@ struct MachineCommands: Commands {
             }
             .keyboardShortcut("o")
         }
-        CommandMenu("Machine") {
-            Button("Start") { if let selected { library.start(selected) } }
-                .keyboardShortcut("r")
-                .disabled(selected == nil || running || busy)
-            Button("Shut Down") { if let selected { library.shutDown(selected.id) } }
-                .keyboardShortcut(".")
-                .disabled(!running)
-            Button("Force Stop…") {
-                openWindow(id: "main")
-                library.stopping = selected?.id
-            }
+        CommandMenu("Machine") { machineItems }
+    }
+
+    /// The Machine menu's items, by themselves so that a picture of the app can draw them.
+    @ViewBuilder var machineItems: some View {
+        Button(suspended ? "Resume" : "Start") { if let selected { library.start(selected) } }
+            .keyboardShortcut("r")
+            .disabled(selected == nil || running || busy || template)
+        Button("Shut Down") { if let selected { library.shutDown(selected.id) } }
+            .keyboardShortcut(".")
             .disabled(!running)
-            Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
-                .keyboardShortcut("p")
-                .disabled(!running)
-            Button("Suspend") { if let selected { library.suspend(selected.id) } }
-                .keyboardShortcut("s", modifiers: [.command, .option])
-                .disabled(!running || selected?.disposable == true)
-            Divider()
-            Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
-                .keyboardShortcut("w", modifiers: [.command, .shift])
-                .disabled(!running)
-            Button("Enter Immersive Mode") { if let selected { library.enterImmersive(selected.id) } }
-                .keyboardShortcut(Shortcut(text: immersive).menuEquivalent)
-                .disabled(!running || paused)
-            Button("Type Clipboard into Machine") { if let selected { library.typeClipboard(into: selected.id) } }
-                .keyboardShortcut("v", modifiers: [.command, .shift])
-                .disabled(!running || paused)
-            Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
-                .disabled(!running || paused)
-            Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(!running)
-            Divider()
-            Button("Take Snapshot") {
-                if let machine = selected { Task { await library.takeSnapshot(of: machine) } }
-            }
-            .keyboardShortcut("s")
-            .disabled(selected == nil || running || busy)
-            Button("Duplicate") {
-                if let machine = selected {
-                    Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
-                }
-            }
-            .keyboardShortcut("d")
-            .disabled(selected == nil || running || busy)
-            Divider()
-            Button("Show Disk in Finder") {
-                if let selected {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: selected.disk)])
-                }
-            }
-            .disabled(selected == nil)
-            ReportMachineButton(library: library, machine: selected?.id)
-            Divider()
-            Button("Remove…") {
-                openWindow(id: "main")
-                library.removing = selected
-            }
-            .disabled(selected == nil || running || busy)
+        Button("Force Stop…") {
+            openWindow(id: "main")
+            library.stopping = selected?.id
         }
+        .disabled(!running)
+        Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
+            .keyboardShortcut("p")
+            .disabled(!running || !controls)
+        Button("Suspend") { if let selected { library.suspend(selected.id) } }
+            .keyboardShortcut("s", modifiers: [.command, .option])
+            .disabled(!running || !controls || selected?.disposable == true)
+        Divider()
+        Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
+            .keyboardShortcut("w", modifiers: [.command, .shift])
+            .disabled(!running)
+        Button("Enter Immersive Mode") { if let selected { library.enterImmersive(selected.id) } }
+            .keyboardShortcut(Shortcut(text: immersive).menuEquivalent)
+            .disabled(!running || !controls || paused)
+        Button("Type Clipboard into Machine") { if let selected { library.typeClipboard(into: selected.id) } }
+            .keyboardShortcut("v", modifiers: [.command, .shift])
+            .disabled(!running || !controls || paused)
+        Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
+            .disabled(!running || !controls || paused)
+        Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
+            .keyboardShortcut("s", modifiers: [.command, .shift])
+            .disabled(!running || !controls)
+        Divider()
+        Button("Take Snapshot") {
+            if let machine = selected { Task { await library.takeSnapshot(of: machine) } }
+        }
+        .keyboardShortcut("s")
+        .disabled(selected == nil || running || busy || !controls)
+        Button(template ? "New Machine from Template" : "Duplicate") {
+            if let machine = selected {
+                Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+            }
+        }
+        .keyboardShortcut("d")
+        .disabled(selected == nil || running || busy)
+        Divider()
+        Button("Show Disk in Finder") {
+            if let selected {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: selected.disk)])
+            }
+        }
+        .disabled(selected == nil)
+        ReportMachineButton(library: library, machine: selected?.id)
+        Divider()
+        Button("Remove…") {
+            openWindow(id: "main")
+            library.removing = selected
+        }
+        .disabled(selected == nil || running || busy)
+    }
+}
+
+/// What the View menu has of the app's own: the parts of the selected machine's page, and the command palette.
+struct ViewMenuItems: View {
+    let library: Library
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("machineTab") private var tab = MachineTab.general
+
+    var body: some View {
+        let parts = library.selected.map { MachineTab.tabs(for: $0) } ?? []
+        // A machine without the part last looked at shows General, as its page does.
+        let shown = parts.contains(tab) ? tab : .general
+        ForEach(Array(MachineTab.allCases.enumerated()), id: \.element) { place, part in
+            Toggle(part.title, isOn: Binding(get: { parts.contains(part) && shown == part }, set: { _ in
+                openWindow(id: "main")
+                tab = part
+            }))
+            .keyboardShortcut(KeyEquivalent(Character("\(place + 1)")))
+            .disabled(!parts.contains(part))
+        }
+        Divider()
+        Button("Command Palette…") {
+            openWindow(id: "main")
+            withAnimation(.flow) { library.showingPalette.toggle() }
+        }
+        .keyboardShortcut("k")
     }
 }
 
@@ -233,10 +281,15 @@ struct ContentView: View {
                                     .font(.caption2)
                                     .foregroundStyle(paused ? .orange : .green)
                                     .accessibilityLabel(paused ? "Paused" : "Running")
+                            } else if library.isSuspended(machine) {
+                                Image(systemName: "moon.zzz.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.indigo)
+                                    .accessibilityLabel("Suspended")
                             }
                         }
                         .tag(Page.machine(machine.id))
-                        .contextMenu { menu(for: machine) }
+                        .contextMenu { MachineMenu(machine: machine) }
                     }
                     .onMove { library.move($0, to: $1) }
                 }
@@ -265,13 +318,12 @@ struct ContentView: View {
                 if let machine = library.machines.first(where: { $0.id == id }) {
                     MachineView(machine: machine).id(id)
                 } else {
-                    empty
+                    OverviewView()
                 }
-            case .overview: OverviewView()
+            case .overview, nil: OverviewView()
             case .installers: InstallersView()
             case .wifi: WiFiView()
             case .bluetooth: BluetoothView()
-            case nil: empty
             }
             }
             .id(library.page)
@@ -280,9 +332,11 @@ struct ContentView: View {
         }
         .onAppear {
             library.showMainWindow = { openWindow(id: "main") }
-            library.page = library.page ?? library.lastPage
+            // With no machine yet, All Machines says how to get one.
+            library.page = library.page ?? library.lastPage ?? .overview
             if !onboarded { library.welcoming = true }
         }
+        .overlay(alignment: .bottom) { WorkingNotes() }
         .overlay {
             if library.showingPalette {
                 CommandPalette()
@@ -332,55 +386,133 @@ struct ContentView: View {
             NewMachineView { library.page = .machine($0) }
         }
         .sheet(item: $library.reporting) { ReportView(request: $0) }
-        .confirmationDialog(
-            "Remove “\(library.removing?.name ?? "")” from the list?",
-            isPresented: Binding(get: { library.removing != nil }, set: { if !$0 { library.removing = nil } }),
-            presenting: library.removing
-        ) { machine in
-            Button("Remove") { library.remove(machine.id) }
-            if library.owns(machine) {
-                Button("Remove and Move Disk to Trash", role: .destructive) { library.remove(machine.id, trash: true) }
+        .modifier(Warnings())
+    }
+}
+
+/// The questions asked before something is lost, and what went wrong when something did.
+struct Warnings: ViewModifier {
+    @Environment(Library.self) private var library
+
+    /// The machine whose power is being asked about.
+    private var stopping: Machine? { library.machines.first { $0.id == library.stopping } }
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                "Remove “\(library.removing?.name ?? "")” from the list?",
+                isPresented: Binding(get: { library.removing != nil }, set: { if !$0 { library.removing = nil } }),
+                presenting: library.removing
+            ) { machine in
+                if library.owns(machine) {
+                    Button("Remove and Keep Disk") { library.remove(machine.id) }
+                    Button("Remove and Move Disk to Trash", role: .destructive) { library.remove(machine.id, trash: true) }
+                } else {
+                    Button("Remove") { library.remove(machine.id) }
+                }
+            } message: { machine in
+                Text(library.owns(machine)
+                     ? "A kept disk still takes up space on this Mac. A disk moved to the Trash can be put back until you empty it."
+                     : "The disk image stays where it is.")
             }
-        } message: { machine in
-            Text(library.owns(machine) ? "A disk in the Trash can be taken back out." : "The disk image stays where it is.")
+            .confirmationDialog(
+                "Force stop “\(stopping?.name ?? "")”?",
+                isPresented: Binding(get: { library.stopping != nil }, set: { if !$0 { library.stopping = nil } }),
+                presenting: library.stopping
+            ) { id in
+                Button("Force Stop", role: .destructive) { library.forceStop(id) }
+            } message: { _ in
+                Text(stopping?.lostByCuttingPower ?? "")
+            }
+            .alert(library.problemTitle ?? String(localized: "Something went wrong"),
+                   isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
+                problemActions(library)
+            } message: {
+                Text(library.problem ?? "")
+            }
+    }
+}
+
+/// What takes a while and has no page to show it on, at the foot of the window.
+struct WorkingNotes: View {
+    @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(Array(library.working.enumerated()), id: \.offset) { _, message in
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(message).lineLimit(1).truncationMode(.middle)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .glassEffect(.regular, in: .capsule)
+                .accessibilityElement(children: .combine)
+                .transition(.rise)
+            }
         }
-        .confirmationDialog(
-            "Cut the power?",
-            isPresented: Binding(get: { library.stopping != nil }, set: { if !$0 { library.stopping = nil } }),
-            presenting: library.stopping
-        ) { id in
-            Button("Force Stop", role: .destructive) { library.forceStop(id) }
-        } message: { _ in
-            Text("Work that is not saved is lost, as on a real computer.")
-        }
-        .alert("notvm", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
-            problemActions(library)
-        } message: {
-            Text(library.problem ?? "")
+        .padding(.horizontal, 40)
+        .padding(.bottom, 20)
+        .animation(still ? nil : .flow, value: library.working)
+    }
+}
+
+/// Where the machines would be while there are none: the ways there are to get one.
+struct NoMachines: View {
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("No Machines", systemImage: "desktopcomputer")
+        } description: {
+            Text("Make a new machine, or drop a disk image or an installer here.")
+        } actions: {
+            Button("New Machine…") { library.creating = true }
+            Button("Use an Existing Disk…") { library.adding = true }
+            // No ellipsis: it only goes to the page.
+            Button("Get an Installer") { library.page = .installers }
         }
     }
+}
 
-    @ViewBuilder
-    private func menu(for machine: Machine) -> some View {
+/// What a machine's row in the sidebar offers when it is right-clicked.
+struct MachineMenu: View {
+    @Environment(Library.self) private var library
+    let machine: Machine
+
+    var body: some View {
         let running = library.running.contains(machine.id)
+        let busy = library.busy.contains(machine.id)
         if running {
+            Button("Show Window") { library.showWindow(of: machine.id) }
+            if machine.hasControls {
+                Button(library.statuses[machine.id]?.paused == true ? "Resume" : "Pause") {
+                    library.togglePause(machine.id)
+                }
+            }
             Button("Shut Down") { library.shutDown(machine.id) }
-            Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
+            if machine.hasControls {
+                Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
+            }
             Button("Force Stop…") { library.stopping = machine.id }
         } else if machine.template == true {
             Button("New Machine from Template") {
                 Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
             }
-            .disabled(library.busy.contains(machine.id))
+            .disabled(busy)
         } else {
-            Button("Start") { library.start(machine) }
-                .disabled(library.busy.contains(machine.id))
+            Button(library.isSuspended(machine) ? "Resume" : "Start") { library.start(machine) }
+                .disabled(busy)
         }
         Divider()
-        Button("Duplicate") {
-            Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+        // A template is duplicated by making a machine from it, which is offered above.
+        if machine.template != true {
+            Button("Duplicate") {
+                Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+            }
+            .disabled(running || busy)
         }
-        .disabled(running)
         Button("Show Disk in Finder") {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: machine.disk)])
         }
@@ -388,18 +520,6 @@ struct ContentView: View {
         Divider()
         Button("Remove…", role: .destructive) { library.removing = machine }
             .disabled(running || library.busy.contains(machine.id))
-    }
-
-    private var empty: some View {
-        ContentUnavailableView {
-            Label("No machine", systemImage: "desktopcomputer")
-        } description: {
-            Text("Make a new machine, or drop a disk image or an installer here.")
-        } actions: {
-            Button("New Machine…") { library.creating = true }
-            Button("Use an Existing Disk…") { library.adding = true }
-            Button("Get an Installer…") { library.page = .installers }
-        }
     }
 }
 

@@ -29,6 +29,8 @@ plutil -replace NotvmCommit -string "$(git rev-parse --short=12 HEAD 2>/dev/null
 mkdir -p "$APP/Contents/Resources"
 xcrun actool app/AppIcon.icon --compile "$APP/Contents/Resources" --app-icon AppIcon --platform macosx \
     --minimum-deployment-target 26.0 --output-partial-info-plist build/icon-info.plist --errors --warnings >/dev/null
+# The film the welcome's first step offers.
+cp app/Resources/Film.mp4 "$APP/Contents/Resources/Film.mp4"
 # The app's strings, in every language the catalog has.
 xcrun xcstringstool compile app/Localizable.xcstrings --output-directory "$APP/Contents/Resources"
 # A checkout's path is for running from the checkout; an app that others are given has no use for it, and it names the

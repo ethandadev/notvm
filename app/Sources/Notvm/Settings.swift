@@ -6,6 +6,8 @@ enum Settings {
     static let menuBar = "showInMenuBar"
     static let keepAwake = "keepAwake"
     static let page = "page"
+    /// The tab of the settings window last looked at.
+    static let pane = "settingsPane"
     static let cpus = "newMachineCPUs"
     static let memory = "newMachineMemory"
     static let disk = "newMachineDisk"
@@ -35,6 +37,12 @@ enum Settings {
 }
 
 struct SettingsView: View {
+    /// The tabs of the window, the one last looked at first. Not called Tab, which SwiftUI takes.
+    enum Pane: String {
+        case general, newMachines, keyboard
+    }
+
+    @AppStorage(Settings.pane) private var pane = Pane.general
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
     @AppStorage(Settings.menuBar) private var menuBar = true
@@ -47,57 +55,72 @@ struct SettingsView: View {
     @AppStorage(Settings.model) private var model = ""
     @State private var atLogin = SMAppService.mainApp.status
     @State private var loginProblem: String?
-    var tallest = NoTallerThan.screen
 
     var body: some View {
-        NoTallerThan(most: tallest) { form }
+        // Tabs, so that the window is never taller than a screen: a grouped form cannot be made to scroll.
+        TabView(selection: $pane) {
+            Tab("General", systemImage: "gearshape", value: Pane.general) {
+                page { general }
+            }
+            Tab("New Machines", systemImage: "plus.square", value: Pane.newMachines) {
+                page { newMachines }
+            }
+            Tab("Keyboard", systemImage: "keyboard", value: Pane.keyboard) {
+                page { keyboard }
+            }
+        }
     }
 
-    private var form: some View {
-        Form {
-            Section("New machines") {
-                Stepper(value: shown($cpus, Settings.newCPUs), in: 1...ProcessInfo.processInfo.processorCount) {
-                    LabeledContent("Processor cores", value: "\(Settings.newCPUs)")
-                }
-                Stepper(value: shown($memory, Settings.newMemory), in: 2...max(2, Machine.mostMemoryGB), step: 2) {
-                    LabeledContent("Memory", value: "\(Settings.newMemory) GB")
-                }
-                Stepper(value: shown($disk, Settings.newDisk), in: 16...1024, step: 16) {
-                    LabeledContent("Disk size", value: "\(Settings.newDisk) GB")
-                }
-                // The same choices as a machine's Names, which can change it for any one machine later.
-                Picker("Laptop model", selection: $model) {
-                    Text("ThinkPad X1 Carbon").tag("")
-                    ForEach(Model.all) { Text($0.id).tag($0.id) }
-                }
-            }
-            Toggle("Open notvm when you log in", isOn: openAtLogin)
-            if atLogin == .requiresApproval {
-                Text("Allow notvm under Login Items in System Settings.").font(.callout).foregroundStyle(.secondary)
-            }
-            if let loginProblem {
-                Text(loginProblem).font(.callout).foregroundStyle(.red)
-            }
-            Toggle("Show machines in the menu bar", isOn: $menuBar)
-            Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
-            Toggle("Tell me when a machine stops", isOn: $notify)
-            Button("Show the Welcome Again") {
-                // The welcome is a sheet on the main window, so there has to be one for it to open on.
-                openWindow(id: "main")
-                library.welcoming = true
-            }
-            Section {
-                Toggle("Command key acts as Control", isOn: $commandAsControl)
-            } footer: {
-                Text(
-                    "Command-C, Command-V and other shortcuts then work in Linux and Windows as they do on the Mac, and "
-                        + "the Control key becomes the Windows or Super key. Applies the next time a machine starts.")
-            }
-            ImmersiveSettings()
-            HelpSettings()
+    /// A tab, as tall as what is on it.
+    private func page(@ViewBuilder _ content: () -> some View) -> some View {
+        Form(content: content)
+            .formStyle(.grouped)
+            .frame(width: 480)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var general: some View {
+        Toggle("Open notvm when you log in", isOn: openAtLogin)
+        if atLogin == .requiresApproval {
+            Text("Allow notvm under Login Items in System Settings.").font(.callout).foregroundStyle(.secondary)
         }
-        .formStyle(.grouped)
-        .frame(width: 440)
+        if let loginProblem {
+            Text(loginProblem).font(.callout).foregroundStyle(.red)
+        }
+        Toggle("Show machines in the menu bar", isOn: $menuBar)
+        Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
+        Toggle("Tell me when a machine stops", isOn: $notify)
+        Button("Show the Welcome Again") {
+            // The welcome is a sheet on the main window, so there has to be one for it to open on.
+            openWindow(id: "main")
+            library.welcoming = true
+        }
+        HelpSettings()
+    }
+
+    @ViewBuilder private var newMachines: some View {
+        ValueStepper(title: "Processor cores", shown: "\(Settings.newCPUs)", value: shown($cpus, Settings.newCPUs),
+                     range: 1...ProcessInfo.processInfo.processorCount)
+        ValueStepper(title: "Memory", shown: "\(Settings.newMemory) GB", value: shown($memory, Settings.newMemory),
+                     range: 2...max(2, Machine.mostMemoryGB), step: 2)
+        ValueStepper(title: "Disk size", shown: "\(Settings.newDisk) GB", value: shown($disk, Settings.newDisk),
+                     range: 16...1024, step: 16)
+        // The same choices as a machine's page has, which can change it for any one machine later.
+        Picker("Laptop model", selection: $model) {
+            Text("ThinkPad X1 Carbon").tag("")
+            ForEach(Model.all) { Text($0.id).tag($0.id) }
+        }
+    }
+
+    @ViewBuilder private var keyboard: some View {
+        Section {
+            Toggle("Command key acts as Control", isOn: $commandAsControl)
+        } footer: {
+            Text(
+                "Command-C, Command-V and other shortcuts then work in Linux and Windows as they do on the Mac, and "
+                    + "the Control key becomes the Windows or Super key. Applies the next time a machine starts.")
+        }
+        ImmersiveSettings()
     }
 
     /// Whether macOS opens the app at login. Machines set to start when notvm opens then start with the Mac.

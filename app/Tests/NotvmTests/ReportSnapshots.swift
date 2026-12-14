@@ -67,9 +67,8 @@ struct ReportSnapshots {
             // As it opens, and then all of it.
             ("report-8-made", AnyView(sheet(ofWindows, .init(made: made))), 460, nil),
             ("report-9-made-whole", AnyView(sheet(ofWindows, .init(made: made, whole: true))), 460, nil),
-            ("settings", AnyView(SettingsView(tallest: 2000)), 440, nil),
-            // As on a small MacBook, where it has to scroll.
-            ("settings-short-screen", AnyView(SettingsView(tallest: 820)), 440, nil),
+            // The General tab, which the debug log's switch is at the end of.
+            ("settings", AnyView(SettingsView()), 480, nil),
             ("machine-advanced", AnyView(MachineView(machine: debian)), 720, 900),
         ]
         library.page = .overview

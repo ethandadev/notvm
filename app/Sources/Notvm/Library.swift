@@ -26,11 +26,16 @@ final class Library {
     private(set) var pictures: [UUID: NSImage] = [:]
     /// The snapshots of each machine's disk, and the machines whose disk is being copied.
     private(set) var snapshots: [UUID: [String]] = [:]
-    private(set) var busy: Set<UUID> = []
+    /// What is being done to a machine's disk, by machine, as its page says it.
+    private(set) var activity: [UUID: String] = [:]
+    /// The machines whose disks are being worked on, which are not to be touched meanwhile.
+    var busy: Set<UUID> { Set(activity.keys) }
+    /// What takes a while and has no machine's page to say it on yet, such as opening an exported machine.
+    private(set) var working: [String] = []
     var problem: String? {
         didSet {
-            // A report goes with the message it was set after, never with one that replaces it.
-            crashReport = nil
+            // A heading and a report go with the message they were set after, never with one that replaces it.
+            (problemTitle, crashReport) = (nil, nil)
             // What was kept of a thrown-away machine goes with a message that is replaced. One dismissed may be on its
             // way to the report, which clears up after itself.
             if problem != nil { discardKept(problemKept) }
@@ -42,6 +47,8 @@ final class Library {
             showMainWindow?()
         }
     }
+    /// What `problem` is about, as its alert's heading says it. Set it after `problem`, which clears it.
+    var problemTitle: String?
     /// The report notvm wrote when the machine of `problem` crashed, to show in the Finder. Set it after `problem`,
     /// which clears it.
     var crashReport: URL?
@@ -122,6 +129,22 @@ final class Library {
     }
     /// The list on disk could be neither read nor set aside, so saving would write over it.
     private var listIsKept = false
+    /// Set for pictures of the app, whose machines are made up: none is asked how it is, and no tool is run.
+    @ObservationIgnored var stillLife = false
+    /// Set for pictures of the app: what the page or palette that owns it opens with.
+    @ObservationIgnored var asked: Asked?
+
+    /// What a page is asked or told inside itself, where nothing outside it can set it.
+    enum Asked: Equatable {
+        case discardSavedState
+        case restore(String)
+        case delete(String)
+        case grow(gigabytes: Int)
+        /// Every name of a machine's hardware, shown.
+        case names
+        /// Words already typed into the command palette.
+        case palette(String)
+    }
 
     init() {
         let environment = ProcessInfo.processInfo.environment
@@ -308,9 +331,9 @@ final class Library {
         for n in 2... where FileManager.default.fileExists(atPath: file.path) {
             file = disks.appendingPathComponent("\(machine.name) data \(n).ndisk")
         }
-        busy.insert(machine.id)
+        activity[machine.id] = String(localized: "Making disk…")
         Task {
-            defer { busy.remove(machine.id) }
+            defer { activity[machine.id] = nil }
             guard await tool(["img", "create", file.path, "--size", String(gigabytes)]) != nil,
                   var changed = machines.first(where: { $0.id == machine.id }) else { return }
             changed.secondDisk = file.path
@@ -332,11 +355,13 @@ final class Library {
     /// Run `program` with `arguments`, away from the main thread. What it prints, or nil (and the problem shown).
     private func run(_ binary: URL, _ arguments: [String]) async -> String? {
         guard let (status, out, err) = await Self.execute(binary, arguments) else {
-            problem = String(localized: "Could not run \(binary.path). Build notvm first (see the README).")
+            problem = fromCheckout ? String(localized: "Could not run \(binary.path). Build notvm first (see the README).")
+                : String(localized: "Part of notvm is missing. Download notvm again.")
             return nil
         }
         if status != 0 {
-            problem = err.trimmingCharacters(in: .whitespacesAndNewlines)
+            let said = err.trimmingCharacters(in: .whitespacesAndNewlines)
+            problem = said.hasPrefix("notvm: ") ? Self.sentence(said) : said
             return nil
         }
         return out
@@ -348,8 +373,9 @@ final class Library {
     /// Put everything a machine is into one file that notvm on another Mac can open: its disk, what is kept beside it
     /// (UEFI variables, TPM, a Mac's model files) and its settings. Empty parts of the disk stay empty in the file.
     func export(_ machine: Machine, to file: URL) async {
-        guard !running.contains(machine.id), busy.insert(machine.id).inserted else { return }
-        defer { busy.remove(machine.id) }
+        guard !running.contains(machine.id), activity[machine.id] == nil else { return }
+        activity[machine.id] = String(localized: "Exporting…")
+        defer { activity[machine.id] = nil }
         let disk = URL(fileURLWithPath: machine.disk)
         if disk.pathExtension == "ndisk", machine.system != .macos,
            let info = await tool(["img", "info", disk.path]), info.contains("on top of") {
@@ -381,6 +407,9 @@ final class Library {
 
     /// A machine from a file that `export` made, with its files kept among the app's disks.
     func importMachine(from file: URL) async -> UUID? {
+        let message = String(localized: "Opening \(file.lastPathComponent)…")
+        working.append(message)
+        defer { finished(message) }
         try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
         // On the same volume as where the files end up, so that moving them copies nothing.
         let staging = disks.appendingPathComponent(".import-\(UUID().uuidString)")
@@ -424,6 +453,7 @@ final class Library {
 
     /// What is plugged into the Mac's USB ports, for handing to a machine.
     func usbDevices() async -> [USBDevice] {
+        guard !stillLife else { return [] }
         let binary = binary
         return await Task.detached {
             let process = Process()
@@ -440,23 +470,36 @@ final class Library {
     }
 
     func loadSnapshots(_ machine: Machine) async {
+        guard !stillLife else { return }
         // The disk of a running machine is locked, and the list does not need it.
-        let list = await snapshot([machine.disk, "list"]) ?? ""
+        let list = await snapshot([machine.disk, "list"])
+        // Not known, rather than none, when they cannot be read. The tool lists nothing, and does not fail, for a disk
+        // that is not there, as on a drive that is unplugged.
+        guard let list, !list.isEmpty || FileManager.default.fileExists(atPath: machine.disk) else {
+            snapshots[machine.id] = nil
+            return
+        }
         snapshots[machine.id] = list.split(separator: "\n").map(String.init)
     }
 
     /// `verb` is `save`, `restore` or `delete`.
     func snapshot(_ verb: String, _ name: String, of machine: Machine) async {
-        guard !running.contains(machine.id), busy.insert(machine.id).inserted else { return }
+        guard !running.contains(machine.id), activity[machine.id] == nil else { return }
+        activity[machine.id] = switch verb {
+        case "restore": String(localized: "Restoring snapshot…")
+        case "delete": String(localized: "Deleting snapshot…")
+        default: String(localized: "Taking snapshot…")
+        }
         _ = await snapshot([machine.disk, verb, name])
         await loadSnapshots(machine)
-        busy.remove(machine.id)
+        activity[machine.id] = nil
     }
 
     /// A second machine with a copy of this one's disk. On APFS the copy takes no time and no space at first.
     func duplicate(_ machine: Machine) async -> UUID? {
-        guard !running.contains(machine.id), busy.insert(machine.id).inserted else { return nil }
-        defer { busy.remove(machine.id) }
+        guard !running.contains(machine.id), activity[machine.id] == nil else { return nil }
+        activity[machine.id] = String(localized: "Duplicating…")
+        defer { activity[machine.id] = nil }
         var twin = machine
         twin.id = UUID()
         twin.name = "\(machine.name) copy"
@@ -643,6 +686,8 @@ final class Library {
             let folder = throwaways
             let copy = folder.appendingPathComponent("\(UUID().uuidString).img")
             // On APFS a copy takes no time and no room at first, but from another drive it is a real one.
+            let message = String(localized: "Copying \(image.lastPathComponent)…")
+            working.append(message)
             let failed: String? = await Task.detached {
                 do {
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -653,6 +698,7 @@ final class Library {
                     return error.localizedDescription
                 }
             }.value
+            finished(message)
             if let failed {
                 problem = String(localized: "Could not copy the image: \(failed)")
                 return nil
@@ -679,6 +725,11 @@ final class Library {
         return id
     }
 
+    /// Take one `message` off what is being worked on.
+    private func finished(_ message: String) {
+        if let place = working.firstIndex(of: message) { working.remove(at: place) }
+    }
+
     // MARK: - A running machine's screen and controls
 
     private func picture(of id: UUID) -> URL {
@@ -693,7 +744,7 @@ final class Library {
     /// Ask each running machine for a small picture of its screen, away from the main thread.
     private func takePictures() {
         let wanted = machines.filter { statuses[$0.id] != nil }.map { ($0.id, $0.disk, picture(of: $0.id)) }
-        guard !wanted.isEmpty, !picturing else { return }
+        guard !wanted.isEmpty, !picturing, !stillLife else { return }
         picturing = true
         Task {
             let taken = await Task.detached {
@@ -715,8 +766,23 @@ final class Library {
         let disk = machine.disk
         let answer = await Task.detached { Control.ask(disk, request, within: milliseconds) }.value
         if answer == "ok" { return true }
-        problem = String(localized: "\(machine.name): \(answer ?? String(localized: "does not answer")).")
+        if let answer {
+            alert(String(localized: "“\(machine.name)” could not do that"), Self.sentence(answer))
+        } else {
+            notResponding(machine.name)
+        }
         return false
+    }
+
+    /// Put up `message` under a heading of its own.
+    func alert(_ title: String, _ message: String) {
+        problem = message
+        problemTitle = title
+        Self.log.error("\(title, privacy: .private)")
+    }
+
+    private func notResponding(_ name: String) {
+        alert(String(localized: "“\(name)” is not responding"), String(localized: "Try again, or use Force Stop."))
     }
 
     /// Open the ports added to a running machine's forwarding since it started. Removed ones close when it next starts.
@@ -880,7 +946,7 @@ final class Library {
         case .stop: if running.contains(machine.id) { shutDown(machine.id) }
         case .pause: if running.contains(machine.id), statuses[machine.id]?.paused != true { togglePause(machine.id) }
         case .resume: if running.contains(machine.id), statuses[machine.id]?.paused == true { togglePause(machine.id) }
-        case .screenshot: if running.contains(machine.id) { saveScreenshot(of: machine.id) }
+        case .screenshot: if running.contains(machine.id), machine.hasControls { saveScreenshot(of: machine.id) }
         case .show: page = .machine(machine.id)
         }
     }
@@ -915,6 +981,12 @@ final class Library {
     /// The program and firmware inside the app, or those of a checkout when there are none (`swift run`), or when
     /// `NOTVM_ROOT` asks for them.
     var binary: URL { bundled("Contents/Helpers/notvm") ?? root.appendingPathComponent("target/release/notvm") }
+    /// Whether the programs come from a checkout being worked on, whose owner can build them, rather than from inside a
+    /// copy of the app that was given out.
+    var fromCheckout: Bool {
+        ProcessInfo.processInfo.environment["NOTVM_ROOT"] != nil
+            || Bundle.main.object(forInfoDictionaryKey: "NotvmRoot") != nil || Bundle.main.bundleURL.pathExtension != "app"
+    }
     /// The program that runs macOS machines.
     var macBinary: URL { bundled("Contents/Helpers/notvm-mac") ?? root.appendingPathComponent("target/release/notvm-mac") }
     private func program(for machine: Machine) -> URL { machine.system == .macos ? macBinary : binary }
@@ -998,25 +1070,28 @@ final class Library {
 
     func start(_ machine: Machine) {
         guard processes[machine.id] == nil, !busy.contains(machine.id) else { return }
+        let cannot = String(localized: "Cannot start “\(machine.name)”")
         guard machine.template != true else {
-            problem = String(localized: "\(machine.name) is a template. Make a new machine from it, or turn off “Use as a template” to change it.")
+            alert(cannot, String(localized: "It is a template. Make a new machine from it, or turn off “Use as a template” to change it."))
             return
         }
         guard FileManager.default.fileExists(atPath: machine.disk) else {
-            problem = String(localized: "The disk \(machine.disk) is not there.")
+            let disk = (machine.disk as NSString).abbreviatingWithTildeInPath
+            alert(cannot, String(localized: "Its disk file is missing: \(disk). Move the file back, or remove this machine."))
             return
         }
         guard !Self.inUse(machine.disk) else {
-            problem = String(localized: "\(machine.name) is already running.")
+            alert(cannot, String(localized: "It is already running."))
             return
         }
         for needed in (machine.system == .macos ? [macBinary] : [binary, firmware]) where !FileManager.default.fileExists(atPath: needed.path) {
-            problem = String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
+            alert(cannot, fromCheckout ? String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
+                  : String(localized: "Part of notvm is missing. Download notvm again."))
             return
         }
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
         guard let output = openLog(of: machine.id) else {
-            problem = String(localized: "Cannot write \(log(of: machine.id).path).")
+            alert(cannot, String(localized: "Cannot write \(log(of: machine.id).path)."))
             return
         }
         let process = Process()
@@ -1027,7 +1102,7 @@ final class Library {
         do {
             try writeIdentity(of: machine)
         } catch {
-            problem = String(localized: "Cannot write the machine's hardware names: \(error.localizedDescription)")
+            alert(cannot, String(localized: "Cannot write the machine's hardware names: \(error.localizedDescription)"))
             return
         }
         process.arguments = arguments(machine)
@@ -1047,7 +1122,7 @@ final class Library {
         do {
             try process.run()
         } catch {
-            problem = String(localized: "Could not start \(machine.name): \(error.localizedDescription)")
+            alert(cannot, error.localizedDescription)
             return
         }
         Self.log.info("started a machine, process \(process.processIdentifier)")
@@ -1068,24 +1143,43 @@ final class Library {
         refresh()
         stateRevision += 1
         let cut = forced.remove(id) != nil
-        if let machine = machines.first(where: { $0.id == id }), machine.isThrowaway {
-            let failed = !cut && status != 0
-            // Before the machine goes, and its console and log with it.
-            let report = failed ? Self.crashReport(in: consoles[id] ?? "", folder: crashFolder) : nil
-            let kept = failed ? keepForReport(machine) : nil
-            discard(machine)
-            if failed {
-                problem = String(localized: "\(machine.name) stopped with an error and was thrown away. \(why ?? "")")
-                (crashReport, problemMachine, problemKept) = (report, id, kept)
-            }
-            return
+        let machine = machines.first { $0.id == id }
+        let thrownAway = machine?.isThrowaway == true
+        let failed = !cut && status != 0
+        // Before a throwaway machine goes, and its console and log with it.
+        let report = failed ? Self.crashReport(in: consoles[id] ?? "", folder: crashFolder) : nil
+        let kept = failed && thrownAway ? machine.flatMap { keepForReport($0) } : nil
+        if let machine, thrownAway { discard(machine) }
+        guard failed else { return }
+        let words = Self.stopped(machine?.name ?? String(localized: "The machine"), why: why, report: report != nil,
+                                 thrownAway: thrownAway)
+        alert(words.title, words.message)
+        (crashReport, problemMachine, problemKept) = (report, id, kept)
+    }
+
+    /// What is said of a machine that stopped with an error, from the reason it gave and whether it left a report.
+    nonisolated static func stopped(_ name: String, why: String?, report: Bool, thrownAway: Bool)
+        -> (title: String, message: String) {
+        let title = report ? String(localized: "“\(name)” stopped unexpectedly")
+            : String(localized: "“\(name)” stopped with an error")
+        let message = if report {
+            thrownAway ? String(localized: "It was thrown away. The crash report says why it stopped.")
+                : String(localized: "Start it again. If it keeps happening, the crash report says why.")
+        } else if thrownAway {
+            why.map { String(localized: "It was thrown away. \($0)") } ?? String(localized: "It was thrown away.")
+        } else {
+            why ?? String(localized: "The Console tab on its page says why.")
         }
-        if cut { return }
-        if status != 0 {
-            let name = machines.first { $0.id == id }?.name ?? "The machine"
-            problem = String(localized: "\(name) stopped with an error. ") + (why ?? String(localized: "Its console, at the bottom of its page, says why."))
-            (crashReport, problemMachine) = (Self.crashReport(in: consoles[id] ?? "", folder: crashFolder), id)
-        }
+        return (title, message)
+    }
+
+    /// A program's complaint as a sentence of the app's: without the tag it is printed with, with a capital and a full
+    /// stop.
+    nonisolated static func sentence(_ complaint: String) -> String {
+        var words = complaint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if words.hasPrefix("notvm: ") { words.removeFirst("notvm: ".count) }
+        guard let first = words.first, let last = words.last else { return words }
+        return first.uppercased() + words.dropFirst() + (".!?…".contains(last) ? "" : ".")
     }
 
     /// Where notvm writes what it knows of a crash.
@@ -1112,9 +1206,9 @@ final class Library {
         guard let line = console.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("notvm: ") }) else {
             return nil
         }
-        return line.dropFirst("notvm: ".count)
+        return sentence(line.dropFirst("notvm: ".count)
             .replacingOccurrences(of: "--discard-state starts the machine afresh",
-                                  with: String(localized: "To start afresh, use Discard Saved State on the machine's page"))
+                                  with: String(localized: "To start afresh, use Discard Saved State on the machine's page")))
     }
 
     /// Press the power button: the system in the machine shuts itself down.
@@ -1147,7 +1241,7 @@ final class Library {
             } else if inputs[id] != nil {
                 send(keys, to: id)
             } else {
-                problem = String(localized: "\(machine.name) does not answer. Force Stop cuts its power.")
+                notResponding(machine.name)
             }
         }
     }
@@ -1180,10 +1274,10 @@ final class Library {
         if URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" {
             // notvm's own format has a table to grow with it. The command line counts in billions of bytes.
             let gigabytes = ((UInt64(size) << 30) + 999_999_999) / 1_000_000_000
-            busy.insert(machine.id)
+            activity[machine.id] = String(localized: "Growing disk…")
             Task {
                 _ = await tool(["img", "grow", machine.disk, String(gigabytes)])
-                busy.remove(machine.id)
+                activity[machine.id] = nil
             }
             return
         }
@@ -1206,7 +1300,7 @@ final class Library {
 
     /// Ask every machine whether it is running, away from the main thread: one that has hung must not freeze the app.
     private func poll() async {
-        guard !polling else { return }
+        guard !polling, !stillLife else { return }
         polling = true
         defer { polling = false }
         let asked = machines.map { ($0.id, $0.disk) }
@@ -1282,5 +1376,47 @@ final class Library {
             of: "\u{1B}\\[[0-9;?=]*[A-Za-z]", with: "", options: .regularExpression
         ).replacingOccurrences(of: "\r", with: "")
         if consoles[id] != plain { consoles[id] = plain }
+    }
+}
+
+// MARK: - Pictures of the app
+
+extension Library {
+    /// What a made-up machine is doing, for a picture of the app.
+    struct Pose {
+        var running = false
+        var paused = false
+        /// The last minute of use, oldest first.
+        var usage: [Usage] = []
+        var since: Date?
+        var picture: NSImage?
+        var console: String?
+        var snapshots: [String]?
+        /// What is being done to its disk, as `activity` says it.
+        var activity: String?
+        var suspending = false
+    }
+
+    /// Show work under way that no machine's page shows. Only for a library whose `stillLife` is set.
+    func pose(working messages: [String]) {
+        precondition(stillLife, "a library that watches real machines is not posed")
+        working = messages
+    }
+
+    /// Show `id` as doing what `pose` says. Only for a library whose `stillLife` is set, which nothing then undoes.
+    func pose(_ id: UUID, _ pose: Pose) {
+        precondition(stillLife, "a library that watches real machines is not posed")
+        if pose.running {
+            running.insert(id)
+            statuses[id] = Control.Status("\(pose.paused ? "paused" : "running") 0 -")
+            usage[id] = pose.usage.last
+            history[id] = pose.usage
+            since[id] = pose.since
+        }
+        pictures[id] = pose.picture
+        consoles[id] = pose.console
+        snapshots[id] = pose.snapshots
+        activity[id] = pose.activity
+        if pose.suspending { suspending.insert(id) }
     }
 }

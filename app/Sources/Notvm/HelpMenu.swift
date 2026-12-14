@@ -60,20 +60,23 @@ struct ReportMachineButton: View {
     }
 }
 
-/// The buttons of the message about what went wrong, when it was a machine that stopped with an error.
+/// The buttons of the message about what went wrong, when notvm left a crash report or it was a machine that stopped
+/// with an error. Any other message has only the usual OK.
 @MainActor @ViewBuilder func problemActions(_ library: Library) -> some View {
-    if let machine = library.problemMachine {
-        let crash = library.crashReport, kept = library.problemKept
+    let machine = library.problemMachine, crash = library.crashReport, kept = library.problemKept
+    if let machine {
         Button("Report a Bug…") {
             // Once the message has gone, so that the sheet can come up.
             Task { @MainActor in library.reporting = ReportRequest(mode: .bug, machine: machine, kept: kept) }
         }
-        if let crash {
-            Button("Show Crash Report") {
-                NSWorkspace.shared.activateFileViewerSelecting([crash])
-                library.discardKept(kept)
-            }
+    }
+    if let crash {
+        Button("Show Crash Report") {
+            NSWorkspace.shared.activateFileViewerSelecting([crash])
+            library.discardKept(kept)
         }
+    }
+    if machine != nil || crash != nil {
         Button("OK", role: .cancel) { library.discardKept(kept) }
     }
 }

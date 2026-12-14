@@ -399,7 +399,8 @@ private func arguments(_ machine: Machine) -> [String] {
 @Test @MainActor func theReasonForAStopIsTakenFromTheConsole() {
     let console = "boot\r\nnotvm: cannot resume from x: the disk has changed since. --discard-state starts the machine afresh\r\nbye\n"
     let why = Library.reason(in: console)
-    #expect(why?.hasPrefix("cannot resume") == true)
+    #expect(why?.hasPrefix("Cannot resume") == true)
+    #expect(why?.hasSuffix(".") == true)
     #expect(why?.contains("Discard Saved State") == true)
     #expect(Library.reason(in: "nothing of ours") == nil)
 }
@@ -464,6 +465,14 @@ private func arguments(_ machine: Machine) -> [String] {
     let url = Installer.restoreImage(in: "26.6.2 https://updates.cdn-apple.com/a/UniversalMac_Restore.ipsw\n")
     #expect(url?.lastPathComponent == "UniversalMac_Restore.ipsw")
     #expect(Installer.restoreImage(in: "notvm: This Mac cannot run that version of macOS.\n") == nil)
+}
+
+@Test func onlyNotvmsOwnMachinesCanBeWorkedFromTheApp() {
+    // notvm-mac opens no control socket, so nothing that goes through one is offered for a macOS machine.
+    #expect(Machine(name: "m", system: .macos, disk: "d").hasControls == false)
+    for system in [Machine.System.linux, .windows, .custom] {
+        #expect(Machine(name: "n", system: system, disk: "d").hasControls)
+    }
 }
 
 @Test func aHiddenWindowsIsGivenNoUSBScreen() {
@@ -577,3 +586,128 @@ private func arguments(_ machine: Machine) -> [String] {
     let gone = folder.appendingPathComponent("ubuntu-2026-12-13-101700.txt").path
     #expect(Library.crashReport(in: "[notvm] a crash report is in \(gone)\n", folder: folder) == nil)
 }
+
+@MainActor @Test func aBlackScreenIsKnownFromALightOne() throws {
+    func picture(_ colour: NSColor) -> NSImage {
+        let image = NSImage(size: CGSize(width: 64, height: 40), flipped: false) { rect in
+            colour.setFill()
+            rect.fill()
+            return true
+        }
+        return image.shrunk(to: CGSize(width: 8, height: 5))
+    }
+    #expect(picture(.black).lightness < 0.01)
+    #expect(picture(.white).lightness > 0.99)
+}
+
+@Test func aDiskIsSizedInThePowersOfTwoItIsSetIn() {
+    #expect(DiskSpace.capacity(64 << 30).hasPrefix("64"))
+    #expect(DiskSpace(NSTemporaryDirectory() + "no-such-disk") == nil)
+}
+
+@Test @MainActor func nothingIsLeftBeingOpenedWhenAFileIsNotAMachine() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let file = dir.appendingPathComponent("broken.notvm")
+    try Data("not an archive".utf8).write(to: file)
+    #expect(await library.importMachine(from: file) == nil)
+    #expect(library.working.isEmpty)
+    #expect(library.problem != nil)
+}
+
+@Test func aStoppedMachineIsSpokenOfByWhatIsLeftOfIt() {
+    let crashed = Library.stopped("Ubuntu", why: "Cannot open the disk.", report: true, thrownAway: false)
+    #expect(crashed.title == "“Ubuntu” stopped unexpectedly")
+    #expect(crashed.message == "Start it again. If it keeps happening, the crash report says why.")
+    let failed = Library.stopped("Ubuntu", why: "Cannot open the disk.", report: false, thrownAway: false)
+    #expect(failed.title == "“Ubuntu” stopped with an error")
+    #expect(failed.message == "Cannot open the disk.")
+    #expect(Library.stopped("Ubuntu", why: nil, report: false, thrownAway: false).message
+        == "The Console tab on its page says why.")
+    // A throwaway machine is gone, so it is not to be started again, nor does it have a page.
+    #expect(Library.stopped("Trying", why: nil, report: false, thrownAway: true).message == "It was thrown away.")
+    #expect(Library.stopped("Trying", why: "Cannot open the disk.", report: false, thrownAway: true).message
+        == "It was thrown away. Cannot open the disk.")
+    #expect(!Library.stopped("Trying", why: nil, report: true, thrownAway: true).message.contains("again"))
+}
+
+@Test func aProgramsComplaintReadsAsASentence() {
+    #expect(Library.sentence("notvm: the disk is busy\n") == "The disk is busy.")
+    #expect(Library.sentence("this machine's screen cannot change size") == "This machine's screen cannot change size.")
+    #expect(Library.sentence("Already said.") == "Already said.")
+    #expect(Library.sentence("") == "")
+}
+
+@Test func cuttingThePowerSaysWhatIsLost() {
+    var machine = Machine(name: "m", system: .linux, disk: "/dev/null")
+    #expect(machine.lostByCuttingPower.hasPrefix("Work that is not saved"))
+    machine.disposable = true
+    #expect(machine.lostByCuttingPower == "Everything done since it started is thrown away.")
+    machine.throwaway = true
+    #expect(machine.lostByCuttingPower.contains("will be deleted"))
+}
+
+@Test func onlyAProtectedNetworkHasAPasswordToCheck() {
+    #expect(WiFi.couldNotJoin("Home", secured: true).contains("password"))
+    #expect(!WiFi.couldNotJoin("Cafe", secured: false).contains("password"))
+}
+
+@Test func aPeripheralIsDrawnAsWhatItIs() {
+    #expect(Bluetooth.peripheralSymbol(minor: 0x10) == "keyboard")
+    #expect(Bluetooth.peripheralSymbol(minor: 0x20) == "computermouse")
+    #expect(Bluetooth.peripheralSymbol(minor: 0x30) == "keyboard")
+    #expect(Bluetooth.peripheralSymbol(minor: 0x01) == "gamecontroller")
+    #expect(Bluetooth.peripheralSymbol(minor: 0x02) == "gamecontroller")
+    #expect(Bluetooth.peripheralSymbol(minor: 0x00) == "keyboard")
+}
+
+@Test func aShortcutIsSpokenByTheNamesOfItsKeys() {
+    #expect(Shortcut(text: "ctrl+option+return").spoken == "Control Option Return")
+    #expect(Shortcut(text: "ctrl+cmd+f5").spoken == "Control Command F5")
+}
+
+@Test func aMacMachineHasNoSnapshotsOrAdvancedPart() {
+    let mac = Machine(name: "m", system: .macos, disk: "/dev/null")
+    #expect(MachineTab.tabs(for: mac) == [.general, .hardware, .display, .console])
+    #expect(MachineTab.tabs(for: Machine(name: "l", system: .linux, disk: "/dev/null")) == MachineTab.allCases)
+}
+
+@Test func theSnapshotTakenBeforeARestoreIsNamedInWords() {
+    #expect(SnapshotsView.title(of: "before-restore") == "Before the last restore")
+    #expect(SnapshotsView.title(of: "before-postgres-17") == "before-postgres-17")
+}
+
+@Test @MainActor func snapshotsThatCannotBeReadAreNotSaidToBeNone() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let helpers = dir.appendingPathComponent("target/release")
+    try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    // A stand-in for the command line: it lists nothing, or fails for a disk that has a `.fail` beside it.
+    let tool = helpers.appendingPathComponent("notvm")
+    try Data("#!/bin/sh\n[ ! -f \"$2.fail\" ] || { echo 'notvm: no' >&2; exit 1; }\n".utf8).write(to: tool)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    setenv("NOTVM_ROOT", dir.path, 1)
+    let library = Library()
+    // Read by the library as it is made; no other test is to see it.
+    unsetenv("NOTVM_ROOT")
+
+    let disk = dir.appendingPathComponent("disk.img")
+    try Data(count: 512).write(to: disk)
+    let there = Machine(name: "there", system: .linux, disk: disk.path)
+    await library.loadSnapshots(there)
+    #expect(library.snapshots[there.id] == [])
+
+    let gone = Machine(name: "gone", system: .linux, disk: dir.appendingPathComponent("unplugged.img").path)
+    await library.loadSnapshots(gone)
+    #expect(library.snapshots[gone.id] == nil)
+
+    try Data().write(to: URL(fileURLWithPath: disk.path + ".fail"))
+    await library.loadSnapshots(there)
+    #expect(library.snapshots[there.id] == nil)
+    #expect(library.problem == "No.")
+}
+

@@ -70,6 +70,25 @@ struct Shortcut: Equatable {
         return held + (Self.symbols[key] ?? key.uppercased())
     }
 
+    /// As VoiceOver says it, the keys by name.
+    var spoken: String {
+        var parts = text.split(separator: "+").map(String.init)
+        let key = parts.popLast() ?? ""
+        let modifiers = [("ctrl", String(localized: "Control")), ("option", String(localized: "Option")),
+                         ("shift", String(localized: "Shift")), ("cmd", String(localized: "Command"))]
+        let names = [
+            "return": String(localized: "Return"), "tab": String(localized: "Tab"), "space": String(localized: "Space"),
+            "backspace": String(localized: "Delete"), "escape": String(localized: "Escape"),
+            "delete": String(localized: "Forward Delete"), "home": String(localized: "Home"),
+            "end": String(localized: "End"), "pageup": String(localized: "Page Up"),
+            "pagedown": String(localized: "Page Down"), "left": String(localized: "Left Arrow"),
+            "right": String(localized: "Right Arrow"), "down": String(localized: "Down Arrow"),
+            "up": String(localized: "Up Arrow"),
+        ]
+        return (modifiers.filter { parts.contains($0.0) }.map(\.1) + [names[key] ?? key.uppercased()])
+            .joined(separator: " ")
+    }
+
     /// The chord as a menu item takes it. Function keys have no such form.
     var menuEquivalent: KeyboardShortcut? {
         var parts = text.split(separator: "+").map(String.init)
@@ -122,11 +141,11 @@ enum Immersion {
 /// A button that shows a shortcut and, once clicked, takes the next chord pressed as its new value.
 private struct ShortcutRecorder: View {
     let purpose: Shortcut.Purpose
-    @Binding var problem: LocalizedStringKey?
+    @Binding var problem: String?
     @AppStorage private var text: String
     @State private var monitor: Any?
 
-    init(_ purpose: Shortcut.Purpose, problem: Binding<LocalizedStringKey?>) {
+    init(_ purpose: Shortcut.Purpose, problem: Binding<String?>) {
         self.purpose = purpose
         _problem = problem
         _text = AppStorage(wrappedValue: purpose.standard, purpose.setting)
@@ -138,6 +157,8 @@ private struct ShortcutRecorder: View {
                 monitor == nil ? record() : stop()
             }
             .monospaced()
+            .accessibilityLabel(purpose.title)
+            .accessibilityValue(monitor == nil ? Shortcut(text: text).spoken : String(localized: "Recording, press keys"))
             .accessibilityHint("Records a new shortcut. Escape cancels.")
         }
         .onDisappear(perform: stop)
@@ -151,18 +172,25 @@ private struct ShortcutRecorder: View {
             take(event)
             return nil
         }
+        AccessibilityNotification.Announcement(String(localized: "Recording, press keys")).post()
+    }
+
+    /// Show why the chord pressed will not do, and say it to VoiceOver.
+    private func refuse(_ why: String) {
+        problem = why
+        AccessibilityNotification.Announcement(why).post()
     }
 
     private func take(_ event: NSEvent) {
         let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
         if event.keyCode == 53, flags.isEmpty { return stop() }
         guard let pressed = Shortcut(keyCode: event.keyCode, flags: flags) else {
-            problem = "Hold two of Control, Option and Command with another key."
+            refuse(String(localized: "Hold two of Control, Option and Command with another key."))
             return
         }
         let others = Shortcut.Purpose.allCases.filter { $0 != purpose }
         guard !others.contains(where: { Shortcut.stored($0) == pressed }) else {
-            problem = "\(pressed.label) is already in use."
+            refuse(String(localized: "\(pressed.label) is already in use."))
             return
         }
         text = pressed.text
@@ -180,7 +208,7 @@ struct ImmersiveSettings: View {
     @AppStorage(Immersion.display) private var display = ""
     @State private var screens = NSScreen.screens.map(\.localizedName)
     @State private var trusted = AXIsProcessTrusted()
-    @State private var problem: LocalizedStringKey?
+    @State private var problem: String?
 
     var body: some View {
         Section {

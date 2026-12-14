@@ -330,12 +330,6 @@ private func stub(_ script: String, in folder: URL) throws -> URL {
     #expect(text(file) == "new")
 }
 
-@Test @MainActor func theSettingsAreNoTallerThanTheyAreLet() {
-    let inside = Color.clear.frame(width: 100, height: 500)
-    #expect(NSHostingView(rootView: NoTallerThan(most: 300) { inside }).fittingSize == CGSize(width: 100, height: 300))
-    #expect(NSHostingView(rootView: NoTallerThan(most: 900) { inside }).fittingSize == CGSize(width: 100, height: 500))
-}
-
 @Test func aReportIsZippedWithOnlyWhatIsLeftInIt() async throws {
     let folder = try scratch()
     defer { try? FileManager.default.removeItem(at: folder) }

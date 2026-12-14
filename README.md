@@ -21,6 +21,12 @@ Run Linux and Windows on Apple silicon, in a machine that tries not to look like
 
 <img src="docs/images/app.png" width="860" alt="The notvm app running a Linux machine">
 
+<br><br>
+
+<a href="https://github.com/ethandadev/notvm/releases/download/v0.5.0/notvm-film.mp4"><img src="docs/images/film.jpg" width="860" alt="Watch the notvm film: a laptop on black under the words It just thinks it is"></a>
+
+<a href="https://github.com/ethandadev/notvm/releases/download/v0.5.0/notvm-film.mp4">Watch the film (44 seconds)</a>
+
 </div>
 
 The aim is a virtual machine that the system inside it takes for a real laptop. notvm is written from scratch in Rust on Apple's `Hypervisor.framework`, without QEMU or Virtualization.framework.
