@@ -9,7 +9,17 @@ enum MachineTab: String, CaseIterable, Identifiable {
     case console = "Console"
     case advanced = "Advanced"
     var id: String { rawValue }
-    var title: LocalizedStringKey { LocalizedStringKey(rawValue) }
+    /// Spelled out, so that the string catalog gathers them.
+    var title: LocalizedStringKey {
+        switch self {
+        case .general: "General"
+        case .hardware: "Hardware"
+        case .display: "Display"
+        case .snapshots: "Snapshots"
+        case .console: "Console"
+        case .advanced: "Advanced"
+        }
+    }
 
     /// The parts the page of `machine` has. Snapshots and the developer options are notvm's own engine's.
     static func tabs(for machine: Machine) -> [MachineTab] {
