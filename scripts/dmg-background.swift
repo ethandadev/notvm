@@ -91,7 +91,7 @@ func arrow(_ context: CGContext) {
     context.replacePathWithStrokedPath()
     context.clip()
     context.drawLinearGradient(
-        gradient([(0, colour(0x7b3fe4, 0.28)), (0.45, colour(0x8a45e6, 0.9)), (0.75, colour(0xe0609f)),
+        gradient([(0, colour(0x7b3fe4, 0.5)), (0.45, colour(0x8a45e6, 0.92)), (0.75, colour(0xe0609f)),
                   (1, colour(0xff7a59))]),
         start: CGPoint(x: tail - 4, y: iconY), end: CGPoint(x: tip + 4, y: iconY), options: [])
     context.restoreGState()

@@ -14,6 +14,7 @@ import os
 import plistlib
 import struct
 import subprocess
+import time
 
 # The name the image is mounted under when someone opens it, whatever it is mounted on while it is made.
 MOUNT_POINT = "/Volumes/notvm"
@@ -38,6 +39,10 @@ def alias(volume, file):
     parent = parents[0] if parents else 2  # 2 is the top of every HFS+ volume
     name = parts[-1]
 
+    # The old clock's dates are in local time, as the Alias Manager writes them; the finer ones (16 and 17) are not.
+    def local(seconds):
+        return int(seconds) + time.localtime(seconds).tm_gmtoff + MAC_EPOCH
+
     def pascal(text, size):
         data = text.encode("utf-8")
         if len(data) > size - 1:
@@ -55,13 +60,13 @@ def alias(volume, file):
         ">h28sI2shI64sII4s4shhI2s10s",
         0,  # a file
         pascal(volume_name, 28),
-        int(volume_created) + MAC_EPOCH,
+        local(volume_created),
         b"H+",  # HFS+
         5,  # a disk that can be ejected
         parent,
         pascal(name, 64),
         target.st_ino,
-        int(target.st_birthtime) + MAC_EPOCH,
+        local(target.st_birthtime),
         b"\0" * 4,
         b"\0" * 4,
         -1,

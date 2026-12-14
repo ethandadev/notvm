@@ -49,6 +49,8 @@ detach() {
 cleanup() {
     status=$?
     trap - EXIT
+    # A second Ctrl-C must not stop the tidying half way.
+    trap '' INT TERM HUP
     if mounted && ! detach; then
         echo "make-dmg: could not detach $mount; it is still mounted" >&2
         exit 1
@@ -71,7 +73,9 @@ hdiutil attach -quiet -readwrite -noverify -noautoopen -nobrowse -mountpoint "$m
 ditto "$app" "$mount/$name"
 ln -s /Applications "$mount/Applications"
 mkdir "$mount/.background"
-tiffutil -cathidpicheck "$work/background.png" "$work/background@2x.png" -out "$mount/.background/background.tiff" >/dev/null
+# tiffutil says what it wrote where errors go, so what it says is shown only if it fails.
+said=$(tiffutil -cathidpicheck "$work/background.png" "$work/background@2x.png" \
+    -out "$mount/.background/background.tiff" 2>&1) || { echo "$said" >&2; exit 1; }
 # The volume's own icon: the file, and the flag on the volume that says to look for it.
 cp "$icon" "$mount/.VolumeIcon.icns"
 xcrun SetFile -a C "$mount"
