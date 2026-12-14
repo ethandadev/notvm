@@ -91,9 +91,9 @@ struct UpdateSnapshots {
 
         let icon = NSImage(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().appendingPathComponent("../../../docs/images/icon.png").standardized)
-        let suite = "notvm-snapshots-\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        // Preferences named by a path in the scratch folder, so that none are left among the user's.
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let store = try #require(UserDefaults(suiteName: scratch.appendingPathComponent("preferences").path))
 
         // Nothing here asks or changes anything: the network and the disk are stood in for.
         let none = Updater.Services(

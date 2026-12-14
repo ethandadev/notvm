@@ -155,7 +155,9 @@ func downloadsComeFromNowhereElse(_ address: String) {
 
 @Test func aCheckSaysNothingAboutThisMac() async throws {
     // What goes over the wire, caught by a server on this Mac.
-    let listener = try NWListener(using: .tcp, on: .any)
+    let local = NWParameters.tcp
+    local.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+    let listener = try NWListener(using: local)
     let heard = OSAllocatedUnfairLock(initialState: "")
     listener.newConnectionHandler = { connection in
         connection.start(queue: .global())
@@ -830,7 +832,8 @@ private let newer = Release(
 
     init(onboarded: Bool = true) throws {
         folder = try scratch("updater")
-        store = UserDefaults(suiteName: "notvm-update-tests-\(UUID().uuidString)")!
+        // Named by a path, so that the preferences go with the folder rather than stay among the user's.
+        store = UserDefaults(suiteName: folder.appendingPathComponent("preferences").path)!
         store.set(onboarded, forKey: Settings.onboarded)
         setenv("NOTVM_LIBRARY", folder.appendingPathComponent("library").path, 1)
         library = Library()
