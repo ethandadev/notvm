@@ -1538,8 +1538,12 @@ fn type_once(input: &notvm_devices::xhci::XhciInput, text: &str) {
 /// Held while text is typed, so that keys and clicks sent meanwhile come after it, not in the middle of it.
 static TYPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Press and release keys one after another. Reports wait in the virtual keyboard until the guest takes them; the
-/// short pause is for guest programs that drop input arriving all at once.
+/// Between typed characters. A guest program that is busy for a moment keeps only so much unread input (a Linux
+/// console, some ten characters' worth) and silently drops the rest; at this pace it can be away for a tenth of a
+/// second, and a long command still arrives in under one.
+const KEY_PACE: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Press and release keys one after another, `KEY_PACE` apart.
 fn type_strokes(input: &notvm_devices::xhci::XhciInput, strokes: &[notvm_display::Stroke]) {
     const LEFT_SHIFT: u8 = 0xe1;
     const ALT_GR: u8 = 0xe6;
@@ -1560,7 +1564,7 @@ fn type_strokes(input: &notvm_devices::xhci::XhciInput, strokes: &[notvm_display
         if s.shift {
             input.key(LEFT_SHIFT, false);
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        std::thread::sleep(KEY_PACE);
     }
 }
 
