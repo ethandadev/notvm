@@ -14,6 +14,8 @@ pub fn set_density(dpi: u32) {
 
 /// The longest pixel clock a timing descriptor can state, in units of 10 kHz.
 const MAX_CLOCK: u64 = 0xffff;
+/// The fastest pixel clock the range descriptor can state, 2550 MHz, in units of 10 kHz.
+const MAX_RANGE_CLOCK: u64 = 255_000;
 const HBLANK: u32 = 160;
 const HFRONT: u32 = 48;
 const HSYNC: u32 = 32;
@@ -29,6 +31,16 @@ fn timing(width: u32, height: u32, refresh: u32) -> (u64, u32) {
     (clock, vblank)
 }
 
+/// The refresh rate the monitor can own up to: 6K at 120 Hz needs a faster clock than its range can state, so it is
+/// said to run at 60.
+fn sayable(width: u32, height: u32, refresh: u32) -> u32 {
+    if timing(width, height, refresh).0 > MAX_RANGE_CLOCK {
+        refresh.min(60)
+    } else {
+        refresh
+    }
+}
+
 /// A monitor of `width`×`height` at `refresh` Hz. That is one block of 128 bytes where its timing fields can say it,
 /// and otherwise a second, DisplayID block: the fields end at 4095 pixels and 655 MHz, and a 5K display, or a 4K one
 /// at 120 Hz, is past that. `None` if the size cannot be described either way.
@@ -36,6 +48,7 @@ pub fn edid(width: u32, height: u32, refresh: u32) -> Option<Vec<u8>> {
     if width == 0 || height == 0 || width > 16384 || height > 16384 {
         return None;
     }
+    let refresh = sayable(width, height, refresh);
     let fits = width <= 4095 && height <= 4095 && timing(width, height, refresh).0 <= MAX_CLOCK;
     if fits {
         return Some(base(width, height, refresh, None)?.to_vec());
@@ -147,8 +160,9 @@ mod tests {
     /// A guest drops a mode that is outside the range its monitor says it takes, and with it a login screen.
     #[test]
     fn the_monitor_takes_the_mode_it_asks_for() {
-        for (width, height, refresh) in [(1920, 1200, 120), (3456, 2160, 120), (4112, 2656, 120), (6016, 3384, 60)] {
+        for (width, height, refresh) in [(1920, 1200, 120), (3456, 2160, 120), (4112, 2656, 120), (6144, 3456, 120)] {
             let e = edid(width, height, refresh).unwrap();
+            let refresh = sayable(width, height, refresh);
             let (clock, vblank) = timing(width, height, refresh);
             let line_khz = u64::from(refresh) * u64::from(height + vblank) / 1000;
             let max_line = u64::from(e[98]) + if e[94] & 0x08 != 0 { 255 } else { 0 };
