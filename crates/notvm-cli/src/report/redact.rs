@@ -177,7 +177,7 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--timings"
         | "--verbose"
         | "--stealth" => Takes::Nothing,
-        "--mem" | "--cpus" | "--cmdline" | "--net-down" | "--net-up" | "--cores" | "--gdb" | "--nic" | "--pointer"
+        "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--gdb" | "--nic" | "--pointer"
         | "--guest-layout" | "--forward" | "--usb" | "--screen" | "--dpi" | "--shortcuts" => Takes::Kept,
         "--kernel" | "--initrd" | "--disk" | "--second-disk" | "--firmware" | "--nvram" | "--serial-socket"
         | "--pcap" | "--usb-image" | "--screenshot" | "--profile" | "--install" => Takes::Path { extension: true },
@@ -185,6 +185,8 @@ fn takes(flag: &str) -> Option<Takes> {
         "--title" => Takes::Token("<title>"),
         "--immersive-display" => Takes::Token("<display>"),
         "--mac" => Takes::Token("<MAC>"),
+        // Words the user wrote, which can be a password.
+        "--cmdline" => Takes::Token("<cmdline>"),
         _ => return None,
     })
 }
@@ -208,6 +210,10 @@ enum Put {
 }
 
 const MARK: &str = " [made up]";
+
+/// What stands where the home folder was until the paths under it are cut, so that they are, whatever comes before:
+/// a "~" already in the text is left alone after a letter. A character no text has a use for.
+const HOME: &str = "\u{e000}";
 
 /// A text looked for, whatever the case of its ASCII letters.
 struct Needle {
@@ -291,10 +297,64 @@ pub fn mac_of(text: &str) -> Option<[u8; 6]> {
     Some(address)
 }
 
-/// The ways an address is written.
-fn mac_forms(mac: [u8; 6]) -> [String; 3] {
+/// The ways an address is written: macOS leaves out a pair's first zero, and some write three groups of four.
+fn mac_forms(mac: [u8; 6]) -> [String; 5] {
     let pairs: Vec<String> = mac.iter().map(|byte| format!("{byte:02x}")).collect();
-    [pairs.join(":"), pairs.join("-"), pairs.concat()]
+    let short: Vec<String> = mac.iter().map(|byte| format!("{byte:x}")).collect();
+    let fours: Vec<String> = pairs.chunks(2).map(|two| two.concat()).collect();
+    [pairs.join(":"), pairs.join("-"), pairs.concat(), short.join(":"), fours.join(".")]
+}
+
+/// The address written at `at` in `line`, and how many bytes it takes: six groups of one or two hex digits with the
+/// same ':' or '-' between them, three of four with dots, or the twelve digits in a Linux name of an adapter. Not a
+/// part of something longer.
+fn mac_at(line: &str, at: usize) -> Option<(usize, [u8; 6])> {
+    let bytes = line.as_bytes();
+    let hex = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_hexdigit);
+    let run = |i: usize| bytes.get(i..).map_or(0, |rest| rest.iter().take_while(|b| b.is_ascii_hexdigit()).count());
+    let joint = |i: usize| matches!(bytes.get(i), Some(b':' | b'-'));
+    if !hex(at) || at > 0 && hex(at - 1) {
+        return None;
+    }
+    // The digits of one that begins here, and where it ends.
+    let groups = |count: usize, widths: std::ops::RangeInclusive<usize>, separators: &[u8]| {
+        let (mut digits, mut end, mut between) = (String::new(), at, None);
+        for group in 0..count {
+            if group > 0 {
+                let &found = bytes.get(end)?;
+                if !separators.contains(&found) || *between.get_or_insert(found) != found {
+                    return None;
+                }
+                end += 1;
+            }
+            let width = run(end);
+            if !widths.contains(&width) {
+                return None;
+            }
+            digits.extend(std::iter::repeat_n('0', widths.end() - width));
+            digits.push_str(&line[end..end + width]);
+            end += width;
+        }
+        let longer = between.is_some_and(|between| bytes.get(end) == Some(&between) && hex(end + 1));
+        (!longer).then(|| Some((end - at, mac_of(&digits)?)))?
+    };
+    // Whether this is the rest of something longer: a group, as of an IPv6 address, or "::" stands before it. The
+    // end of a word is no group, as in "src:" or "face:".
+    let grouped = at > 1 && joint(at - 1) && {
+        let before = &line[..at - 1];
+        let rest = before.trim_end_matches(|c: char| c.is_ascii_hexdigit());
+        let group = &before[rest.len()..];
+        let number = group.len() <= 2 || group.bytes().any(|b| b.is_ascii_digit());
+        bytes[at - 1] == b':' && before.ends_with(':')
+            || !group.is_empty() && number && !rest.ends_with(char::is_alphanumeric)
+    };
+    let dotted = at > 1 && bytes[at - 1] == b'.' && hex(at - 2);
+    let named = (line[..at].ends_with("enx") || line[..at].ends_with("wlx")) && run(at) == 12;
+    (!grouped)
+        .then(|| groups(6, 1..=2, b":-"))
+        .flatten()
+        .or_else(|| (!dotted).then(|| groups(3, 4..=4, b".")).flatten())
+        .or_else(|| named.then(|| groups(1, 12..=12, b"")).flatten())
 }
 
 /// The extension of the last part of `path`, with its dot, when it looks like one.
@@ -318,9 +378,66 @@ fn closes(text: &str, at: usize) -> bool {
     !text[at + 1..].starts_with(char::is_alphanumeric)
 }
 
-/// How long the path at the start of `text` is: to a ": ", a quote, ">" or the end of the line. An apostrophe ends it
-/// only where one began it, as names hold them.
-fn path_length(text: &str, apostrophes: bool) -> usize {
+/// What is said after a path and a ": ", by the system and by notvm: the whole of it, to the end or to punctuation.
+const SAID: &[&str] = &[
+    "no such file",
+    "no such file or directory",
+    "no such device",
+    "permission denied",
+    "operation not permitted",
+    "is a directory",
+    "not a directory",
+    "file exists",
+    "file name too long",
+    "resource busy",
+    "no space left on device",
+    "read-only file system",
+    "input/output error",
+    "not found",
+    "denied",
+    "missing",
+    "gone",
+    "ok",
+    "not a notvm disk image of a version this notvm reads",
+    "not a notvm disk image",
+    "the image's size is not believable",
+    "the image's table is damaged",
+    "bad backing name",
+    "the backing file's path is too long or not text",
+    "too many images on top of each other",
+    "the name of a notvm disk image ends in .ndisk",
+];
+
+/// Whether what follows a ':' shows that the path ended before it: nothing, or an error that is known. A file's name
+/// can hold ": " too, and then the rest of it must go with the path.
+fn said_after(after: &str) -> bool {
+    if !after.chars().next().is_none_or(char::is_whitespace) {
+        return false;
+    }
+    let said = after.trim().to_ascii_lowercase();
+    // An error of the system's, as Rust writes one: with its number, and no other ':' or path before that.
+    let numbered = said.find(" (os error ").is_some_and(|at| !said[..at].contains([':', '/']));
+    // What a line of a settings file is complained of by.
+    let line = said.strip_prefix("line ").is_some_and(|rest| {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        digits > 0 && rest[digits..].starts_with(':')
+    });
+    let known = SAID.iter().any(|known| {
+        said.strip_prefix(known).is_some_and(|rest| {
+            rest.is_empty() || rest.starts_with(" (") || rest.starts_with(['.', ',', ';', ')', '"', '\''])
+        })
+    });
+    said.is_empty() || numbered || line || known
+}
+
+/// How long the path at the start of `text` is, `before` being what stands before it on its line. A quote ends it only
+/// where one opened it, and a ':' only where an error follows: names hold both. Otherwise it is the rest of the line,
+/// up to a ">" or a tab.
+fn path_length(text: &str, before: &str) -> usize {
+    let quote = before.chars().next_back();
+    let backslashes = |text: &str| text.len() - text.trim_end_matches('\\').len();
+    // How often the quote that opened it was itself escaped.
+    let escaped = backslashes(&before[..before.len().saturating_sub(1)]);
     let mut past = 0;
     for (i, c) in text.char_indices() {
         if i < past {
@@ -332,9 +449,19 @@ fn path_length(text: &str, apostrophes: bool) -> usize {
                 Some(close) if !text[i..i + close].contains('/') => past = i + close + 1,
                 _ => {}
             },
-            '"' | '>' | '\t' => return i,
-            '\'' if apostrophes && closes(text, i) => return i,
-            ':' if text[i + 1..].chars().next().is_none_or(char::is_whitespace) => return i,
+            '>' | '\t' => return i,
+            '\'' if quote == Some('\'') && closes(text, i) => return i,
+            // Not one that is escaped, as a quote in a name is in Rust's and JSON's strings.
+            '"' if quote == Some('"') && closes(text, i) => {
+                let found = backslashes(&text[..i]);
+                if escaped == 0 && found % 2 == 0 {
+                    return i;
+                }
+                if escaped > 0 && found == escaped {
+                    return i - escaped;
+                }
+            }
+            ':' if said_after(&text[i + 1..]) => return i,
             _ => {}
         }
     }
@@ -391,26 +518,29 @@ fn collapse(line: &str, at: usize) -> Option<(usize, String)> {
     }
     let users = starts("/Users/");
     let volumes = starts("/Volumes/") && !line[..at].ends_with("/System");
-    let home = rest.starts_with("~/") && !before.is_some_and(char::is_alphanumeric);
+    let typed = rest.starts_with("~/") && !before.is_some_and(char::is_alphanumeric);
+    let home = typed || rest.strip_prefix(HOME).is_some_and(|under| under.starts_with('/'));
     let share = ["<share>/", "<share-ro>/", "<web-share>/", "<web-share-ro>/"].into_iter().find(|s| starts(s));
     if !(users || volumes || home || share.is_some()) {
         return None;
     }
-    let length = path_length(rest, before == Some('\''));
+    let length = path_length(rest, &line[..at]);
     let path = rest[..length].trim_end_matches([' ', ')', ']', ',', ';', '.']);
     let end = at + path.len();
     let put = if let Some(share) = share {
         let under = path.get(share.len() - 1..).filter(|under| under.len() > 1)?;
         format!("{}{}", &share[..share.len() - 1], cut(under))
     } else if home {
-        let ours = OURS.iter().any(|folder| {
-            path.get(..folder.len()).is_some_and(|start| start.eq_ignore_ascii_case(folder))
-                && matches!(path.as_bytes().get(folder.len()), None | Some(b'/'))
+        // From the "/" after the "~", or what stands for it.
+        let under = &path[path.find('/')?..];
+        let ours = OURS.iter().filter_map(|folder| folder.strip_prefix('~')).any(|folder| {
+            under.get(..folder.len()).is_some_and(|start| start.eq_ignore_ascii_case(folder))
+                && matches!(under.as_bytes().get(folder.len()), None | Some(b'/'))
         });
-        if ours || path.len() <= 2 {
+        if ours || under.len() <= 1 {
             return None;
         }
-        format!("~{}", cut(&path[1..]))
+        format!("~{}", cut(under))
     } else {
         let (root, shown) = if users { ("/Users/", "<someone>") } else { ("/Volumes/", "<volume>") };
         let after = path.get(root.len()..)?;
@@ -483,6 +613,16 @@ fn address(text: &str) -> Option<(usize, &'static str)> {
     public_v4(address.parse().ok()?).then_some((address.len(), "<public IP>"))
 }
 
+/// Whether `word`, with which `text` begins, is a word before an address and not the first group of one: letters
+/// alone, where `text` is not an address of a network's own.
+fn label(word: &str, text: &str) -> bool {
+    let local = |address: Ipv6Addr| {
+        let first = address.segments()[0];
+        first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80 || first & 0xff00 == 0xff00
+    };
+    !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphabetic()) && !text.parse().is_ok_and(local)
+}
+
 pub struct Redactor {
     needles: Vec<Needle>,
     /// The made-up serial numbers and addresses, to mark or take out.
@@ -523,7 +663,7 @@ impl Redactor {
         }
         for home in &private.homes {
             for form in forms(home.trim_end_matches('/')).iter().filter(|form| form.len() > 1) {
-                look(form, token("~"), Kind::Home, Bound::Folder);
+                look(form, token(HOME), Kind::Home, Bound::Folder);
             }
         }
         if let Some(serial) = &private.mac_serial {
@@ -607,7 +747,7 @@ impl Redactor {
         let line = self.emails(&line);
         let line = replace(&line, &self.needles, &mut self.counts);
         let line = self.ssids(&line);
-        let line = self.paths(&line);
+        let line = self.paths(&line).replace(HOME, "~");
         let line = self.macs(&line);
         let line = self.addresses(&line);
         replace(&line, &self.made_up, &mut self.counts)
@@ -803,26 +943,18 @@ impl Redactor {
     }
 
     fn macs(&mut self, line: &str) -> String {
-        let bytes = line.as_bytes();
-        let hex = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_hexdigit);
-        let joint = |i: usize| matches!(bytes.get(i), Some(b':' | b'-'));
         let mut out = String::with_capacity(line.len());
         let (mut copied, mut at) = (0, 0);
-        while at + 17 <= bytes.len() {
-            // Six pairs, and not a part of something longer.
-            let found = std::str::from_utf8(&bytes[at..at + 17]).ok().and_then(mac_of).filter(|_| {
-                let before = at > 0 && (hex(at - 1) || (at > 1 && joint(at - 1) && hex(at - 2)));
-                !(before || hex(at + 17) || joint(at + 17) && hex(at + 18))
-            });
-            match found {
-                Some(mac) => {
+        while at < line.len() {
+            match mac_at(line, at) {
+                Some((length, mac)) => {
                     if !self.made_up_macs.contains(&mac) {
                         out.push_str(&line[copied..at]);
                         out.push_str("<MAC>");
-                        copied = at + 17;
+                        copied = at + length;
                         self.count(Kind::Macs);
                     }
-                    at += 17;
+                    at += length;
                 }
                 None => at += 1,
             }
@@ -843,26 +975,39 @@ impl Redactor {
                 continue;
             }
             let run = at + bytes[at..].iter().take_while(|b| part(b)).count();
-            // Without the punctuation of a sentence, but with the "::" an IPv6 address may begin or end with.
-            let mut text = line[at..run].trim_start_matches('.');
-            if text.starts_with(':') && !text.starts_with("::") {
-                text = &text[1..];
-            }
-            let from = run - text.len();
-            text = text.trim_end_matches('.');
-            if text.ends_with(':') && !text.ends_with("::") {
-                text = &text[..text.len() - 1];
-            }
-            let to = from + text.len();
+            let mut start = at;
             at = run;
-            if text.is_empty() || letter(line[..from].chars().next_back()) || letter(line[to..].chars().next()) {
-                continue;
-            }
-            if let Some((length, put)) = address(text) {
-                out.push_str(&line[copied..from]);
-                out.push_str(put);
-                copied = from + length;
-                self.count(Kind::Addresses);
+            loop {
+                // Without the punctuation of a sentence, but with the "::" an IPv6 address may begin or end with.
+                let mut text = line[start..run].trim_start_matches('.');
+                if text.starts_with(':') && !text.starts_with("::") {
+                    text = &text[1..];
+                }
+                let from = run - text.len();
+                text = text.trim_end_matches('.');
+                if text.ends_with(':') && !text.ends_with("::") {
+                    text = &text[..text.len() - 1];
+                }
+                let to = from + text.len();
+                if text.is_empty() {
+                    break;
+                }
+                let joined = letter(line[..from].chars().next_back());
+                if !joined && !letter(line[to..].chars().next()) {
+                    if let Some((length, put)) = address(text) {
+                        out.push_str(&line[copied..from]);
+                        out.push_str(put);
+                        copied = from + length;
+                        self.count(Kind::Addresses);
+                        break;
+                    }
+                }
+                // A word's end and its colon before the address, as the "c:" of "src:1.2.3.4" or all of "face:…".
+                let Some((word, _)) = text.split_once(':') else { break };
+                if !(joined || label(word, text)) {
+                    break;
+                }
+                start = from + word.len() + 1;
             }
         }
         out.push_str(&line[copied..]);
@@ -1087,6 +1232,99 @@ mod tests {
         let kept = "10.0.2.15, 192.168.1.2, fd00:a::2, 10.0.26100.1, core::machine, std::fmt, 127.0.0.1:22, \
                     224.0.0.251, 255.255.255.0, 2001:db8::1, ::1, 1.2.3, v6.12.0 and 10:20:30.456";
         assert_eq!(redact(&Private::default(), kept), kept);
+    }
+
+    #[test]
+    fn a_word_and_its_colon_do_not_hide_a_public_address() {
+        for (text, out) in [
+            ("src:93.184.216.36", "src:<public IP>"),
+            ("public:93.184.216.35:443, source:93.184.216.34.", "public:<public IP>:443, source:<public IP>."),
+            ("remote:2600:1f18:1234::9 up", "remote:<public IP> up"),
+            ("dead:2600:1f18:1234::9 face:93.184.216.33", "dead:<public IP> face:<public IP>"),
+            ("eth0:93.184.216.34 addr::ffff:8.8.8.8", "eth0:<public IP> addr::ffff:<public IP>"),
+            ("cafe:2600:1f18:1:2:3:4:5:6", "cafe:<public IP>"),
+        ] {
+            assert_eq!(redact(&Private::default(), text), out, "{text}");
+        }
+        let kept = "src:10.0.2.15, face:192.168.1.2, core::machine std::fmt Vec::add v93.184.216.34 \
+                    fdab:2600::1 2001:db8:2600::1 source:1.2.3";
+        assert_eq!(redact(&Private::default(), kept), kept);
+    }
+
+    #[test]
+    fn mac_addresses_go_however_they_are_written() {
+        for (text, out) in [
+            ("at 0:1b:21:3a:5c:7e on en0", "at <MAC> on en0"),
+            ("0-1B-21-3A-5C-7E", "<MAC>"),
+            ("001b.213a.5c7e.", "<MAC>."),
+            ("enx9c1ebf123456: link up, wlx9c1ebf123456", "enx<MAC>: link up, wlx<MAC>"),
+            ("src:aa:bb:cc:dd:ee:ff eth0:aa:bb:cc:dd:ee:ff", "src:<MAC> eth0:<MAC>"),
+            ("face:aa:bb:cc:dd:ee:ff", "face:<MAC>"),
+            // Addresses of the Internet's and of a link, which are not MAC addresses with something before them.
+            ("2600:1f18:1:2:3:4:5:6 fe80::1:2:3:4:5:6", "<public IP> <link-local IPv6>"),
+        ] {
+            assert_eq!(redact(&Private::default(), text), out, "{text}");
+        }
+        let kept = "12:34:56 10:20:30.456 [0:0:0:0] aa:bb:cc:dd:ee:ff:00:11 1:2:3:4:5:6:7 2026-01-02-030405 \
+                    001b.213a.5c7e.0001 6.12.0 enx9c1ebf1234567 1-2:3-4:5-6";
+        assert_eq!(redact(&Private::default(), kept), kept);
+        let made_up = MadeUp { macs: vec![[0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x0e]], serials: Vec::new() };
+        let mut private = Private { made_up, ..Private::default() };
+        let text = "0:1b:21:3a:5c:e 001b.213a.5c0e";
+        let marked = "0:1b:21:3a:5c:e [made up] 001b.213a.5c0e [made up]";
+        assert_eq!(redact(&private, text), marked);
+        assert_eq!(redact(&private, marked), marked);
+        private.hide_made_up = true;
+        assert_eq!(redact(&private, text), "<made up> <made up>");
+    }
+
+    #[test]
+    fn the_kernels_command_line_is_not_told() {
+        let mut redactor = Redactor::new(&Private::default(), &[]);
+        let options = "--cmdline console=ttyAMA0 root_password=Hunter2Secret -- --token=x --gpu";
+        assert_eq!(redactor.options(options), "--cmdline <cmdline> --gpu");
+        assert_eq!(
+            redactor.text("Arguments: notvm --cmdline root_password=Hunter2Secret --cpus 2"),
+            "Arguments: notvm --cmdline <cmdline> --cpus 2"
+        );
+    }
+
+    #[test]
+    fn a_path_under_home_is_cut_whatever_stands_before_it() {
+        for (text, out) in [
+            ("-I/Users/sam/MergerWithAcme/include", "-I~/<...>"),
+            ("--sysroot=x/Users/sam/ClientList.xlsx", "--sysroot=x~/<...>.xlsx"),
+            ("x/Users/sam/Library/Logs/notvm/a.txt", "x~/Library/Logs/notvm/a.txt"),
+            ("in x/Users/sam", "in x~"),
+            // A "~" that was in the text is left alone after a letter.
+            ("a~/b", "a~/b"),
+        ] {
+            assert_eq!(redact(&private(), text), out, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_path_takes_the_whole_of_a_name_with_a_colon_or_a_quote() {
+        for (text, out) in [
+            ("/Users/sam/Bob's taxes: 2026 audit.pdf", "~/<...>.pdf"),
+            ("/Users/alice/Secret: plans for merger.pdf", "/Users/<someone>/<...>.pdf"),
+            ("open /Users/alice/a \"b\" secrets.img", "open /Users/<someone>/<...>.img"),
+            (r#"Problem: "/Users/alice/a \"b\" secrets.img": bad"#, r#"Problem: "/Users/<someone>/<...>.img": bad"#),
+            (
+                r#"{\"at\": \"/Users/alice/a \\\"b.img\", \"n\": 1}"#,
+                r#"{\"at\": \"/Users/<someone>/<...>.img\", \"n\": 1}"#,
+            ),
+            ("\"/Users/alice/x.img\", \"n\": 1", "\"/Users/<someone>/<...>.img\", \"n\": 1"),
+            (
+                "/Users/alice/Secret: plans.img: No such file or directory (os error 2)",
+                "/Users/<someone>/<...>.img: No such file or directory (os error 2)",
+            ),
+            ("~/a: b.img: Input/output error (os error 5)", "~/<...>.img: Input/output error (os error 5)"),
+            ("/Users/alice/vm.toml: line 3: cpus", "/Users/<someone>/<...>.toml: line 3: cpus"),
+            ("/Users/alice/Secret: missing plans.pdf", "/Users/<someone>/<...>.pdf"),
+        ] {
+            assert_eq!(redact(&private(), text), out, "{text}");
+        }
     }
 
     #[test]
