@@ -17,8 +17,10 @@ struct CodeIdentity: Equatable, Sendable {
 
 enum CodeSignature {
     /// Every architecture and every program inside, and nothing out of place.
+    // Single threaded, or the check waits for work it hands to other threads. On a Mac with few cores, a few checks at
+    // once leave no thread to do that work, and none of them ever finishes.
     private static let strict = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode
-        | kSecCSStrictValidate | kSecCSRestrictSymlinks)
+        | kSecCSStrictValidate | kSecCSRestrictSymlinks | kSecCSSingleThreaded)
     /// Apple's own anchor, and the marks of the Developer ID intermediate and leaf certificates.
     static let developerID = """
         anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists \

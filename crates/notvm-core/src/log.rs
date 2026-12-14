@@ -53,6 +53,8 @@ fn clock() -> String {
 
 /// Whether a line wanted at most `limit` times from one place is still to be written: `Some(true)` for the line,
 /// `Some(false)` once for saying that no more are shown, then `None`.
+// Rust 1.100 renamed it to `try_update`, which older toolchains do not have.
+#[allow(deprecated)]
 fn admit(count: &AtomicU32, limit: u32) -> Option<bool> {
     let counted = count.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n <= limit).then(|| n + 1));
     counted.ok().map(|n| n < limit)

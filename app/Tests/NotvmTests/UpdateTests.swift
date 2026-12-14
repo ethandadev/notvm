@@ -736,11 +736,14 @@ private struct Bad: Error {}
     let marker = folder.appendingPathComponent("opened $(touch nothing) 'and' \"more\"")
     let app = Process()
     app.executableURL = URL(fileURLWithPath: "/bin/sleep")
-    app.arguments = ["1"]
+    // It runs until it is told to end: a busy runner can oversleep any length of time picked here.
+    app.arguments = ["600"]
     try app.run()
+    defer { app.terminate() }
     let shell = try Relaunch.after(app.processIdentifier, run: ["/usr/bin/touch", marker.path])
     try await Task.sleep(for: .milliseconds(300))
     #expect(!exists(marker))
+    app.terminate()
     app.waitUntilExit()
     shell.waitUntilExit()
     #expect(shell.terminationStatus == 0)

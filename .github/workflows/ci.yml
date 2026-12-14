@@ -7,6 +7,7 @@ on:
 jobs:
   check:
     runs-on: macos-15 # Apple Silicon (macos-14 runners were retired)
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -22,9 +23,26 @@ jobs:
 
   app:
     runs-on: macos-26 # the app is built against the macOS 26 SDK
+    timeout-minutes: 20 # a hung test would otherwise hold a runner for six hours
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: swift test --package-path app
+      - run: swift build --build-tests --package-path app
+      # A hung test prints nothing and never ends, so after three minutes this says where every thread is waiting.
+      - name: Test
+        run: |
+          set +e # a failing run has to get as far as printing what failed
+          swift test --skip-build --package-path app > test.log 2>&1 &
+          tests=$!
+          for i in $(seq 60); do kill -0 $tests 2>/dev/null || break; sleep 5; done
+          if kill -0 $tests 2>/dev/null; then
+            echo "::error::the tests did not end in five minutes"
+            ps -axo pid,ppid,stat,etime,command | grep -iE "swift|notvm|xctest|hdiutil|/usr/bin/log" | grep -v grep
+            for p in $(pgrep -f "swiftpm-testing|xctest"); do sample $p 3 -file sample.txt > /dev/null; cat sample.txt; done
+            cat test.log
+            pkill -f swiftpm-testing; kill $tests; exit 1
+          fi
+          wait $tests; status=$?
+          cat test.log; exit $status
       - run: ./scripts/build-app.sh --dmg

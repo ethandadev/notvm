@@ -171,7 +171,11 @@ extension Library {
     nonisolated static func execute(
         _ program: URL, _ arguments: [String], environment: [String: String]? = nil, input: Data? = nil
     ) async -> (status: Int32, out: String, err: String)? {
-        await Task.detached { wait(for: program, arguments, environment, input) }.value
+        // A thread of its own: what follows blocks until other work is done, and the threads that tasks share are few.
+        // With all of them blocked, that work never starts.
+        await withCheckedContinuation { done in
+            Thread.detachNewThread { done.resume(returning: wait(for: program, arguments, environment, input)) }
+        }
     }
 
     private nonisolated static func wait(
@@ -189,15 +193,18 @@ extension Library {
         if let input {
             // One that ends without reading it must not take the app with it.
             _ = fcntl(feed.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-            DispatchQueue.global().async {
+            Thread.detachNewThread {
                 try? feed.fileHandleForWriting.write(contentsOf: input)
                 try? feed.fileHandleForWriting.close()
             }
         }
         // Both as they come: a program stops for good once a pipe that nothing reads is full.
         nonisolated(unsafe) var err = Data()
-        let reading = DispatchGroup()
-        DispatchQueue.global().async(group: reading) { err = errors.fileHandleForReading.readDataToEndOfFile() }
+        let reading = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            err = errors.fileHandleForReading.readDataToEndOfFile()
+            reading.signal()
+        }
         let out = output.fileHandleForReading.readDataToEndOfFile()
         reading.wait()
         process.waitUntilExit()
