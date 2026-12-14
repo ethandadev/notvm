@@ -23,6 +23,8 @@ APP=build/notvm.app
 mkdir -p "$APP/Contents/MacOS"
 cp "$(swift build -c release --package-path app --show-bin-path)/Notvm" "$APP/Contents/MacOS/Notvm"
 cp app/Info.plist "$APP/Contents/Info.plist"
+# The commit it is built from, for About and bug reports. Before the app is signed.
+plutil -replace NotvmCommit -string "$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" "$APP/Contents/Info.plist"
 # The layered icon, which macOS renders as glass.
 mkdir -p "$APP/Contents/Resources"
 xcrun actool app/AppIcon.icon --compile "$APP/Contents/Resources" --app-icon AppIcon --platform macosx \
