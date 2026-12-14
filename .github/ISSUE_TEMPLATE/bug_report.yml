@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in notvm does not work.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `notvm report <machine>` in Terminal makes a report with your private details taken out. Look it through, then drag the zip into the last box. notvm sends nothing on its own.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: notvm version
+      description: "`notvm --version` prints it."
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+  - type: input
+    id: mac
+    attributes:
+      label: Mac
+      placeholder: Mac16,1, Apple M4, 16 GB
+  - type: input
+    id: guest
+    attributes:
+      label: Guest system
+      placeholder: Windows 11, Ubuntu 24.04
+  - type: input
+    id: how
+    attributes:
+      label: How you ran notvm
+      placeholder: The app, or the command line
+  - type: textarea
+    id: settings
+    attributes:
+      label: Machine settings
+      render: text
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Drag the zip here.

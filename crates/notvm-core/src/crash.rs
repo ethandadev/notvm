@@ -106,7 +106,7 @@ fn compose(context: &Context, problem: &str, place: Option<&str>, registers: Opt
 }
 
 /// `when` in local time, by `strftime`'s `format`.
-fn stamp(when: SystemTime, format: &str) -> String {
+pub fn stamp(when: SystemTime, format: &str) -> String {
     let secs = when.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as libc::time_t;
     let format = std::ffi::CString::new(format).unwrap_or_default();
     let mut buf = [0u8; 64];

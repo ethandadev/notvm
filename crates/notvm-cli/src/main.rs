@@ -2,6 +2,7 @@ mod config;
 mod control;
 mod gdb;
 mod img;
+mod report;
 mod snapshot;
 mod stealth;
 mod supervisor;
@@ -197,6 +198,7 @@ fn print_usage() {
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
     eprintln!("       notvm ps");
+    eprintln!("       notvm report [<machine or disk>] [options]");
     eprintln!("       notvm --version");
     eprintln!(
         "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|replug|log|type|key|move|click|screenshot …"
@@ -616,6 +618,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("ps") => control::list(),
         Some("ctl") => control::command(&arguments[1..]),
         Some("img") => img::command(&arguments[1..]),
+        Some("report") => report::command(&arguments[1..]),
         Some("--version" | "version") => {
             println!("notvm {}", env!("NOTVM_VERSION"));
             return Ok(());
