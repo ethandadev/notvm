@@ -207,9 +207,6 @@
     "A machine is running. Shut it down to install, or do it later." : {
 
     },
-    "A machine started from a terminal is still running from this copy of notvm. Shut it down to install, or do it later." : {
-
-    },
     "A notification while you're using another app." : {
 
     },
@@ -274,6 +271,9 @@
 
     },
     "An installer is still downloading. Install once that is done, or later." : {
+
+    },
+    "Another program of this copy of notvm is running, such as a machine started from a terminal. Shut it down to install, or do it later." : {
 
     },
     "Any" : {
@@ -789,6 +789,16 @@
     },
     "It is already running." : {
 
+    },
+    "It needs macOS %@ or newer, and this Mac has macOS %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "It needs macOS %1$@ or newer, and this Mac has macOS %2$@."
+          }
+        }
+      }
     },
     "It starts at a command line. Add a desktop later if you want one." : {
 

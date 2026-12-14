@@ -142,14 +142,18 @@ final class Updater {
         task?.cancel()
         run += 1
         if userInitiated { (phase, held) = (.checking, []) }
-        let now = services.now()
-        lastChecked = now
-        store.set(now.timeIntervalSince1970, forKey: Settings.lastUpdateCheck)
+        let before = lastChecked
+        noteChecked(services.now())
         let this = run
-        task = Task { await look(userInitiated: userInitiated, run: this) }
+        task = Task { await look(userInitiated: userInitiated, run: this, before: before) }
     }
 
-    private func look(userInitiated: Bool, run this: Int) async {
+    private func noteChecked(_ date: Date?) {
+        lastChecked = date
+        store.set(date?.timeIntervalSince1970, forKey: Settings.lastUpdateCheck)
+    }
+
+    private func look(userInitiated: Bool, run this: Int, before: Date?) async {
         do {
             let release = try await services.latest()
             guard this == run else { return }
@@ -173,6 +177,8 @@ final class Updater {
         } catch is CancellationError {
         } catch {
             guard this == run else { return }
+            // A check that never got to GitHub does not use up the day's.
+            if case UpdateError.offline = error { noteChecked(before) }
             Self.log.error("checking for updates failed: \(error.localizedDescription, privacy: .public)")
             if userInitiated { phase = .failed(error.localizedDescription, nil) }
         }
@@ -240,6 +246,9 @@ final class Updater {
             phase = .installed(offer.release)
             // Something started in the last moment keeps this copy open; the new one then starts next time.
             if blockers(library).isEmpty { relaunch() } else { openWindow?() }
+        } catch UpdateError.needsNewerMacOS(_, let needed, let have) where this == run {
+            // Trying again would end the same way.
+            phase = .offered(Offer(release: offer.release, refusal: .needsNewerMacOS(needed: needed, have: have)))
         } catch {
             guard this == run, !(error is CancellationError) else { return }
             Self.log.error("the update failed: \(error.localizedDescription, privacy: .public)")

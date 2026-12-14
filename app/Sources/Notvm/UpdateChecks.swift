@@ -210,6 +210,8 @@ enum AppCheck {
 enum Refusal: Equatable, Sendable {
     case developmentBuild, translocated, readOnlyDisk
     case notWritable(folder: String)
+    /// Known only once the new copy is here to say so.
+    case needsNewerMacOS(needed: String, have: String)
 
     /// Nil when the app at `bundle`, signed as `identity`, can be replaced.
     static func check(_ bundle: URL, identity: CodeIdentity?) -> Refusal? {
@@ -249,6 +251,8 @@ enum Refusal: Equatable, Sendable {
             Replacing notvm in \(folder) would need an administrator’s password, which notvm does not ask for. The \
             release page has the latest version.
             """)
+        case .needsNewerMacOS(let needed, let have):
+            String(localized: "It needs macOS \(needed) or newer, and this Mac has macOS \(have).")
         }
     }
 }
@@ -275,8 +279,8 @@ enum Blocker: Equatable, Sendable {
         case .disk: String(localized: "A disk is being worked on. Install once that is done, or later.")
         case .download: String(localized: "An installer is still downloading. Install once that is done, or later.")
         case .processes: String(localized: """
-            A machine started from a terminal is still running from this copy of notvm. Shut it down to install, or do \
-            it later.
+            Another program of this copy of notvm is running, such as a machine started from a terminal. Shut it down \
+            to install, or do it later.
             """)
         }
     }

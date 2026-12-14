@@ -1075,6 +1075,37 @@ func nothingOlderOrTheSameIsOffered(current: String) async throws {
     #expect(rig.said.filter { $0 == "download" }.count == 2)
 }
 
+@Test @MainActor func aReleaseForANewerMacOSOffersItsPage() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    rig.stageFailure = .needsNewerMacOS(version: "0.6.0", needed: "27.0", have: "26.0")
+    let updater = await install(rig)
+    let refusal = Refusal.needsNewerMacOS(needed: "27.0", have: "26.0")
+    #expect(updater.phase == .offered(.init(release: newer, refusal: refusal)))
+    // There is nothing to try again.
+    updater.install(library: rig.library)
+    await updater.settle()
+    #expect(rig.said == ["latest", "download", "stage"])
+}
+
+@Test @MainActor func aCheckThatNeverGotToGitHubDoesNotCount() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    rig.failure = .offline("Offline.")
+    let updater = rig.updater()
+    updater.setAutomatic(true)
+    await updater.settle()
+    #expect(updater.lastChecked == nil)
+    #expect(rig.updater().isDue)
+    // One that GitHub answered does, whatever the answer.
+    rig.failure = .rateLimited
+    let answered = rig.updater()
+    answered.checkIfDue()
+    await answered.settle()
+    #expect(answered.lastChecked == rig.date)
+    #expect(!answered.isDue)
+}
+
 @Test @MainActor func aDownloadCanBeCancelled() async throws {
     let rig = try Rig()
     defer { rig.close() }
@@ -1119,13 +1150,13 @@ func thePublishedReleasePassesAndReplacesAnOlderCopy() throws {
     let installed = try fakeApp(in: applications, version: "0.4.0")
     try adHoc(installed)
 
-    func stage(_ wanted: AppExpectation) throws -> UpdateInstallation.Staged {
+    func stage(_ wanted: AppExpectation, image: URL = dmg) throws -> UpdateInstallation.Staged {
         let workspace = folder.appendingPathComponent("workspace-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         var installation = UpdateInstallation(app: installed, expected: wanted, workspace: workspace)
         installation.dispose = { try? FileManager.default.removeItem(at: $0) }
-        return try installation.stage(dmg)
+        return try installation.stage(image)
     }
 
     // Everything that must turn it down does.
@@ -1141,8 +1172,18 @@ func thePublishedReleasePassesAndReplacesAnOlderCopy() throws {
     refused(.notNewer) { $0.newerThan = version("0.6.0") }
     refused(.needsNewerMacOS(version: "0.5.0", needed: "26.0", have: "15.0")) { $0.system = version("15.0") }
 
+    // An image changed by a byte is turned down before it is mounted.
+    let broken = folder.appendingPathComponent("broken.dmg")
+    var bytes = try Data(contentsOf: dmg)
+    bytes[bytes.count / 2] ^= 0xff
+    try bytes.write(to: broken)
+    #expect { try stage(version050, image: broken).discard() } throws: { isInvalidSignature($0) }
+
     // As it is, it passes: signature, developer, notarization and version.
     let staged = try stage(version050)
+    var another = version050
+    another.team = "AAAAAAAAAA"
+    #expect(throws: UpdateError.wrongDeveloper) { try AppCheck.app(staged.app, another) }
 
     // Changed by a byte, it does not. The copy is changed under a name that does not make it an app.
     let plain = folder.appendingPathComponent("changed")
