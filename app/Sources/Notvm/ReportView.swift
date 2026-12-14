@@ -138,7 +138,10 @@ struct ReportView: View {
             Button("Open an Issue on GitHub") { openIssue(made) }
                 .disabled(working || made.issue == nil)
         } else if bug {
+            // With Command, so that it is not the sheet's default button: that takes Return even from an editor, and
+            // Return in What happened? starts a new line.
             Button("Make Report", action: make)
+                .keyboardShortcut(.return, modifiers: .command)
                 .disabled(working)
         } else {
             Button("Save Report…", action: save)
@@ -154,7 +157,6 @@ struct ReportView: View {
                 // Its name above it: beside it, as a form has it, what is written would be set against the far edge.
                 VStack(alignment: .leading, spacing: 6) {
                     Text("What happened?").accessibilityHidden(true)
-                    // An editor, not a field: Return in a field would press the sheet's button and make the report.
                     TextEditor(text: $what)
                         .font(.body)
                         .scrollContentBackground(.hidden)
