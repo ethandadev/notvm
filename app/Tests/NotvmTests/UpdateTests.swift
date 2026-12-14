@@ -736,7 +736,7 @@ private struct Bad: Error {}
     let marker = folder.appendingPathComponent("opened $(touch nothing) 'and' \"more\"")
     let app = Process()
     app.executableURL = URL(fileURLWithPath: "/bin/sleep")
-    app.arguments = ["1"]
+    app.arguments = ["5"] // long enough that a busy runner still looks before it ends
     try app.run()
     let shell = try Relaunch.after(app.processIdentifier, run: ["/usr/bin/touch", marker.path])
     try await Task.sleep(for: .milliseconds(300))
