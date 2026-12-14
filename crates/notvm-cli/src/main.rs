@@ -101,6 +101,7 @@ struct Args {
     /// Give memory the guest frees back to the Mac.
     balloon: bool,
     timings: bool,
+    verbose: bool,
     screen: Option<(u32, u32)>,
     /// The dots per inch the screen says it has.
     dpi: Option<u32>,
@@ -153,15 +154,52 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
+fn yes_no(on: bool) -> &'static str {
+    if on {
+        "yes"
+    } else {
+        "no"
+    }
+}
+
+/// The debug log's first line: what the machine is made of, with no name or path in it.
+fn log_start(args: &Args) {
+    notvm_core::debug!(
+        "start",
+        "notvm {}, cpus {}, memory {} MiB, screen {}, firmware {}, TPM {}, secure boot {}, network {}, USB {}, \
+         audio {}, 3D {}, balloon {}, disposable {}, stealth {}, window {}, forwarded ports {}",
+        env!("NOTVM_VERSION"),
+        args.cpus,
+        args.mem_mb,
+        args.screen.map_or("none".to_string(), |(width, height)| format!("{width}x{height}")),
+        yes_no(args.firmware.is_some()),
+        yes_no(args.firmware.is_some() && args.tpm),
+        yes_no(args.secure_boot),
+        match (args.net, args.usb_nic) {
+            (false, _) => "none",
+            (true, true) => "usb",
+            (true, false) => "intel",
+        },
+        yes_no(args.usb),
+        yes_no(args.audio),
+        yes_no(args.gpu),
+        yes_no(args.balloon),
+        yes_no(args.disposable),
+        yes_no(args.stealth.is_some()),
+        yes_no(args.window),
+        args.forwards.len(),
+    );
+}
+
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
     eprintln!("       notvm ps");
     eprintln!("       notvm --version");
     eprintln!(
-        "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|replug|type|key|move|click|screenshot …"
+        "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|replug|log|type|key|move|click|screenshot …"
     );
 }
 
@@ -319,6 +357,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         gpu: false,
         balloon: false,
         timings: false,
+        verbose: false,
         screen: None,
         dpi: None,
         screenshot: None,
@@ -401,6 +440,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--usb-image" => a.usb_images.push(val()),
             "--pcap" => a.pcap = Some(val()),
             "--timings" => a.timings = true,
+            "--verbose" => a.verbose = true,
             "--dpi" => {
                 a.dpi = Some(val().parse().unwrap_or_else(|_| {
                     eprintln!("notvm: --dpi needs a number");
@@ -600,6 +640,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         _ => {}
     }
     let args = parse_args(arguments);
+    // Before the supervisor, whose own lines it covers too.
+    notvm_core::log::set_debug(args.verbose || notvm_core::log::wanted(std::env::var("NOTVM_LOG").ok().as_deref()));
     if !(1..=64).contains(&args.cpus) {
         return Err("--cpus takes 1 to 64".into());
     }
@@ -618,12 +660,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Only the arguments, as given: nothing of the environment.
     let disk = args.disk.as_deref().map(std::path::Path::new);
     notvm_core::crash::install(env!("NOTVM_VERSION"), disk, std::env::args().collect());
+    log_start(&args);
     // Before any thread that does the machine's work starts, so that each starts on the right cores.
     notvm_core::cores::configure(args.cores, args.background, args.battery_saver);
     if args.battery_saver {
         notvm_core::cores::watch_battery();
     }
-    notvm_core::timing::init(args.timings);
+    notvm_core::timing::init(args.timings || notvm_core::log::enabled());
     let kernel = if args.kernel.is_empty() { Vec::new() } else { std::fs::read(&args.kernel)? };
     let initrd = args.initrd.as_ref().map(std::fs::read).transpose()?;
 
@@ -1113,6 +1156,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("notvm: no control socket: {e}");
         }
     }
+    notvm_core::debug!(
+        "devices",
+        "NVMe disks {}, USB drives {}, shared folder {}, clipboard helper {}, printing {}",
+        usize::from(args.disk.is_some()) + usize::from(args.second_disk.is_some()),
+        if args.usb { args.usb_images.len() } else { 0 },
+        yes_no(args.share.is_some() || web_share.is_some()),
+        yes_no(helper.is_some()),
+        yes_no(printing.is_some()),
+    );
     if let Some(fb) = screen.filter(|_| args.window) {
         // The window needs the main thread; the VM gets its own.
         let cpus = args.cpus;
@@ -1200,7 +1252,16 @@ impl Suspender {
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err("the machine is already being suspended".into());
         }
+        notvm_core::debug!("suspend", "saving");
+        let began = std::time::Instant::now();
         let done = self.write_down(machine);
+        match &done {
+            Ok(()) => notvm_core::debug!("suspend", "saved in {} ms", began.elapsed().as_millis()),
+            // What went wrong may name the file beside the disk.
+            Err(e) => {
+                notvm_core::debug!("suspend", "not saved: {}", e.replace(&self.disk.display().to_string(), "<disk>"))
+            }
+        }
         if done.is_err() {
             self.busy.store(false, Ordering::SeqCst);
         }
@@ -1283,6 +1344,10 @@ fn actions(
                 nat.forward(host, guest).map_err(|e| format!("cannot forward port {host}: {e}"))?;
             }
             Request::Replug => cable.as_ref().ok_or("this machine has no Intel network card")?.replug(),
+            Request::Log(on) => {
+                notvm_core::log::set_debug(on);
+                notvm_core::debug!("ctl", "the debug log is on");
+            }
             Request::Send(path) => {
                 helper.as_ref().ok_or("this machine was not started with --helper")?.give(&path)?;
             }

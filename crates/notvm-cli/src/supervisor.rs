@@ -101,6 +101,7 @@ fn supervise(mut vmm: impl FnMut() -> i32) -> i32 {
         if code != RESET_EXIT_CODE {
             return code;
         }
+        notvm_core::debug!("supervisor", "the machine reset; starting it again");
         // Give the kernel a moment to finish releasing the previous VM.
         std::thread::sleep(Duration::from_secs(1));
     }

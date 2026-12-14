@@ -608,6 +608,7 @@ name = "notvm-net"
 version = "0.5.0"
 dependencies = [
  "libc",
+ "notvm-core",
  "objc2 0.6.5",
 ]
 

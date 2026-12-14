@@ -32,7 +32,7 @@ fn name_of(path: &[u8]) -> String {
     format!("{hash:016x}.sock")
 }
 
-fn socket_of(disk: &Path) -> io::Result<PathBuf> {
+pub(crate) fn socket_of(disk: &Path) -> io::Result<PathBuf> {
     let real = fs::canonicalize(disk)?;
     Ok(directory()?.join(name_of(real.as_os_str().as_encoded_bytes())))
 }
@@ -69,6 +69,8 @@ pub enum Request {
     Forward(u16, u16),
     /// Take the network cable out for a moment and put it back.
     Replug,
+    /// Turn the debug log on or off.
+    Log(bool),
     /// Put the pointer at a place on the screen.
     Move {
         x: u32,
@@ -106,6 +108,7 @@ fn parse(line: &str) -> Option<Request> {
         "suspend" if rest.is_empty() => Request::Suspend,
         "replug" if rest.is_empty() => Request::Replug,
         "immersive" if rest == "on" || rest == "off" => Request::Immersive(rest == "on"),
+        "log" if rest == "debug" || rest == "normal" => Request::Log(rest == "debug"),
         "resize" => {
             let (width, height) = size(rest)?;
             Request::Resize(width, height)
@@ -197,7 +200,15 @@ fn answer(stream: UnixStream, disk: &Path, actions: &Actions) -> io::Result<()> 
         let state = if (actions.paused)() { "paused" } else { "running" };
         return writeln!(out, "{state} {} {}", std::process::id(), disk.display());
     }
-    match parse(line) {
+    let request = parse(line);
+    match &request {
+        // The app asks for the picture every other second while it shows it, which would push all else out of the log.
+        Some(Request::Screenshot { .. }) => {}
+        // Only the verb: what follows may be typed text, or a path.
+        Some(_) => notvm_core::debug!("ctl", "{}", line.split(' ').next().unwrap_or_default()),
+        None => notvm_core::debug!("ctl", "an unknown request"),
+    }
+    match request {
         // Answered first: there is no one left to answer afterwards.
         Some(Request::Stop) => {
             writeln!(out, "ok")?;
@@ -218,7 +229,7 @@ fn size(text: &str) -> Option<(u32, u32)> {
     Some((width.parse().ok()?, height.parse().ok()?))
 }
 
-fn ask(socket: &Path, request: &str) -> io::Result<String> {
+pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
     let mut stream = UnixStream::connect(socket)?;
     // Suspending writes the whole of the machine's memory before it answers.
     let patience = if request == "suspend" { 600 } else { 10 };
@@ -258,10 +269,11 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
        notvm ctl <disk> click|doubleclick|rightclick <x> <y>
        notvm ctl <disk> screenshot <file.png> [<widest>]
        notvm ctl <disk> send <file>                          (needs --helper)
-       notvm ctl <disk> immersive on|off";
+       notvm ctl <disk> immersive on|off
+       notvm ctl <disk> log debug|normal";
 
 /// The line to send for the words after `notvm ctl <disk>`.
-fn line_for(words: &[String]) -> Option<String> {
+pub(crate) fn line_for(words: &[String]) -> Option<String> {
     let line = match words {
         [verb, text @ ..] if verb == "type" && !text.is_empty() => format!("type {}", escape(&text.join(" "))),
         [verb, file, rest @ ..] if verb == "screenshot" && rest.len() <= 1 => {
@@ -313,6 +325,10 @@ mod tests {
         assert_eq!(parse("resize 800x600"), Some(Request::Resize(800, 600)));
         assert_eq!(parse("forward 8080:80"), Some(Request::Forward(8080, 80)));
         assert_eq!(parse("replug"), Some(Request::Replug));
+        assert_eq!(parse("log debug"), Some(Request::Log(true)));
+        assert_eq!(parse("log normal"), Some(Request::Log(false)));
+        let words = ["log".to_string(), "debug".to_string()];
+        assert_eq!(line_for(&words).as_deref(), Some("log debug"));
         assert_eq!(
             parse("screenshot 400 /tmp/a b.png"),
             Some(Request::Screenshot { path: "/tmp/a b.png".into(), width: Some(400) })
@@ -328,6 +344,8 @@ mod tests {
             "forward 0:80",
             "forward 80",
             "forward 70000:1",
+            "log",
+            "log loud",
         ] {
             assert_eq!(parse(wrong), None, "{wrong}");
         }

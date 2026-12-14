@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 libc.workspace = true
+notvm-core.workspace = true
 objc2 = "0.6"
 
 [lints.rust]

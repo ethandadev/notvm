@@ -9,6 +9,7 @@ pub mod debug;
 pub mod emulate;
 pub mod fb;
 pub mod fdt;
+pub mod log;
 pub mod machine;
 pub mod mem;
 pub mod pause;

@@ -790,6 +790,7 @@ impl Nat {
         r[20..24].copy_from_slice(&lan.gateway.octets()); // siaddr
         r[28..44].copy_from_slice(&d[28..44]); // chaddr
         r[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
+        notvm_core::debug_limited!(5, "net", "DHCP: answered");
         let opt = |r: &mut Vec<u8>, code: u8, val: &[u8]| {
             r.push(code);
             r.push(val.len() as u8);
@@ -1033,7 +1034,13 @@ impl Nat {
                     }
                     s
                 }
-                _ => {
+                refused => {
+                    // The port and why, never where to.
+                    let why = match &refused {
+                        Some(Err(e)) => e.kind().to_string(),
+                        _ => "not allowed".to_string(),
+                    };
+                    notvm_core::debug_limited!(20, "net", "no TCP connection to port {}: {why}", key.2);
                     let g_next = flow.st.lock().unwrap().g_next;
                     me.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);
                     me.0.tcp.lock().unwrap().remove(&key);

@@ -160,6 +160,9 @@ impl Machine {
 
     /// Hold every processor still. Devices keep answering the host, and the screen keeps its picture.
     pub fn pause(&self) {
+        if !self.pause.is_held_by(pause::USER) {
+            crate::debug!("machine", "paused");
+        }
         // SAFETY: always succeeds.
         self.pause.hold(unsafe { mach_absolute_time() });
         for &id in self.vcpus.lock().unwrap().iter() {
@@ -170,6 +173,9 @@ impl Machine {
     pub fn resume(&self) {
         if self.suspending.load(Ordering::Acquire) {
             return;
+        }
+        if self.pause.is_held_by(pause::USER) {
+            crate::debug!("machine", "resumed");
         }
         // SAFETY: always succeeds.
         self.pause.release(unsafe { mach_absolute_time() });
@@ -609,7 +615,14 @@ impl Machine {
         let func = get(0) & 0xffff_ffff;
         let ret = match func {
             PSCI_VERSION => 0x0001_0000, // 1.0
-            PSCI_CPU_ON_32 | PSCI_CPU_ON_64 => self.cpu_on((get(1) & 0xff) as usize, get(2), get(3)),
+            PSCI_CPU_ON_32 | PSCI_CPU_ON_64 => {
+                let cpu = (get(1) & 0xff) as usize;
+                let done = self.cpu_on(cpu, get(2), get(3));
+                if done == PSCI_SUCCESS {
+                    crate::debug!("psci", "cpu {cpu} on");
+                }
+                done
+            }
             // 0 = on, 1 = off. A core is off exactly while it waits for CPU_ON.
             PSCI_AFFINITY_INFO_64 => match self.starters.lock().unwrap().get((get(1) & 0xff) as usize) {
                 Some(slot) => u64::from(slot.is_some()),
@@ -647,12 +660,16 @@ impl Machine {
                 return false;
             }
             PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET => {
+                crate::debug!("psci", "system {}", if func == PSCI_SYSTEM_RESET { "reset" } else { "off" });
                 self.print_stats();
                 self.end();
                 // Either way the process ends; the exit code tells the supervisor whether to start a new VM.
                 std::process::exit(if func == PSCI_SYSTEM_RESET { RESET_EXIT_CODE } else { 0 });
             }
-            _ => PSCI_NOT_SUPPORTED,
+            _ => {
+                crate::debug_limited!(10, "psci", "a call notvm does not have: {func:#x}");
+                PSCI_NOT_SUPPORTED
+            }
         };
         vcpu.set_reg(HV_REG_X0, ret).unwrap();
         false
