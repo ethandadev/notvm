@@ -37,6 +37,9 @@ const PSCI_ALREADY_ON: u64 = -4i64 as u64;
 /// Process exit status meaning "the guest asked for a reset".
 pub const RESET_EXIT_CODE: i32 = 64;
 
+/// The same from a process whose debug log is on, so that the next one has it on too.
+pub const RESET_DEBUG_EXIT_CODE: i32 = 65;
+
 /// How a processor's thread is told to begin.
 enum Start {
     /// As PSCI's CPU_ON does: at an address, with one argument.
@@ -664,7 +667,8 @@ impl Machine {
                 self.print_stats();
                 self.end();
                 // Either way the process ends; the exit code tells the supervisor whether to start a new VM.
-                std::process::exit(if func == PSCI_SYSTEM_RESET { RESET_EXIT_CODE } else { 0 });
+                let reset = if crate::log::enabled() { RESET_DEBUG_EXIT_CODE } else { RESET_EXIT_CODE };
+                std::process::exit(if func == PSCI_SYSTEM_RESET { reset } else { 0 });
             }
             _ => {
                 crate::debug_limited!(10, "psci", "a call notvm does not have: {func:#x}");

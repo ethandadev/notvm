@@ -8,7 +8,7 @@
 //! It also holds the disk open and locked, so that nothing else can take it while the guest reboots, and the copy
 //! that a disposable VM runs on, which has to outlive those reboots.
 
-use notvm_core::machine::RESET_EXIT_CODE;
+use notvm_core::machine::{RESET_DEBUG_EXIT_CODE, RESET_EXIT_CODE};
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -18,6 +18,10 @@ use std::time::Duration;
 
 /// Set for the child to the supervisor's process id.
 const VMM_ENV: &str = "NOTVM_VMM";
+
+/// Set for a child that follows a reset: "debug" or "normal", as the log of the one before it was when it ended. It
+/// counts over how notvm was started, since the log can be switched while a machine runs.
+const DEBUG_ENV: &str = "NOTVM_DEBUG_CARRIED";
 
 /// Set for the child to the descriptor of the disk it runs on.
 const DISK_ENV: &str = "NOTVM_DISK_FD";
@@ -60,6 +64,9 @@ pub fn enter(disk: Option<&Path>, disposable: bool) {
     let parent = unsafe { libc::getppid() };
     if std::env::var(VMM_ENV).ok().and_then(|v| v.parse().ok()) == Some(parent) {
         exit_with(parent);
+        if let Ok(level) = std::env::var(DEBUG_ENV) {
+            notvm_core::log::set_debug(level == "debug");
+        }
         return;
     }
     let held = disk.map(|disk| {
@@ -73,11 +80,20 @@ pub fn enter(disk: Option<&Path>, disposable: bool) {
             std::process::exit(1);
         })
     });
-    let code = supervise(|| {
+    let code = supervise(|debug| {
+        // The supervisor's own lines follow the switch too.
+        if let Some(on) = debug {
+            notvm_core::log::set_debug(on);
+            notvm_core::debug!("supervisor", "the machine reset; starting it again");
+        }
         // A VMM that writes a crash report says where on the console it shares with this process.
         let status = std::env::current_exe().and_then(|exe| {
             let mut child = Command::new(exe);
             child.args(std::env::args_os().skip(1)).env(VMM_ENV, std::process::id().to_string());
+            match debug {
+                Some(on) => child.env(DEBUG_ENV, if on { "debug" } else { "normal" }),
+                None => child.env_remove(DEBUG_ENV),
+            };
             if let Some(disk) = &held {
                 child.env(DISK_ENV, disk.as_raw_fd().to_string());
             }
@@ -94,14 +110,15 @@ pub fn enter(disk: Option<&Path>, disposable: bool) {
     std::process::exit(code);
 }
 
-/// Run `vmm` again for as long as it reports a guest reset.
-fn supervise(mut vmm: impl FnMut() -> i32) -> i32 {
+/// Run `vmm` again for as long as it reports a guest reset, telling each run after one whether the debug log was on.
+fn supervise(mut vmm: impl FnMut(Option<bool>) -> i32) -> i32 {
+    let mut debug = None;
     loop {
-        let code = vmm();
-        if code != RESET_EXIT_CODE {
-            return code;
-        }
-        notvm_core::debug!("supervisor", "the machine reset; starting it again");
+        debug = Some(match vmm(debug) {
+            RESET_EXIT_CODE => false,
+            RESET_DEBUG_EXIT_CODE => true,
+            code => return code,
+        });
         // Give the kernel a moment to finish releasing the previous VM.
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -125,9 +142,22 @@ mod tests {
     #[test]
     fn restarts_only_on_guest_reset() {
         let mut codes = [RESET_EXIT_CODE, RESET_EXIT_CODE, 0].into_iter();
-        assert_eq!(supervise(|| codes.next().unwrap()), 0);
+        assert_eq!(supervise(|_| codes.next().unwrap()), 0);
         assert!(codes.next().is_none());
-        assert_eq!(supervise(|| 2), 2);
+        assert_eq!(supervise(|_| 2), 2);
+    }
+
+    #[test]
+    fn the_debug_log_stays_as_it_was_through_a_reset() {
+        let mut codes = [RESET_DEBUG_EXIT_CODE, RESET_EXIT_CODE, RESET_DEBUG_EXIT_CODE, 0].into_iter();
+        let mut told = Vec::new();
+        let code = supervise(|debug| {
+            told.push(debug);
+            codes.next().unwrap()
+        });
+        assert_eq!(code, 0);
+        // The first run goes by how notvm was started.
+        assert_eq!(told, [None, Some(true), Some(false), Some(true)]);
     }
 
     #[test]
