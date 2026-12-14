@@ -37,6 +37,8 @@ struct AppSnapshots {
 
     enum MenuSource {
         case menuBar(open: String?)
+        /// The Machine menu of the menu bar, for the selected machine.
+        case machine
         case sidebar(String)
     }
 
@@ -81,13 +83,16 @@ struct AppSnapshots {
 
         func pose(_ name: String, _ pose: Library.Pose) { library.pose(self[name].id, pose) }
 
-        /// As the app tells of a machine that stopped with an error, crash report and all.
-        func crash(_ name: String) {
+        /// As the app tells of a machine that stopped with an error, crash report and all. The alert that says so is
+        /// left out when `alert` is false: a sheet in a window taller than the display is not taken whole.
+        func crash(_ name: String, alert: Bool = true) {
             let machine = self[name]
             library.pose(machine.id, .init(picture: Samples.screen(machine.system), console: Samples.crashConsole,
                                            snapshots: Samples.snapshots))
-            library.problem = String(localized: "\(machine.name) stopped with an error. ")
-                + (Library.reason(in: Samples.crashConsole) ?? "")
+            if alert {
+                library.problem = String(localized: "\(machine.name) stopped with an error. ")
+                    + (Library.reason(in: Samples.crashConsole) ?? "")
+            }
             library.crashReport = Library.crashReports.appendingPathComponent(Samples.crashReport)
         }
     }
@@ -133,11 +138,15 @@ struct AppSnapshots {
                 },
                 Shot(name: "\(prefix)-d-crashed", scene: .tall) { world in
                     world.show("Ubuntu 24.04", tab: tab)
-                    world.crash("Ubuntu 24.04")
+                    world.crash("Ubuntu 24.04", alert: false)
                 },
             ]
         }
         shots += [
+            Shot(name: "19-machine-crashed-alert") { world in
+                world.show("Ubuntu 24.04")
+                world.crash("Ubuntu 24.04")
+            },
             Shot(name: "20-machine-paused") { world in
                 world.show("Windows 11")
                 world.pose("Windows 11", Samples.running(.windows, paused: true))
@@ -169,6 +178,16 @@ struct AppSnapshots {
                 world.pose("Ubuntu 24.04", Samples.running(.linux))
             },
             Shot(name: "30-machine-disk-elsewhere", scene: .tall) { world in world.show("Kali (external disk)") },
+            // A machine that has never run: nothing printed, nothing saved.
+            Shot(name: "31-machine-console-empty", scene: .tall) { world in world.show("Windows 11", tab: .console) },
+            Shot(name: "32-machine-snapshots-empty") { world in world.show("Windows 11", tab: .snapshots) },
+            Shot(name: "33-machine-custom-hardware", scene: .tall) { world in
+                world.show("Trying alpine-standard-3.21.2-aarch64", tab: .hardware)
+            },
+            Shot(name: "34-machine-every-name", scene: .tall) { world in
+                world.show("Ubuntu 24.04", tab: .hardware)
+                world.library.asked = .names
+            },
 
             Shot(name: "40-installers") { $0.library.page = .installers },
             Shot(name: "41-installers-under-way") { world in
@@ -276,11 +295,17 @@ struct AppSnapshots {
             },
             Shot(name: "75-problem") { world in
                 world.show("Windows 11")
-                world.library.problem = String(localized: "The disk \(world["Windows 11"].disk) is not there.")
+                let disk = "/Users/sample/Library/Application Support/notvm/Disks/8D41E0B7.img"
+                world.library.problem = String(localized: "The disk \(disk) is not there.")
             },
             Shot(name: "76-command-palette") { world in
                 world.show("Ubuntu 24.04")
                 world.pose("Ubuntu 24.04", Samples.running(.linux))
+                world.library.showingPalette = true
+            },
+            Shot(name: "76-command-palette-no-match") { world in
+                world.show("Ubuntu 24.04")
+                world.library.asked = .palette("teleport")
                 world.library.showingPalette = true
             },
 
@@ -310,6 +335,11 @@ struct AppSnapshots {
             Shot(name: "81-menu-bar-extra", scene: .menu(.menuBar(open: "Ubuntu 24.04"))) { world in
                 world.pose("Ubuntu 24.04", Samples.running(.linux))
                 world.pose("Windows 11", Samples.running(.windows, paused: true))
+            },
+            Shot(name: "81-menu-machine-stopped", scene: .menu(.machine)) { world in world.show("Ubuntu 24.04") },
+            Shot(name: "81-menu-machine-running", scene: .menu(.machine)) { world in
+                world.show("Ubuntu 24.04")
+                world.pose("Ubuntu 24.04", Samples.running(.linux))
             },
             Shot(name: "82-sidebar-menu-stopped", scene: .menu(.sidebar("Windows 11"))),
             Shot(name: "83-sidebar-menu-running", scene: .menu(.sidebar("Ubuntu 24.04"))) { world in
@@ -390,6 +420,8 @@ struct AppSnapshots {
             case .menuBar(let name):
                 menu = NSHostingMenu(rootView: MenuBarMenu().environment(world.library))
                 open = name
+            case .machine:
+                menu = NSHostingMenu(rootView: MachineCommands(library: world.library).machineItems)
             case .sidebar(let name):
                 menu = NSHostingMenu(rootView: MachineMenu(machine: world[name]).environment(world.library))
             }
@@ -411,7 +443,7 @@ struct AppSnapshots {
     private func capture(
         _ view: some View, size: CGSize?, scheme: ColorScheme, title: String? = nil
     ) async throws -> CGImage {
-        let host = NSHostingView(rootView: view)
+        let host = NSHostingView(rootView: view.environment(\.controlActiveState, .key).environment(\.appearsActive, true))
         host.sceneBridgingOptions = [.toolbars, .title]
         let style: NSWindow.StyleMask = size == nil
             ? [.titled, .closable] : [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
@@ -428,9 +460,6 @@ struct AppSnapshots {
 
     /// Take `window`, kept beneath the desktop picture, as the Mac draws it.
     private func take(_ window: NSWindow) async throws -> CGImage {
-        // An alert's window is AppKit's own; it becomes one that is never pulled onto a display too (no stored properties
-        // are added, so the change of class is safe).
-        if !(window is OffDisplayWindow) { object_setClass(window, OffDisplayWindow.self) }
         window.animationBehavior = .none
         // It sits on the main display but beneath the desktop picture, where the user never sees it and the screen
         // recorder still can, and never takes the keyboard or the mouse.
@@ -541,7 +570,7 @@ private struct MenuPicture: View {
                 let flags = item.keyEquivalentModifierMask
                 shortcut = (flags.contains(.control) ? "⌃" : "") + (flags.contains(.option) ? "⌥" : "")
                     + (flags.contains(.shift) ? "⇧" : "") + (flags.contains(.command) ? "⌘" : "")
-                    + item.keyEquivalent.uppercased()
+                    + (item.keyEquivalent == "\r" ? "↩" : item.keyEquivalent.uppercased())
             }
             return Row(id: index, title: item.title, enabled: item.isEnabled, separator: item.isSeparatorItem,
                        submenu: item.submenu != nil, shortcut: shortcut)
@@ -690,12 +719,19 @@ enum Samples {
 
         [ 4127.338810] watchdog: BUG: soft lockup - CPU#2 stuck for 26s! [kworker/2:1:1187]
         notvm: the machine stopped: the processor raised an exception notvm cannot handle (EC 0x18 at 0xffff80008123a5f4)
-        [notvm] a crash report is in \(Library.crashReports.path)/\(crashReport)
+        [notvm] a crash report is in /Users/sample/Library/Logs/notvm/\(crashReport)
         """
 }
 
-/// A window that is never pulled back onto a display: AppKit moves a titled window onto a screen when it is ordered in
-/// or moved, which put the snapshot windows in front of the user. This one stays where it is put.
+/// A window that keeps the size and place it is given: AppKit moves and shrinks a titled window to fit the display when it
+/// is ordered in, which would cut a picture of a whole page short. What keeps it out of sight is its level, in `take`.
 final class OffDisplayWindow: NSWindow {
+    // Drawn as the window in use, as the user would have it: AppKit asks the window these before it colours its buttons
+    // and the prominent button. They only answer how to draw; the app is never brought to the front and no key reaches it.
+    // The names are AppKit's own and private; were they to go, the pictures would show the window at rest.
+    @objc(_hasKeyAppearance) func hasKeyLook() -> Bool { true }
+    @objc(_hasMainAppearance) func hasMainLook() -> Bool { true }
+    @objc(_hasActiveAppearance) func hasActiveLook() -> Bool { true }
+    @objc(_hasActiveControls) func hasActiveControlsLook() -> Bool { true }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
