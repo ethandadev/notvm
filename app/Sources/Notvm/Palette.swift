@@ -51,17 +51,22 @@ struct CommandPalette: View {
     var body: some View {
         let all = commands
         let shown = PaletteSearch.matches(query, in: all.map(\.title)).map { all[$0] }
+        // What Return would do now.
+        let current = shown.indices.contains(chosen) ? shown[chosen].title : nil
         ZStack(alignment: .top) {
+            // Over the toolbar too, so that the whole window steps back.
             Color.black.opacity(0.12)
                 .contentShape(.rect)
                 .onTapGesture { close() }
                 .accessibilityHidden(true)
+                .ignoresSafeArea()
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                    TextField("Do anything", text: $query)
+                    TextField("Search actions and machines", text: $query)
                         .textFieldStyle(.plain)
                         .focused($typing)
+                        .accessibilityHint(current.map { Text("Return chooses “\($0)”.") } ?? Text("No matches"))
                         .onSubmit { run(shown) }
                         .onKeyPress(.downArrow) { move(1, among: shown.count) }
                         .onKeyPress(.upArrow) { move(-1, among: shown.count) }
@@ -74,7 +79,7 @@ struct CommandPalette: View {
                 .padding(16)
                 Divider()
                 if shown.isEmpty {
-                    Text("Nothing is called that.")
+                    Text("No matches")
                         .foregroundStyle(.secondary)
                         .padding(24)
                 } else {
@@ -93,6 +98,10 @@ struct CommandPalette: View {
             if case .palette(let words) = library.asked { query = words }
         }
         .onChange(of: query) { chosen = 0 }
+        // The focus stays in the field while the arrows move the choice, so VoiceOver is told what is chosen.
+        .onChange(of: current) { _, title in
+            AccessibilityNotification.Announcement(title ?? String(localized: "No matches")).post()
+        }
         .onExitCommand { close() }
         .accessibilityAddTraits(.isModal)
     }
@@ -167,7 +176,7 @@ struct CommandPalette: View {
             let name = machine.name
             if library.running.contains(id) {
                 let paused = library.statuses[id]?.paused == true
-                add("window", String(localized: "Show \(name)"), "macwindow") { library.showWindow(of: id) }
+                add("window", String(localized: "Show \(name)’s Window"), "macwindow") { library.showWindow(of: id) }
                 if machine.hasControls {
                     add("pause", paused ? String(localized: "Resume \(name)") : String(localized: "Pause \(name)"),
                         paused ? "play.fill" : "pause.fill") { library.togglePause(id) }
@@ -179,10 +188,10 @@ struct CommandPalette: View {
                 add("stop", String(localized: "Force Stop \(name)…"), "xmark.octagon") { library.stopping = id }
                 if machine.hasControls {
                     if !paused {
-                        add("immersive", String(localized: "Fill the Display with \(name)"),
+                        add("immersive", String(localized: "Enter Immersive Mode for \(name)"),
                             "arrow.up.left.and.arrow.down.right") { library.enterImmersive(id) }
                     }
-                    add("screenshot", String(localized: "Copy a Picture of \(name)"), "doc.on.doc") {
+                    add("screenshot", String(localized: "Copy Screenshot of \(name)"), "doc.on.doc") {
                         library.copyScreenshot(of: id)
                     }
                 }
@@ -199,7 +208,7 @@ struct CommandPalette: View {
                     add("duplicate", String(localized: "Duplicate \(name)"), "plus.square.on.square", duplicate)
                 }
             }
-            add("open", String(localized: "Open \(name)"), symbol(machine.system)) { library.page = .machine(id) }
+            add("open", String(localized: "Go to \(name)"), symbol(machine.system)) { library.page = .machine(id) }
         }
         func app(_ verb: String, _ title: String, _ symbol: String, _ run: @escaping @MainActor () -> Void) {
             commands.append(Command(id: verb, title: title, symbol: symbol, run: run))
