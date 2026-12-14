@@ -663,3 +663,14 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(Bluetooth.peripheralSymbol(minor: 0x02) == "gamecontroller")
     #expect(Bluetooth.peripheralSymbol(minor: 0x00) == "keyboard")
 }
+
+@Test func aShortcutIsSpokenByTheNamesOfItsKeys() {
+    #expect(Shortcut(text: "ctrl+option+return").spoken == "Control Option Return")
+    #expect(Shortcut(text: "ctrl+cmd+f5").spoken == "Control Command F5")
+}
+
+@Test func aMacMachineHasNoSnapshotsOrAdvancedPart() {
+    let mac = Machine(name: "m", system: .macos, disk: "/dev/null")
+    #expect(MachineTab.tabs(for: mac) == [.general, .hardware, .display, .console])
+    #expect(MachineTab.tabs(for: Machine(name: "l", system: .linux, disk: "/dev/null")) == MachineTab.allCases)
+}

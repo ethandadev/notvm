@@ -37,6 +37,8 @@ struct AppSnapshots {
 
     enum MenuSource {
         case menuBar(open: String?)
+        /// What the app adds to the View menu.
+        case view
         /// The Machine menu of the menu bar, for the selected machine.
         case machine
         case sidebar(String)
@@ -353,6 +355,8 @@ struct AppSnapshots {
                 world.pose("Windows 11", Samples.running(.windows, paused: true))
             },
             Shot(name: "81-menu-machine-stopped", scene: .menu(.machine)) { world in world.show("Ubuntu 24.04") },
+            Shot(name: "81-menu-view", scene: .menu(.view)) { world in world.show("Ubuntu 24.04", tab: .snapshots) },
+            Shot(name: "81-menu-view-macos", scene: .menu(.view)) { world in world.show("macOS Tahoe") },
             Shot(name: "81-menu-machine-running", scene: .menu(.machine)) { world in
                 world.show("Ubuntu 24.04")
                 world.pose("Ubuntu 24.04", Samples.running(.linux))
@@ -441,6 +445,8 @@ struct AppSnapshots {
             case .menuBar(let name):
                 menu = NSHostingMenu(rootView: MenuBarMenu().environment(world.library))
                 open = name
+            case .view:
+                menu = NSHostingMenu(rootView: ViewMenuItems(library: world.library).defaultAppStorage(world.store))
             case .machine:
                 menu = NSHostingMenu(rootView: MachineCommands(library: world.library).machineItems)
             case .sidebar(let name):
@@ -529,6 +535,7 @@ private struct MenuPicture: View {
         let separator: Bool
         let submenu: Bool
         let shortcut: String
+        let checked: Bool
     }
 
     let menu: NSMenu
@@ -561,6 +568,9 @@ private struct MenuPicture: View {
                 } else {
                     let lit = highlighted.map { row.title.hasPrefix($0) } == true
                     HStack {
+                        if rows.contains(where: \.checked) {
+                            Image(systemName: "checkmark").font(.caption.bold()).opacity(row.checked ? 1 : 0)
+                        }
                         Text(row.title)
                         Spacer(minLength: 24)
                         Text(row.shortcut).foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
@@ -595,7 +605,7 @@ private struct MenuPicture: View {
                     + (item.keyEquivalent == "\r" ? "↩" : item.keyEquivalent.uppercased())
             }
             return Row(id: index, title: item.title, enabled: item.isEnabled, separator: item.isSeparatorItem,
-                       submenu: item.submenu != nil, shortcut: shortcut)
+                       submenu: item.submenu != nil, shortcut: shortcut, checked: item.state == .on)
         }
     }
 }

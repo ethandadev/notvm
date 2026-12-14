@@ -20,7 +20,10 @@ struct NotvmApp: App {
                 .onOpenURL { url in if let link = MachineLink(url) { library.follow(link) } }
         }
         .defaultSize(width: 940, height: 660)
-        .commands { MachineCommands(library: library) }
+        .commands {
+            SidebarCommands()
+            MachineCommands(library: library)
+        }
 
         SwiftUI.Settings { SettingsView().environment(library) }
 
@@ -149,11 +152,8 @@ struct MachineCommands: Commands {
             }
         }
         CommandGroup(before: .toolbar) {
-            Button("Command Palette…") {
-                openWindow(id: "main")
-                withAnimation(.flow) { library.showingPalette.toggle() }
-            }
-            .keyboardShortcut("k")
+            ViewMenuItems(library: library)
+            Divider()
         }
         CommandGroup(replacing: .newItem) {
             Button("New Machine…") {
@@ -229,6 +229,33 @@ struct MachineCommands: Commands {
             library.removing = selected
         }
         .disabled(selected == nil || running || busy)
+    }
+}
+
+/// What the View menu has of the app's own: the parts of the selected machine's page, and the command palette.
+struct ViewMenuItems: View {
+    let library: Library
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("machineTab") private var tab = MachineTab.general
+
+    var body: some View {
+        let parts = library.selected.map { MachineTab.tabs(for: $0) } ?? []
+        // A machine without the part last looked at shows General, as its page does.
+        let shown = parts.contains(tab) ? tab : .general
+        ForEach(Array(MachineTab.allCases.enumerated()), id: \.element) { place, part in
+            Toggle(part.title, isOn: Binding(get: { parts.contains(part) && shown == part }, set: { _ in
+                openWindow(id: "main")
+                tab = part
+            }))
+            .keyboardShortcut(KeyEquivalent(Character("\(place + 1)")))
+            .disabled(!parts.contains(part))
+        }
+        Divider()
+        Button("Command Palette…") {
+            openWindow(id: "main")
+            withAnimation(.flow) { library.showingPalette.toggle() }
+        }
+        .keyboardShortcut("k")
     }
 }
 

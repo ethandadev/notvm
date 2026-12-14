@@ -10,6 +10,11 @@ enum MachineTab: String, CaseIterable, Identifiable {
     case advanced = "Advanced"
     var id: String { rawValue }
     var title: LocalizedStringKey { LocalizedStringKey(rawValue) }
+
+    /// The parts the page of `machine` has. Snapshots and the developer options are notvm's own engine's.
+    static func tabs(for machine: Machine) -> [MachineTab] {
+        machine.system == .macos ? [.general, .hardware, .display, .console] : allCases
+    }
 }
 
 struct MachineView: View {
@@ -35,10 +40,7 @@ struct MachineView: View {
     private let cores = ProcessInfo.processInfo.processorCount
     private let memory = Int(ProcessInfo.processInfo.physicalMemory >> 30)
 
-    /// Snapshots and the developer options are notvm's own engine's.
-    private var tabs: [MachineTab] {
-        machine.system == .macos ? [.general, .hardware, .display, .console] : MachineTab.allCases
-    }
+    private var tabs: [MachineTab] { MachineTab.tabs(for: machine) }
 
     var body: some View {
         VStack(spacing: 0) {
