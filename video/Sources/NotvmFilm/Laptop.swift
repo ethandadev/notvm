@@ -1,22 +1,22 @@
 import SwiftUI
+import simd
 
-// The site's 3D laptop (style.css .mac), rebuilt from flat faces: a lid with a screen and a
-// back, hinged to a deck with keys, a trackpad, two sides and a front edge with the sleep light.
-// Each face is a SwiftUI view in its own coordinates, mapped onto the frame by a homography.
+// The laptop from the site and the app icon, in 3D: a lid with a screen and a back, hinged to a
+// deck with keys and a trackpad, two sides and a front edge with the sleep light. The faces are
+// textured quads posed in camera space and drawn back to front.
 
 struct Pose: Sendable {
-  var lid: Double
-  var pitch: Double
+  var lid: Double          // degrees: -90 shut, 0 upright, positive leans back
+  var pitch: Double        // negative looks down on it
   var yaw: Double
-  var zoom: Double
+  var zoom: Double         // 1 = about 900 px wide
   var cx: Double
-  var cy: Double
-  var persp: Double = 2200
-  var lift: Double = 0     // px, upward
+  var cy: Double           // the hinge
+  var persp: Double = 2600
 
   static func blend(_ a: Pose, _ b: Pose, _ f: Double) -> Pose {
     Pose(lid: mix(a.lid, b.lid, f), pitch: mix(a.pitch, b.pitch, f), yaw: mix(a.yaw, b.yaw, f), zoom: mix(a.zoom, b.zoom, f),
-         cx: mix(a.cx, b.cx, f), cy: mix(a.cy, b.cy, f), persp: mix(a.persp, b.persp, f), lift: mix(a.lift, b.lift, f))
+         cx: mix(a.cx, b.cx, f), cy: mix(a.cy, b.cy, f), persp: mix(a.persp, b.persp, f))
   }
 }
 
@@ -32,27 +32,29 @@ enum Mac {
   static let screenY: Double = 0.019 * H
 }
 
-/// Where everything is for one pose.
+/// Where everything is for one pose. `mirror` reflects the model in the floor under it.
 struct Rig {
   let pose: Pose
   let s: Double
   let cam: Camera
+  let mirror: Bool
 
-  init(_ p: Pose) {
+  init(_ p: Pose, mirror: Bool = false) {
     pose = p
+    self.mirror = mirror
     s = p.zoom * 900 / Mac.L
-    let cy = p.cy - p.lift
-    cam = Camera(d: p.persp, ox: p.cx, oy: cy - 0.32 * Mac.H * s)
+    cam = Camera(d: p.persp, ox: p.cx, oy: p.cy - 0.32 * Mac.H * s)
   }
 
   /// Model space (hinge at the origin) to camera space.
-  @inline(__always) func world(_ m: V3) -> V3 {
+  func world(_ m0: V3) -> V3 {
+    var m = m0
+    if mirror { m.y = 2 * 1.2 * Mac.T - m.y }
     let r = rotX(rotY(m, pose.yaw), pose.pitch)
-    return V3(r.x * s + pose.cx, r.y * s + pose.cy - pose.lift, r.z * s)
+    return V3(r.x * s + pose.cx, r.y * s + pose.cy, r.z * s)
   }
-  @inline(__always) func lidPoint(_ p: V3) -> V3 { let r = rotX(p, pose.lid); return V3(r.x, r.y - Mac.T / 2, r.z) }
+  func lidPoint(_ p: V3) -> V3 { let r = rotX(p, pose.lid); return V3(r.x, r.y - Mac.T / 2, r.z) }
 
-  /// A face from a model-space origin and axes.
   func face(_ o: V3, _ u: V3, _ v: V3) -> Face {
     let wo = world(o)
     return Face(o: wo, u: world(o + u) - wo, v: world(o + v) - wo)
@@ -69,287 +71,117 @@ struct Rig {
   var lidRight: Face { lidFace(V3(Mac.L / 2, -Mac.H, 0), V3(0, 0, -1), V3(0, 1, 0)) }
   var screen: Face { lidFace(V3(-Mac.L / 2 + Mac.screenX, -Mac.H + Mac.screenY, 0), V3(1, 0, 0), V3(0, 1, 0)) }
   var deckTop: Face { face(V3(-Mac.L / 2, 0, 0), V3(1, 0, 0), V3(0, 0, 1)) }
-  var floor: Face { face(V3(-0.57 * Mac.L, 2.4 * Mac.T, 0), V3(1, 0, 0), V3(0, 0, 1)) }
+  var floor: Face { face(V3(-0.57 * Mac.L, 1.2 * Mac.T, -0.08 * Mac.D), V3(1, 0, 0), V3(0, 0, 1)) }
   var edge: Face { face(V3(-0.495 * Mac.L, 0, Mac.D), V3(1, 0, 0), V3(0, 1, 0)) }
   var sideLeft: Face { face(V3(-Mac.L / 2, 0, 0), V3(0, 0, 1), V3(0, 1, 0)) }
   var sideRight: Face { face(V3(Mac.L / 2, 0, 0.976 * Mac.D), V3(0, 0, -1), V3(0, 1, 0)) }
 
-  /// A point on the screen (screen-local px) in frame coordinates.
+  func point(_ f: Face, _ x: Double, _ y: Double) -> CGPoint { cam.project(f.point(x, y)) }
   func screenPoint(_ x: Double, _ y: Double) -> CGPoint { cam.project(screen.point(x, y)) }
+  var sleepLight: CGPoint { point(edge, 0.495 * Mac.L, Mac.T * 0.3) }
+}
 
-  var screenBounds: CGRect {
-    let c = screen.corners(cam, w: Mac.screenW, h: Mac.screenH)
-    let xs = c.map(\.x), ys = c.map(\.y)
-    return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
-  }
-
-  /// Frame position of the sleep light, and how big a local px is there.
-  var sleepLight: CGPoint { cam.project(edge.point(0.495 * Mac.L, Mac.T * 0.25)) }
-
-  /// The top of the lid in frame coordinates (for checking framing).
-  var lidTopY: Double {
-    let c = lidFront.corners(cam, w: Mac.L, h: Mac.H)
-    return min(c[0].y, c[1].y)
-  }
-
-  /// On-frame width of the screen (for choosing a texture size).
-  var screenWidthOnFrame: Double {
-    let a = screenPoint(0, Mac.screenH / 2), b = screenPoint(Mac.screenW, Mac.screenH / 2)
-    return hypot(b.x - a.x, b.y - a.y)
+extension Face {
+  /// The homography from face-local units to the frame.
+  func matrix(_ cam: Camera) -> simd_float3x3 {
+    let p = projection(cam)
+    return simd_float3x3(SIMD3(Float(p.m11), Float(p.m12), Float(p.m13)),
+                         SIMD3(Float(p.m21), Float(p.m22), Float(p.m23)),
+                         SIMD3(Float(p.m31), Float(p.m32), Float(p.m33)))
   }
 }
 
-/// How the laptop is lit and what its lights do.
-struct MacLook {
-  var opacity: Double = 1
-  var blur: CGFloat = 0
-  var sleep: Double = 0          // sleep light, 0...1
-  var tint: Double = 0           // cool finale rim light, 0...1
-  var brightness: Double = 1     // screen
-  var glare = CGPoint(x: 0.3, y: 0.0)   // in screen units 0...1
-  var glareAlpha: Double = 0.16
-  var shadowAlpha: Double = 1
-  var screenRadius: CGFloat = Mac.screenW * 0.01
+/// A laptop to draw: its pose, what its screen shows, and its lights.
+struct MacState {
+  var pose: Pose
+  var screen: ((Canvas) -> Void)? = nil   // draws in screen pixels, 1940 x 1229
+  var brightness = 1.0
+  var sleep = 0.0
+  var glare = 0.11
+  var reflection = 0.0
+  var shadow = 0.0
 }
 
-struct Laptop<ScreenContent: View>: View {
-  let rig: Rig
-  let look: MacLook
-  @ViewBuilder var screen: ScreenContent
-
-  var body: some View {
-    let cam = rig.cam
-    let lidFront = rig.lidFront, lidBack = rig.lidBack
-    let frontFacing = lidFront.facing(cam, w: Mac.L, h: Mac.H)
-    let sideL = rig.sideLeft, sideR = rig.sideRight
-    let edge = rig.edge
-    let lidL = rig.lidLeft, lidR = rig.lidRight
-    let tintColor = Palette.rgb(120, 110, 255)
-    let tint = 0.25 * look.tint
-
-    Layer {
-      // floor shadow
-      FloorShadow(alpha: look.shadowAlpha * (1 - 0.35 * look.tint))
-        .frame(width: 1.14 * Mac.L, height: 1.16 * Mac.D)
-        .projectionEffect(rig.floor.projection(cam))
-      if sideL.facing(cam, w: 0.976 * Mac.D, h: Mac.T) {
-        Metal(colors: [Palette.hex(0xcfd1d9), Palette.hex(0x94969f)], tint: tint, tintColor: tintColor)
-          .frame(width: 0.976 * Mac.D, height: Mac.T).projectionEffect(sideL.projection(cam))
-      }
-      if sideR.facing(cam, w: 0.976 * Mac.D, h: Mac.T) {
-        Metal(colors: [Palette.hex(0xcfd1d9), Palette.hex(0x94969f)], tint: tint, tintColor: tintColor)
-          .frame(width: 0.976 * Mac.D, height: Mac.T).projectionEffect(sideR.projection(cam))
-      }
-      if edge.facing(cam, w: 0.99 * Mac.L, h: Mac.T) {
-        Edge(sleep: look.sleep, tint: tint, tintColor: tintColor)
-          .frame(width: 0.99 * Mac.L, height: Mac.T).projectionEffect(edge.projection(cam))
-      }
-      DeckTop(tint: tint, tintColor: tintColor)
-        .frame(width: Mac.L, height: Mac.D).projectionEffect(rig.deckTop.projection(cam))
-      if lidL.facing(cam, w: Mac.T / 2, h: Mac.H) {
-        Metal(colors: [Palette.hex(0xd6d8df), Palette.hex(0xa9abb5)], tint: tint, tintColor: tintColor, horizontal: true)
-          .frame(width: Mac.T / 2, height: Mac.H).projectionEffect(lidL.projection(cam))
-      }
-      if lidR.facing(cam, w: Mac.T / 2, h: Mac.H) {
-        Metal(colors: [Palette.hex(0xd6d8df), Palette.hex(0xa9abb5)], tint: tint, tintColor: tintColor, horizontal: true)
-          .frame(width: Mac.T / 2, height: Mac.H).projectionEffect(lidR.projection(cam))
-      }
-      if frontFacing {
-        LidFront(look: look) { screen }
-          .frame(width: Mac.L, height: Mac.H).projectionEffect(lidFront.projection(cam))
-      } else {
-        LidBack(tint: tint, tintColor: tintColor)
-          .frame(width: Mac.L, height: Mac.H).projectionEffect(lidBack.projection(cam))
-      }
-      Metal(colors: [Palette.hex(0xc4c6ce), Palette.hex(0xb0b2bb)], tint: tint, tintColor: tintColor)
-        .frame(width: 0.96 * Mac.L, height: Mac.T / 2).projectionEffect(rig.lidTop.projection(cam))
-      if look.sleep > 0.002 {
-        SleepGlow(level: look.sleep).centered(rig.sleepLight.x, rig.sleepLight.y)
+extension Canvas {
+  func laptop(_ s: MacState) {
+    let rig = Rig(s.pose)
+    if s.shadow > 0.001 {
+      group {
+        concat(rig.floor.matrix(rig.cam))
+        let w = CGFloat(1.14 * Mac.L), d = CGFloat(1.16 * Mac.D)
+        scale(1, d / w, about: CGPoint(x: w / 2, y: d / 2))
+        circle(CGPoint(x: w / 2, y: d / 2), w / 2,
+               .radial(CGPoint(x: w / 2, y: d / 2), 0, w / 2, [.black.alpha(0.34 * s.shadow), .black.alpha(0.2 * s.shadow), .black.alpha(0)], [0, 0.55, 1, 1]))
       }
     }
-    .compositingGroup()
-    .blur(radius: look.blur)
-    .opacity(look.opacity)
-  }
-}
-
-struct FloorShadow: View {
-  var alpha: Double
-  var body: some View {
-    EllipticalGradient(stops: [
-      .init(color: .black.opacity(0.3 * alpha), location: 0),
-      .init(color: .black.opacity(0.16 * alpha), location: 0.62),
-      .init(color: .black.opacity(0), location: 1),
-    ], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
-  }
-}
-
-struct Metal: View {
-  var colors: [Color]
-  var tint: Double
-  var tintColor: Color
-  var horizontal = false
-  var body: some View {
-    ZStack {
-      LinearGradient(colors: colors, startPoint: horizontal ? .leading : .top, endPoint: horizontal ? .trailing : .bottom)
-      tintColor.opacity(tint)
+    if s.reflection > 0.001 {
+      let m = Rig(s.pose, mirror: true)
+      let y0 = rig.point(rig.edge, 0.495 * Mac.L, Mac.T * 1.2).y
+      layer(blur: 2.5) {
+        fade = SIMD4(Float(y0), Float(y0 + 210 * s.pose.zoom), Float(s.reflection), 0)
+        macBody(m, s)
+      }
     }
-  }
-}
-
-struct Edge: View {
-  var sleep: Double
-  var tint: Double
-  var tintColor: Color
-  var body: some View {
-    GeometryReader { g in
-      let w = g.size.width, h = g.size.height
-      ZStack(alignment: .topLeading) {
-        UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: w * 0.014, bottomTrailingRadius: w * 0.014, topTrailingRadius: 0)
-          .fill(LinearGradient(stops: [.init(color: Palette.hex(0xf4f5f8), location: 0), .init(color: Palette.hex(0xc4c6ce), location: 0.45), .init(color: Palette.hex(0x92949e), location: 1)], startPoint: .top, endPoint: .bottom))
-        tintColor.opacity(tint)
-        // the scoop under the lid, which is also the sleep light
-        UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: w * 0.14 * 0.4, bottomTrailingRadius: w * 0.14 * 0.4, topTrailingRadius: 0)
-          .fill(Palette.hex(0xa9abb5))
-          .overlay(UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: w * 0.14 * 0.4, bottomTrailingRadius: w * 0.14 * 0.4, topTrailingRadius: 0).fill(Color.white.opacity(sleep)))
-          .frame(width: w * 0.14, height: h * 0.45)
-          .offset(x: w * 0.43)
+    macBody(rig, s)
+    if s.sleep > 0.003 {
+      let p = rig.sleepLight
+      let k = CGFloat(s.pose.zoom)
+      group {
+        additive = true
+        rect(CGRect(x: p.x - 70 * k, y: p.y - 14 * k, width: 140 * k, height: 28 * k), radius: 14 * k,
+             .solid(RGBA.rgb(80, 165, 255, 0.55 * s.sleep)), soft: 15 * k)
+        rect(CGRect(x: p.x - 44 * k, y: p.y - 6 * k, width: 88 * k, height: 12 * k), radius: 6 * k,
+             .solid(.white.alpha(0.85 * s.sleep)), soft: 5 * k)
+        rect(CGRect(x: p.x - 30 * k, y: p.y - 2.5 * k, width: 60 * k, height: 5 * k), radius: 2.5 * k,
+             .solid(.white.alpha(s.sleep)))
       }
     }
   }
-}
 
-/// The halo of the sleep light, drawn facing the viewer.
-struct SleepGlow: View {
-  var level: Double
-  var body: some View {
-    ZStack {
-      Ellipse().fill(Palette.rgb(80, 170, 255, 0.7 * level)).frame(width: 150, height: 46).blur(radius: 15)
-      Ellipse().fill(Color.white.opacity(0.95 * level)).frame(width: 100, height: 18).blur(radius: 7)
-      Capsule().fill(Color.white.opacity(level)).frame(width: 62, height: 5)
-    }
-    .frame(width: 220, height: 120)
-  }
-}
-
-struct DeckTop: View {
-  var tint: Double
-  var tintColor: Color
-  static let rows: [[CGFloat]] = [[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-    [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.6], [1.6, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-    [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.1], [2.6, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.6],
-    [1, 1, 1, 1.3, 5.6, 1.3, 1, 1, 1, 1]]
-
-  var body: some View {
-    GeometryReader { g in
-      let w = g.size.width, h = g.size.height
-      let shape = UnevenRoundedRectangle(topLeadingRadius: w * 0.006, bottomLeadingRadius: w * 0.016, bottomTrailingRadius: w * 0.016, topTrailingRadius: w * 0.006)
-      ZStack(alignment: .topLeading) {
-        shape.fill(LinearGradient(stops: [.init(color: Palette.hex(0xbfc1ca), location: 0), .init(color: Palette.hex(0xe6e7ec), location: 0.3), .init(color: Palette.hex(0xd3d5dc), location: 1)], startPoint: .top, endPoint: .bottom))
-        // hinge
-        UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: w * 0.01, bottomTrailingRadius: w * 0.01, topTrailingRadius: 0)
-          .fill(LinearGradient(colors: [Palette.hex(0x2a2a2e), Palette.hex(0x55565d)], startPoint: .top, endPoint: .bottom))
-          .frame(width: w * 0.74, height: h * 0.022).offset(x: w * 0.13)
-        // keyboard well
-        let kx = w * 0.07, ky = h * 0.06, kw = w * 0.86, kh = h * 0.52
-        let pad = w * 0.01
-        ZStack(alignment: .topLeading) {
-          RoundedRectangle(cornerRadius: w * 0.02 * 0.5).fill(Palette.hex(0x1a1a1d))
-          let rowGap = kh * 0.024
-          let rowH = (kh - 2 * pad - rowGap * 5) / 6
-          ForEach(0..<6, id: \.self) { r in
-            let widths = DeckTop.rows[r]
-            let gap = (kw - 2 * pad) * 0.007
-            let unit = (kw - 2 * pad - gap * CGFloat(widths.count - 1)) / widths.reduce(0, +)
-            ForEach(0..<widths.count, id: \.self) { i in
-              let x0 = pad + widths[0..<i].reduce(0, +) * unit + CGFloat(i) * gap
-              Key(touchID: r == 0 && i == widths.count - 1)
-                .frame(width: widths[i] * unit, height: rowH)
-                .offset(x: x0, y: pad + CGFloat(r) * (rowH + rowGap))
-            }
-          }
-        }
-        .frame(width: kw, height: kh)
-        .offset(x: kx, y: ky)
-        // trackpad
-        RoundedRectangle(cornerRadius: w * 0.012)
-          .fill(LinearGradient(colors: [Palette.hex(0xd9dbe1), Palette.hex(0xd0d2d9)], startPoint: .top, endPoint: .bottom))
-          .overlay(RoundedRectangle(cornerRadius: w * 0.012).strokeBorder(Color.black.opacity(0.16), lineWidth: 3))
-          .insetShadow(RoundedRectangle(cornerRadius: w * 0.012), .white.opacity(0.6), y: 3, blur: 14)
-          .frame(width: w * 0.4, height: h * 0.33).offset(x: w * 0.3, y: h * 0.62)
-        tintColor.opacity(tint).clipShape(shape)
+  private func macBody(_ r: Rig, _ s: MacState) {
+    let cam = r.cam
+    func shows(_ f: Face, _ w: Double, _ h: Double) -> Bool { f.facing(cam, w: w, h: h) != r.mirror }
+    func onFace(_ f: Face, _ body: () -> Void) { group { concat(f.matrix(cam)); body() } }
+    func metal(_ f: Face, _ w: Double, _ h: Double, _ a: UInt32, _ b: UInt32, horizontal: Bool = false) {
+      onFace(f) {
+        rect(CGRect(x: 0, y: 0, width: w, height: h),
+             .linear(.zero, horizontal ? CGPoint(x: w, y: 0) : CGPoint(x: 0, y: h), [.hex(a), .hex(b)]))
       }
     }
-  }
-}
-
-struct Key: View {
-  var touchID: Bool
-  var body: some View {
-    GeometryReader { g in
-      let r = min(g.size.width * 0.12, g.size.height * 0.18)
-      ZStack {
-        RoundedRectangle(cornerRadius: r).fill(LinearGradient(colors: [Palette.hex(0x35353b), Palette.hex(0x232327)], startPoint: .top, endPoint: .bottom))
-        RoundedRectangle(cornerRadius: r).fill(Color.clear)
-          .insetShadow(RoundedRectangle(cornerRadius: r), .white.opacity(0.12), y: 2, blur: 0)
-        if touchID {
-          Circle().strokeBorder(Palette.hex(0x6a6b73), lineWidth: g.size.height * 0.08)
-            .frame(width: g.size.height * 0.62, height: g.size.height * 0.62)
+    let sideL = r.sideLeft, sideR = r.sideRight
+    if shows(sideL, 0.976 * Mac.D, Mac.T) { metal(sideL, 0.976 * Mac.D, Mac.T, 0xcfd1d9, 0x8b8d97) }
+    if shows(sideR, 0.976 * Mac.D, Mac.T) { metal(sideR, 0.976 * Mac.D, Mac.T, 0xcfd1d9, 0x8b8d97) }
+    let edge = r.edge
+    if shows(edge, 0.99 * Mac.L, Mac.T) {
+      onFace(edge) { image(Art.edge.tex, CGRect(x: 0, y: 0, width: 0.99 * Mac.L, height: Mac.T)) }
+    }
+    let deck = r.deckTop
+    if shows(deck, Mac.L, Mac.D) {
+      onFace(deck) { image(Art.deck.tex, CGRect(x: 0, y: 0, width: Mac.L, height: Mac.D)) }
+    }
+    let lidL = r.lidLeft, lidR = r.lidRight
+    if shows(lidL, Mac.T / 2, Mac.H) { metal(lidL, Mac.T / 2, Mac.H, 0xd6d8df, 0xa9abb5, horizontal: true) }
+    if shows(lidR, Mac.T / 2, Mac.H) { metal(lidR, Mac.T / 2, Mac.H, 0xd6d8df, 0xa9abb5, horizontal: true) }
+    let front = r.lidFront
+    if shows(front, Mac.L, Mac.H) {
+      onFace(front) { image(Art.lidFront.tex, CGRect(x: 0, y: 0, width: Mac.L, height: Mac.H)) }
+      let sc = r.screen
+      var quad = sc.corners(cam, w: Mac.screenW, h: Mac.screenH).map { mapPoint($0) }
+      if r.mirror { quad.reverse() }
+      onFace(sc) {
+        clipQuad = quad.map { SIMD2(Float($0.x), Float($0.y)) }
+        let W = CGFloat(Mac.screenW), H = CGFloat(Mac.screenH)
+        fill(CGRect(x: 0, y: 0, width: W, height: H), .black)
+        s.screen?(self)
+        if s.brightness < 0.999 { fill(CGRect(x: -2, y: -2, width: W + 4, height: H + 4), .black.alpha(1 - s.brightness)) }
+        if s.glare > 0.001 {
+          rect(CGRect(x: 0, y: 0, width: W, height: H),
+               .radial(CGPoint(x: W * 0.28, y: -H * 0.1), 0, W * 0.7, [.white.alpha(s.glare), .white.alpha(0)]))
         }
       }
+    } else {
+      onFace(r.lidBack) { image(Art.lidBack.tex, CGRect(x: 0, y: 0, width: Mac.L, height: Mac.H)) }
     }
-  }
-}
-
-struct LidBack: View {
-  var tint: Double
-  var tintColor: Color
-  var body: some View {
-    let shape = LidShape(top: CGSize(width: Mac.L * 0.023, height: Mac.H * 0.036), bottom: CGSize(width: Mac.L * 0.005, height: Mac.H * 0.008))
-    ZStack {
-      shape.fill(LinearGradient(stops: [.init(color: Palette.hex(0xeceef2), location: 0), .init(color: Palette.hex(0xa9abb5), location: 0.55), .init(color: Palette.hex(0xd7d8df), location: 1)],
-                                startPoint: UnitPoint(x: 0.2, y: 0.05), endPoint: UnitPoint(x: 0.8, y: 0.95)))
-      AppIcon(size: Mac.L * 0.11).opacity(0.9)
-      tintColor.opacity(tint).clipShape(shape)
-    }
-  }
-}
-
-struct LidFront<Content: View>: View {
-  let look: MacLook
-  @ViewBuilder var content: Content
-  var body: some View {
-    let shape = LidShape(top: CGSize(width: Mac.L * 0.023, height: Mac.H * 0.036), bottom: CGSize(width: Mac.L * 0.005, height: Mac.H * 0.008))
-    ZStack(alignment: .topLeading) {
-      shape.fill(Palette.hex(0x0b0b0e))
-      shape.stroke(Palette.hex(0x8e9098), lineWidth: 7).clipShape(shape)
-      ZStack(alignment: .topLeading) {
-        Color.black
-        content
-        // the backlight follows the lid
-        Color.black.opacity(1 - look.brightness)
-        RadialGradient(stops: [.init(color: .white.opacity(look.glareAlpha), location: 0), .init(color: .white.opacity(0), location: 0.55)],
-                       center: UnitPoint(x: look.glare.x, y: look.glare.y), startRadius: 0, endRadius: 1400)
-        Notch().frame(width: Mac.screenW * 0.124, height: Mac.screenH * 0.035).offset(x: Mac.screenW * 0.438)
-      }
-      .frame(width: Mac.screenW, height: Mac.screenH)
-      .clipShape(RoundedRectangle(cornerRadius: look.screenRadius))
-      .offset(x: Mac.screenX, y: Mac.screenY)
-    }
-  }
-}
-
-struct Notch: View {
-  var body: some View {
-    GeometryReader { g in
-      let w = g.size.width, h = g.size.height
-      ZStack {
-        UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: min(w * 0.07, h * 0.34), bottomTrailingRadius: min(w * 0.07, h * 0.34), topTrailingRadius: 0)
-          .fill(Palette.hex(0x0b0b0e))
-        Circle().fill(Palette.hex(0x05070b)).frame(width: h * 0.44, height: h * 0.44)
-        Circle().fill(Palette.hex(0x223552)).frame(width: h * 0.26, height: h * 0.26)
-        Circle().fill(Color.white.opacity(0.25)).frame(width: h * 0.07, height: h * 0.07).offset(x: -h * 0.05, y: -h * 0.05)
-      }
-    }
+    metal(r.lidTop, 0.96 * Mac.L, Mac.T / 2, 0xc4c6ce, 0xb0b2bb)
   }
 }

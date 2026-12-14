@@ -1,93 +1,154 @@
-import SwiftUI
+import AppKit
 
-// The whole reel as one view of t: the scene of the moment (each draws its own full-bleed field
-// and camera) and the HUD chrome on top.
+// The timeline, and the few helpers every shot uses. Picture and sound read the same times.
 
-struct Film: View {
-  let t: Double
-
-  var body: some View {
-    ZStack(alignment: .topLeading) {
-      if t >= filmLength {
-        Color.black
-      } else {
-        scene
-        Captions(t: t, dark: !fieldAt(t, CGPoint(x: 960, y: 990)).light)
-      }
-    }
-    .frame(width: Frame.w, height: Frame.h, alignment: .topLeading)
-    .clipped()
-  }
-
-  /// Frames that show the 3D laptop (drawn with projectionEffect).
-  static func projected(_ t: Double) -> Bool { t >= 16.0 && t < 17.5 || t >= 19.3 && t < 21.4 }
-
-  @ViewBuilder var scene: some View {
-    switch t {
-    case ..<4.0: Ignition(t: t)
-    case ..<11.0: Disguise(t: t)
-    case ..<17.0: TwoWorlds(t: t)
-    case ..<22.5: Suspend(t: t)
-    case ..<28.5: Snapshot(t: t)
-    case ..<34.5: Speed(t: t)
-    case ..<39.5: Dashboard(t: t)
-    default: Finale(t: t)
-    }
-  }
+/// When things happen, in seconds on the 120 BPM grid (a beat is 0.5 s).
+enum At {
+  // this is not a laptop
+  static let this = 0.0, isWord = 0.5, not = 1.0, strike = 1.25
+  static let aLaptop = 1.5, shrink = 2.25, open = 2.42, wake = 3.0, lights = 3.4
+  // it just thinks it is
+  static let drop = 4.0, linux = 6.0, windows = 6.5, silicon = 7.0
+  // inside, it's a ...
+  static let inside = 8.0, names = [8.0, 9.0, 9.25, 9.5, 9.75], custom = 10.0, typeFrom = 10.06, typeTo = 10.72
+  // systemd-detect-virt
+  static let command = 11.0, typed = 11.68, enter = 11.75, none = 12.0, noneNote = 12.25, noneSweep = 13.0
+  // close it
+  static let close = 14.0, shut = 14.75, slam = 15.0, resume = 16.0, counted = 16.4, still = 16.75, idle = 17.0
+  // try that with a real laptop
+  static let tryThat = 18.0, realLaptop = 18.5, snapshot = 19.0, peel = 19.25, goBack = 20.0, restore = 20.45, clone = 21.0, clone3 = 21.25, clone9 = 21.5
+  // immersive
+  static let keys = [23.0, 23.25, 23.5], press = 23.75, immersive = 24.0, zoomFrom = 24.1, full = 24.52, cmdTab = 24.56
+  // speed
+  static let reads = 25.0, disk = 26.0, boot = 27.0, writes = 28.0, slower = 29.0, purpose = 29.5, safe = 30.0
+  // made
+  static let scratch = 31.0, rust = 32.0, free = 32.5, openSource = 33.0, doors = 33.66
+  // everything
+  static let bento = 34.0, tileStep = 0.125, bentoSweep = 36.0, collapse = 37.5
+  // end
+  static let end = 38.0, wordmark = 38.75, brew = 39.5, brewFrom = 39.62, brewTo = 40.9, url = 41.0, finishTime = 44.0
 }
 
-/// The field under a point of the frame at t, so the HUD can read ink or paper on it.
-func fieldAt(_ t: Double, _ p: CGPoint) -> Field {
-  switch t {
-  case ..<4.0: return Ignition.fieldAt(t, p)
-  case ..<11.0: return Disguise.fieldAt(t, p)
-  case ..<17.0: return TwoWorlds.fieldAt(t, p)
-  case ..<22.5: return Suspend.fieldAt(t, p)
-  case ..<28.5: return Snapshot.fieldAt(t, p)
-  case ..<34.5: return Speed.fieldAt(t, p)
-  case ..<39.5: return Dashboard.fieldAt(t, p)
-  default: return Finale.fieldAt(t, p)
-  }
-}
+enum Film {
+  static let length = 44.0
 
-/// Motion blur: how many subframes the frame at t is blended from (4 for fast moves, 8 for
-/// whips, slams and fly-throughs, 1 when nothing moves fast).
-enum Shutter {
-  static let windows: [(Double, Double, Int)] = [
-    (0.0, 0.16, 8), (0.38, 0.66, 8), (0.84, 1.2, 12), (1.48, 1.86, 6), (1.9, 2.1, 8),
-    (2.84, 3.0, 4), (3.0, 3.3, 4), (3.5, 4.0, 10),
-    (4.0, 4.24, 8), (4.44, 5.02, 8), (5.02, 5.5, 4), (5.5, 5.62, 4), (5.72, 6.12, 4), (6.12, 6.55, 4),
-    (6.88, 7.88, 6), (7.88, 8.36, 8), (9.5, 9.75, 8), (10.0, 10.2, 4), (10.45, 11.0, 6),
-    (11.0, 11.45, 8), (11.5, 11.92, 6), (11.9, 12.3, 6), (12.5, 12.9, 4), (13.0, 13.5, 8), (13.45, 13.85, 4),
-    (13.98, 14.3, 4), (14.3, 14.5, 4), (15.45, 15.85, 4), (16.0, 16.15, 6), (16.15, 16.85, 12), (16.85, 17.0, 4),
-    (17.38, 17.5, 8), (17.5, 17.76, 6), (17.75, 17.9, 4), (18.0, 18.3, 6), (19.0, 19.2, 8), (19.4, 19.8, 6),
-    (19.92, 21.0, 4), (21.0, 21.45, 6), (21.5, 21.95, 6), (22.0, 22.3, 4),
-    (22.5, 25.0, 2), (24.75, 25.0, 4), (25.0, 25.32, 10), (25.25, 25.8, 4), (26.0, 26.35, 4), (26.5, 27.95, 4), (28.0, 28.5, 4),
-    (28.5, 28.9, 4), (29.0, 29.6, 4), (30.0, 30.5, 8), (30.5, 30.7, 8), (31.0, 31.42, 6), (31.5, 32.0, 4), (32.5, 32.9, 4),
-    (32.7, 33.5, 2), (33.5, 34.5, 4), (34.5, 35.6, 4), (35.4, 37.45, 2), (37.5, 37.95, 4), (38.0, 38.55, 10), (38.55, 39.0, 6),
-    (38.9, 39.1, 8), (39.1, 39.3, 4), (40.0, 40.6, 4), (41.0, 41.35, 4), (42.95, 43.4, 2), (45.5, 45.8, 4),
-  ]
+  /// Hard cuts. Motion blur never reaches across one.
+  static let cuts: [Double] = [0, At.isWord, At.not, At.aLaptop, At.drop, At.linux, At.windows, At.silicon, At.inside, At.command,
+                               At.none, At.close, At.tryThat, At.realLaptop, At.snapshot, At.goBack, At.clone, 23.0, At.immersive,
+                               At.reads, At.disk, At.boot, At.writes, At.slower, At.purpose, At.safe, At.scratch, At.rust,
+                               At.free, At.openSource, At.bento, At.end, 1000]
 
-  static func subframes(_ t: Double) -> Int {
-    var n = 1
-    for w in windows where t >= w.0 && t < w.1 { n = max(n, w.2) }
-    return n
-  }
-
-  /// Hard cuts: the countdown's fields, scene changes, the flips, the field swap, the slam, the
-  /// stop-hit, the drum, the strike. A frame's subframes never reach across one, so the frame on
-  /// a cut is clean instead of a double exposure of the two shots.
-  static let cuts: [Double] = [
-    0.5, 1.0, 1.5, 4.0, 7.0, 7.25, 7.5, 7.75, 8.0, 10.0, 11.0, 12.0, 17.0, 17.5, 19.0,
-    20.0, 20.25, 20.5, 20.625, 20.75, 20.875, 21.0, 22.5, 28.375, 28.5, 30.0, 34.5, 39.0, 39.5, 46.0,
-  ]
-
-  /// The open interval of the shot that t belongs to.
   static func shot(_ t: Double) -> (Double, Double) {
-    var lo = -Double.infinity, hi = Double.infinity
+    var lo = 0.0, hi = 1000.0
     for c in cuts {
-      if c <= t { lo = max(lo, c) } else { hi = min(hi, c) }
+      if c <= t + 1e-9 { lo = c } else { hi = c; break }
     }
     return (lo, hi)
+  }
+
+  /// The frame at t. `ft` is the frame's own time: it picks the shot, and drives anything that
+  /// steps rather than moves (typing, counting, blinking).
+  static func draw(_ t: Double, _ ft: Double) -> Canvas {
+    let c = Canvas()
+    switch ft {
+    case ..<At.aLaptop: Hook.words(c, t)
+    case ..<At.drop: Hook.laptop(c, t, ft)
+    case ..<At.inside: Hero.draw(c, t, ft)
+    case ..<At.command: Names.draw(c, t, ft)
+    case ..<At.close: Detect.draw(c, t, ft)
+    case ..<At.tryThat: Lid.draw(c, t, ft)
+    case ..<At.keys[0]: Snapshots.draw(c, t, ft)
+    case ..<At.reads: Immersive.draw(c, t, ft)
+    case ..<At.scratch: Speed.draw(c, t, ft)
+    case ..<At.bento: Made.draw(c, t, ft)
+    case ..<At.end: Bento.draw(c, t, ft)
+    default: EndCard.draw(c, t, ft)
+    }
+    return c
+  }
+}
+
+// MARK: - helpers
+
+/// A punch in: starts at `from` and springs to 1 from t0.
+func pop(_ t: Double, _ t0: Double, from: Double = 1.18, f: Double = 4.6, z: Double = 0.74) -> CGFloat {
+  CGFloat(1 + (from - 1) * (1 - spring(t - t0, f: f, z: z)))
+}
+
+/// An offset that springs to 0 from `by`.
+func rise(_ t: Double, _ t0: Double, _ by: Double, f: Double = 3.6, z: Double = 0.8) -> CGFloat {
+  CGFloat(by * (1 - spring(t - t0, f: f, z: z)))
+}
+
+/// A quick fade in.
+func appear(_ t: Double, _ t0: Double, _ d: Double = 0.07) -> Double { prog(t, t0, d) }
+
+/// The slow drift that keeps a held picture alive.
+func drift(_ t: Double, _ t0: Double, _ per: Double = 0.018) -> CGFloat { CGFloat(1 + per * max(0, t - t0)) }
+
+extension Paint {
+  /// The headline gradient, purple to pink to coral, across a sprite.
+  static func brand(_ s: TextSprite) -> Paint {
+    .linear(CGPoint(x: s.ink.minX, y: -s.capHeight * 0.85), CGPoint(x: s.ink.maxX, y: -s.capHeight * 0.15), Pal.brand)
+  }
+  static func brand(from a: CGPoint, to b: CGPoint) -> Paint { .linear(a, b, Pal.brand) }
+}
+
+extension Canvas {
+  /// The anchor that puts the middle of a sprite's ink (not of its capitals) on `p`.
+  func inkAnchor(_ s: TextSprite, _ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: p.y - s.capHeight / 2 - s.ink.midY) }
+
+  /// A word centred at p (x: middle of the ink, y: middle of the capitals), scaled about p.
+  func word(_ s: TextSprite, at p: CGPoint, _ paint: Paint, scale k: CGFloat = 1, alpha a: Double = 1, align: Align = .center) {
+    if a <= 0.001 { return }
+    group {
+      alpha(a)
+      scale(k, about: p)
+      text(s, at: p, align: align, paint)
+    }
+  }
+  func word(_ s: TextSprite, at p: CGPoint, _ color: RGBA, scale k: CGFloat = 1, alpha a: Double = 1, align: Align = .center) {
+    word(s, at: p, .solid(color), scale: k, alpha: a, align: align)
+  }
+
+  /// A headline whose words rise in one after another. The paint spans the whole line.
+  func reveal(_ s: String, _ spec: FontSpec, at p: CGPoint, _ t: Double, from t0: Double, stagger: Double = 0.09,
+              rise by: Double = 46, _ paint: Paint) {
+    let whole = Type.sprite(s, spec)
+    let glyphs = Type.letters(s, spec)
+    var words: [Int] = []
+    var w = 0, afterSpace = false
+    for ch in s {
+      if ch == " " { afterSpace = true; continue }
+      if afterSpace { w += 1; afterSpace = false }
+      words.append(w)
+    }
+    let o = spriteOrigin(whole, p, .center)
+    for (i, g) in glyphs.enumerated() {
+      let t1 = t0 + stagger * Double(i < words.count ? words[i] : w)
+      let a = appear(t, t1, 0.12)
+      if a <= 0.001 { continue }
+      group {
+        alpha(a)
+        mask(g.tex, g.rect.offsetBy(dx: o.x, dy: o.y + rise(t, t1, by, f: 3.2, z: 0.82)), paint, local: g.rect)
+      }
+    }
+  }
+
+  /// The ≠ from the app icon: two bars and a leaning slash with round ends. `width` is the bars'
+  /// overall width; the pieces can be offset (in icon units) while they assemble.
+  func notEqual(_ c: CGPoint, width: CGFloat, _ paint: Paint, top: CGSize = .zero, bottom: CGSize = .zero,
+                slash: CGFloat = 1, slashTurn: Double = 0, soft: CGFloat = 0) {
+    group {
+      translate(c.x, c.y)
+      scale(width / 270)
+      let a = (CGPoint(x: -111.5 + top.width, y: -40 + top.height), CGPoint(x: 111.5 + top.width, y: -40 + top.height))
+      let b = (CGPoint(x: -111.5 + bottom.width, y: 39.75 + bottom.height), CGPoint(x: 111.5 + bottom.width, y: 39.75 + bottom.height))
+      let (s0, s1) = (CGPoint(x: 52, y: -98.5), CGPoint(x: -53, y: 98.5))
+      let ca = cos(slashTurn * .pi / 180), sa = sin(slashTurn * .pi / 180)
+      func turned(_ q: CGPoint) -> CGPoint { CGPoint(x: (q.x * ca - q.y * sa) * slash, y: (q.x * sa + q.y * ca) * slash) }
+      // before the slash arrives it hides inside the top bar
+      capsules3([a, b, slash > 0.02 ? (turned(s0), turned(s1)) : a], 23.5, paint, soft: soft)
+    }
   }
 }
