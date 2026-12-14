@@ -37,7 +37,8 @@ struct InstallersView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Installers")
+        // The name it has in the sidebar, the command palette and the empty All Machines page.
+        .navigationTitle("Get an Installer")
     }
 
     @ViewBuilder

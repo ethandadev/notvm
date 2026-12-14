@@ -78,6 +78,17 @@ struct OverviewView: View {
     @Environment(Library.self) private var library
 
     var body: some View {
+        Group {
+            if library.machines.isEmpty {
+                NoMachines()
+            } else {
+                grid
+            }
+        }
+        .navigationTitle("All Machines")
+    }
+
+    private var grid: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 18)], spacing: 18) {
                 ForEach(Array(library.machines.enumerated()), id: \.element.id) { order, machine in
@@ -88,7 +99,6 @@ struct OverviewView: View {
             }
             .padding(20)
         }
-        .navigationTitle("All Machines")
     }
 
     private func card(_ machine: Machine) -> some View {

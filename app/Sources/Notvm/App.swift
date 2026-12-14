@@ -285,13 +285,12 @@ struct ContentView: View {
                 if let machine = library.machines.first(where: { $0.id == id }) {
                     MachineView(machine: machine).id(id)
                 } else {
-                    empty
+                    OverviewView()
                 }
-            case .overview: OverviewView()
+            case .overview, nil: OverviewView()
             case .installers: InstallersView()
             case .wifi: WiFiView()
             case .bluetooth: BluetoothView()
-            case nil: empty
             }
             }
             .id(library.page)
@@ -300,7 +299,8 @@ struct ContentView: View {
         }
         .onAppear {
             library.showMainWindow = { openWindow(id: "main") }
-            library.page = library.page ?? library.lastPage
+            // With no machine yet, All Machines says how to get one.
+            library.page = library.page ?? library.lastPage ?? .overview
             if !onboarded { library.welcoming = true }
         }
         .overlay {
@@ -381,16 +381,22 @@ struct ContentView: View {
             Text(library.problem ?? "")
         }
     }
+}
 
-    private var empty: some View {
+/// Where the machines would be while there are none: the ways there are to get one.
+struct NoMachines: View {
+    @Environment(Library.self) private var library
+
+    var body: some View {
         ContentUnavailableView {
-            Label("No machine", systemImage: "desktopcomputer")
+            Label("No Machines", systemImage: "desktopcomputer")
         } description: {
             Text("Make a new machine, or drop a disk image or an installer here.")
         } actions: {
             Button("New Machine…") { library.creating = true }
             Button("Use an Existing Disk…") { library.adding = true }
-            Button("Get an Installer…") { library.page = .installers }
+            // No ellipsis: it only goes to the page.
+            Button("Get an Installer") { library.page = .installers }
         }
     }
 }
