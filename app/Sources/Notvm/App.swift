@@ -253,6 +253,11 @@ struct ContentView: View {
                                     .font(.caption2)
                                     .foregroundStyle(paused ? .orange : .green)
                                     .accessibilityLabel(paused ? "Paused" : "Running")
+                            } else if library.isSuspended(machine) {
+                                Image(systemName: "moon.zzz.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.indigo)
+                                    .accessibilityLabel("Suspended")
                             }
                         }
                         .tag(Page.machine(machine.id))

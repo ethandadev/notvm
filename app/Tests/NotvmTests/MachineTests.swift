@@ -585,3 +585,16 @@ private func arguments(_ machine: Machine) -> [String] {
     let gone = folder.appendingPathComponent("ubuntu-2026-12-13-101700.txt").path
     #expect(Library.crashReport(in: "[notvm] a crash report is in \(gone)\n", folder: folder) == nil)
 }
+
+@MainActor @Test func aBlackScreenIsKnownFromALightOne() throws {
+    func picture(_ colour: NSColor) -> NSImage {
+        let image = NSImage(size: CGSize(width: 64, height: 40), flipped: false) { rect in
+            colour.setFill()
+            rect.fill()
+            return true
+        }
+        return image.shrunk(to: CGSize(width: 8, height: 5))
+    }
+    #expect(picture(.black).lightness < 0.01)
+    #expect(picture(.white).lightness > 0.99)
+}

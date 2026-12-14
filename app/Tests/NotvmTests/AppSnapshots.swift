@@ -405,7 +405,11 @@ struct AppSnapshots {
                 .environment(world.wifi)
                 .environment(world.bluetooth)
                 .defaultAppStorage(world.store)
-            return try await capture(view, size: CGSize(width: width, height: height), scheme: scheme)
+            // A machine's page hides the toolbar's background, which the app's scene hands to its window but a hosting
+            // view in a window of our own does not.
+            let machinePage = if case .machine = world.library.page { true } else { false }
+            return try await capture(view, size: CGSize(width: width, height: height), scheme: scheme,
+                                     transparentTitleBar: machinePage)
         case .wifiPassword(let network):
             let joining = world.wifi.networks.first { $0.name == network }
             let view = NavigationStack { WiFiView(joining: joining) }.environment(world.wifi)
@@ -441,7 +445,7 @@ struct AppSnapshots {
 
     /// Show `view` in a window of `size`, or of its own size, beneath the desktop picture, and take the window as the Mac draws it.
     private func capture(
-        _ view: some View, size: CGSize?, scheme: ColorScheme, title: String? = nil
+        _ view: some View, size: CGSize?, scheme: ColorScheme, title: String? = nil, transparentTitleBar: Bool = false
     ) async throws -> CGImage {
         let host = NSHostingView(rootView: view.environment(\.controlActiveState, .key).environment(\.appearsActive, true))
         host.sceneBridgingOptions = [.toolbars, .title]
@@ -451,6 +455,7 @@ struct AppSnapshots {
                            styleMask: style, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        window.titlebarAppearsTransparent = transparentTitleBar
         if let title { window.title = title }
         window.contentView = host
         if size == nil { window.setContentSize(host.fittingSize) }

@@ -88,7 +88,10 @@ struct MachineView: View {
             default: machine.installer = url.path
             }
         }
+        // The window is still named for the machine, but the name is not written twice: the header has it, large.
         .navigationTitle(machine.name)
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .onAppear { if library.asked == .names { showingNames = true } }
         .task {
             // For a picture of the app: the form has to show the bigger size before it can ask about it.

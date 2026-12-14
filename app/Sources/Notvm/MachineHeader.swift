@@ -21,17 +21,18 @@ struct MachineHeader: View {
         // laid out again.
         HStack(alignment: .center, spacing: 22) {
             screen.frame(width: screenWidth, height: screenWidth * 0.625)
-            details
-            Spacer(minLength: 0)
+            // All the width that is left, so that the chips wrap and the buttons are cut only when they have to be.
+            details.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 20)
-        .frame(height: 272)
+        .frame(height: 232)
         .onGeometryChange(for: Bool.self) { $0.size.width < 660 } action: { narrow = $0 }
         // Starting, stopping and pausing change what is here: it moves there, and does not jump.
         .animation(still ? nil : .flow, value: running)
         .animation(still ? nil : .flow, value: paused)
         .animation(still ? nil : .flow, value: suspended)
-        .background { Glow(machine: machine) }
+        // Behind the toolbar too, which has no title or background of its own on this page.
+        .background { Glow(machine: machine).ignoresSafeArea(edges: .top) }
         .onAppear { if library.asked == .discardSavedState { discarding = true } }
         .confirmationDialog("Discard the saved state of “\(machine.name)”?", isPresented: $discarding) {
             Button("Discard", role: .destructive) { library.discardSavedState(of: machine) }
@@ -56,7 +57,7 @@ struct MachineHeader: View {
                     .glassEffect(.regular.interactive(), in: .circle)
                     .disabled(busy)
                     .help(suspended ? "Resume" : "Start")
-                    .accessibilityLabel(suspended ? "Resume" : "Start")
+                    .accessibilityLabel(suspended ? "Resume \(machine.name)" : "Start \(machine.name)")
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
@@ -64,7 +65,7 @@ struct MachineHeader: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(machine.name).font(.largeTitle.bold()).lineLimit(1)
                 status
@@ -105,7 +106,8 @@ struct MachineHeader: View {
             }
         }
         .font(.callout)
-        .foregroundStyle(.secondary)
+        // Stronger than secondary, to be read over the glow of the screen.
+        .foregroundStyle(.primary.opacity(0.75))
     }
 
     private var actions: some View {
@@ -141,13 +143,12 @@ struct MachineHeader: View {
                     .disabled(suspending)
                 } else {
                     if machine.template == true {
-                        Button("New Machine", systemImage: "plus.square.on.square") {
+                        Button("New Machine from Template", systemImage: "plus.square.on.square") {
                             Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
                         }
                         .buttonStyle(.glassProminent)
                         .glassEffectID("main", in: glass)
                         .disabled(busy)
-                        .help("Make a new machine from this template")
                     } else {
                         Button(suspended ? "Resume" : "Start", systemImage: "play.fill") { library.start(machine) }
                             .buttonStyle(.glassProminent)
@@ -161,21 +162,23 @@ struct MachineHeader: View {
                     }
                 }
             }
-            .controlSize(.large)
+            // In a narrow window the large ones do not all fit, and the first would be cut short.
+            .controlSize(narrow ? .regular : .large)
         }
     }
 
     /// The smaller things done to a running machine.
     private var tools: some View {
         HStack(spacing: 4) {
-            tool("Fill the display. \(Shortcut.stored(.immersive).label) brings the Mac back.",
+            tool("Enter Immersive Mode. \(Shortcut.stored(.immersive).label) brings the Mac back.",
                  "arrow.up.left.and.arrow.down.right", disabled: paused) { library.enterImmersive(machine.id) }
-            tool("Type the clipboard into the machine", "keyboard", disabled: paused) {
+            tool("Type Clipboard into Machine", "doc.on.clipboard", disabled: paused) {
                 library.typeClipboard(into: machine.id)
             }
-            tool("Send Control-Alt-Delete", "command", disabled: paused) { library.sendControlAltDelete(machine.id) }
-            tool("Copy a picture of the screen", "doc.on.doc") { library.copyScreenshot(of: machine.id) }
-            tool("Save a picture of the screen…", "camera") { library.saveScreenshot(of: machine.id) }
+            // Not the Mac's Command symbol: this is a PC's chord.
+            tool("Send Control-Alt-Delete", "keyboard", disabled: paused) { library.sendControlAltDelete(machine.id) }
+            tool("Copy Screenshot", "doc.on.doc") { library.copyScreenshot(of: machine.id) }
+            tool("Save Screenshot…", "camera") { library.saveScreenshot(of: machine.id) }
         }
         .buttonStyle(.borderless)
     }
@@ -197,16 +200,13 @@ private struct Specs: View {
     let machine: Machine
 
     var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
-            GridRow {
-                chip("cpu", "\(machine.cpus) cores")
-                chip("memorychip", "\(machine.memoryGB) GB memory")
-            }
-            GridRow {
-                chip("display", "\(String(machine.width)) × \(String(machine.height))")
-                if let space = DiskSpace(machine.disk) {
-                    chip("internaldrive", "\(DiskSpace.format(space.used)) on disk")
-                }
+        // Evenly spaced, however long each one is; in columns, a short one left a gap.
+        Flow(spacing: 8, alignment: .leading) {
+            chip("cpu", "\(machine.cpus) cores")
+            chip("memorychip", "\(machine.memoryGB) GB memory")
+            chip("display", "\(String(machine.width)) × \(String(machine.height))")
+            if let space = DiskSpace(machine.disk) {
+                chip("internaldrive", "\(DiskSpace.format(space.used)) on disk")
             }
         }
     }
@@ -241,7 +241,7 @@ private struct Graphs: View {
     private func graph(_ title: LocalizedStringKey, value: String?, points: [Double], colour: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(title).font(.caption).foregroundStyle(.primary.opacity(0.75))
                 Spacer(minLength: 4)
                 Text(value ?? "–")
                     .font(.callout.weight(.semibold).monospacedDigit())
@@ -257,7 +257,8 @@ private struct Graphs: View {
             .accessibilityHidden(true)
         }
         .padding(10)
-        .frame(width: 156)
+        // Narrower in a narrow window, where two of the full width would not fit.
+        .frame(minWidth: 120, maxWidth: 156)
         .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 12))
         .accessibilityElement(children: .combine)
     }
@@ -295,16 +296,26 @@ private struct Glow: View {
     private var live: Bool { library.running.contains(machine.id) && library.statuses[machine.id]?.paused != true }
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        if !opaque {
+        // Nothing behind the words where the Mac is asked to make them stand out.
+        if !opaque && contrast != .increased {
+            let dark = scheme == .dark
             ZStack {
                 if let picture {
                     // A handful of pixels stretched over the header is already as soft as any blur, and costs nothing.
-                    Image(nsImage: picture.shrunk(to: CGSize(width: 8, height: 5)))
+                    let colours = picture.shrunk(to: CGSize(width: 8, height: 5))
+                    // On white, a dark screen would turn the header a flat grey: it is lifted and kept faint, and one
+                    // that is all but black, which gives no light, is hardly drawn at all.
+                    Image(nsImage: colours)
                         .resizable()
                         .interpolation(.high)
-                        .opacity(live ? 0.5 : 0.24)
+                        .brightness(dark ? 0 : 0.25)
+                        .saturation(dark ? 1 : 1.3)
+                        .opacity(live ? (dark ? 0.5 : 0.26) : (dark ? 0.24 : 0.14))
+                        .opacity(dark ? 1 : min(1, colours.lightness * 8))
                 } else {
                     LinearGradient(colors: [machine.tint.opacity(0.22), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
@@ -329,6 +340,20 @@ extension NSImage {
         context.interpolationQuality = .medium
         context.draw(full, in: CGRect(origin: .zero, size: size))
         return context.makeImage().map { NSImage(cgImage: $0, size: size) } ?? self
+    }
+
+    /// How light the picture is on the whole, from 0 for black to 1 for white. It reads every pixel: for small ones.
+    var lightness: Double {
+        guard let image = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 1 }
+        let pixels = NSBitmapImageRep(cgImage: image)
+        var sum = 0.0
+        for x in 0..<pixels.pixelsWide {
+            for y in 0..<pixels.pixelsHigh {
+                guard let colour = pixels.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                sum += 0.2126 * colour.redComponent + 0.7152 * colour.greenComponent + 0.0722 * colour.blueComponent
+            }
+        }
+        return sum / Double(max(1, pixels.pixelsWide * pixels.pixelsHigh))
     }
 }
 

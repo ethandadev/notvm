@@ -1,23 +1,30 @@
 import SwiftUI
 
-/// The picture of a machine's screen, with what it is using while it runs. Clicking it goes to the machine's window.
+/// The picture of a machine's screen. While it runs, clicking it goes to the machine's window.
 struct ScreenPreview: View {
     @Environment(Library.self) private var library
     let machine: Machine
+    /// What a click does while the machine is off. Without it, the picture is only a picture then.
+    var open: (() -> Void)?
 
     private var running: Bool { library.running.contains(machine.id) }
     private var paused: Bool { library.statuses[machine.id]?.paused == true }
+    private var clickable: Bool { running || open != nil }
 
     var body: some View {
         Button {
-            library.showWindow(of: machine.id)
+            if running { library.showWindow(of: machine.id) } else { open?() }
         } label: {
             screen
         }
         .buttonStyle(PressStyle())
-        .allowsHitTesting(running)
-        .help(running ? "Show the machine's window" : "The screen as it was last seen")
-        .accessibilityLabel(running ? "Show the window of \(machine.name)" : "Last screen of \(machine.name)")
+        .allowsHitTesting(clickable)
+        .help(running ? "Show the machine's window" : open != nil ? "Open \(machine.name)" : "The screen as it was last seen")
+        .accessibilityLabel(running ? "Show the window of \(machine.name)"
+            : open != nil ? "Open \(machine.name)" : "Last screen of \(machine.name)")
+        // Not a button to VoiceOver either when a click would do nothing.
+        .accessibilityRemoveTraits(clickable ? [] : .isButton)
+        .accessibilityAddTraits(clickable ? [] : .isImage)
         .onAppear { library.watch(true) }
         .onDisappear { library.watch(false) }
     }
@@ -107,7 +114,7 @@ struct OverviewView: View {
         let suspended = library.isSuspended(machine)
         let busy = library.busy.contains(machine.id)
         return VStack(alignment: .leading, spacing: 8) {
-            ScreenPreview(machine: machine)
+            ScreenPreview(machine: machine) { library.page = .machine(machine.id) }
                 .aspectRatio(16 / 10, contentMode: .fit)
             HStack {
                 Button(machine.name) { library.page = .machine(machine.id) }
