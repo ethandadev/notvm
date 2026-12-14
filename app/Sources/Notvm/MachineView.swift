@@ -296,8 +296,6 @@ struct MachineView: View {
                     .disabled(frozen)
                     Toggle("Start in full screen", isOn: flag(\.fullScreen))
                     if machine.system != .macos {
-                        Toggle("Start in immersive mode", isOn: flag(\.immersive))
-                            .help("The whole display and keyboard go to the machine. \(Shortcut.stored(.immersive).label) gets out.")
                         Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
                         Group {
                             if machine.system != .windows {
@@ -313,6 +311,13 @@ struct MachineView: View {
                         .disabled(frozen)
                     }
                 }
+                if machine.system != .macos {
+                    ImmersiveSettings(startsImmersive: flag(\.immersive), choices: immersion)
+                }
+    }
+
+    private var immersion: Binding<ImmersiveChoices> {
+        Binding { machine.immersiveChoices() } set: { machine.immersion = $0 }
     }
 
     @ViewBuilder private var consoleTab: some View {

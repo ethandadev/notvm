@@ -173,7 +173,7 @@ struct MachineHeader: View {
     /// The smaller things done to a running machine.
     private var tools: some View {
         HStack(spacing: 4) {
-            tool("Enter Immersive Mode. \(Shortcut.stored(.immersive).label) brings the Mac back.",
+            tool("Enter Immersive Mode. \(machine.immersiveChoices().shortcut(.immersive).label) brings the Mac back.",
                  "arrow.up.left.and.arrow.down.right", disabled: paused) { library.enterImmersive(machine.id) }
             tool("Type Clipboard into Machine", "list.clipboard", disabled: paused) {
                 library.typeClipboard(into: machine.id)

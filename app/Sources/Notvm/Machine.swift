@@ -74,6 +74,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var fullScreen: Bool?
     /// Start in immersive mode, over the whole display with the whole keyboard.
     var immersive: Bool?
+    /// The display, notch and shortcuts of immersive mode, where the machine has been given its own.
+    var immersion: ImmersiveChoices?
     /// Start this machine when the app opens.
     var startWithApp: Bool?
     /// Kept as it is, to make new machines from: not started itself.

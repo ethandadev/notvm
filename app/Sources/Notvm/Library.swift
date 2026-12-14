@@ -834,6 +834,7 @@ final class Library {
         kept.startWithApp = now.startWithApp
         kept.fullScreen = now.fullScreen
         kept.immersive = now.immersive
+        kept.immersion = now.immersion
         kept.disk = now.disk
         guard kept != now else { return }
         machines[index] = kept
@@ -1015,7 +1016,7 @@ final class Library {
         let named = machine.identity?.profile(seed: machine.id) != nil
         return machine.arguments(
             firmware: firmware.path, capture: capture(of: machine.id).path,
-            identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options + density,
+            identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options(for: machine) + density,
             verbose: UserDefaults.standard.bool(forKey: Settings.debugLog))
     }
 

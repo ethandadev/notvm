@@ -342,12 +342,25 @@ private func arguments(_ machine: Machine) -> [String] {
 }
 
 @Test func onlyChangedShortcutsAndAChosenDisplayArePassedOn() {
-    let standard: [Shortcut.Purpose: Shortcut] = [.pause: Shortcut(text: "ctrl+option+p")]
-    #expect(Immersion.options(display: "", shortcuts: standard).isEmpty)
-    let changed: [Shortcut.Purpose: Shortcut] = [.pause: Shortcut(text: "ctrl+cmd+f5")]
+    #expect(ImmersiveChoices(display: "", shortcuts: ["pause": "ctrl+option+p"]).options.isEmpty)
+    let changed = ImmersiveChoices(display: "Studio Display", fillNotch: true, shortcuts: ["pause": "ctrl+cmd+f5"])
     #expect(
-        Immersion.options(display: "Studio Display", shortcuts: changed)
-            == ["--immersive-display", "Studio Display", "--shortcuts", "pause=ctrl+cmd+f5"])
+        changed.options
+            == ["--immersive-display", "Studio Display", "--shortcuts", "pause=ctrl+cmd+f5", "--fill-notch"])
+}
+
+@Test func eachMachineHasItsOwnImmersiveChoices() throws {
+    let defaults = try #require(UserDefaults(suiteName: "notvm-tests-\(UUID().uuidString)"))
+    defaults.set(true, forKey: Immersion.fillNotch)
+    defaults.set("ctrl+cmd+f5", forKey: Shortcut.Purpose.pause.setting)
+    // What an earlier version saved for the whole app holds until a machine is given its own.
+    var machine = Machine(name: "l", system: .linux, disk: "d")
+    #expect(machine.immersiveChoices(defaults).options == ["--shortcuts", "pause=ctrl+cmd+f5", "--fill-notch"])
+    machine.immersion = ImmersiveChoices(fillNotch: false)
+    #expect(machine.immersiveChoices(defaults).options.isEmpty)
+    // And they are saved with the machine.
+    let saved = try JSONDecoder().decode(Machine.self, from: JSONEncoder().encode(machine))
+    #expect(saved.immersion == machine.immersion)
 }
 
 @Test func aShortcutTakesTwoModifiers() {

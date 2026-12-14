@@ -108,35 +108,62 @@ struct Shortcut: Equatable {
         if parts.contains("cmd") { modifiers.insert(.command) }
         return KeyboardShortcut(key, modifiers: modifiers)
     }
+}
 
-    static func stored(_ purpose: Purpose) -> Shortcut {
-        Shortcut(text: UserDefaults.standard.string(forKey: purpose.setting) ?? purpose.standard)
+/// How immersive mode behaves for one machine.
+struct ImmersiveChoices: Codable, Equatable {
+    /// The display to fill, by its name. Nil or empty for the one the window is on.
+    var display: String?
+    /// The guest is given the strips beside a notch too.
+    var fillNotch: Bool?
+    /// The chords by `Shortcut.Purpose`. One that is not here is the standard one.
+    var shortcuts: [String: String]?
+
+    func shortcut(_ purpose: Shortcut.Purpose) -> Shortcut {
+        Shortcut(text: shortcuts?[purpose.rawValue] ?? purpose.standard)
+    }
+
+    /// As options of `notvm`.
+    var options: [String] {
+        var options: [String] = []
+        if let display, !display.isEmpty { options += ["--immersive-display", display] }
+        let changed = Shortcut.Purpose.allCases.compactMap { purpose in
+            shortcut(purpose).text == purpose.standard ? nil : "\(purpose.rawValue)=\(shortcut(purpose).text)"
+        }
+        if !changed.isEmpty { options += ["--shortcuts", changed.joined(separator: ",")] }
+        if fillNotch == true { options.append("--fill-notch") }
+        return options
+    }
+
+    /// What earlier versions saved for the whole app.
+    static func earlier(_ defaults: UserDefaults = .standard) -> ImmersiveChoices {
+        let chords = Shortcut.Purpose.allCases.compactMap { purpose in
+            defaults.string(forKey: purpose.setting).map { (purpose.rawValue, $0) }
+        }
+        return ImmersiveChoices(
+            display: defaults.string(forKey: Immersion.display),
+            fillNotch: defaults.bool(forKey: Immersion.fillNotch),
+            shortcuts: Dictionary(uniqueKeysWithValues: chords))
     }
 }
 
-/// What the settings say about immersive mode, as options of `notvm`.
+extension Machine {
+    /// The machine's own choices. One that was never given any goes by what was saved for the whole app.
+    func immersiveChoices(_ defaults: UserDefaults = .standard) -> ImmersiveChoices {
+        immersion ?? .earlier(defaults)
+    }
+}
+
+/// Names of saved settings that concern immersive mode.
 enum Immersion {
     static let display = "immersiveDisplay"
-    /// The guest is given the strips beside a notch too.
     static let fillNotch = "immersiveFillsNotch"
     /// Command is sent as Control, and Control as Command.
     static let commandAsControl = "commandAsControl"
 
-    static func options(display: String, shortcuts: [Shortcut.Purpose: Shortcut]) -> [String] {
-        var options: [String] = []
-        if !display.isEmpty { options += ["--immersive-display", display] }
-        let changed = Shortcut.Purpose.allCases.compactMap { purpose in
-            shortcuts[purpose].flatMap { $0.text == purpose.standard ? nil : "\(purpose.rawValue)=\($0.text)" }
-        }
-        if !changed.isEmpty { options += ["--shortcuts", changed.joined(separator: ",")] }
-        return options
-    }
-
-    static var options: [String] {
-        options(
-            display: UserDefaults.standard.string(forKey: display) ?? "",
-            shortcuts: Dictionary(uniqueKeysWithValues: Shortcut.Purpose.allCases.map { ($0, Shortcut.stored($0)) }))
-            + (UserDefaults.standard.bool(forKey: fillNotch) ? ["--fill-notch"] : [])
+    /// The options of `notvm` for this machine's window.
+    static func options(for machine: Machine) -> [String] {
+        machine.immersiveChoices().options
             + (UserDefaults.standard.bool(forKey: commandAsControl) ? ["--command-as-control"] : [])
     }
 }
@@ -144,24 +171,18 @@ enum Immersion {
 /// A button that shows a shortcut and, once clicked, takes the next chord pressed as its new value.
 private struct ShortcutRecorder: View {
     let purpose: Shortcut.Purpose
+    @Binding var choices: ImmersiveChoices
     @Binding var problem: String?
-    @AppStorage private var text: String
     @State private var monitor: Any?
-
-    init(_ purpose: Shortcut.Purpose, problem: Binding<String?>) {
-        self.purpose = purpose
-        _problem = problem
-        _text = AppStorage(wrappedValue: purpose.standard, purpose.setting)
-    }
 
     var body: some View {
         LabeledContent(purpose.title) {
-            Button(monitor == nil ? Shortcut(text: text).label : String(localized: "Press keys…")) {
+            Button(monitor == nil ? choices.shortcut(purpose).label : String(localized: "Press keys…")) {
                 monitor == nil ? record() : stop()
             }
             .monospaced()
             .accessibilityLabel(purpose.title)
-            .accessibilityValue(monitor == nil ? Shortcut(text: text).spoken : String(localized: "Recording, press keys"))
+            .accessibilityValue(monitor == nil ? choices.shortcut(purpose).spoken : String(localized: "Recording, press keys"))
             .accessibilityHint("Records a new shortcut. Escape cancels.")
         }
         .onDisappear(perform: stop)
@@ -192,11 +213,11 @@ private struct ShortcutRecorder: View {
             return
         }
         let others = Shortcut.Purpose.allCases.filter { $0 != purpose }
-        guard !others.contains(where: { Shortcut.stored($0) == pressed }) else {
+        guard !others.contains(where: { choices.shortcut($0) == pressed }) else {
             refuse(String(localized: "\(pressed.label) is already in use."))
             return
         }
-        text = pressed.text
+        choices.shortcuts = (choices.shortcuts ?? [:]).merging([purpose.rawValue: pressed.text]) { $1 }
         problem = nil
         stop()
     }
@@ -207,24 +228,30 @@ private struct ShortcutRecorder: View {
     }
 }
 
+/// A machine's own section for immersive mode.
 struct ImmersiveSettings: View {
-    @AppStorage(Immersion.display) private var display = ""
-    @AppStorage(Immersion.fillNotch) private var fillNotch = false
+    @Binding var startsImmersive: Bool
+    @Binding var choices: ImmersiveChoices
     @State private var screens = NSScreen.screens.map(\.localizedName)
     @State private var trusted = AXIsProcessTrusted()
     @State private var problem: String?
 
     var body: some View {
         Section {
-            Picker("Display", selection: $display) {
+            Toggle("Start in immersive mode", isOn: $startsImmersive)
+                .help("The whole display and keyboard go to the machine. \(choices.shortcut(.immersive).label) gets out.")
+            Picker("Display", selection: display) {
                 Text("The one the window is on").tag("")
                 ForEach(screens, id: \.self) { Text($0).tag($0) }
-                if !display.isEmpty, !screens.contains(display) {
-                    Text("\(display) (not connected)").tag(display)
+                let chosen = display.wrappedValue
+                if !chosen.isEmpty, !screens.contains(chosen) {
+                    Text("\(chosen) (not connected)").tag(chosen)
                 }
             }
-            Toggle("Use the space beside the notch", isOn: $fillNotch)
-            ForEach(Shortcut.Purpose.allCases) { ShortcutRecorder($0, problem: $problem) }
+            Toggle("Use the space beside the notch", isOn: fillNotch)
+            ForEach(Shortcut.Purpose.allCases) {
+                ShortcutRecorder(purpose: $0, choices: $choices, problem: $problem)
+            }
             if let problem {
                 Text(problem).font(.callout).foregroundStyle(.red)
             }
@@ -242,7 +269,7 @@ struct ImmersiveSettings: View {
                 "Capture lets Command-Tab, Spotlight and other macOS shortcuts reach the machine; it needs notvm to be "
                     + "allowed under Accessibility. Command-Option-Escape always stays with the Mac. "
                     + "Using the space beside the notch hides what the machine draws behind the notch itself. "
-                    + "Changes here apply the next time a machine starts.")
+                    + "Changes here apply the next time the machine starts.")
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             trusted = AXIsProcessTrusted()
@@ -250,6 +277,14 @@ struct ImmersiveSettings: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             screens = NSScreen.screens.map(\.localizedName)
         }
+    }
+
+    private var display: Binding<String> {
+        Binding { choices.display ?? "" } set: { choices.display = $0 }
+    }
+
+    private var fillNotch: Binding<Bool> {
+        Binding { choices.fillNotch ?? false } set: { choices.fillNotch = $0 }
     }
 
     private func openAccessibility() {

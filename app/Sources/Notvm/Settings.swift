@@ -119,9 +119,9 @@ struct SettingsView: View {
         } footer: {
             Text(
                 "Command-C, Command-V and other shortcuts then work in Linux and Windows as they do on the Mac, and "
-                    + "the Control key becomes the Windows or Super key. Applies the next time a machine starts.")
+                    + "the Control key becomes the Windows or Super key. Applies the next time a machine starts. "
+                    + "Immersive mode is set up for each machine, on its Display page.")
         }
-        ImmersiveSettings()
     }
 
     /// Whether macOS opens the app at login. Machines set to start when notvm opens then start with the Mac.

@@ -139,7 +139,6 @@ enum Page: Hashable {
 struct MachineCommands: Commands {
     let library: Library
     @Environment(\.openWindow) private var openWindow
-    @AppStorage(Shortcut.Purpose.immersive.setting) private var immersive = Shortcut.Purpose.immersive.standard
 
     private var selected: Machine? { library.selected }
     private var running: Bool { selected.map { library.running.contains($0.id) } ?? false }
@@ -193,7 +192,7 @@ struct MachineCommands: Commands {
             .keyboardShortcut("w", modifiers: [.command, .shift])
             .disabled(!running)
         Button("Enter Immersive Mode") { if let selected { library.enterImmersive(selected.id) } }
-            .keyboardShortcut(Shortcut(text: immersive).menuEquivalent)
+            .keyboardShortcut(selected?.immersiveChoices().shortcut(.immersive).menuEquivalent)
             .disabled(!running || !controls || paused)
         Button("Type Clipboard into Machine") { if let selected { library.typeClipboard(into: selected.id) } }
             .keyboardShortcut("v", modifiers: [.command, .shift])
