@@ -26,7 +26,9 @@ Option and Command.
 ## The screen
 
 The guest is given the display's own pixels, up to 6144 × 3456, and is told again when the display or its scaling
-changes. On a notched display the strip beside the camera stays black. A Retina display's pixels are fine, so set the
+changes. On a notched display the strip beside the camera stays black. To give it to the guest as well, turn on "Use
+the space beside the notch" in Settings (`--fill-notch`); what the guest draws behind the notch itself cannot be
+seen. A Retina display's pixels are fine, so set the
 system inside to 200% once; it remembers.
 
 Choose the display in Settings (`--immersive-display "Studio Display"`); otherwise it is the one the window is on. If

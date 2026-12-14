@@ -174,6 +174,7 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--fullscreen"
         | "--immersive"
         | "--command-as-control"
+        | "--fill-notch"
         | "--timings"
         | "--verbose"
         | "--stealth" => Takes::Nothing,

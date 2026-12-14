@@ -63,6 +63,7 @@ struct App<I> {
     enter_at: Option<Instant>,
     shortcuts: Shortcuts,
     display: Option<String>,
+    fill_notch: bool,
     remote: Arc<AtomicU8>,
     /// The size of the guest's screen before immersive mode.
     windowed: Option<(u32, u32)>,
@@ -160,7 +161,7 @@ impl<I: Input> App<I> {
             self.enter_at = Some(Instant::now() + Duration::from_secs(1));
             return;
         }
-        self.immersive = Immersive::enter(window, self.display.as_deref());
+        self.immersive = Immersive::enter(window, self.display.as_deref(), self.fill_notch);
         if self.immersive.is_none() {
             eprintln!("notvm: cannot enter immersive mode: no display");
             return;
@@ -429,6 +430,8 @@ pub struct Looks {
     pub immersive: bool,
     /// The name of the display for immersive mode, as macOS shows it; otherwise the window's.
     pub display: Option<String>,
+    /// In immersive mode, give the guest the strips beside a notch too, rather than leave them black.
+    pub fill_notch: bool,
     pub shortcuts: Shortcuts,
     /// Send Command as Control and Control as Command.
     pub swap_command: bool,
@@ -466,6 +469,7 @@ pub fn run(
         enter_at: looks.immersive.then(|| now + Duration::from_millis(300)),
         shortcuts: looks.shortcuts,
         display: looks.display,
+        fill_notch: looks.fill_notch,
         remote: looks.remote,
         windowed: None,
         fit: None,

@@ -117,6 +117,8 @@ struct Shortcut: Equatable {
 /// What the settings say about immersive mode, as options of `notvm`.
 enum Immersion {
     static let display = "immersiveDisplay"
+    /// The guest is given the strips beside a notch too.
+    static let fillNotch = "immersiveFillsNotch"
     /// Command is sent as Control, and Control as Command.
     static let commandAsControl = "commandAsControl"
 
@@ -134,6 +136,7 @@ enum Immersion {
         options(
             display: UserDefaults.standard.string(forKey: display) ?? "",
             shortcuts: Dictionary(uniqueKeysWithValues: Shortcut.Purpose.allCases.map { ($0, Shortcut.stored($0)) }))
+            + (UserDefaults.standard.bool(forKey: fillNotch) ? ["--fill-notch"] : [])
             + (UserDefaults.standard.bool(forKey: commandAsControl) ? ["--command-as-control"] : [])
     }
 }
@@ -206,6 +209,7 @@ private struct ShortcutRecorder: View {
 
 struct ImmersiveSettings: View {
     @AppStorage(Immersion.display) private var display = ""
+    @AppStorage(Immersion.fillNotch) private var fillNotch = false
     @State private var screens = NSScreen.screens.map(\.localizedName)
     @State private var trusted = AXIsProcessTrusted()
     @State private var problem: String?
@@ -219,6 +223,7 @@ struct ImmersiveSettings: View {
                     Text("\(display) (not connected)").tag(display)
                 }
             }
+            Toggle("Use the space beside the notch", isOn: $fillNotch)
             ForEach(Shortcut.Purpose.allCases) { ShortcutRecorder($0, problem: $problem) }
             if let problem {
                 Text(problem).font(.callout).foregroundStyle(.red)
@@ -236,7 +241,8 @@ struct ImmersiveSettings: View {
             Text(
                 "Capture lets Command-Tab, Spotlight and other macOS shortcuts reach the machine; it needs notvm to be "
                     + "allowed under Accessibility. Command-Option-Escape always stays with the Mac. "
-                    + "Display and shortcut changes apply the next time a machine starts.")
+                    + "Using the space beside the notch hides what the machine draws behind the notch itself. "
+                    + "Changes here apply the next time a machine starts.")
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             trusted = AXIsProcessTrusted()

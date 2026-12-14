@@ -122,6 +122,8 @@ pub struct Immersive {
     presentation: usize,
     /// The display asked for by name.
     display: Option<String>,
+    /// Cover the strips beside a notch too.
+    fill_notch: bool,
     /// The frame, scale and notch last fitted to.
     fitted: Option<(Rect, f64, f64)>,
     /// Holds off display sleep.
@@ -129,7 +131,8 @@ pub struct Immersive {
     tap: Option<Tap>,
 }
 
-/// The size for the guest's screen, and the height in points of the strip beside a notch, which stays black.
+/// The size for the guest's screen, and the height in points of the strip beside a notch that stays black: 0 where
+/// there is no notch, or where the guest is given that strip too.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fit {
     pub width: u32,
@@ -173,7 +176,7 @@ fn screen_of(window: &AnyObject, name: Option<&str>) -> Option<Retained<AnyObjec
 
 impl Immersive {
     /// Take over the display for `window`. `None` if it has no display or is not a window of AppKit's.
-    pub fn enter(window: &Window, display: Option<&str>) -> Option<Immersive> {
+    pub fn enter(window: &Window, display: Option<&str>, fill_notch: bool) -> Option<Immersive> {
         let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else { return None };
         let view = handle.ns_view.as_ptr() as *mut AnyObject;
         // SAFETY: the window's live view, on the main thread; the messages match AppKit's methods.
@@ -195,6 +198,7 @@ impl Immersive {
                 behavior,
                 presentation,
                 display,
+                fill_notch,
                 fitted: None,
                 awake: keep_awake(),
                 tap: None,
@@ -218,7 +222,7 @@ impl Immersive {
             let frame: Rect = msg_send![&*screen, frame];
             let scale: f64 = msg_send![&*screen, backingScaleFactor];
             let insets: Insets = msg_send![&*screen, safeAreaInsets];
-            (frame, scale, insets.top)
+            (frame, scale, if self.fill_notch { 0.0 } else { insets.top })
         };
         if self.fitted == Some((frame, scale, top)) {
             return None;

@@ -115,6 +115,7 @@ struct Args {
     /// Open in immersive mode, on the display of this name, with these host shortcuts.
     immersive: bool,
     immersive_display: Option<String>,
+    fill_notch: bool,
     shortcuts: notvm_display::Shortcuts,
     /// Command is the guest's Control key, and Control its Super key.
     swap_command: bool,
@@ -194,7 +195,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -369,6 +370,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         fullscreen: false,
         immersive: false,
         immersive_display: None,
+        fill_notch: false,
         shortcuts: notvm_display::Shortcuts::default(),
         swap_command: false,
         serial_socket: None,
@@ -464,6 +466,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--fullscreen" => a.fullscreen = true,
             "--immersive" => a.immersive = true,
             "--immersive-display" => a.immersive_display = Some(val()),
+            "--fill-notch" => a.fill_notch = true,
             "--command-as-control" => a.swap_command = true,
             "--serial-socket" => a.serial_socket = Some(val()),
             "--second-disk" => a.second_disk = Some(val()),
@@ -1191,6 +1194,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             fullscreen: args.fullscreen,
             immersive: args.immersive,
             display: args.immersive_display.clone(),
+            fill_notch: args.fill_notch,
             shortcuts: args.shortcuts,
             swap_command: args.swap_command,
             remote,

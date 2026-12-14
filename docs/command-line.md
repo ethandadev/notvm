@@ -72,6 +72,8 @@ Typing goes to the guest, and the guest's pointer follows the Mac's: there is no
 | Control+Command+C | Copies a picture of the screen to the Mac's clipboard |
 | Control+Command+Delete | Sends Control+Alt+Delete |
 
+On a notched display, `--fill-notch` gives the guest the space beside the notch in [immersive mode](immersive.md).
+
 Command is the guest's Super (Windows) key. With `--command-as-control` (in the app: Settings, "Command key acts as
 Control") Command and Control trade places, so Command+C and Command+X work in the guest as on the Mac and Control
 becomes Super. Command+V still types the Mac's clipboard, and the shortcuts above keep their Mac keys.
