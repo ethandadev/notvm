@@ -5,38 +5,52 @@ import AppKit
 /// When things happen, in seconds on the 120 BPM grid (a beat is 0.5 s).
 enum At {
   // this is not a laptop
-  static let this = 0.0, isWord = 0.5, not = 1.0, strike = 1.25
-  static let aLaptop = 1.5, shrink = 2.25, open = 2.42, wake = 3.0, lights = 3.4
+  static let this = 0.0, isWord = 0.5, not = 1.0, strike = 1.22
+  static let aLaptop = 1.75, leave = 2.22, shrink = 2.36, open = 2.52, wake = 3.0, lights = 3.45
   // it just thinks it is
   static let drop = 4.0, linux = 6.0, windows = 6.5, silicon = 7.0
   // inside, it's a ...
-  static let inside = 8.0, names = [8.0, 9.0, 9.25, 9.5, 9.75], custom = 10.0, typeFrom = 10.06, typeTo = 10.72
+  static let inside = 8.0, names = [8.0, 8.75, 9.0, 9.25, 9.5], custom = 9.75, typeFrom = 9.8, typeTo = 10.3
   // systemd-detect-virt
   static let command = 11.0, typed = 11.68, enter = 11.75, none = 12.0, noneNote = 12.25, noneSweep = 13.0
   // close it
-  static let close = 14.0, shut = 14.75, slam = 15.0, resume = 16.0, counted = 16.4, still = 16.75, idle = 17.0
-  // go ahead, break it
-  static let goAhead = 18.0, breakIt = 18.5, snapshot = 19.0, peel = 19.25, goBack = 20.0, restore = 20.45, clone = 21.0, clone3 = 21.25, clone9 = 21.5
+  static let close = 14.0, shut = 14.75, slam = 15.0, resume = 16.0, counted = 16.4, still = 16.5, idle = 16.75
+  // go ahead, break it: shut it down, snapshot the disk, break it, shut it down, go back, boot
+  static let goAhead = 18.0, breakIt = 18.5, powerOff = 19.0, snapshot = 19.5, broke = 20.0, powerOff2 = 20.5
+  static let goBack = 21.0, landed = 21.3, boot = 21.5, clone = 22.0, clone3 = 22.25, clone9 = 22.5
   // immersive
-  static let keys = [22.5, 22.75, 23.0], press = 23.25, immersive = 23.5, zoomFrom = 23.62, full = 24.0, cmdTab = 24.25
+  static let keys = [23.0, 23.25, 23.5], press = 23.75, immersive = 24.0, zoomFrom = 24.12, full = 24.5, cmdTab = 24.75
+  // the app
+  static let app = 25.5
   // speed
-  static let reads = 25.0, disk = 26.0, boot = 27.0, writes = 28.0, slower = 29.0, purpose = 29.5, safe = 30.0
+  static let reads = 28.0, disk = 29.0, writes = 30.0, slower = 31.0, purpose = 31.5, safe = 32.0
   // made
-  static let scratch = 31.5, rust = 32.5, free = 33.0, openSource = 33.5, doors = 33.76
+  static let scratch = 33.5, words = [33.5, 33.75, 34.0], rust = 34.5, free = 35.0, openSource = 35.5
   // everything
-  static let bento = 34.0, tileStep = 0.125, bentoSweep = 36.0, collapse = 37.5
+  static let bento = 36.0, tileStep = 0.125, bentoSweep = 38.0, riser = 39.0, collapse = 39.5
   // end
-  static let end = 38.0, wordmark = 38.75, brew = 39.5, brewFrom = 39.62, brewTo = 40.9, url = 41.0, finishTime = 44.0
+  static let end = 40.0, wordmark = 40.5, brew = 41.0, brewFrom = 41.08, brewTo = 42.1, url = 42.25, iconSweep = 43.0
+  static let finishTime = 44.5
 }
 
 enum Film {
-  static let length = 44.0
+  static let length = At.finishTime
 
   /// Hard cuts. Motion blur never reaches across one.
-  static let cuts: [Double] = [0, At.isWord, At.not, At.aLaptop, At.drop, At.linux, At.windows, At.silicon, At.inside, At.custom, At.command,
-                               At.none, At.close, At.resume, At.goAhead, At.breakIt, At.snapshot, At.goBack, At.clone, At.keys[0], At.immersive,
-                               At.reads, At.disk, At.boot, At.writes, At.slower, At.purpose, At.safe, At.scratch, At.rust,
-                               At.free, At.openSource, At.bento, At.end, 1000]
+  static let cuts: [Double] = [0, At.isWord, At.not, At.aLaptop, At.drop, At.linux, At.windows, At.silicon, At.inside]
+    + Array(At.names.dropFirst()) + [At.custom, At.command, At.none, At.close, At.resume, At.goAhead, At.breakIt, At.powerOff,
+      At.broke, At.powerOff2, At.goBack, At.boot, At.clone, At.keys[0], At.immersive, At.app, At.reads, At.disk, At.writes, At.slower, At.purpose, At.safe,
+      At.scratch, At.rust, At.free, At.openSource, At.bento, At.end, 1000]
+
+  /// What is held on screen, each with a slow push-in of 1.00 to 1.03 from its first frame to its
+  /// last, so that no picture ever stands still.
+  static let holds: [(Double, Double)] = {
+    let edges: [Double] = [0, At.isWord, At.not, At.aLaptop, At.drop, At.linux, At.windows, At.silicon, At.inside, At.custom,
+                           At.command, At.none, At.close, At.resume, At.goAhead, At.powerOff, At.clone, At.keys[0], At.immersive,
+                           At.app, At.reads, At.disk, At.writes, At.slower, At.purpose, At.safe, At.scratch, At.rust, At.free,
+                           At.openSource, At.bento, At.end, At.finishTime]
+    return zip(edges, edges.dropFirst()).map { ($0, $1) }
+  }()
 
   static func shot(_ t: Double) -> (Double, Double) {
     var lo = 0.0, hi = 1000.0
@@ -50,6 +64,9 @@ enum Film {
   /// steps rather than moves (typing, counting, blinking).
   static func draw(_ t: Double, _ ft: Double) -> Canvas {
     let c = Canvas()
+    if let h = holds.last(where: { $0.0 <= ft + 1e-9 }) {
+      c.scale(CGFloat(1 + 0.03 * prog(t, h.0, h.1 - h.0)), about: mid)
+    }
     switch ft {
     case ..<At.aLaptop: Hook.words(c, t)
     case ..<At.drop: Hook.laptop(c, t, ft)
@@ -58,7 +75,8 @@ enum Film {
     case ..<At.close: Detect.draw(c, t, ft)
     case ..<At.goAhead: Lid.draw(c, t, ft)
     case ..<At.keys[0]: Snapshots.draw(c, t, ft)
-    case ..<At.reads: Immersive.draw(c, t, ft)
+    case ..<At.app: Immersive.draw(c, t, ft)
+    case ..<At.reads: AppShot.draw(c, t, ft)
     case ..<At.scratch: Speed.draw(c, t, ft)
     case ..<At.bento: Made.draw(c, t, ft)
     case ..<At.end: Bento.draw(c, t, ft)

@@ -1,21 +1,17 @@
 import AppKit
 
-// 38.0 - 44.0: the icon, the name, how to get it.
+// 40.0 - 44.5: the icon, the name, how to get it.
 
 enum EndCard {
   static let brew = "$ brew install --cask ethandadev/tap/notvm"
 
   static func draw(_ c: Canvas, _ t: Double, _ ft: Double) {
     c.background = .white
-    let push = CGFloat(1 + 0.022 * E.sineInOut(prog(t, At.end + 1.5, At.finishTime - At.end - 1.5)))
-    c.group {
-      c.scale(push, about: mid)
-      icon(c, t)
-      name(c, t)
-      command(c, t, ft)
-      c.word(T("notvm.ethandadev.com", 48, .semibold), at: CGPoint(x: 960, y: 896 + rise(t, At.url, 30)), Pal.blue,
-             alpha: appear(t, At.url, 0.15))
-    }
+    icon(c, t)
+    name(c, t)
+    command(c, t, ft)
+    c.word(T("notvm.ethandadev.com", 56, .semibold), at: CGPoint(x: 960, y: 906 + rise(t, At.url, 30)), Pal.blue,
+           alpha: appear(t, At.url, 0.15))
   }
 
   static func icon(_ c: Canvas, _ t: Double) {
@@ -27,9 +23,12 @@ enum EndCard {
       c.scale(CGFloat(1.55 - 0.55 * s), about: CGPoint(x: r.midX, y: r.midY))
       c.rotate(-9 * (1 - s), about: CGPoint(x: r.midX, y: r.midY))
       c.rect(r.offsetBy(dx: 0, dy: 30).insetBy(dx: 12, dy: 12), radius: radius, n: 2.7, .solid(.rgb(30, 16, 80, 0.34)), soft: 30)
-      let sw = prog(t, At.end + 0.55, 0.75)
-      if sw > 0 && sw < 1 {
-        c.sweep = Sweep(pos: mixf(700, 1420, E.sineInOut(sw)), width: 44, strength: 0.6 * sin(.pi * sw), angle: 0.55)
+      // a quick glint as it lands, and a slow one while the card is held
+      for (from, length) in [(At.end + 0.4, 0.7), (At.iconSweep, 1.25)] {
+        let sw = prog(t, from, length)
+        if sw > 0 && sw < 1 {
+          c.sweep = Sweep(pos: mixf(690, 1460, E.sineInOut(sw)), width: 46, strength: 0.66 * pow(sin(.pi * sw), 0.6), angle: 0.55)
+        }
       }
       c.image(Art.icon.tex, r)
     }
@@ -52,7 +51,7 @@ enum EndCard {
   }
 
   static func command(_ c: Canvas, _ t: Double, _ ft: Double) {
-    let spec = Type.spec(38, .medium, mono: true)
+    let spec = Type.spec(42, .medium, mono: true)
     let width = Type.outline(brew, spec).advance
     let box = CGRect(x: 960 - (width + 96) / 2, y: 716, width: width + 96, height: 100)
     c.group {

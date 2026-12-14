@@ -131,7 +131,8 @@ final class Renderer {
     for (x, y) in zip(a, b) {
       switch (x, y) {
       case (.draw(let p), .draw(let q)):
-        if p.mask !== q.mask { most = max(most, 60) }    // a redrawn outline: something is growing
+        // a redrawn outline or mask: something is growing or changing shape
+        if p.mask !== q.mask || (p.u.mode.y == 1 && p.tex !== q.tex) { most = max(most, 60) }
         if p.u.params.x < 0.02 && q.u.params.x < 0.02 { continue }
         for (u, v) in zip(p.v, q.v) {
           // corners far off the frame don't count
@@ -162,8 +163,11 @@ final class Renderer {
     let s0 = Renderer.signature(first), s1 = Renderer.signature(last), sm = Renderer.signature(middle)
     if samples > 1 && !(s0 == sm && s1 == sm) {
       let travel = max(Renderer.travel(first.ops, middle.ops), Renderer.travel(middle.ops, last.ops)) * 2
-      let n = min(maxSamples, max(samples, Int((travel / 2.2).rounded(.up))))
-      canvases = (0..<n).map { k in Film.draw(a + (Double(k) + 0.5) / Double(n) * (b - a), ft) }
+      // a slow push-in moves well under a pixel while the shutter is open: nothing to blur
+      if travel >= 0.75 {
+        let n = min(maxSamples, max(samples, Int((travel / 2.2).rounded(.up))))
+        canvases = (0..<n).map { k in Film.draw(a + (Double(k) + 0.5) / Double(n) * (b - a), ft) }
+      }
     }
 
     let cb = gpu.queue.makeCommandBuffer()!

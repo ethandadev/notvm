@@ -1,8 +1,9 @@
 import AppKit
 import simd
 
-// 34.0 - 38.0: everything at once, the way a keynote ends: tiles fly into place around the
-// laptop, a light crosses them, and they fold away into the end card.
+// 36.0 - 40.0: everything at once, the way a keynote ends: the laptop, large on the cut, settles
+// into its place as the tiles fly in around it, a light crosses them, and they fold away into the
+// end card.
 
 enum Bento {
   static func cell(_ col: Int, _ row: Int, _ w: Int = 1, _ h: Int = 1) -> CGRect {
@@ -22,38 +23,38 @@ enum Bento {
     (cell(5, 1), disk),
     (cell(4, 2, 2), immersive),
     (cell(2, 3), rust),
-    (cell(3, 3, 2), free),
+    (cell(3, 3, 3), free),
     (cell(0, 3, 2), snapshots),
     (cell(3, 0), none),
-    (cell(5, 3), mark),
   ]
 
   static func draw(_ c: Canvas, _ t: Double, _ ft: Double) {
     c.background = .black
     let gather = E.expoIn(prog(t, At.collapse, At.end - At.collapse))
     let sw = prog(t, At.bentoSweep, 0.95)
-    c.group {
-      c.scale(CGFloat(1 + 0.018 * max(0, t - 35.6)), about: mid)
-      for (i, tile) in tiles.enumerated() {
-        let t0 = At.bento + Double(i) * At.tileStep
-        if t < t0 { continue }
-        let s = spring(t - t0, f: 3.0, z: 0.76)
-        let r = tile.rect
-        let centre = CGPoint(x: r.midX, y: r.midY)
-        var out = CGPoint(x: centre.x - mid.x, y: (centre.y - mid.y) * 1.5)
-        let len = max(1, hypot(out.x, out.y))
-        out = i == 0 ? .zero : CGPoint(x: out.x / len, y: out.y / len)
-        let dx = out.x * 620 * CGFloat(1 - s), dy = out.y * 620 * CGFloat(1 - s)
-        c.group {
-          c.alpha(appear(t, t0, i == 0 ? 0.03 : 0.09) * (1 - prog(t, At.end - 0.09, 0.08)))
-          c.translate(dx + (mid.x - centre.x) * CGFloat(gather), dy + (mid.y - centre.y) * CGFloat(gather))
-          c.scale(CGFloat((0.74 + 0.26 * s) * (1 - 0.86 * gather)), about: centre)
-          if sw > 0 && sw < 1 {
-            c.sweep = Sweep(pos: mixf(-200, 2500, E.sineInOut(sw)), width: 130, strength: 0.16 * sin(.pi * sw), angle: 0.42)
-          }
-          ground(c, r)
-          tile.draw(c, r, t - t0, ft)
+    // the hero is drawn last, over the tiles that arrive while it is still large
+    for i in Array(tiles.indices.dropFirst()) + [0] {
+      let tile = tiles[i]
+      // the hero is there on the cut; the others follow, a sixteenth apart
+      let t0 = At.bento + Double(i) * At.tileStep
+      if t < t0 - 1e-6 { continue }
+      let s = i == 0 ? spring(t - t0 - 0.06, f: 2.3, z: 0.9) : spring(t - t0, f: 3.0, z: 0.76)
+      let r = tile.rect
+      let centre = CGPoint(x: r.midX, y: r.midY)
+      var out = CGPoint(x: centre.x - mid.x, y: (centre.y - mid.y) * 1.5)
+      let len = max(1, hypot(out.x, out.y))
+      out = i == 0 ? .zero : CGPoint(x: out.x / len, y: out.y / len)
+      let dx = out.x * 620 * CGFloat(1 - s), dy = out.y * 620 * CGFloat(1 - s)
+      let size = i == 0 ? 2.25 - 1.25 * s : 0.74 + 0.26 * s
+      c.group {
+        c.alpha((i == 0 ? 1 : appear(t, t0, 0.09)) * (1 - prog(t, At.end - 0.09, 0.08)))
+        c.translate(dx + (mid.x - centre.x) * CGFloat(gather), dy + (mid.y - centre.y) * CGFloat(gather))
+        c.scale(CGFloat(size * (1 - 0.86 * gather)), about: centre)
+        if sw > 0 && sw < 1 {
+          c.sweep = Sweep(pos: mixf(-200, 2500, E.sineInOut(sw)), width: 130, strength: 0.18 * sin(.pi * sw), angle: 0.42)
         }
+        ground(c, r)
+        tile.draw(c, r, t - t0, ft)
       }
     }
   }
@@ -63,7 +64,9 @@ enum Bento {
     c.rect(r, radius: 36, n: 2.7, .linear(CGPoint(x: r.midX, y: r.minY), CGPoint(x: r.midX, y: r.maxY), [.white.alpha(0.16), .white.alpha(0.03)]), ring: 1.6)
   }
 
-  private static func label(_ c: Canvas, _ s: String, _ r: CGRect, _ y: CGFloat, size: CGFloat = 28, _ color: RGBA = Pal.mutedOnDark) {
+  private static let soft = RGBA.hex(0xd2d2d7)
+
+  private static func label(_ c: Canvas, _ s: String, _ r: CGRect, _ y: CGFloat, size: CGFloat = 32, _ color: RGBA = soft) {
     c.word(T(s, size, .semibold), at: CGPoint(x: r.midX, y: y), color)
   }
 
@@ -82,44 +85,46 @@ enum Bento {
     c.laptop(state)
   }
 
+  /// The app's welcome, as it first opens.
   static func app(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
-    let w = r.width - 56, h = w * Art.app.size.height / Art.app.size.width
-    c.image(Art.app.tex, CGRect(x: r.minX + 28, y: r.minY + 34, width: w, height: h))
-    label(c, "A real Mac app.", r, r.maxY - 46, size: 34, .white)
+    let w = r.width - 40, h = w * Art.welcome.size.height / Art.welcome.size.width
+    c.image(Art.welcome.tex, CGRect(x: r.minX + 20, y: r.minY + 20, width: w, height: h), radius: 22)
+    label(c, "A real Mac app.", r, r.maxY - 26, size: 36, .white)
   }
 
   static func systems(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
     let w: CGFloat = 232, h: CGFloat = 145
     c.image(Art.linux.tex, CGRect(x: r.midX - w - 8, y: r.minY + 20, width: w, height: h), radius: 14)
     c.image(Art.windows.tex, CGRect(x: r.midX + 8, y: r.minY + 20, width: w, height: h), radius: 14)
-    label(c, "Linux and Windows 11", r, r.maxY - 36, size: 32, .white)
+    label(c, "Linux and Windows 11", r, r.maxY - 34, size: 36, .white)
   }
 
   static func resume(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
-    big(c, "0.4 s", 92, CGPoint(x: r.midX, y: r.midY - 24))
-    label(c, "to resume, idle", r, r.maxY - 46)
+    big(c, "0.4 s", 92, CGPoint(x: r.midX, y: r.midY - 34))
+    label(c, "to resume an", r, r.maxY - 74, size: 32)
+    label(c, "idle machine", r, r.maxY - 34, size: 32)
   }
 
   static func none(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
-    big(c, "none", 100, CGPoint(x: r.midX, y: r.midY - 28))
-    c.word(T("systemd-detect-virt", 21, .medium, mono: true), at: CGPoint(x: r.midX, y: r.maxY - 62), Pal.mutedOnDark)
-    label(c, "text-mode Linux", r, r.maxY - 30, size: 22)
+    big(c, "none", 100, CGPoint(x: r.midX, y: r.midY - 40))
+    label(c, "in a text-mode", r, r.maxY - 74, size: 32)
+    label(c, "Linux", r, r.maxY - 34, size: 32)
   }
 
   static func makers(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
-    big(c, "ThinkPad.", 108, CGPoint(x: r.midX, y: r.midY - 24), gradient: false)
-    label(c, "Dell, HP, ASUS, Framework, or your own", r, r.maxY - 46, size: 30)
+    big(c, "ThinkPad.", 108, CGPoint(x: r.midX, y: r.midY - 30), gradient: false)
+    label(c, "Dell, HP, ASUS, Framework, or yours", r, r.maxY - 42, size: 31)
   }
 
   static func reads(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
-    big(c, "118,000", 66, CGPoint(x: r.midX, y: r.midY - 24))
-    label(c, "disk reads a second", r, r.maxY - 60, size: 25)
-    label(c, "4 KiB, one at a time", r, r.maxY - 30, size: 22)
+    big(c, "118,000", 68, CGPoint(x: r.midX, y: r.midY - 34))
+    label(c, "4 KiB reads/s,", r, r.maxY - 74, size: 30)
+    label(c, "one at a time", r, r.maxY - 36, size: 30)
   }
 
   static func disk(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
-    big(c, "8.2", 112, CGPoint(x: r.midX, y: r.midY - 30))
-    label(c, "GB/s from disk", r, r.maxY - 50, size: 28)
+    big(c, "8.2", 112, CGPoint(x: r.midX, y: r.midY - 34))
+    label(c, "GB/s from disk", r, r.maxY - 46, size: 32)
   }
 
   static func immersive(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
@@ -133,13 +138,13 @@ enum Bento {
   }
 
   static func rust(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
-    big(c, "Rust.", 92, CGPoint(x: r.midX, y: r.midY - 24), gradient: false)
-    label(c, "written from scratch", r, r.maxY - 46)
+    big(c, "Rust.", 96, CGPoint(x: r.midX, y: r.midY - 28), gradient: false)
+    label(c, "from scratch", r, r.maxY - 44, size: 34)
   }
 
   static func free(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
-    big(c, "Free.", 100, CGPoint(x: r.midX, y: r.midY - 30))
-    label(c, "and open source", r, r.maxY - 52, size: 36, .white)
+    big(c, "Free.", 116, CGPoint(x: r.midX, y: r.midY - 36))
+    label(c, "and open source", r, r.maxY - 48, size: 42, .white)
   }
 
   static func snapshots(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
@@ -151,11 +156,6 @@ enum Bento {
       c.image(Art.linux.tex, q, radius: 12)
       c.rect(q, radius: 12, .solid(.white.alpha(0.35)), ring: 1.5)
     }
-    label(c, "Snapshots and clones", r, r.maxY - 34, size: 32, .white)
-  }
-
-  static func mark(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
-    c.rect(r, radius: 36, n: 2.7, .linear(CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), Pal.brand))
-    c.notEqual(CGPoint(x: r.midX, y: r.midY), width: 130, .solid(.white))
+    label(c, "Snapshots and clones", r, r.maxY - 30, size: 36, .white)
   }
 }

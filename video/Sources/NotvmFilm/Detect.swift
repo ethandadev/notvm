@@ -36,11 +36,11 @@ enum Detect {
         c.sweep = Sweep(pos: mixf(100, 2100, E.sineInOut(sw)), width: 90, strength: 0.75 * sin(.pi * sw), angle: 0.3)
       }
       c.word(none, at: c.inkAnchor(none, CGPoint(x: 960, y: 560)), .brand(none),
-             scale: slam * drift(t, At.none, 0.02), alpha: appear(t, At.none, 0.025))
+             scale: slam, alpha: appear(t, At.none, 0.025))
     }
     let flash = hit(t, At.none, attack: 0.012, decay: 14)
     if flash > 0.01 { c.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080), .white.alpha(0.16 * flash)) }
-    c.word(T("In a text-mode Linux.", 54, .semibold), at: CGPoint(x: 960, y: 920 + rise(t, At.noneNote, 34)), Pal.mutedOnDark,
-           alpha: appear(t, At.noneNote, 0.15))
+    c.word(T("In a text-mode Linux.", 72, .semibold), at: CGPoint(x: 960, y: 916 + rise(t, At.noneNote, 34)), Pal.paper,
+           alpha: appear(t, At.noneNote, 0.12))
   }
 }

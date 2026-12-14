@@ -1,20 +1,39 @@
 import AppKit
 
-// 4.0 - 8.0: the laptop turns on a black stage. "It just thinks it is." Linux, then Windows 11.
+// 4.0 - 8.0: the laptop swings round on a black stage under one hard light. "It just thinks it
+// is." Then "Linux." and "Windows 11." each get a camera of their own.
 
 enum Hero {
-  /// One continuous path for the laptop from the moment it rises (2.25 s) to the end of the shot.
+  /// Where the laptop is. 2.36 - 4.0: it grows into the frame, opens, and turns to the start of
+  /// the swing. 4.0 - 6.0: the swing, 56 degrees. After that, one set-up per cut.
   static func pose(_ t: Double) -> Pose {
-    var p = Hook.front
-    p.cy += 760 * (1 - spring(t - (At.shrink - 0.04), f: 2.2, z: 0.88))
-    p.lid = -90 + (90 + 7) * spring(t - At.open, f: 1.9, z: 0.8)
-    if t < At.lights { return p }
-    let turn = E.sineInOut(prog(t, At.lights + 0.3, 4.4))
-    let orbit = Pose(lid: 9 + 3 * turn, pitch: -8 + 2 * turn, yaw: -30 + 54 * turn, zoom: 0.91 + 0.06 * turn, cx: 960, cy: 838 + 4 * turn)
-    let s = spring(t - At.lights, f: 1.5, z: 0.96)
-    var q = Pose.blend(p, orbit, s)
-    q.lid = mix(p.lid, orbit.lid, s)
-    return q
+    if t < At.drop {
+      let grow = spring(t - At.shrink, f: 3.0, z: 0.86)
+      var p = Hook.front
+      // the hinge keeps the screen centred as it grows
+      p.zoom = mix(0.62, Hook.front.zoom, grow)
+      p.cy = mix(600, Hook.front.cy, grow)
+      p.lid = -62 + 69 * spring(t - At.open, f: 2.2, z: 0.82)
+      let s = spring(t - At.lights, f: 1.7, z: 0.96)
+      return Pose.blend(p, swing(At.drop), s)
+    }
+    if t < At.linux { return swing(t) }
+    let u = E.sineOut(prog(t, At.linux, 0.5))
+    if t < At.windows {
+      return Pose(lid: 6, pitch: -3, yaw: -22 + 4 * u, zoom: 0.89 + 0.04 * u, cx: 960, cy: 868)
+    }
+    if t < At.silicon {
+      let v = E.sineOut(prog(t, At.windows, 0.5))
+      return Pose(lid: 12, pitch: -17, yaw: 27 - 4 * v, zoom: 0.77 + 0.04 * v, cx: 960, cy: 814)
+    }
+    let w = spring(t - At.silicon, f: 1.4, z: 0.95)
+    return Pose(lid: 8, pitch: -8, yaw: 12 - 20 * w, zoom: 0.90 - 0.07 * w, cx: 960, cy: 862)
+  }
+
+  private static func swing(_ t: Double) -> Pose {
+    // most of the way round in the first second and a half, still moving at the cut
+    let turn = 0.65 * E.sineInOut(prog(t, At.drop, At.linux - At.drop)) + 0.35 * E.cubicOut(prog(t, At.drop, At.linux - At.drop))
+    return Pose(lid: 9 + 3 * turn, pitch: -10 + 4 * turn, yaw: -32 + 56 * turn, zoom: 0.79 + 0.05 * turn, cx: 960, cy: 848)
   }
 
   /// A soft pool of light on the floor, so the laptop stands on something.
@@ -32,7 +51,7 @@ enum Hero {
     let p = pose(t)
     // the laptop takes each beat of the headline with a small push toward the viewer
     var punch: CGFloat = 1
-    for (at, by) in [(At.drop, 0.06), (At.linux, 0.022), (At.windows, 0.022), (At.silicon, 0.028)] where t >= at {
+    for (at, by) in [(At.drop, 0.06), (At.linux, 0.07), (At.windows, 0.07), (At.silicon, 0.03)] where t >= at {
       punch += CGFloat(by * (1 - spring(t - at, f: 3.4, z: 0.9)))
     }
     let before = c.m
@@ -42,46 +61,34 @@ enum Hero {
     var state = MacState(pose: p)
     state.reflection = 0.26
     state.glare = 0.1
-    let wipe = E.cubicInOut(prog(t, At.windows - 0.05, 0.34))
     state.screen = { s in
-      let W = CGFloat(Mac.screenW), H = CGFloat(Mac.screenH)
-      let full = CGRect(x: 0, y: 0, width: W, height: H)
-      if wipe < 1 { s.image(Art.linux.tex, full) }
-      if wipe > 0 {
-        let lean: CGFloat = 180
-        let x = mixf(-lean, W + lean, wipe)
-        let pts = [CGPoint(x: -4, y: 0), CGPoint(x: x + lean, y: 0), CGPoint(x: x - lean, y: H), CGPoint(x: -4, y: H)]
-        s.quad(pts, uv: pts.map { CGPoint(x: $0.x / W, y: $0.y / H) }, .texture(Art.windows.tex))
-        if wipe < 1 {
-          s.group {
-            s.additive = true
-            let band = [CGPoint(x: x + lean - 110, y: 0), CGPoint(x: x + lean + 8, y: 0), CGPoint(x: x - lean + 8, y: H), CGPoint(x: x - lean - 110, y: H)]
-            s.quad(band, uv: [.zero, .zero, .zero, .zero], .solid(.white), alphas: [0, 0.75, 0.75, 0])
-          }
-        }
-      }
+      let full = CGRect(x: 0, y: 0, width: Mac.screenW, height: Mac.screenH)
+      s.image((ft < At.windows ? Art.linux : Art.windows).tex, full)
     }
-    let sw = prog(t, At.drop + 0.02, 1.1)
     c.group {
-      if sw > 0 && sw < 1 {
-        c.sweep = Sweep(pos: mixf(-100, 2300, E.sineInOut(sw)), width: 120, strength: 0.34 * sin(.pi * sw), angle: 0.35)
+      // one bright band of light crossing the whole machine while it swings, then one per set-up
+      for (from, length, strength) in [(At.drop + 0.3, 1.15, 0.72), (At.linux + 0.02, 0.46, 0.34), (At.windows + 0.02, 0.46, 0.34),
+                                       (At.silicon + 0.15, 0.8, 0.5)] {
+        let sw = prog(t, from, length)
+        if sw > 0 && sw < 1 {
+          c.sweep = Sweep(pos: mixf(150, 2250, E.sineInOut(sw)), width: 74, strength: strength * pow(sin(.pi * sw), 0.5), angle: 0.38)
+        }
       }
       c.laptop(state)
     }
     c.m = before
 
-    // one line at a time, above
-    let at = CGPoint(x: 960, y: 158)
+    // one line at a time, above, whole on its beat
     if t < At.linux {
-      c.reveal("It just thinks it is.", Type.spec(134), at: at, t, from: At.drop - 0.06,
-               .brand(T("It just thinks it is.", 134)))
+      let s = T("It just thinks it is.", 208)
+      c.word(s, at: CGPoint(x: 960, y: 176), .brand(s), scale: pop(t, At.drop, from: 1.14, f: 6, z: 0.72))
     } else if t < At.windows {
-      c.word(T("Linux.", 168), at: at, .white, scale: pop(t, At.linux, from: 1.2), alpha: appear(t, At.linux, 0.04))
+      c.word(T("Linux.", 208), at: CGPoint(x: 960, y: 176), .white, scale: pop(t, At.linux, from: 1.2, f: 6))
     } else if t < At.silicon {
-      c.word(T("Windows 11.", 168), at: at, .white, scale: pop(t, At.windows, from: 1.2), alpha: appear(t, At.windows, 0.04))
+      c.word(T("Windows 11.", 208), at: CGPoint(x: 960, y: 176), .white, scale: pop(t, At.windows, from: 1.2, f: 6))
     } else {
-      let s = T("On Apple silicon.", 150)
-      c.word(s, at: at, .brand(s), scale: pop(t, At.silicon, from: 1.18) * drift(t, At.silicon, 0.02), alpha: appear(t, At.silicon, 0.04))
+      let s = T("On Apple silicon.", 190)
+      c.word(s, at: CGPoint(x: 960, y: 176), .brand(s), scale: pop(t, At.silicon, from: 1.18, f: 6))
     }
   }
 }

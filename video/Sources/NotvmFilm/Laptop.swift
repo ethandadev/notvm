@@ -116,9 +116,12 @@ extension Canvas {
     }
     if s.reflection > 0.001 {
       let m = Rig(s.pose, mirror: true)
-      let y0 = rig.point(rig.edge, 0.495 * Mac.L, Mac.T * 1.2).y
+      let foot = rig.point(rig.edge, 0.495 * Mac.L, Mac.T * 1.2)
+      // the fade is in frame pixels, so it goes through whatever transform the shot is under
+      let y0 = mapPoint(foot).y
+      let y1 = mapPoint(CGPoint(x: foot.x, y: foot.y + 210 * s.pose.zoom)).y
       layer(blur: 2.5) {
-        fade = SIMD4(Float(y0), Float(y0 + 210 * s.pose.zoom), Float(s.reflection), 0)
+        fade = SIMD4(Float(y0), Float(y1), Float(s.reflection), 0)
         macBody(m, s)
       }
     }

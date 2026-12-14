@@ -42,17 +42,17 @@ enum Cues {
     add(At.not, "boom", pitch: 7)
     add(At.strike, "slash", pan: 0.2)
     add(At.aLaptop, "hit", gain: 0.9)
-    add(At.shrink - 0.04, "rise", dur: 0.6, gain: 0.55)
-    add(At.open, "lid", dur: 0.55, gain: 0.7)
+    add(At.leave - 0.06, "swish", dur: 0.28, gain: 0.55)
+    add(At.shrink, "rise", dur: 0.55, gain: 0.55)
+    add(At.open, "lid", dur: 0.45, gain: 0.7)
     add(At.wake, "wake", gain: 0.8)
-    add(At.lights, "down", dur: 0.55, gain: 0.55)
+    add(At.lights, "down", dur: 0.45, gain: 0.55)
 
     // it just thinks it is
     add(At.drop, "impact")
-    add(At.drop + 0.05, "shimmer", dur: 1.0, gain: 0.45)
-    add(At.linux, "hit", gain: 0.55)
-    add(At.windows - 0.05, "wipe", dur: 0.34, gain: 0.9)
-    add(At.windows, "hit", gain: 0.55)
+    add(At.drop + 0.3, "shimmer", dur: 1.0, gain: 0.5)
+    add(At.linux, "hit", gain: 0.6)
+    add(At.windows, "hit", gain: 0.6)
     add(At.silicon, "hit", gain: 0.65)
     add(At.silicon, "shimmer", dur: 0.7, gain: 0.3)
 
@@ -61,7 +61,7 @@ enum Cues {
     for (i, t) in At.names.enumerated() {
       add(t, "flick", pitch: [0, 3, 5, 7, 10][i], gain: i == 0 ? 0.6 : 0.95)
     }
-    add(At.custom, "pop", pitch: 7, gain: 0.8)
+    add(At.custom, "pop", pitch: 12, gain: 0.8)
     typing("whatever you type.", from: At.typeFrom, to: At.typeTo, gain: 0.55)
 
     // systemd-detect-virt
@@ -86,12 +86,20 @@ enum Cues {
     // go ahead, break it
     add(At.goAhead, "hit", gain: 0.7)
     add(At.breakIt, "hit", gain: 0.85)
+    add(At.powerOff, "off", dur: 0.3, gain: 0.95)
+    add(At.snapshot, "hit", gain: 0.55)
     add(At.snapshot, "shutter")
-    add(At.peel, "swish", dur: 0.3, pan: 0.6, gain: 0.7)
-    add(At.goBack, "glitch", dur: 0.3, gain: 0.8)
-    add(At.goBack + 0.08, "alert", gain: 0.9)
-    add(At.restore, "rewind", dur: 0.25, gain: 0.8)
-    add(At.restore + 0.24, "clack", pitch: 2, gain: 0.9)
+    add(At.broke, "hit", gain: 0.95)
+    add(At.broke, "kick", gain: 1.0)
+    add(At.broke + 0.02, "glitch", dur: 0.3, gain: 0.8)
+    add(At.broke + 0.1, "alert", gain: 0.9)
+    add(At.powerOff2, "off", dur: 0.3, gain: 0.9)
+    add(At.goBack, "hit", gain: 0.95)
+    add(At.goBack, "kick", gain: 1.0)
+    add(At.goBack + 0.04, "rewind", dur: At.landed - At.goBack - 0.04, gain: 0.8)
+    add(At.landed, "clack", pitch: 2, gain: 0.9)
+    add(At.boot, "hit", gain: 0.75)
+    add(At.boot, "wake", gain: 0.6)
     add(At.clone, "swish", dur: 0.25, gain: 0.6)
     add(At.clone3, "clone", pitch: 0, gain: 0.9)
     add(At.clone9, "clone", pitch: 7, gain: 0.9)
@@ -104,34 +112,37 @@ enum Cues {
     add(At.full, "land", gain: 0.9)
     add(At.cmdTab, "pop", pitch: 10, gain: 0.8)
 
+    // the app
+    add(At.app, "hit", gain: 0.8)
+    add(At.app + 0.55, "shimmer", dur: 1.1, gain: 0.5)
+
     // speed
-    for (i, t) in [At.reads, At.disk, At.boot, At.writes].enumerated() {
+    for (i, t) in [At.reads, At.disk, At.writes].enumerated() {
       add(t, "hit", gain: 0.7)
-      add(t, "count", dur: 0.42, pitch: Double(i), gain: 0.75)
-      add(t + 0.02, "swish", dur: 0.35, pan: -0.5, gain: 0.35)
+      add(t, "count", dur: 0.18, pitch: Double(i), gain: 0.75)
     }
     add(At.slower, "slam", gain: 1.0)
     add(At.slower, "boom", pitch: -2)
     add(At.purpose, "hit", gain: 0.9)
     add(At.purpose, "shimmer", dur: 0.5, gain: 0.25)
-    for i in 0..<7 { add(At.safe + 0.07 * Double(i) + (i >= 4 ? 0.02 : 0), "softtick", pitch: Double(i), gain: 0.55) }
-    add(At.safe + 0.45, "tick", pitch: 0, gain: 0.6)
+    for i in 0..<7 { add(At.safe + 0.06 * Double(i) + (i >= 4 ? 0.02 : 0), "softtick", pitch: Double(i), gain: 0.55) }
+    add(At.safe + 0.4, "tick", pitch: 0, gain: 0.6)
 
     // made
-    add(At.scratch, "draw", dur: 0.55, gain: 0.8)
-    add(At.scratch + 0.5, "bell", pitch: 7, gain: 0.6)
+    for (i, t) in At.words.enumerated() { add(t, "boom", pitch: [0, 3, 7][i], gain: 0.75) }
     add(At.rust, "hit", gain: 0.8)
     add(At.free, "hit", gain: 0.85)
     add(At.openSource, "hit", gain: 0.8)
-    add(At.doors, "doors", dur: At.bento - At.doors, gain: 0.9)
 
     // everything
-    for (i, tile) in Bento.tiles.enumerated() {
+    add(At.bento, "impact", gain: 0.85)
+    for (i, tile) in Bento.tiles.enumerated().dropFirst() {
       let pan = Double((tile.rect.midX - 960) / 960) * 0.8
       add(At.bento + Double(i) * At.tileStep, "tile", pan: pan, pitch: Double(i), gain: 0.8)
     }
     add(At.bentoSweep, "shimmer", dur: 0.95, gain: 0.6)
-    add(At.collapse, "suck", dur: At.end - At.collapse - 0.12, gain: 0.9)
+    add(At.riser, "riser", dur: At.end - 0.125 - At.riser, gain: 1.0)
+    add(At.collapse, "suck", dur: At.end - At.collapse - 0.125, gain: 0.8)
 
     // end
     add(At.end, "logo")
@@ -139,6 +150,7 @@ enum Cues {
     add(At.brew, "pop", pitch: 3, gain: 0.6)
     typing(EndCard.brew, from: At.brewFrom, to: At.brewTo, gain: 0.45)
     add(At.url, "bell", pitch: 12, gain: 0.55)
+    add(At.iconSweep, "shimmer", dur: 1.0, gain: 0.35)
 
     return out.sorted { $0.t < $1.t }
   }
@@ -150,10 +162,11 @@ enum Cues {
       marks: [
         "aLaptop": At.aLaptop, "drop": At.drop, "inside": At.inside, "custom": At.custom, "command": At.command,
         "none": At.none, "close": At.close, "slam": At.slam, "resume": At.resume, "goAhead": At.goAhead,
-        "snapshot": At.snapshot, "goBack": At.goBack, "restore": At.restore, "clone": At.clone,
-        "keys": At.keys[0], "immersive": At.immersive, "full": At.full, "reads": At.reads, "writes": At.writes,
-        "slower": At.slower, "purpose": At.purpose, "safe": At.safe, "scratch": At.scratch, "rust": At.rust,
-        "doors": At.doors, "bento": At.bento, "collapse": At.collapse, "end": At.end, "url": At.url,
+        "powerOff": At.powerOff, "snapshot": At.snapshot, "broke": At.broke, "powerOff2": At.powerOff2,
+        "goBack": At.goBack, "boot": At.boot, "clone": At.clone, "keys": At.keys[0], "immersive": At.immersive,
+        "full": At.full, "app": At.app, "reads": At.reads, "writes": At.writes, "slower": At.slower,
+        "purpose": At.purpose, "safe": At.safe, "scratch": At.scratch, "rust": At.rust, "bento": At.bento,
+        "riser": At.riser, "collapse": At.collapse, "end": At.end, "url": At.url,
       ],
       keys: At.keys,
       names: At.names,

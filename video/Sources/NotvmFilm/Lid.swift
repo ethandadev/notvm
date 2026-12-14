@@ -6,8 +6,8 @@ import AppKit
 enum Lid {
   static func pose(_ t: Double) -> Pose {
     let open = Pose(lid: 10, pitch: -11, yaw: -17 + 3 * prog(t, At.close, 1), zoom: 0.95 + 0.03 * prog(t, At.close, 1), cx: 960, cy: 846)
-    let shutView = Pose(lid: -90, pitch: -26, yaw: -14, zoom: 1.08, cx: 960, cy: 372)
-    let back = Pose(lid: 12, pitch: -9, yaw: -8, zoom: 0.66, cx: 960, cy: 912)
+    let shutView = Pose(lid: -90, pitch: -26, yaw: -14, zoom: 0.98, cx: 960, cy: 336)
+    let back = Pose(lid: 12, pitch: -9, yaw: -8, zoom: 0.62, cx: 960, cy: 882)
     if t < At.shut { return open }
     if t < At.slam {
       var p = open
@@ -40,27 +40,23 @@ enum Lid {
 
     // Close it.
     if t < At.resume {
-      let s = T("Close it.", 176)
-      let squash = hit(t, At.slam, attack: 0.02, decay: 11)
-      let at = CGPoint(x: 960, y: 170)
-      c.group {
-        c.scale(1 + 0.05 * squash, 1 - 0.24 * squash, about: CGPoint(x: 960, y: 230))
-        c.word(s, at: at, .white, scale: pop(t, At.close, from: 1.2), alpha: appear(t, At.close, 0.04) * (1 - prog(t, At.slam + 0.2, 0.18)))
-      }
-      c.word(T("Suspended.", 60, .semibold), at: CGPoint(x: 960, y: 936 + rise(t, At.slam + 0.3, 30)), Pal.mutedOnDark,
-             alpha: appear(t, At.slam + 0.3, 0.2))
+      // the word takes the slam by dropping a little on a spring; its shape never changes
+      let drop = CGFloat(26 * spring(t - At.slam, f: 4.2, z: 0.55))
+      c.word(T("Close it.", 196), at: CGPoint(x: 960, y: 168 + drop), .white, scale: pop(t, At.close, from: 1.2),
+             alpha: appear(t, At.close, 0.04) * (1 - prog(t, At.slam + 0.24, 0.16)))
+      c.word(T("Suspended.", 108, .semibold), at: CGPoint(x: 960, y: 962 + rise(t, At.slam + 0.25, 34)), Pal.paper,
+             alpha: appear(t, At.slam + 0.25, 0.15))
     } else {
       // 0.00 counting up to 0.40 takes exactly 0.4 s
       let value = min(0.4, max(0, ft - At.resume))
       let text = ft < At.counted - 0.001 ? String(format: "%.2f s", value) : "0.4 s"
       let s = T(text, 300, digits: true)
       let land = hit(t, At.counted, attack: 0.02, decay: 10)
-      c.word(s, at: CGPoint(x: 960, y: 250), .brand(s), scale: CGFloat(1 + 0.07 * land) * drift(t, At.counted, 0.012),
-             alpha: appear(t, At.resume + 0.09, 0.05))
-      c.word(T("Everything still open.", 68, .semibold), at: CGPoint(x: 960, y: 462 + rise(t, At.still, 36)), .white,
-             alpha: appear(t, At.still, 0.15))
-      c.word(T("Resume time of an idle machine, measured on an M3 Max.", 24, .semibold), at: CGPoint(x: 960, y: 1046), Pal.mutedOnDark,
-             alpha: appear(t, At.idle, 0.2))
+      c.word(s, at: CGPoint(x: 960, y: 222), .brand(s), scale: CGFloat(1 + 0.07 * land), alpha: appear(t, At.resume + 0.09, 0.05))
+      c.word(T("Everything still open.", 84, .semibold), at: CGPoint(x: 960, y: 418 + rise(t, At.still, 36)), .white,
+             alpha: appear(t, At.still, 0.12))
+      c.word(T("Resume time of an idle machine, on an M3 Max.", 48, .semibold), at: CGPoint(x: 960, y: 1022), Pal.paper,
+             alpha: appear(t, At.idle, 0.15))
       let flash = hit(t, At.resume, attack: 0.02, decay: 12)
       if flash > 0.01 { c.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080), .white.alpha(0.2 * flash)) }
     }

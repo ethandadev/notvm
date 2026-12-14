@@ -8,7 +8,6 @@ let beat = 0.5
 let bar = 2.0
 let eighth = 0.25
 let sixteenth = 0.125
-let filmLength = 46.0
 
 @inline(__always) func clamp01(_ x: Double) -> Double { x < 0 ? 0 : (x > 1 ? 1 : x) }
 @inline(__always) func clamp(_ x: Double, _ a: Double, _ b: Double) -> Double { x < a ? a : (x > b ? b : x) }

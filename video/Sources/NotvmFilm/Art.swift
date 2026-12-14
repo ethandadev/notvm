@@ -14,7 +14,8 @@ enum Art {
   nonisolated(unsafe) static var linux: Picture!        // desktop, cropped to the laptop screen's shape
   nonisolated(unsafe) static var windows: Picture!
   nonisolated(unsafe) static var windowsWide: Picture!  // 16:9, for filling the frame
-  nonisolated(unsafe) static var app: Picture!
+  nonisolated(unsafe) static var app: Picture!          // the app's library window, transparent corners
+  nonisolated(unsafe) static var welcome: Picture!      // the app's welcome screen
   nonisolated(unsafe) static var icon: Picture!
   nonisolated(unsafe) static var lidFront: Picture!
   nonisolated(unsafe) static var lidBack: Picture!
@@ -30,7 +31,8 @@ enum Art {
     let top = (CGFloat(wide.height) * 0.115).rounded()
     let below = wide.cropping(to: CGRect(x: 0, y: top, width: CGFloat(wide.width), height: CGFloat(wide.height) - top))!
     windowsWide = Picture(tex: GPU.shared.texture(below, width: 2560, height: 1440), size: CGSize(width: 2560, height: 1440))
-    app = picture(load("app.png"), aspect: nil, width: 1400)
+    app = picture(load("app-library.png"), aspect: nil, width: 1880)
+    welcome = picture(load("welcome.png"), aspect: nil, width: 1440)
     icon = picture(load("icon-1024.png"), aspect: nil, width: 1024)
     lidFront = face(LidFrontFace(), w: Mac.L, h: Mac.H)
     lidBack = face(LidBackFace(), w: Mac.L, h: Mac.H)

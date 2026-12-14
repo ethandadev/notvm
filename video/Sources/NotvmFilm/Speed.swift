@@ -1,14 +1,16 @@
 import AppKit
 
-// 25.0 - 31.0: the README's table, four numbers of it, against Apple's Virtualization framework
-// running the same Linux on an M3 Max: including the row where notvm is slower, on purpose.
+// 28.0 - 33.5: one number from the README's table at a time, with Apple's Virtualization
+// framework (the same Linux, the same M3 Max) as one small line under it: and the row where
+// notvm is slower, on purpose.
 
 enum Speed {
   struct Stat {
     let at: Double
-    let ours: Double, theirs: Double
+    let ours: Double
     let text: (Double) -> String
     let label: String
+    let theirs: String
   }
 
   static func grouped(_ v: Double) -> String {
@@ -17,11 +19,15 @@ enum Speed {
   }
 
   static let stats: [Stat] = [
-    Stat(at: At.reads, ours: 118_000, theirs: 23_000, text: { grouped($0) }, label: "4 KiB disk reads a second, one at a time"),
-    Stat(at: At.disk, ours: 8.2, theirs: 6.0, text: { String(format: "%.1f GB/s", $0) }, label: "reading a gigabyte from disk"),
-    Stat(at: At.boot, ours: 6.9, theirs: 7.0, text: { String(format: "%.1f s", $0) }, label: "from start to a login prompt"),
-    Stat(at: At.writes, ours: 1_700, theirs: 6_700, text: { grouped($0) }, label: "flushed 4 KiB writes a second"),
+    Stat(at: At.reads, ours: 118_000, text: { grouped($0) }, label: "4 KiB disk reads a second, one at a time",
+         theirs: "Apple’s framework: 23,000"),
+    Stat(at: At.disk, ours: 8.2, text: { String(format: "%.1f GB/s", $0) }, label: "reading a gigabyte from disk",
+         theirs: "Apple’s framework: 6.0 GB/s"),
+    Stat(at: At.writes, ours: 1_700, text: { grouped($0) }, label: "flushed 4 KiB writes a second",
+         theirs: "Apple’s framework: 6,700"),
   ]
+
+  static let grey = RGBA.hex(0xc7c7cc)
 
   static func draw(_ c: Canvas, _ t: Double, _ ft: Double) {
     c.background = .black
@@ -30,53 +36,35 @@ enum Speed {
 
   static func number(_ c: Canvas, _ t: Double, _ ft: Double) {
     let s = stats.last { $0.at <= ft + 1e-9 } ?? stats[0]
-    let grow = E.expoOut(prog(t, s.at, 0.5))
-    let counted = E.expoOut(prog(ft, s.at - 0.03, 0.45))
-    let big = T(s.text(s.ours * counted), 320, digits: true)
-    c.word(big, at: CGPoint(x: 960, y: 322), .brand(big), scale: pop(t, s.at, from: 1.12) * drift(t, s.at, 0.02), alpha: appear(t, s.at, 0.03))
-    c.word(T(s.label, 58, .semibold), at: CGPoint(x: 960, y: 560 + rise(t, s.at, 30)), .white, alpha: appear(t, s.at + 0.03, 0.1))
-
-    let most = max(s.ours, s.theirs)
-    let rows: [(String, Double, Bool)] = [("notvm", s.ours, true), ("Apple’s framework", s.theirs, false)]
-    for (i, row) in rows.enumerated() {
-      let y = 718 + CGFloat(i) * 100
-      let a = appear(t, s.at + 0.04 + 0.04 * Double(i), 0.1)
-      c.word(T(row.0, 36, .semibold), at: CGPoint(x: 508, y: y), row.2 ? .white : Pal.mutedOnDark, alpha: a, align: .right)
-      let full = CGFloat(890 * row.1 / most)
-      let w = max(46, full * CGFloat(grow))
-      let bar = CGRect(x: 548, y: y - 23, width: w, height: 46)
-      c.group {
-        c.alpha(a)
-        c.rect(bar, radius: 23, row.2 ? .linear(CGPoint(x: 548, y: y), CGPoint(x: 548 + full, y: y), Pal.brand) : .solid(.hex(0x47474d)))
-        c.word(T(s.text(row.1), 36, .semibold, digits: true), at: CGPoint(x: bar.maxX + 24, y: y), row.2 ? .white : Pal.mutedOnDark, align: .left)
-      }
-    }
-    if s.at == At.boot {
-      c.word(T("Shorter is better.", 28, .semibold), at: CGPoint(x: 960, y: 934), Pal.mutedOnDark, alpha: appear(t, s.at + 0.1, 0.1))
-    }
+    // the count is over in under a fifth of a second, so no frame holds a number that means nothing
+    let counted = E.expoOut(prog(ft, s.at - 0.02, 0.18))
+    let big = T(s.text(s.ours * counted), 400, digits: true)
+    c.word(big, at: CGPoint(x: 960, y: 404), .brand(big), scale: pop(t, s.at, from: 1.14, f: 5), alpha: appear(t, s.at, 0.03))
+    c.word(T(s.label, 76, .semibold), at: CGPoint(x: 960, y: 700 + rise(t, s.at, 30)), .white, alpha: appear(t, s.at + 0.02, 0.08))
+    c.word(T(s.theirs, 52, .semibold), at: CGPoint(x: 960, y: 830 + rise(t, s.at + 0.05, 30)), grey, alpha: appear(t, s.at + 0.06, 0.1))
     footnote(c, 1)
   }
 
   static func footnote(_ c: Canvas, _ a: Double) {
-    c.word(T("Compared with Apple’s Virtualization framework running the same Linux on an M3 Max, 4 cores, 4 GiB. Median of three runs.", 24, .semibold),
-           at: CGPoint(x: 960, y: 1040), Pal.mutedOnDark, alpha: a)
+    c.word(T("Same Linux on an M3 Max, 4 cores, 4 GiB, against Apple’s Virtualization framework. Median of three.", 31, .semibold),
+           at: CGPoint(x: 960, y: 1020), grey, alpha: a)
   }
 
   static func slower(_ c: Canvas, _ t: Double) {
     if t < At.purpose {
-      c.word(T("Slower.", 330), at: CGPoint(x: 960, y: 540), .white, scale: pop(t, At.slower, from: 1.28) * drift(t, At.slower, 0.04), alpha: appear(t, At.slower, 0.03))
+      c.word(T("Slower.", 360), at: mid, .white, scale: pop(t, At.slower, from: 1.28), alpha: appear(t, At.slower, 0.03))
     } else {
-      let s = T("On purpose.", 260)
-      c.word(s, at: CGPoint(x: 960, y: 540), .brand(s), scale: pop(t, At.purpose, from: 1.24) * drift(t, At.purpose, 0.03), alpha: appear(t, At.purpose, 0.03))
+      let s = T("On purpose.", 290)
+      c.word(s, at: mid, .brand(s), scale: pop(t, At.purpose, from: 1.24), alpha: appear(t, At.purpose, 0.03))
     }
     footnote(c, 1)
   }
 
   static func safe(_ c: Canvas, _ t: Double) {
-    c.reveal("So your files survive", Type.spec(150), at: CGPoint(x: 960, y: 420), t, from: At.safe - 0.08, stagger: 0.07, .solid(.white))
-    let b = T("if the Mac crashes.", 150)
-    c.reveal("if the Mac crashes.", Type.spec(150), at: CGPoint(x: 960, y: 600), t, from: At.safe + 0.18, stagger: 0.07, .brand(b))
-    c.word(T("notvm puts a write barrier after each flushed write.", 40, .semibold), at: CGPoint(x: 960, y: 820 + rise(t, At.safe + 0.45, 30)),
-           Pal.mutedOnDark, alpha: appear(t, At.safe + 0.45, 0.15))
+    c.reveal("So your files survive", Type.spec(166), at: CGPoint(x: 960, y: 390), t, from: At.safe - 0.08, stagger: 0.06, .solid(.white))
+    let b = T("if the Mac crashes.", 166)
+    c.reveal("if the Mac crashes.", Type.spec(166), at: CGPoint(x: 960, y: 590), t, from: At.safe + 0.14, stagger: 0.06, .brand(b))
+    c.word(T("notvm puts a write barrier after each flushed write.", 54, .semibold), at: CGPoint(x: 960, y: 830 + rise(t, At.safe + 0.4, 30)),
+           grey, alpha: appear(t, At.safe + 0.4, 0.12))
   }
 }
