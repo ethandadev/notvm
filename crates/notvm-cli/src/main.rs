@@ -40,6 +40,7 @@ use notvm_net::nat::Nat;
 use notvm_net::printing::{Lp, Printing};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 /// The machine, for the console's way of quitting, which is set up before there is one.
@@ -1368,22 +1369,24 @@ fn actions(
                     let layout = layout.name();
                     return Err(format!("{skipped} characters are not on the {layout} layout; nothing was typed"));
                 }
-                std::thread::spawn(move || type_strokes(&usb, &strokes));
+                in_turn(move || type_strokes(&usb, &strokes));
             }
             Request::Key(chord) => {
-                let _after_typing = TYPING.lock().unwrap_or_else(|e| e.into_inner());
-                let usb = usb()?;
+                let usb = usb()?.clone();
                 let keys = layout.chord(&chord).ok_or("no such key")?;
-                keys.iter().for_each(|&key| usb.key(key, true));
-                keys.iter().rev().for_each(|&key| usb.key(key, false));
+                answer(in_turn(move || {
+                    keys.iter().for_each(|&key| usb.key(key, true));
+                    keys.iter().rev().for_each(|&key| usb.key(key, false));
+                    Ok(())
+                }))?
             }
             Request::Move { x, y } => {
-                let _after_typing = TYPING.lock().unwrap_or_else(|e| e.into_inner());
-                point(screen()?, usb()?, (x, y), 0, 0)?
+                let (screen, usb) = (screen()?.clone(), usb()?.clone());
+                answer(in_turn(move || point(&screen, &usb, (x, y), 0, 0)))?
             }
             Request::Click { x, y, button, count } => {
-                let _after_typing = TYPING.lock().unwrap_or_else(|e| e.into_inner());
-                point(screen()?, usb()?, (x, y), button, count)?
+                let (screen, usb) = (screen()?.clone(), usb()?.clone());
+                answer(in_turn(move || point(&screen, &usb, (x, y), button, count)))?
             }
             Request::Screenshot { path, width } => {
                 let png = screen()?.to_png_within(width.unwrap_or(u32::MAX));
@@ -1494,7 +1497,7 @@ impl notvm_display::Input for UsbInput {
 
     fn type_keys(&self, strokes: Vec<notvm_display::Stroke>) {
         if let Some(usb) = self.0.clone() {
-            std::thread::spawn(move || type_strokes(&usb, &strokes));
+            in_turn(move || type_strokes(&usb, &strokes));
         }
     }
 }
@@ -1532,11 +1535,32 @@ fn usb_type(input: notvm_devices::xhci::XhciInput, text: &str) {
 }
 
 fn type_once(input: &notvm_devices::xhci::XhciInput, text: &str) {
-    type_strokes(input, &notvm_display::keystrokes(text).0);
+    let (input, strokes) = (input.clone(), notvm_display::keystrokes(text).0);
+    let _ = in_turn(move || type_strokes(&input, &strokes)).recv();
 }
 
-/// Held while text is typed, so that keys and clicks sent meanwhile come after it, not in the middle of it.
-static TYPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Do `job` after the input asked for before it: typed text, keys and clicks reach the guest from one thread, so a
+/// key or click sent during a long paste comes after it, not in the middle of it. The receiver gets what `job`
+/// returns, for whoever wants to wait.
+fn in_turn<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+    type Job = Box<dyn FnOnce() + Send>;
+    static QUEUE: std::sync::OnceLock<Sender<Job>> = std::sync::OnceLock::new();
+    let queue = QUEUE.get_or_init(|| {
+        let (queue, jobs) = channel::<Job>();
+        std::thread::spawn(move || jobs.into_iter().for_each(|job| job()));
+        queue
+    });
+    let (done, result) = channel();
+    // The thread lasts as long as the process, so the job is taken. Nobody may be waiting for what it returns.
+    let _ = queue.send(Box::new(move || drop(done.send(job()))));
+    result
+}
+
+/// What to tell whoever asked for input. It is waited for briefly, not until a long paste ahead of it is over:
+/// they would give up first and take the machine for hung. It happens all the same.
+fn answer(result: Receiver<Result<(), String>>) -> Result<(), String> {
+    result.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or(Ok(()))
+}
 
 /// Between typed characters. A guest program that is busy for a moment keeps only so much unread input (a Linux
 /// console, some ten characters' worth) and silently drops the rest; at this pace it can be away for a tenth of a
@@ -1547,8 +1571,6 @@ const KEY_PACE: std::time::Duration = std::time::Duration::from_millis(10);
 fn type_strokes(input: &notvm_devices::xhci::XhciInput, strokes: &[notvm_display::Stroke]) {
     const LEFT_SHIFT: u8 = 0xe1;
     const ALT_GR: u8 = 0xe6;
-    // A second paste waits for the first, so their characters do not mix.
-    let _typing = TYPING.lock().unwrap_or_else(|e| e.into_inner());
     for s in strokes {
         if s.shift {
             input.key(LEFT_SHIFT, true);
@@ -1582,5 +1604,34 @@ mod link_tests {
         assert_eq!(super::second_serial("S5H7NS0N129998"), "S5H7NS0N120005");
         assert_eq!(super::second_serial("S4EVNM0R603821J"), "S4EVNM0R603828J");
         assert_eq!(super::second_serial("ABC"), "ABC2");
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::{answer, in_turn};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn input_keeps_its_order_and_nobody_waits_out_a_long_paste() {
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let (first, second) = (done.clone(), done.clone());
+        let asked = Instant::now();
+        in_turn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            first.lock().unwrap().push("paste");
+        });
+        let key = in_turn(move || {
+            second.lock().unwrap().push("key");
+            Ok(())
+        });
+        // Within the two seconds the app waits.
+        assert_eq!(answer(key), Ok(()));
+        assert!(asked.elapsed() < Duration::from_secs(2));
+        // It still happens, after the paste.
+        in_turn(|| ()).recv().unwrap();
+        assert_eq!(*done.lock().unwrap(), ["paste", "key"]);
+        assert_eq!(answer(in_turn(|| Err("off the screen".to_string()))), Err("off the screen".to_string()));
     }
 }
