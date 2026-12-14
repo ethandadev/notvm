@@ -27,8 +27,8 @@ struct AppSnapshots {
         static let tall = Scene.main(height: 1520)
         /// The Wi-Fi page alone, asking for a network's password: the one question that only its page can ask.
         case wifiPassword(String)
-        /// The settings window.
-        case settings
+        /// The settings window, on one of its tabs.
+        case settings(SettingsView.Pane)
         /// A menu's items, drawn: the system's own menus cannot be put in a window.
         case menu(MenuSource)
         /// An alert the app puts up on its own, as quitting does.
@@ -331,7 +331,9 @@ struct AppSnapshots {
                 world.library.asked = .grow(gigabytes: 96)
             },
 
-            Shot(name: "80-settings", scene: .settings),
+            Shot(name: "80-settings-general", scene: .settings(.general)),
+            Shot(name: "80-settings-keyboard", scene: .settings(.keyboard)),
+            Shot(name: "80-settings-new-machines", scene: .settings(.newMachines)),
             Shot(name: "81-menu-bar-extra", scene: .menu(.menuBar(open: "Ubuntu 24.04"))) { world in
                 world.pose("Ubuntu 24.04", Samples.running(.linux))
                 world.pose("Windows 11", Samples.running(.windows, paused: true))
@@ -414,7 +416,8 @@ struct AppSnapshots {
             let joining = world.wifi.networks.first { $0.name == network }
             let view = NavigationStack { WiFiView(joining: joining) }.environment(world.wifi)
             return try await capture(view, size: CGSize(width: 720, height: 560), scheme: scheme)
-        case .settings:
+        case .settings(let pane):
+            world.store.set(pane.rawValue, forKey: Settings.pane)
             let view = SettingsView().environment(world.library).defaultAppStorage(world.store)
             return try await capture(view, size: nil, scheme: scheme, title: "Settings")
         case .menu(let source):
