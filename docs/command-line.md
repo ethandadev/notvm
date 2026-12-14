@@ -444,12 +444,12 @@ notvm report disk.img --log run.log                # a machine started from the 
 It holds versions and facts about the Mac, the machine's settings, the end of its log (with the serial console),
 notvm's crash reports and macOS's for notvm, and the last hour of macOS log lines about it. Leave parts out with
 `--without settings,log,serial,crashes,system-crashes,system-log`; `serial` leaves out what the system inside printed
-and keeps notvm's own lines. `--with-screenshot` adds a picture of the screen, from which nothing is taken out. A
+and keeps the lines that begin with notvm's own marks. `--with-screenshot` adds a picture of the screen, from which nothing is taken out. A
 report can take half a minute, mostly to read macOS's log.
 
 Your home folder, your name, the names of the Mac, machines and disks, this Mac's serial number and hardware ID,
-public IP addresses, MAC addresses, Wi-Fi names, email addresses and the paths of the machine's files are replaced
-first. `--hide-made-up` also hides the serial numbers and MAC addresses notvm made up. No filter is perfect: look
+public IP addresses, MAC addresses, Wi-Fi names, email addresses, the kernel command line and the paths of the
+machine's files are replaced first. `--hide-made-up` also hides the serial numbers and MAC addresses notvm made up. No filter is perfect: look
 through the files before you share them. Very short names, and common ones such as `test` or `debian`, are left. So are
 other paths outside your home folder, `/Users`, `/Volumes` and the temporary folders, such as those in `/tmp`.
 Nothing is sent anywhere.
@@ -476,8 +476,9 @@ Report a Bug.
 calls, pauses and suspends, control requests and network failures. It turns on the `--timings` lines too. The debug
 lines name no files or addresses and hold nothing typed or copied. In the app, turn on Debug log in a
 machine's Advanced page, or for every machine in Settings. A running machine switches with `notvm ctl <disk> log debug`
-and `log normal`, until the system inside restarts. The app keeps each machine's log and the one before it in
-`~/Library/Logs/notvm/machines`; Help ▸ Show Logs Folder opens it.
+and `log normal`, and stays so when the system inside restarts. The app keeps each machine's log and the one before
+it in `~/Library/Logs/notvm/machines`. Help ▸ Show Logs Folder opens `~/Library/Logs/notvm`; machine logs are in its
+`machines` folder, named by each machine's id.
 
 ## Debugging the guest's kernel
 

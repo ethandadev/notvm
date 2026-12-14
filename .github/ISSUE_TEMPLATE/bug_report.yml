@@ -18,11 +18,11 @@ body:
     id: steps
     attributes:
       label: Steps to make it happen again
-  - type: input
+  - type: textarea
     id: version
     attributes:
       label: notvm version
-      description: "`notvm --version`, or Help ▸ Copy Version Information in the app."
+      description: "`notvm --version`, or Help ▸ Copy Version Information in the app. What the app copies also says the macOS version and the Mac, so the next two can then stay empty."
     validations:
       required: true
   - type: input

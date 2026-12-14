@@ -13,6 +13,8 @@ Please do not open a public issue. Use
 system in a machine, another user of the Mac, something on the network), what they gain, and how to reproduce it.
 A `notvm report` helps; look through it first.
 
+If that page is not available, open an issue that only asks for a private contact, with no details.
+
 ## In scope
 
 - A guest running code on the Mac, or reading or writing files outside what was shared with it.
