@@ -141,8 +141,11 @@ struct NewMachineView: View {
                 Button("Look Again") { library.downloads.find(installer, into: library) }
             }
         }
-        Text("The installer opens in the machine's window, where you answer its questions.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 4) {
+            Text("The installer opens in the machine's window, where you answer its questions.")
+            if let note = installer.note { Text(note) }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
 }

@@ -34,6 +34,7 @@ struct OnboardingSnapshots {
         Shot(name: "01-welcome-film", step: .hello, preset: .init(watching: true), film: film),
         Shot(name: "01-welcome-no-film", step: .hello),
         Shot(name: "02-system", step: .system),
+        Shot(name: "02-system-arch", step: .system, installer: Pick.arch.installer?.id),
         Shot(name: "03-system-windows", step: .system, system: .windows, installer: nil),
         Shot(name: "04-system-macos", step: .system, system: .macos, installer: Installer.macos.id),
         Shot(name: "05-disguise", step: .disguise),

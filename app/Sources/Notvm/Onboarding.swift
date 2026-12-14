@@ -739,7 +739,7 @@ struct StepMarks: View {
 
 /// What the first machine is installed from.
 enum Pick: Hashable, CaseIterable {
-    case debian, ubuntu, fedora, alpine, newestMac, ownImage
+    case debian, ubuntu, fedora, alpine, arch, newestMac, ownImage
 
     /// The installer notvm fetches, or nil for an image of the user's own.
     var installer: Installer? {
@@ -748,6 +748,7 @@ enum Pick: Hashable, CaseIterable {
         case .ubuntu: Installer.all.first { $0.name.hasPrefix("Ubuntu") }
         case .fedora: Installer.all.first { $0.name.hasPrefix("Fedora") }
         case .alpine: Installer.all.first { $0.name.hasPrefix("Alpine") }
+        case .arch: Installer.all.first { $0.name.hasPrefix("Arch") }
         case .newestMac: Installer.macos
         case .ownImage: nil
         }
@@ -765,7 +766,7 @@ enum Pick: Hashable, CaseIterable {
     /// one, so that every system's step has the same shape.
     static func choices(for system: Machine.System) -> [Pick] {
         switch system {
-        case .linux: [.debian, .ubuntu, .fedora, .alpine, .ownImage]
+        case .linux: [.debian, .ubuntu, .fedora, .alpine, .arch, .ownImage]
         case .macos: [.newestMac, .ownImage]
         case .windows, .custom: [.ownImage]
         }
@@ -782,6 +783,7 @@ enum Pick: Hashable, CaseIterable {
         case .ubuntu: String(localized: "Ubuntu Server")
         case .fedora: String(localized: "Fedora Server")
         case .alpine: String(localized: "Alpine")
+        case .arch: String(localized: "Arch")
         case .newestMac: String(localized: "Newest macOS")
         case .ownImage: String(localized: "My own image")
         }
@@ -836,6 +838,11 @@ extension OnboardingView {
             String(localized: "A small download that fetches the rest as it installs. It starts at a command line.")
         case (.linux, .alpine):
             String(localized: "Tiny and quick. It starts at a command line.")
+        case (.linux, .arch):
+            String(localized: """
+                Arch Linux ARM, set up by Archboot, a community installer not from the Arch Linux ARM team. It starts \
+                at a command line.
+                """)
         case (.linux, _):
             String(localized: "Any ARM64 Linux installer (.iso) works. You choose it in the next window.")
         case (.windows, _):
@@ -862,6 +869,7 @@ extension OnboardingView {
         case (.linux, .ubuntu): String(localized: "Make an Ubuntu Machine")
         case (.linux, .fedora): String(localized: "Make a Fedora Machine")
         case (.linux, .alpine): String(localized: "Make an Alpine Machine")
+        case (.linux, .arch): String(localized: "Make an Arch Linux Machine")
         case (.linux, _): String(localized: "Make a Linux Machine")
         case (.windows, _): String(localized: "Make a Windows Machine")
         case (.macos, _): String(localized: "Make a macOS Machine")
@@ -884,6 +892,7 @@ extension OnboardingView {
         case (.linux, .ubuntu): String(localized: "Ubuntu Server")
         case (.linux, .fedora): String(localized: "Fedora Server")
         case (.linux, .alpine): String(localized: "Alpine Linux")
+        case (.linux, .arch): String(localized: "Arch Linux ARM")
         case (.windows, _): String(localized: "Windows 11")
         case (.custom, _): String(localized: "a system you choose")
         default: String(localized: "Linux")

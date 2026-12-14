@@ -67,7 +67,7 @@ private func server(_ files: [String: Data]) async throws -> (NWListener, URL, O
 
 private func installer(at folder: URL) -> Installer {
     Installer(name: "Test (network install)", system: .linux, folder: folder, pattern: #"test-[0-9.]+\.iso"#,
-              sums: "SHA256SUMS", size: "tiny")
+              sums: .sha256("SHA256SUMS"), size: "tiny")
 }
 
 /// A listing with two versions of an image, the checksum of the newer one and the newer one itself.
@@ -82,6 +82,26 @@ private func distribution(checksum: String? = nil) throws -> [String: Data] {
         "/iso/SHA256SUMS": Data("\(sum)  test-1.10.iso\n".utf8),
         "/iso/test-1.10.iso": image,
     ]
+}
+
+/// Archboot's way: links by their whole path, and BLAKE2b checksums a folder above the images.
+private func archboot(checksum: String? = nil) throws -> [String: Data] {
+    let image = Data(repeating: 5, count: 1 << 16)
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try image.write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let sum = try checksum ?? Installer.blake2b(of: file)
+    return [
+        "/iso/": Data(#"<a href="/iso/test-1.9.iso">a</a> <a href="/iso/test-1.10.iso">b</a>"#.utf8),
+        "/b2sum.txt": Data("BLAKE2b (iso/test-1.10.iso) = \(sum)\n".utf8),
+        "/iso/test-1.10.iso": image,
+    ]
+}
+
+private func blake2bInstaller(at folder: URL) -> Installer {
+    let list = folder.deletingLastPathComponent().appendingPathComponent("b2sum.txt")
+    return Installer(name: "Test (Archboot)", system: .linux, folder: folder, pattern: #"test-[0-9.]+\.iso"#,
+                     sums: .blake2b(list), size: "tiny")
 }
 
 @MainActor private func settle(_ downloads: Downloads) async throws {
@@ -179,10 +199,74 @@ private func distribution(checksum: String? = nil) throws -> [String: Data] {
     #expect(library.downloads.states[test.id] == nil)
 }
 
+@Test(arguments: [true, false]) @MainActor func anImageIsHeldToItsBlake2bChecksum(matches: Bool) async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let files = try archboot(checksum: matches ? nil : String(repeating: "0", count: 128))
+    let (listener, folder, asked) = try await server(files)
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.launch = { _, _ in true }
+    library.downloads.trusts = { _ in true }
+    let test = blake2bInstaller(at: folder)
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    library.downloads.download(test, into: library)
+    try await settle(library.downloads)
+    #expect(asked.withLock { $0 }.contains("GET /b2sum.txt"))
+    #expect(library.machines.count == (matches ? 1 : 0))
+    let kept = try FileManager.default.contentsOfDirectory(atPath: library.installers.path)
+    #expect(kept == (matches ? ["test-1.10.iso"] : []))
+}
+
+/// An image already here is checked again before it is used, and one that has changed is fetched anew.
+@Test @MainActor func aKeptImageThatNoLongerMatchesIsFetchedAgain() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let files = try archboot()
+    let (listener, folder, asked) = try await server(files)
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.launch = { _, _ in true }
+    library.downloads.trusts = { _ in true }
+    let test = blake2bInstaller(at: folder)
+    let kept = library.installers.appendingPathComponent("test-1.10.iso")
+    try FileManager.default.createDirectory(at: library.installers, withIntermediateDirectories: true)
+    try Data("changed".utf8).write(to: kept)
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    library.downloads.download(test, into: library)
+    try await settle(library.downloads)
+    #expect(asked.withLock { $0 }.contains("GET /iso/test-1.10.iso"))
+    #expect(try Data(contentsOf: kept) == files["/iso/test-1.10.iso"])
+}
+
+/// An installer that says it has checksums is not offered when its image is not in the list.
+@Test @MainActor func anImageMissingFromTheListOfChecksumsIsNotOffered() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var files = try archboot()
+    files["/b2sum.txt"] = Data("BLAKE2b (iso/other.iso) = \(String(repeating: "0", count: 128))\n".utf8)
+    let (listener, folder, _) = try await server(files)
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.downloads.trusts = { _ in true }
+    let test = blake2bInstaller(at: folder)
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    #expect(library.downloads.states[test.id]
+        == .failed(Downloads.Failure.notListed.localizedDescription))
+}
+
 @Test func everyInstallerIsFetchedSecurelyAndHasAChecksum() {
     #expect(Installer.all.allSatisfy { $0.folder.scheme == "https" && $0.sums != nil })
+    for case .blake2b(let list) in Installer.all.map(\.sums) { #expect(list.scheme == "https") }
     let alpine = Installer.all.first { $0.name.hasPrefix("Alpine") }!
     let listing = #"<a href="alpine-standard-3.25.0-aarch64.iso">a</a> <a href="alpine-standard-3.25.0-aarch64.iso.sha256">b</a> <a href="alpine-virt-3.25.0-aarch64.iso">c</a> <a href="alpine-standard-3.26.0_rc1-aarch64.iso">d</a>"#
     #expect(Installer.newest(in: listing, matching: alpine.pattern) == "alpine-standard-3.25.0-aarch64.iso")
-    #expect(Installer.newest(in: listing, matching: alpine.sums!) == "alpine-standard-3.25.0-aarch64.iso.sha256")
+    guard case .sha256(let sums) = alpine.sums else {
+        Issue.record("Alpine's checksums are SHA-256")
+        return
+    }
+    #expect(Installer.newest(in: listing, matching: sums) == "alpine-standard-3.25.0-aarch64.iso.sha256")
 }

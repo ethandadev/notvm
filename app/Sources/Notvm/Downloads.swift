@@ -10,8 +10,8 @@ final class Downloads {
         /// The image's file name.
         let file: String
         let url: URL
-        /// Its published SHA-256, which only Apple's restore images are without.
-        let checksum: String?
+        /// Its published checksum, which only Apple's restore images are without.
+        let checksum: Installer.Checksum?
         /// Its size, if the server says.
         let bytes: Int64?
         /// Fetched before, and still here.
@@ -125,18 +125,30 @@ final class Downloads {
 
     private func offer(_ installer: Installer, with macBinary: URL, into folder: URL) async throws -> Offer {
         let url: URL
-        var wanted: String?
+        var wanted: Installer.Checksum?
         if installer.system == .macos {
             url = try await restoreImage(with: macBinary)
         } else {
             let listing = try await text(installer.folder)
-            guard let name = Installer.newest(in: listing, matching: installer.pattern) else { throw Failure.notListed }
-            if let pattern = installer.sums {
-                // An installer that has checksums is not taken without one.
-                guard let sums = Installer.newest(in: listing, matching: pattern),
+            let path = installer.folder.path(percentEncoded: true)
+            let folderPath = path.hasSuffix("/") ? path : path + "/"
+            guard let name = Installer.newest(in: listing, matching: installer.pattern, at: folderPath)
+            else { throw Failure.notListed }
+            // An installer that has checksums is not taken without one.
+            switch installer.sums {
+            case .sha256(let pattern):
+                guard let sums = Installer.newest(in: listing, matching: pattern, at: folderPath),
                     let found = Installer.checksum(of: name, in: try await text(installer.folder.appendingPathComponent(sums)))
                 else { throw Failure.notListed }
-                wanted = found
+                wanted = .sha256(found)
+            case .blake2b(let list):
+                // The list is a folder above the images, and names them from there.
+                let listed = "\(installer.folder.lastPathComponent)/\(name)"
+                guard let found = Installer.checksum(of: listed, in: try await text(list), tag: "BLAKE2b", digits: 128)
+                else { throw Failure.notListed }
+                wanted = .blake2b(found)
+            case nil:
+                break
             }
             url = installer.folder.appendingPathComponent(name)
         }
@@ -151,7 +163,7 @@ final class Downloads {
         let destination = folder.appendingPathComponent(offer.file)
         if FileManager.default.fileExists(atPath: destination.path) {
             if let wanted = offer.checksum,
-               try await Task.detached(operation: { try Installer.sha256(of: destination) }).value != wanted {
+               try await Task.detached(operation: { try wanted.matches(destination) }).value == false {
                 try FileManager.default.removeItem(at: destination)
             } else {
                 return destination
@@ -165,8 +177,8 @@ final class Downloads {
         defer { try? FileManager.default.removeItem(at: temporary) }
         states[id] = .checking
         if let wanted = offer.checksum {
-            let actual = try await Task.detached { try Installer.sha256(of: temporary) }.value
-            guard actual == wanted else { throw Failure.corrupt }
+            let matches = try await Task.detached { try wanted.matches(temporary) }.value
+            guard matches else { throw Failure.corrupt }
         }
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: temporary, to: destination)
