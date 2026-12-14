@@ -45,7 +45,7 @@ enum Bento {
         out = i == 0 ? .zero : CGPoint(x: out.x / len, y: out.y / len)
         let dx = out.x * 620 * CGFloat(1 - s), dy = out.y * 620 * CGFloat(1 - s)
         c.group {
-          c.alpha(appear(t, t0, 0.09) * (1 - prog(t, At.end - 0.09, 0.08)))
+          c.alpha(appear(t, t0, i == 0 ? 0.03 : 0.09) * (1 - prog(t, At.end - 0.09, 0.08)))
           c.translate(dx + (mid.x - centre.x) * CGFloat(gather), dy + (mid.y - centre.y) * CGFloat(gather))
           c.scale(CGFloat((0.74 + 0.26 * s) * (1 - 0.86 * gather)), about: centre)
           if sw > 0 && sw < 1 {
@@ -114,7 +114,7 @@ enum Bento {
   static func reads(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
     big(c, "118,000", 66, CGPoint(x: r.midX, y: r.midY - 24))
     label(c, "disk reads a second", r, r.maxY - 60, size: 25)
-    label(c, "4 KiB", r, r.maxY - 30, size: 22)
+    label(c, "4 KiB, one at a time", r, r.maxY - 30, size: 22)
   }
 
   static func disk(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
@@ -127,7 +127,7 @@ enum Bento {
     for (i, k) in ["⌃", "⌥", "⏎"].enumerated() {
       let kr = CGRect(x: r.midX - 126 + CGFloat(i) * 92, y: r.maxY - 92, width: 68, height: 68)
       c.rect(kr, radius: 16, n: 2.6, .linear(CGPoint(x: kr.midX, y: kr.minY), CGPoint(x: kr.midX, y: kr.maxY), [.hex(0x0a84ff), .hex(0x0057b0)]))
-      let s = T(k, 36, .medium)
+      let s = T(k, 36, .semibold)
       c.word(s, at: c.inkAnchor(s, CGPoint(x: kr.midX, y: kr.midY)), .white)
     }
   }

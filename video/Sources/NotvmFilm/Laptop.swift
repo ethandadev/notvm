@@ -142,9 +142,9 @@ extension Canvas {
     let cam = r.cam
     func shows(_ f: Face, _ w: Double, _ h: Double) -> Bool { f.facing(cam, w: w, h: h) != r.mirror }
     func onFace(_ f: Face, _ body: () -> Void) { group { concat(f.matrix(cam)); body() } }
-    func metal(_ f: Face, _ w: Double, _ h: Double, _ a: UInt32, _ b: UInt32, horizontal: Bool = false) {
+    func metal(_ f: Face, _ w: Double, _ h: Double, _ a: UInt32, _ b: UInt32, horizontal: Bool = false, from top: Double = 0) {
       onFace(f) {
-        rect(CGRect(x: 0, y: 0, width: w, height: h),
+        rect(CGRect(x: 0, y: top, width: w, height: h - top),
              .linear(.zero, horizontal ? CGPoint(x: w, y: 0) : CGPoint(x: 0, y: h), [.hex(a), .hex(b)]))
       }
     }
@@ -160,8 +160,10 @@ extension Canvas {
       onFace(deck) { image(Art.deck.tex, CGRect(x: 0, y: 0, width: Mac.L, height: Mac.D)) }
     }
     let lidL = r.lidLeft, lidR = r.lidRight
-    if shows(lidL, Mac.T / 2, Mac.H) { metal(lidL, Mac.T / 2, Mac.H, 0xd6d8df, 0xa9abb5, horizontal: true) }
-    if shows(lidR, Mac.T / 2, Mac.H) { metal(lidR, Mac.T / 2, Mac.H, 0xd6d8df, 0xa9abb5, horizontal: true) }
+    // the sides stop where the lid's rounded corners begin, or a sliver of metal sticks up past them
+    let corner = 0.03 * Mac.H
+    if shows(lidL, Mac.T / 2, Mac.H) { metal(lidL, Mac.T / 2, Mac.H, 0xd6d8df, 0xa9abb5, horizontal: true, from: corner) }
+    if shows(lidR, Mac.T / 2, Mac.H) { metal(lidR, Mac.T / 2, Mac.H, 0xd6d8df, 0xa9abb5, horizontal: true, from: corner) }
     let front = r.lidFront
     if shows(front, Mac.L, Mac.H) {
       onFace(front) { image(Art.lidFront.tex, CGRect(x: 0, y: 0, width: Mac.L, height: Mac.H)) }

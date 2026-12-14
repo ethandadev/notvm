@@ -59,7 +59,7 @@ enum Lid {
              alpha: appear(t, At.resume + 0.09, 0.05))
       c.word(T("Everything still open.", 68, .semibold), at: CGPoint(x: 960, y: 462 + rise(t, At.still, 36)), .white,
              alpha: appear(t, At.still, 0.15))
-      c.word(T("Resume time of an idle machine, measured on an M3 Max.", 24, .regular), at: CGPoint(x: 960, y: 1046), Pal.mutedOnDark,
+      c.word(T("Resume time of an idle machine, measured on an M3 Max.", 24, .semibold), at: CGPoint(x: 960, y: 1046), Pal.mutedOnDark,
              alpha: appear(t, At.idle, 0.2))
       let flash = hit(t, At.resume, attack: 0.02, decay: 12)
       if flash > 0.01 { c.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080), .white.alpha(0.2 * flash)) }

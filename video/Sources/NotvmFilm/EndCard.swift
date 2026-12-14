@@ -23,7 +23,7 @@ enum EndCard {
     let r = CGRect(x: 810, y: 158, width: 300, height: 300)
     let radius = 300 * 0.2247 as CGFloat
     c.group {
-      c.alpha(appear(t, At.end, 0.08))
+      c.alpha(appear(t, At.end, 0.03))
       c.scale(CGFloat(1.55 - 0.55 * s), about: CGPoint(x: r.midX, y: r.midY))
       c.rotate(-9 * (1 - s), about: CGPoint(x: r.midX, y: r.midY))
       c.rect(r.offsetBy(dx: 0, dy: 30).insetBy(dx: 12, dy: 12), radius: radius, n: 2.7, .solid(.rgb(30, 16, 80, 0.34)), soft: 30)

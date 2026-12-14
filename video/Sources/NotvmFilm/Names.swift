@@ -9,7 +9,7 @@ enum Names {
   static func draw(_ c: Canvas, _ t: Double, _ ft: Double) {
     c.background = .white
     let lead = T("Inside, it’s a", 104, .semibold)
-    c.word(lead, at: CGPoint(x: 960, y: 356 + rise(t, At.inside, 46)), Pal.ink, alpha: appear(t, At.inside, 0.1))
+    c.word(lead, at: CGPoint(x: 960, y: 356 + rise(t, At.inside, 46)), Pal.ink, alpha: appear(t, At.inside, 0.03))
     if t < At.custom { rolling(c, t) } else { field(c, t, ft) }
   }
 
@@ -18,7 +18,9 @@ enum Names {
     c.group {
       c.clipRect = SIMD4(0, 468, 1920, 852)
       for (i, name) in list.enumerated() {
-        let start = At.names[i], end = i + 1 < list.count ? At.names[i + 1] : At.custom + 1
+        // each roll sets off a little early so the new name has landed by its beat; the first one is
+        // already almost in place on the cut's own frame
+        let start = At.names[i] - (i == 0 ? 0.14 : 0.075), end = i + 1 < list.count ? At.names[i + 1] - 0.075 : At.custom + 1
         if t < start || t > end + 0.2 { continue }
         let enter = spring(t - start, f: 5.2, z: 0.82)
         let leave = spring(t - end, f: 5.6, z: 1)
@@ -37,7 +39,7 @@ enum Names {
     let k = pop(t, At.custom, from: 0.9, f: 4.2, z: 0.7)
     c.group {
       c.scale(k, about: CGPoint(x: box.midX, y: box.midY))
-      c.alpha(appear(t, At.custom, 0.06))
+      c.alpha(appear(t, At.custom, 0.03))
       c.rect(box.insetBy(dx: -11, dy: -11), radius: 62, n: 2.6, .solid(Pal.blue.alpha(0.2)))
       c.rect(box, radius: 52, n: 2.6, .solid(.white))
       c.rect(box, radius: 52, n: 2.6, .solid(Pal.blue), ring: 6)

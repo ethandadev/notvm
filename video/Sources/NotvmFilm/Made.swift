@@ -27,7 +27,7 @@ enum Made {
     let size = CGSize(width: o.ink.width + 24, height: o.ink.height + 24)
     let box = CGRect(x: 960 - size.width / 2, y: 540 - size.height / 2, width: size.width, height: size.height)
     let ss = CGFloat(supersample)
-    let fill = E.sineInOut(prog(t, At.scratch + 0.48, 0.24))
+    let fill = E.sineInOut(prog(t, At.scratch + 0.42, 0.2))
     let k = pop(t, At.scratch, from: 1.08) * drift(t, At.scratch, 0.03)
     c.group {
       c.scale(k, about: mid)
@@ -40,7 +40,8 @@ enum Made {
           ctx.setLineCap(.round)
           ctx.setLineJoin(.round)
           for (i, g) in o.glyphs.enumerated() {
-            let p = E.cubicInOut(prog(t, At.scratch + 0.022 * Double(i), 0.3))
+            // under way on the cut's own frame
+            let p = E.cubicInOut(prog(t, At.scratch - 0.18 + 0.018 * Double(i), 0.3))
             if p <= 0 { continue }
             for (sub, length) in Made.subpaths(g.path) {
               ctx.saveGState()

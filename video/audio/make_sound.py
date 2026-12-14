@@ -116,11 +116,11 @@ def layer(*parts):
 
 # ---------------------------------------------------------------- drums
 
-def kick(decay=0.22, f0=190, f1=50):
+def kick(decay=0.2, f0=200, f1=54):
     t = times(0.45)
     ph = 2 * np.pi * np.cumsum(f1 + (f0 - f1) * np.exp(-t / 0.028)) / SR
     x = np.sin(ph) * np.exp(-t / decay) + noise(len(t)) * np.exp(-t / 0.0022) * 0.3
-    return fades(np.tanh(2.0 * x) / np.tanh(2.0), a=0.0004, r=0.03)
+    return fades(np.tanh(2.6 * x) / np.tanh(2.6), a=0.0004, r=0.03)
 
 
 def clap():
@@ -161,8 +161,8 @@ def shaker():
 def bass_note(note, dur, bright=1.0):
     f = hz(note)
     t = times(dur)
-    x = saw(f * 2, dur, 900 * bright, 220, kmax=24) * 0.55 + np.sin(2 * np.pi * f * t) * 0.75
-    x += np.sin(2 * np.pi * f * 2 * t) * 0.18
+    x = saw(f * 2, dur, 1300 * bright, 260, kmax=24) * 0.7 + np.sin(2 * np.pi * f * t) * 0.52
+    x += np.sin(2 * np.pi * f * 2 * t) * 0.24
     return fades(np.tanh(1.7 * x) * 0.6, a=0.004, r=0.025)
 
 
@@ -217,7 +217,8 @@ def boom(pitch):
     """A tuned hit for one word: a kick, a low note and a bright tick of the same note."""
     t = times(0.5)
     f = hz(33 + pitch)
-    low = np.sin(2 * np.pi * f * t) * np.exp(-t / 0.2) + 0.4 * np.sin(2 * np.pi * f * 2 * t) * np.exp(-t / 0.12)
+    low = np.sin(2 * np.pi * f * t) * np.exp(-t / 0.18) + 0.55 * np.sin(2 * np.pi * f * 2 * t) * np.exp(-t / 0.14)
+    low += 0.22 * np.sin(2 * np.pi * f * 4 * t) * np.exp(-t / 0.09)
     return layer((kick(0.2), 0, 0.95), (low, 0, 0.75), (pluck(69 + pitch, 0.35, 0.09), 0, 0.3), (clap(), 0, 0.22))
 
 
@@ -231,7 +232,7 @@ def impact():
     sub = np.sin(2 * np.pi * np.cumsum(32 + 58 * np.exp(-t / 0.16)) / SR) * np.exp(-t / 0.55)
     crash = norm(spectral(noise(len(t)), 250, 7000)) * np.exp(-t / 0.3)
     wide = norm(spectral(noise(len(t)), 3000, 14000)) * np.exp(-t / 0.55)
-    x = layer((np.tanh(1.6 * sub), 0, 0.9), (kick(0.3), 0, 0.9), (crash, 0, 0.3), (st(wide, 0.6), 0.0, 0.07), (st(wide[::-1][::-1], -0.6), 0.004, 0.07))
+    x = layer((np.tanh(1.6 * sub), 0, 0.68), (kick(0.3), 0, 0.9), (crash, 0, 0.3), (st(wide, 0.6), 0.0, 0.07), (st(wide[::-1][::-1], -0.6), 0.004, 0.07))
     return fades(x, a=0.0004, r=0.3)
 
 
@@ -575,10 +576,10 @@ def score(doc):
     put_kick(m["slam"] + 1.02, 0.18)
     # --- and it is back
     add(pads, pad([57, 60, 65, 69], 2.0, 1900, attack=0.02), m["resume"], 0.5)
-    groove(m["resume"] + 0.5, m["tryThat"], tune_on=True, bass_on=True, full=False, gain=0.7)
-    # --- try that with a real laptop
-    add(bass, bass_note(33, 0.45), m["tryThat"], 0.8)
-    add(bass, bass_note(31, 0.45), m["tryThat"] + 0.5, 0.8)
+    groove(m["resume"] + 0.5, m["goAhead"], tune_on=True, bass_on=True, full=False, gain=0.7)
+    # --- go ahead, break it
+    add(bass, bass_note(33, 0.45), m["goAhead"], 0.8)
+    add(bass, bass_note(31, 0.45), m["goAhead"] + 0.5, 0.8)
     roll(m["snapshot"] - 0.375, m["snapshot"], 0.15, 0.5)
     groove(m["snapshot"], m["goBack"], tune_on=True)
     groove(m["restore"] + 0.25, m["clone"], tune_on=True)
@@ -591,8 +592,15 @@ def score(doc):
     put_kick(m["immersive"], 1.0)
     add(pads, pad([45, 57, 60, 64, 71], 1.2, 2600, attack=0.01, release=0.2), m["immersive"], 0.6)
     add(bass, bass_note(33, 0.5), m["immersive"], 0.8)
-    add(pads, pad([41, 53, 57, 60, 64], 0.55, 2600, attack=0.01, release=0.08), m["full"] - 0.02, 0.5)
-    add(drums, C.copy(), m["full"] + 0.25 - 0.02, 0.5)
+    add(pads, pad([41, 53, 57, 60, 64], m["reads"] - m["full"], 2600, attack=0.01, release=0.1), m["full"], 0.55)
+    # the screen is the machine's: a held beat before the numbers
+    for k, t in enumerate((m["full"], m["full"] + 0.5)):
+        put_kick(t, 1.0 if k == 0 else 0.85)
+        add(bass, bass_note(29, 0.42), t, 0.75)
+    add(drums, C.copy(), m["full"] + 0.5, 0.7)
+    for t, s in steps(m["full"] + 0.25, m["reads"]):
+        if s % 2 == 0:
+            add(drums, H.copy(), t, 0.3)
     # --- the numbers: the drive
     groove(m["reads"], m["writes"], stabs=True, arp=True)
     # (the slow row loses the floor)
@@ -690,7 +698,7 @@ def main():
     drums, bass, tune, pads = score(doc)
     n = drums.shape[1]
 
-    music = 0.82 * drums + 0.62 * bass + 0.8 * tune + 0.62 * pads
+    music = 0.82 * drums + 0.6 * bass + 1.0 * tune + 0.66 * pads
     music += 0.16 * reverb(0.5 * drums * 0.4 + tune + pads, 1.3) + 0.35 * echo(tune, 3 * STEP, 0.42)
     stutter(music, m["goBack"], m["restore"])
     music[:, int(m["restore"] * SR):int((m["restore"] + 0.25) * SR)] *= np.linspace(0.0, 0.5, int(0.25 * SR))
@@ -704,7 +712,9 @@ def main():
     mix = music + fx
     # (filtered before the gate: a zero-phase filter would smear the hits back into the silences)
     for ch in range(2):
-        mix[ch] = spectral(mix[ch], 28, None, 4)
+        mix[ch] = spectral(mix[ch], 30, None, 4)
+        # a low shelf: the sub below 60 Hz a few dB down, so small speakers lose nothing they need
+        mix[ch] -= 0.36 * spectral(mix[ch], None, 60, 4)
 
     # silence before the big hits: what was ringing stops, and nothing new starts
     gate = np.ones(n)
@@ -719,10 +729,10 @@ def main():
     tail = int(0.7 * SR)
     mix[:, -tail:] *= np.linspace(1, 0, tail) ** 1.5
 
-    # master: a gentle soft clip for loudness, then peaks at -1 dBFS
+    # master: a gentle soft clip for loudness, then peaks at -1.6 dBFS, which leaves AAC headroom
     level = np.percentile(np.abs(mix), 99.7)
     mix = np.tanh(mix / level * 0.95)
-    mix *= 10 ** (-1.0 / 20) / np.max(np.abs(mix))
+    mix *= 10 ** (-1.6 / 20) / np.max(np.abs(mix))
 
     q = mix.T * 8388607 + (rng.uniform(-0.5, 0.5, mix.T.shape) + rng.uniform(-0.5, 0.5, mix.T.shape))
     q = np.clip(np.round(q), -8388608, 8388607).astype("<i4")

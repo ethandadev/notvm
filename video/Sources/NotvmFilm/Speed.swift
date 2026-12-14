@@ -31,7 +31,7 @@ enum Speed {
   static func number(_ c: Canvas, _ t: Double, _ ft: Double) {
     let s = stats.last { $0.at <= ft + 1e-9 } ?? stats[0]
     let grow = E.expoOut(prog(t, s.at, 0.5))
-    let counted = E.expoOut(prog(ft, s.at, 0.42))
+    let counted = E.expoOut(prog(ft, s.at - 0.03, 0.45))
     let big = T(s.text(s.ours * counted), 320, digits: true)
     c.word(big, at: CGPoint(x: 960, y: 322), .brand(big), scale: pop(t, s.at, from: 1.12) * drift(t, s.at, 0.02), alpha: appear(t, s.at, 0.03))
     c.word(T(s.label, 58, .semibold), at: CGPoint(x: 960, y: 560 + rise(t, s.at, 30)), .white, alpha: appear(t, s.at + 0.03, 0.1))
@@ -52,13 +52,13 @@ enum Speed {
       }
     }
     if s.at == At.boot {
-      c.word(T("Shorter is better.", 28, .medium), at: CGPoint(x: 960, y: 934), Pal.mutedOnDark, alpha: appear(t, s.at + 0.1, 0.1))
+      c.word(T("Shorter is better.", 28, .semibold), at: CGPoint(x: 960, y: 934), Pal.mutedOnDark, alpha: appear(t, s.at + 0.1, 0.1))
     }
     footnote(c, 1)
   }
 
   static func footnote(_ c: Canvas, _ a: Double) {
-    c.word(T("Compared with Apple’s Virtualization framework running the same Linux on an M3 Max, 4 cores, 4 GiB. Median of three runs.", 24, .regular),
+    c.word(T("Compared with Apple’s Virtualization framework running the same Linux on an M3 Max, 4 cores, 4 GiB. Median of three runs.", 24, .semibold),
            at: CGPoint(x: 960, y: 1040), Pal.mutedOnDark, alpha: a)
   }
 
@@ -73,10 +73,10 @@ enum Speed {
   }
 
   static func safe(_ c: Canvas, _ t: Double) {
-    c.reveal("So your files survive", Type.spec(150), at: CGPoint(x: 960, y: 420), t, from: At.safe, stagger: 0.07, .solid(.white))
+    c.reveal("So your files survive", Type.spec(150), at: CGPoint(x: 960, y: 420), t, from: At.safe - 0.08, stagger: 0.07, .solid(.white))
     let b = T("if the Mac crashes.", 150)
-    c.reveal("if the Mac crashes.", Type.spec(150), at: CGPoint(x: 960, y: 600), t, from: At.safe + 0.26, stagger: 0.07, .brand(b))
-    c.word(T("notvm puts a write barrier after each flushed write.", 40, .medium), at: CGPoint(x: 960, y: 820 + rise(t, At.safe + 0.45, 30)),
+    c.reveal("if the Mac crashes.", Type.spec(150), at: CGPoint(x: 960, y: 600), t, from: At.safe + 0.18, stagger: 0.07, .brand(b))
+    c.word(T("notvm puts a write barrier after each flushed write.", 40, .semibold), at: CGPoint(x: 960, y: 820 + rise(t, At.safe + 0.45, 30)),
            Pal.mutedOnDark, alpha: appear(t, At.safe + 0.45, 0.15))
   }
 }

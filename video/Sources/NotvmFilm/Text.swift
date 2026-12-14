@@ -53,7 +53,7 @@ enum Type {
 
   /// Tracking by size, as Apple sets its headlines: tighter the bigger.
   static func tracking(_ size: CGFloat) -> CGFloat {
-    size >= 200 ? -0.034 : size >= 90 ? -0.028 : size >= 44 ? -0.02 : -0.008
+    size >= 200 ? -0.034 : size >= 90 ? -0.028 : -0.02
   }
 
   static func spec(_ size: CGFloat, _ weight: NSFont.Weight = .bold, tracking t: CGFloat? = nil, mono: Bool = false, digits: Bool = false) -> FontSpec {

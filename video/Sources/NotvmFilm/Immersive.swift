@@ -30,16 +30,17 @@ enum Immersive {
         c.rect(r, radius: 56, n: 2.6, .linear(CGPoint(x: x, y: r.minY), CGPoint(x: x, y: r.maxY),
                                              [.mix(.hex(0x3a3a3f), Pal.blue, press), .mix(.hex(0x232326), .hex(0x0057b0), press)]))
         c.rect(r, radius: 56, n: 2.6, .linear(CGPoint(x: x, y: r.minY), CGPoint(x: x, y: r.maxY), [.white.alpha(0.3), .white.alpha(0.05)]), ring: 2.5)
-        let s = T(key.0, 138, .medium)
+        let s = T(key.0, 138, .semibold)
         c.word(s, at: c.inkAnchor(s, CGPoint(x: x, y: r.midY)), .white)
-        c.word(T(key.1, 36, .medium), at: CGPoint(x: x, y: 728), Pal.mutedOnDark)
+        c.word(T(key.1, 36, .semibold), at: CGPoint(x: x, y: 728), Pal.mutedOnDark)
       }
     }
   }
 
   static func portal(_ c: Canvas, _ t: Double) {
     let full = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-    let settle = CGFloat(1.07 - 0.07 * E.cubicOut(prog(t, At.immersive, 1.0)))
+    // the desktop keeps easing back while it is held, so the held picture still breathes
+    let settle = CGFloat(1.07 - 0.07 * E.sineOut(prog(t, At.immersive, At.reads - At.immersive - 0.1)))
     let picture = full.scaled(settle)
     if t >= At.full {
       c.rect(full, .texture(Art.windowsWide.tex), picture: picture)

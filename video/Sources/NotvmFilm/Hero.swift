@@ -30,6 +30,13 @@ enum Hero {
   static func draw(_ c: Canvas, _ t: Double, _ ft: Double) {
     c.background = .black
     let p = pose(t)
+    // the laptop takes each beat of the headline with a small push toward the viewer
+    var punch: CGFloat = 1
+    for (at, by) in [(At.drop, 0.06), (At.linux, 0.022), (At.windows, 0.022), (At.silicon, 0.028)] where t >= at {
+      punch += CGFloat(by * (1 - spring(t - at, f: 3.4, z: 0.9)))
+    }
+    let before = c.m
+    c.scale(punch, about: CGPoint(x: 960, y: 700))
     floorLight(c, p, 1)
 
     var state = MacState(pose: p)
@@ -54,18 +61,19 @@ enum Hero {
         }
       }
     }
-    let sw = prog(t, At.drop + 0.5, 1.0)
+    let sw = prog(t, At.drop + 0.02, 1.1)
     c.group {
       if sw > 0 && sw < 1 {
         c.sweep = Sweep(pos: mixf(-100, 2300, E.sineInOut(sw)), width: 120, strength: 0.34 * sin(.pi * sw), angle: 0.35)
       }
       c.laptop(state)
     }
+    c.m = before
 
     // one line at a time, above
     let at = CGPoint(x: 960, y: 158)
     if t < At.linux {
-      c.reveal("It just thinks it is.", Type.spec(134), at: at, t, from: At.drop + 0.02,
+      c.reveal("It just thinks it is.", Type.spec(134), at: at, t, from: At.drop - 0.06,
                .brand(T("It just thinks it is.", 134)))
     } else if t < At.windows {
       c.word(T("Linux.", 168), at: at, .white, scale: pop(t, At.linux, from: 1.2), alpha: appear(t, At.linux, 0.04))

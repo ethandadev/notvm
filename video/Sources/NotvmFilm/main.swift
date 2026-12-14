@@ -4,7 +4,7 @@ import AppKit
 //   NotvmFilm --out film.mp4 [--from s] [--to s]
 //   NotvmFilm --stills 1.0,2.5,... --stills-dir dir
 //   NotvmFilm --cues cues.json
-// SS sets the supersampling (2), SUB the motion-blur subframes (16).
+// SS sets the supersampling (2), SUB and SUBMAX the fewest and most motion-blur subframes (12, 64).
 
 struct Options {
   var from = 0.0

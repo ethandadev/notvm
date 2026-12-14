@@ -86,7 +86,7 @@
       "kind" : "shimmer",
       "pan" : 0,
       "pitch" : 0,
-      "t" : 4.5
+      "t" : 4.05
     },
     {
       "dur" : 0,
@@ -702,7 +702,7 @@
       "kind" : "keycap",
       "pan" : -0.5,
       "pitch" : 0,
-      "t" : 23
+      "t" : 22.5
     },
     {
       "dur" : 0,
@@ -710,7 +710,7 @@
       "kind" : "keycap",
       "pan" : 0,
       "pitch" : 3,
-      "t" : 23.25
+      "t" : 22.75
     },
     {
       "dur" : 0,
@@ -718,7 +718,7 @@
       "kind" : "keycap",
       "pan" : 0.5,
       "pitch" : 7,
-      "t" : 23.5
+      "t" : 23
     },
     {
       "dur" : 0,
@@ -726,7 +726,7 @@
       "kind" : "press",
       "pan" : 0,
       "pitch" : 0,
-      "t" : 23.75
+      "t" : 23.25
     },
     {
       "dur" : 0,
@@ -734,15 +734,15 @@
       "kind" : "impact",
       "pan" : 0,
       "pitch" : 0,
-      "t" : 24
+      "t" : 23.5
     },
     {
-      "dur" : 0.41999999999999815,
+      "dur" : 0.379999999999999,
       "gain" : 0.95,
       "kind" : "zoom",
       "pan" : 0,
       "pitch" : 0,
-      "t" : 24.080000000000002
+      "t" : 23.6
     },
     {
       "dur" : 0,
@@ -750,7 +750,7 @@
       "kind" : "land",
       "pan" : 0,
       "pitch" : 0,
-      "t" : 24.52
+      "t" : 24
     },
     {
       "dur" : 0,
@@ -758,7 +758,7 @@
       "kind" : "pop",
       "pan" : 0,
       "pitch" : 10,
-      "t" : 24.56
+      "t" : 24.25
     },
     {
       "dur" : 0,
@@ -958,7 +958,7 @@
       "kind" : "draw",
       "pan" : 0,
       "pitch" : 0,
-      "t" : 31
+      "t" : 31.5
     },
     {
       "dur" : 0,
@@ -966,19 +966,11 @@
       "kind" : "bell",
       "pan" : 0,
       "pitch" : 7,
-      "t" : 31.5
-    },
-    {
-      "dur" : 0,
-      "gain" : 0.8,
-      "kind" : "hit",
-      "pan" : 0,
-      "pitch" : 0,
       "t" : 32
     },
     {
       "dur" : 0,
-      "gain" : 0.85,
+      "gain" : 0.8,
       "kind" : "hit",
       "pan" : 0,
       "pitch" : 0,
@@ -986,19 +978,27 @@
     },
     {
       "dur" : 0,
-      "gain" : 0.8,
+      "gain" : 0.85,
       "kind" : "hit",
       "pan" : 0,
       "pitch" : 0,
       "t" : 33
     },
     {
-      "dur" : 0.3400000000000034,
+      "dur" : 0,
+      "gain" : 0.8,
+      "kind" : "hit",
+      "pan" : 0,
+      "pitch" : 0,
+      "t" : 33.5
+    },
+    {
+      "dur" : 0.240000000000002,
       "gain" : 0.9,
       "kind" : "doors",
       "pan" : 0,
       "pitch" : 0,
-      "t" : 33.66
+      "t" : 33.76
     },
     {
       "dur" : 0,
@@ -1522,9 +1522,9 @@
     }
   ],
   "keys" : [
-    23,
-    23.25,
-    23.5
+    22.5,
+    22.75,
+    23
   ],
   "length" : 44,
   "marks" : {
@@ -1535,26 +1535,26 @@
     "collapse" : 37.5,
     "command" : 11,
     "custom" : 10,
-    "doors" : 33.66,
+    "doors" : 33.76,
     "drop" : 4,
     "end" : 38,
-    "full" : 24.52,
+    "full" : 24,
+    "goAhead" : 18,
     "goBack" : 20,
-    "immersive" : 24,
+    "immersive" : 23.5,
     "inside" : 8,
-    "keys" : 23,
+    "keys" : 22.5,
     "none" : 12,
     "purpose" : 29.5,
     "reads" : 25,
     "restore" : 20.45,
     "resume" : 16,
-    "rust" : 32,
+    "rust" : 32.5,
     "safe" : 30,
-    "scratch" : 31,
+    "scratch" : 31.5,
     "slam" : 15,
     "slower" : 29,
     "snapshot" : 19,
-    "tryThat" : 18,
     "url" : 41,
     "writes" : 28
   },
@@ -1579,8 +1579,8 @@
       16
     ],
     [
-      23.875,
-      24
+      23.375,
+      23.5
     ],
     [
       28.875,

@@ -49,7 +49,7 @@ enum Cues {
 
     // it just thinks it is
     add(At.drop, "impact")
-    add(At.drop + 0.5, "shimmer", dur: 1.0, gain: 0.45)
+    add(At.drop + 0.05, "shimmer", dur: 1.0, gain: 0.45)
     add(At.linux, "hit", gain: 0.55)
     add(At.windows - 0.05, "wipe", dur: 0.34, gain: 0.9)
     add(At.windows, "hit", gain: 0.55)
@@ -83,9 +83,9 @@ enum Cues {
     add(At.counted, "bell", pitch: 12, gain: 0.8)
     add(At.still, "pop", pitch: 3, gain: 0.6)
 
-    // try that with a real laptop
-    add(At.tryThat, "hit", gain: 0.7)
-    add(At.realLaptop, "hit", gain: 0.85)
+    // go ahead, break it
+    add(At.goAhead, "hit", gain: 0.7)
+    add(At.breakIt, "hit", gain: 0.85)
     add(At.snapshot, "shutter")
     add(At.peel, "swish", dur: 0.3, pan: 0.6, gain: 0.7)
     add(At.goBack, "glitch", dur: 0.3, gain: 0.8)
@@ -149,7 +149,7 @@ enum Cues {
       cues: all(),
       marks: [
         "aLaptop": At.aLaptop, "drop": At.drop, "inside": At.inside, "custom": At.custom, "command": At.command,
-        "none": At.none, "close": At.close, "slam": At.slam, "resume": At.resume, "tryThat": At.tryThat,
+        "none": At.none, "close": At.close, "slam": At.slam, "resume": At.resume, "goAhead": At.goAhead,
         "snapshot": At.snapshot, "goBack": At.goBack, "restore": At.restore, "clone": At.clone,
         "keys": At.keys[0], "immersive": At.immersive, "full": At.full, "reads": At.reads, "writes": At.writes,
         "slower": At.slower, "purpose": At.purpose, "safe": At.safe, "scratch": At.scratch, "rust": At.rust,

@@ -15,14 +15,14 @@ enum At {
   static let command = 11.0, typed = 11.68, enter = 11.75, none = 12.0, noneNote = 12.25, noneSweep = 13.0
   // close it
   static let close = 14.0, shut = 14.75, slam = 15.0, resume = 16.0, counted = 16.4, still = 16.75, idle = 17.0
-  // try that with a real laptop
-  static let tryThat = 18.0, realLaptop = 18.5, snapshot = 19.0, peel = 19.25, goBack = 20.0, restore = 20.45, clone = 21.0, clone3 = 21.25, clone9 = 21.5
+  // go ahead, break it
+  static let goAhead = 18.0, breakIt = 18.5, snapshot = 19.0, peel = 19.25, goBack = 20.0, restore = 20.45, clone = 21.0, clone3 = 21.25, clone9 = 21.5
   // immersive
-  static let keys = [23.0, 23.25, 23.5], press = 23.75, immersive = 24.0, zoomFrom = 24.1, full = 24.52, cmdTab = 24.56
+  static let keys = [22.5, 22.75, 23.0], press = 23.25, immersive = 23.5, zoomFrom = 23.62, full = 24.0, cmdTab = 24.25
   // speed
   static let reads = 25.0, disk = 26.0, boot = 27.0, writes = 28.0, slower = 29.0, purpose = 29.5, safe = 30.0
   // made
-  static let scratch = 31.0, rust = 32.0, free = 32.5, openSource = 33.0, doors = 33.66
+  static let scratch = 31.5, rust = 32.5, free = 33.0, openSource = 33.5, doors = 33.76
   // everything
   static let bento = 34.0, tileStep = 0.125, bentoSweep = 36.0, collapse = 37.5
   // end
@@ -33,8 +33,8 @@ enum Film {
   static let length = 44.0
 
   /// Hard cuts. Motion blur never reaches across one.
-  static let cuts: [Double] = [0, At.isWord, At.not, At.aLaptop, At.drop, At.linux, At.windows, At.silicon, At.inside, At.command,
-                               At.none, At.close, At.tryThat, At.realLaptop, At.snapshot, At.goBack, At.clone, 23.0, At.immersive,
+  static let cuts: [Double] = [0, At.isWord, At.not, At.aLaptop, At.drop, At.linux, At.windows, At.silicon, At.inside, At.custom, At.command,
+                               At.none, At.close, At.resume, At.goAhead, At.breakIt, At.snapshot, At.goBack, At.clone, At.keys[0], At.immersive,
                                At.reads, At.disk, At.boot, At.writes, At.slower, At.purpose, At.safe, At.scratch, At.rust,
                                At.free, At.openSource, At.bento, At.end, 1000]
 
@@ -56,7 +56,7 @@ enum Film {
     case ..<At.inside: Hero.draw(c, t, ft)
     case ..<At.command: Names.draw(c, t, ft)
     case ..<At.close: Detect.draw(c, t, ft)
-    case ..<At.tryThat: Lid.draw(c, t, ft)
+    case ..<At.goAhead: Lid.draw(c, t, ft)
     case ..<At.keys[0]: Snapshots.draw(c, t, ft)
     case ..<At.reads: Immersive.draw(c, t, ft)
     case ..<At.scratch: Speed.draw(c, t, ft)
@@ -80,8 +80,9 @@ func rise(_ t: Double, _ t0: Double, _ by: Double, f: Double = 3.6, z: Double = 
   CGFloat(by * (1 - spring(t - t0, f: f, z: z)))
 }
 
-/// A quick fade in.
-func appear(_ t: Double, _ t0: Double, _ d: Double = 0.07) -> Double { prog(t, t0, d) }
+/// A fade in. The quick ones are a straight switch, so that whatever arrives on a cut is there
+/// on the cut's own frame.
+func appear(_ t: Double, _ t0: Double, _ d: Double = 0.07) -> Double { d <= 0.06 ? (t >= t0 - 1e-6 ? 1 : 0) : prog(t, t0, d) }
 
 /// The slow drift that keeps a held picture alive.
 func drift(_ t: Double, _ t0: Double, _ per: Double = 0.018) -> CGFloat { CGFloat(1 + per * max(0, t - t0)) }

@@ -57,7 +57,7 @@ enum Hook {
 
   /// The pose that puts the screen's centre on the frame's centre, seen from the front.
   nonisolated(unsafe) static var front: Pose = {
-    var p = Pose(lid: 7, pitch: -5, yaw: 0, zoom: 1.24, cx: 960, cy: 0)
+    var p = Pose(lid: 7, pitch: -5, yaw: 0, zoom: 1.06, cx: 960, cy: 0)
     p.cy = 540 - Rig(p).screenPoint(Mac.screenW / 2, Mac.screenH / 2).y
     return p
   }()

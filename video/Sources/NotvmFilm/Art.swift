@@ -14,7 +14,6 @@ enum Art {
   nonisolated(unsafe) static var linux: Picture!        // desktop, cropped to the laptop screen's shape
   nonisolated(unsafe) static var windows: Picture!
   nonisolated(unsafe) static var windowsWide: Picture!  // 16:9, for filling the frame
-  nonisolated(unsafe) static var linuxWide: Picture!
   nonisolated(unsafe) static var app: Picture!
   nonisolated(unsafe) static var icon: Picture!
   nonisolated(unsafe) static var lidFront: Picture!
@@ -25,8 +24,12 @@ enum Art {
   @MainActor static func prepare() {
     linux = picture(load("linux-desktop.jpg"), aspect: nil, width: 2400)      // 16:10, the screen's shape
     windows = picture(load("windows-desktop.jpg"), aspect: nil, width: 2400)
-    windowsWide = picture(load("windows-desktop.jpg"), aspect: 16.0 / 9, width: 2560, anchorY: 0.62)
-    linuxWide = picture(load("linux-desktop.jpg"), aspect: 16.0 / 9, width: 2560, anchorY: 0.7)
+    // filling the frame: everything below the two icons in the top corners, so none is cut in half,
+    // at its full width (the 1% this stretches it to 16:9 does not show)
+    let wide = load("windows-desktop.jpg")
+    let top = (CGFloat(wide.height) * 0.115).rounded()
+    let below = wide.cropping(to: CGRect(x: 0, y: top, width: CGFloat(wide.width), height: CGFloat(wide.height) - top))!
+    windowsWide = Picture(tex: GPU.shared.texture(below, width: 2560, height: 1440), size: CGSize(width: 2560, height: 1440))
     app = picture(load("app.png"), aspect: nil, width: 1400)
     icon = picture(load("icon-1024.png"), aspect: nil, width: 1024)
     lidFront = face(LidFrontFace(), w: Mac.L, h: Mac.H)
