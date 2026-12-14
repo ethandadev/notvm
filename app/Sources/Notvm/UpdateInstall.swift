@@ -64,6 +64,7 @@ struct UpdateInstallation: Sendable {
     func install(_ staged: Staged) throws {
         let old: URL
         do {
+            try AppCheck.replaceable(app, expected)
             old = try Swap.replace(app, with: staged.app) { new in
                 // What Gatekeeper accepted, if the seal still holds where it now is.
                 try CodeSignature.validate(

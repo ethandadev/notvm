@@ -191,11 +191,9 @@ enum AppCheck {
 
     /// What its Info.plist says, read only once the seal that covers it has held.
     static func information(_ url: URL, _ expected: AppExpectation) throws {
-        guard let data = try? Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
-              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+        guard let info = infoPlist(url),
               info["CFBundleIdentifier"] as? String == expected.identifier else { throw UpdateError.wrongApp }
-        guard let version = (info["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init),
-              version == expected.version else { throw UpdateError.wrongVersion }
+        guard let version = version(info), version == expected.version else { throw UpdateError.wrongVersion }
         guard version > expected.newerThan else { throw UpdateError.notNewer }
         if let least = info["LSMinimumSystemVersion"] as? String {
             guard let needed = AppVersion(least), needed <= expected.system else {
@@ -203,6 +201,22 @@ enum AppCheck {
                     version: version.description, needed: least, have: expected.system.description)
             }
         }
+    }
+
+    /// What is about to be moved aside, read just before it is: still notvm, and older than what replaces it. The
+    /// running copy's version does not tell, since `brew upgrade` or a dragged build may since have put another there.
+    static func replaceable(_ url: URL, _ expected: AppExpectation) throws {
+        guard let info = infoPlist(url), info["CFBundleIdentifier"] as? String == expected.identifier,
+              let there = version(info), expected.version > there else { throw UpdateError.notNewer }
+    }
+
+    private static func infoPlist(_ app: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")) else { return nil }
+        return try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+    }
+
+    private static func version(_ info: [String: Any]) -> AppVersion? {
+        (info["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init)
     }
 }
 

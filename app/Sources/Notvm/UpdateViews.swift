@@ -102,7 +102,7 @@ struct UpdateWindow: View {
             buttons {
                 Spacer()
                 Button("Later") { close() }.keyboardShortcut(.cancelAction)
-                Button("Relaunch Now") { updater.relaunch() }.prominent()
+                Button("Relaunch Now") { updater.relaunch() }.buttonStyle(.borderedProminent)
             }
         case .failed(let message, let offer):
             failed(message, offer)
@@ -140,10 +140,11 @@ struct UpdateWindow: View {
                     openURL(release.page)
                     close()
                 }
-                .prominent()
+                .buttonStyle(.borderedProminent)
             } else {
+                // No Return for these: the window can open by itself, under someone's typing.
                 Button("Install and Relaunch") { updater.install(library: library) }
-                    .prominent()
+                    .buttonStyle(.borderedProminent)
                     .disabled(!now.isEmpty)
             }
         }
@@ -159,7 +160,9 @@ struct UpdateWindow: View {
             Button("Try Again") {
                 if offer == nil { updater.check(userInitiated: true) } else { updater.install(library: library) }
             }
-            .prominent()
+            .buttonStyle(.borderedProminent)
+            // Trying an install again is one too.
+            .keyboardShortcut(offer == nil ? .defaultAction : nil)
         }
     }
 
@@ -288,7 +291,8 @@ struct UpdateQuestion: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button("Don’t Check") { answer(false) }.keyboardShortcut(.cancelAction)
-                Button("Check Automatically") { answer(true) }.prominent()
+                // Nor is the question, which also comes by itself, answered yes by Return.
+                Button("Check Automatically") { answer(true) }.buttonStyle(.borderedProminent)
             }
             .controlSize(.large)
             .padding(.top, 6)

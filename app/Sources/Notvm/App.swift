@@ -71,6 +71,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // An update partway is stopped, or seen through, before anything else is asked.
+        if Updater.shared.holdQuit(ask: { self.applicationShouldTerminate(sender) },
+                                   reply: { sender.reply(toApplicationShouldTerminate: $0) }) { return .terminateLater }
         guard let library else { return .terminateNow }
         let copying = !library.busy.isEmpty || !library.working.isEmpty
         if copying || !library.downloads.active.isEmpty {

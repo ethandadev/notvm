@@ -93,7 +93,9 @@ enum ReleaseNotes {
     /// The markdown without the HTML that GitHub would show as such and this would show as words. Code is left as it is.
     private static func withoutHTML(_ markdown: String) -> String {
         let code = #"```[\s\S]*?```|~~~[\s\S]*?~~~|(`+)[^`\n]*?\2"#
-        let html = #"<!--[\s\S]*?-->|<br\s*/?>|</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>"#
+        // A comment that is never closed runs to the end. Matching it so is what keeps this to one pass: each of many
+        // would otherwise be followed to the end in search of its close.
+        let html = #"<!--(?:[\s\S]*?-->|[\s\S]*)|<br\s*/?>|</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>"#
         guard let pattern = try? NSRegularExpression(pattern: "(\(code))|(\(html))") else { return markdown }
         let source = markdown as NSString
         var out = ""

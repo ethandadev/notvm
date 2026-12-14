@@ -8,6 +8,8 @@ extension Settings {
     static let lastUpdateCheck = "lastUpdateCheck"
     /// The version the user said to skip, which the app no longer brings up by itself.
     static let skippedUpdate = "skippedUpdate"
+    /// A release found to need a newer macOS than this Mac had: its version, and the macOS it needs.
+    static let tooNewUpdate = "tooNewUpdate"
 }
 
 /// Checks for a newer notvm, when asked and, once the user has said so, at most once a day; and installs it when told.
@@ -51,6 +53,8 @@ final class Updater {
         var now: @MainActor () -> Date = { .now }
     }
 
+    nonisolated private static var system: AppVersion { AppVersion(ProcessInfo.processInfo.operatingSystemVersion) }
+
     private(set) var phase = Phase.idle
     /// What stood in the way of the last install that did not go ahead.
     private(set) var held: [Blocker] = []
@@ -67,6 +71,12 @@ final class Updater {
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Raised with each check or install, so that one that has been replaced or cancelled says nothing more.
     @ObservationIgnored private var run = 0
+    /// The last install asked for, which starts once any before it has let go.
+    @ObservationIgnored private var replacement: Task<Void, Never>?
+    /// Installs not yet done with: an image may still be attached, or the copies be between two places.
+    @ObservationIgnored private var unfinished = 0
+    /// Quitting is waiting for them.
+    @ObservationIgnored private var quitting = false
     @ObservationIgnored private var schedule: Task<Void, Never>?
     @ObservationIgnored private weak var library: Library?
     @ObservationIgnored private var openWindow: (@MainActor () -> Void)?
@@ -84,6 +94,15 @@ final class Updater {
     }
 
     private var skipped: AppVersion? { store.string(forKey: Settings.skippedUpdate).flatMap(AppVersion.init) }
+
+    /// The refusal for a release an earlier try found to need a newer macOS, while this Mac's still is older.
+    private func tooNew(_ version: AppVersion) -> Refusal? {
+        guard let found = store.stringArray(forKey: Settings.tooNewUpdate), found.count == 2,
+              AppVersion(found[0]) == version else { return nil }
+        // One that cannot be read is refused, as it was then.
+        if let needed = AppVersion(found[1]), needed <= Self.system { return nil }
+        return .needsNewerMacOS(needed: found[1], have: Self.system.description)
+    }
 
     // MARK: Checking
 
@@ -168,9 +187,11 @@ final class Updater {
                 if userInitiated { phase = .upToDate(current) }
                 return
             }
-            guard userInitiated || release.version != skipped else { return }
+            // Nor is one skipped, or too new for this Mac, brought up again unasked.
+            let needs = tooNew(release.version)
+            guard userInitiated || (release.version != skipped && needs == nil) else { return }
             let refusal = services.refusal
-            let offer = Offer(release: release, refusal: await Task.detached { refusal() }.value)
+            let offer = Offer(release: release, refusal: await Task.detached { refusal() }.value ?? needs)
             guard this == run, userInitiated || phase == .idle else { return }
             phase = .offered(offer)
             if !userInitiated { openWindow?() }
@@ -214,11 +235,23 @@ final class Updater {
         }
         run += 1
         phase = .downloading(offer, 0)
-        let this = run
-        task = Task { await replace(offer, library: library, run: this) }
+        unfinished += 1
+        let (this, before) = (run, replacement)
+        replacement = Task {
+            // One that was cancelled may still have its image attached.
+            await before?.value
+            let reopen = await replace(offer, library: library, run: this)
+            unfinished -= 1
+            // Only now, so that quitting for it has nothing left to wait for.
+            if reopen { relaunch() }
+        }
+        task = replacement
     }
 
-    private func replace(_ offer: Offer, library: Library, run this: Int) async {
+    /// Says whether the new copy is in place and can be opened. Its private folder is gone by the time it returns:
+    /// quitting ends the process there and then, and nothing left for later would be done.
+    private func replace(_ offer: Offer, library: Library, run this: Int) async -> Bool {
+        guard this == run else { return false }
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent("notvm-update-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: workspace) }
@@ -229,33 +262,60 @@ final class Updater {
             let image = try await services.download(offer.release, workspace) { [weak self] done in
                 Task { @MainActor in self?.downloaded(done, run: this) }
             }
-            guard this == run else { return }
+            guard this == run else { return false }
             phase = .verifying(offer)
             let stage = services.stage
             let copy = try await Task.detached { try stage(offer.release, image, workspace) }.value
-            guard this == run else { return copy.discard() }
             // Something may have started since the install was asked for.
-            held = blockers(library)
-            guard held.isEmpty else {
-                phase = .offered(offer)
-                return copy.discard()
+            if this == run { held = blockers(library) }
+            guard this == run, held.isEmpty else {
+                if this == run { phase = .offered(offer) }
+                copy.discard()
+                return false
             }
             phase = .installing(offer)
             let install = services.install
             try await Task.detached { try install(copy) }.value
             phase = .installed(offer.release)
+            // Asked to quit meanwhile, it does, and does not open again.
+            guard !quitting else { return false }
             // Something started in the last moment keeps this copy open; the new one then starts next time.
-            if blockers(library).isEmpty { relaunch() } else { openWindow?() }
-        } catch UpdateError.needsNewerMacOS(_, let needed, let have) where this == run {
-            // Trying again would end the same way.
+            if blockers(library).isEmpty { return true }
+            openWindow?()
+        } catch UpdateError.needsNewerMacOS(_, let needed, let have) {
+            // Kept even if this was cancelled meanwhile: fetching it again would end the same way.
+            store.set([offer.release.version.description, needed], forKey: Settings.tooNewUpdate)
+            guard this == run else { return false }
             phase = .offered(Offer(release: offer.release, refusal: .needsNewerMacOS(needed: needed, have: have)))
         } catch {
-            guard this == run, !(error is CancellationError) else { return }
+            guard this == run, !(error is CancellationError) else { return false }
             Self.log.error("the update failed: \(error.localizedDescription, privacy: .private)")
             phase = .failed(error.localizedDescription, offer)
             // It may have been closed while the new copy was going in.
             openWindow?()
         }
+        return false
+    }
+
+    /// Quitting waits for an install that is partway: what can be stopped is, and a swap is seen through, so that no
+    /// image stays attached and notvm is never left between two places. Says whether there is anything to wait for.
+    /// If so, `reply` answers AppKit once there is not, from what `ask` then says quitting needs.
+    func holdQuit(ask: @escaping @MainActor () -> NSApplication.TerminateReply,
+                  reply: @escaping @MainActor (Bool) -> Void) -> Bool {
+        guard unfinished > 0 else { return false }
+        guard !quitting else { return true }
+        quitting = true
+        cancel()
+        Task {
+            while unfinished > 0 { await replacement?.value }
+            quitting = false
+            // Why an install failed is not quit over before it has been seen.
+            if case .failed(_, .some) = phase { return reply(false) }
+            let answer = ask()
+            // Otherwise whoever said later answers.
+            if answer != .terminateLater { reply(answer == .terminateNow) }
+        }
+        return true
     }
 
     private func downloaded(_ done: Double, run this: Int) {

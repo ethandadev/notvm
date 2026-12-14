@@ -749,6 +749,27 @@ private struct Bad: Error {}
     #expect(Relaunch.open(folder.appendingPathComponent("notvm.app")).first == "/usr/bin/open")
 }
 
+/// The running copy says one version, but `brew upgrade` or a dragged build may since have put another at its path.
+@Test(arguments: [("0.9.0", "dev.ethanda.notvm"), ("0.6.0", "dev.ethanda.notvm"), ("0.5.0", "com.example.other")])
+func nothingNewerOrElseIsReplaced(there: String, identifier: String) throws {
+    let folder = try scratch("on-disk")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let applications = folder.appendingPathComponent("Applications")
+    try FileManager.default.createDirectory(at: applications, withIntermediateDirectories: true)
+    let installed = try fakeApp(in: applications, version: there, identifier: identifier)
+    let staging = folder.appendingPathComponent("staging")
+    let new = try fakeApp(in: staging)
+    var installation = UpdateInstallation(app: installed, expected: expected, workspace: folder)
+    installation.dispose = { _ in Issue.record("the old copy was disposed of") }
+    #expect(throws: UpdateError.notNewer) {
+        try UpdateInstallation.Staged(app: new, folder: staging, installation: installation).install()
+    }
+    let info = NSDictionary(contentsOf: installed.appendingPathComponent("Contents/Info.plist"))
+    #expect(info?["CFBundleShortVersionString"] as? String == there)
+    #expect(info?["CFBundleIdentifier"] as? String == identifier)
+    #expect(!exists(staging))
+}
+
 // MARK: - Release notes
 
 @Test func releaseNotesKeepTheirShape() {
@@ -803,6 +824,16 @@ private struct Bad: Error {}
     #expect(links == ["https://example.com", "https://example.com/auto"])
 }
 
+/// As many as fit, each once looked at to the end for its close: that took seconds, on the main thread.
+@Test func commentsThatNeverCloseTakeTheRestWithThem() {
+    let notes = "Before. <!-- closed --> Kept, `<!-- in code -->`.\n\n" + String(repeating: "<!--", count: 4_900)
+    let took = ContinuousClock().measure {
+        let text = ReleaseNotes.blocks(notes).map { String($0.text.characters) }
+        #expect(text == ["Before.  Kept, <!-- in code -->."])
+    }
+    #expect(took < .milliseconds(500), "\(took)")
+}
+
 @Test func longReleaseNotesAreCut() {
     let blocks = ReleaseNotes.blocks(String(repeating: "word ", count: 10_000))
     #expect(blocks.map { $0.text.characters.count }.reduce(0, +) <= ReleaseNotes.longest + 1)
@@ -827,6 +858,14 @@ private let newer = Release(
     /// How many processes are found, one answer for each time of asking, the last for every time after.
     var processes = [0]
     var downloadForEver = false
+    /// Checking the download, and putting it in place, wait for these when set.
+    var stageGate: DispatchSemaphore?
+    var installGate: DispatchSemaphore?
+    var installFailure: UpdateError?
+    /// What is run where the app would quit to open again.
+    var relaunching: @MainActor () -> Void = {}
+    /// The private folder the last download was given.
+    let workspace = OSAllocatedUnfairLock<URL?>(initialState: nil)
     var date = Date(timeIntervalSince1970: 1_800_000_000)
     var opened = 0
 
@@ -843,9 +882,11 @@ private let newer = Release(
 
     func updater(current: String? = "0.5.0") -> Updater {
         let calls = calls
+        let used = workspace
         let (release, failure, refusal, stageFailure, forEver) =
             (release, failure, refusal, stageFailure, downloadForEver)
         let staging = folder.appendingPathComponent("staging")
+        let (stageGate, installGate, installFailure) = (stageGate, installGate, installFailure)
         let services = Updater.Services(
             latest: {
                 calls.withLock { $0.append("latest") }
@@ -855,21 +896,32 @@ private let newer = Release(
             refusal: { refusal },
             download: { _, workspace, progress in
                 calls.withLock { $0.append("download") }
+                used.withLock { $0 = workspace }
                 progress(0.5)
                 if forEver { try await Task.sleep(for: .seconds(60)) }
                 return workspace.appendingPathComponent("update.dmg")
             },
             stage: { _, _, workspace in
                 calls.withLock { $0.append("stage") }
+                stageGate?.wait()
                 if let stageFailure { throw stageFailure }
                 try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
                 return UpdateInstallation.Staged(
                     app: staging.appendingPathComponent("notvm.app"), folder: staging,
                     installation: UpdateInstallation(app: staging, expected: expected, workspace: workspace))
             },
-            install: { _ in calls.withLock { $0.append("install") } },
+            install: { _ in
+                calls.withLock { $0.append("install") }
+                installGate?.wait()
+                if let installFailure { throw installFailure }
+            },
             processes: { [self] in processes.count > 1 ? processes.removeFirst() : processes[0] },
-            relaunch: { calls.withLock { $0.append("relaunch") } },
+            // The app quits in there, and nothing after it is run: what is left then, stays.
+            relaunch: { [self] in
+                relaunching()
+                let left = used.withLock { $0 }.map(exists) == true
+                calls.withLock { $0 += left ? ["relaunch", "download left behind"] : ["relaunch"] }
+            },
             now: { [self] in date })
         let updater = Updater(services: services, store: store, current: current.flatMap(AppVersion.init))
         return updater
@@ -1093,6 +1145,68 @@ func nothingOlderOrTheSameIsOffered(current: String) async throws {
     #expect(rig.said == ["latest", "download", "stage"])
 }
 
+@Test @MainActor func aReleaseFoundTooNewForThisMacIsNotBroughtUpAgain() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    rig.stageFailure = .needsNewerMacOS(version: "0.6.0", needed: "99.0", have: "26.0")
+    _ = await install(rig)
+    let have = AppVersion(ProcessInfo.processInfo.operatingSystemVersion).description
+    let offer = Updater.Offer(release: newer, refusal: .needsNewerMacOS(needed: "99.0", have: have))
+    // The next day, and after the app has been opened again.
+    let later = rig.updater()
+    later.start(library: rig.library) { rig.opened += 1 }
+    rig.date += 2 * Updater.day
+    later.setAutomatic(true)
+    await later.settle()
+    #expect(later.phase == .idle)
+    #expect(rig.opened == 0)
+    // Asked for, it says why at once, without downloading it again.
+    later.check(userInitiated: true)
+    await later.settle()
+    #expect(later.phase == .offered(offer))
+    later.install(library: rig.library)
+    await later.settle()
+    #expect(rig.said.filter { $0 == "download" }.count == 1)
+}
+
+@Test @MainActor func aMacThatHasSinceBecomeNewEnoughIsOfferedIt() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    rig.stageFailure = .needsNewerMacOS(version: "0.6.0", needed: "11.0", have: "10.0")
+    _ = await install(rig)
+    let later = rig.updater()
+    later.check(userInitiated: true)
+    await later.settle()
+    #expect(later.phase == .offered(.init(release: newer, refusal: nil)))
+}
+
+/// The window can open by itself, under someone's typing: Return must not be a yes to it.
+@Test(arguments: ["offered", "not installed", "installed"]) @MainActor
+func returnNeitherInstallsNorRelaunches(state: String) async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    let updater = rig.updater()
+    let offer = Updater.Offer(release: newer, refusal: nil)
+    updater.pose(state == "offered" ? .offered(offer)
+        : state == "installed" ? .installed(newer) : .failed("No.", offer))
+    // A window that is never ordered in: nothing shows.
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 500), styleMask: [.titled, .closable],
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: UpdateWindow(updater: updater, icon: nil).environment(rig.library))
+    defer { window.contentView = nil }
+    window.contentView?.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(200))
+    let pressed = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+    _ = window.performKeyEquivalent(with: pressed)
+    try await Task.sleep(for: .milliseconds(200))
+    await updater.settle()
+    #expect(rig.said.isEmpty)
+    #expect(!window.isVisible)
+}
+
 @Test @MainActor func aCheckThatNeverGotToGitHubDoesNotCount() async throws {
     let rig = try Rig()
     defer { rig.close() }
@@ -1149,6 +1263,132 @@ func nothingOlderOrTheSameIsOffered(current: String) async throws {
     #expect(!rig.said.contains("stage"))
     #expect(!window.isVisible)
     window.contentView = nil
+}
+
+// MARK: - Quitting partway
+
+/// An updater asked to quit once its install has got as far as `step`, and what AppKit was then told.
+@MainActor private final class Quit {
+    let updater: Updater
+    var replies: [Bool] = []
+    var asked = 0
+
+    init(_ rig: Rig, at step: String) async throws {
+        updater = rig.updater()
+        updater.check(userInitiated: true)
+        await updater.settle()
+        updater.install(library: rig.library)
+        while !rig.said.contains(step) { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    func ask(answering answer: NSApplication.TerminateReply = .terminateNow) -> Bool {
+        updater.holdQuit(ask: { self.asked += 1; return answer }, reply: { self.replies.append($0) })
+    }
+
+    /// Long enough for an answer that was not going to wait.
+    func pause() async throws { try await Task.sleep(for: .milliseconds(200)) }
+
+    func answered() async throws {
+        await updater.settle()
+        try await pause()
+    }
+}
+
+@Test @MainActor func quittingWaitsForNothingWhenNoInstallIsUnderWay() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    let updater = rig.updater()
+    let holds = { updater.holdQuit(ask: { .terminateNow }, reply: { _ in Issue.record("replied") }) }
+    #expect(!holds())
+    updater.check(userInitiated: true)
+    #expect(!holds())
+    await updater.settle()
+    // Nor when it is the updater itself that quits, to open again.
+    var held: Bool?
+    let installing = rig.updater()
+    installing.check(userInitiated: true)
+    await installing.settle()
+    rig.relaunching = { held = installing.holdQuit(ask: { .terminateNow }, reply: { _ in }) }
+    installing.install(library: rig.library)
+    await installing.settle()
+    #expect(held == false)
+}
+
+@Test @MainActor func quittingDuringADownloadStopsItAndClearsUpFirst() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    rig.downloadForEver = true
+    let quit = try await Quit(rig, at: "download")
+    #expect(quit.ask())
+    #expect(quit.replies.isEmpty)
+    try await quit.answered()
+    #expect(quit.replies == [true])
+    #expect(!rig.said.contains("stage"))
+    #expect(rig.workspace.withLock { $0 }.map(exists) == false)
+}
+
+@Test @MainActor func quittingWhileTheDownloadIsCheckedWaitsForItsImageToBeLetGo() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    let gate = DispatchSemaphore(value: 0)
+    rig.stageGate = gate
+    let quit = try await Quit(rig, at: "stage")
+    #expect(quit.ask())
+    // And asked twice, it still waits.
+    #expect(quit.ask())
+    try await quit.pause()
+    #expect(quit.replies.isEmpty && quit.asked == 0)
+    gate.signal()
+    try await quit.answered()
+    #expect(quit.replies == [true] && quit.asked == 1)
+    #expect(!rig.said.contains("install"))
+    #expect(!exists(rig.folder.appendingPathComponent("staging")))
+    #expect(rig.workspace.withLock { $0 }.map(exists) == false)
+}
+
+@Test @MainActor func quittingDuringTheSwapSeesItThroughAndDoesNotOpenAgain() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    let gate = DispatchSemaphore(value: 0)
+    rig.installGate = gate
+    let quit = try await Quit(rig, at: "install")
+    #expect(quit.ask())
+    try await quit.pause()
+    #expect(quit.replies.isEmpty)
+    gate.signal()
+    try await quit.answered()
+    #expect(quit.replies == [true])
+    #expect(quit.updater.phase == .installed(newer))
+    #expect(!rig.said.contains("relaunch"))
+    #expect(rig.opened == 0)
+}
+
+@Test @MainActor func aSwapThatFailsWhileQuittingKeepsTheAppOpenToSayWhy() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    let gate = DispatchSemaphore(value: 0)
+    rig.installGate = gate
+    rig.installFailure = .notRestored("/somewhere")
+    let quit = try await Quit(rig, at: "install")
+    #expect(quit.ask())
+    gate.signal()
+    try await quit.answered()
+    #expect(quit.replies == [false] && quit.asked == 0)
+    #expect(quit.updater.phase == .failed(UpdateError.notRestored("/somewhere").localizedDescription,
+                                          .init(release: newer, refusal: nil)))
+}
+
+@Test(arguments: [NSApplication.TerminateReply.terminateCancel, .terminateLater]) @MainActor
+func whatQuittingAsksIsStillAsked(answer: NSApplication.TerminateReply) async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    rig.downloadForEver = true
+    let quit = try await Quit(rig, at: "download")
+    #expect(quit.ask(answering: answer))
+    try await quit.answered()
+    // Said later, the answer is whoever said so's to give.
+    #expect(quit.asked == 1)
+    #expect(quit.replies == (answer == .terminateLater ? [] : [false]))
 }
 
 // MARK: - The published release
