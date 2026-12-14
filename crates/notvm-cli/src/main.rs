@@ -159,6 +159,7 @@ fn print_usage() {
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
     eprintln!("       notvm ps");
+    eprintln!("       notvm --version");
     eprintln!(
         "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|replug|type|key|move|click|screenshot …"
     );
@@ -575,6 +576,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("ps") => control::list(),
         Some("ctl") => control::command(&arguments[1..]),
         Some("img") => img::command(&arguments[1..]),
+        Some("--version" | "version") => {
+            println!("notvm {}", env!("NOTVM_VERSION"));
+            return Ok(());
+        }
         // The file's options come first, so that those after it on the command line override them.
         Some("run") => {
             let path = arguments.get(1).cloned().unwrap_or_else(|| usage());
@@ -612,7 +617,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     supervisor::enter(args.disk.as_deref().map(std::path::Path::new), args.disposable);
     // Only the arguments, as given: nothing of the environment.
     let disk = args.disk.as_deref().map(std::path::Path::new);
-    notvm_core::crash::install(env!("CARGO_PKG_VERSION"), disk, std::env::args().collect());
+    notvm_core::crash::install(env!("NOTVM_VERSION"), disk, std::env::args().collect());
     // Before any thread that does the machine's work starts, so that each starts on the right cores.
     notvm_core::cores::configure(args.cores, args.background, args.battery_saver);
     if args.battery_saver {
