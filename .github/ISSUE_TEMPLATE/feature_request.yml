@@ -1,0 +1,19 @@
+name: Feature request
+description: Something notvm should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The task, not only the button you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+  - type: input
+    id: guest
+    attributes:
+      label: System in the machine, if it matters

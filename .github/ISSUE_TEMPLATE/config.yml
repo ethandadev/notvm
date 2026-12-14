@@ -1,0 +1,9 @@
+# Blank issues stay on: Discussions is off, so questions need a place.
+blank_issues_enabled: true
+contact_links:
+  - name: Help
+    url: https://github.com/ethandadev/notvm/blob/main/SUPPORT.md
+    about: Where to look first, and how to make a diagnostics report.
+  - name: Security problem
+    url: https://github.com/ethandadev/notvm/security/policy
+    about: Report it privately, not as an issue.

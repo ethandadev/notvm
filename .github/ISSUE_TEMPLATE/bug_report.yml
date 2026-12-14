@@ -1,11 +1,12 @@
 name: Bug report
-description: Something in notvm does not work.
+description: Something in notvm does not work as it should.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        `notvm report <machine>` in Terminal makes a report with your private details taken out. Look it through, then drag the zip into the last box. notvm sends nothing on its own.
+        In the app, **Help ▸ Report a Bug…** fills this in and makes a report to attach. From the command line: `notvm report <machine>`.
+        Do not report a security problem here: see the [security policy](https://github.com/ethandadev/notvm/security/policy).
   - type: textarea
     id: what-happened
     attributes:
@@ -13,11 +14,15 @@ body:
       description: What you did, what you expected, and what happened instead.
     validations:
       required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
   - type: input
     id: version
     attributes:
       label: notvm version
-      description: "`notvm --version` prints it."
+      description: "`notvm --version`, or Help ▸ Copy Version Information in the app."
     validations:
       required: true
   - type: input
@@ -28,24 +33,29 @@ body:
     id: mac
     attributes:
       label: Mac
-      placeholder: Mac16,1, Apple M4, 16 GB
+      placeholder: MacBook Pro, M3 Max, 36 GB
   - type: input
     id: guest
     attributes:
-      label: Guest system
-      placeholder: Windows 11, Ubuntu 24.04
+      label: System in the machine
   - type: input
     id: how
     attributes:
-      label: How you ran notvm
-      placeholder: The app, or the command line
+      label: Started from
+      placeholder: the app, or the command line
   - type: textarea
     id: settings
     attributes:
-      label: Machine settings
+      label: Machine settings or command line
       render: text
   - type: textarea
     id: report
     attributes:
-      label: Report
-      description: Drag the zip here.
+      label: Diagnostics report
+      description: Drag in the .zip from Report a Bug or `notvm report`. It was made on your Mac and has not been sent anywhere; look through it first.
+  - type: checkboxes
+    id: looked
+    attributes:
+      label: Before you submit
+      options:
+        - label: I looked through what I attached.
