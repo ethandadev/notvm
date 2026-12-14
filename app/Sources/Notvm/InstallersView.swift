@@ -102,6 +102,7 @@ struct OfferText: View {
     let offer: Downloads.Offer
     /// Said when the server did not say how large the file is.
     let fallback: String
+    var font = Font.caption
 
     var body: some View {
         Group {
@@ -111,6 +112,6 @@ struct OfferText: View {
                 Text("\(offer.file), \(offer.size ?? fallback)")
             }
         }
-        .font(.caption).foregroundStyle(.secondary)
+        .font(font).foregroundStyle(.secondary)
     }
 }

@@ -19,29 +19,39 @@ struct NewMachineView: View {
 
     var body: some View {
         Form {
-            TextField("Name", text: $name)
-            Picker("Install", selection: chosen) {
-                Text("From my own image").tag(String?.none)
-                ForEach(Installer.all + [Installer.macos]) { Text($0.name).tag(String?.some($0.id)) }
-            }
-            if fetched == nil {
-                Picker("System", selection: $system) {
-                    ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
+            Section {
+                TextField("Name", text: $name)
+                Picker("Install", selection: chosen) {
+                    Text("From my own image").tag(String?.none)
+                    ForEach(Installer.all + [Installer.macos]) { Text($0.name).tag(String?.some($0.id)) }
                 }
-            }
-            Stepper(value: $gigabytes, in: 16...1024, step: 16) {
-                LabeledContent("Disk size", value: "\(gigabytes) GB")
-            }
-            if let fetched {
-                download(fetched)
-            } else {
-                LabeledContent("Installer image") {
-                    Text(installer?.lastPathComponent ?? "None").lineLimit(1).truncationMode(.middle)
-                    Button("Choose…") { choosing = true }
+                if fetched == nil {
+                    Picker("System", selection: $system) {
+                        ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
+                    }
                 }
-                Text("An arm64 .iso. Windows has no lasting download address, so bring your own Windows image. The disk takes up space on the Mac only as the machine fills it.")
+                ValueStepper(title: "Disk size", shown: "\(gigabytes) GB", value: $gigabytes, range: 16...1024,
+                             step: 16)
+                if let fetched {
+                    download(fetched)
+                } else {
+                    LabeledContent("Installer image") {
+                        Text(installer?.lastPathComponent ?? "None").lineLimit(1).truncationMode(.middle)
+                        Button("Choose…") { choosing = true }
+                    }
+                    Group {
+                        if system == .macos {
+                            Text("Choose a macOS restore file (.ipsw), or pick macOS under Install to download it. The disk takes up space on the Mac only as the machine fills it.")
+                        } else {
+                            Text("Choose an installer file (.iso) made for ARM computers. For Windows, download it from Microsoft first. The disk takes up space on the Mac only as the machine fills it.")
+                        }
+                    }
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                }
+            } header: {
+                // The sheet has no title of its own.
+                Text("New Machine").font(.title3.bold())
             }
         }
         .formStyle(.grouped)
@@ -70,7 +80,8 @@ struct NewMachineView: View {
                     }
                     dismiss()
                 }
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (fetched != nil && offer == nil))
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (fetched != nil && offer == nil)
+                    || lacksRestoreImage)
             }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.data, .diskImage]) { result in
@@ -79,6 +90,11 @@ struct NewMachineView: View {
                 system = Machine.System.guess(from: url.lastPathComponent)
             }
         }
+    }
+
+    /// A macOS machine of one's own image is made from a restore file, and cannot start without one.
+    private var lacksRestoreImage: Bool {
+        fetched == nil && system == .macos && installer?.pathExtension.lowercased() != "ipsw"
     }
 
     private var chosen: Binding<String?> {
@@ -109,7 +125,7 @@ struct NewMachineView: View {
     private func download(_ installer: Installer) -> some View {
         switch state {
         case .offered(let offer):
-            LabeledContent("Download") { OfferText(offer: offer, fallback: installer.size) }
+            LabeledContent("Download") { OfferText(offer: offer, fallback: installer.size, font: .callout) }
         case .failed(let why):
             LabeledContent("Download") {
                 Text(why).font(.caption).foregroundStyle(.red)

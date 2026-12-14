@@ -271,6 +271,11 @@ struct AppSnapshots {
                 world.library.preferredInstaller = Installer.all[3].id
                 world.library.creating = true
             },
+            Shot(name: "66-new-machine-macos-own-image") { world in
+                world.library.page = .overview
+                world.library.preferredSystem = .macos
+                world.library.creating = true
+            },
 
             Shot(name: "70-remove") { world in
                 world.show("Ubuntu 24.04")
