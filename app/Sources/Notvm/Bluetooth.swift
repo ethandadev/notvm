@@ -95,7 +95,9 @@ struct BluetoothView: View {
                     .foregroundStyle(.secondary)
             }
             Section("Paired devices") {
-                if bluetooth.devices.isEmpty { Text("None").foregroundStyle(.secondary) }
+                if bluetooth.devices.isEmpty {
+                    Text(bluetooth.on ? "None" : "Bluetooth is off.").foregroundStyle(.secondary)
+                }
                 ForEach(bluetooth.devices) { device in
                     HStack {
                         Image(systemName: device.symbol).frame(width: 22).accessibilityHidden(true)
