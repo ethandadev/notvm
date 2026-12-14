@@ -182,6 +182,15 @@ struct AppSnapshots {
                 world.show("Ubuntu 24.04")
                 world.pose("Ubuntu 24.04", Samples.running(.linux))
             },
+            // The hardware of a machine that is off takes one line or two, by the room there is.
+            Shot(name: "29-machine-narrow-window-stopped", scene: .main(width: 780, height: 600)) { world in
+                world.show("Ubuntu 24.04")
+                world.pose("Ubuntu 24.04", .init(picture: Samples.screen(.linux)))
+            },
+            Shot(name: "29-machine-wide-window-stopped", scene: .main(width: 1180)) { world in
+                world.show("Ubuntu 24.04")
+                world.pose("Ubuntu 24.04", .init(picture: Samples.screen(.linux)))
+            },
             Shot(name: "30-machine-disk-elsewhere", scene: .tall) { world in world.show("Kali (external disk)") },
             // A machine that has never run: nothing printed, nothing saved.
             Shot(name: "31-machine-console-empty", scene: .tall) { world in world.show("Windows 11", tab: .console) },
