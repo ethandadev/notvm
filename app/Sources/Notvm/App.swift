@@ -23,9 +23,11 @@ struct NotvmApp: App {
         .commands {
             SidebarCommands()
             MachineCommands(library: library)
+            UpdateCommands()
         }
 
         SwiftUI.Settings { SettingsView().environment(library) }
+        UpdateScene(library: library)
 
         MenuBarExtra("notvm", systemImage: "notequal", isInserted: $menuBar) {
             MenuBarMenu().environment(library)
@@ -390,6 +392,7 @@ struct ContentView: View {
             NewMachineView { library.page = .machine($0) }
         }
         .modifier(Warnings())
+        .modifier(UpdatePrompts())
     }
 }
 

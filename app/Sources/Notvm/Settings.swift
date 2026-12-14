@@ -93,6 +93,7 @@ struct SettingsView: View {
             openWindow(id: "main")
             library.welcoming = true
         }
+        UpdateSettings()
     }
 
     @ViewBuilder private var newMachines: some View {
