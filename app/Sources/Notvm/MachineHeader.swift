@@ -175,7 +175,7 @@ struct MachineHeader: View {
         HStack(spacing: 4) {
             tool("Enter Immersive Mode. \(Shortcut.stored(.immersive).label) brings the Mac back.",
                  "arrow.up.left.and.arrow.down.right", disabled: paused) { library.enterImmersive(machine.id) }
-            tool("Type Clipboard into Machine", "doc.on.clipboard", disabled: paused) {
+            tool("Type Clipboard into Machine", "list.clipboard", disabled: paused) {
                 library.typeClipboard(into: machine.id)
             }
             // Not the Mac's Command symbol: this is a PC's chord.
@@ -203,14 +203,26 @@ private struct Specs: View {
     let machine: Machine
 
     var body: some View {
-        // Evenly spaced, however long each one is; in columns, a short one left a gap.
-        Flow(spacing: 8, alignment: .leading) {
+        let space = DiskSpace(machine.disk)
+        let first = Group {
             chip("cpu", "\(machine.cpus) cores")
             chip("memorychip", "\(machine.memoryGB) GB memory")
+        }
+        let second = Group {
             chip("display", "\(String(machine.width)) × \(String(machine.height))")
-            if let space = DiskSpace(machine.disk) {
+            if let space {
                 chip("internaldrive", "\(DiskSpace.format(space.used)) on disk")
             }
+        }
+        // On one line where there is room, otherwise two and two, so that none is left alone. Evenly spaced, however
+        // long each one is: in columns, a short one left a gap.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { first; second }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) { first }
+                HStack(spacing: 8) { second }
+            }
+            Flow(spacing: 8, alignment: .leading) { first; second }
         }
     }
 
