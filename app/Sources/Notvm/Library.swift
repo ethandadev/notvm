@@ -107,15 +107,19 @@ final class Library {
     private var listIsKept = false
     /// Set for pictures of the app, whose machines are made up: none is asked how it is, and no tool is run.
     @ObservationIgnored var stillLife = false
-    /// A question a picture of the app has already been asked, which the page that asks it opens with.
+    /// Set for pictures of the app: what the page or palette that owns it opens with.
     @ObservationIgnored var asked: Asked?
 
-    /// The questions that are asked on a machine's page rather than on the window.
+    /// What a page is asked or told inside itself, where nothing outside it can set it.
     enum Asked: Equatable {
         case discardSavedState
         case restore(String)
         case delete(String)
         case grow(gigabytes: Int)
+        /// Every name of a machine's hardware, shown.
+        case names
+        /// Words already typed into the command palette.
+        case palette(String)
     }
 
     init() {

@@ -89,6 +89,7 @@ struct MachineView: View {
             }
         }
         .navigationTitle(machine.name)
+        .onAppear { if library.asked == .names { showingNames = true } }
         .task {
             // For a picture of the app: the form has to show the bigger size before it can ask about it.
             guard case .grow(let gigabytes) = library.asked else { return }

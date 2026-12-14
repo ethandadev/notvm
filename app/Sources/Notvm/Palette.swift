@@ -88,7 +88,10 @@ struct CommandPalette: View {
             .shadow(color: .black.opacity(0.22), radius: 30, y: 16)
             .padding(.top, 70)
         }
-        .onAppear { typing = true }
+        .onAppear {
+            typing = true
+            if case .palette(let words) = library.asked { query = words }
+        }
         .onChange(of: query) { chosen = 0 }
         .onExitCommand { close() }
         .accessibilityAddTraits(.isModal)

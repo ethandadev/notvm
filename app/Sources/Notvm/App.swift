@@ -159,65 +159,68 @@ struct MachineCommands: Commands {
             }
             .keyboardShortcut("o")
         }
-        CommandMenu("Machine") {
-            Button("Start") { if let selected { library.start(selected) } }
-                .keyboardShortcut("r")
-                .disabled(selected == nil || running || busy)
-            Button("Shut Down") { if let selected { library.shutDown(selected.id) } }
-                .keyboardShortcut(".")
-                .disabled(!running)
-            Button("Force Stop…") {
-                openWindow(id: "main")
-                library.stopping = selected?.id
-            }
+        CommandMenu("Machine") { machineItems }
+    }
+
+    /// The Machine menu's items, by themselves so that a picture of the app can draw them.
+    @ViewBuilder var machineItems: some View {
+        Button("Start") { if let selected { library.start(selected) } }
+            .keyboardShortcut("r")
+            .disabled(selected == nil || running || busy)
+        Button("Shut Down") { if let selected { library.shutDown(selected.id) } }
+            .keyboardShortcut(".")
             .disabled(!running)
-            Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
-                .keyboardShortcut("p")
-                .disabled(!running)
-            Button("Suspend") { if let selected { library.suspend(selected.id) } }
-                .keyboardShortcut("s", modifiers: [.command, .option])
-                .disabled(!running || selected?.disposable == true)
-            Divider()
-            Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
-                .keyboardShortcut("w", modifiers: [.command, .shift])
-                .disabled(!running)
-            Button("Enter Immersive Mode") { if let selected { library.enterImmersive(selected.id) } }
-                .keyboardShortcut(Shortcut(text: immersive).menuEquivalent)
-                .disabled(!running || paused)
-            Button("Type Clipboard into Machine") { if let selected { library.typeClipboard(into: selected.id) } }
-                .keyboardShortcut("v", modifiers: [.command, .shift])
-                .disabled(!running || paused)
-            Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
-                .disabled(!running || paused)
-            Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(!running)
-            Divider()
-            Button("Take Snapshot") {
-                if let machine = selected { Task { await library.takeSnapshot(of: machine) } }
-            }
-            .keyboardShortcut("s")
-            .disabled(selected == nil || running || busy)
-            Button("Duplicate") {
-                if let machine = selected {
-                    Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
-                }
-            }
-            .keyboardShortcut("d")
-            .disabled(selected == nil || running || busy)
-            Divider()
-            Button("Show Disk in Finder") {
-                if let selected {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: selected.disk)])
-                }
-            }
-            .disabled(selected == nil)
-            Button("Remove…") {
-                openWindow(id: "main")
-                library.removing = selected
-            }
-            .disabled(selected == nil || running || busy)
+        Button("Force Stop…") {
+            openWindow(id: "main")
+            library.stopping = selected?.id
         }
+        .disabled(!running)
+        Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
+            .keyboardShortcut("p")
+            .disabled(!running)
+        Button("Suspend") { if let selected { library.suspend(selected.id) } }
+            .keyboardShortcut("s", modifiers: [.command, .option])
+            .disabled(!running || selected?.disposable == true)
+        Divider()
+        Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
+            .keyboardShortcut("w", modifiers: [.command, .shift])
+            .disabled(!running)
+        Button("Enter Immersive Mode") { if let selected { library.enterImmersive(selected.id) } }
+            .keyboardShortcut(Shortcut(text: immersive).menuEquivalent)
+            .disabled(!running || paused)
+        Button("Type Clipboard into Machine") { if let selected { library.typeClipboard(into: selected.id) } }
+            .keyboardShortcut("v", modifiers: [.command, .shift])
+            .disabled(!running || paused)
+        Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
+            .disabled(!running || paused)
+        Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
+            .keyboardShortcut("s", modifiers: [.command, .shift])
+            .disabled(!running)
+        Divider()
+        Button("Take Snapshot") {
+            if let machine = selected { Task { await library.takeSnapshot(of: machine) } }
+        }
+        .keyboardShortcut("s")
+        .disabled(selected == nil || running || busy)
+        Button("Duplicate") {
+            if let machine = selected {
+                Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+            }
+        }
+        .keyboardShortcut("d")
+        .disabled(selected == nil || running || busy)
+        Divider()
+        Button("Show Disk in Finder") {
+            if let selected {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: selected.disk)])
+            }
+        }
+        .disabled(selected == nil)
+        Button("Remove…") {
+            openWindow(id: "main")
+            library.removing = selected
+        }
+        .disabled(selected == nil || running || busy)
     }
 }
 
