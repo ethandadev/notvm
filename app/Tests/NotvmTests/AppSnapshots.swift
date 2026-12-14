@@ -102,21 +102,24 @@ struct AppSnapshots {
     // MARK: - The pictures
 
     static var shots: [Shot] {
+        // Machines running, paused, off, suspended and kept as a template, as All Machines shows them.
+        let mixed: @MainActor (World) -> Void = { world in
+            world.library.page = .overview
+            world.pose("Ubuntu 24.04", Samples.running(.linux))
+            world.pose("Windows 11", Samples.running(.windows, paused: true))
+            world.pose("macOS Tahoe", .init(picture: Samples.screen(.macos)))
+        }
         var shots: [Shot] = [
             Shot(name: "01-library-empty") { world in
                 world.library.page = nil
                 for machine in world.library.machines { world.library.remove(machine.id) }
             },
-            Shot(name: "02-all-machines") { world in
-                world.library.page = .overview
-                world.pose("Ubuntu 24.04", Samples.running(.linux))
-                world.pose("Windows 11", Samples.running(.windows, paused: true))
-                world.pose("macOS Tahoe", .init(picture: Samples.screen(.macos)))
-            },
+            Shot(name: "02-all-machines", setUp: mixed),
             Shot(name: "03-all-machines-empty") { world in
                 for machine in world.library.machines { world.library.remove(machine.id) }
                 world.library.page = .overview
             },
+            Shot(name: "04-all-machines-every-card", scene: .main(height: 1180), setUp: mixed),
         ]
         // The machine's page: each tab, stopped, running, suspended, and stopped with an error.
         for (place, tab) in MachineTab.allCases.enumerated() {
@@ -354,6 +357,11 @@ struct AppSnapshots {
                 world.pose("Ubuntu 24.04", Samples.running(.linux))
                 world.pose("Windows 11", Samples.running(.windows, paused: true))
             },
+            Shot(name: "81-menu-bar-extra-template", scene: .menu(.menuBar(open: "Fedora template"))),
+            Shot(name: "81-menu-machine-macos", scene: .menu(.machine)) { world in
+                world.show("macOS Tahoe")
+                world.pose("macOS Tahoe", Samples.running(.macos))
+            },
             Shot(name: "81-menu-machine-stopped", scene: .menu(.machine)) { world in world.show("Ubuntu 24.04") },
             Shot(name: "81-menu-view", scene: .menu(.view)) { world in world.show("Ubuntu 24.04", tab: .snapshots) },
             Shot(name: "81-menu-view-macos", scene: .menu(.view)) { world in world.show("macOS Tahoe") },
@@ -364,6 +372,9 @@ struct AppSnapshots {
             Shot(name: "82-sidebar-menu-stopped", scene: .menu(.sidebar("Windows 11"))),
             Shot(name: "83-sidebar-menu-running", scene: .menu(.sidebar("Ubuntu 24.04"))) { world in
                 world.pose("Ubuntu 24.04", Samples.running(.linux))
+            },
+            Shot(name: "83-sidebar-menu-running-macos", scene: .menu(.sidebar("macOS Tahoe"))) { world in
+                world.pose("macOS Tahoe", Samples.running(.macos))
             },
             Shot(name: "84-sidebar-menu-template", scene: .menu(.sidebar("Fedora template"))),
             // Quitting.
