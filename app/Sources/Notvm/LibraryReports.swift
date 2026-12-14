@@ -106,7 +106,10 @@ extension Library {
             program, options.arguments(out: out, issueURL: issueURL), environment: environment,
             input: options.description.isEmpty ? nil : Data(options.description.utf8))
         else {
-            throw ReportFailure(String(localized: "Could not run \(program.path). Build notvm first (see the README)."))
+            // As the app says it elsewhere: only someone with a checkout can build it.
+            throw ReportFailure(fromCheckout
+                ? String(localized: "Could not run \(program.path). Build notvm first (see the README).")
+                : String(localized: "Part of notvm is missing. Download notvm again."))
         }
         guard status == 0, let made = MadeReport.parse(printed) else {
             let why = said.trimmingCharacters(in: .whitespacesAndNewlines)
