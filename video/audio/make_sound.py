@@ -348,19 +348,6 @@ def count(dur, pitch):
     return layer(*parts)
 
 
-def draw(dur):
-    """A pen drawing: dry noise in short strokes, crossing the stereo field."""
-    x = sweep_noise(dur, 2600, 4200, bw=0.45)
-    t = times(dur)[:len(x)]
-    strokes = 0.35 + 0.65 * np.abs(np.sin(2 * np.pi * 11 * t + 2.2 * np.sin(2 * np.pi * 3.1 * t)))
-    e = np.minimum(1, t / 0.04) * np.minimum(1, (dur - t) / 0.08)
-    return st(fades(x[:len(t)] * strokes * e * 0.33), np.linspace(-0.7, 0.7, len(t)))
-
-
-def doors(dur):
-    return layer((whoosh(dur, 1.0, True, 300, 6000), 0, 0.75), (whoosh(dur, -1.0, True, 250, 4500), 0, 0.75))
-
-
 PENTA = [0, 2, 4, 7, 9]
 
 
@@ -384,10 +371,39 @@ def reverse(dur):
     return fades(out * np.exp(5.0 * (t - 1)) * 0.55, r=0.003)
 
 
+def power_off(dur):
+    """A machine going off: a tone and its air falling away, and a small relay."""
+    t = times(dur)
+    f = 520 * 0.16 ** (t / dur)
+    tone = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / (dur * 0.6)) * 0.5
+    return layer((st(fades(tone, a=0.002, r=0.03)), 0, 1.0), (whoosh(dur, 0.0, False, 150, 3200), 0, 0.55),
+                 (thock(-9), 0, 0.6))
+
+
+def riser(dur):
+    """Air and a chord's worth of tone climbing for as long as asked, loudest at the very end."""
+    t = times(dur)
+    u = t / dur
+    air = sweep_noise(dur, 300, 9000, bw=0.7)[:len(t)]
+    u, t = u[:len(air)], t[:len(air)]
+    f = hz(57) * 2 ** (2 * u)
+    ph = 2 * np.pi * np.cumsum(f) / SR
+    tone = np.sin(ph) + 0.6 * np.sin(1.5 * ph) + 0.35 * np.sin(2 * ph)
+    e = 0.2 + 0.8 * u ** 1.6
+    x = (air * 0.75 + tone * 0.24) * e
+    return st(fades(x, a=0.02, r=0.006))
+
+
 def foley(c, chord):
     k, d, pan, pitch = c["kind"], c["dur"], c["pan"], c["pitch"]
     if k == "boom":
         return boom(pitch)
+    if k == "kick":
+        return st(kick(0.3, 190, 48)) * 0.707
+    if k == "off":
+        return power_off(d)
+    if k == "riser":
+        return riser(d)
     if k == "slash":
         return layer((whoosh(0.16, 0.9, True, 1200, 9000), 0, 0.9), (st(bell(100, 0.5, 0.25)), 0.02, 0.35))
     if k == "hit":
@@ -456,10 +472,6 @@ def foley(c, chord):
         return layer((hit(chord), 0, 0.8), (whoosh(0.4, 0.0, False, 200, 5000), 0, 0.5))
     if k == "count":
         return count(d, pitch)
-    if k == "draw":
-        return draw(d)
-    if k == "doors":
-        return doors(d)
     if k == "tile":
         return tile(int(pitch), pan)
     if k == "suck":
@@ -540,10 +552,10 @@ def score(doc):
             t += STEP if u < 0.5 else STEP / 2
 
     # --- the hook: words alone, then the floor starts to move
-    add(pads, pad([45, 52, 57, 60], 2.5, 700, attack=1.2, release=0.1), m["aLaptop"], 0.5)
-    for i, t in enumerate(np.arange(m["aLaptop"] + 0.5, drop - 0.6, BEAT)):
-        put_kick(float(t), 0.3 + 0.09 * i)
-    for t, s in steps(m["aLaptop"] + 0.75, drop - 0.125):
+    add(pads, pad([45, 52, 57, 60], drop - m["aLaptop"], 700, attack=1.0, release=0.1), m["aLaptop"], 0.5)
+    for i, t in enumerate((drop - 2.0, drop - 1.5, drop - 1.0)):
+        put_kick(t, 0.36 + 0.14 * i)
+    for t, s in steps(drop - 1.75, drop - 0.125):
         if s % 2 == 0:
             add(drums, H.copy(), t, 0.12 + 0.3 * (t - 2) / 2)
     roll(drop - 1.0, drop - 0.125, 0.12, 0.62)
@@ -580,27 +592,39 @@ def score(doc):
     # --- go ahead, break it
     add(bass, bass_note(33, 0.45), m["goAhead"], 0.8)
     add(bass, bass_note(31, 0.45), m["goAhead"] + 0.5, 0.8)
-    roll(m["snapshot"] - 0.375, m["snapshot"], 0.15, 0.5)
-    groove(m["snapshot"], m["goBack"], tune_on=True)
-    groove(m["restore"] + 0.25, m["clone"], tune_on=True)
+    # shut down: only a low chord under it
+    add(pads, pad([45, 52, 57], m["snapshot"] - m["powerOff"], 500, attack=0.05, release=0.05), m["powerOff"], 0.4)
+    groove(m["snapshot"], m["broke"], tune_on=True)
+    # it breaks: the beat lands, then the floor goes
+    put_kick(m["broke"], 1.0)
+    add(bass, bass_note(28, 0.45, 0.6), m["broke"], 0.8)
+    add(pads, pad([46, 52, 58], m["goBack"] - m["powerOff2"], 450, attack=0.04, release=0.04), m["powerOff2"], 0.45)
+    # going back: one hit, the disk flies, and it all returns as the machine boots
+    put_kick(m["goBack"], 1.0)
+    add(bass, bass_note(33, 0.4), m["goBack"], 0.85)
+    roll(m["boot"] - 0.25, m["boot"], 0.14, 0.5)
+    groove(m["boot"], m["clone"], tune_on=True, stabs=True)
     groove(m["clone"], m["keys"], tune_on=True, stabs=True, arp=True)
     # --- the three keys
-    add(pads, pad([57, 64, 69, 71], m["immersive"] - m["keys"], 2200, attack=0.8, release=0.05), m["keys"], 0.5)
+    add(pads, pad([57, 64, 69, 71], m["immersive"] - m["keys"], 2200, attack=0.6, release=0.05), m["keys"], 0.5)
     put_kick(m["keys"], 0.6)
     roll(m["immersive"] - 0.5, m["immersive"] - 0.125, 0.12, 0.6)
     # --- immersive
     put_kick(m["immersive"], 1.0)
-    add(pads, pad([45, 57, 60, 64, 71], 1.2, 2600, attack=0.01, release=0.2), m["immersive"], 0.6)
+    add(pads, pad([45, 57, 60, 64, 71], 0.9, 2600, attack=0.01, release=0.2), m["immersive"], 0.6)
     add(bass, bass_note(33, 0.5), m["immersive"], 0.8)
-    add(pads, pad([41, 53, 57, 60, 64], m["reads"] - m["full"], 2600, attack=0.01, release=0.1), m["full"], 0.55)
-    # the screen is the machine's: a held beat before the numbers
+    add(pads, pad([41, 53, 57, 60, 64], m["app"] - m["full"], 2600, attack=0.01, release=0.1), m["full"], 0.55)
+    # the screen is the machine's: a held beat before the app
     for k, t in enumerate((m["full"], m["full"] + 0.5)):
         put_kick(t, 1.0 if k == 0 else 0.85)
         add(bass, bass_note(29, 0.42), t, 0.75)
     add(drums, C.copy(), m["full"] + 0.5, 0.7)
-    for t, s in steps(m["full"] + 0.25, m["reads"]):
+    for t, s in steps(m["full"] + 0.25, m["app"]):
         if s % 2 == 0:
             add(drums, H.copy(), t, 0.3)
+    # --- the app: the hook comes back, open
+    add(pads, pad([48, 55, 60, 64, 71], m["reads"] - m["app"], 2000, attack=0.02, release=0.1), m["app"], 0.45)
+    groove(m["app"], m["reads"], tune_on=True, gain=0.9)
     # --- the numbers: the drive
     groove(m["reads"], m["writes"], stabs=True, arp=True)
     # (the slow row loses the floor)
@@ -615,25 +639,35 @@ def score(doc):
     add(pads, pad([53, 57, 60, 64, 69], m["scratch"] - m["safe"], 1300, attack=0.12, release=0.1), m["safe"], 0.55)
     for i, note in enumerate((72, 76, 79, 81)):
         add(tune, st(pluck(note, 0.9, 0.35, 0.4), -0.3 + 0.2 * i), m["safe"] + 0.14 * i, 0.3)
-    # --- written from scratch, in rust, free
+    for t, s in steps(m["safe"] + 0.5, m["scratch"]):
+        if s % 2 == 0:
+            add(drums, H.copy(), t, 0.2)
+    # --- written from scratch, in rust, free, open source
     for t, s in steps(m["scratch"], m["rust"]):
         if s % 2 == 0:
             add(drums, H.copy(), t, 0.3 if s % 4 else 0.45)
-    put_kick(m["scratch"], 0.8)
+    for k, note in enumerate((33, 36, 40)):
+        put_kick(m["scratch"] + 0.25 * k, 0.8)
+        add(bass, bass_note(note, 0.22), m["scratch"] + 0.25 * k, 0.8)
     for t, note in ((m["rust"], 33), (m["rust"] + 0.5, 36), (m["rust"] + 1.0, 38)):
         put_kick(t, 0.95)
         add(bass, bass_note(note, 0.4), t, 0.85)
         add(drums, C.copy(), t + 0.25, 0.4)
-    roll(m["bento"] - 0.625, m["bento"], 0.1, 0.65)
-    add(tune, reverse(0.8), m["bento"] - 0.8, 0.45)
-    # --- everything at once
-    groove(m["bento"], m["collapse"], tune_on=True, stabs=True, arp=True)
+    roll(m["bento"] - 0.375, m["bento"], 0.14, 0.65)
+    add(tune, reverse(0.6), m["bento"] - 0.6, 0.45)
+    # --- everything at once, and then it builds into the logo
+    groove(m["bento"], m["riser"], tune_on=True, stabs=True, arp=True)
+    for k, t in enumerate(np.arange(m["riser"], m["end"] - 0.2, BEAT / 2)):
+        put_kick(float(t), 0.7 + 0.1 * k)
+        add(bass, bass_note(33 + 2 * k, 0.2), float(t), 0.7 + 0.08 * k)
+    roll(m["riser"], m["end"] - 0.125, 0.2, 0.95)
+    add(pads, pad([55, 59, 62, 67, 71], m["end"] - 0.125 - m["riser"], 3200, attack=0.7, release=0.02), m["riser"], 0.6)
     # --- the end card: the hit rings, then a quiet pulse under the command
     add(pads, pad([48, 55, 60, 64, 67, 71, 74], length - m["end"], 1700, attack=0.05, release=1.4), m["end"], 0.7)
     add(bass, bass_note(36, 1.4, 0.5), m["end"], 0.6)
-    for t in np.arange(m["end"] + 1.5, m["url"] - 0.1, BEAT):
+    for t in np.arange(m["end"] + 1.0, m["url"] + 0.6, BEAT):
         put_kick(float(t), 0.34)
-    for t, s in steps(m["end"] + 1.5, m["url"]):
+    for t, s in steps(m["end"] + 1.0, m["url"] + 0.75):
         if s % 2 == 0:
             add(drums, H.copy(), t, 0.14)
     for i, note in enumerate((79, 84, 88, 86)):
@@ -690,6 +724,22 @@ def stutter(x, t0, t1, slice_=0.0625):
         k += 1
 
 
+def lufs(x):
+    """Integrated loudness of a stereo signal, after ITU-R BS.1770 (K-weighted, gated)."""
+    n = x.shape[1]
+    size = 1 << (n + SR).bit_length()
+    z = np.exp(-2j * np.pi * np.fft.rfftfreq(size))
+    shelf = (1.53512485958697 - 2.69169618940638 * z + 1.19839281085285 * z ** 2) / (1 - 1.69065929318241 * z + 0.73248077421585 * z ** 2)
+    high = (1 - 2 * z + z ** 2) / (1 - 1.99004745483398 * z + 0.99007225036621 * z ** 2)
+    k = np.fft.irfft(np.fft.rfft(x, size) * shelf * high, size)[:, :n]
+    block, hop = int(0.4 * SR), int(0.1 * SR)
+    p = np.array([np.mean(k[:, i:i + block] ** 2, axis=1).sum() for i in range(0, n - block + 1, hop)])
+    level = lambda v: -0.691 + 10 * np.log10(v + 1e-12)
+    p = p[level(p) > -70]
+    p = p[level(p) > level(p.mean()) - 10]
+    return level(p.mean())
+
+
 def main():
     cues_path, out_path = sys.argv[1], sys.argv[2]
     doc = json.load(open(cues_path))
@@ -700,8 +750,8 @@ def main():
 
     music = 0.82 * drums + 0.6 * bass + 1.0 * tune + 0.66 * pads
     music += 0.16 * reverb(0.5 * drums * 0.4 + tune + pads, 1.3) + 0.35 * echo(tune, 3 * STEP, 0.42)
-    stutter(music, m["goBack"], m["restore"])
-    music[:, int(m["restore"] * SR):int((m["restore"] + 0.25) * SR)] *= np.linspace(0.0, 0.5, int(0.25 * SR))
+    # the broken machine: the music catches, but only after the beat it breaks on has landed
+    stutter(music, m["broke"] + 0.25, m["powerOff2"])
 
     fx = np.zeros((2, n))
     for c in doc["cues"]:
@@ -729,10 +779,12 @@ def main():
     tail = int(0.7 * SR)
     mix[:, -tail:] *= np.linspace(1, 0, tail) ** 1.5
 
-    # master: a gentle soft clip for loudness, then peaks at -1.6 dBFS, which leaves AAC headroom
+    # master: a gentle soft clip for density, then -14 LUFS, with peaks no higher than -1.6 dBFS,
+    # which leaves AAC headroom
     level = np.percentile(np.abs(mix), 99.7)
     mix = np.tanh(mix / level * 0.95)
-    mix *= 10 ** (-1.6 / 20) / np.max(np.abs(mix))
+    mix *= 10 ** ((-14.0 - lufs(mix)) / 20)
+    mix *= min(1.0, 10 ** (-1.6 / 20) / np.max(np.abs(mix)))
 
     q = mix.T * 8388607 + (rng.uniform(-0.5, 0.5, mix.T.shape) + rng.uniform(-0.5, 0.5, mix.T.shape))
     q = np.clip(np.round(q), -8388608, 8388607).astype("<i4")
