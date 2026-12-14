@@ -598,3 +598,8 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(picture(.black).lightness < 0.01)
     #expect(picture(.white).lightness > 0.99)
 }
+
+@Test func aDiskIsSizedInThePowersOfTwoItIsSetIn() {
+    #expect(DiskSpace.capacity(64 << 30).hasPrefix("64"))
+    #expect(DiskSpace(NSTemporaryDirectory() + "no-such-disk") == nil)
+}

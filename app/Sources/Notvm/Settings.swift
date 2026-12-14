@@ -58,7 +58,7 @@ struct SettingsView: View {
                 Stepper(value: shown($disk, Settings.newDisk), in: 16...1024, step: 16) {
                     LabeledContent("Disk size", value: "\(Settings.newDisk) GB")
                 }
-                // The same choices as a machine's Names, which can change it for any one machine later.
+                // The same choices as a machine's page has, which can change it for any one machine later.
                 Picker("Laptop model", selection: $model) {
                     Text("ThinkPad X1 Carbon").tag("")
                     ForEach(Model.all) { Text($0.id).tag($0.id) }

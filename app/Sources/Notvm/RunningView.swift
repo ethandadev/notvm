@@ -68,7 +68,7 @@ struct UsageLine: View {
             HStack(spacing: 14) {
                 Label("\(Int((usage.cores * 100 / Double(max(1, machine.cpus))).rounded()))% of \(machine.cpus) cores",
                       systemImage: "cpu")
-                Label(DiskSpace.format(Int64(usage.memory)), systemImage: "memorychip")
+                Label(DiskSpace.capacity(Int64(usage.memory)), systemImage: "memorychip")
                 if let since = library.since[machine.id] {
                     Label { Text(since, style: .timer) } icon: { Image(systemName: "clock") }
                 }

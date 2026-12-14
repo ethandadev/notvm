@@ -55,10 +55,16 @@ struct DiskSpace: Equatable {
     }
 
     var label: String {
-        "\(Self.format(used)) on this Mac of \(Self.format(size))"
+        "\(Self.format(used)) on this Mac of \(Self.capacity(size))"
     }
 
+    /// Room taken on the Mac, counted as Finder counts it.
     static func format(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    /// A disk's size or an amount of memory, in the powers of two they are set in: 64 GB, not 68.72 GB.
+    static func capacity(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .memory)
     }
 }

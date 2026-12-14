@@ -232,7 +232,7 @@ private struct Graphs: View {
         HStack(spacing: 10) {
             graph("Processor", value: now.map { "\(Int(($0.cores * 100 / Double(max(1, machine.cpus))).rounded()))%" },
                   points: history.map { min(1, $0.cores / Double(max(1, machine.cpus))) }, colour: .blue)
-            graph("Memory", value: now.map { DiskSpace.format(Int64($0.memory)) },
+            graph("Memory", value: now.map { DiskSpace.capacity(Int64($0.memory)) },
                   points: history.map { min(1, Double($0.memory) / Double(UInt64(max(1, machine.memoryGB)) << 30)) },
                   colour: .purple)
         }

@@ -135,7 +135,7 @@ struct DisguisePage: View {
             }
             .welcomeButton(.link)
             .arrives(3)
-            Text("New Linux and Windows machines start with these names. Change them for any machine under Names.")
+            Text("New Linux and Windows machines start with these names. Change them on any machine’s Hardware tab.")
                 .font(.system(size: 11))
                 .foregroundStyle(Ink.muted(scheme))
                 .lineLimit(2)
