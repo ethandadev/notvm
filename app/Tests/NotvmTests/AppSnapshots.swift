@@ -180,7 +180,10 @@ struct AppSnapshots {
             Shot(name: "30-machine-disk-elsewhere", scene: .tall) { world in world.show("Kali (external disk)") },
             // A machine that has never run: nothing printed, nothing saved.
             Shot(name: "31-machine-console-empty", scene: .tall) { world in world.show("Windows 11", tab: .console) },
-            Shot(name: "32-machine-snapshots-empty") { world in world.show("Windows 11", tab: .snapshots) },
+            Shot(name: "32-machine-snapshots-empty") { world in
+                world.show("Windows 11", tab: .snapshots)
+                world.pose("Windows 11", .init(snapshots: []))
+            },
             Shot(name: "33-machine-custom-hardware", scene: .tall) { world in
                 world.show("Trying alpine-standard-3.21.2-aarch64", tab: .hardware)
             },
@@ -696,7 +699,7 @@ enum Samples {
     ]
 
     static let devices: [(name: String, symbol: String, connected: Bool)] = [
-        ("Magic Keyboard", "keyboard", true), ("MX Master 3S", "keyboard", true), ("AirPods Pro", "headphones", false),
+        ("Magic Keyboard", "keyboard", true), ("MX Master 3S", "computermouse", true), ("AirPods Pro", "headphones", false),
         ("Sam’s iPhone", "iphone", false),
     ]
 

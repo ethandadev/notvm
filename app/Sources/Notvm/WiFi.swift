@@ -140,6 +140,7 @@ struct WiFiView: View {
     @Environment(WiFi.self) private var wifi
     @State private var joining: WiFi.Network?
     @State private var password = ""
+    @FocusState private var typing: Bool
 
     /// `joining` opens with the password asked for, as in a picture of the app.
     init(joining: WiFi.Network? = nil) {
@@ -165,30 +166,38 @@ struct WiFiView: View {
                     }
                 }
             }
-            Section {
-                ForEach(wifi.networks) { network in
-                    HStack {
-                        Image(systemName: "wifi", variableValue: strength(network.signal)).frame(width: 22)
-                        Text(network.name)
-                        if network.secured { Image(systemName: "lock.fill").foregroundStyle(.secondary) }
-                        Spacer()
-                        if network.name == wifi.current {
-                            Image(systemName: "checkmark").foregroundStyle(.tint)
-                        } else {
-                            Button("Join") {
-                                password = ""
-                                if network.secured { joining = network } else { wifi.join(network, password: "") }
+            // Without leave to see the names there is nothing to list, and the section above says why.
+            if wifi.namesAllowed || !wifi.networks.isEmpty {
+                Section {
+                    if wifi.networks.isEmpty { Text(noNetworks).foregroundStyle(.secondary) }
+                    ForEach(wifi.networks) { network in
+                        HStack {
+                            Image(systemName: "wifi", variableValue: strength(network.signal)).frame(width: 22)
+                                .accessibilityHidden(true)
+                            Text(network.name)
+                            if network.secured {
+                                Image(systemName: "lock.fill").foregroundStyle(.secondary).accessibilityLabel("Secured")
+                            }
+                            Spacer()
+                            if network.name == wifi.current {
+                                Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityLabel("Connected")
+                            } else {
+                                Button("Join") {
+                                    password = ""
+                                    if network.secured { joining = network } else { wifi.join(network, password: "") }
+                                }
+                                .accessibilityLabel("Join \(network.name)")
                             }
                         }
                     }
-                }
-            } header: {
-                HStack {
-                    Text("Networks")
-                    if wifi.busy { ProgressView().controlSize(.small) }
-                    Spacer()
-                    Button("Scan", systemImage: "arrow.clockwise") { wifi.scan() }
-                        .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(wifi.busy || !wifi.on)
+                } header: {
+                    HStack {
+                        Text("Networks")
+                        if wifi.busy { ProgressView().controlSize(.small) }
+                        Spacer()
+                        Button("Scan", systemImage: "arrow.clockwise") { wifi.scan() }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(wifi.busy || !wifi.on)
+                    }
                 }
             }
         }
@@ -199,9 +208,11 @@ struct WiFiView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Password for “\(network.name)”").font(.headline)
                 SecureField("Password", text: $password)
+                    .focused($typing)
                 HStack {
                     Spacer()
                     Button("Cancel", role: .cancel) { joining = nil }
+                        .keyboardShortcut(.cancelAction)
                     Button("Join") {
                         wifi.join(network, password: password)
                         password = ""
@@ -211,11 +222,17 @@ struct WiFiView: View {
                 }
             }
             .padding(20).frame(width: 340)
+            .defaultFocus($typing, true)
         }
         .alert("Wi-Fi", isPresented: Binding(get: { wifi.problem != nil }, set: { if !$0 { wifi.problem = nil } })) {
         } message: {
             Text(wifi.problem ?? "")
         }
+    }
+
+    /// Why there is no network to list.
+    private var noNetworks: LocalizedStringKey {
+        if !wifi.on { "Wi-Fi is off." } else if wifi.busy { "Looking for networks…" } else { "No networks found." }
     }
 
     private func strength(_ signal: Int) -> Double {

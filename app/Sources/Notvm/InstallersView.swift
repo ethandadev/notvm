@@ -52,11 +52,13 @@ struct InstallersView: View {
                     .accessibilityLabel("Get \(installer.name)")
             case .failed:
                 Button("Try Again") { downloads.find(installer, into: library) }
+                    .accessibilityLabel("Try Again for \(installer.name)")
             case .offered(let offer):
                 HStack {
                     Button(offer.kept ? "Install" : "Download and Install") {
                         downloads.download(installer, into: library)
                     }
+                    .accessibilityLabel(offer.kept ? "Install \(installer.name)" : "Download and Install \(installer.name)")
                     cancel(installer)
                 }
             case .finding:
@@ -98,6 +100,7 @@ struct InstallersView: View {
         Button("Cancel", systemImage: "xmark.circle") { library.downloads.cancel(installer) }
             .labelStyle(.iconOnly).buttonStyle(.plain)
             .help("Cancel")
+            .accessibilityLabel("Cancel \(installer.name)")
     }
 }
 

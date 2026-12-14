@@ -12,23 +12,37 @@ struct SnapshotsView: View {
 
     var body: some View {
         Section("Snapshots") {
+            if library.running.contains(machine.id) {
+                Text("Shut down the machine to take, restore or delete snapshots.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if library.isSuspended(machine) {
                 Text("A snapshot of a suspended machine holds its disk only, as after cutting the power.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if library.snapshots[machine.id]?.isEmpty == true {
+                Text("No snapshots yet. A snapshot keeps the disk as it is now, so you can go back to it.")
+                    .foregroundStyle(.secondary)
+            }
             ForEach(library.snapshots[machine.id] ?? [], id: \.self) { snapshot in
-                LabeledContent(snapshot == "before-restore" ? "Before the last restore" : snapshot) {
+                let title = snapshot == "before-restore" ? String(localized: "Before the last restore") : snapshot
+                LabeledContent(title) {
                     Button("Restore…") { restoring = snapshot }
+                        .accessibilityLabel("Restore \(title)")
                     Button("Delete", systemImage: "trash", role: .destructive) { deleting = snapshot }
                         .labelStyle(.iconOnly)
                         .help("Delete this snapshot")
+                        .accessibilityLabel("Delete snapshot \(title)")
                 }
                 .disabled(locked)
             }
             HStack {
-                TextField("Name", text: $name, prompt: Text("before-update"))
+                TextField("Name", text: $name, prompt: Text("Name (optional)"))
                     .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 220)
                     .onSubmit(take)
+                Spacer()
                 Button("Take Snapshot", action: take)
             }
             .disabled(locked)

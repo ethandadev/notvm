@@ -654,3 +654,12 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(WiFi.couldNotJoin("Home", secured: true).contains("password"))
     #expect(!WiFi.couldNotJoin("Cafe", secured: false).contains("password"))
 }
+
+@Test func aPeripheralIsDrawnAsWhatItIs() {
+    #expect(Bluetooth.peripheralSymbol(minor: 0x10) == "keyboard")
+    #expect(Bluetooth.peripheralSymbol(minor: 0x20) == "computermouse")
+    #expect(Bluetooth.peripheralSymbol(minor: 0x30) == "keyboard")
+    #expect(Bluetooth.peripheralSymbol(minor: 0x01) == "gamecontroller")
+    #expect(Bluetooth.peripheralSymbol(minor: 0x02) == "gamecontroller")
+    #expect(Bluetooth.peripheralSymbol(minor: 0x00) == "keyboard")
+}
