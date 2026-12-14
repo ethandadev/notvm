@@ -1547,6 +1547,12 @@
     "Welcome to notvm" : {
 
     },
+    "What the disk holds now is kept as “Before the last restore”." : {
+
+    },
+    "What the disk holds now is kept as “Before the last restore”. The saved state is discarded." : {
+
+    },
     "What the machine reports" : {
 
     },

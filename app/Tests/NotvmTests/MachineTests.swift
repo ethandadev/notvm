@@ -674,3 +674,8 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(MachineTab.tabs(for: mac) == [.general, .hardware, .display, .console])
     #expect(MachineTab.tabs(for: Machine(name: "l", system: .linux, disk: "/dev/null")) == MachineTab.allCases)
 }
+
+@Test func theSnapshotTakenBeforeARestoreIsNamedInWords() {
+    #expect(SnapshotsView.title(of: "before-restore") == "Before the last restore")
+    #expect(SnapshotsView.title(of: "before-postgres-17") == "before-postgres-17")
+}

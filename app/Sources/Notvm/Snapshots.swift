@@ -25,7 +25,7 @@ struct SnapshotsView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(library.snapshots[machine.id] ?? [], id: \.self) { snapshot in
-                let title = snapshot == "before-restore" ? String(localized: "Before the last restore") : snapshot
+                let title = Self.title(of: snapshot)
                 LabeledContent(title) {
                     Button("Restore…") { restoring = snapshot }
                         .accessibilityLabel("Restore \(title)")
@@ -56,7 +56,7 @@ struct SnapshotsView: View {
             }
         }
         .confirmationDialog(
-            "Go back to “\(restoring ?? "")”?",
+            "Go back to “\(Self.title(of: restoring ?? ""))”?",
             isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })
         ) { [restoring] in
             Button("Restore") {
@@ -64,11 +64,14 @@ struct SnapshotsView: View {
                 Task { await library.snapshot("restore", restoring, of: machine) }
             }
         } message: {
-            Text("What the disk holds now is kept as “Before the last restore”."
-                 + (library.isSuspended(machine) ? " The saved state is discarded." : ""))
+            if library.isSuspended(machine) {
+                Text("What the disk holds now is kept as “Before the last restore”. The saved state is discarded.")
+            } else {
+                Text("What the disk holds now is kept as “Before the last restore”.")
+            }
         }
         .confirmationDialog(
-            "Delete the snapshot “\(deleting ?? "")”?",
+            "Delete the snapshot “\(Self.title(of: deleting ?? ""))”?",
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
         ) { [deleting] in
             Button("Delete", role: .destructive) {
@@ -78,6 +81,11 @@ struct SnapshotsView: View {
         } message: {
             Text("This cannot be undone.")
         }
+    }
+
+    /// The snapshot `notvm snapshot restore` takes by itself is named in words, here and in the questions about it.
+    nonisolated static func title(of snapshot: String) -> String {
+        snapshot == "before-restore" ? String(localized: "Before the last restore") : snapshot
     }
 
     /// Spaces become dashes; without a name, the time is one.

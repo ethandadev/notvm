@@ -339,6 +339,12 @@ struct AppSnapshots {
                 world.pose("Ubuntu 24.04", .init(picture: Samples.screen(.linux), snapshots: Samples.snapshots))
                 world.library.asked = .restore("before-postgres-17")
             },
+            // The one a restore takes by itself, on a machine whose saved state the restore would lose.
+            Shot(name: "78-snapshot-restore-suspended") { world in
+                world.show("Debian (testing)", tab: .snapshots)
+                world.pose("Debian (testing)", .init(picture: Samples.screen(.linux), snapshots: ["before-restore"]))
+                world.library.asked = .restore("before-restore")
+            },
             Shot(name: "79-snapshot-delete") { world in
                 world.show("Ubuntu 24.04", tab: .snapshots)
                 world.pose("Ubuntu 24.04", .init(picture: Samples.screen(.linux), snapshots: Samples.snapshots))
