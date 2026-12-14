@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// The notvm film: every frame is a pure function of time, drawn with SwiftUI and streamed to ffmpeg.
+// The notvm film: every frame is a pure function of time, composited with Metal and streamed to ffmpeg.
 import PackageDescription
 
 let package = Package(
