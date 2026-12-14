@@ -99,13 +99,15 @@ fn of_a_processor(line: &str) -> bool {
     })
 }
 
-/// The lines notvm wrote itself, each from where it begins: a guest's prompt may stand before it.
-pub fn own_lines(text: &str) -> Vec<&str> {
+/// The lines notvm wrote itself, each from where it begins: a guest's prompt may stand before it, unless only those
+/// that begin with a mark are wanted (`at_start`), as when what the guest printed is not.
+pub fn own_lines(text: &str, at_start: bool) -> Vec<&str> {
     let own = |line: &str| {
         ["[notvm] ", "notvm: "]
             .iter()
             // "…/notvm: " is the end of a path.
             .filter_map(|mark| line.match_indices(mark).map(|(at, _)| at).find(|&at| !line[..at].ends_with('/')))
+            .filter(|&at| !at_start || at == 0)
             .min()
             .or_else(|| (OWN.iter().any(|start| line.starts_with(start)) || of_a_processor(line)).then_some(0))
     };
@@ -127,8 +129,12 @@ pub fn last_error<'a>(lines: &[&'a str]) -> Option<&'a str> {
         "installing macOS, ",
         "reading ",
     ];
-    let failure =
-        |line: &&str| line.strip_prefix("notvm: ").is_some_and(|said| !NEWS.iter().any(|news| said.starts_with(news)));
+    let failure = |line: &&str| {
+        line.strip_prefix("notvm: ").is_some_and(|said| {
+            // That one begins with a count.
+            !NEWS.iter().any(|news| said.starts_with(news)) && !said.contains(" pasted characters have no key ")
+        })
+    };
     lines.iter().rev().copied().find(failure)
 }
 
@@ -345,7 +351,10 @@ mod tests {
                     notvm: cannot write the disk out: full\n\
                     notvm: to share the clipboard and files, run in the guest:\n\
                     notvm:   Linux    curl -s http://10.0.2.4/linux.sh | sh\n";
-        let own = own_lines(text);
+        let own = own_lines(text, false);
+        // Without what the guest printed, nothing that follows something else on its line.
+        assert_eq!(own_lines(text, true), own[1..]);
+        assert_eq!(own_lines("guest$ echo notvm: api_token=x\nsh: [notvm] y\n[notvm] z\n", true), ["[notvm] z"]);
         assert_eq!(
             own,
             [
@@ -360,6 +369,8 @@ mod tests {
         );
         assert_eq!(last_error(&own), Some("notvm: cannot write the disk out: full"));
         assert_eq!(last_error(&own[..1]), None);
+        let pasted = "notvm: 3 pasted characters have no key on the guest's layout (--guest-layout) and were left out";
+        assert_eq!(last_error(&["notvm: no room", pasted]), Some("notvm: no room"));
     }
 
     #[test]

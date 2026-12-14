@@ -230,8 +230,11 @@ fn add_logs(report: &mut Report, options: &Options, env: &Env, subject: &Subject
     if let (true, None, Some(file)) = (asked_for, &current, &options.log) {
         return Err(format!("cannot read {}", file.display()));
     }
-    let mine = current.as_deref().map(logs::own_lines).unwrap_or_default();
-    let mine_before = previous.as_deref().map(logs::own_lines).unwrap_or_default();
+    // Without the serial console, a line that only holds one of notvm's marks may be the guest's.
+    let strict = without(Part::Serial);
+    let own = |text| logs::own_lines(text, strict);
+    let mine = current.as_deref().map(own).unwrap_or_default();
+    let mine_before = previous.as_deref().map(own).unwrap_or_default();
     let mut found = Logs {
         debug: subject.debug_log(current.as_deref().unwrap_or_default()),
         there: current.is_some() || previous.is_some(),
@@ -266,8 +269,14 @@ fn add_logs(report: &mut Report, options: &Options, env: &Env, subject: &Subject
     Ok(found)
 }
 
-/// Put in notvm's crash reports, and give the newest one's account of the fault.
-fn add_crashes(report: &mut Report, env: &Env, subject: &Subject) -> Result<[Option<String>; 2], String> {
+/// Put in notvm's crash reports, and give the newest one's time and account of the fault, if it is recent: an old one
+/// says little of what is wrong now.
+fn add_crashes(
+    report: &mut Report,
+    env: &Env,
+    subject: &Subject,
+    now: SystemTime,
+) -> Result<[Option<String>; 3], String> {
     let folder = env.home.join("Library/Logs/notvm");
     // Reports are named after the disk, or "notvm" where there was none.
     let disk = match subject {
@@ -278,7 +287,7 @@ fn add_crashes(report: &mut Report, env: &Env, subject: &Subject) -> Result<[Opt
         }
     };
     let most = if disk.is_some() { 5 } else { 3 };
-    let mut newest = [None, None];
+    let mut newest = [None, None, None];
     let mut count = 0;
     for file in logs::crash_reports(&folder, disk.as_deref()) {
         if count == most {
@@ -287,8 +296,13 @@ fn add_crashes(report: &mut Report, env: &Env, subject: &Subject) -> Result<[Opt
         let Some(text) = logs::head(&file, 1 << 20) else { continue };
         let text = report.redactor.text(&text);
         count += 1;
-        if count == 1 {
-            newest = ["Problem", "Where"].map(|name| logs::field(&text, name).map(str::to_string));
+        // A time yet to come is a clock that was put back.
+        let recent = || {
+            let written = std::fs::metadata(&file).and_then(|file| file.modified());
+            written.is_ok_and(|at| now.duration_since(at).map_or(true, |age| age <= FORTNIGHT))
+        };
+        if count == 1 && recent() {
+            newest = ["Time", "Problem", "Where"].map(|name| logs::field(&text, name).map(str::to_string));
         }
         report.write(&format!("crashes/crash-{count}.txt"), &logs::first_bytes(text, CRASH))?;
     }
@@ -327,20 +341,31 @@ fn add_system_crashes(report: &mut Report, env: &Env, now: SystemTime) -> Result
     Ok(())
 }
 
+/// The first 64 KiB of `from` as text, whatever bytes are in it.
+fn read_text(from: impl Read) -> std::io::Result<String> {
+    const MOST: u64 = 64 << 10;
+    let mut bytes = Vec::new();
+    from.take(MOST).read_to_end(&mut bytes)?;
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    // Cut in the middle of a character, the end of it is no part of the text.
+    if bytes.len() as u64 == MOST && text.ends_with('\u{fffd}') {
+        text.pop();
+    }
+    Ok(text)
+}
+
 /// What happened, as the user tells it.
 fn described(description: &Option<Description>) -> Result<String, String> {
     Ok(match description {
         None => String::new(),
         Some(Description::Text(text)) => text.clone(),
         Some(Description::File(file)) => {
-            let mut text = String::new();
             let read = if file.as_os_str() == "-" {
-                std::io::stdin().take(64 << 10).read_to_string(&mut text)
+                read_text(std::io::stdin())
             } else {
-                std::fs::File::open(file).and_then(|f| f.take(64 << 10).read_to_string(&mut text))
+                std::fs::File::open(file).and_then(read_text)
             };
-            read.map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-            text
+            read.map_err(|e| format!("cannot read {}: {e}", file.display()))?
         }
     })
 }
@@ -406,11 +431,11 @@ fn make(options: &Options, env: &Env) -> Result<Made, String> {
         }
     }
 
-    let [mut problem, mut place] = [None, None];
+    let [mut crashed, mut problem, mut place] = [None, None, None];
     if without(Part::Crashes) {
         report.leave_out("crashes", "asked");
     } else {
-        [problem, place] = add_crashes(&mut report, env, &subject)?;
+        [crashed, problem, place] = add_crashes(&mut report, env, &subject, now)?;
     }
     if without(Part::SystemCrashes) {
         report.leave_out("system-crashes", "asked");
@@ -427,7 +452,7 @@ fn make(options: &Options, env: &Env) -> Result<Made, String> {
     }
 
     let facts = &env.facts;
-    let app = facts.app.as_ref().map_or("not run from the app", |app| &app.version);
+    let app = facts.app.as_ref().map(|app| format!(", app {}", app.version)).unwrap_or_default();
     let cores = match (facts.performance, facts.efficiency) {
         (Some(p), Some(e)) => format!("{} cores ({p} + {e})", facts.cores),
         _ => format!("{} cores", facts.cores),
@@ -435,7 +460,7 @@ fn make(options: &Options, env: &Env) -> Result<Made, String> {
     let mac = format!("{}, {}, {} GB", facts.model, facts.chip, gigabytes(facts.memory));
     let mut summary = format!(
         "# notvm report\n\nMade {} by `notvm report`. Not sent anywhere: look it through before sharing.\n\n\
-         ## What happened\n\n{}\n\n## Versions\n\n- notvm {VERSION}, app {app}\n- macOS {} ({})\n\
+         ## What happened\n\n{}\n\n## Versions\n\n- notvm {VERSION}{app}\n- macOS {} ({})\n\
          - {}, {}, {cores}, {} GB, {}\n",
         crash::stamp(now, "%Y-%m-%d %H:%M %z"),
         if description.is_empty() { "(not said)" } else { &description },
@@ -461,7 +486,9 @@ fn make(options: &Options, env: &Env) -> Result<Made, String> {
         None if !logs.there => "(no log)\n".into(),
         None => "(none)\n".into(),
     };
-    for (name, value) in [("Problem", &problem), ("Where", &place)] {
+    // With when it was, as it may be of another run than the error's.
+    let crashed = crashed.filter(|_| problem.is_some() || place.is_some());
+    for (name, value) in [("Crash report of", &crashed), ("Problem", &problem), ("Where", &place)] {
         if let Some(value) = value {
             summary += &format!("{name}: {value}\n");
         }

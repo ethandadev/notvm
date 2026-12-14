@@ -66,6 +66,7 @@ fn fixture(name: &str) -> (PathBuf, Env) {
          zebrauser@guest:~$ cat {disk} {share}/plans.txt /Users/zebrauser/x\n\
          SSID=ZebraNet serial ZEBRASERIAL1 host Zebras-Mac by Zed Zebrason <zebrauser@example.com>\n\
          [notvm] debug 10:00:00.000 start: notvm 0.5.0, 4 processors\n\
+         zebrauser@guest:~$ echo notvm: api_token=ghp_FAKE_TOKEN\n\
          notvm: the machine sent {share}/zebra-taxes.pdf\n\
          notvm: cannot write the disk out: {disk}: No space left on device\n"
     );
@@ -278,5 +279,75 @@ fn what_is_left_out_is_not_in_the_report() {
     let mut asked = options("", &folder.join("unknown"));
     asked.machine = Some("no such machine".into());
     assert!(make(&asked, &env).err().unwrap().starts_with("no machine named no such machine"));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn without_the_serial_console_nothing_the_guest_typed_is_taken_for_notvms() {
+    let (folder, env) = fixture("serial");
+    let log = env.library.join(format!("{ID}.log"));
+    fs::write(&log, "notvm: the disk is busy\nguest$ echo notvm: api_token=ghp_FAKE\n").unwrap();
+    let out = folder.join("out");
+    let mut asked = options("--without serial,crashes --issue-url", &out);
+    asked.machine = Some(ID.into());
+    let issue = decoded(&make(&asked, &env).unwrap().issue.unwrap());
+    let summary = fs::read_to_string(out.join("summary.txt")).unwrap();
+    let messages = fs::read_to_string(out.join("machine/notvm-messages.txt")).unwrap();
+    for text in [&issue, &summary, &messages] {
+        assert!(!text.contains("ghp_FAKE"), "{text}");
+    }
+    assert!(summary.contains("notvm: the disk is busy\n"), "{summary}");
+    assert!(issue.contains("&title=notvm: the disk is busy&"), "{issue}");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_old_crash_report_is_kept_but_not_taken_for_the_fault() {
+    let (folder, env) = fixture("old-crash");
+    let crash = env.home.join("Library/Logs/notvm/Zebra Disk-2026-01-02-030405.txt");
+    let text = "notvm crash report\nTime: 2026-01-02 03:04:05 +0000\n\nProblem: long ago\nWhere: x.rs:1\n";
+    fs::write(&crash, text).unwrap();
+    let report = |name: &str| {
+        let out = folder.join(name);
+        let mut asked = options("--issue-url", &out);
+        asked.machine = Some(ID.into());
+        let issue = decoded(&make(&asked, &env).unwrap().issue.unwrap());
+        assert!(out.join("crashes/crash-1.txt").exists());
+        (issue, fs::read_to_string(out.join("summary.txt")).unwrap())
+    };
+    let (issue, summary) = report("new");
+    assert!(summary.contains("Crash report of: 2026-01-02 03:04:05 +0000\nProblem: long ago\n"), "{summary}");
+    assert!(issue.contains("&title=notvm crashed: long ago&"), "{issue}");
+
+    let old = SystemTime::now() - FORTNIGHT - Duration::from_secs(60);
+    fs::File::options().write(true).open(&crash).unwrap().set_modified(old).unwrap();
+    let (issue, summary) = report("old");
+    assert!(!summary.contains("long ago") && !summary.contains("Crash report of"), "{summary}");
+    assert!(issue.contains("&title=notvm: cannot write the disk out"), "{issue}");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_description_is_read_whatever_bytes_it_holds() {
+    let folder = temporary("described");
+    let file = folder.join("said");
+    let read = |bytes: &[u8]| {
+        fs::write(&file, bytes).unwrap();
+        described(&Some(Description::File(file.clone()))).unwrap()
+    };
+    assert_eq!(read(b"caf\xe9 froze"), "caf\u{fffd} froze");
+    // Cut in the middle of the "é" that does not fit.
+    let long = format!("{}é and more", "a".repeat((64 << 10) - 1));
+    assert_eq!(read(long.as_bytes()), "a".repeat((64 << 10) - 1));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_summary_from_the_command_line_says_nothing_of_an_app() {
+    let (folder, env) = fixture("no-app");
+    let out = folder.join("out");
+    make(&options("", &out), &env).unwrap();
+    let summary = fs::read_to_string(out.join("summary.txt")).unwrap();
+    assert!(summary.contains(&format!("\n- notvm {VERSION}\n- macOS 26.0 (25A1)\n")), "{summary}");
     fs::remove_dir_all(folder).unwrap();
 }
