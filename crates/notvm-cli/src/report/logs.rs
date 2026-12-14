@@ -294,17 +294,24 @@ fn logged(hour: Shown, minutes: Shown) -> Option<String> {
     Some(last_lines(&clean(&text), 2000).to_string())
 }
 
+/// Which lines of macOS's log are wanted: from notvm's own programs, the errors and what the app logs; and from
+/// what starts and stops programs, what names notvm. The app's subsystem alone is not enough, as its tests log under it
+/// too, from programs that are not notvm.
+fn wanted() -> String {
+    let own = PROGRAMS.map(|program| format!("\"{program}\"")).join(",");
+    format!(
+        "(process IN {{{own}}} AND (subsystem == \"dev.ethanda.notvm\" OR messageType == error OR messageType == fault)) \
+         OR (process IN {{\"kernel\",\"amfid\",\"syspolicyd\"}} AND eventMessage CONTAINS[c] \"notvm\")"
+    )
+}
+
 /// What macOS logged about notvm in the last hour. None if it cannot be had, as for accounts that are not
 /// administrators.
 pub fn system_log() -> Option<String> {
-    const WHAT: &str = concat!(
-        r#"subsystem == "dev.ethanda.notvm" "#,
-        r#"OR (process IN {"notvm","notvm-mac","Notvm","virgl_render_server"} "#,
-        r#"AND (messageType == error OR messageType == fault)) "#,
-        r#"OR (process IN {"kernel","amfid","syspolicyd"} AND eventMessage CONTAINS[c] "notvm")"#
-    );
+    let what = wanted();
+    let what = what.as_str();
     let show = |last: &'static str| -> Shown {
-        let args = ["show", "--style", "compact", "--info", "--last", last, "--predicate", WHAT];
+        let args = ["show", "--style", "compact", "--info", "--last", last, "--predicate", what];
         let (code, printed) = facts::run("/usr/bin/log", &args, Duration::from_secs(20), 4 << 20)?;
         Some((code, String::from_utf8_lossy(&printed).into_owned()))
     };
@@ -430,6 +437,16 @@ mod tests {
         );
         assert_eq!(scrub_report("{}\nnot json"), None);
         assert_eq!(scrub_report("{}"), None);
+    }
+
+    #[test]
+    fn the_apps_lines_are_taken_from_notvms_programs_alone() {
+        assert_eq!(
+            wanted(),
+            "(process IN {\"virgl_render_server\",\"notvm-mac\",\"notvm\",\"Notvm\"} AND \
+             (subsystem == \"dev.ethanda.notvm\" OR messageType == error OR messageType == fault)) \
+             OR (process IN {\"kernel\",\"amfid\",\"syspolicyd\"} AND eventMessage CONTAINS[c] \"notvm\")"
+        );
     }
 
     #[test]
