@@ -15,7 +15,7 @@ Run Linux and Windows on Apple silicon, in a machine that tries not to look like
 
 ### [Download for macOS](https://github.com/ethandadev/notvm/releases/latest)
 
-[Getting started](#getting-started) &nbsp; [Features](#what-you-can-do-with-it) &nbsp; [Speed](#speed) &nbsp; [Limits](#what-it-cant-do) &nbsp; [Developers](#for-developers)
+[Getting started](#getting-started) &nbsp; [Features](#what-you-can-do-with-it) &nbsp; [Speed](#speed) &nbsp; [Limits](#what-it-cant-do) &nbsp; [Help](#getting-help) &nbsp; [Developers](#for-developers)
 
 <br>
 
@@ -133,7 +133,12 @@ The benchmarks are `run.py`, `host.py` and `net.py` in [scripts/bench](scripts/b
 - **Accelerate Windows graphics.** 3D (OpenGL and Vulkan, experimental, off by default) is for Linux only. Use it only with a machine you trust.
 - **Take over your built-in Wi-Fi or Bluetooth.** macOS doesn't allow it; the machine shares your Mac's connection. A USB Wi-Fi or Bluetooth stick can be handed to a machine, which then controls it itself.
 
-Found a bug? [Open an issue](https://github.com/ethandadev/notvm/issues/new/choose).
+## Getting help
+
+In the app, **Help ▸ Report a Bug**; from the command line, `notvm report <machine>`. Both make a report on your Mac
+that you look through and attach yourself; nothing is sent for you. Then
+[open a bug report](https://github.com/ethandadev/notvm/issues/new?template=bug_report.yml). For other help see
+[SUPPORT.md](SUPPORT.md), and report security problems privately as [SECURITY.md](SECURITY.md) says.
 
 ## For developers
 
