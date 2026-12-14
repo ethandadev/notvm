@@ -31,6 +31,10 @@ final class Library {
         didSet {
             // A report goes with the message it was set after, never with one that replaces it.
             crashReport = nil
+            // What was kept of a thrown-away machine goes with a message that is replaced. One dismissed may be on its
+            // way to the report, which clears up after itself.
+            if problem != nil { discardKept(problemKept) }
+            (problemMachine, problemKept) = (nil, nil)
             guard let problem else { return }
             // Read with: log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
             // The words can hold file names, which the system keeps out of the log unless it is asked for them.
@@ -41,6 +45,10 @@ final class Library {
     /// The report notvm wrote when the machine of `problem` crashed, to show in the Finder. Set it after `problem`,
     /// which clears it.
     var crashReport: URL?
+    /// The machine of `problem`, when it stopped with an error, so that it can be reported; and for one that was thrown
+    /// away, what was kept of it for that. Set them after `problem`, which clears them.
+    var problemMachine: UUID?
+    var problemKept: URL?
     private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "library")
     /// Brings the main window back, which is where problems and questions are shown.
     @ObservationIgnored var showMainWindow: (() -> Void)?
@@ -59,6 +67,8 @@ final class Library {
     }
     var adding = false
     var creating = false
+    /// The report sheet, while it is open.
+    var reporting: ReportRequest?
     var removing: Machine?
     var stopping: UUID?
     var showingPalette = false
@@ -94,6 +104,13 @@ final class Library {
     /// The checkout of notvm that holds the binary and the firmware.
     let root: URL
     private let store: URL
+    /// The library: the folder of the list of machines, and of what the app keeps about each.
+    var folder: URL { store.deletingLastPathComponent() }
+    /// Where the machines' logs go: the library when NOTVM_LIBRARY is set, ~/Library/Logs/notvm/machines otherwise.
+    /// Tests give it a folder of their own.
+    @ObservationIgnored var machineLogs: URL
+    /// Where notvm writes its crash reports; tests give it another.
+    @ObservationIgnored var crashFolder = Library.crashReports
     /// How a file is put in the Trash; tests keep theirs out of the user's.
     @ObservationIgnored var moveToTrash: (URL) throws -> Void = {
         try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
@@ -115,6 +132,7 @@ final class Library {
             ?? support.appendingPathComponent("notvm")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         store = directory.appendingPathComponent("machines.json")
+        machineLogs = environment["NOTVM_LIBRARY"] == nil ? Support.logsFolder.appendingPathComponent("machines") : directory
         load()
         for machine in machines {
             pictures[machine.id] = NSImage(contentsOf: picture(of: machine.id))
@@ -313,20 +331,7 @@ final class Library {
 
     /// Run `program` with `arguments`, away from the main thread. What it prints, or nil (and the problem shown).
     private func run(_ binary: URL, _ arguments: [String]) async -> String? {
-        let result: (Int32, String, String)? = await Task.detached {
-            let process = Process()
-            let output = Pipe(), errors = Pipe()
-            process.executableURL = binary
-            process.arguments = arguments
-            process.standardOutput = output
-            process.standardError = errors
-            guard (try? process.run()) != nil else { return nil }
-            let out = output.fileHandleForReading.readDataToEndOfFile()
-            let err = errors.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return (process.terminationStatus, String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self))
-        }.value
-        guard let (status, out, err) = result else {
+        guard let (status, out, err) = await Self.execute(binary, arguments) else {
             problem = String(localized: "Could not run \(binary.path). Build notvm first (see the README).")
             return nil
         }
@@ -539,8 +544,8 @@ final class Library {
     /// Take a machine off the list, with what the app itself kept about it.
     private func forget(_ machine: Machine) {
         let id = machine.id
-        // Its screen, console, traffic and names.
-        for kept in [picture(of: id), log(of: id), capture(of: id), identityFile(of: id), launched(id)] {
+        // Its screen, traffic, names and consoles.
+        for kept in [picture(of: id), capture(of: id), identityFile(of: id), launched(id)] + logFiles(of: id) {
             try? FileManager.default.removeItem(at: kept)
         }
         machines.removeAll { $0.id == id }
@@ -903,17 +908,13 @@ final class Library {
         await snapshot("save", formatter.string(from: .now), of: machine)
     }
 
-    func log(of id: UUID) -> URL {
-        store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).log")
-    }
-
     func capture(of id: UUID) -> URL {
         store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).pcap")
     }
 
     /// The program and firmware inside the app, or those of a checkout when there are none (`swift run`), or when
     /// `NOTVM_ROOT` asks for them.
-    private var binary: URL { bundled("Contents/Helpers/notvm") ?? root.appendingPathComponent("target/release/notvm") }
+    var binary: URL { bundled("Contents/Helpers/notvm") ?? root.appendingPathComponent("target/release/notvm") }
     /// The program that runs macOS machines.
     var macBinary: URL { bundled("Contents/Helpers/notvm-mac") ?? root.appendingPathComponent("target/release/notvm-mac") }
     private func program(for machine: Machine) -> URL { machine.system == .macos ? macBinary : binary }
@@ -942,7 +943,8 @@ final class Library {
         let named = machine.identity?.profile(seed: machine.id) != nil
         return machine.arguments(
             firmware: firmware.path, capture: capture(of: machine.id).path,
-            identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options + density)
+            identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options + density,
+            verbose: UserDefaults.standard.bool(forKey: Settings.debugLog))
     }
 
     /// The density the machine's screen says it has: twice the usual on a Retina display, so that the system in it
@@ -1013,10 +1015,8 @@ final class Library {
             return
         }
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
-        let log = log(of: machine.id)
-        FileManager.default.createFile(atPath: log.path, contents: nil)
-        guard let output = try? FileHandle(forWritingTo: log) else {
-            problem = String(localized: "Cannot write \(log.path).")
+        guard let output = openLog(of: machine.id) else {
+            problem = String(localized: "Cannot write \(log(of: machine.id).path).")
             return
         }
         let process = Process()
@@ -1069,10 +1069,14 @@ final class Library {
         stateRevision += 1
         let cut = forced.remove(id) != nil
         if let machine = machines.first(where: { $0.id == id }), machine.isThrowaway {
+            let failed = !cut && status != 0
+            // Before the machine goes, and its console and log with it.
+            let report = failed ? Self.crashReport(in: consoles[id] ?? "", folder: crashFolder) : nil
+            let kept = failed ? keepForReport(machine) : nil
             discard(machine)
-            if !cut, status != 0 {
+            if failed {
                 problem = String(localized: "\(machine.name) stopped with an error and was thrown away. \(why ?? "")")
-                crashReport = Self.crashReport(in: consoles[id] ?? "")
+                (crashReport, problemMachine, problemKept) = (report, id, kept)
             }
             return
         }
@@ -1080,7 +1084,7 @@ final class Library {
         if status != 0 {
             let name = machines.first { $0.id == id }?.name ?? "The machine"
             problem = String(localized: "\(name) stopped with an error. ") + (why ?? String(localized: "Its console, at the bottom of its page, says why."))
-            crashReport = Self.crashReport(in: consoles[id] ?? "")
+            (crashReport, problemMachine) = (Self.crashReport(in: consoles[id] ?? "", folder: crashFolder), id)
         }
     }
 
@@ -1260,16 +1264,23 @@ final class Library {
 
     /// What each running machine has printed on its serial console.
     private func readConsoles() {
-        for id in running {
-            guard let file = try? FileHandle(forReadingFrom: log(of: id)) else { continue }
-            defer { try? file.close() }
-            let size = (try? file.seekToEnd()) ?? 0
-            try? file.seek(toOffset: size > 20_000 ? size - 20_000 : 0)
-            let text = String(decoding: (try? file.readToEnd()) ?? Data(), as: UTF8.self)
-            let plain = text.replacingOccurrences(
-                of: "\u{1B}\\[[0-9;?=]*[A-Za-z]", with: "", options: .regularExpression
-            ).replacingOccurrences(of: "\r", with: "")
-            if consoles[id] != plain { consoles[id] = plain }
-        }
+        for id in running { readConsole(id) }
+    }
+
+    /// The same for one that is not running, from the log of its last run.
+    func loadConsole(_ id: UUID) {
+        if !running.contains(id) { readConsole(id) }
+    }
+
+    private func readConsole(_ id: UUID) {
+        guard let file = try? FileHandle(forReadingFrom: log(of: id)) else { return }
+        defer { try? file.close() }
+        let size = (try? file.seekToEnd()) ?? 0
+        try? file.seek(toOffset: size > 20_000 ? size - 20_000 : 0)
+        let text = String(decoding: (try? file.readToEnd()) ?? Data(), as: UTF8.self)
+        let plain = text.replacingOccurrences(
+            of: "\u{1B}\\[[0-9;?=]*[A-Za-z]", with: "", options: .regularExpression
+        ).replacingOccurrences(of: "\r", with: "")
+        if consoles[id] != plain { consoles[id] = plain }
     }
 }

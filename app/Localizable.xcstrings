@@ -123,6 +123,9 @@
     "A pointer that just moves" : {
 
     },
+    "A picture of the machine's screen" : {
+
+    },
     "A snapshot of a suspended machine holds its disk only, as after cutting the power." : {
 
     },
@@ -132,10 +135,16 @@
     "A throwaway machine starts with an empty disk and this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Your file is not changed." : {
 
     },
+    "About notvm" : {
+
+    },
     "Add a machine" : {
 
     },
     "Advanced" : {
+
+    },
+    "Adds what notvm does to this machine's log. Settings can turn it on for every machine." : {
 
     },
     "All Machines" : {
@@ -189,6 +198,12 @@
     "Choose…" : {
 
     },
+    "Collect Diagnostics" : {
+
+    },
+    "Collect Diagnostics…" : {
+
+    },
     "Command" : {
 
     },
@@ -214,6 +229,9 @@
 
     },
     "Copy Command" : {
+
+    },
+    "Copy Version Information" : {
 
     },
     "Copying the disk…" : {
@@ -269,6 +287,12 @@
     "Cut the power?" : {
 
     },
+    "Debug log" : {
+
+    },
+    "Debug log for every machine" : {
+
+    },
     "Delete" : {
 
     },
@@ -308,6 +332,9 @@
     "Display and sound" : {
 
     },
+    "Documentation" : {
+
+    },
     "Download" : {
 
     },
@@ -339,6 +366,9 @@
 
     },
     "Fill the display. %@ brings the Mac back." : {
+
+    },
+    "Filled in on GitHub" : {
 
     },
     "Force Stop" : {
@@ -407,16 +437,28 @@
     "Hardware profile" : {
 
     },
+    "Help and debugging" : {
+
+    },
+    "Hide the made-up serial numbers too" : {
+
+    },
     "Hold two of Control, Option and Command with another key." : {
 
     },
     "Immersive" : {
 
     },
+    "If it keeps happening, turn on Debug log on the machine's page and make it happen again first." : {
+
+    },
     "Immersive mode" : {
 
     },
     "In the machine, open a terminal, press Command+V and Return, then restart it." : {
+
+    },
+    "In the report" : {
 
     },
     "Install" : {
@@ -461,7 +503,16 @@
     "MAC address" : {
 
     },
+    "Mac" : {
+
+    },
     "Machine" : {
+
+    },
+    "Machine settings" : {
+
+    },
+    "Machine settings or command line" : {
 
     },
     "Machines" : {
@@ -471,6 +522,9 @@
 
     },
     "Made to try an image: deleted, disk and all, when it powers off. Turning this off keeps the machine, but not what was done before its next start." : {
+
+    },
+    "Make Report" : {
 
     },
     "Make a Machine" : {
@@ -492,6 +546,9 @@
 
     },
     "Maker" : {
+
+    },
+    "Making the report. Reading the Mac's log can take half a minute." : {
 
     },
     "Memory" : {
@@ -545,6 +602,9 @@
     "Notes" : {
 
     },
+    "Nothing is taken out of the picture of the screen." : {
+
+    },
     "Offline" : {
 
     },
@@ -560,7 +620,13 @@
     "Open System Settings…" : {
 
     },
+    "Open an Issue on GitHub" : {
+
+    },
     "Open notvm" : {
+
+    },
+    "Opening the page sends this text to GitHub. Then drag the zip that Finder shows into Diagnostics report." : {
 
     },
     "Paired devices" : {
@@ -617,6 +683,9 @@
     "Records a new shortcut. Escape cancels." : {
 
     },
+    "Release Notes" : {
+
+    },
     "Remove" : {
 
     },
@@ -627,6 +696,21 @@
 
     },
     "Remove…" : {
+
+    },
+    "Report" : {
+
+    },
+    "Report a Bug" : {
+
+    },
+    "Report a Bug…" : {
+
+    },
+    "Report a Problem with This Machine…" : {
+
+    },
+    "Report a Security Problem" : {
 
     },
     "Resolution" : {
@@ -653,6 +737,9 @@
     "Running. Changes apply at the next start." : {
 
     },
+    "Save Report…" : {
+
+    },
     "Save Screenshot…" : {
 
     },
@@ -677,6 +764,9 @@
     "Send Control-Alt-Delete" : {
 
     },
+    "Serial console (what the system inside printed)" : {
+
+    },
     "Serial number" : {
 
     },
@@ -692,6 +782,9 @@
     "Show Log" : {
 
     },
+    "Show Logs Folder" : {
+
+    },
     "Show Window" : {
 
     },
@@ -699,6 +792,9 @@
 
     },
     "Show every name" : {
+
+    },
+    "Show in Finder" : {
 
     },
     "Show machines in the menu bar" : {
@@ -752,7 +848,13 @@
     "Start when notvm opens" : {
 
     },
+    "Started from" : {
+
+    },
     "Stopped" : {
+
+    },
+    "Summary" : {
 
     },
     "Suspend" : {
@@ -767,6 +869,9 @@
     "System" : {
 
     },
+    "System in the machine" : {
+
+    },
     "Take Snapshot" : {
 
     },
@@ -774,6 +879,9 @@
 
     },
     "The clipboard holds too much to type." : {
+
+    },
+    "The debug log adds what notvm does to each machine's log, from its next start. Nothing is sent anywhere." : {
 
     },
     "The disk %@ is not there." : {
@@ -810,7 +918,16 @@
     "The machine may change the folder" : {
 
     },
+    "The machine's log" : {
+
+    },
     "The one the window is on" : {
+
+    },
+    "The report could not be made." : {
+
+    },
+    "The report could not be zipped." : {
 
     },
     "The screen as it was last seen" : {
@@ -832,6 +949,12 @@
 
     },
     "Throw away changes at power off" : {
+
+    },
+    "Thrown away" : {
+
+    },
+    "Title" : {
 
     },
     "To rename it" : {
@@ -882,6 +1005,9 @@
     "Use It as a Machine's Disk" : {
 
     },
+    "Versions and facts about this Mac are always included. Your home folder, names, this Mac's serial number, real network addresses, Wi-Fi names and email addresses are taken out. Nothing is sent." : {
+
+    },
     "Vulkan (experimental, Linux)" : {
 
     },
@@ -892,6 +1018,15 @@
 
     },
     "What you can do" : {
+
+    },
+    "What happened" : {
+
+    },
+    "What happened?" : {
+
+    },
+    "What you did, what you expected, and what happened instead" : {
 
     },
     "Wi-Fi" : {
@@ -915,13 +1050,34 @@
     "You can change these later in Settings." : {
 
     },
+    "Zipping the report." : {
+
+    },
     "before-update" : {
 
     },
     "does not answer" : {
 
     },
+    "macOS crash reports for notvm" : {
+
+    },
+    "macOS log lines about notvm (last hour)" : {
+
+    },
+    "macOS version" : {
+
+    },
     "notvm" : {
+
+    },
+    "notvm on GitHub" : {
+
+    },
+    "notvm version" : {
+
+    },
+    "notvm's crash reports" : {
 
     },
     "vendor:product, as 1050:0407" : {

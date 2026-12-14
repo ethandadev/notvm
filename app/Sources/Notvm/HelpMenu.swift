@@ -1,0 +1,101 @@
+import SwiftUI
+
+/// Everything that leads to help or to a report: the About and Help menus, the item for the menus that act on a
+/// machine, the buttons of the message when a machine fails, and a section of Settings.
+struct HelpCommands: Commands {
+    let library: Library
+
+    var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About notvm") { Support.showAbout() }
+        }
+        CommandGroup(replacing: .help) { HelpMenuItems(library: library) }
+    }
+}
+
+/// The Help menu's items, by themselves so that a picture of them can be drawn.
+struct HelpMenuItems: View {
+    let library: Library
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Welcome to notvm") {
+            // The welcome is a sheet on the main window, so there has to be one for it to open on.
+            openWindow(id: "main")
+            library.welcoming = true
+        }
+        Divider()
+        Button("Documentation") { Support.open(Support.documentation) }
+            .keyboardShortcut("?")
+        Button("Release Notes") { Support.open(Support.releases) }
+        Button("notvm on GitHub") { Support.open(Support.repository) }
+        Divider()
+        Button("Report a Bug…") { report(.bug) }
+        Button("Collect Diagnostics…") { report(.collect) }
+        Button("Show Logs Folder") { Support.showLogs() }
+        Button("Copy Version Information") { Support.copyVersion() }
+        Divider()
+        Button("Report a Security Problem") { Support.open(Support.securityPolicy) }
+    }
+
+    private func report(_ mode: ReportRequest.Mode) {
+        openWindow(id: "main")
+        library.reporting = ReportRequest(mode: mode)
+    }
+}
+
+/// The same item for the sidebar's menu of a machine and for the Machine menu.
+struct ReportMachineButton: View {
+    let library: Library
+    let machine: UUID?
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Report a Problem with This Machine…") {
+            guard let machine else { return }
+            openWindow(id: "main")
+            library.reporting = ReportRequest(mode: .bug, machine: machine)
+        }
+        .disabled(machine == nil)
+    }
+}
+
+/// The buttons of the message about what went wrong, when it was a machine that stopped with an error.
+@MainActor @ViewBuilder func problemActions(_ library: Library) -> some View {
+    if let machine = library.problemMachine {
+        let crash = library.crashReport, kept = library.problemKept
+        Button("Report a Bug…") {
+            // Once the message has gone, so that the sheet can come up.
+            Task { @MainActor in library.reporting = ReportRequest(mode: .bug, machine: machine, kept: kept) }
+        }
+        if let crash {
+            Button("Show Crash Report") {
+                NSWorkspace.shared.activateFileViewerSelecting([crash])
+                library.discardKept(kept)
+            }
+        }
+        Button("OK", role: .cancel) { library.discardKept(kept) }
+    }
+}
+
+/// Help and debugging, at the end of the app's settings.
+struct HelpSettings: View {
+    @Environment(Library.self) private var library
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage(Settings.debugLog) private var debugLog = false
+
+    var body: some View {
+        Section {
+            Toggle("Debug log for every machine", isOn: $debugLog)
+            Button("Show Logs Folder") { Support.showLogs() }
+            Button("Collect Diagnostics…") {
+                openWindow(id: "main")
+                library.reporting = ReportRequest(mode: .collect)
+            }
+        } header: {
+            Text("Help and debugging")
+        } footer: {
+            Text("The debug log adds what notvm does to each machine's log, from its next start. Nothing is sent anywhere.")
+        }
+    }
+}

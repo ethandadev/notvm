@@ -11,6 +11,8 @@ enum Settings {
     static let disk = "newMachineDisk"
     /// The laptop new Linux and Windows machines pass for: an id from `Model.all`, or empty for notvm's own ThinkPad.
     static let model = "newMachineModel"
+    /// The debug log, for every machine.
+    static let debugLog = "debugLog"
 
     /// What a new machine gets: what was chosen, or what suits this Mac.
     static var newCPUs: Int { chosen(cpus, or: Machine.defaultCPUs, in: 1...ProcessInfo.processInfo.processorCount) }
@@ -87,6 +89,7 @@ struct SettingsView: View {
                         + "the Control key becomes the Windows or Super key. Applies the next time a machine starts.")
             }
             ImmersiveSettings()
+            HelpSettings()
         }
         .formStyle(.grouped)
         .frame(width: 440)

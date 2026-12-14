@@ -300,6 +300,8 @@ struct MachineView: View {
                     }
                     .defaultScrollAnchor(.bottom)
                     .frame(height: 260)
+                    // One that is off shows what it printed last time.
+                    .task(id: machine.id) { library.loadConsole(machine.id) }
                     TextField("Type into the serial console", text: $typed, prompt: Text("Press Return to send"))
                         .labelsHidden()
                         .font(.system(.body, design: .monospaced))
@@ -419,6 +421,9 @@ struct MachineView: View {
                 }
                 Toggle("Capture network traffic (.pcap)", isOn: $machine.advanced.capture)
                 Toggle("Boot timings and exit counts", isOn: $machine.advanced.timings)
+                Toggle("Debug log", isOn: flag(\.advanced.debugLog))
+                    .help("Adds what notvm does to this machine's log. Settings can turn it on for every machine.")
+                    .onChange(of: machine.advanced.debugLog) { library.applyDebugLog(machine) }
                 TextField("More options", text: $machine.advanced.options, prompt: Text("--no-audio"))
                 LabeledContent("Command") {
                     Text(library.commandLine(machine))

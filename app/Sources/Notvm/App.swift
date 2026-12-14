@@ -20,7 +20,10 @@ struct NotvmApp: App {
                 .onOpenURL { url in if let link = MachineLink(url) { library.follow(link) } }
         }
         .defaultSize(width: 940, height: 660)
-        .commands { MachineCommands(library: library) }
+        .commands {
+            MachineCommands(library: library)
+            HelpCommands(library: library)
+        }
 
         SwiftUI.Settings { SettingsView().environment(library) }
 
@@ -121,13 +124,6 @@ struct MachineCommands: Commands {
     private var busy: Bool { selected.map { library.busy.contains($0.id) } ?? false }
 
     var body: some Commands {
-        CommandGroup(after: .help) {
-            Button("Welcome to notvm") {
-                // The welcome is a sheet on the main window, so there has to be one for it to open on.
-                openWindow(id: "main")
-                library.welcoming = true
-            }
-        }
         CommandGroup(before: .toolbar) {
             Button("Command Palette…") {
                 openWindow(id: "main")
@@ -205,6 +201,8 @@ struct MachineCommands: Commands {
                 library.removing = selected
             }
             .disabled(selected == nil || running || busy)
+            Divider()
+            ReportMachineButton(library: library, machine: selected?.id)
         }
     }
 }
@@ -333,6 +331,7 @@ struct ContentView: View {
         .sheet(isPresented: $library.creating) {
             NewMachineView { library.page = .machine($0) }
         }
+        .sheet(item: $library.reporting) { ReportView(request: $0) }
         .confirmationDialog(
             "Remove “\(library.removing?.name ?? "")” from the list?",
             isPresented: Binding(get: { library.removing != nil }, set: { if !$0 { library.removing = nil } }),
@@ -355,10 +354,7 @@ struct ContentView: View {
             Text("Work that is not saved is lost, as on a real computer.")
         }
         .alert("notvm", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
-            if let report = library.crashReport {
-                Button("Show Crash Report") { NSWorkspace.shared.activateFileViewerSelecting([report]) }
-                Button("OK", role: .cancel) {}
-            }
+            problemActions(library)
         } message: {
             Text(library.problem ?? "")
         }
@@ -388,6 +384,7 @@ struct ContentView: View {
         Button("Show Disk in Finder") {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: machine.disk)])
         }
+        ReportMachineButton(library: library, machine: machine.id)
         Divider()
         Button("Remove…", role: .destructive) { library.removing = machine }
             .disabled(running || library.busy.contains(machine.id))

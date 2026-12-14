@@ -201,6 +201,8 @@ struct CommandPalette: View {
         app("welcome", String(localized: "Welcome to notvm"), "hand.wave") {
             library.welcoming = true
         }
+        app("report", String(localized: "Report a Bug…"), "ladybug") { library.reporting = ReportRequest(mode: .bug) }
+        app("logs", String(localized: "Show Logs Folder"), "folder") { Support.showLogs() }
         return commands
     }
 }

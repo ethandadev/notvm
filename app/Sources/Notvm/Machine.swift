@@ -134,6 +134,8 @@ struct Machine: Identifiable, Codable, Equatable {
         }
         var capture = false
         var timings = false
+        /// What notvm does, added to the machine's log. Optional, so that a list saved by an earlier version still reads.
+        var debugLog: Bool?
         var mac = ""
         /// A file that overrides the identity the machine sees.
         var profile: String?
@@ -192,8 +194,10 @@ struct Machine: Identifiable, Codable, Equatable {
     /// Hiding has only been tried with Linux, so a Windows machine never does it.
     var hidden: Bool { stealth == true && system != .macos }
 
-    /// The command line of `notvm` for this machine.
-    func arguments(firmware: String, capture: String, identity: String? = nil, window: [String] = []) -> [String] {
+    /// The command line of `notvm` for this machine. `verbose` is the app's debug log for every machine.
+    func arguments(
+        firmware: String, capture: String, identity: String? = nil, window: [String] = [], verbose: Bool = false
+    ) -> [String] {
         if system == .macos { return macArguments() }
         var args = [
             "--firmware", firmware, "--disk", disk, "--cpus", String(cpus), "--mem", String(memoryGB * 1024),
@@ -255,6 +259,7 @@ struct Machine: Identifiable, Codable, Equatable {
         for ports in extra.ports { args += ["--forward", ports] }
         if extra.capture { args += ["--pcap", capture] }
         if extra.timings { args.append("--timings") }
+        if extra.debugLog == true || verbose { args.append("--verbose") }
         if !extra.mac.isEmpty { args += ["--mac", extra.mac] }
         // Before the developer's own file, which therefore counts over it.
         if let identity { args += ["--profile", identity] }
