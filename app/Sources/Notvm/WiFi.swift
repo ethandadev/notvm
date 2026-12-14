@@ -1,6 +1,7 @@
 import CoreLocation
 import CoreWLAN
 import Observation
+import os
 import SwiftUI
 
 /// The Mac's Wi-Fi. Machines reach the network through the Mac, so what is chosen here is what they use.
@@ -24,6 +25,7 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
     private(set) var namesAllowed = false
     var problem: String?
 
+    private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "wifi")
     private let location = CLLocationManager()
     private var interface: CWInterface? { CWWiFiClient.shared().interface() }
 
@@ -90,15 +92,21 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
                         handle: $0.value)
             }.sorted { $0.signal > $1.signal }
         case .failure(let error):
-            problem = error.localizedDescription
+            failed(String(localized: "Could not look for networks. Try again."), error)
         }
+    }
+
+    /// Say what could not be done in the app's words, and keep the system's for the log.
+    private func failed(_ words: String, _ error: Error) {
+        Self.log.error("\(error.localizedDescription, privacy: .private)")
+        problem = words
     }
 
     func setPower(_ wanted: Bool) {
         do {
             try interface?.setPower(wanted)
         } catch {
-            problem = error.localizedDescription
+            failed(String(localized: "Could not turn Wi-Fi on or off. Try in System Settings."), error)
         }
         refresh()
         if wanted { scan() } else { networks = [] }
@@ -106,19 +114,25 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
 
     func join(_ network: Network, password: String) {
         busy = true
-        let handle = network.handle
+        let handle = network.handle, name = network.name, secured = network.secured
         Task.detached {
             let result = Result {
                 try CWWiFiClient.shared().interface()?.associate(to: handle, password: password.isEmpty ? nil : password)
             }
-            await self.joined(result)
+            await self.joined(result, name: name, secured: secured)
         }
     }
 
-    private func joined(_ result: Result<Void?, Error>) {
+    private func joined(_ result: Result<Void?, Error>, name: String, secured: Bool) {
         busy = false
-        if case .failure(let error) = result { problem = error.localizedDescription }
+        if case .failure(let error) = result { failed(Self.couldNotJoin(name, secured: secured), error) }
         refresh()
+    }
+
+    /// What is said of a network that would not be joined. Only one with a password has one to check.
+    nonisolated static func couldNotJoin(_ name: String, secured: Bool) -> String {
+        secured ? String(localized: "Could not join “\(name)”. Check the password and try again.")
+            : String(localized: "Could not join “\(name)”. Try again.")
     }
 }
 

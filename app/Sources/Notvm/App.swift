@@ -52,8 +52,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func runningAlert(count: Int) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = count == 1 ? String(localized: "A machine is running") : String(localized: "Machines are running")
-        alert.informativeText = String(localized: """
-            Shut down asks the system inside to turn itself off, and quits once it has.
+        alert.informativeText = count == 1 ? String(localized: """
+            Shut Down and Quit asks the machine to turn itself off, then quits notvm. Leave Running quits notvm and the \
+            machine keeps running.
+            """) : String(localized: """
+            Shut Down and Quit asks each machine to turn itself off, then quits notvm. Leave Running quits notvm and \
+            the machines keep running.
             """)
         alert.addButton(withTitle: String(localized: "Shut Down and Quit"))
         alert.addButton(withTitle: String(localized: "Cancel"))
@@ -78,9 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // A system may refuse, or ask its user first; the app then stays.
                 for _ in 0..<90 where !library.running.isEmpty { try? await Task.sleep(for: .seconds(1)) }
                 if !library.running.isEmpty {
-                    library.problem = String(localized: """
-                        A machine has not shut down, so notvm is still open. Look at its window, or use Force Stop.
-                        """)
+                    library.alert(String(localized: "notvm is still open"), String(localized: """
+                        A machine has not shut down. Look at its window, or use Force Stop.
+                        """))
                 }
                 sender.reply(toApplicationShouldTerminate: library.running.isEmpty)
             }
@@ -358,35 +362,53 @@ struct ContentView: View {
         .sheet(isPresented: $library.creating) {
             NewMachineView { library.page = .machine($0) }
         }
-        .confirmationDialog(
-            "Remove “\(library.removing?.name ?? "")” from the list?",
-            isPresented: Binding(get: { library.removing != nil }, set: { if !$0 { library.removing = nil } }),
-            presenting: library.removing
-        ) { machine in
-            Button("Remove") { library.remove(machine.id) }
-            if library.owns(machine) {
-                Button("Remove and Move Disk to Trash", role: .destructive) { library.remove(machine.id, trash: true) }
+        .modifier(Warnings())
+    }
+}
+
+/// The questions asked before something is lost, and what went wrong when something did.
+struct Warnings: ViewModifier {
+    @Environment(Library.self) private var library
+
+    /// The machine whose power is being asked about.
+    private var stopping: Machine? { library.machines.first { $0.id == library.stopping } }
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                "Remove “\(library.removing?.name ?? "")” from the list?",
+                isPresented: Binding(get: { library.removing != nil }, set: { if !$0 { library.removing = nil } }),
+                presenting: library.removing
+            ) { machine in
+                if library.owns(machine) {
+                    Button("Remove and Keep Disk") { library.remove(machine.id) }
+                    Button("Remove and Move Disk to Trash", role: .destructive) { library.remove(machine.id, trash: true) }
+                } else {
+                    Button("Remove") { library.remove(machine.id) }
+                }
+            } message: { machine in
+                Text(library.owns(machine)
+                     ? "A kept disk still takes up space on this Mac. A disk moved to the Trash can be put back until you empty it."
+                     : "The disk image stays where it is.")
             }
-        } message: { machine in
-            Text(library.owns(machine) ? "A disk in the Trash can be taken back out." : "The disk image stays where it is.")
-        }
-        .confirmationDialog(
-            "Cut the power?",
-            isPresented: Binding(get: { library.stopping != nil }, set: { if !$0 { library.stopping = nil } }),
-            presenting: library.stopping
-        ) { id in
-            Button("Force Stop", role: .destructive) { library.forceStop(id) }
-        } message: { _ in
-            Text("Work that is not saved is lost, as on a real computer.")
-        }
-        .alert("notvm", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
-            if let report = library.crashReport {
-                Button("Show Crash Report") { NSWorkspace.shared.activateFileViewerSelecting([report]) }
-                Button("OK", role: .cancel) {}
+            .confirmationDialog(
+                "Force stop “\(stopping?.name ?? "")”?",
+                isPresented: Binding(get: { library.stopping != nil }, set: { if !$0 { library.stopping = nil } }),
+                presenting: library.stopping
+            ) { id in
+                Button("Force Stop", role: .destructive) { library.forceStop(id) }
+            } message: { _ in
+                Text(stopping?.lostByCuttingPower ?? "")
             }
-        } message: {
-            Text(library.problem ?? "")
-        }
+            .alert(library.problemTitle ?? String(localized: "Something went wrong"),
+                   isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
+                if let report = library.crashReport {
+                    Button("Show Crash Report") { NSWorkspace.shared.activateFileViewerSelecting([report]) }
+                    Button("OK", role: .cancel) {}
+                }
+            } message: {
+                Text(library.problem ?? "")
+            }
     }
 }
 

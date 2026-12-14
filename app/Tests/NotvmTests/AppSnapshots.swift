@@ -90,8 +90,8 @@ struct AppSnapshots {
             library.pose(machine.id, .init(picture: Samples.screen(machine.system), console: Samples.crashConsole,
                                            snapshots: Samples.snapshots))
             if alert {
-                library.problem = String(localized: "\(machine.name) stopped with an error. ")
-                    + (Library.reason(in: Samples.crashConsole) ?? "")
+                let words = Library.stopped(machine.name, why: nil, report: true, thrownAway: false)
+                library.alert(words.title, words.message)
             }
             library.crashReport = Library.crashReports.appendingPathComponent(Samples.crashReport)
         }
@@ -223,7 +223,7 @@ struct AppSnapshots {
             Shot(name: "53-wifi-password", scene: .wifiPassword("Lighthouse 5G")),
             Shot(name: "54-wifi-problem") { world in
                 world.library.page = .wifi
-                world.wifi.problem = "The operation couldn’t be completed. (com.apple.coreWLAN.error error -3900.)"
+                world.wifi.problem = WiFi.couldNotJoin("Studio 5G", secured: true)
             },
             Shot(name: "55-bluetooth") { world in
                 world.library.page = .bluetooth
@@ -305,8 +305,9 @@ struct AppSnapshots {
             },
             Shot(name: "75-problem") { world in
                 world.show("Windows 11")
-                let disk = "/Users/sample/Library/Application Support/notvm/Disks/8D41E0B7.img"
-                world.library.problem = String(localized: "The disk \(disk) is not there.")
+                let disk = "~/Library/Application Support/notvm/Disks/8D41E0B7.img"
+                world.library.alert("Cannot start “Windows 11”",
+                                    "Its disk file is missing: \(disk). Move the file back, or remove this machine.")
             },
             Shot(name: "76-command-palette") { world in
                 world.show("Ubuntu 24.04")
@@ -736,7 +737,7 @@ enum Samples {
     static let crashConsole = bootConsole + """
 
         [ 4127.338810] watchdog: BUG: soft lockup - CPU#2 stuck for 26s! [kworker/2:1:1187]
-        notvm: the machine stopped: the processor raised an exception notvm cannot handle (EC 0x18 at 0xffff80008123a5f4)
+        cpu2: unhandled exception class 0x20 esr=0x82000086 pc=0xffff80008123a5f4 far=0xffff80008123a5f4
         [notvm] a crash report is in /Users/sample/Library/Logs/notvm/\(crashReport)
         """
 }

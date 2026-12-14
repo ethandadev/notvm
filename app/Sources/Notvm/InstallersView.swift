@@ -13,14 +13,14 @@ struct InstallersView: View {
             } header: {
                 Text("Linux")
             } footer: {
-                Text("Fetched from the distribution's own server and checked against its published checksum. notvm then makes a machine and starts the installer in its window, where you answer its questions: it does not install unattended.")
+                Text("Downloaded from each system's own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions.")
             }
             Section {
                 row(Installer.macos)
             } header: {
                 Text("macOS")
             } footer: {
-                Text("Fetched from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once.")
+                Text("Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once.")
             }
             Section {
                 LabeledContent {
@@ -68,11 +68,15 @@ struct InstallersView: View {
                 HStack {
                     ProgressView(value: done).frame(width: 140)
                         .accessibilityLabel("Downloading \(installer.name)")
+                    Text(done, format: .percent.precision(.fractionLength(0)))
+                        .monospacedDigit().foregroundStyle(.secondary)
+                        .frame(minWidth: 36, alignment: .trailing)
+                        .accessibilityHidden(true)
                     cancel(installer)
                 }
             case .checking:
                 HStack {
-                    Label("Checking", systemImage: "checkmark.shield").foregroundStyle(.secondary)
+                    Label("Checking download", systemImage: "checkmark.shield").foregroundStyle(.secondary)
                     cancel(installer)
                 }
             }

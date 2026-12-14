@@ -34,8 +34,8 @@ final class Library {
     private(set) var working: [String] = []
     var problem: String? {
         didSet {
-            // A report goes with the message it was set after, never with one that replaces it.
-            crashReport = nil
+            // A heading and a report go with the message they were set after, never with one that replaces it.
+            (problemTitle, crashReport) = (nil, nil)
             guard let problem else { return }
             // Read with: log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
             // The words can hold file names, which the system keeps out of the log unless it is asked for them.
@@ -43,6 +43,8 @@ final class Library {
             showMainWindow?()
         }
     }
+    /// What `problem` is about, as its alert's heading says it. Set it after `problem`, which clears it.
+    var problemTitle: String?
     /// The report notvm wrote when the machine of `problem` crashed, to show in the Finder. Set it after `problem`,
     /// which clears it.
     var crashReport: URL?
@@ -348,11 +350,13 @@ final class Library {
             return (process.terminationStatus, String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self))
         }.value
         guard let (status, out, err) = result else {
-            problem = String(localized: "Could not run \(binary.path). Build notvm first (see the README).")
+            problem = fromCheckout ? String(localized: "Could not run \(binary.path). Build notvm first (see the README).")
+                : String(localized: "Part of notvm is missing. Download notvm again.")
             return nil
         }
         if status != 0 {
-            problem = err.trimmingCharacters(in: .whitespacesAndNewlines)
+            let said = err.trimmingCharacters(in: .whitespacesAndNewlines)
+            problem = said.hasPrefix("notvm: ") ? Self.sentence(said) : said
             return nil
         }
         return out
@@ -751,8 +755,23 @@ final class Library {
         let disk = machine.disk
         let answer = await Task.detached { Control.ask(disk, request, within: milliseconds) }.value
         if answer == "ok" { return true }
-        problem = String(localized: "\(machine.name): \(answer ?? String(localized: "does not answer")).")
+        if let answer {
+            alert(String(localized: "“\(machine.name)” could not do that"), Self.sentence(answer))
+        } else {
+            notResponding(machine.name)
+        }
         return false
+    }
+
+    /// Put up `message` under a heading of its own.
+    func alert(_ title: String, _ message: String) {
+        problem = message
+        problemTitle = title
+        Self.log.error("\(title, privacy: .private)")
+    }
+
+    private func notResponding(_ name: String) {
+        alert(String(localized: "“\(name)” is not responding"), String(localized: "Try again, or use Force Stop."))
     }
 
     /// Open the ports added to a running machine's forwarding since it started. Removed ones close when it next starts.
@@ -955,6 +974,12 @@ final class Library {
     /// The program and firmware inside the app, or those of a checkout when there are none (`swift run`), or when
     /// `NOTVM_ROOT` asks for them.
     private var binary: URL { bundled("Contents/Helpers/notvm") ?? root.appendingPathComponent("target/release/notvm") }
+    /// Whether the programs come from a checkout being worked on, whose owner can build them, rather than from inside a
+    /// copy of the app that was given out.
+    private var fromCheckout: Bool {
+        ProcessInfo.processInfo.environment["NOTVM_ROOT"] != nil
+            || Bundle.main.object(forInfoDictionaryKey: "NotvmRoot") != nil || Bundle.main.bundleURL.pathExtension != "app"
+    }
     /// The program that runs macOS machines.
     var macBinary: URL { bundled("Contents/Helpers/notvm-mac") ?? root.appendingPathComponent("target/release/notvm-mac") }
     private func program(for machine: Machine) -> URL { machine.system == .macos ? macBinary : binary }
@@ -1037,27 +1062,30 @@ final class Library {
 
     func start(_ machine: Machine) {
         guard processes[machine.id] == nil, !busy.contains(machine.id) else { return }
+        let cannot = String(localized: "Cannot start “\(machine.name)”")
         guard machine.template != true else {
-            problem = String(localized: "\(machine.name) is a template. Make a new machine from it, or turn off “Use as a template” to change it.")
+            alert(cannot, String(localized: "It is a template. Make a new machine from it, or turn off “Use as a template” to change it."))
             return
         }
         guard FileManager.default.fileExists(atPath: machine.disk) else {
-            problem = String(localized: "The disk \(machine.disk) is not there.")
+            let disk = (machine.disk as NSString).abbreviatingWithTildeInPath
+            alert(cannot, String(localized: "Its disk file is missing: \(disk). Move the file back, or remove this machine."))
             return
         }
         guard !Self.inUse(machine.disk) else {
-            problem = String(localized: "\(machine.name) is already running.")
+            alert(cannot, String(localized: "It is already running."))
             return
         }
         for needed in (machine.system == .macos ? [macBinary] : [binary, firmware]) where !FileManager.default.fileExists(atPath: needed.path) {
-            problem = String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
+            alert(cannot, fromCheckout ? String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
+                  : String(localized: "Part of notvm is missing. Download notvm again."))
             return
         }
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
         let log = log(of: machine.id)
         FileManager.default.createFile(atPath: log.path, contents: nil)
         guard let output = try? FileHandle(forWritingTo: log) else {
-            problem = String(localized: "Cannot write \(log.path).")
+            alert(cannot, String(localized: "Cannot write \(log.path)."))
             return
         }
         let process = Process()
@@ -1068,7 +1096,7 @@ final class Library {
         do {
             try writeIdentity(of: machine)
         } catch {
-            problem = String(localized: "Cannot write the machine's hardware names: \(error.localizedDescription)")
+            alert(cannot, String(localized: "Cannot write the machine's hardware names: \(error.localizedDescription)"))
             return
         }
         process.arguments = arguments(machine)
@@ -1088,7 +1116,7 @@ final class Library {
         do {
             try process.run()
         } catch {
-            problem = String(localized: "Could not start \(machine.name): \(error.localizedDescription)")
+            alert(cannot, error.localizedDescription)
             return
         }
         Self.log.info("started a machine, process \(process.processIdentifier)")
@@ -1109,20 +1137,41 @@ final class Library {
         refresh()
         stateRevision += 1
         let cut = forced.remove(id) != nil
-        if let machine = machines.first(where: { $0.id == id }), machine.isThrowaway {
-            discard(machine)
-            if !cut, status != 0 {
-                problem = String(localized: "\(machine.name) stopped with an error and was thrown away. \(why ?? "")")
-                crashReport = Self.crashReport(in: consoles[id] ?? "")
-            }
-            return
+        // Before a throwaway machine goes, and its console with it.
+        let report = Self.crashReport(in: consoles[id] ?? "")
+        let machine = machines.first { $0.id == id }
+        let thrownAway = machine?.isThrowaway == true
+        if let machine, thrownAway { discard(machine) }
+        guard !cut, status != 0 else { return }
+        let words = Self.stopped(machine?.name ?? String(localized: "The machine"), why: why, report: report != nil,
+                                 thrownAway: thrownAway)
+        alert(words.title, words.message)
+        crashReport = report
+    }
+
+    /// What is said of a machine that stopped with an error, from the reason it gave and whether it left a report.
+    nonisolated static func stopped(_ name: String, why: String?, report: Bool, thrownAway: Bool)
+        -> (title: String, message: String) {
+        let title = report ? String(localized: "“\(name)” stopped unexpectedly")
+            : String(localized: "“\(name)” stopped with an error")
+        let message = if report {
+            thrownAway ? String(localized: "It was thrown away. The crash report says why it stopped.")
+                : String(localized: "Start it again. If it keeps happening, the crash report says why.")
+        } else if thrownAway {
+            why.map { String(localized: "It was thrown away. \($0)") } ?? String(localized: "It was thrown away.")
+        } else {
+            why ?? String(localized: "The Console tab on its page says why.")
         }
-        if cut { return }
-        if status != 0 {
-            let name = machines.first { $0.id == id }?.name ?? "The machine"
-            problem = String(localized: "\(name) stopped with an error. ") + (why ?? String(localized: "Its console, at the bottom of its page, says why."))
-            crashReport = Self.crashReport(in: consoles[id] ?? "")
-        }
+        return (title, message)
+    }
+
+    /// A program's complaint as a sentence of the app's: without the tag it is printed with, with a capital and a full
+    /// stop.
+    nonisolated static func sentence(_ complaint: String) -> String {
+        var words = complaint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if words.hasPrefix("notvm: ") { words.removeFirst("notvm: ".count) }
+        guard let first = words.first, let last = words.last else { return words }
+        return first.uppercased() + words.dropFirst() + (".!?…".contains(last) ? "" : ".")
     }
 
     /// Where notvm writes what it knows of a crash.
@@ -1149,9 +1198,9 @@ final class Library {
         guard let line = console.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("notvm: ") }) else {
             return nil
         }
-        return line.dropFirst("notvm: ".count)
+        return sentence(line.dropFirst("notvm: ".count)
             .replacingOccurrences(of: "--discard-state starts the machine afresh",
-                                  with: String(localized: "To start afresh, use Discard Saved State on the machine's page"))
+                                  with: String(localized: "To start afresh, use Discard Saved State on the machine's page")))
     }
 
     /// Press the power button: the system in the machine shuts itself down.
@@ -1184,7 +1233,7 @@ final class Library {
             } else if inputs[id] != nil {
                 send(keys, to: id)
             } else {
-                problem = String(localized: "\(machine.name) does not answer. Force Stop cuts its power.")
+                notResponding(machine.name)
             }
         }
     }

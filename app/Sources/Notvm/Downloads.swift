@@ -199,15 +199,15 @@ final class Downloads {
         case refused(String), insecure(String), notListed, corrupt, noMac(String)
         var errorDescription: String? {
             switch self {
-            case .noMac(let why): String(localized: "Apple did not say where macOS is. \(why)")
+            case .noMac(let why): why.isEmpty
+                ? String(localized: "Could not get macOS from Apple. Check your internet connection and try again.")
+                : String(localized: "Could not get macOS from Apple. \(why)")
             case .refused(let host): String(localized: "\(host) did not answer.")
             case .insecure(let host): String(localized: "\(host) did not answer over a secure connection.")
             case .notListed: String(localized: """
                 The image is no longer where it was. Try the distribution's own page.
                 """)
-            case .corrupt: String(localized: """
-                The download did not match its checksum, so it was thrown away. Try again.
-                """)
+            case .corrupt: String(localized: "The download was damaged, so it was deleted. Try again.")
             }
         }
     }

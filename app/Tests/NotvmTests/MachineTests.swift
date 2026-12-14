@@ -399,7 +399,8 @@ private func arguments(_ machine: Machine) -> [String] {
 @Test @MainActor func theReasonForAStopIsTakenFromTheConsole() {
     let console = "boot\r\nnotvm: cannot resume from x: the disk has changed since. --discard-state starts the machine afresh\r\nbye\n"
     let why = Library.reason(in: console)
-    #expect(why?.hasPrefix("cannot resume") == true)
+    #expect(why?.hasPrefix("Cannot resume") == true)
+    #expect(why?.hasSuffix(".") == true)
     #expect(why?.contains("Discard Saved State") == true)
     #expect(Library.reason(in: "nothing of ours") == nil)
 }
@@ -615,4 +616,41 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(await library.importMachine(from: file) == nil)
     #expect(library.working.isEmpty)
     #expect(library.problem != nil)
+}
+
+@Test func aStoppedMachineIsSpokenOfByWhatIsLeftOfIt() {
+    let crashed = Library.stopped("Ubuntu", why: "Cannot open the disk.", report: true, thrownAway: false)
+    #expect(crashed.title == "“Ubuntu” stopped unexpectedly")
+    #expect(crashed.message == "Start it again. If it keeps happening, the crash report says why.")
+    let failed = Library.stopped("Ubuntu", why: "Cannot open the disk.", report: false, thrownAway: false)
+    #expect(failed.title == "“Ubuntu” stopped with an error")
+    #expect(failed.message == "Cannot open the disk.")
+    #expect(Library.stopped("Ubuntu", why: nil, report: false, thrownAway: false).message
+        == "The Console tab on its page says why.")
+    // A throwaway machine is gone, so it is not to be started again, nor does it have a page.
+    #expect(Library.stopped("Trying", why: nil, report: false, thrownAway: true).message == "It was thrown away.")
+    #expect(Library.stopped("Trying", why: "Cannot open the disk.", report: false, thrownAway: true).message
+        == "It was thrown away. Cannot open the disk.")
+    #expect(!Library.stopped("Trying", why: nil, report: true, thrownAway: true).message.contains("again"))
+}
+
+@Test func aProgramsComplaintReadsAsASentence() {
+    #expect(Library.sentence("notvm: the disk is busy\n") == "The disk is busy.")
+    #expect(Library.sentence("this machine's screen cannot change size") == "This machine's screen cannot change size.")
+    #expect(Library.sentence("Already said.") == "Already said.")
+    #expect(Library.sentence("") == "")
+}
+
+@Test func cuttingThePowerSaysWhatIsLost() {
+    var machine = Machine(name: "m", system: .linux, disk: "/dev/null")
+    #expect(machine.lostByCuttingPower.hasPrefix("Work that is not saved"))
+    machine.disposable = true
+    #expect(machine.lostByCuttingPower == "Everything done since it started is thrown away.")
+    machine.throwaway = true
+    #expect(machine.lostByCuttingPower.contains("will be deleted"))
+}
+
+@Test func onlyAProtectedNetworkHasAPasswordToCheck() {
+    #expect(WiFi.couldNotJoin("Home", secured: true).contains("password"))
+    #expect(!WiFi.couldNotJoin("Cafe", secured: false).contains("password"))
 }
