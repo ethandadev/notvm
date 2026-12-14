@@ -297,7 +297,69 @@ fn without_the_serial_console_nothing_the_guest_typed_is_taken_for_notvms() {
         assert!(!text.contains("ghp_FAKE"), "{text}");
     }
     assert!(summary.contains("notvm: the disk is busy\n"), "{summary}");
-    assert!(issue.contains("&title=notvm: the disk is busy&"), "{issue}");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn nothing_from_the_log_goes_into_the_address() {
+    let (folder, env) = fixture("address");
+    let log = env.library.join(format!("{ID}.log"));
+    // What the guest prints can begin a line just as notvm's own does, or follow its prompt.
+    fs::write(&log, "guest$ echo notvm: api_token=ghp_FAKE_ONE\nnotvm: api_token=ghp_FAKE_TWO\n").unwrap();
+    for (name, extra) in [("whole", "--issue-url"), ("without", "--without serial --issue-url")] {
+        let out = folder.join(name);
+        let mut asked = options(extra, &out);
+        asked.machine = Some(ID.into());
+        asked.without.push(Part::Crashes);
+        let issue = decoded(&make(&asked, &env).unwrap().issue.unwrap());
+        assert!(!issue.contains("ghp_FAKE") && !issue.contains("api_token"), "{issue}");
+        assert!(issue.contains("&title=Bug: &"), "{issue}");
+        // The report still says it, for the user to look through.
+        let summary = fs::read_to_string(out.join("summary.txt")).unwrap();
+        assert!(summary.contains("## Last error\n\nnotvm: api_token="), "{summary}");
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_machine_known_only_by_its_disk_is_not_said_to_have_nothing_on() {
+    let (folder, env) = fixture("disk-only");
+    let disk = folder.join("plain.img");
+    fs::write(&disk, "disk").unwrap();
+    let report = |name: &str, argument: &Path, log: Option<&str>| {
+        let out = folder.join(name);
+        let mut asked = options("--without crashes,system-crashes,system-log", &out);
+        asked.machine = Some(argument.to_string_lossy().into_owned());
+        asked.log = log.map(|text| {
+            let file = folder.join(format!("{name}.log"));
+            fs::write(&file, text).unwrap();
+            file
+        });
+        make(&asked, &env).unwrap();
+        fs::read_to_string(out.join("summary.txt")).unwrap()
+    };
+    let summary = report("alone", &disk, None);
+    let said = "- not in the app's list, notvm, not running\n\
+                - On: not known, as its options were not given. Debug log: not known\n";
+    assert!(summary.contains(said), "{summary}");
+    let settings = fs::read_to_string(folder.join("alone/machine/settings.txt")).unwrap();
+    assert!(settings.contains("options: not known\n"), "{settings}");
+    // Its log says whether it was writing a debug log, and no more of its options.
+    let summary = report("logged", &disk, Some("[notvm] one line\n"));
+    assert!(summary.contains("- On: not known, as its options were not given. Debug log: off\n"), "{summary}");
+    let summary = report("debugged", &disk, Some("[notvm] debug 10:00:00.000 start: x\n"));
+    assert!(summary.contains("Debug log: on\n"), "{summary}");
+
+    // A settings file gives them: the network is on unless it says otherwise.
+    let toml = folder.join("machine.toml");
+    fs::write(&toml, format!("disk = \"{}\"\ncpus = 2\ngpu = true\n", disk.display())).unwrap();
+    let summary = report("toml", &toml, None);
+    let said = "- not in the app's list, notvm, 2 cores, not running\n\
+                - On: sound, 3D acceleration, network. Debug log: off\n";
+    assert!(summary.contains(said), "{summary}");
+    fs::write(&toml, "no-net = true\nno-audio = true\n").unwrap();
+    let summary = report("quiet", &toml, None);
+    assert!(summary.contains("- On: nothing. Debug log: off\n"), "{summary}");
     fs::remove_dir_all(folder).unwrap();
 }
 
@@ -323,7 +385,7 @@ fn an_old_crash_report_is_kept_but_not_taken_for_the_fault() {
     fs::File::options().write(true).open(&crash).unwrap().set_modified(old).unwrap();
     let (issue, summary) = report("old");
     assert!(!summary.contains("long ago") && !summary.contains("Crash report of"), "{summary}");
-    assert!(issue.contains("&title=notvm: cannot write the disk out"), "{issue}");
+    assert!(issue.contains("&title=Bug: &"), "{issue}");
     fs::remove_dir_all(folder).unwrap();
 }
 

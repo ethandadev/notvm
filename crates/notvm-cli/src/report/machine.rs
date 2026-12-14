@@ -423,8 +423,9 @@ impl Subject {
         }
     }
 
-    /// The summary's account of the machine, and the features it has on.
-    pub fn headline(&self) -> (String, Vec<&'static str>) {
+    /// The summary's account of the machine, and the features it has on: None if that is not known, as of a machine
+    /// whose disk is all there is to go by.
+    pub fn headline(&self) -> (String, Option<Vec<&'static str>>) {
         let (mut words, mut on) = (Vec::new(), Vec::new());
         match self {
             Subject::Nothing => {}
@@ -462,13 +463,39 @@ impl Subject {
                 );
             }
             Subject::Command { options, .. } => {
-                words.extend(["run from the command line".to_string(), self.engine().to_string()]);
+                words.extend(["not in the app's list".to_string(), self.engine().to_string()]);
                 words.extend(value_of(options, "--cpus").map(|n| format!("{n} cores")));
                 words.extend(value_of(options, "--mem").map(|n| format!("{n} MiB")));
                 words.extend(value_of(options, "--screen").map(str::to_string));
+                let has = |flag: &str| options.iter().any(|option| option == flag);
+                let shares = ["--share", "--share-ro", "--web-share", "--web-share-ro"];
+                on.extend(
+                    [
+                        ("sound", !has("--no-audio")),
+                        ("microphone", has("--microphone")),
+                        ("camera", has("--camera")),
+                        ("3D acceleration", has("--gpu")),
+                        ("network", !has("--no-net")),
+                        ("shared folder", shares.into_iter().any(has)),
+                        ("clipboard helper", has("--helper")),
+                        ("printing", has("--printing")),
+                        ("disposable", has("--disposable")),
+                        ("return memory", has("--balloon")),
+                        ("disguise", self.disguised()),
+                        ("background", has("--background")),
+                        ("battery saver", has("--battery-saver")),
+                        ("full screen", has("--fullscreen")),
+                        ("immersive", has("--immersive")),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, on)| on.then_some(name)),
+                );
+                if options.is_empty() {
+                    return (words.join(", "), None);
+                }
             }
         }
-        (words.join(", "), on)
+        (words.join(", "), Some(on))
     }
 
     /// The settings a report may tell, in the order it tells them.
@@ -478,9 +505,11 @@ impl Subject {
             Subject::Listed(machine) => listed_settings(self, machine, redactor),
             Subject::Command { options, .. } => {
                 let mut facts = vec![("system", "not known".to_string()), ("engine", self.engine().to_string())];
-                if !options.is_empty() {
-                    facts.push(("options", redactor.options(&options.join(" "))));
-                }
+                let options = match options.is_empty() {
+                    true => "not known".to_string(),
+                    false => redactor.options(&options.join(" ")),
+                };
+                facts.push(("options", options));
                 facts
             }
         }

@@ -474,8 +474,17 @@ fn make(options: &Options, env: &Env) -> Result<Made, String> {
     if !matches!(subject, Subject::Nothing) {
         let (headline, on) = subject.headline();
         let headline = report.redactor.text(&headline);
-        let on = if on.is_empty() { "nothing".to_string() } else { on.join(", ") };
-        let debug = if logs.debug { "on" } else { "off" };
+        // Of a machine known only by its disk, no log leaves this unknown too.
+        let debug = match (logs.debug, on.is_some() || logs.there) {
+            (true, _) => "on",
+            (false, true) => "off",
+            (false, false) => "not known",
+        };
+        let on = match on {
+            None => "not known, as its options were not given".to_string(),
+            Some(on) if on.is_empty() => "nothing".to_string(),
+            Some(on) => on.join(", "),
+        };
         summary += &format!("\n## Machine\n\n- {headline}, {}\n- On: {on}. Debug log: {debug}\n", subject.state());
     }
     summary += "\n## Last error\n\n";
@@ -502,9 +511,8 @@ fn make(options: &Options, env: &Env) -> Result<Made, String> {
     report.write("summary.txt", &summary)?;
 
     let issue = options.issue_url.then(|| {
-        let error = logs.last_error.as_ref().map(|(line, _)| line.as_str());
         issue::url(&issue::Fields {
-            title: issue::title(title.as_deref(), &description, problem.as_deref(), error),
+            title: issue::title(title.as_deref(), &description, problem.as_deref()),
             what_happened: description.clone(),
             version: VERSION.into(),
             macos: format!("{} ({})", facts.macos, facts.build),

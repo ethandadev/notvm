@@ -82,14 +82,15 @@ pub fn url(fields: &Fields) -> String {
     url
 }
 
-/// The issue's title: the one given, or else the first line of what happened, the crash or the last error.
-pub fn title(given: Option<&str>, description: &str, problem: Option<&str>, last_error: Option<&str>) -> String {
+/// The issue's title: the one given, or else the first line of what happened or the crash. Never a line of the machine's
+/// log: the system inside prints there too, what it prints can look like notvm's own, and the address is sent to GitHub
+/// before the report is looked through.
+pub fn title(given: Option<&str>, description: &str, problem: Option<&str>) -> String {
     let first = |text: &str| text.lines().map(str::trim).find(|line| !line.is_empty()).map(str::to_string);
     let title = given
         .and_then(first)
         .or_else(|| first(description))
         .or_else(|| problem.map(|problem| format!("notvm crashed: {problem}")))
-        .or_else(|| last_error.map(|line| format!("notvm: {}", line.strip_prefix("notvm: ").unwrap_or(line))))
         .unwrap_or_else(|| "Bug: ".to_string());
     title.chars().take(100).collect()
 }
@@ -156,13 +157,11 @@ mod tests {
 
     #[test]
     fn a_title_is_the_first_thing_there_is() {
-        let error = Some("notvm: no disk");
-        assert_eq!(title(Some("Mine\nnot this"), "text", Some("crash"), error), "Mine");
-        assert_eq!(title(Some("  "), "\n\n It froze \nmore", Some("crash"), error), "It froze");
-        assert_eq!(title(None, "", Some("crash"), error), "notvm crashed: crash");
-        assert_eq!(title(None, "", None, error), "notvm: no disk");
-        assert_eq!(title(None, "", None, None), "Bug: ");
-        assert_eq!(title(Some(&"é".repeat(150)), "", None, None), "é".repeat(100));
+        assert_eq!(title(Some("Mine\nnot this"), "text", Some("crash")), "Mine");
+        assert_eq!(title(Some("  "), "\n\n It froze \nmore", Some("crash")), "It froze");
+        assert_eq!(title(None, "", Some("crash")), "notvm crashed: crash");
+        assert_eq!(title(None, "", None), "Bug: ");
+        assert_eq!(title(Some(&"é".repeat(150)), "", None), "é".repeat(100));
     }
 
     #[test]

@@ -456,7 +456,7 @@ Nothing is sent anywhere.
 
 `--title` and `--description` (or `--description-file`, with a file or `-` to type it) say what happened.
 `--issue-url` also prints the address of a bug report with the form filled in, to open in your browser; attach the
-zip there yourself. A path typed in the title or description takes the rest of its line with it. `notvm --version`
+zip there yourself. Nothing from the machine's log goes into that address. A path typed in the title or description takes the rest of its line with it. `notvm --version`
 prints the version and the commit it was built from.
 
 ## Crash reports
