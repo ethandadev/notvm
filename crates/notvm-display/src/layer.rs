@@ -84,7 +84,8 @@ impl Layer {
         // SAFETY: live layers, and messages that match their methods.
         unsafe {
             let bounds: Rect = msg_send![&*self.back, bounds];
-            let below = Rect { size: Size { height: (bounds.size.height - top).max(0.0), ..bounds.size }, ..bounds };
+            let flipped: bool = msg_send![&*self.back, isGeometryFlipped];
+            let below = below(bounds, top, flipped);
             let _: () = msg_send![class!(CATransaction), begin];
             let _: () = msg_send![class!(CATransaction), setDisableActions: true];
             let _: () = msg_send![&*self.layer, setFrame: below];
@@ -106,7 +107,11 @@ impl Layer {
                 let width = 560.0f64.min(bounds.size.width - 20.0).max(0.0);
                 let lines = text.lines().count() as f64;
                 let size = Size { width, height: lines * 19.0 + 12.0 };
-                let origin = Point { x: (bounds.size.width - width) / 2.0, y: bounds.size.height * 0.12 };
+                let flipped: bool = msg_send![&*self.back, isGeometryFlipped];
+                // Its lower edge is 12% of the way up the window.
+                let up = bounds.size.height * 0.12;
+                let y = if flipped { bounds.size.height - up - size.height } else { up };
+                let origin = Point { x: (bounds.size.width - width) / 2.0, y };
                 let _: () = msg_send![&*self.words, setContentsScale: scale];
                 let _: () = msg_send![&*self.words, setFrame: Rect { origin, size }];
                 let _: () = msg_send![&*self.words, setString: &*string(text)];
@@ -149,6 +154,14 @@ impl Layer {
     }
 }
 
+/// `bounds` but for `top` points at its top. A layer counts from the bottom, unless its geometry is flipped, which
+/// AppKit does to the layer of a view that counts from the top, as winit's does.
+fn below(bounds: Rect, top: f64, flipped: bool) -> Rect {
+    let size = Size { height: (bounds.size.height - top).max(0.0), ..bounds.size };
+    let y = if flipped { bounds.origin.y + top } else { bounds.origin.y };
+    Rect { origin: Point { y, ..bounds.origin }, size }
+}
+
 fn surfaces(width: usize, height: usize) -> Option<Vec<Surface>> {
     (0..SURFACES).map(|_| Surface::new(width, height)).collect()
 }
@@ -163,4 +176,19 @@ struct CGColor {
 unsafe impl objc2::encode::RefEncode for CGColor {
     const ENCODING_REF: objc2::encode::Encoding =
         objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGColor", &[]));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_strip_left_black_is_the_top_one_either_way_up() {
+        let bounds = Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 2056.0, height: 1329.0 } };
+        // Counting from the top, the picture starts under the strip. Counting from the bottom, it starts at the bottom.
+        let flipped = below(bounds, 38.0, true);
+        assert_eq!((flipped.origin.y, flipped.size.height), (38.0, 1291.0));
+        let plain = below(bounds, 38.0, false);
+        assert_eq!((plain.origin.y, plain.size.height), (0.0, 1291.0));
+    }
 }
