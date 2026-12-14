@@ -603,3 +603,16 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(DiskSpace.capacity(64 << 30).hasPrefix("64"))
     #expect(DiskSpace(NSTemporaryDirectory() + "no-such-disk") == nil)
 }
+
+@Test @MainActor func nothingIsLeftBeingOpenedWhenAFileIsNotAMachine() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let file = dir.appendingPathComponent("broken.notvm")
+    try Data("not an archive".utf8).write(to: file)
+    #expect(await library.importMachine(from: file) == nil)
+    #expect(library.working.isEmpty)
+    #expect(library.problem != nil)
+}

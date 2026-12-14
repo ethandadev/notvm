@@ -63,8 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let library else { return .terminateNow }
-        if !library.busy.isEmpty || !library.downloads.active.isEmpty {
-            if Self.unfinishedAlert(copying: !library.busy.isEmpty).runModal() == .alertFirstButtonReturn {
+        let copying = !library.busy.isEmpty || !library.working.isEmpty
+        if copying || !library.downloads.active.isEmpty {
+            if Self.unfinishedAlert(copying: copying).runModal() == .alertFirstButtonReturn {
                 return .terminateCancel
             }
         }
@@ -308,6 +309,7 @@ struct ContentView: View {
             library.page = library.page ?? library.lastPage ?? .overview
             if !onboarded { library.welcoming = true }
         }
+        .overlay(alignment: .bottom) { WorkingNotes() }
         .overlay {
             if library.showingPalette {
                 CommandPalette()
@@ -385,6 +387,31 @@ struct ContentView: View {
         } message: {
             Text(library.problem ?? "")
         }
+    }
+}
+
+/// What takes a while and has no page to show it on, at the foot of the window.
+struct WorkingNotes: View {
+    @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(Array(library.working.enumerated()), id: \.offset) { _, message in
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(message).lineLimit(1).truncationMode(.middle)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .glassEffect(.regular, in: .capsule)
+                .accessibilityElement(children: .combine)
+                .transition(.rise)
+            }
+        }
+        .padding(.horizontal, 40)
+        .padding(.bottom, 20)
+        .animation(still ? nil : .flow, value: library.working)
     }
 }
 

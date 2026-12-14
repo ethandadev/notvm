@@ -159,7 +159,7 @@ struct AppSnapshots {
             },
             Shot(name: "22-machine-copying-disk") { world in
                 world.show("Ubuntu 24.04")
-                world.pose("Ubuntu 24.04", .init(picture: Samples.screen(.linux), busy: true))
+                world.pose("Ubuntu 24.04", .init(picture: Samples.screen(.linux), activity: "Duplicating…"))
             },
             Shot(name: "23-machine-template", scene: .tall) { world in world.show("Fedora template") },
             Shot(name: "24-machine-throwaway", scene: .tall) { world in
@@ -204,6 +204,11 @@ struct AppSnapshots {
                 world.library.downloads.pose(
                     Installer.all[0], .offered(Samples.offer("debian-13.2.0-arm64-netinst.iso", 742, kept: true)))
                 world.library.downloads.pose(Installer.macos, .failed(Downloads.Failure.noMac("").localizedDescription))
+            },
+
+            Shot(name: "43-opening-a-machine") { world in
+                world.library.page = .overview
+                world.library.pose(working: ["Opening Work laptop.notvm…"])
             },
 
             Shot(name: "50-wifi") { $0.library.page = .wifi },

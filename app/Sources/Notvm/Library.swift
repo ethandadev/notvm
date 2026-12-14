@@ -26,7 +26,12 @@ final class Library {
     private(set) var pictures: [UUID: NSImage] = [:]
     /// The snapshots of each machine's disk, and the machines whose disk is being copied.
     private(set) var snapshots: [UUID: [String]] = [:]
-    private(set) var busy: Set<UUID> = []
+    /// What is being done to a machine's disk, by machine, as its page says it.
+    private(set) var activity: [UUID: String] = [:]
+    /// The machines whose disks are being worked on, which are not to be touched meanwhile.
+    var busy: Set<UUID> { Set(activity.keys) }
+    /// What takes a while and has no machine's page to say it on yet, such as opening an exported machine.
+    private(set) var working: [String] = []
     var problem: String? {
         didSet {
             // A report goes with the message it was set after, never with one that replaces it.
@@ -306,9 +311,9 @@ final class Library {
         for n in 2... where FileManager.default.fileExists(atPath: file.path) {
             file = disks.appendingPathComponent("\(machine.name) data \(n).ndisk")
         }
-        busy.insert(machine.id)
+        activity[machine.id] = String(localized: "Making disk…")
         Task {
-            defer { busy.remove(machine.id) }
+            defer { activity[machine.id] = nil }
             guard await tool(["img", "create", file.path, "--size", String(gigabytes)]) != nil,
                   var changed = machines.first(where: { $0.id == machine.id }) else { return }
             changed.secondDisk = file.path
@@ -359,8 +364,9 @@ final class Library {
     /// Put everything a machine is into one file that notvm on another Mac can open: its disk, what is kept beside it
     /// (UEFI variables, TPM, a Mac's model files) and its settings. Empty parts of the disk stay empty in the file.
     func export(_ machine: Machine, to file: URL) async {
-        guard !running.contains(machine.id), busy.insert(machine.id).inserted else { return }
-        defer { busy.remove(machine.id) }
+        guard !running.contains(machine.id), activity[machine.id] == nil else { return }
+        activity[machine.id] = String(localized: "Exporting…")
+        defer { activity[machine.id] = nil }
         let disk = URL(fileURLWithPath: machine.disk)
         if disk.pathExtension == "ndisk", machine.system != .macos,
            let info = await tool(["img", "info", disk.path]), info.contains("on top of") {
@@ -392,6 +398,9 @@ final class Library {
 
     /// A machine from a file that `export` made, with its files kept among the app's disks.
     func importMachine(from file: URL) async -> UUID? {
+        let message = String(localized: "Opening \(file.lastPathComponent)…")
+        working.append(message)
+        defer { finished(message) }
         try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
         // On the same volume as where the files end up, so that moving them copies nothing.
         let staging = disks.appendingPathComponent(".import-\(UUID().uuidString)")
@@ -460,16 +469,22 @@ final class Library {
 
     /// `verb` is `save`, `restore` or `delete`.
     func snapshot(_ verb: String, _ name: String, of machine: Machine) async {
-        guard !running.contains(machine.id), busy.insert(machine.id).inserted else { return }
+        guard !running.contains(machine.id), activity[machine.id] == nil else { return }
+        activity[machine.id] = switch verb {
+        case "restore": String(localized: "Restoring snapshot…")
+        case "delete": String(localized: "Deleting snapshot…")
+        default: String(localized: "Taking snapshot…")
+        }
         _ = await snapshot([machine.disk, verb, name])
         await loadSnapshots(machine)
-        busy.remove(machine.id)
+        activity[machine.id] = nil
     }
 
     /// A second machine with a copy of this one's disk. On APFS the copy takes no time and no space at first.
     func duplicate(_ machine: Machine) async -> UUID? {
-        guard !running.contains(machine.id), busy.insert(machine.id).inserted else { return nil }
-        defer { busy.remove(machine.id) }
+        guard !running.contains(machine.id), activity[machine.id] == nil else { return nil }
+        activity[machine.id] = String(localized: "Duplicating…")
+        defer { activity[machine.id] = nil }
         var twin = machine
         twin.id = UUID()
         twin.name = "\(machine.name) copy"
@@ -656,6 +671,8 @@ final class Library {
             let folder = throwaways
             let copy = folder.appendingPathComponent("\(UUID().uuidString).img")
             // On APFS a copy takes no time and no room at first, but from another drive it is a real one.
+            let message = String(localized: "Copying \(image.lastPathComponent)…")
+            working.append(message)
             let failed: String? = await Task.detached {
                 do {
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -666,6 +683,7 @@ final class Library {
                     return error.localizedDescription
                 }
             }.value
+            finished(message)
             if let failed {
                 problem = String(localized: "Could not copy the image: \(failed)")
                 return nil
@@ -690,6 +708,11 @@ final class Library {
             return nil
         }
         return id
+    }
+
+    /// Take one `message` off what is being worked on.
+    private func finished(_ message: String) {
+        if let place = working.firstIndex(of: message) { working.remove(at: place) }
     }
 
     // MARK: - A running machine's screen and controls
@@ -1194,10 +1217,10 @@ final class Library {
         if URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" {
             // notvm's own format has a table to grow with it. The command line counts in billions of bytes.
             let gigabytes = ((UInt64(size) << 30) + 999_999_999) / 1_000_000_000
-            busy.insert(machine.id)
+            activity[machine.id] = String(localized: "Growing disk…")
             Task {
                 _ = await tool(["img", "grow", machine.disk, String(gigabytes)])
-                busy.remove(machine.id)
+                activity[machine.id] = nil
             }
             return
         }
@@ -1305,8 +1328,15 @@ extension Library {
         var picture: NSImage?
         var console: String?
         var snapshots: [String]?
-        var busy = false
+        /// What is being done to its disk, as `activity` says it.
+        var activity: String?
         var suspending = false
+    }
+
+    /// Show work under way that no machine's page shows. Only for a library whose `stillLife` is set.
+    func pose(working messages: [String]) {
+        precondition(stillLife, "a library that watches real machines is not posed")
+        working = messages
     }
 
     /// Show `id` as doing what `pose` says. Only for a library whose `stillLife` is set, which nothing then undoes.
@@ -1322,7 +1352,7 @@ extension Library {
         pictures[id] = pose.picture
         consoles[id] = pose.console
         snapshots[id] = pose.snapshots
-        if pose.busy { busy.insert(id) }
+        activity[id] = pose.activity
         if pose.suspending { suspending.insert(id) }
     }
 }

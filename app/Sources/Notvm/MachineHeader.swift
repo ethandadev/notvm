@@ -84,9 +84,12 @@ struct MachineHeader: View {
     /// What the machine is doing. The colour is on the symbol only, where it need not be read.
     private var status: some View {
         HStack(spacing: 6) {
-            if suspending || busy {
+            if suspending {
                 ProgressView().controlSize(.small)
-                Text(suspending ? "Suspending…" : "Copying the disk…")
+                Text("Suspending…")
+            } else if let activity = library.activity[machine.id] {
+                ProgressView().controlSize(.small)
+                Text(activity)
             } else if running {
                 Image(systemName: paused ? "pause.fill" : "circle.fill")
                     .font(.system(size: 9))
