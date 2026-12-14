@@ -431,15 +431,53 @@ NOTVM_ARGS="--window --usb-image installer.iso --usb-image stick.img" ./scripts/
 Each file appears as a USB drive: an `.iso` as a read-only CD, anything else as a disk the guest can write. The
 firmware can boot from them, and no guest needs a driver beyond what it ships with.
 
+## Reporting a problem
+
+`notvm report` gathers what helps find a bug into a zip in the current folder.
+
+```sh
+notvm report                                       # notvm and this Mac
+notvm report Debian --out ~/Desktop/report.zip     # and a machine of the app's, by name, id or disk
+notvm report disk.img --log run.log                # a machine started from the command line, with its output
+```
+
+It holds versions and facts about the Mac, the machine's settings, the end of its log (with the serial console),
+notvm's crash reports and macOS's for notvm, and the last hour of macOS log lines about it. Leave parts out with
+`--without settings,log,serial,crashes,system-crashes,system-log`; `serial` leaves out what the system inside printed
+and keeps notvm's own lines. `--with-screenshot` adds a picture of the screen, from which nothing is taken out. A
+report can take half a minute, mostly to read macOS's log.
+
+Your home folder, your name, the names of the Mac, machines and disks, this Mac's serial number and hardware ID,
+public IP addresses, MAC addresses, Wi-Fi names, email addresses and the paths of the machine's files are replaced
+first. `--hide-made-up` also hides the serial numbers and MAC addresses notvm made up. No filter is perfect: look
+through the files before you share them. Very short names, and common ones such as `test` or `debian`, are left. So are
+other paths outside your home folder, `/Users`, `/Volumes` and the temporary folders, such as those in `/tmp`.
+Nothing is sent anywhere.
+
+`--title` and `--description` (or `--description-file`, with a file or `-` to type it) say what happened.
+`--issue-url` also prints the address of a bug report with the form filled in, to open in your browser; attach the
+zip there yourself. A path typed in the title or description takes the rest of its line with it. `notvm --version`
+prints the version and the commit it was built from.
+
 ## Crash reports
 
 When notvm itself fails (a panic, or a processor stopping in a way notvm cannot carry on from) it writes a plain-text
 report to `~/Library/Logs/notvm/<disk name>-<date>-<time>.txt`, which only you can read, and says where on its
 console: `[notvm] a crash report is in …`. The report holds notvm's version, the command line it was started with
 (file paths included, nothing of the environment), what went wrong and where, a backtrace, and the processor's
-registers when it was a processor that stopped. Nothing is sent anywhere; attach the file to an issue if you like.
-When a machine the app started stops with an error and said on its console that it left a report, the app's message
-offers Show Crash Report, which shows that file in the Finder.
+registers when it was a processor that stopped. Nothing is sent anywhere; `notvm report` includes these reports with
+names and paths taken out. When a machine the app started stops with an error and said on its console that it left a
+report, the app's message offers Show Crash Report, which shows that file in the Finder. The message also offers
+Report a Bug.
+
+## Debug logging
+
+`--verbose`, or `NOTVM_LOG=debug`, adds lines starting `[notvm] debug`: how the machine was started, processor power
+calls, pauses and suspends, control requests and network failures. It turns on the `--timings` lines too. The debug
+lines name no files or addresses and hold nothing typed or copied. In the app, turn on Debug log in a
+machine's Advanced page, or for every machine in Settings. A running machine switches with `notvm ctl <disk> log debug`
+and `log normal`, until the system inside restarts. The app keeps each machine's log and the one before it in
+`~/Library/Logs/notvm/machines`; Help ▸ Show Logs Folder opens it.
 
 ## Debugging the guest's kernel
 

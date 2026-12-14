@@ -35,7 +35,8 @@ SIGN_IDENTITY="Developer ID Application: Your Name (TEAM)" NOTARY_PROFILE=notvm 
 ```
 
 What goes wrong in the app is also in the Mac's log:
-`log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d`. Its words are all in
+`log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d`. `notvm report` includes these lines, and
+`--verbose` adds notvm's own debug lines to a machine's log. The app's words are all in
 `app/Localizable.xcstrings`, ready to be translated; run `./scripts/make-strings.sh` after changing any.
 
 ## Project layout
