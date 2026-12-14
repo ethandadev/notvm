@@ -202,6 +202,8 @@ struct UpdateWindow: View {
         .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 10))
         .clipShape(.rect(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+        // A name for the box, without its taking the place of the words in it.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Release notes")
     }
 
