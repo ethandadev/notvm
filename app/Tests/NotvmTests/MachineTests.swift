@@ -466,6 +466,14 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(Installer.restoreImage(in: "notvm: This Mac cannot run that version of macOS.\n") == nil)
 }
 
+@Test func onlyNotvmsOwnMachinesCanBeWorkedFromTheApp() {
+    // notvm-mac opens no control socket, so nothing that goes through one is offered for a macOS machine.
+    #expect(Machine(name: "m", system: .macos, disk: "d").hasControls == false)
+    for system in [Machine.System.linux, .windows, .custom] {
+        #expect(Machine(name: "n", system: system, disk: "d").hasControls)
+    }
+}
+
 @Test func aHiddenWindowsIsGivenNoUSBScreen() {
     var machine = Machine(name: "w", system: .windows, disk: "d")
     #expect(!arguments(machine).contains("--stealth"))

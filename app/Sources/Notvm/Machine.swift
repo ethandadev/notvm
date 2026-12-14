@@ -164,6 +164,11 @@ struct Machine: Identifiable, Codable, Equatable {
 
     var hasUSB: Bool { system != .macos && (system != .custom || hardware.usb) }
 
+    /// Whether the app can work the machine: pause it, suspend it, type into it, take pictures of its screen and
+    /// snapshots of its disk. A macOS machine runs on Apple's engine (notvm-mac), which opens no control socket, so
+    /// all that can be asked of it is to show its window and to shut down.
+    var hasControls: Bool { system != .macos }
+
     /// What `notvm-mac` is started with: a Mac has no firmware to choose and no hardware to swap.
     private func macArguments() -> [String] {
         var args = [

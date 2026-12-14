@@ -51,7 +51,7 @@ struct SnapshotsView: View {
             }
         } message: {
             Text("What the disk holds now is kept as “Before the last restore”."
-                 + (library.isSuspended(machine) ? " The suspended state is discarded." : ""))
+                 + (library.isSuspended(machine) ? " The saved state is discarded." : ""))
         }
         .confirmationDialog(
             "Delete the snapshot “\(deleting ?? "")”?",

@@ -131,6 +131,9 @@ struct MachineCommands: Commands {
     private var running: Bool { selected.map { library.running.contains($0.id) } ?? false }
     private var paused: Bool { selected.flatMap { library.statuses[$0.id]?.paused } ?? false }
     private var busy: Bool { selected.map { library.busy.contains($0.id) } ?? false }
+    private var template: Bool { selected?.template == true }
+    private var suspended: Bool { selected.map { library.isSuspended($0) } ?? false }
+    private var controls: Bool { selected?.hasControls ?? false }
 
     var body: some Commands {
         CommandGroup(after: .help) {
@@ -164,9 +167,9 @@ struct MachineCommands: Commands {
 
     /// The Machine menu's items, by themselves so that a picture of the app can draw them.
     @ViewBuilder var machineItems: some View {
-        Button("Start") { if let selected { library.start(selected) } }
+        Button(suspended ? "Resume" : "Start") { if let selected { library.start(selected) } }
             .keyboardShortcut("r")
-            .disabled(selected == nil || running || busy)
+            .disabled(selected == nil || running || busy || template)
         Button("Shut Down") { if let selected { library.shutDown(selected.id) } }
             .keyboardShortcut(".")
             .disabled(!running)
@@ -177,32 +180,32 @@ struct MachineCommands: Commands {
         .disabled(!running)
         Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
             .keyboardShortcut("p")
-            .disabled(!running)
+            .disabled(!running || !controls)
         Button("Suspend") { if let selected { library.suspend(selected.id) } }
             .keyboardShortcut("s", modifiers: [.command, .option])
-            .disabled(!running || selected?.disposable == true)
+            .disabled(!running || !controls || selected?.disposable == true)
         Divider()
         Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
             .keyboardShortcut("w", modifiers: [.command, .shift])
             .disabled(!running)
         Button("Enter Immersive Mode") { if let selected { library.enterImmersive(selected.id) } }
             .keyboardShortcut(Shortcut(text: immersive).menuEquivalent)
-            .disabled(!running || paused)
+            .disabled(!running || !controls || paused)
         Button("Type Clipboard into Machine") { if let selected { library.typeClipboard(into: selected.id) } }
             .keyboardShortcut("v", modifiers: [.command, .shift])
-            .disabled(!running || paused)
+            .disabled(!running || !controls || paused)
         Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
-            .disabled(!running || paused)
+            .disabled(!running || !controls || paused)
         Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
             .keyboardShortcut("s", modifiers: [.command, .shift])
-            .disabled(!running)
+            .disabled(!running || !controls)
         Divider()
         Button("Take Snapshot") {
             if let machine = selected { Task { await library.takeSnapshot(of: machine) } }
         }
         .keyboardShortcut("s")
-        .disabled(selected == nil || running || busy)
-        Button("Duplicate") {
+        .disabled(selected == nil || running || busy || !controls)
+        Button(template ? "New Machine from Template" : "Duplicate") {
             if let machine = selected {
                 Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
             }
@@ -399,24 +402,36 @@ struct MachineMenu: View {
 
     var body: some View {
         let running = library.running.contains(machine.id)
+        let busy = library.busy.contains(machine.id)
         if running {
+            Button("Show Window") { library.showWindow(of: machine.id) }
+            if machine.hasControls {
+                Button(library.statuses[machine.id]?.paused == true ? "Resume" : "Pause") {
+                    library.togglePause(machine.id)
+                }
+            }
             Button("Shut Down") { library.shutDown(machine.id) }
-            Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
+            if machine.hasControls {
+                Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
+            }
             Button("Force Stop…") { library.stopping = machine.id }
         } else if machine.template == true {
             Button("New Machine from Template") {
                 Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
             }
-            .disabled(library.busy.contains(machine.id))
+            .disabled(busy)
         } else {
-            Button("Start") { library.start(machine) }
-                .disabled(library.busy.contains(machine.id))
+            Button(library.isSuspended(machine) ? "Resume" : "Start") { library.start(machine) }
+                .disabled(busy)
         }
         Divider()
-        Button("Duplicate") {
-            Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+        // A template is duplicated by making a machine from it, which is offered above.
+        if machine.template != true {
+            Button("Duplicate") {
+                Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+            }
+            .disabled(running || busy)
         }
-        .disabled(running)
         Button("Show Disk in Finder") {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: machine.disk)])
         }

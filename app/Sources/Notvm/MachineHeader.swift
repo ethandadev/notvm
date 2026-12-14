@@ -69,13 +69,14 @@ struct MachineHeader: View {
                 Text(machine.name).font(.largeTitle.bold()).lineLimit(1)
                 status
             }
-            if running {
+            // A macOS machine says nothing of its use, so its hardware is shown while it runs too.
+            if running && machine.hasControls {
                 Graphs(machine: machine).transition(.rise)
             } else {
                 Specs(machine: machine).transition(.rise)
             }
             actions
-            if running && machine.system != .macos { tools.transition(.rise) }
+            if running && machine.hasControls { tools.transition(.rise) }
         }
     }
 
@@ -100,7 +101,7 @@ struct MachineHeader: View {
                 Image(systemName: suspended ? "moon.zzz.fill" : "power")
                     .foregroundStyle(suspended ? Color.indigo : Color.secondary)
                     .accessibilityHidden(true)
-                Text(suspended ? "Suspended. Start carries on where it was." : "Stopped")
+                Text(suspended ? "Suspended. Resume carries on where it was." : "Stopped")
             }
         }
         .font(.callout)
@@ -114,7 +115,7 @@ struct MachineHeader: View {
                     Button("Show Window", systemImage: "macwindow") { library.showWindow(of: machine.id) }
                         .buttonStyle(.glassProminent)
                         .glassEffectID("main", in: glass)
-                    if machine.system != .macos {
+                    if machine.hasControls {
                         Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
                             library.togglePause(machine.id)
                         }

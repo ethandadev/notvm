@@ -168,25 +168,35 @@ struct CommandPalette: View {
             if library.running.contains(id) {
                 let paused = library.statuses[id]?.paused == true
                 add("window", String(localized: "Show \(name)"), "macwindow") { library.showWindow(of: id) }
-                add("pause", paused ? String(localized: "Resume \(name)") : String(localized: "Pause \(name)"),
-                    paused ? "play.fill" : "pause.fill") { library.togglePause(id) }
-                if machine.disposable != true {
-                    add("suspend", String(localized: "Suspend \(name)"), "moon.zzz") { library.suspend(id) }
+                if machine.hasControls {
+                    add("pause", paused ? String(localized: "Resume \(name)") : String(localized: "Pause \(name)"),
+                        paused ? "play.fill" : "pause.fill") { library.togglePause(id) }
+                    if machine.disposable != true {
+                        add("suspend", String(localized: "Suspend \(name)"), "moon.zzz") { library.suspend(id) }
+                    }
                 }
                 add("shutdown", String(localized: "Shut Down \(name)"), "power") { library.shutDown(id) }
                 add("stop", String(localized: "Force Stop \(name)…"), "xmark.octagon") { library.stopping = id }
-                if !paused {
-                    add("immersive", String(localized: "Fill the Display with \(name)"),
-                        "arrow.up.left.and.arrow.down.right") { library.enterImmersive(id) }
-                }
-                add("screenshot", String(localized: "Copy a Picture of \(name)"), "doc.on.doc") {
-                    library.copyScreenshot(of: id)
+                if machine.hasControls {
+                    if !paused {
+                        add("immersive", String(localized: "Fill the Display with \(name)"),
+                            "arrow.up.left.and.arrow.down.right") { library.enterImmersive(id) }
+                    }
+                    add("screenshot", String(localized: "Copy a Picture of \(name)"), "doc.on.doc") {
+                        library.copyScreenshot(of: id)
+                    }
                 }
             } else if !library.busy.contains(id) {
-                add("start", library.isSuspended(machine) ? String(localized: "Resume \(name)")
-                    : String(localized: "Start \(name)"), "play.fill") { library.start(machine) }
-                add("duplicate", String(localized: "Duplicate \(name)"), "plus.square.on.square") {
+                let duplicate: @MainActor () -> Void = {
                     Task { if let copy = await library.duplicate(machine) { library.page = .machine(copy) } }
+                }
+                // A template is not started: machines are made from it.
+                if machine.template == true {
+                    add("from-template", String(localized: "New Machine from \(name)"), "plus.square.on.square", duplicate)
+                } else {
+                    add("start", library.isSuspended(machine) ? String(localized: "Resume \(name)")
+                        : String(localized: "Start \(name)"), "play.fill") { library.start(machine) }
+                    add("duplicate", String(localized: "Duplicate \(name)"), "plus.square.on.square", duplicate)
                 }
             }
             add("open", String(localized: "Open \(name)"), symbol(machine.system)) { library.page = .machine(id) }
