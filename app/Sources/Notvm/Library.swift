@@ -467,7 +467,13 @@ final class Library {
     func loadSnapshots(_ machine: Machine) async {
         guard !stillLife else { return }
         // The disk of a running machine is locked, and the list does not need it.
-        let list = await snapshot([machine.disk, "list"]) ?? ""
+        let list = await snapshot([machine.disk, "list"])
+        // Not known, rather than none, when they cannot be read. The tool lists nothing, and does not fail, for a disk
+        // that is not there, as on a drive that is unplugged.
+        guard let list, !list.isEmpty || FileManager.default.fileExists(atPath: machine.disk) else {
+            snapshots[machine.id] = nil
+            return
+        }
         snapshots[machine.id] = list.split(separator: "\n").map(String.init)
     }
 

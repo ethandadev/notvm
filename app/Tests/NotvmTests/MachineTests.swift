@@ -679,3 +679,35 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(SnapshotsView.title(of: "before-restore") == "Before the last restore")
     #expect(SnapshotsView.title(of: "before-postgres-17") == "before-postgres-17")
 }
+
+@Test @MainActor func snapshotsThatCannotBeReadAreNotSaidToBeNone() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let helpers = dir.appendingPathComponent("target/release")
+    try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    // A stand-in for the command line: it lists nothing, or fails for a disk that has a `.fail` beside it.
+    let tool = helpers.appendingPathComponent("notvm")
+    try Data("#!/bin/sh\n[ ! -f \"$2.fail\" ] || { echo 'notvm: no' >&2; exit 1; }\n".utf8).write(to: tool)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    setenv("NOTVM_ROOT", dir.path, 1)
+    let library = Library()
+    // Read by the library as it is made; no other test is to see it.
+    unsetenv("NOTVM_ROOT")
+
+    let disk = dir.appendingPathComponent("disk.img")
+    try Data(count: 512).write(to: disk)
+    let there = Machine(name: "there", system: .linux, disk: disk.path)
+    await library.loadSnapshots(there)
+    #expect(library.snapshots[there.id] == [])
+
+    let gone = Machine(name: "gone", system: .linux, disk: dir.appendingPathComponent("unplugged.img").path)
+    await library.loadSnapshots(gone)
+    #expect(library.snapshots[gone.id] == nil)
+
+    try Data().write(to: URL(fileURLWithPath: disk.path + ".fail"))
+    await library.loadSnapshots(there)
+    #expect(library.snapshots[there.id] == nil)
+    #expect(library.problem == "No.")
+}
+
