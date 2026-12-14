@@ -179,7 +179,7 @@ final class Updater {
             guard this == run else { return }
             // A check that never got to GitHub does not use up the day's.
             if case UpdateError.offline = error { noteChecked(before) }
-            Self.log.error("checking for updates failed: \(error.localizedDescription, privacy: .public)")
+            Self.log.error("checking for updates failed: \(error.localizedDescription, privacy: .private)")
             if userInitiated { phase = .failed(error.localizedDescription, nil) }
         }
     }
@@ -251,7 +251,7 @@ final class Updater {
             phase = .offered(Offer(release: offer.release, refusal: .needsNewerMacOS(needed: needed, have: have)))
         } catch {
             guard this == run, !(error is CancellationError) else { return }
-            Self.log.error("the update failed: \(error.localizedDescription, privacy: .public)")
+            Self.log.error("the update failed: \(error.localizedDescription, privacy: .private)")
             phase = .failed(error.localizedDescription, offer)
             // It may have been closed while the new copy was going in.
             openWindow?()
@@ -268,7 +268,7 @@ final class Updater {
         do {
             try services.relaunch()
         } catch {
-            Self.log.error("could not reopen: \(error.localizedDescription, privacy: .public)")
+            Self.log.error("could not reopen: \(error.localizedDescription, privacy: .private)")
         }
     }
 
