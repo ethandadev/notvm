@@ -28,7 +28,7 @@ All its options: [Command line](command-line.md).
 passthrough and 3D inside it, so it needs nothing else (building it takes `brew install libtpms libusb virglrenderer`;
 their licences are in the app and in `NOTICE.md`).
 
-has to be installed inside them. Needs macOS 26 and Xcode. The app is signed only for the Mac that built it: on
+Building it needs macOS 26 and Xcode. The app is signed only for the Mac that built it: on
 another, macOS will refuse it until it is allowed in Privacy & Security. With a Developer ID (a paid Apple developer
 account), this makes an image that opens anywhere:
 
