@@ -29,7 +29,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: swift build --build-tests --package-path app
-      - name: Test (diagnosing a hang)
+      # A hung test prints nothing and never ends, so after three minutes this says where every thread is waiting.
+      - name: Test
         run: |
           (swift test --skip-build --package-path app > test.log 2>&1; echo $? > test.status) &
           for i in $(seq 36); do [ -f test.status ] && break; sleep 5; done
