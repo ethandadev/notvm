@@ -13,7 +13,10 @@ struct InstallersView: View {
             } header: {
                 Text("Linux")
             } footer: {
-                Text("Downloaded from each system's own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions.")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Downloaded from each installer's own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions.")
+                    ForEach(Installer.all.compactMap(\.note), id: \.self) { Text($0) }
+                }
             }
             Section {
                 row(Installer.macos)

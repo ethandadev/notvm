@@ -306,6 +306,15 @@
     "Apple, actually" : {
 
     },
+    "Arch" : {
+
+    },
+    "Arch Linux ARM" : {
+
+    },
+    "Arch Linux ARM, set up by Archboot, a community installer not from the Arch Linux ARM team. It starts at a command line." : {
+
+    },
     "Asking GitHub for the newest release. Nothing else is sent." : {
 
     },
@@ -616,7 +625,7 @@
     "Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once." : {
 
     },
-    "Downloaded from each system's own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions." : {
+    "Downloaded from each installer's own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions." : {
 
     },
     "Downloading %@" : {
@@ -1011,6 +1020,9 @@
 
     },
     "Make an Alpine Machine" : {
+
+    },
+    "Make an Arch Linux Machine" : {
 
     },
     "Make an Ubuntu Machine" : {
@@ -1646,6 +1658,9 @@
           }
         }
       }
+    },
+    "The Arch Linux ARM installer is made by Archboot, a community project, not by the Arch Linux ARM team." : {
+
     },
     "The Console tab on its page says why." : {
 

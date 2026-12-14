@@ -9,10 +9,33 @@ struct Installer: Identifiable, Equatable, Sendable {
     let folder: URL
     /// Matches the names of the files in the folder that are this installer.
     let pattern: String
-    /// Matches the name of the file in the folder that lists checksums, if there is one.
-    let sums: String?
+    /// Where the checksums the image is held to are listed. Only Apple's restore images are without.
+    let sums: Sums?
     /// Roughly, to say before the server has been asked.
     let size: String
+    /// What to say of an installer that is not from the makers of the system it installs.
+    var note: String? = nil
+
+    /// A list of checksums, and of which kind.
+    enum Sums: Equatable, Sendable {
+        /// SHA-256, in the file of the folder whose name matches.
+        case sha256(String)
+        /// BLAKE2b-512, in the file at this address, which names each image by its path from there.
+        case blake2b(URL)
+    }
+
+    /// A published checksum, and so how the file's own is to be computed.
+    enum Checksum: Equatable, Sendable {
+        case sha256(String)
+        case blake2b(String)
+
+        func matches(_ file: URL) throws -> Bool {
+            switch self {
+            case .sha256(let hash): try Installer.sha256(of: file) == hash
+            case .blake2b(let hash): try Installer.blake2b(of: file) == hash
+            }
+        }
+    }
 
     /// What a machine made with it is called.
     var shortName: String { name.components(separatedBy: " (").first ?? name }
@@ -20,19 +43,33 @@ struct Installer: Identifiable, Equatable, Sendable {
     static let all: [Installer] = [
         Installer(name: "Debian (network install)", system: .linux,
                   folder: URL(string: "https://cdimage.debian.org/debian-cd/current/arm64/iso-cd/")!,
-                  pattern: #"debian-[0-9.]+-arm64-netinst\.iso"#, sums: "SHA256SUMS", size: "about 0.7 GB"),
+                  pattern: #"debian-[0-9.]+-arm64-netinst\.iso"#, sums: .sha256("SHA256SUMS"),
+                  size: "about 0.7 GB"),
         Installer(name: "Ubuntu Server 24.04 LTS", system: .linux,
                   folder: URL(string: "https://cdimage.ubuntu.com/releases/24.04/release/")!,
-                  pattern: #"ubuntu-[0-9.]+-live-server-arm64\.iso"#, sums: "SHA256SUMS", size: "about 4 GB"),
+                  pattern: #"ubuntu-[0-9.]+-live-server-arm64\.iso"#, sums: .sha256("SHA256SUMS"),
+                  size: "about 4 GB"),
         Installer(name: "Fedora Server (network install)", system: .linux,
                   folder: URL(string: "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Server/aarch64/iso/")!,
-                  pattern: #"Fedora-Server-netinst-aarch64-[0-9.-]+\.iso"#, sums: #"Fedora-Server-[0-9.-]+-aarch64-CHECKSUM"#,
+                  pattern: #"Fedora-Server-netinst-aarch64-[0-9.-]+\.iso"#,
+                  sums: .sha256(#"Fedora-Server-[0-9.-]+-aarch64-CHECKSUM"#),
                   size: "about 1.4 GB"),
         // Alpine lists each image's checksum in a file of its own, beside it.
         Installer(name: "Alpine Linux (standard)", system: .linux,
                   folder: URL(string: "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/")!,
                   pattern: #"alpine-standard-[0-9.]+-aarch64\.iso"#,
-                  sums: #"alpine-standard-[0-9.]+-aarch64\.iso\.sha256"#, size: "about 0.4 GB"),
+                  sums: .sha256(#"alpine-standard-[0-9.]+-aarch64\.iso\.sha256"#), size: "about 0.4 GB"),
+        // Arch Linux itself is only for x86_64. Archboot, a community project, makes an installer of Arch Linux ARM,
+        // and lists the checksums of its images a folder above them.
+        Installer(name: "Arch Linux ARM (Archboot installer)", system: .linux,
+                  folder: URL(string: "https://release.archboot.com/aarch64/latest/iso/")!,
+                  pattern: #"archboot-[0-9.-]+-aarch64-ARCH-aarch64\.iso"#,
+                  sums: .blake2b(URL(string: "https://release.archboot.com/aarch64/latest/b2sum.txt")!),
+                  size: "about 0.5 GB",
+                  note: String(localized: """
+                      The Arch Linux ARM installer is made by Archboot, a community project, not by the Arch Linux ARM \
+                      team.
+                      """)),
     ]
 
     /// The newest macOS this Mac can run. Where it is comes from Apple's framework rather than a folder's listing, and
@@ -57,20 +94,24 @@ struct Installer: Identifiable, Equatable, Sendable {
     /// The newest file in a folder's listing that matches. Names sort by version, so the last is the newest.
     static func newest(in listing: String, matching pattern: String) -> String? {
         guard let expression = try? Regex(pattern), let hrefs = try? Regex(#"href="([^"]+)""#) else { return nil }
-        let names = listing.matches(of: hrefs).compactMap { $0.output[1].substring.map(String.init) }
+        // Some servers link to a file by its whole path, so only the end of a link is its name.
+        let names = listing.matches(of: hrefs).compactMap {
+            $0.output[1].substring?.split(separator: "/").last.map(String.init)
+        }
         return names.filter { $0.wholeMatch(of: expression) != nil }
             .max { $0.compare($1, options: .numeric) == .orderedAscending }
     }
 
-    /// The checksum of `file` in a list of them: lines of `hash  name` or `hash *name`, or `SHA256 (name) = hash`.
-    static func checksum(of file: String, in sums: String) -> String? {
+    /// The checksum of `file` in a list of them: lines of `hash  name` or `hash *name`, or `SHA256 (name) = hash`,
+    /// with the kind's own `tag` and number of `digits`.
+    static func checksum(of file: String, in sums: String, tag: String = "SHA256", digits: Int = 64) -> String? {
         for line in sums.split(separator: "\n") {
             let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-            if parts.count == 4, parts[0] == "SHA256", parts[1] == "(\(file))", parts[2] == "=", parts[3].count == 64 {
+            if parts.count == 4, parts[0] == tag, parts[1] == "(\(file))", parts[2] == "=", parts[3].count == digits {
                 return String(parts[3]).lowercased()
             }
             if parts.count == 2, parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "*")) == file,
-               parts[0].count == 64 {
+               parts[0].count == digits {
                 return String(parts[0]).lowercased()
             }
         }
@@ -79,10 +120,25 @@ struct Installer: Identifiable, Equatable, Sendable {
 
     /// The SHA-256 of a file, read in pieces.
     static func sha256(of url: URL) throws -> String {
+        var hash = SHA256()
+        try read(url) { hash.update(data: $0) }
+        return hex(hash.finalize())
+    }
+
+    /// The BLAKE2b-512 of a file, read in pieces.
+    static func blake2b(of url: URL) throws -> String {
+        var hash = BLAKE2b()
+        try read(url) { hash.update(data: $0) }
+        return hex(hash.finalize())
+    }
+
+    private static func read(_ url: URL, _ take: (Data) -> Void) throws {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        var hash = SHA256()
-        while let chunk = try file.read(upToCount: 1 << 20), !chunk.isEmpty { hash.update(data: chunk) }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        while let chunk = try file.read(upToCount: 1 << 20), !chunk.isEmpty { take(chunk) }
+    }
+
+    private static func hex(_ digest: some Sequence<UInt8>) -> String {
+        digest.map { String(format: "%02x", $0) }.joined()
     }
 }

@@ -70,6 +70,8 @@ import Testing
     }
     #expect(OnboardingView.primaryTitle(system: .linux, pick: .ubuntu) == "Make an Ubuntu Machine")
     #expect(OnboardingView.primaryTitle(system: .linux, pick: .alpine) == "Make an Alpine Machine")
+    #expect(OnboardingView.primaryTitle(system: .linux, pick: .arch) == "Make an Arch Linux Machine")
+    #expect(Pick.arch.installer?.name.hasPrefix("Arch Linux ARM") == true)
 }
 
 @Test func everySummaryUsesTheRightArticle() {
