@@ -96,6 +96,7 @@ struct SettingsView: View {
             library.welcoming = true
         }
         HelpSettings()
+        UpdateSettings()
     }
 
     @ViewBuilder private var newMachines: some View {

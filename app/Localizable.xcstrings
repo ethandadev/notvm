@@ -34,6 +34,16 @@
     "%@ is not a raw disk image. notvm uses .img, .raw and .ndisk files; other kinds, such as qcow2 or VMDK, have to be converted first." : {
 
     },
+    "%@ of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ of %2$@"
+          }
+        }
+      }
+    },
     "%@ on disk" : {
 
     },
@@ -146,10 +156,16 @@
     "A Zenbook" : {
 
     },
+    "A check asks GitHub for the newest release of notvm: one anonymous request, with nothing else sent. It happens by itself at most once a day, and nothing is installed without your say." : {
+
+    },
     "A disk can only be made bigger." : {
 
     },
     "A disk cannot be made smaller again." : {
+
+    },
+    "A disk is being worked on. Install once that is done, or later." : {
 
     },
     "A disk is still being copied" : {
@@ -189,6 +205,9 @@
 
     },
     "A machine is running" : {
+
+    },
+    "A machine is running. Shut it down to install, or do it later." : {
 
     },
     "A notification while you're using another app." : {
@@ -266,6 +285,12 @@
     "An EliteBook" : {
 
     },
+    "An installer is still downloading. Install once that is done, or later." : {
+
+    },
+    "Another program of this copy of notvm is running, such as a machine started from a terminal. Shut it down to install, or do it later." : {
+
+    },
     "Any" : {
 
     },
@@ -279,6 +304,9 @@
 
     },
     "Apple, actually" : {
+
+    },
+    "Asking GitHub for the newest release. Nothing else is sent." : {
 
     },
     "BIOS" : {
@@ -329,7 +357,31 @@
     "Capture the mouse (for games and old systems)" : {
 
     },
+    "Check Automatically" : {
+
+    },
+    "Check Now" : {
+
+    },
+    "Check for Updates" : {
+
+    },
+    "Check for Updates…" : {
+
+    },
+    "Check for updates automatically" : {
+
+    },
+    "Check for updates automatically?" : {
+
+    },
     "Checking download" : {
+
+    },
+    "Checking for updates…" : {
+
+    },
+    "Checking notvm %@…" : {
 
     },
     "Choose a macOS restore file (.ipsw), or pick macOS under Install to download it. The disk takes up space on the Mac only as the machine fills it." : {
@@ -342,6 +394,9 @@
 
     },
     "Choose…" : {
+
+    },
+    "Close" : {
 
     },
     "Closes the film" : {
@@ -404,6 +459,9 @@
     "Copying %@…" : {
 
     },
+    "Could not check for updates" : {
+
+    },
     "Could not copy the image: %@" : {
 
     },
@@ -435,6 +493,9 @@
 
     },
     "Could not move the disk to the Trash: %@" : {
+
+    },
+    "Could not reach GitHub. %@" : {
 
     },
     "Could not read the list of machines at %@: %@ Changes will not be saved until notvm can read it. Check the file's permissions, then open notvm again." : {
@@ -534,6 +595,9 @@
     "Done" : {
 
     },
+    "Don’t Check" : {
+
+    },
     "Down Arrow" : {
 
     },
@@ -556,6 +620,9 @@
 
     },
     "Downloading %@" : {
+
+    },
+    "Downloading notvm %@…" : {
 
     },
     "Downloads the newest macOS for this Mac. It installs the first time the machine starts, and needs 64 GB of disk." : {
@@ -678,6 +745,18 @@
     "Get…" : {
 
     },
+    "GitHub answered with error %lld." : {
+
+    },
+    "GitHub is not answering more requests from this network for now. Try again later." : {
+
+    },
+    "GitHub sent the request somewhere else, so it was stopped." : {
+
+    },
+    "GitHub’s answer about the newest release could not be read." : {
+
+    },
     "Give unused memory back to the Mac (Linux)" : {
 
     },
@@ -747,7 +826,13 @@
     "Install %@" : {
 
     },
+    "Install and Relaunch" : {
+
+    },
     "Installer image" : {
+
+    },
+    "Installing notvm %@…" : {
 
     },
     "Issues are public. Look through the files first; delete any you would rather not send." : {
@@ -758,6 +843,16 @@
     },
     "It is already running." : {
 
+    },
+    "It needs macOS %@ or newer, and this Mac has macOS %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "It needs macOS %1$@ or newer, and this Mac has macOS %2$@."
+          }
+        }
+      }
     },
     "It starts at a command line. Add a desktop later if you want one." : {
 
@@ -810,7 +905,13 @@
     "Laptop model" : {
 
     },
+    "Last checked %@" : {
+
+    },
     "Last screen of %@" : {
+
+    },
+    "Later" : {
 
     },
     "Leave Running" : {
@@ -868,6 +969,9 @@
 
     },
     "Machines are running" : {
+
+    },
+    "Machines are running. Shut them down to install, or do it later." : {
 
     },
     "Made to try an image: deleted, disk and all, when it powers off. Turning this off keeps the machine, but not what was done before its next start." : {
@@ -928,6 +1032,9 @@
 
     },
     "Making disk…" : {
+
+    },
+    "Making sure it is signed by notvm’s developer and notarized by Apple." : {
 
     },
     "Making the report. Reading the Mac's log can take half a minute." : {
@@ -1029,6 +1136,9 @@
     "Not Now" : {
 
     },
+    "Not checked yet" : {
+
+    },
     "Notes" : {
 
     },
@@ -1050,6 +1160,9 @@
     "On an M3 Max, an idle machine comes back in 0.4 seconds." : {
 
     },
+    "Once a day at most, notvm would ask GitHub for its newest release. It is one anonymous request, and nothing else is sent. Nothing is installed without your say." : {
+
+    },
     "Open %@" : {
 
     },
@@ -1060,6 +1173,9 @@
 
     },
     "Open Privacy Settings" : {
+
+    },
+    "Open Release Page" : {
 
     },
     "Open System Settings…" : {
@@ -1155,6 +1271,9 @@
     "Quit notvm" : {
 
     },
+    "Quit notvm and open it again to use it." : {
+
+    },
     "Quitting now can leave a copy that is not listed, or a machine that is half restored." : {
 
     },
@@ -1167,7 +1286,16 @@
     "Records a new shortcut. Escape cancels." : {
 
     },
+    "Relaunch Now" : {
+
+    },
     "Release Notes" : {
+
+    },
+    "Release notes" : {
+
+    },
+    "Released %@." : {
 
     },
     "Remove" : {
@@ -1186,6 +1314,9 @@
 
     },
     "Rename graphics card" : {
+
+    },
+    "Replacing notvm in %@ would need an administrator’s password, which notvm does not ask for. The release page has the latest version." : {
 
     },
     "Report" : {
@@ -1387,10 +1518,16 @@
     "Skip" : {
 
     },
+    "Skip This Version" : {
+
+    },
     "Snapshots" : {
 
     },
     "So a long install isn't cut short." : {
+
+    },
+    "Software Update" : {
 
     },
     "Something went wrong" : {
@@ -1522,10 +1659,46 @@
     "The debug log adds what notvm does to each machine's log, from its next start. Nothing is sent anywhere." : {
 
     },
+    "The disk image could not be opened. %@" : {
+
+    },
+    "The disk image does not hold notvm, so nothing was installed." : {
+
+    },
     "The disk image stays where it is." : {
 
     },
+    "The download does not match the release’s checksum. Try again." : {
+
+    },
+    "The download failed. %@" : {
+
+    },
+    "The download is a different app, so it was not installed." : {
+
+    },
+    "The download is a different version from the release, so it was not installed." : {
+
+    },
+    "The download is not newer than this copy, so it was not installed." : {
+
+    },
+    "The download is not signed with a Developer ID, so it was not installed." : {
+
+    },
+    "The download is not signed, so it was not installed." : {
+
+    },
+    "The download is not the size the release says. Try again." : {
+
+    },
+    "The download is signed by a different developer, so it was not installed." : {
+
+    },
     "The download was damaged, so it was deleted. Try again." : {
+
+    },
+    "The download’s signature does not hold, so it was not installed. %@" : {
 
     },
     "The folder is shared over the network, which this machine has none of." : {
@@ -1568,6 +1741,9 @@
     "The machine's log" : {
 
     },
+    "The newest release has no disk image to install from." : {
+
+    },
     "The notvm film" : {
 
     },
@@ -1583,10 +1759,16 @@
     "The screen as it was last seen" : {
 
     },
+    "The update was not installed" : {
+
+    },
     "The whole display and keyboard go to the machine. %@ gets out." : {
 
     },
     "Then tell the system inside to use the room (for example with its disk tool)." : {
+
+    },
+    "There is no release of notvm to compare with." : {
 
     },
     "There isn't one" : {
@@ -1599,6 +1781,12 @@
 
     },
     "This cannot be undone." : {
+
+    },
+    "This copy of notvm does not say which version it is." : {
+
+    },
+    "This copy of notvm is a development build, so it does not replace itself. The release page has the latest version." : {
 
     },
     "This disk is kept on top of another image, which would be left behind. Duplicate the machine with “notvm img convert” first." : {
@@ -1671,6 +1859,9 @@
 
     },
     "Up Arrow" : {
+
+    },
+    "Updates" : {
 
     },
     "Upload limit" : {
@@ -1751,7 +1942,13 @@
     "Work that is not saved is lost, as on a real computer." : {
 
     },
+    "You can change this in Settings." : {
+
+    },
     "You choose each part yourself. For other ARM64 systems, and not tested." : {
+
+    },
+    "You have notvm %@." : {
 
     },
     "Zenbook" : {
@@ -1775,6 +1972,12 @@
     "macOS crash reports for notvm" : {
 
     },
+    "macOS does not accept the download as notarized by Apple, so it was not installed." : {
+
+    },
+    "macOS is running notvm from a temporary copy. Move notvm to the Applications folder and open it from there to update it." : {
+
+    },
     "macOS log lines about notvm (last hour)" : {
 
     },
@@ -1787,10 +1990,44 @@
     "notvm" : {
 
     },
+    "notvm %@ is available" : {
+
+    },
+    "notvm %@ is installed" : {
+
+    },
+    "notvm %@ is the newest version." : {
+
+    },
+    "notvm %@ needs macOS %@ or newer, and this Mac has macOS %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "notvm %1$@ needs macOS %2$@ or newer, and this Mac has macOS %3$@."
+          }
+        }
+      }
+    },
+    "notvm could not be replaced, and is as it was. %@" : {
+
+    },
+    "notvm could not be replaced, and the old copy could not be put back. It is at %@." : {
+
+    },
+    "notvm is on a disk that cannot be written to, such as its disk image. Copy it to the Applications folder to update it." : {
+
+    },
     "notvm is still open" : {
 
     },
+    "notvm is up to date" : {
+
+    },
     "notvm on GitHub" : {
+
+    },
+    "notvm opens again when it is done." : {
 
     },
     "notvm version" : {

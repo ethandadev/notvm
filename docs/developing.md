@@ -39,6 +39,27 @@ What goes wrong in the app is also in the Mac's log:
 `--verbose` adds notvm's own debug lines to a machine's log. The app's words are all in
 `app/Localizable.xcstrings`, ready to be translated; run `./scripts/make-strings.sh` after changing any.
 
+## Updating
+
+The app updates itself from this repository's newest GitHub release (`app/Sources/Notvm/Update*.swift`). For it to take
+one, the release needs:
+
+- a tag `v<version>`, the version being `CFBundleShortVersionString` in `app/Info.plist` and higher than the copies it
+  is to update (drafts and prereleases are never offered);
+- an asset named `notvm-<version>.dmg`, with `notvm.app` at its top level, made with `SIGN_IDENTITY` and
+  `NOTARY_PROFILE` set, as above;
+- the Developer ID team of the copies being updated. A change of team ends updates for everyone already installed.
+
+The release's notes are shown in the app, as markdown without pictures or HTML. The Homebrew cask should say
+`auto_updates true`, so that `brew upgrade` leaves an app that updates itself to do so.
+
+A build without a Developer ID does not replace itself. To test against a published release, download its image and
+name it:
+
+```sh
+NOTVM_UPDATE_DMG=~/Downloads/notvm-0.5.0.dmg swift test --package-path app
+```
+
 ## Project layout
 
 ```

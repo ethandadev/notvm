@@ -24,9 +24,11 @@ struct NotvmApp: App {
             SidebarCommands()
             MachineCommands(library: library)
             HelpCommands(library: library)
+            UpdateCommands()
         }
 
         SwiftUI.Settings { SettingsView().environment(library) }
+        UpdateScene(library: library)
 
         MenuBarExtra("notvm", systemImage: "notequal", isInserted: $menuBar) {
             MenuBarMenu().environment(library)
@@ -70,6 +72,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // An update partway is stopped, or seen through, before anything else is asked.
+        if Updater.shared.holdQuit(ask: { self.applicationShouldTerminate(sender) },
+                                   reply: { sender.reply(toApplicationShouldTerminate: $0) }) { return .terminateLater }
         guard let library else { return .terminateNow }
         let copying = !library.busy.isEmpty || !library.working.isEmpty
         if copying || !library.downloads.active.isEmpty {
@@ -387,6 +392,7 @@ struct ContentView: View {
         }
         .sheet(item: $library.reporting) { ReportView(request: $0) }
         .modifier(Warnings())
+        .modifier(UpdatePrompts())
     }
 }
 
