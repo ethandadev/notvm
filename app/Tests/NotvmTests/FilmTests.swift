@@ -21,6 +21,16 @@ import Testing
 /// A film that is not there, so that a test which plays it is not heard.
 private let silent = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("no-film-\(UUID().uuidString).mp4")
 
+/// Half a minute of silence, for a test that needs the film truly playing.
+private func silence() throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("silence-\(UUID().uuidString).wav")
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 240_000))
+    buffer.frameLength = buffer.frameCapacity
+    try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+    return url
+}
+
 @Test @MainActor func theFilmHasAPlayerOnlyWhileItShows() throws {
     let screening = FilmScreening()
     #expect(screening.player == nil)
@@ -69,6 +79,38 @@ private let silent = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathC
     }
 
     private func settle() async throws { try await Task.sleep(for: .milliseconds(1200)) }
+
+    @Test func theFilmStopsWhenItsWindowCloses() async throws {
+        let film = try silence()
+        defer { try? FileManager.default.removeItem(at: film) }
+        let suite = "notvm-film-\(UUID().uuidString)"
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+                                     with: NSNumber(value: true), with: "AXEnhancedUserInterface")
+        let hosting = NSHostingView(rootView: OnboardingView(film: film)
+            .environment(Library())
+            .defaultAppStorage(store))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 540), styleMask: [.titled, .closable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer { window.contentView = NSView() }
+        hosting.layoutSubtreeIfNeeded()
+        try await settle()
+
+        #expect(press("Watch the Film", in: hosting))
+        try await settle()
+        let player = try #require(players(in: hosting).first?.player)
+        #expect(player.rate == 1)
+        // Another window closing is nothing to the film.
+        let other = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        other.close()
+        #expect(player.rate == 1)
+        window.close()
+        #expect(player.rate == 0, "the film played on after its window closed")
+    }
 
     @Test func escapeClosesTheFilmAndNotTheWelcome() async throws {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("film-\(UUID().uuidString)")

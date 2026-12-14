@@ -88,12 +88,32 @@ struct FilmScreen: View {
     }
 }
 
+/// Pauses when its window closes, or the window its sheet hangs from. A window that closes does not take the views in
+/// it away, so nothing else would stop the film, which would be heard with nowhere to be seen.
+private final class FilmView: AVPlayerView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+        if window != nil {
+            center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification,
+                               object: nil)
+        }
+    }
+
+    @objc private func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow,
+              closing === window || closing === window?.sheetParent else { return }
+        player?.pause()
+    }
+}
+
 /// AVKit's own player and controls.
 private struct FilmPlayerView: NSViewRepresentable {
     let player: AVPlayer?
 
     func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
+        let view = FilmView()
         view.controlsStyle = .inline
         view.allowsPictureInPicturePlayback = false
         view.appearance = NSAppearance(named: .darkAqua)
