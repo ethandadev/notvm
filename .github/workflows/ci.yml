@@ -32,13 +32,17 @@ jobs:
       # A hung test prints nothing and never ends, so after three minutes this says where every thread is waiting.
       - name: Test
         run: |
-          (swift test --skip-build --package-path app > test.log 2>&1; echo $? > test.status) &
-          for i in $(seq 36); do [ -f test.status ] && break; sleep 5; done
-          if [ ! -f test.status ]; then
+          set +e # a failing run has to get as far as printing what failed
+          swift test --skip-build --package-path app > test.log 2>&1 &
+          tests=$!
+          for i in $(seq 60); do kill -0 $tests 2>/dev/null || break; sleep 5; done
+          if kill -0 $tests 2>/dev/null; then
+            echo "::error::the tests did not end in five minutes"
             ps -axo pid,ppid,stat,etime,command | grep -iE "swift|notvm|xctest|hdiutil|/usr/bin/log" | grep -v grep
             for p in $(pgrep -f "swiftpm-testing|xctest"); do sample $p 3 -file sample.txt > /dev/null; cat sample.txt; done
             cat test.log
-            pkill -f swiftpm-testing; exit 1
+            pkill -f swiftpm-testing; kill $tests; exit 1
           fi
-          cat test.log; exit $(cat test.status)
+          wait $tests; status=$?
+          cat test.log; exit $status
       - run: ./scripts/build-app.sh --dmg
