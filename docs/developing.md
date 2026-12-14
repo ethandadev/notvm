@@ -22,9 +22,11 @@ All its options: [Command line](command-line.md).
 ./scripts/build-app.sh && open build/notvm.app
 ```
 
-`./scripts/build-app.sh --dmg` also makes `build/notvm.dmg`, to drag the app into Applications from. The app carries
-notvm, the firmware and the libraries for the TPM, USB passthrough and 3D inside it, so it needs nothing else (building
-it takes `brew install libtpms libusb virglrenderer`; their licences are in the app and in `NOTICE.md`).
+`./scripts/build-app.sh --dmg` also makes `build/notvm.dmg`, to drag the app into Applications from;
+`scripts/make-dmg.sh` lays out its window, without opening the Finder, behind the picture that
+`scripts/dmg-background.swift` draws. The app carries notvm, the firmware and the libraries for the TPM, USB
+passthrough and 3D inside it, so it needs nothing else (building it takes `brew install libtpms libusb virglrenderer`;
+their licences are in the app and in `NOTICE.md`).
 
 has to be installed inside them. Needs macOS 26 and Xcode. The app is signed only for the Mac that built it: on
 another, macOS will refuse it until it is allowed in Privacy & Security. With a Developer ID (a paid Apple developer

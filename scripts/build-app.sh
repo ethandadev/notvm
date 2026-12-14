@@ -149,12 +149,8 @@ sign "" app/App.entitlements "$APP"
 echo "built $APP"
 # `--dmg` also makes a disk image to install from.
 if [ "$1" = --dmg ]; then
-    rm -rf build/dmg build/notvm.dmg
-    mkdir -p build/dmg
-    cp -R "$APP" build/dmg/
-    ln -s /Applications build/dmg/Applications
-    hdiutil create -quiet -volname notvm -srcfolder build/dmg -format UDZO build/notvm.dmg
-    rm -rf build/dmg
+    rm -f build/notvm.dmg
+    ./scripts/make-dmg.sh "$APP" build/notvm.dmg
     echo "built build/notvm.dmg"
     if [ "$IDENTITY" != - ]; then
         codesign --force --sign "$IDENTITY" --timestamp build/notvm.dmg
