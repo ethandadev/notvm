@@ -182,7 +182,9 @@ With `--stealth` the network is instead a unique local one drawn for each machin
 TCP and UDP to IPv6 addresses go out through the Mac, if the Mac has IPv6; if not, connections are refused at once.
 Over IPv6 the guest cannot reach the Mac itself: not its loopback (`::1`, `::ffff:127.0.0.1`), its link-local
 addresses, any other address the Mac has (its addresses on your network included), or anything at `fd00:a::2` but
-names. Over IPv4, `10.0.2.2` still reaches the Mac's loopback. Since the address is a private one, programs still
+names. Over IPv4 the same holds (loopback, `0.x.x.x`, link-local and the Mac's own addresses are out of reach), and
+`10.0.2.2` reaches only the folder, helper and printing services it serves, and the Mac's loopback ports named with
+`--host-port <port>` (repeat it for more), so a server on your Mac is at `10.0.2.2:<port>` only when you say so. Since the address is a private one, programs still
 prefer IPv4 for addresses on the internet; `curl -6` and the like use IPv6.
 
 Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
@@ -486,6 +488,10 @@ it in `~/Library/Logs/notvm/machines`. Help ▸ Show Logs Folder opens `~/Librar
 
 `--gdb <port>` lets GDB or LLDB debug the guest over GDB's remote protocol, on 127.0.0.1 only. Add `--gdb-wait` to
 hold the processors at power-on until a debugger lets them go, for the firmware or early boot.
+
+The guest itself cannot reach the port (the NAT refuses the Mac's loopback), but any program on your Mac can, and a
+debugger can read and write everything in the machine. `--gdb <path>`, a path with a slash in it, listens on a Unix
+socket there instead, which only your user can open (`gdb -ex 'target remote | socat - UNIX-CONNECT:<path>'`).
 
 ```sh
 NOTVM_ARGS="--gdb 1234" ./scripts/run-uefi.sh

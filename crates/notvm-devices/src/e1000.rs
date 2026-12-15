@@ -125,6 +125,10 @@ const RX_BATCH: usize = 64;
 /// The most bytes gathered for one transmitted frame.
 const MAX_TX: usize = 256 << 10;
 
+/// The most bytes of frames collected in one turn at the ring. A guest can make a ring of sixty thousand long
+/// descriptors with one write; the rest is taken on the next turn, after these have gone to the network.
+const TX_PASS: usize = 4 << 20;
+
 /// What a received frame's status says has been verified: for TCP over IPv4, which the NAT makes itself and so
 /// makes right, both checksums, as a real card would find them.
 fn checksums_checked(frame: &[u8]) -> u8 {
@@ -273,7 +277,12 @@ impl State {
         let (mut head, tail) = (self.reg(TDH), self.reg(TDT));
         let mut cur: Vec<u8> = Vec::new();
         let mut any_rs = false;
+        let mut taken = 0usize;
         while head != tail {
+            // Enough for this turn, and no frame half gathered: TDH stays here for the next turn to go on from.
+            if taken >= TX_PASS && cur.is_empty() {
+                break;
+            }
             let da = base.wrapping_add(head as u64 * 16);
             if !self.ram.contains(da, 16) {
                 break;
@@ -294,6 +303,7 @@ impl State {
                     let mut b = vec![0u8; len];
                     self.ram.read(addr, &mut b);
                     cur.extend_from_slice(&b);
+                    taken += len;
                 }
             }
             if cmd & 0x01 != 0 && !is_ctx {
@@ -536,6 +546,7 @@ impl E1000 {
             return;
         }
         let mut frames = Vec::new();
+        let mut more = false;
         {
             let mut st = self.sh.st.lock().unwrap();
             match o {
@@ -567,6 +578,7 @@ impl E1000 {
                 TDT => {
                     st.set_reg(TDT, v);
                     frames = st.process_tx();
+                    more = st.reg(TDH) != st.reg(TDT);
                 }
                 RCTL => {
                     st.set_reg(RCTL, v);
@@ -577,6 +589,18 @@ impl E1000 {
         }
         for f in frames {
             self.nat.from_guest(&f);
+        }
+        // What one turn left in the ring goes on, a turn at a time, each out of memory before the next.
+        while more {
+            let frames = {
+                let mut st = self.sh.st.lock().unwrap();
+                let frames = st.process_tx();
+                more = !frames.is_empty() && st.reg(TDH) != st.reg(TDT);
+                frames
+            };
+            for f in frames {
+                self.nat.from_guest(&f);
+            }
         }
     }
 }
@@ -651,6 +675,53 @@ mod tests {
                 st.eeprom.write(rng.value() as u32);
             }
         }
+    }
+
+    /// One write of the tail over a ring of long descriptors must not gather the whole ring at once.
+    #[test]
+    fn a_ring_of_long_frames_is_taken_a_turn_at_a_time() {
+        use crate::fuzz::BASE;
+        let mac = [0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e];
+        let ram = Arc::new(GuestRam::new(BASE, 2 << 20));
+        let count = 65528u32;
+        let data = BASE + (1 << 20) + (512 << 10);
+        for i in 0..count as u64 {
+            let mut d = [0u8; 16];
+            d[0..8].copy_from_slice(&data.to_le_bytes());
+            // Extended data descriptor: DEXT, type 1, 256 KiB long, EOP.
+            let dw2 = (0x21u32 << 24) | (1 << 20) | (MAX_TX as u32);
+            d[8..12].copy_from_slice(&dw2.to_le_bytes());
+            ram.write(BASE + i * 16, &d);
+        }
+        let mut st = State {
+            ram,
+            intid: 40,
+            mac,
+            regs: vec![0; 0x20000 / 4],
+            phy: [0; 32],
+            eeprom: Eeprom::new(mac),
+            icr: 0,
+            ims: 0,
+            irq_level: false,
+            frozen: false,
+            unplugged: false,
+        };
+        st.set_reg(TDBAL, BASE as u32);
+        st.set_reg(TDBAH, (BASE >> 32) as u32);
+        st.set_reg(TDLEN, count * 16);
+        st.set_reg(TDT, count - 1);
+        let mut turns = 0;
+        let mut total = 0;
+        while st.reg(TDH) != st.reg(TDT) {
+            let frames = st.process_tx();
+            let bytes: usize = frames.iter().map(Vec::len).sum();
+            assert!(bytes <= TX_PASS + MAX_TX, "a turn gathered {bytes} bytes");
+            assert!(bytes > 0);
+            total += bytes;
+            turns += 1;
+        }
+        assert!(turns > 1000);
+        assert_eq!(total, (count as usize - 1) * MAX_TX);
     }
 
     #[test]

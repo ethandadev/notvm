@@ -14,7 +14,10 @@ use std::path::Path;
 /// The most a single WRITE carries.
 pub const MAX_WRITE: usize = 1 << 20;
 
-const ROOT: u64 = 1;
+pub(super) const ROOT: u64 = 1;
+/// The most files and directories the guest may have open at once. Each file is a descriptor of this process, which
+/// has few of them, and each directory a listing.
+pub(super) const MAX_HANDLES: usize = 4096;
 /// The guest user and group that the shared files appear to belong to: the first ordinary one of a Linux system.
 const GUEST_ID: u32 = 1000;
 /// How long the guest may go on believing what it was told, in seconds. The Mac changes files too.
@@ -267,6 +270,8 @@ impl Server {
             6 => {
                 let (new, rest) = name(body)?;
                 let end = rest.iter().position(|&c| c == 0).ok_or(EINVAL)?;
+                let depth = self.depth(node)?;
+                keeps_inside(&rest[..end], depth)?;
                 let (dir, target) = (self.directory(node)?, c_string(&rest[..end])?);
                 // SAFETY: both are C strings, and `dir` is open.
                 check(unsafe { libc::symlinkat(target.as_ptr(), dir.as_raw_fd(), c_string(new)?.as_ptr()) })?;
@@ -313,6 +318,7 @@ impl Server {
                 self.lookup(node, new)
             }
             14 => {
+                self.room_for_handle()?;
                 let file = self.open(node, le32(body, 0))?;
                 Ok(self.opened(Handle::File(file, node, le32(body, 0))))
             }
@@ -359,11 +365,13 @@ impl Server {
                 Ok(out)
             }
             27 => {
+                self.room_for_handle()?;
                 let entries = self.entries(node)?;
                 Ok(self.opened(Handle::Dir(entries)))
             }
             28 => self.readdir(node, le64(body, 0), le64(body, 8), (le32(body, 16) as usize).min(room)),
             35 => {
+                self.room_for_handle()?;
                 let new = name(body.get(16..).ok_or(EINVAL)?)?.0;
                 let (flags, mode) = (le32(body, 0), le32(body, 4));
                 let dir = self.directory(node)?;
@@ -397,6 +405,20 @@ impl Server {
             // Extended attributes, locks and the rest: the guest does without.
             _ => Err(Errno(LINUX_ENOSYS)),
         }
+    }
+
+    /// How many names lie between the folder and directory node `id`.
+    fn depth(&self, id: u64) -> std::result::Result<usize, Errno> {
+        let (mut depth, mut at) = (0, id);
+        while at != ROOT {
+            let node = self.nodes.get(&at).filter(|n| !n.deleted).ok_or(ENOENT)?;
+            at = node.parent;
+            depth += 1;
+            if depth > 1024 {
+                return Err(Errno(LINUX_ELOOP));
+            }
+        }
+        Ok(depth)
     }
 
     /// The directory node `id` names, opened.
@@ -472,7 +494,7 @@ impl Server {
                 self.names.remove(&key);
             }
             if let Some(parent) = self.nodes.get_mut(&node.parent) {
-                parent.children -= 1;
+                parent.children = parent.children.saturating_sub(1);
             }
             id = node.parent;
         }
@@ -540,7 +562,7 @@ impl Server {
             p.children += 1;
         }
         if let Some(p) = self.nodes.get_mut(&old) {
-            p.children -= 1;
+            p.children = p.children.saturating_sub(1);
             self.drop_unused(old);
         }
     }
@@ -550,6 +572,14 @@ impl Server {
             Some(Handle::File(file, ..)) => Ok(file),
             _ => Err(EBADF),
         }
+    }
+
+    /// Whether one more handle may be opened.
+    fn room_for_handle(&self) -> std::result::Result<(), Errno> {
+        if self.handles.len() >= MAX_HANDLES {
+            return Err(Errno(libc::EMFILE));
+        }
+        Ok(())
     }
 
     fn opened(&mut self, handle: Handle) -> Vec<u8> {
@@ -721,7 +751,9 @@ impl Server {
     /// As many `struct fuse_dirent`s as fit in `size`, from the one numbered `offset`.
     fn readdir(&mut self, node: u64, handle: u64, offset: u64, size: usize) -> Reply {
         // Reading from the start again shows what is there now.
-        if offset == 0 {
+        // Only of a directory that was opened: a number the guest chose is not made into a handle, and a file's is
+        // not taken from it.
+        if offset == 0 && matches!(self.handles.get(&handle), Some(Handle::Dir(_))) {
             let fresh = self.entries(node)?;
             self.handles.insert(handle, Handle::Dir(fresh));
         }
@@ -752,6 +784,29 @@ fn raise_file_limit() {
             libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
         }
     }
+}
+
+/// Whether a link made `depth` names below the folder, to `target`, leads nowhere outside it: not to an absolute
+/// path, nor up past the folder. What follows such a link on the Mac, a program of its own, would leave the folder.
+fn keeps_inside(target: &[u8], depth: usize) -> std::result::Result<(), Errno> {
+    if target.is_empty() {
+        return Err(EINVAL);
+    }
+    if target.starts_with(b"/") {
+        return Err(Errno(libc::EPERM));
+    }
+    let mut depth = depth as i64;
+    for part in target.split(|&c| c == b'/') {
+        match part {
+            b"" | b"." => {}
+            b".." => depth -= 1,
+            _ => depth += 1,
+        }
+        if depth < 0 {
+            return Err(Errno(libc::EPERM));
+        }
+    }
+    Ok(())
 }
 
 /// The permissions of a new file: what the guest asked for, and always readable and writable by its owner, who
@@ -899,6 +954,34 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_state_whose_counts_do_not_add_up_is_refused() {
+        use crate::virtio::Persist;
+        use notvm_core::state::{Reader, Writer};
+        let dir = scratch("counts");
+        let saved = |change: &dyn Fn(&mut Server)| {
+            let _ = std::fs::remove_dir_all(dir.join("share/sub"));
+            let mut s = Server::new(&dir.join("share"), false).unwrap();
+            let (_, made) = ask(&mut s, 9, ROOT, &named(Bytes::default().u32(0o755).u32(0), "sub"));
+            let sub = le64(&made, 0);
+            ask(&mut s, 35, sub, &named(Bytes::default().u32(2).u32(0o644).u64(0), "f"));
+            change(&mut s);
+            let mut w = Writer::default();
+            s.save(&mut w).unwrap();
+            let mut to = Server::new(&dir.join("share"), false).unwrap();
+            to.restore(&mut Reader::new(&w.0))
+        };
+        assert!(saved(&|_| {}).is_ok());
+        // `sub` has one child, which the next removal would take away from zero.
+        assert!(saved(&|s| s.nodes.get_mut(&2).unwrap().children = 0).is_err());
+        assert!(saved(&|s| s.nodes.get_mut(&2).unwrap().children = 7).is_err());
+        // A parent that is not there, a node that is its own parent, one numbered past the next.
+        assert!(saved(&|s| s.nodes.get_mut(&3).unwrap().parent = 99).is_err());
+        assert!(saved(&|s| s.nodes.get_mut(&2).unwrap().parent = 2).is_err());
+        assert!(saved(&|s| s.next_node = 3).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn nothing_outside_the_folder_can_be_reached() {
         let dir = scratch("escape");
         std::os::unix::fs::symlink("..", dir.join("share/up")).unwrap();
@@ -915,6 +998,73 @@ mod tests {
         let link = le64(&ask(&mut s, 1, ROOT, &named(Bytes::default(), "link")).1, 0);
         assert_eq!(ask(&mut s, 14, link, &[0; 8]).0, -LINUX_ELOOP);
         assert_eq!(ask(&mut s, 5, link, &[]).1, b"../secret");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// SYMLINK: the new name, then where it points.
+    fn symlink(server: &mut Server, dir: u64, new: &str, target: &str) -> i32 {
+        let mut body = named(Bytes::default(), new);
+        body.extend_from_slice(target.as_bytes());
+        body.push(0);
+        ask(server, 6, dir, &body).0
+    }
+
+    #[test]
+    fn a_link_may_not_point_outside_the_folder() {
+        let dir = scratch("links");
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        for ok in ["a", "./a/b", "a/../b"] {
+            assert_eq!(symlink(&mut s, ROOT, "ok", ok), 0, "{ok}");
+            assert_eq!(ask(&mut s, 10, ROOT, &named(Bytes::default(), "ok")).0, 0);
+        }
+        for bad in ["/etc/passwd", "/", "..", "../secret", "a/../../secret", "./.."] {
+            assert_eq!(symlink(&mut s, ROOT, "bad", bad), -libc::EPERM, "{bad}");
+            assert!(!dir.join("share/bad").exists() && std::fs::symlink_metadata(dir.join("share/bad")).is_err());
+        }
+        assert_eq!(symlink(&mut s, ROOT, "empty", ""), -libc::EINVAL);
+        // Below the top, one step up is still inside.
+        let (_, sub) = ask(&mut s, 9, ROOT, &named(Bytes::default().u32(0o755).u32(0), "sub"));
+        let sub = le64(&sub, 0);
+        assert_eq!(symlink(&mut s, sub, "up", "../a"), 0);
+        assert_eq!(symlink(&mut s, sub, "out", "../../secret"), -libc::EPERM);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_handle_the_guest_names_is_not_made_or_taken() {
+        let dir = scratch("handles");
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        let (_, made) = ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), "f"));
+        let (file, handle) = (le64(&made, 0), le64(&made, 128));
+        let read_dir =
+            |s: &mut Server, handle: u64| ask(s, 28, ROOT, &Bytes::default().u64(handle).u64(0).u32(4096).u32(0).0).0;
+        // Reading a directory from the start with a file's handle, or one that is not open, opens nothing.
+        assert_eq!(read_dir(&mut s, handle), -libc::EBADF);
+        assert_eq!(read_dir(&mut s, 999_999), -libc::EBADF);
+        assert_eq!(s.handles.len(), 1);
+        assert!(matches!(s.handles.get(&handle), Some(Handle::File(..))));
+        let mut write = Bytes::default().u64(handle).u64(0).u32(2).u32(0).u64(0).u64(0).0;
+        write.extend_from_slice(b"ok");
+        assert_eq!(ask(&mut s, 16, file, &write).0, 0, "the file is still open");
+        // A directory that is open is read again from the start.
+        let (_, opened) = ask(&mut s, 27, ROOT, &[0; 8]);
+        assert_eq!(read_dir(&mut s, le64(&opened, 0)), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_guest_may_hold_only_so_many_handles() {
+        let dir = scratch("many-handles");
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        for _ in 0..MAX_HANDLES {
+            assert_eq!(ask(&mut s, 27, ROOT, &[0; 8]).0, 0);
+        }
+        assert_eq!(ask(&mut s, 27, ROOT, &[0; 8]).0, -libc::EMFILE);
+        assert_eq!(ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), "f")).0, -libc::EMFILE);
+        assert!(!dir.join("share/f").exists());
+        // Releasing one makes room.
+        assert_eq!(ask(&mut s, 29, ROOT, &Bytes::default().u64(1).0).0, 0);
+        assert_eq!(ask(&mut s, 27, ROOT, &[0; 8]).0, 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

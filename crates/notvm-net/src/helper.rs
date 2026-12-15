@@ -13,7 +13,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -30,6 +30,8 @@ const MOST_ALL: u64 = 16 << 30;
 const GONE: Duration = Duration::from_secs(10);
 /// The most a notification may say, and how often the guest may show one on the Mac.
 const MOST_NOTICE: u64 = 4096;
+/// The most connections served at once: each has a thread, and the guest may open as many as it likes.
+const CONNECTIONS: usize = 32;
 const NOTICE_EVERY: Duration = Duration::from_secs(2);
 
 /// The Mac's clipboard and notifications, or in tests something standing in for them.
@@ -221,6 +223,8 @@ struct Served {
     /// Where files from the guest are put, and how much has come.
     downloads: PathBuf,
     received: AtomicU64,
+    /// How many connections are being served.
+    connections: AtomicUsize,
 }
 
 struct Waiting {
@@ -252,18 +256,28 @@ impl Helper {
             noticed: Mutex::default(),
             downloads,
             received: AtomicU64::new(0),
+            connections: AtomicUsize::new(0),
         });
         let all = served.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                // Past the most, the connection is closed, which a client that wants one tries again.
+                if all.connections.fetch_add(1, Ordering::AcqRel) >= CONNECTIONS {
+                    all.connections.fetch_sub(1, Ordering::AcqRel);
+                    continue;
+                }
                 let served = all.clone();
-                std::thread::spawn(move || {
+                let started = std::thread::Builder::new().name("helper".into()).spawn(move || {
                     let port = stream.peer_addr().map(|a| a.port());
                     let _ = served.answer(stream);
                     if let Ok(port) = port {
                         served.ours.lock().unwrap().remove(&port);
                     }
+                    served.connections.fetch_sub(1, Ordering::AcqRel);
                 });
+                if started.is_err() {
+                    all.connections.fetch_sub(1, Ordering::AcqRel);
+                }
             }
         });
         Ok(Helper { served, address })
@@ -621,6 +635,22 @@ mod tests {
             *self.0.lock().unwrap() = png.to_vec();
             png.len() as i64
         }
+    }
+
+    #[test]
+    fn connections_past_the_most_are_closed() {
+        let helper =
+            Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(Kept::default()), std::env::temp_dir()).unwrap();
+        // Connections that say nothing hold their places.
+        let held: Vec<TcpStream> = (0..CONNECTIONS).map(|_| TcpStream::connect(helper.address()).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(300));
+        for _ in 0..5 {
+            let mut over = TcpStream::connect(helper.address()).unwrap();
+            over.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            // Closed by the server, not left waiting: end of stream, not a timeout.
+            assert_eq!(over.read(&mut [0u8; 8]).unwrap_or(usize::MAX), 0);
+        }
+        drop(held);
     }
 
     /// The Mac's own pasteboard, a private one of it: run with `--ignored`, since it needs a login session.

@@ -14,8 +14,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const PAGE: u64 = 4096;
 const LBA: u64 = 512;
 const MAX_QUEUES: usize = 16; // including the admin queue (id 0)
+/// The most entries a queue has: the admin queues' size is a twelve-bit number, and one more.
+const MAX_QUEUE_ENTRIES: u32 = 4096;
 const MDTS: u8 = 8; // max transfer 2^8 * 4 KiB = 1 MiB: fewer commands for big transfers
-                    // Where the MSI-X table and its pending bits sit in BAR 0, clear of the doorbells; one vector per queue.
+const MAX_TRANSFER: usize = (PAGE as usize) << MDTS;
+// Where the MSI-X table and its pending bits sit in BAR 0, clear of the doorbells; one vector per queue.
 const MSIX_TABLE: u64 = 0x2000;
 const MSIX_PENDING: u64 = 0x3000;
 
@@ -451,6 +454,10 @@ impl Nvme {
                     return (0, SC_LBA_RANGE, 0);
                 }
                 let len = (nlb * LBA) as usize;
+                // The most the controller said it would take in one command, which is all that is made room for.
+                if len > MAX_TRANSFER {
+                    return (0, SC_INVALID_FIELD, 0);
+                }
                 let (prp1, prp2) = (Self::qw(cmd, 6), Self::qw(cmd, 8));
                 if op == 0x02 {
                     let mut buf = vec![0u8; len];
@@ -613,6 +620,16 @@ impl PciFunction for Nvme {
         if self.sqs.iter().any(|sq| sq.cqid as usize >= MAX_QUEUES) {
             return Err(damaged());
         }
+        // A queue that is in use has a size, and its places lie inside it: the commands are taken by them, and a
+        // queue of no size, or with its head past the end, would never stop or divide by nothing.
+        let sound = |active: bool, size: u32, head: u32, tail: u32| {
+            !active || ((1..=MAX_QUEUE_ENTRIES).contains(&size) && head < size && tail < size)
+        };
+        if self.sqs.iter().any(|q| !sound(q.active, q.size, q.head, q.tail))
+            || self.cqs.iter().any(|q| !sound(q.active, q.size, q.head, q.tail))
+        {
+            return Err(damaged());
+        }
         self.posted = r.u16()?;
         self.line.restore(r.bool()?);
         self.msix.restore(r)
@@ -747,6 +764,57 @@ mod tests {
         assert!(back[256 << 10..768 << 10].iter().all(|&b| b == 0));
         assert!(back[768 << 10..].iter().all(|&b| b == 0xab));
         std::fs::remove_file(&path).unwrap();
+    }
+
+    fn small_nvme(name: &str) -> Nvme {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-{name}-{}", std::process::id()));
+        let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let n = Nvme::new(ram, disk, 40, |_, _| (), "model", "serial", 64 << 20).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        n
+    }
+
+    #[test]
+    fn a_transfer_of_more_than_the_controller_said_it_takes_is_refused() {
+        let mut n = small_nvme("mdts");
+        let transfer = |n: &mut Nvme, blocks: u32| {
+            let mut cmd = [0u8; 64];
+            cmd[0] = 0x02;
+            cmd[4] = 1; // namespace
+            cmd[48..52].copy_from_slice(&(blocks - 1).to_le_bytes());
+            n.io(&cmd)
+        };
+        let most = (MAX_TRANSFER as u64 / LBA) as u32;
+        assert_eq!(transfer(&mut n, most + 1), (0, SC_INVALID_FIELD, 0));
+        assert_eq!(transfer(&mut n, 65536), (0, SC_INVALID_FIELD, 0));
+        // As much as it said it takes is gone into: here the places for the data are not in memory.
+        assert_eq!(transfer(&mut n, most), (0, 0x04, 0));
+    }
+
+    #[test]
+    fn a_saved_state_with_queues_that_do_not_add_up_is_refused() {
+        let saved = |change: &dyn Fn(&mut Nvme)| {
+            let mut n = small_nvme("restore-from");
+            change(&mut n);
+            let mut w = Writer::default();
+            PciFunction::save(&mut n, &mut w).unwrap();
+            let mut to = small_nvme("restore-to");
+            PciFunction::restore(&mut to, &mut Reader::new(&w.0))
+        };
+        let queue = |size, head, tail| Sq { base: 0x4000_0000, size, head, tail, cqid: 0, active: true };
+        assert!(saved(&|_| {}).is_ok());
+        assert!(saved(&|n| n.sqs[1] = queue(8, 1, 2)).is_ok());
+        // No size, with places that differ: the next command would divide by nothing.
+        assert!(saved(&|n| n.sqs[1] = queue(0, 0, 5)).is_err());
+        assert!(saved(&|n| n.sqs[1] = queue(8, 8, 0)).is_err());
+        assert!(saved(&|n| n.sqs[1] = queue(8, 0, u32::MAX)).is_err());
+        assert!(saved(&|n| n.sqs[1] = queue(MAX_QUEUE_ENTRIES + 1, 0, 0)).is_err());
+        let cq = |size, head, tail| Cq { size, head, tail, active: true, ..Cq::default() };
+        assert!(saved(&|n| n.cqs[1] = cq(4, 4, 0)).is_err());
+        assert!(saved(&|n| n.cqs[1] = cq(0, 0, 1)).is_err());
+        // A queue not in use may hold anything: it is made again before it is.
+        assert!(saved(&|n| n.sqs[2] = Sq { size: 0, head: 9, tail: 9, ..Sq::default() }).is_ok());
     }
 
     #[test]

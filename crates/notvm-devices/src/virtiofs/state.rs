@@ -30,6 +30,25 @@ fn nameless(contents: &[u8]) -> std::io::Result<File> {
     Ok(file)
 }
 
+impl Server {
+    /// Whether the nodes that were saved fit together: each has a parent that is the folder or another of them, and
+    /// counts exactly the nodes that name it, which is what takes it away when the last of them goes.
+    fn check_nodes(&self) -> Result<(), String> {
+        let mut counted: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        for (&id, node) in &self.nodes {
+            let known = node.parent == super::server::ROOT || self.nodes.contains_key(&node.parent);
+            if id <= super::server::ROOT || id >= self.next_node || !known || node.parent == id {
+                return Err(damaged());
+            }
+            *counted.entry(node.parent).or_default() += 1;
+        }
+        if self.nodes.iter().any(|(id, node)| node.children != counted.get(id).copied().unwrap_or(0)) {
+            return Err(damaged());
+        }
+        Ok(())
+    }
+}
+
 impl Persist for Server {
     fn save(&self, w: &mut Writer) -> Result<(), String> {
         w.u64(self.next_node);
@@ -92,7 +111,12 @@ impl Persist for Server {
             }
             self.nodes.insert(id, Node { parent, name, lookups, children, deleted, kept });
         }
-        for _ in 0..r.u32()? {
+        self.check_nodes()?;
+        let handles = r.u32()?;
+        if handles as usize > super::server::MAX_HANDLES {
+            return Err(damaged());
+        }
+        for _ in 0..handles {
             let id = r.u64()?;
             let handle = match r.u8()? {
                 0 => {

@@ -32,6 +32,43 @@ pub(super) struct HostResource {
     pub(super) backing: Vec<(u64, u32)>,
 }
 
+/// The most resources on the Mac's GPU at once, the most one may come to, and the most all may, in bytes as
+/// [`estimated_bytes`] has them. The guest chooses the sizes, and the GPU's memory is the Mac's.
+const MAX_HOSTED: usize = 4096;
+const MAX_HOSTED_ONE: u128 = 512 << 20;
+const MAX_HOSTED_ALL: u128 = 2 << 30;
+
+/// About how much memory a resource takes: its pixels, four bytes each unless it is a buffer, over every layer, face,
+/// sample and the levels of detail below the first. Where the guest's formats are wider this is less than the truth,
+/// by a small factor; where its numbers are wild, it is far above any limit.
+fn estimated_bytes(a: &ResourceArgs) -> u128 {
+    const BUFFER: u32 = 0;
+    const CUBE: u32 = 4;
+    const CUBE_ARRAY: u32 = 8;
+    let (w, h, d) = (u128::from(a.width.max(1)), u128::from(a.height.max(1)), u128::from(a.depth.max(1)));
+    let layers = u128::from(a.array_size.max(1)) * if matches!(a.target, CUBE | CUBE_ARRAY) { 6 } else { 1 };
+    let (bytes, rest) = if a.target == BUFFER { (1, 1) } else { (4, h * d) };
+    let one = w * bytes * rest * layers * u128::from(a.nr_samples.max(1));
+    if a.last_level > 0 {
+        one + one / 3
+    } else {
+        one
+    }
+}
+
+/// Whether the guest may have one more resource like `a` on the GPU, given those it has.
+fn may_host(hosted: &HashMap<u32, HostResource>, a: &ResourceArgs) -> Result<(), u32> {
+    let one = estimated_bytes(a);
+    if hosted.len() >= MAX_HOSTED || one > MAX_HOSTED_ONE {
+        return Err(ERR_NO_MEMORY);
+    }
+    let held: u128 = hosted.values().map(|r| estimated_bytes(&r.args)).sum();
+    if held + one > MAX_HOSTED_ALL {
+        return Err(ERR_NO_MEMORY);
+    }
+    Ok(())
+}
+
 fn box2d(r: Rect) -> Box3 {
     Box3 { x: r.x, y: r.y, z: 0, width: r.w, height: r.h, depth: 1 }
 }
@@ -304,6 +341,7 @@ impl Engine {
         if args.handle == 0 || self.hosted.contains_key(&args.handle) {
             return Err(ERR_RESOURCE);
         }
+        may_host(&self.hosted, &args)?;
         if !gl.resource_create(args) {
             return Err(ERR_PARAMETER);
         }
@@ -401,5 +439,69 @@ impl Engine {
         let (hot_x, hot_y) = (le32(req, 44), le32(req, 48));
         self.screen.set_cursor(Some(Cursor { x, y, hot_x, hot_y, pixels }));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texture(width: u32, height: u32, depth: u32) -> ResourceArgs {
+        ResourceArgs {
+            handle: 1,
+            target: 3,
+            format: 1,
+            bind: 0,
+            width,
+            height,
+            depth,
+            array_size: 1,
+            last_level: 0,
+            nr_samples: 0,
+            flags: 0,
+        }
+    }
+
+    fn holding(sizes: &[ResourceArgs]) -> HashMap<u32, HostResource> {
+        let held =
+            sizes.iter().enumerate().map(|(i, a)| (i as u32 + 1, HostResource { args: *a, backing: Vec::new() }));
+        held.collect()
+    }
+
+    #[test]
+    fn a_resource_of_any_size_the_guest_names_is_refused() {
+        let none = HashMap::new();
+        assert_eq!(may_host(&none, &texture(1920, 1080, 1)), Ok(()));
+        assert_eq!(may_host(&none, &texture(8192, 8192, 1)), Ok(()));
+        for wild in [texture(u32::MAX, u32::MAX, u32::MAX), texture(16384, 16384, 16), texture(8192, 8192, 8)] {
+            assert_eq!(may_host(&none, &wild), Err(ERR_NO_MEMORY), "{}x{}x{}", wild.width, wild.height, wild.depth);
+        }
+        // Layers, faces, samples and levels count.
+        let mut layered = texture(4096, 4096, 1);
+        layered.array_size = 64;
+        assert_eq!(may_host(&none, &layered), Err(ERR_NO_MEMORY));
+        let mut cube = texture(4096, 4096, 1);
+        cube.target = 4;
+        assert!(estimated_bytes(&cube) > estimated_bytes(&texture(4096, 4096, 1)) * 5);
+        let mut samples = texture(4096, 4096, 1);
+        samples.nr_samples = u32::MAX;
+        assert_eq!(may_host(&none, &samples), Err(ERR_NO_MEMORY));
+        // A buffer is as long as its width.
+        let mut buffer = texture(1 << 20, 1, 1);
+        buffer.target = 0;
+        assert_eq!(estimated_bytes(&buffer), 1 << 20);
+    }
+
+    #[test]
+    fn the_resources_together_are_held_to_a_total_and_a_count() {
+        let big = texture(8192, 4096, 1); // 128 MiB
+        let held = holding(&[big; 15]);
+        assert_eq!(may_host(&held, &big), Ok(()));
+        let held = holding(&[big; 16]);
+        assert_eq!(may_host(&held, &big), Err(ERR_NO_MEMORY));
+        let small = texture(1, 1, 1);
+        let many: Vec<_> = vec![small; MAX_HOSTED];
+        assert_eq!(may_host(&holding(&many), &small), Err(ERR_NO_MEMORY));
+        assert_eq!(may_host(&holding(&many[1..]), &small), Ok(()));
     }
 }

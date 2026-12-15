@@ -9,7 +9,7 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +19,8 @@ const MAX_HEAD: u64 = 32 << 10;
 const MAX_XML: u64 = 1 << 20;
 /// How long a connection may say nothing.
 const IDLE: Duration = Duration::from_secs(300);
+/// The most connections served at once: each has a thread, and the guest may open as many as it likes.
+const CONNECTIONS: usize = 64;
 
 struct Share {
     root: PathBuf,
@@ -26,6 +28,8 @@ struct Share {
     /// The source ports of connections the NAT has made here.
     ours: Mutex<HashSet<u16>>,
     locks: AtomicU64,
+    /// How many connections are being served.
+    connections: AtomicUsize,
 }
 
 /// The server of one shared folder.
@@ -268,8 +272,8 @@ impl Share {
                 }
                 // Under another name until it is whole, so that a broken transfer leaves the old file.
                 let mut part = path.clone().into_os_string();
-                part.push(format!(".{}.part", std::process::id()));
-                let written = File::create(&part).and_then(|mut file| io::copy(body, &mut file));
+                part.push(format!(".{}.{}.part", std::process::id(), PARTS.fetch_add(1, Ordering::Relaxed)));
+                let written = write_new(Path::new(&part), body);
                 if let Err(e) = written.and_then(|_| fs::rename(&part, &path)) {
                     let _ = fs::remove_file(&part);
                     return Err(e);
@@ -439,6 +443,17 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// For the names of the files a transfer is written to.
+static PARTS: AtomicU64 = AtomicU64::new(0);
+
+/// Make the file at `path`, which is not there, and put `from` into it. A link in its place, which is not the
+/// folder's own doing, is not followed: it fails, as anything that is there does.
+fn write_new(path: &Path, from: &mut impl Read) -> io::Result<u64> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+    io::copy(from, &mut file)
+}
+
 /// Links are not followed: what they lead to may be outside the folder.
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
     let about = fs::symlink_metadata(from)?;
@@ -457,24 +472,43 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 impl Dav {
     /// Serve `folder`, which the guest may change only if `writable`.
     pub fn start(folder: &Path, writable: bool) -> io::Result<Dav> {
+        Dav::start_with(folder, writable, CONNECTIONS)
+    }
+
+    fn start_with(folder: &Path, writable: bool, most: usize) -> io::Result<Dav> {
         let root = folder.canonicalize()?;
         if !root.is_dir() {
             return Err(io::ErrorKind::NotADirectory.into());
         }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
-        let share = Arc::new(Share { root, writable, ours: Mutex::default(), locks: AtomicU64::new(1) });
+        let share = Arc::new(Share {
+            root,
+            writable,
+            ours: Mutex::default(),
+            locks: AtomicU64::new(1),
+            connections: AtomicUsize::new(0),
+        });
         let served = share.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                // Past the most, the connection is closed, which a client that wants one tries again.
+                if served.connections.fetch_add(1, Ordering::AcqRel) >= most {
+                    served.connections.fetch_sub(1, Ordering::AcqRel);
+                    continue;
+                }
                 let share = served.clone();
-                std::thread::spawn(move || {
+                let started = std::thread::Builder::new().name("dav".into()).spawn(move || {
                     let port = stream.peer_addr().map(|a| a.port());
                     let _ = share.serve(stream);
                     if let Ok(port) = port {
                         share.ours.lock().unwrap().remove(&port);
                     }
+                    share.connections.fetch_sub(1, Ordering::AcqRel);
                 });
+                if started.is_err() {
+                    served.connections.fetch_sub(1, Ordering::AcqRel);
+                }
             }
         });
         Ok(Dav { share, address })
@@ -515,6 +549,34 @@ mod tests {
         answer
     }
 
+    #[test]
+    fn connections_past_the_most_are_closed() {
+        let dir = folder("many");
+        let dav = Dav::start_with(&dir.join("share"), true, 3).unwrap();
+        // Connections that say nothing hold their places.
+        let held: Vec<TcpStream> = (0..3).map(|_| TcpStream::connect(dav.address()).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(200));
+        for _ in 0..5 {
+            let mut over = TcpStream::connect(dav.address()).unwrap();
+            over.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            // Closed by the server, not left waiting: end of stream, not a timeout.
+            assert_eq!(over.read(&mut [0u8; 8]).unwrap_or(usize::MAX), 0);
+        }
+        drop(held);
+        // Their places come back when they are gone.
+        let mut served = false;
+        for _ in 0..50 {
+            let answer = ask(&dav, &request("GET", "/a%20file.txt", "", ""));
+            if answer.starts_with("HTTP/1.1 200") {
+                served = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(served);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     fn request(method: &str, target: &str, headers: &str, body: &str) -> String {
         format!("{method} {target} HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n{body}", body.len())
     }
@@ -541,6 +603,24 @@ mod tests {
         assert!(ask(&dav, &request("LOCK", "/new/d", "", "<x/>")).contains("Lock-Token: <opaquelocktoken:"));
         assert!(ask(&dav, &request("DELETE", "/new", "", "")).starts_with("HTTP/1.1 204"));
         assert!(!dir.join("share/new").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_transfer_is_not_written_through_a_link() {
+        let dir = folder("part");
+        let victim = dir.join("secret");
+        let part = dir.join("share/a.part");
+        std::os::unix::fs::symlink(&victim, &part).unwrap();
+        assert!(write_new(&part, &mut "overwritten".as_bytes()).is_err());
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "outside");
+        // Nor over a file that is there.
+        let there = dir.join("share/a file.txt");
+        assert!(write_new(&there, &mut "x".as_bytes()).is_err());
+        assert_eq!(fs::read_to_string(&there).unwrap(), "0123456789");
+        let fresh = dir.join("share/fresh.part");
+        assert_eq!(write_new(&fresh, &mut "hello".as_bytes()).unwrap(), 5);
+        assert_eq!(fs::read_to_string(&fresh).unwrap(), "hello");
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -178,10 +178,12 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--timings"
         | "--verbose"
         | "--stealth" => Takes::Nothing,
-        "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--gdb" | "--nic" | "--pointer"
-        | "--guest-layout" | "--forward" | "--usb" | "--screen" | "--dpi" | "--shortcuts" => Takes::Kept,
+        "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--nic" | "--pointer" | "--guest-layout"
+        | "--forward" | "--host-port" | "--usb" | "--screen" | "--dpi" | "--shortcuts" => Takes::Kept,
         "--kernel" | "--initrd" | "--disk" | "--second-disk" | "--firmware" | "--nvram" | "--serial-socket"
         | "--pcap" | "--usb-image" | "--screenshot" | "--profile" | "--install" => Takes::Path { extension: true },
+        // A port, or the path of a socket.
+        "--gdb" => Takes::Path { extension: false },
         "--share" | "--share-ro" | "--web-share" | "--web-share-ro" => Takes::Path { extension: false },
         "--title" => Takes::Token("<title>"),
         "--immersive-display" => Takes::Token("<display>"),

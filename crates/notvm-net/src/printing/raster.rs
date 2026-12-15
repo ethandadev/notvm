@@ -3,6 +3,7 @@
 //! own `RunLengthDecode` unpacks them. A page is read and written row by row.
 
 use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The most pixels a side of a page may have: A3 at 600 dots an inch is within it.
 const MOST_SIDE: u32 = 10_000;
@@ -15,18 +16,44 @@ fn bad(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why.to_string())
 }
 
+/// What the documents being made at once may come to together. Each may be a gigabyte, and the guest can have as
+/// many as it has connections making one.
+const MOST_ALL_OUT: u64 = 2 << 30;
+static MAKING: AtomicU64 = AtomicU64::new(0);
+
 struct Counted<'a, W> {
     to: &'a mut W,
     at: u64,
+    /// What the documents being made, this and others, have written, and the most they may.
+    making: &'a AtomicU64,
+    most_all: u64,
+}
+
+impl<'a, W> Counted<'a, W> {
+    fn new(to: &'a mut W) -> Counted<'a, W> {
+        Counted { to, at: 0, making: &MAKING, most_all: MOST_ALL_OUT }
+    }
+}
+
+impl<W> Drop for Counted<'_, W> {
+    fn drop(&mut self) {
+        self.making.fetch_sub(self.at, Ordering::AcqRel);
+    }
 }
 
 impl<W: Write> Write for Counted<'_, W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.at + bytes.len() as u64 > MOST_OUT {
+        let length = bytes.len() as u64;
+        if self.at + length > MOST_OUT {
             return Err(bad("the document is too large"));
         }
+        // Taken before it is written, and given back with the writer, whichever way it ends.
+        if self.making.fetch_add(length, Ordering::AcqRel) + length > self.most_all {
+            self.making.fetch_sub(length, Ordering::AcqRel);
+            return Err(bad("too many documents are being made"));
+        }
+        self.at += length;
         self.to.write_all(bytes)?;
-        self.at += bytes.len() as u64;
         Ok(bytes.len())
     }
 
@@ -137,7 +164,7 @@ pub fn to_pdf(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
     if &sync != b"RaS2" {
         return Err(bad("not PWG raster"));
     }
-    let mut out = Counted { to, at: 0 };
+    let mut out = Counted::new(to);
     out.write_all(b"%PDF-1.4\n")?;
     // Where each object starts. The first two, the catalogue and the list of pages, are written last.
     let mut objects = vec![0u64; 2];
@@ -283,6 +310,22 @@ pub(crate) mod tests {
             let offset: usize = entry[..10].parse().unwrap();
             assert!(pdf[offset..].starts_with(format!("{} 0 obj", number + 1).as_bytes()), "{number}");
         }
+    }
+
+    #[test]
+    fn documents_made_at_once_are_held_to_one_total() {
+        let making = AtomicU64::new(0);
+        let (mut one, mut two) = (Vec::new(), Vec::new());
+        let mut first = Counted { to: &mut one, at: 0, making: &making, most_all: 100 };
+        let mut second = Counted { to: &mut two, at: 0, making: &making, most_all: 100 };
+        first.write_all(&[0; 60]).unwrap();
+        assert!(second.write_all(&[0; 60]).is_err());
+        assert_eq!(making.load(Ordering::Relaxed), 60);
+        drop(first);
+        assert_eq!(making.load(Ordering::Relaxed), 0);
+        second.write_all(&[0; 60]).unwrap();
+        drop(second);
+        assert_eq!(making.load(Ordering::Relaxed), 0);
     }
 
     #[test]
