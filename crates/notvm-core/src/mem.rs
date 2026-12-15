@@ -141,6 +141,30 @@ impl GuestRam {
     ///
     /// vCPUs may keep running, but nothing may be using the range itself.
     pub fn release(&self, ipa: u64, len: usize) -> usize {
+        self.release_with(
+            ipa,
+            len,
+            // SAFETY: the range is not in use, as `release` says.
+            &|at, len| unsafe { notvm_hv::ffi::hv_vm_unmap(at, len) },
+            // SAFETY: `host` is our own memory, page-aligned and `len` long.
+            &|host, at, len| unsafe { notvm_hv::ffi::hv_vm_map(host.cast(), at, len, RWX) },
+            &|what| {
+                eprintln!("notvm: {what}");
+                std::process::abort()
+            },
+        )
+    }
+
+    /// [`GuestRam::release`] with the hypervisor's unmapping and mapping, and what is done when the machine cannot go
+    /// on, given. `fatal` does not return.
+    fn release_with(
+        &self,
+        ipa: u64,
+        len: usize,
+        unmap: &dyn Fn(u64, usize) -> i32,
+        map: &dyn Fn(*mut u8, u64, usize) -> i32,
+        fatal: &dyn Fn(&str),
+    ) -> usize {
         let Some(off) = self.offset(ipa, len) else {
             return 0;
         };
@@ -155,8 +179,7 @@ impl GuestRam {
         // The hypervisor holds on to pages it has mapped, so advising the kernel alone releases nothing: the range
         // is unmapped, replaced with fresh pages and mapped again.
         let mapped = self.mapped.load(Ordering::Acquire);
-        // SAFETY: the guest is not using the range, and its other mappings are untouched.
-        if mapped && unsafe { notvm_hv::ffi::hv_vm_unmap(at, len) } != 0 {
+        if mapped && unmap(at, len) != 0 {
             return 0;
         }
         // SAFETY: a page-aligned range inside our own mapping, replaced in one step by an equivalent one.
@@ -171,14 +194,10 @@ impl GuestRam {
                 0,
             )
         };
-        // If it could not be replaced, the old pages are still there and go back as they were.
-        // SAFETY: `host` is page-aligned memory of ours, `len` bytes long.
-        // The guest chooses what it gives back, so a failure here is not a reason to end the machine: the pages are
-        // fresh and empty, which is what was asked for, and the hypervisor is asked again before it is given up on.
-        // SAFETY: as above.
-        if mapped && !retried(MAP_TRIES, || unsafe { notvm_hv::ffi::hv_vm_map(host.cast(), at, len, RWX) }) {
-            eprintln!("notvm: the hypervisor would not map {len} bytes of guest memory at {at:#x} again");
-            return 0;
+        // The hypervisor is asked again before it is given up on. Guest memory it will not map is memory the guest
+        // would fault on for good, so the machine ends here rather than go on with a hole in its RAM.
+        if mapped && !retried(MAP_TRIES, || map(host, at, len)) {
+            fatal(&format!("the hypervisor would not map {len} bytes of guest memory at {at:#x} again: stopping"));
         }
         if fresh == libc::MAP_FAILED {
             0
@@ -255,6 +274,49 @@ mod tests {
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
         assert_eq!(ram.release(low, page), page);
         assert_eq!(ram.read_u64(low + 8), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "would not map")]
+    fn guest_memory_the_hypervisor_will_not_map_again_ends_the_machine() {
+        let ram = GuestRam::new(0x4000_0000, 1 << 20);
+        ram.mapped.store(true, Ordering::Release);
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+        let tries = std::cell::Cell::new(0);
+        let fatal = |what: &str| panic!("{what}");
+        ram.release_with(
+            0x4000_0000,
+            page,
+            &|_, _| 0,
+            &|_, _, _| {
+                tries.set(tries.get() + 1);
+                -1
+            },
+            &fatal,
+        );
+    }
+
+    #[test]
+    fn a_map_that_works_on_a_retry_is_not_fatal() {
+        let ram = GuestRam::new(0x4000_0000, 1 << 20);
+        ram.mapped.store(true, Ordering::Release);
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+        let tries = std::cell::Cell::new(0);
+        let released = ram.release_with(
+            0x4000_0000,
+            page,
+            &|_, _| 0,
+            &|_, _, _| {
+                tries.set(tries.get() + 1);
+                if tries.get() < 3 {
+                    -1
+                } else {
+                    0
+                }
+            },
+            &|what| panic!("{what}"),
+        );
+        assert_eq!((released, tries.get()), (page, 3));
     }
 
     #[test]
