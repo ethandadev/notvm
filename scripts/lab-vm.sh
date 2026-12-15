@@ -93,7 +93,14 @@ cmd_start() {
     none) ;;
     gpu) extra+=(--gpu) ;;
     3d) extra+=(--gpu); export NOTVM_3D=1 ;;
-    vulkan) extra+=(--gpu); export NOTVM_3D=1 NOTVM_VULKAN=1 ;;
+    vulkan)
+      extra+=(--gpu); export NOTVM_3D=1 NOTVM_VULKAN=1
+      # A binary from a checkout (NOTVM_BIN) carries no Vulkan renderer of its own: use the one build-virgl.sh made.
+      if [ -z "${NOTVM_VIRGL_LIBRARY:-}" ] && [ -f "$REPO/build/virgl/lib/libvirglrenderer.1.dylib" ] && [[ $NOTVM != *.app/* ]]; then
+        export NOTVM_VIRGL_LIBRARY=$REPO/build/virgl/lib/libvirglrenderer.1.dylib
+        export RENDER_SERVER_EXEC_PATH=${RENDER_SERVER_EXEC_PATH:-$REPO/build/virgl/libexec/virgl_render_server}
+        export VK_DRIVER_FILES=${VK_DRIVER_FILES:-/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json}
+      fi ;;
   esac
   local t0=$SECONDS
   launch ${extra[@]+"${extra[@]}"}

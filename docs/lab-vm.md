@@ -18,7 +18,8 @@ scripts/lab-vm.sh reset                # back to the pristine copy
 scripts/lab-vm.sh status
 ```
 
-It uses the machine's own `build/notvm.app` (`NOTVM_BIN` and `NOTVM_FIRMWARE` name others) and never opens a
+It uses the machine's own `build/notvm.app` (`NOTVM_BIN` and `NOTVM_FIRMWARE` name others; a `NOTVM_BIN` from a checkout
+gets the Vulkan renderer from `build/virgl` for `--vulkan`) and never opens a
 window. It records the pid of the machine it started and stops only that one, so another machine you run is left alone.
 It listens on `127.0.0.1:2222` (`LAB_SSH_PORT`), the port the run scripts use, and refuses to start if that is taken.
 
@@ -65,7 +66,9 @@ The desktop is at display `:0`, and `DISPLAY=:0` is in the guest's environment, 
 - `reset` deletes the disk and its UEFI and TPM state, and clones them again from the pristine copy.
 - `--stealth` boots without a display adapter (notvm refuses to combine them), so there is no desktop and `shot` says
   the machine has no screen; ssh works.
-- Known problem: with `--3d` or `--vulkan` the screenshot of the glamor-accelerated desktop (Xorg on virgl) came out
-  black in most runs, while the guest was drawing and answering correctly; with `--gpu` it always works.
+- The screenshot of the desktop used to come out black with `--3d` and `--vulkan`: Apple's OpenGL left an error pending
+  that virglrenderer blamed on the guest's first drawing command, and it then refused every command of Xorg's context
+  (look for `context error reported ... "Xorg"` in `lab.log`). notvm now clears such errors before it hands the
+  renderer a command buffer.
 - What the lab machine cannot tell you: it is Debian's Mesa, not Arch's. A guest older than the host's expectations
   may lack a Venus feature; run `vulkaninfo --summary` after `start --vulkan` to see which driver answers.

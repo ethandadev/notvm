@@ -339,6 +339,16 @@ static mut CALLBACKS: Callbacks = Callbacks {
     get_egl_display: 0,
 };
 
+/// Forget the errors pending on the current OpenGL context.
+fn clear_gl_errors() {
+    // SAFETY: reads and clears the current context's error flags, which is always allowed.
+    for _ in 0..16 {
+        if unsafe { glGetError() } == 0 {
+            break;
+        }
+    }
+}
+
 pub struct Virgl {
     f: Functions,
     /// Only in the build of the library from this repository, which can draw from mapped memory.
@@ -453,6 +463,7 @@ impl Virgl {
         self.wait();
         // SAFETY (here and below): called on the renderer's thread with arguments it validates.
         unsafe { (self.f.reset)() }
+        clear_gl_errors();
         self.attached.clear();
         self.venus.clear();
     }
@@ -465,6 +476,7 @@ impl Virgl {
         if size > 0 {
             unsafe { (self.f.fill_caps)(set, version, data.as_mut_ptr() as *mut c_void) };
         }
+        clear_gl_errors();
         (version, data)
     }
 
@@ -551,17 +563,15 @@ impl Virgl {
     }
 
     pub fn context_create(&mut self, id: u32, name: &[u8]) -> bool {
-        // SAFETY: the current context's error flags are read, then a name of the length given.
-        unsafe {
-            // Apple's OpenGL raises errors the renderer's own setup does not look for. The library blames a new
-            // context's first commands for whatever it finds pending, and then refuses all of them, so clear it.
-            for _ in 0..8 {
-                if glGetError() == 0 {
-                    break;
-                }
-            }
-            (self.f.context_create)(id, name.len() as u32, name.as_ptr() as *const c_char) == 0
-        }
+        // Apple's OpenGL raises errors the renderer's own setup does not look for. The library blames a context's
+        // first commands for whatever it finds pending, and then refuses all of them (the guest's drawing is gone for
+        // good). What the renderer's own calls left pending is gone from the context it uses before the new one
+        // starts, and what making the new one raised is pending in the new one, which is current when this returns.
+        clear_gl_errors();
+        // SAFETY: a name of the length given.
+        let made = unsafe { (self.f.context_create)(id, name.len() as u32, name.as_ptr() as *const c_char) == 0 };
+        clear_gl_errors();
+        made
     }
 
     pub fn context_destroy(&mut self, id: u32) {
@@ -581,6 +591,8 @@ impl Virgl {
             self.wait();
             self.drawing = context;
         }
+        // What an earlier call of ours left pending (resource creation, transfers, copies) is not the guest's doing.
+        clear_gl_errors();
         unsafe {
             let ok = (self.f.submit_cmd)(commands.as_mut_ptr() as *mut c_void, context as c_int, n) == 0;
             // The guest's context is still current. Mark the end of this drawing instead of waiting for it: only
@@ -593,6 +605,7 @@ impl Virgl {
     }
 
     pub fn resource_create(&mut self, mut args: ResourceArgs) -> bool {
+        clear_gl_errors();
         unsafe { (self.f.resource_create)(&mut args, std::ptr::null_mut(), 0) == 0 }
     }
 
@@ -869,6 +882,31 @@ mod tests {
     fn a_resource_can_be_released_while_memory_is_attached() {
         // Skipped where virglrenderer or a GPU is not available.
         let Some(mut gl) = Virgl::new() else { return };
+
+        // Apple's OpenGL raises errors in calls of ours and the renderer's that nobody looks at (a copy, the
+        // capability sets). The library would blame the next command a context gets for whatever is pending and
+        // then refuse every command of that context for good, which left the guest's screen black.
+        assert!(gl.context_create(1, b"test"));
+        // SAFETY: an invalid target, which only sets the error flag.
+        unsafe { glBindTexture(0xffff, 0) };
+        // A command buffer of one NOP (command 0, no arguments).
+        assert!(gl.submit(1, &mut [0]), "an error pending from before was blamed on the guest's command");
+        // SAFETY: as above.
+        unsafe { glBindTexture(0xffff, 0) };
+        assert!(gl.resource_create(ResourceArgs {
+            handle: 9,
+            target: 0,
+            bind: 1 << 4,
+            width: 64,
+            height: 1,
+            depth: 1,
+            array_size: 1,
+            ..ResourceArgs::default()
+        }));
+        assert!(gl.submit(1, &mut [0]), "an error pending from a resource was blamed on the guest's command");
+        gl.resource_unref(9);
+        gl.context_destroy(1);
+
         let mut memory = vec![0u8; 4096];
         let buffer = ResourceArgs {
             handle: 1,
