@@ -72,7 +72,6 @@ extern "C" {
     fn CGEventGetLocation(event: Ref) -> Point;
     fn CGEventSetLocation(event: Ref, location: Point);
     fn CGEventPostToPid(pid: i32, event: Ref);
-    fn CGWarpMouseCursorPosition(location: Point) -> i32;
     fn CGDisplayBounds(display: u32) -> Rect;
 }
 
@@ -373,10 +372,22 @@ struct Tap {
     source: Ref,
 }
 
-/// Where the pointer may be: on the display, and a point in from its edges so that no hot corner is touched.
+/// Where the pointer may be: anywhere on the display, down to its very last pixel on every side, so that a guest
+/// can be pushed against its screen edges. Only the four corner pixels, where macOS acts on a hot corner, are
+/// stepped one pixel along the edge (up or down, never inward from the side), which keeps the pointer on the edge.
 fn confine(at: Point, bounds: Rect) -> Point {
-    let inside = |v: f64, from: f64, length: f64| v.clamp(from + 1.0, (from + length - 2.0).max(from + 1.0));
-    Point { x: inside(at.x, bounds.origin.x, bounds.size.width), y: inside(at.y, bounds.origin.y, bounds.size.height) }
+    let within = |v: f64, from: f64, length: f64| v.clamp(from, from + (length - 1.0).max(0.0));
+    let (left, top) = (bounds.origin.x, bounds.origin.y);
+    let (right, bottom) = (left + (bounds.size.width - 1.0).max(0.0), top + (bounds.size.height - 1.0).max(0.0));
+    let (x, mut y) = (within(at.x, left, bounds.size.width), within(at.y, top, bounds.size.height));
+    if x == left || x == right {
+        if y == top {
+            y = (top + 1.0).min(bottom);
+        } else if y == bottom {
+            y = (bottom - 1.0).max(top);
+        }
+    }
+    Point { x, y }
 }
 
 extern "C" fn tapped(_: Ref, kind: u32, event: Ref, _: *mut c_void) -> Ref {
@@ -409,8 +420,9 @@ extern "C" fn tapped(_: Ref, kind: u32, event: Ref, _: *mut c_void) -> Ref {
                     let at = CGEventGetLocation(event);
                     let kept = confine(at, bounds);
                     if kept != at {
+                        // Moving the event moves the pointer; warping as well makes macOS drop the mouse's
+                        // events for a moment, which froze the pointer against an edge.
                         CGEventSetLocation(event, kept);
-                        CGWarpMouseCursorPosition(kept);
                     }
                 }
             }
@@ -476,11 +488,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_pointer_stays_on_the_display_and_off_its_corners() {
+    fn the_pointer_stays_on_the_display_up_to_its_last_pixel() {
         let bounds = Rect { origin: Point { x: -1920.0, y: 0.0 }, size: Size { width: 1920.0, height: 1080.0 } };
         let at = |x, y| confine(Point { x, y }, bounds);
         assert!(at(-1000.0, 500.0) == Point { x: -1000.0, y: 500.0 });
-        assert!(at(50.0, -3.0) == Point { x: -2.0, y: 1.0 });
-        assert!(at(-9999.0, 9999.0) == Point { x: -1919.0, y: 1078.0 });
+        // The very edges are reachable.
+        assert!(at(-1920.0, 500.0) == Point { x: -1920.0, y: 500.0 });
+        assert!(at(-1.0, 1079.0 - 5.0) == Point { x: -1.0, y: 1074.0 });
+        assert!(at(-1000.0, 0.0) == Point { x: -1000.0, y: 0.0 });
+        assert!(at(-1000.0, 1079.0) == Point { x: -1000.0, y: 1079.0 });
+        // Beyond them it stops at the last pixel.
+        assert!(at(50.0, 500.0) == Point { x: -1.0, y: 500.0 });
+        assert!(at(-9999.0, 500.0) == Point { x: -1920.0, y: 500.0 });
+        assert!(at(-1000.0, -3.0) == Point { x: -1000.0, y: 0.0 });
+        assert!(at(-1000.0, 9999.0) == Point { x: -1000.0, y: 1079.0 });
+    }
+
+    #[test]
+    fn the_corner_pixels_are_left_for_macos_hot_corners_but_the_edge_stays() {
+        let bounds = Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 1920.0, height: 1080.0 } };
+        let at = |x, y| confine(Point { x, y }, bounds);
+        assert!(at(0.0, 0.0) == Point { x: 0.0, y: 1.0 });
+        assert!(at(-50.0, -50.0) == Point { x: 0.0, y: 1.0 });
+        assert!(at(1919.0, 0.0) == Point { x: 1919.0, y: 1.0 });
+        assert!(at(0.0, 1079.0) == Point { x: 0.0, y: 1078.0 });
+        assert!(at(5000.0, 5000.0) == Point { x: 1919.0, y: 1078.0 });
+        // Next to a corner is not the corner.
+        assert!(at(1.0, 0.0) == Point { x: 1.0, y: 0.0 });
+        // Too small a display never leaves it.
+        let tiny = Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 1.0, height: 1.0 } };
+        assert!(confine(Point { x: 9.0, y: 9.0 }, tiny) == Point { x: 0.0, y: 0.0 });
     }
 }
