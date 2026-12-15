@@ -794,7 +794,7 @@ mod tests {
 
     #[test]
     fn a_saved_state_with_queues_that_do_not_add_up_is_refused() {
-        let mut saved = |change: &dyn Fn(&mut Nvme)| {
+        let saved = |change: &dyn Fn(&mut Nvme)| {
             let mut n = small_nvme("restore-from");
             change(&mut n);
             let mut w = Writer::default();

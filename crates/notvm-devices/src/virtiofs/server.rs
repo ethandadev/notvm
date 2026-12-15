@@ -14,10 +14,10 @@ use std::path::Path;
 /// The most a single WRITE carries.
 pub const MAX_WRITE: usize = 1 << 20;
 
-const ROOT: u64 = 1;
+pub(super) const ROOT: u64 = 1;
 /// The most files and directories the guest may have open at once. Each file is a descriptor of this process, which
 /// has few of them, and each directory a listing.
-const MAX_HANDLES: usize = 4096;
+pub(super) const MAX_HANDLES: usize = 4096;
 /// The guest user and group that the shared files appear to belong to: the first ordinary one of a Linux system.
 const GUEST_ID: u32 = 1000;
 /// How long the guest may go on believing what it was told, in seconds. The Mac changes files too.
@@ -494,7 +494,7 @@ impl Server {
                 self.names.remove(&key);
             }
             if let Some(parent) = self.nodes.get_mut(&node.parent) {
-                parent.children -= 1;
+                parent.children = parent.children.saturating_sub(1);
             }
             id = node.parent;
         }
@@ -562,7 +562,7 @@ impl Server {
             p.children += 1;
         }
         if let Some(p) = self.nodes.get_mut(&old) {
-            p.children -= 1;
+            p.children = p.children.saturating_sub(1);
             self.drop_unused(old);
         }
     }
@@ -950,6 +950,34 @@ mod tests {
             |server: &mut Server, handle: u64| ask(server, 15, ROOT, &Bytes::default().u64(handle).u64(0).u32(100).0);
         assert_eq!(read(&mut after, kept), (0, b"still here".to_vec()));
         assert_eq!(read(&mut after, gone), (0, b"only the guest has this".to_vec()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_saved_state_whose_counts_do_not_add_up_is_refused() {
+        use crate::virtio::Persist;
+        use notvm_core::state::{Reader, Writer};
+        let dir = scratch("counts");
+        let saved = |change: &dyn Fn(&mut Server)| {
+            let _ = std::fs::remove_dir_all(dir.join("share/sub"));
+            let mut s = Server::new(&dir.join("share"), false).unwrap();
+            let (_, made) = ask(&mut s, 9, ROOT, &named(Bytes::default().u32(0o755).u32(0), "sub"));
+            let sub = le64(&made, 0);
+            ask(&mut s, 35, sub, &named(Bytes::default().u32(2).u32(0o644).u64(0), "f"));
+            change(&mut s);
+            let mut w = Writer::default();
+            s.save(&mut w).unwrap();
+            let mut to = Server::new(&dir.join("share"), false).unwrap();
+            to.restore(&mut Reader::new(&w.0))
+        };
+        assert!(saved(&|_| {}).is_ok());
+        // `sub` has one child, which the next removal would take away from zero.
+        assert!(saved(&|s| s.nodes.get_mut(&2).unwrap().children = 0).is_err());
+        assert!(saved(&|s| s.nodes.get_mut(&2).unwrap().children = 7).is_err());
+        // A parent that is not there, a node that is its own parent, one numbered past the next.
+        assert!(saved(&|s| s.nodes.get_mut(&3).unwrap().parent = 99).is_err());
+        assert!(saved(&|s| s.nodes.get_mut(&2).unwrap().parent = 2).is_err());
+        assert!(saved(&|s| s.next_node = 3).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
