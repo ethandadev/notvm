@@ -102,6 +102,8 @@ pub enum Request {
     Replug,
     /// Turn the debug log on or off.
     Log(bool),
+    /// The Mac is hot or in Low Power Mode (or is not any more): keep to the efficiency cores meanwhile.
+    Pressure(bool),
     /// Put the pointer at a place on the screen.
     Move {
         x: u32,
@@ -126,7 +128,7 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 19] = [
+pub const VERBS: [&str; 20] = [
     "status",
     "shutdown",
     "stop",
@@ -134,6 +136,7 @@ pub const VERBS: [&str; 19] = [
     "resume",
     "suspend",
     "replug",
+    "pressure",
     "immersive",
     "log",
     "resize",
@@ -164,6 +167,7 @@ fn parse(line: &str) -> Option<Request> {
         "replug" if rest.is_empty() => Request::Replug,
         "immersive" if rest == "on" || rest == "off" => Request::Immersive(rest == "on"),
         "log" if rest == "debug" || rest == "normal" => Request::Log(rest == "debug"),
+        "pressure" if rest == "on" || rest == "off" => Request::Pressure(rest == "on"),
         "resize" => {
             let (width, height) = size(rest)?;
             Request::Resize(width, height)
@@ -325,7 +329,8 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
        notvm ctl <disk> screenshot <file.png> [<widest>]
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
-       notvm ctl <disk> log debug|normal";
+       notvm ctl <disk> log debug|normal
+       notvm ctl <disk> pressure on|off                      (keep to the efficiency cores)";
 
 /// The line to send for the words after `notvm ctl <disk>`.
 pub(crate) fn line_for(words: &[String]) -> Option<String> {
@@ -382,6 +387,10 @@ mod tests {
         assert_eq!(parse("replug"), Some(Request::Replug));
         assert_eq!(parse("log debug"), Some(Request::Log(true)));
         assert_eq!(parse("log normal"), Some(Request::Log(false)));
+        assert_eq!(parse("pressure on"), Some(Request::Pressure(true)));
+        assert_eq!(parse("pressure off"), Some(Request::Pressure(false)));
+        assert_eq!(parse("pressure"), None);
+        assert_eq!(parse("pressure maybe"), None);
         let words = ["log".to_string(), "debug".to_string()];
         assert_eq!(line_for(&words).as_deref(), Some("log debug"));
         assert_eq!(

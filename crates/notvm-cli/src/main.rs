@@ -205,7 +205,7 @@ fn print_usage() {
     eprintln!("       notvm report [<machine or disk>] [options]");
     eprintln!("       notvm --version");
     eprintln!(
-        "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|replug|log|type|key|move|click|screenshot …"
+        "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|replug|pressure|log|type|key|move|click|screenshot …"
     );
 }
 
@@ -1369,6 +1369,7 @@ fn actions(
                 notvm_core::log::set_debug(on);
                 notvm_core::debug!("ctl", "the debug log is on");
             }
+            Request::Pressure(on) => notvm_core::cores::set_pressure(on),
             Request::Send(path) => {
                 helper.as_ref().ok_or("this machine was not started with --helper")?.give(&path)?;
             }

@@ -219,7 +219,9 @@ device threads at the utility class, which prefers them: slower, and easier on t
 the user-interactive class. `any`, the default, is as before: the processors at the user-interactive class (utility
 with `--background`) and the device threads left to macOS. `--battery-saver` behaves as `--cores efficiency` while
 the Mac runs on its battery and as the `--cores` given otherwise; it asks IOKit for the power source every 30 seconds,
-and says so on the console when it switches. The device threads are those of the Intel network card, USB devices
+and says so on the console when it switches. `notvm ctl <disk> pressure on|off` does the same for a Mac that is hot
+or in Low Power Mode, with or without `--battery-saver`: the app sends it while Settings, "Ease machines off when the
+Mac is hot or in Low Power Mode", is on. The device threads are those of the Intel network card, USB devices
 handed over from the Mac, the shared folder and the GPU; the network's own threads are left to macOS.
 In the app these are under Performance and Network.
 

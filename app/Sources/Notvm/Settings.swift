@@ -23,6 +23,8 @@ enum Settings {
     static let autoSnapshotsKept = "autoSnapshotsKept"
     /// How often machines that are off are snapshotted: never, daily or weekly. Never until it is chosen.
     static let scheduledSnapshots = "scheduledSnapshots"
+    /// Whether machines keep to the efficiency cores while the Mac runs hot or is in Low Power Mode. On until turned off.
+    static let easeOff = "easeOffUnderPressure"
 
     /// What a new machine gets: what was chosen, or what suits this Mac.
     static var newCPUs: Int { chosen(cpus, or: Machine.defaultCPUs, in: 1...ProcessInfo.processInfo.processorCount) }
@@ -58,6 +60,7 @@ struct SettingsView: View {
     @AppStorage(Settings.keepAwake) private var keepAwake = false
     @AppStorage(Settings.notify) private var notify = true
     @AppStorage(Settings.allowLinks) private var allowLinks = false
+    @AppStorage(Settings.easeOff) private var easeOff = true
     @AppStorage(Settings.cpus) private var cpus = 0
     @AppStorage(Settings.memory) private var memory = 0
     @AppStorage(Settings.disk) private var disk = 0
@@ -99,6 +102,7 @@ struct SettingsView: View {
         Toggle("Show machines in the menu bar", isOn: $menuBar)
         Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
         Toggle("Tell me when a machine stops", isOn: $notify)
+        Toggle("Ease machines off when the Mac is hot or in Low Power Mode", isOn: $easeOff)
         Toggle("Allow links to control machines", isOn: $allowLinks)
         Text("Links that start, pause or shut down a machine, from a web page or `notvm run`, are otherwise asked about.")
             .font(.callout).foregroundStyle(.secondary)

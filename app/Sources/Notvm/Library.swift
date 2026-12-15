@@ -14,6 +14,8 @@ final class Library {
     private(set) var running: Set<UUID> = []
     /// What each running machine says of itself, and what it is using.
     private(set) var statuses: [UUID: Control.Status] = [:]
+    /// Whether each running machine was last told that the Mac is under pressure (hot, or in Low Power Mode).
+    @ObservationIgnored var told: [UUID: Bool] = [:]
     /// The ports each running machine has been asked to forward.
     private var forwarded: [UUID: Set<String>] = [:]
     private(set) var usage: [UUID: Usage] = [:]
@@ -1462,6 +1464,7 @@ final class Library {
             running = found
             NSApp?.dockTile.badgeLabel = running.isEmpty ? nil : String(running.count)
         }
+        easeMachines()
         for id in running {
             // Only the machine's own process: the one this app started may be a supervisor around it.
             guard let pid = answers[id]?.pid else { continue }
