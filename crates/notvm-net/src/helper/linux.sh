@@ -12,17 +12,22 @@
 #   ~/.local/share/notvm/helper.sh                       a copy of this script
 #   ~/.config/autostart/notvm-helper.desktop             starts it with the desktop session
 #   ~/.config/systemd/user/notvm-helper.service          the same, and starts it again if it stops
-# Add --dry-run to see what a mode would do without doing it, --no-start to leave out starting or stopping anything.
+# If the machine was started with printing on, `install` also adds a printer called Mac (a PDF saved on the Mac and
+# opened in Preview, or a printer of the Mac's, as the machine's printing was set up), with lpadmin; `uninstall` removes
+# it again. Add --dry-run to see what a mode would do without doing it, --no-start to leave out starting or stopping
+# anything, and --no-printer to leave the printer alone.
 base=http://@ADDRESS@
 mode=run
 dry=
 nostart=
+noprinter=
 for word in "$@"; do
     case $word in
     run | install | uninstall) mode=$word ;;
     --dry-run) dry=1 ;;
     --no-start) nostart=1 ;;
-    *) echo "notvm: unknown word: $word (install, uninstall, --dry-run, --no-start)" >&2; exit 2 ;;
+    --no-printer) noprinter=1 ;;
+    *) echo "notvm: unknown word: $word (install, uninstall, --dry-run, --no-start, --no-printer)" >&2; exit 2 ;;
     esac
 done
 
@@ -32,6 +37,11 @@ config=${XDG_CONFIG_HOME:-$HOME/.config}
 installed=$data/helper.sh
 autostart=$config/autostart/notvm-helper.desktop
 unit=$config/systemd/user/notvm-helper.service
+# The printer: its name here, the note that it was `install` that made it, and where the Mac offers it.
+printer=Mac
+marker=$data/printer
+gateway=${base#http://}
+gateway=${gateway%:*}
 lock=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/notvm-helper-$(id -u)
 
 # Do what the arguments say, or with --dry-run only say it.
@@ -96,6 +106,52 @@ drop_empty() {
     return 0
 }
 
+# Add the Mac's printer, if the Mac offers one: its printing server answers a plain request in its own way.
+add_printer() {
+    uri=ipp://$gateway:631/ipp/print
+    if [ -n "$dry" ]; then
+        echo "notvm: would add the printer $printer at $uri, if the Mac is offering one"
+        return 0
+    fi
+    kind=$(curl -s -m 3 -o /dev/null -w '%{content_type}' "http://$gateway:631/" 2>/dev/null)
+    case $kind in
+    application/ipp*) ;;
+    *)
+        echo "notvm: no printer added: the Mac is not offering one (turn printing on for this machine)"
+        return 0
+        ;;
+    esac
+    if ! command -v lpadmin >/dev/null; then
+        echo "notvm: no printer added: lpadmin (CUPS) is not here. The address is $uri"
+        return 0
+    fi
+    if [ ! -e "$marker" ] && lpstat -p "$printer" >/dev/null 2>&1; then
+        echo "notvm: a printer called $printer is already here, and is left as it is"
+        return 0
+    fi
+    if lpadmin -p "$printer" -E -v "$uri" -m everywhere -D 'Mac (notvm)' 2>/dev/null ||
+        { command -v sudo >/dev/null && sudo -n lpadmin -p "$printer" -E -v "$uri" -m everywhere -D 'Mac (notvm)' 2>/dev/null; }; then
+        mkdir -p "$data" && echo "$printer" >"$marker"
+        echo "notvm: added the printer $printer"
+    else
+        echo "notvm: could not add the printer. As an administrator: lpadmin -p $printer -E -v $uri -m everywhere"
+    fi
+}
+
+# Remove the printer if it was `install` that added it.
+drop_printer() {
+    [ -e "$marker" ] || return 0
+    name=$(cat "$marker")
+    if [ -n "$dry" ]; then
+        echo "notvm: would remove the printer $name"
+        return 0
+    fi
+    case $name in -* | '') name=$printer ;; esac
+    lpadmin -x "$name" 2>/dev/null || { command -v sudo >/dev/null && sudo -n lpadmin -x "$name" 2>/dev/null; } ||
+        echo "notvm: could not remove the printer $name. As an administrator: lpadmin -x $name"
+    rm -f "$marker"
+}
+
 # Stop a helper that is running, whoever started it.
 stop_running() {
     other=$(cat "$lock/pid" 2>/dev/null)
@@ -136,6 +192,7 @@ install)
             nohup /bin/sh "$installed" >/dev/null 2>&1 &
         fi
     fi
+    if [ -z "$noprinter" ]; then add_printer; fi
     echo "notvm: installed. To undo it: curl -s $base/linux.sh | sh -s uninstall"
     exit 0
     ;;
@@ -146,6 +203,7 @@ uninstall)
         fi
         stop_running
     fi
+    if [ -z "$noprinter" ]; then drop_printer; fi
     for file in "$autostart" "$unit" "$installed"; do
         if [ -e "$file" ]; then act rm -f "$file"; fi
     done

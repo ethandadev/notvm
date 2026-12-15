@@ -8,19 +8,23 @@
 # `install` adds only these, for your account alone (no administrator needed), and `uninstall` removes exactly these:
 #   %LOCALAPPDATA%\notvm\helper.ps1                                            a copy of this script
 #   HKCU:\Software\Microsoft\Windows\CurrentVersion\Run, the value notvm-helper   starts it when you sign in
-# Set $NotvmDryRun = 1 first to see what a mode would do without doing it, and $NotvmNoStart = 1 to leave out starting
-# or stopping anything. Saved as a file, it takes the same as words: .\windows.ps1 install -DryRun
+# If the machine was started with printing on, `install` also adds the Mac's printer (a PDF saved on the Mac and opened
+# in Preview, or a printer of the Mac's, as the machine's printing was set up), and `uninstall` removes it again; that
+# may need an administrator's PowerShell. Set $NotvmDryRun = 1 first to see what a mode would do without doing it,
+# $NotvmNoStart = 1 to leave out starting or stopping anything, and $NotvmNoPrinter = 1 to leave the printer alone. Saved as a file, it takes the same as words: .\windows.ps1 install -DryRun
 $base = 'http://@ADDRESS@'
 $mode = 'run'
 $dry = [bool]$NotvmDryRun
 $noStart = [bool]$NotvmNoStart
+$noPrinter = [bool]$NotvmNoPrinter
 foreach ($word in (@($args) + @($NotvmMode))) {
     switch ($word) {
         { $_ -in 'run', 'install', 'uninstall' } { $mode = $word }
         { $_ -in '-DryRun', '--dry-run' } { $dry = $true }
         { $_ -in '-NoStart', '--no-start' } { $noStart = $true }
+        { $_ -in '-NoPrinter', '--no-printer' } { $noPrinter = $true }
         { -not $_ } { }
-        default { Write-Host "notvm: unknown word: $word (install, uninstall, -DryRun, -NoStart)"; return }
+        default { Write-Host "notvm: unknown word: $word (install, uninstall, -DryRun, -NoStart, -NoPrinter)"; return }
     }
 }
 
@@ -31,6 +35,10 @@ $installed = Join-Path $dataDir 'helper.ps1'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $runName = 'notvm-helper'
 $runCommand = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $installed + '"'
+# The printer: where the Mac offers it, and the note of the names `install` added.
+$gateway = ($base -replace '^http://', '') -replace ':\d+$', ''
+$printerUrl = "http://${gateway}:631/ipp/print"
+$printerNote = Join-Path $dataDir 'printer.txt'
 $userDesktop = [Environment]::GetFolderPath('Desktop')
 $outboxName = 'To Mac'
 
@@ -54,6 +62,47 @@ function Running {
         Where-Object { $_.CommandLine -and $_.CommandLine.Contains($installed) -and $_.ProcessId -ne $PID }
 }
 
+# Whether the Mac is offering printing: its printing server answers a plain request in its own way.
+function OffersPrinting {
+    try {
+        $request = [Net.WebRequest]::Create("http://${gateway}:631/")
+        $request.Timeout = 3000
+        $response = $request.GetResponse()
+    } catch [Net.WebException] {
+        $response = $_.Exception.Response
+    } catch {
+        return $false
+    }
+    [bool]($response -and $response.ContentType -like 'application/ipp*')
+}
+
+function AddPrinter {
+    if ($dry) { Write-Host "notvm: would add the printer at $printerUrl, if the Mac is offering one"; return }
+    if (-not (OffersPrinting)) {
+        Write-Host 'notvm: no printer added: the Mac is not offering one (turn printing on for this machine)'
+        return
+    }
+    try {
+        $before = @(Get-Printer | ForEach-Object { $_.Name })
+        Add-Printer -IppURL $printerUrl -ErrorAction Stop
+        $added = @(Get-Printer | ForEach-Object { $_.Name } | Where-Object { $before -notcontains $_ })
+        New-Item -ItemType Directory -Force $dataDir | Out-Null
+        Set-Content -LiteralPath $printerNote -Value $added
+        Write-Host "notvm: added the printer $($added -join ', ')"
+    } catch {
+        Write-Host "notvm: could not add the printer (it may need an administrator's PowerShell): Add-Printer -IppURL $printerUrl"
+    }
+}
+
+function DropPrinter {
+    if (-not (Test-Path -LiteralPath $printerNote)) { return }
+    foreach ($name in @(Get-Content -LiteralPath $printerNote)) {
+        if (-not $name) { continue }
+        Act "remove the printer $name" { Remove-Printer -Name $name -ErrorAction SilentlyContinue }
+    }
+    Act "remove $printerNote" { Remove-Item -LiteralPath $printerNote -Force }
+}
+
 function Install {
     Act "write a copy of the script to $installed" {
         New-Item -ItemType Directory -Force $dataDir | Out-Null
@@ -73,6 +122,7 @@ function Install {
             Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$installed`""
         }
     }
+    if (-not $noPrinter) { AddPrinter }
     Write-Host "notvm: installed. To undo it: `$NotvmMode = 'uninstall'; irm $base/windows.ps1 | iex"
 }
 
@@ -80,6 +130,7 @@ function Uninstall {
     if (-not $noStart) {
         foreach ($other in @(Running)) { Act "stop process $($other.ProcessId)" { Stop-Process -Id $other.ProcessId -Force } }
     }
+    if (-not $noPrinter) { DropPrinter }
     if (Get-ItemProperty -Path $runKey -Name $runName -ErrorAction SilentlyContinue) {
         Act "remove $runKey $runName" { Remove-ItemProperty -Path $runKey -Name $runName }
     }

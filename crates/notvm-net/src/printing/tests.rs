@@ -248,3 +248,61 @@ fn the_guest_reaches_it_on_the_gateway() {
         got.extend(next().2);
     }
 }
+
+#[test]
+fn what_is_not_a_document_never_reaches_the_mac_s_print_system() {
+    let (printing, printed) = server(false);
+    let junk: [&[u8]; 7] = [
+        b"<html>hello</html>",
+        b"%!PS-Adobe-3.0\n",
+        b"\x1b%-12345X@PJL ENTER LANGUAGE=PCL\r\n",
+        b"%PDF",
+        b"\xff\xd8",
+        b"RaS2",
+        b"",
+    ];
+    for document in junk {
+        let answer = send(&printing, true, &post("/ipp/print", HEAD, &ipp(2, &[], document)));
+        assert_eq!(status(&answer), 0x040a, "{document:?}");
+        assert!(has(&answer, "aborted-by-system"), "{document:?}");
+    }
+    assert!(printed.lock().unwrap().is_empty());
+    // A JPEG with a JFIF header and one with Exif both pass, and so does a PDF.
+    for document in [&b"%PDF-1.7"[..], b"\xff\xd8\xff\xe0\0\x10JFIF\0", b"\xff\xd8\xff\xe1\0\x10Exif\0"] {
+        let answer = send(&printing, true, &post("/ipp/print", HEAD, &ipp(2, &[], document)));
+        assert_eq!(status(&answer), 0, "{document:?}");
+    }
+    assert_eq!(printed.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn a_printer_that_saves_pdfs_is_what_the_guest_gets_by_default() {
+    let dir = std::env::temp_dir().join(format!("notvm-printing-saves-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let choice = Choice::new(
+        Box::new(Fake { printed: Printed::default(), fails: false }),
+        Box::new(Saver::new(dir.join("Prints/Machine"), false)),
+        None,
+    );
+    let printing = Printing::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(choice)).unwrap();
+    // It says what it is, and is also at its own name.
+    let answer = send(&printing, true, &post("/ipp/print", HEAD, &ipp(11, &[], b"")));
+    assert_eq!(status(&answer), 0);
+    assert!(has(&answer, "Preview") && has(&answer, "shown in Preview"));
+    assert!(!has(&answer, "/Users/"), "nothing of the Mac's own folders is told");
+    let attributes = [attribute(0x42, "job-name", b"Bank statement")];
+    let answer = send(&printing, true, &post("/ipp/print", HEAD, &ipp(2, &attributes, b"%PDF-1.4 page")));
+    assert_eq!(status(&answer), 0);
+    let saved: Vec<_> = fs::read_dir(dir.join("Prints/Machine")).unwrap().flatten().collect();
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0].file_name().to_string_lossy().ends_with(" Bank statement.pdf"));
+    assert_eq!(fs::read(saved[0].path()).unwrap(), b"%PDF-1.4 page");
+    // The Mac's printers are still there by name.
+    let answer = send(&printing, true, &post("/printers/Office", HEAD, &ipp(11, &[], b"")));
+    assert_eq!(status(&answer), 0);
+    let answer = send(&printing, true, &post("/printers/Preview", HEAD, &ipp(11, &[], b"")));
+    assert_eq!(status(&answer), 0);
+    let answer = send(&printing, true, &post("/printers/Nothing", HEAD, &ipp(11, &[], b"")));
+    assert_eq!(status(&answer), 0x0406);
+    fs::remove_dir_all(&dir).unwrap();
+}

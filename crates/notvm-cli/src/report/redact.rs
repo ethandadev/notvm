@@ -184,6 +184,8 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--pcap" | "--usb-image" | "--screenshot" | "--profile" | "--install" => Takes::Path { extension: true },
         "--share" | "--share-ro" | "--web-share" | "--web-share-ro" => Takes::Path { extension: false },
         "--title" => Takes::Token("<title>"),
+        // The name of one of the Mac's printers, which can say whose it is.
+        "--print-on" => Takes::Token("<printer>"),
         "--immersive-display" => Takes::Token("<display>"),
         "--mac" => Takes::Token("<MAC>"),
         // Words the user wrote, which can be a password.
@@ -837,11 +839,12 @@ impl Redactor {
 
     /// What a guest named, in notvm's messages about it.
     fn guest_names(&mut self, line: &str) -> String {
-        const CASES: [(&str, Option<&str>, &str); 4] = [
+        const CASES: [(&str, Option<&str>, &str); 5] = [
             ("notvm: the machine sent ", None, "<a file>"),
             ("notvm: cannot keep ", Some(" from the machine"), "<a file>"),
             ("notvm: cannot compress ", Some(" to send it"), "<a folder>"),
             ("[notvm] could not print \"", Some("\": "), "<a document>"),
+            ("notvm: print job saved as ", None, "<a file>"),
         ];
         for (before, after, stands) in CASES {
             let Some(at) = line.find(before) else { continue };
@@ -1098,13 +1101,15 @@ mod tests {
         let text = "sam@vm:~$ notvm: the machine sent /Users/bob/Downloads/tax return.pdf\n\
                     notvm: cannot keep payslip from the machine.docx from the machine: File name too long\n\
                     notvm: cannot compress /Users/bob/Divorce to send it\n\
-                    [notvm] could not print \"Letter to the bank\": lp: no default destination\n";
+                    [notvm] could not print \"Letter to the bank\": lp: no default destination\n\
+                    notvm: print job saved as /Users/bob/Documents/notvm Prints/Laptop/2026-03-14 09.26.53 Divorce papers.pdf\n";
         assert_eq!(
             redact(&Private::default(), text),
             "sam@vm:~$ notvm: the machine sent <a file>\n\
              notvm: cannot keep <a file> from the machine: File name too long\n\
              notvm: cannot compress <a folder> to send it\n\
-             [notvm] could not print \"<a document>\": lp: no default destination\n"
+             [notvm] could not print \"<a document>\": lp: no default destination\n\
+             notvm: print job saved as <a file>\n"
         );
     }
 

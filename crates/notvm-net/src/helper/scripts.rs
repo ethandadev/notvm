@@ -73,6 +73,7 @@ fn a_dry_run_says_what_install_would_do_and_does_none_of_it() {
     assert!(text.contains("would write") && text.contains("notvm-helper.desktop"), "{text}");
     assert!(text.contains("notvm-helper.service") && text.contains("would start it now"), "{text}");
     assert!(text.contains("ConditionEnvironment=|WAYLAND_DISPLAY"), "{text}");
+    assert!(text.contains("would add the printer Mac at ipp://10.0.2.2:631/ipp/print"), "{text}");
     assert_eq!(files(&dir.join("home")), Vec::<String>::new());
     let out = sh(&dir, &path, &["uninstall", "--dry-run"]);
     assert!(out.status.success(), "{}", said(&out));
@@ -91,7 +92,7 @@ fn install_adds_three_files_and_uninstall_removes_them_and_nothing_else() {
     let before = files(&home);
 
     for _ in 0..2 {
-        let out = sh(&dir, &path, &["install", "--no-start"]);
+        let out = sh(&dir, &path, &["install", "--no-start", "--no-printer"]);
         assert!(out.status.success(), "{}", said(&out));
         assert!(said(&out).contains("sh -s uninstall"), "says how to undo it");
     }
@@ -120,7 +121,7 @@ fn install_adds_three_files_and_uninstall_removes_them_and_nothing_else() {
         assert!(unit.lines().any(|l| l == line), "{line} in {unit}");
     }
 
-    let out = sh(&dir, &path, &["uninstall", "--no-start"]);
+    let out = sh(&dir, &path, &["uninstall", "--no-start", "--no-printer"]);
     assert!(out.status.success(), "{}", said(&out));
     assert_eq!(files(&home), before, "everything it added is gone and what was there is not");
     fs::remove_dir_all(dir).unwrap();
@@ -131,7 +132,7 @@ fn uninstall_removes_the_folder_it_made_when_nothing_is_in_it() {
     let (dir, path) = scratch("folders", LINUX, "helper.sh");
     let home = dir.join("home");
     fs::create_dir_all(home.join("Desktop/To Mac/Sent")).unwrap();
-    let out = sh(&dir, &path, &["uninstall", "--no-start"]);
+    let out = sh(&dir, &path, &["uninstall", "--no-start", "--no-printer"]);
     assert!(out.status.success(), "{}", said(&out));
     assert!(!home.join("Desktop/To Mac").exists());
     assert!(home.join("Desktop").exists());
@@ -162,6 +163,74 @@ fn a_second_helper_does_not_run_beside_the_first() {
     fs::write(lock.join("pid"), std::process::id().to_string()).unwrap();
     let out = sh(&dir, &path, &[]);
     assert!(out.status.success() && said(&out).contains("already running"), "{}", said(&out));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// `curl`, `lpstat`, `lpadmin` that say what the Mac offers and keep what they are told, in a folder of their own.
+fn fake_tools(dir: &Path, offered: bool) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let kind = if offered { "application/ipp" } else { "text/html" };
+    let tools = [
+        ("curl", format!("#!/bin/sh\nprintf %s '{kind}'\n")),
+        ("lpstat", "#!/bin/sh\nexit 1\n".to_string()),
+        ("lpadmin", format!("#!/bin/sh\necho \"$*\" >>\"{}\"\n", dir.join("lpadmin.log").display())),
+    ];
+    for (name, text) in tools {
+        fs::write(bin.join(name), text).unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    bin
+}
+
+fn sh_with(dir: &Path, script: &Path, bin: &Path, words: &[&str]) -> Output {
+    Command::new("/bin/sh")
+        .arg(script)
+        .args(words)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("HOME", dir.join("home"))
+        .env("TMPDIR", dir)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn install_adds_the_printer_when_the_mac_offers_one_and_uninstall_removes_it() {
+    let (dir, path) = scratch("printer", LINUX, "helper.sh");
+    let bin = fake_tools(&dir, true);
+    let log = dir.join("lpadmin.log");
+    let out = sh_with(&dir, &path, &bin, &["install", "--no-start"]);
+    assert!(out.status.success() && said(&out).contains("added the printer Mac"), "{}", said(&out));
+    let told = fs::read_to_string(&log).unwrap();
+    assert_eq!(told.trim(), "-p Mac -E -v ipp://10.0.2.2:631/ipp/print -m everywhere -D Mac (notvm)");
+    assert!(dir.join("home/.local/share/notvm/printer").exists());
+    // Taking it away takes away that printer, and the folder it was noted in.
+    let out = sh_with(&dir, &path, &bin, &["uninstall", "--no-start"]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().last(), Some("-x Mac"));
+    // Only the user's own folder for settings, which was not there before, is left, empty.
+    assert_eq!(files(&dir.join("home")), [".config"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn no_printer_is_added_where_the_mac_offers_none_and_none_of_the_users_is_removed() {
+    let (dir, path) = scratch("noprinter", LINUX, "helper.sh");
+    let bin = fake_tools(&dir, false);
+    let out = sh_with(&dir, &path, &bin, &["install", "--no-start"]);
+    assert!(said(&out).contains("the Mac is not offering one"), "{}", said(&out));
+    assert!(!dir.join("lpadmin.log").exists());
+    // A printer the user has of that name is not ours: `install` leaves it and `uninstall` does not remove it.
+    let bin = fake_tools(&dir, true);
+    fs::write(bin.join("lpstat"), "#!/bin/sh\nexit 0\n").unwrap();
+    let out = sh_with(&dir, &path, &bin, &["install", "--no-start"]);
+    assert!(said(&out).contains("already here"), "{}", said(&out));
+    sh_with(&dir, &path, &bin, &["uninstall", "--no-start"]);
+    assert!(!dir.join("lpadmin.log").exists());
     fs::remove_dir_all(dir).unwrap();
 }
 
