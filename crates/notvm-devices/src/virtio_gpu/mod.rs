@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -70,6 +70,9 @@ const ERR_UNSPEC: u32 = 0x1200;
 const ERR_NO_MEMORY: u32 = 0x1201;
 const ERR_RESOURCE: u32 = 0x1203;
 const ERR_PARAMETER: u32 = 0x1205;
+
+/// How long the thread that runs commands waits for the GPU before it looks at the doorbell again.
+const GPU_WAIT: Duration = Duration::from_micros(50);
 
 /// Limits that keep a misbehaving guest from exhausting the host.
 const MAX_SIDE: u32 = 8192;
@@ -547,6 +550,25 @@ struct Regs {
     queue_select: u16,
 }
 
+/// What the thread that runs commands waits for next.
+#[derive(Debug, PartialEq)]
+enum Wait {
+    /// Nothing is out: sleep until the doorbell rings.
+    Doorbell,
+    /// Only OpenGL work is out: wait for the GPU, looking at the doorbell between waits.
+    Gpu,
+    /// Vulkan work is out, whose fences the renderer process reports: look at it again and again.
+    Tick,
+}
+
+fn wait_for(nothing_held: bool, no_context_fences: bool, has_gl: bool) -> Wait {
+    match (nothing_held && no_context_fences, no_context_fences && has_gl) {
+        (true, _) => Wait::Doorbell,
+        (false, true) => Wait::Gpu,
+        (false, false) => Wait::Tick,
+    }
+}
+
 /// Work for the thread that runs commands.
 enum Work {
     Queue(usize),
@@ -649,14 +671,23 @@ impl VirtioGpu {
             loop {
                 cores.keep_up();
                 // While something waits for the GPU, look at it again and again.
-                let idle = {
+                let waiting = {
                     let engine = worker.lock().unwrap();
-                    engine.held.is_empty() && engine.context_held.is_empty()
+                    wait_for(engine.held.is_empty(), engine.context_held.is_empty(), gl.is_some())
                 };
-                let work = if idle {
-                    doorbell.recv().map_err(|_| RecvTimeoutError::Disconnected)
-                } else {
-                    doorbell.recv_timeout(Duration::from_micros(100))
+                let work = match (waiting, gl.as_mut()) {
+                    (Wait::Doorbell, _) => doorbell.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    // Only OpenGL work is out: sleep inside the wait for the GPU, which ends when it does, and look
+                    // at the doorbell between waits.
+                    (Wait::Gpu, Some(gl)) => match doorbell.try_recv() {
+                        Ok(work) => Ok(work),
+                        Err(TryRecvError::Empty) => {
+                            gl.wait_for_gpu(GPU_WAIT);
+                            Err(RecvTimeoutError::Timeout)
+                        }
+                        Err(TryRecvError::Disconnected) => Err(RecvTimeoutError::Disconnected),
+                    },
+                    _ => doorbell.recv_timeout(Duration::from_micros(100)),
                 };
                 let raise = match work {
                     Ok(Work::Reset) => {
@@ -1139,5 +1170,22 @@ mod tests {
             let mut pixels = vec![0; 64 * 32];
             screen.read_pixels(&mut pixels);
         }
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::{wait_for, Wait};
+
+    #[test]
+    fn the_command_thread_sleeps_when_idle_and_waits_on_the_gpu_when_only_opengl_is_out() {
+        assert_eq!(wait_for(true, true, true), Wait::Doorbell);
+        assert_eq!(wait_for(true, true, false), Wait::Doorbell);
+        assert_eq!(wait_for(false, true, true), Wait::Gpu);
+        // Vulkan fences come from the renderer process, which only looking at it again and again finds out.
+        assert_eq!(wait_for(false, false, true), Wait::Tick);
+        assert_eq!(wait_for(true, false, true), Wait::Tick);
+        // Without a renderer nothing can be out, but if it were, the thread would not block forever on a wait.
+        assert_eq!(wait_for(false, true, false), Wait::Tick);
     }
 }

@@ -749,6 +749,14 @@ impl Virgl {
         true
     }
 
+    /// Wait for up to `limit` for the oldest drawing that has not finished, and return as soon as it has. Returns at
+    /// once if there is none. Unlike sleeping and looking again, the thread wakes when the GPU does.
+    pub fn wait_for_gpu(&mut self, limit: Duration) {
+        let Some(&sync) = self.pending.front() else { return };
+        // SAFETY: a fence made and flushed by us.
+        unsafe { glClientWaitSync(sync, 0, limit.as_nanos() as u64) };
+    }
+
     /// Wait for the drawing that has been submitted.
     fn wait(&mut self) {
         self.passed = self.issued;

@@ -527,11 +527,14 @@ fn parse_args(arguments: Vec<String>) -> Args {
         }
     }
     if a.stealth.is_some() {
-        // Each of these is a device that says what it is.
-        let telling = [("--gpu", a.gpu), ("--share", a.share.is_some()), ("--balloon", a.balloon)];
-        if let Some((flag, _)) = telling.into_iter().find(|(_, asked)| *asked) {
+        // Each of these is a device that says what it is. The display adapter is let through when it is asked for:
+        // 3D needs it, and it cannot be disguised, so the one line below says so.
+        if let Some(flag) = stealth::refused(a.share.is_some(), a.balloon) {
             eprintln!("notvm: --stealth cannot go with {flag}, which a guest sees is virtual");
             std::process::exit(2);
+        }
+        if a.gpu {
+            eprintln!("{}", stealth::GPU_NOTICE);
         }
         // A laptop's network is not a desktop card from 2002.
         a.usb_nic = a.usb;
@@ -927,8 +930,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.stealth.is_some() {
         host.add(0, Box::new(Quiet::host_bridge()));
-        // Where Intel has it, and where the card this leaves out would be.
-        host.add(boot::PCIE_NIC_DEV as u8, Box::new(Quiet::display()));
+        // Where Intel has it, and where the card this leaves out would be. With `--gpu` the guest has an adapter
+        // that works, and a second one that does nothing would be one more thing to explain.
+        if !args.gpu {
+            host.add(boot::PCIE_NIC_DEV as u8, Box::new(Quiet::display()));
+        }
     }
     if args.net && !args.usb_nic {
         let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
@@ -985,8 +991,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("no free USB port for the network adapter".into());
             }
         }
-        // In place of the adapter this leaves out: a display that is a real product, which Linux drives itself.
-        if let (Some(seed), Some(fb), false) = (args.stealth, &screen, args.no_usb_display) {
+        // In place of the adapter this leaves out: a display that is a real product, which Linux drives itself. Not with
+        // `--gpu`, which is the guest's display already.
+        if let (Some(seed), Some(fb), false) = (args.stealth, &screen, args.no_usb_display || args.gpu) {
             if !xhci.attach(Arc::new(UsbDisplay::new(fb.clone(), Draw(seed).next() >> 16))) {
                 return Err("no free USB port for the display adapter".into());
             }

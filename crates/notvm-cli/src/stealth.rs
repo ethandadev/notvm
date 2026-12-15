@@ -45,9 +45,29 @@ pub fn lan(seed: u64) -> Lan {
     Lan::private([0x50, 0xc7, 0xbf, a, b, c], 80 + subnet % 100, 20 + host % 200, [g0, g1, g2, g3, g4])
 }
 
+/// The option `--stealth` still refuses, if any: each is a virtio device that a guest sees is virtual. `--gpu` is not
+/// among them. The person who asks for both has said the display adapter may show, and 3D needs it to be one.
+pub fn refused(share: bool, balloon: bool) -> Option<&'static str> {
+    [("--share", share), ("--balloon", balloon)].into_iter().find(|&(_, asked)| asked).map(|(flag, _)| flag)
+}
+
+/// What `--stealth --gpu` says at start, so nobody takes the machine for fully hidden: the one device that cannot be
+/// disguised, and what a guest sees of it.
+pub const GPU_NOTICE: &str = "notvm: --stealth with --gpu: the guest sees a virtio-gpu display adapter \
+    (PCI 1af4:1050, as every virtio-gpu is). Everything else stays hidden";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stealth_refuses_the_virtio_devices_it_can_leave_out_but_not_the_gpu() {
+        assert_eq!(refused(false, false), None);
+        assert_eq!(refused(true, false), Some("--share"));
+        assert_eq!(refused(false, true), Some("--balloon"));
+        assert_eq!(refused(true, true), Some("--share"));
+        assert!(GPU_NOTICE.contains("virtio-gpu") && !GPU_NOTICE.contains('\n'));
+    }
 
     #[test]
     fn a_disk_keeps_its_identity() {

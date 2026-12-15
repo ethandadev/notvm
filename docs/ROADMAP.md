@@ -21,15 +21,28 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 
 ## Stage C: KDE Plasma and fast GPU
 - [x] virtio-gpu 2D (`--gpu`): KDE Plasma 6.8 (Wayland) logs in and runs, rendered by the guest's CPU
-- [x] Experimental 3D (`NOTVM_3D=1`): OpenGL through virglrenderer; KWin reports `virgl (Apple M3 Max)`
-- [ ] 3D on by default, once it has had real use in a window
+- [x] 3D (`NOTVM_3D=1`, or "3D acceleration" in the app): OpenGL ES 3.0 (compatibility 2.1) through virglrenderer; KWin
+  reports `virgl (Apple M3 Max)`. Experimental and off by default, for Linux
+- [x] Vulkan 1.4 for Linux through Mesa's Venus and KosmicKrisp: blob resources, a sandboxed render server, carried in the app
+  (`NOTVM_VULKAN=1`, "Vulkan" in the app). Experimental; not yet tried on a Mac that never had Homebrew ([vulkan-plan.md](vulkan-plan.md))
+- [x] Zero-copy present: a 3D frame goes from the GPU into an IOSurface that the window layer shows, with no CPU copy
+- [x] The command thread waits on the GPU's fence instead of sleeping and looking again, and listens briefly for the
+  next command before it sleeps ([benchmarks.md](benchmarks.md))
+- [x] `--stealth --gpu`: a hidden machine that has 3D. The adapter shows as virtio-gpu (cannot be disguised); everything
+  else stays hidden ([stealth.md](stealth.md#stealth-with-3d))
+- [x] A repeatable graphics benchmark, `scripts/bench-gpu.sh` ([bench/README.md](../bench/README.md))
+- [ ] 3D on by default, once it has had real use in a window and under a long run (needs: crash-free hours of Plasma,
+  Vulkan checked on a Mac without Homebrew, a decision on what the guest's commands may reach on the Mac)
 - [x] Port forwarding (SSH into the guest), pasting into the window
 - [x] Linear framebuffer: UEFI graphics output, `efifb`/`simplefb` in Linux, PNG screenshots
-- [x] Native window with keyboard and captured-mouse input (software presentation)
+- [x] Native window with keyboard and captured-mouse input (a Core Animation layer showing an IOSurface)
 - [x] Guest resolution that follows the window (Linux with `--gpu`)
-- [ ] Metal presentation, two-way clipboard
-- [ ] Vulkan: blob resources, Venus to MoltenVK
-- [ ] Vsync-paced zero-copy present
+- [ ] Metal presentation: draw the window with Metal and a display link, so frames are paced to the screen's refresh
+  and shown without the window server's extra copy
+- [ ] Vsync-paced present: the adapter claims 120 Hz with 3D and 60 Hz without; frames are not yet timed to the
+  display's real vblank. Presenting faster than the screen shows is not yet skipped
+- [x] Two-way clipboard (with an optional script in the guest)
+- [ ] Vulkan frames shared with the compositor without the guest's copy (the renderer offers no dma-buf, see vulkan-plan.md)
 
 ## Stage D: Windows 11 ARM
 - [x] TPM 2.0 (CRB), Secure Boot variables
@@ -39,9 +52,11 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [ ] ACPI IORT
 - [x] Install and network with the drivers Windows comes with (`--nic usb`)
 - [x] Sound
-- [ ] 3D graphics. Microsoft and virtio-win ship no arm64 driver for virtio-gpu. A community one
-  ([viogpu3d](https://github.com/milesbuckton/kvm-guest-drivers-windows), alpha) needs blob resources and Venus, which
-  notvm does not have, and a Windows with Secure Boot off and test signing on
+- [ ] 3D graphics. Microsoft and virtio-win ship no arm64 driver for virtio-gpu. notvm now has blob resources and Venus
+  (for Linux), so a Windows driver is the missing piece: UTM's (viogpu-wddm, BSD licence) or the community
+  [viogpu3d](https://github.com/milesbuckton/kvm-guest-drivers-windows) (alpha). Either needs test signing, so a
+  Windows with Secure Boot off; a hidden machine cannot have that. Order in [graphics-plan.md](graphics-plan.md):
+  Venus to Windows first, then Direct3D 11 through DXMT, then OpenGL, then Direct3D 12
 
 ## Pro features
 - [x] Snapshots and clones (APFS copies, with UEFI variables and TPM state)
@@ -50,14 +65,19 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] macOS app: machines, snapshots, installer images, shared folders, developer options
 - [x] The app carries notvm and the firmware, has a disk image, menus, and finds machines already running
 - [x] A signed and notarized app (`SIGN_IDENTITY` and `NOTARY_PROFILE` for `scripts/build-app.sh`)
-- [ ] The libraries for the TPM, USB passthrough and 3D inside the app: it takes them from Homebrew today
+- [x] The libraries for the TPM, USB passthrough, OpenGL and Vulkan inside the app (`Contents/Frameworks`, the render
+  server and KosmicKrisp with their licences); the command line from a checkout still takes them from Homebrew
+- [ ] Run once on a second Mac that never had Homebrew
 - [x] Opt-in shared folders (Linux) and USB passthrough
 - [x] Memory that Linux frees is given back to the Mac (`--balloon`)
 - [x] Audio output (Intel HDA)
-- [x] Benchmarks against Virtualization.framework
+- [x] Benchmarks against Virtualization.framework (CPU, disk, start; [benchmarks.md](benchmarks.md) for graphics)
+- [ ] Other CPU architectures, as UTM does with QEMU (x86-64, RISC-V, ...): emulation, not virtualization, and a
+  different engine from this one. Wanted as a separate, later piece; arm64 guests only today
 
 ## Stealth backlog (see docs/stealth.md)
 - [x] H1 memory map, H2 disk identity, M1 MIDR, M2 RTC/RNG, M3 board identity
+- [x] Stealth with 3D: `--stealth --gpu` keeps the rest hidden; the virtio-gpu ID stays (the Linux driver binds on it)
 - [ ] H3 Intel device IDs on an Apple CPU (needs a consistent hardware story)
 - [x] L2 DMI/ACPI visible to the guest through our firmware
 - [ ] L1 timing
