@@ -210,3 +210,68 @@ import Testing
         #expect(tries() == 2 && library.problem == nil)
     }
 }
+
+@Suite(.serialized) struct DiskUsageTests {
+    @Test func aDiskIsMeasuredByWhatItHoldsAndWhatItTakes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("usage-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // A disk of a gigabyte with a megabyte written to it: the rest is a hole, which takes no room.
+        let disk = dir.appendingPathComponent("d.img")
+        FileManager.default.createFile(atPath: disk.path, contents: nil)
+        let file = try FileHandle(forWritingTo: disk)
+        try file.truncate(atOffset: 1 << 30)
+        try file.seek(toOffset: 0)
+        file.write(Data(repeating: 7, count: 1 << 20))
+        try file.close()
+        let second = dir.appendingPathComponent("second.img")
+        try Data(count: 4096).write(to: second)
+        let auto = AutoSnapshots.name(.restore, at: .now)
+        let usage = DiskUsage.measure(
+            disk: disk.path, secondDisk: second.path, snapshots: [auto, "mine"],
+            snapshotSizes: [auto: 3_000_000, "mine": 5_000_000])
+        #expect(usage.parts.map(\.id) == ["disk", "second"])
+        #expect(usage.parts[0].virtual == 1 << 30)
+        #expect(usage.parts[0].actual >= 1 << 20 && usage.parts[0].actual < 8 << 20)
+        #expect(usage.virtualTotal == (1 << 30) + 4096)
+        #expect(usage.snapshotBytes == 8_000_000 && usage.snapshotCount == 2 && usage.automatic == [auto])
+        #expect(usage.actualTotal == usage.parts[0].actual + usage.parts[1].actual + 8_000_000)
+        // A disk that is not there (an unplugged drive) is left out, not made up.
+        let gone = DiskUsage.measure(disk: dir.appendingPathComponent("gone.img").path, secondDisk: nil, snapshots: [], snapshotSizes: [:])
+        #expect(gone.parts.isEmpty && gone.actualTotal == 0)
+    }
+
+    @MainActor @Test func theAppsOwnSnapshotsCanBeDeletedAndNoOthers() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("usage-delete-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("target/release"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let tool = dir.appendingPathComponent("target/release/notvm")
+        let script = """
+            #!/bin/sh
+            d="$2.snapshots"; mkdir -p "$d"
+            case "$3" in
+            delete) rm -f "$d/$4" ;;
+            list) ls "$d" ;;
+            esac
+            """
+        try Data(script.utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+        setenv("NOTVM_ROOT", dir.path, 1)
+        let library = Library()
+        library.schedulesItself = false
+        unsetenv("NOTVM_ROOT")
+        let disk = dir.appendingPathComponent("disk.img")
+        try Data(count: 10).write(to: disk)
+        let id = try #require(library.add(disk: disk))
+        let machine = try #require(library.machines.first { $0.id == id })
+        let folder = URL(fileURLWithPath: disk.path + ".snapshots")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let names = [AutoSnapshots.name(.restore, at: .now), AutoSnapshots.name(.grow, at: .now - 5), "mine", "before-restore"]
+        for name in names { try Data("x".utf8).write(to: folder.appendingPathComponent(name)) }
+
+        await library.deleteAutomaticSnapshots(of: machine)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["before-restore", "mine"])
+        #expect(library.snapshots[id] == ["before-restore", "mine"] && library.activity[id] == nil)
+    }
+}

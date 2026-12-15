@@ -174,6 +174,7 @@ struct MachineView: View {
                             .disabled(running || library.busy.contains(machine.id))
                     }
                 }
+                if machine.hasControls { DiskUsageSection(machine: machine) }
                 Section("Extras") {
                     attachment("Installer image", path: machine.installer, choose: .installer, removal: "Eject") {
                         machine.installer = nil

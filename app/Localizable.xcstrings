@@ -171,6 +171,9 @@
     "A disk is still being copied" : {
 
     },
+    "A disk takes room only for what has been written to it. A snapshot shares what the disk has not changed since, so the figures are the most each can take." : {
+
+    },
     "A download is not finished" : {
 
     },
@@ -595,10 +598,19 @@
     "Delete snapshot %@" : {
 
     },
+    "Delete the app's own snapshots (%lld)…" : {
+
+    },
     "Delete the snapshot “%@”?" : {
 
     },
+    "Delete the snapshots the app took by itself?" : {
+
+    },
     "Delete this snapshot" : {
+
+    },
+    "Deleting snapshots…" : {
 
     },
     "Deleting snapshot…" : {
@@ -641,6 +653,9 @@
 
     },
     "Disk size" : {
+
+    },
+    "Disk usage" : {
 
     },
     "Display" : {
@@ -1701,6 +1716,9 @@
     "Shut down %@" : {
 
     },
+    "Shut down the machine to delete snapshots." : {
+
+    },
     "Shut down the machine to take, restore or delete snapshots." : {
 
     },
@@ -1717,6 +1735,9 @@
 
     },
     "Snapshots" : {
+
+    },
+    "Snapshots (%lld)" : {
 
     },
     "So a long install isn't cut short." : {
@@ -2032,6 +2053,9 @@
     "This throwaway machine, its disk and everything done in it will be deleted." : {
 
     },
+    "Those taken before a restore, before making a disk bigger, or on a schedule. Snapshots you took yourself stay. This cannot be undone." : {
+
+    },
     "Three Quarters of This Display" : {
 
     },
@@ -2051,6 +2075,9 @@
 
     },
     "To start afresh, use Discard Saved State on the machine's page" : {
+
+    },
+    "Together on this Mac" : {
 
     },
     "Together they take up to %@. On this Mac's file system a snapshot shares what the disk has not changed since, so they take less." : {
@@ -2310,6 +2337,9 @@
 
     },
     "start the machine “%@”" : {
+
+    },
+    "up to %@" : {
 
     },
     "vendor:product, as 1050:0407" : {
