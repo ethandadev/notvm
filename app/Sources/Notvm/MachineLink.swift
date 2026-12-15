@@ -14,4 +14,20 @@ struct MachineLink: Equatable {
         self.verb = verb
         self.machine = name
     }
+
+    /// Whether the person is asked first. Any web page can open an address, so while links are not allowed to control
+    /// machines, every one but the one that only shows a machine's page is asked about.
+    func needsConfirmation(linksAllowed: Bool) -> Bool { !linksAllowed && verb != .show }
+
+    /// What the question says the link would do.
+    var sentence: String {
+        switch verb {
+        case .start: String(localized: "start the machine “\(machine)”")
+        case .stop: String(localized: "shut down the machine “\(machine)”")
+        case .pause: String(localized: "pause the machine “\(machine)”")
+        case .resume: String(localized: "resume the machine “\(machine)”")
+        case .screenshot: String(localized: "save a picture of the screen of “\(machine)”")
+        case .show: String(localized: "show the machine “\(machine)”")
+        }
+    }
 }

@@ -838,3 +838,47 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     #expect(FileManager.default.fileExists(atPath: file.path))
     #expect(await library.importMachine(from: file) != nil)
 }
+
+@MainActor @Test func aLinkIsAskedAboutUnlessLinksAreAllowedOrItOnlyShows() async throws {
+    func make(_ verb: String, _ name: String) -> MachineLink { MachineLink(URL(string: "notvm://\(verb)/\(name)")!)! }
+    let link = { make("start", $0) }
+    let show = make("show", "a")
+    #expect(link("a").needsConfirmation(linksAllowed: false))
+    #expect(!link("a").needsConfirmation(linksAllowed: true))
+    #expect(!show.needsConfirmation(linksAllowed: false))
+    for verb in ["stop", "pause", "resume", "screenshot"] {
+        #expect(make(verb, "a").needsConfirmation(linksAllowed: false))
+    }
+
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("links-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.allowLinks) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let disk = dir.appendingPathComponent("base.img")
+    try Data(count: 512).write(to: disk)
+    let id = try #require(library.add(disk: disk))
+    var template = try #require(library.machines.first { $0.id == id })
+    template.name = "Base"
+    template.template = true
+    library.update(template)
+    // Starting a template says so and starts nothing, which shows whether the link was followed.
+    var asked: [MachineLink] = []
+    var answer = false
+    library.confirmLink = { asked.append($0); return answer }
+
+    UserDefaults.standard.set(false, forKey: Settings.allowLinks)
+    await library.follow(link("Base")).value
+    #expect(asked.count == 1 && library.problem == nil)
+    await library.follow(show).value
+    #expect(asked.count == 1)
+    answer = true
+    await library.follow(link("Base")).value
+    #expect(asked.count == 2 && library.problem?.contains("template") == true)
+
+    library.problem = nil
+    answer = false
+    UserDefaults.standard.set(true, forKey: Settings.allowLinks)
+    await library.follow(link("Base")).value
+    #expect(asked.count == 2 && library.problem?.contains("template") == true)
+}

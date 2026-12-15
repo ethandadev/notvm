@@ -953,11 +953,28 @@ final class Library {
         }
     }
 
-    /// Do what a `notvm://` address says. Stopping is a polite shutdown, never a forced one, because any web page
-    /// can open an address.
-    func follow(_ link: MachineLink) {
+    /// Asks whether a link may do what it says, once links are not allowed to; tests answer for themselves.
+    @ObservationIgnored var confirmLink: @MainActor (MachineLink) -> Bool = { link in
+        NSApp?.activate()
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Allow this link to control a machine?")
+        alert.informativeText = String(localized: """
+            A web page or another app asked notvm to \(link.sentence). If you did not ask for that, choose Don't Allow. \
+            To stop being asked, turn on “Allow links to control machines” in Settings.
+            """)
+        alert.addButton(withTitle: String(localized: "Don't Allow"))
+        alert.addButton(withTitle: String(localized: "Allow"))
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// Do what a `notvm://` address says, if the person allows it. Stopping is a polite shutdown, never a forced one,
+    /// because any web page can open an address.
+    @discardableResult
+    func follow(_ link: MachineLink) -> Task<Void, Never> {
         Task {
             await firstLook?.value
+            let allowed = UserDefaults.standard.bool(forKey: Settings.allowLinks)
+            guard !link.needsConfirmation(linksAllowed: allowed) || confirmLink(link) else { return }
             act(on: link)
         }
     }

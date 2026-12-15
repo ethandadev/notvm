@@ -243,6 +243,9 @@
     "A throwaway machine starts with an empty disk and this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Your file is not changed." : {
 
     },
+    "A web page or another app asked notvm to %@. If you did not ask for that, choose Don't Allow. To stop being asked, turn on “Allow links to control machines” in Settings." : {
+
+    },
     "A window on your Mac" : {
 
     },
@@ -261,10 +264,19 @@
     "All Machines" : {
 
     },
+    "Allow" : {
+
+    },
+    "Allow links to control machines" : {
+
+    },
     "Allow location access for notvm to see network names." : {
 
     },
     "Allow notvm under Login Items in System Settings." : {
+
+    },
+    "Allow this link to control a machine?" : {
 
     },
     "Allowed" : {
@@ -601,6 +613,9 @@
     "Documentation" : {
 
     },
+    "Don't Allow" : {
+
+    },
     "Done" : {
 
     },
@@ -933,6 +948,9 @@
 
     },
     "Left out while changes are thrown away." : {
+
+    },
+    "Links that start, pause or shut down a machine, from a web page or `notvm run`, are otherwise asked about." : {
 
     },
     "Linux" : {
@@ -2052,6 +2070,24 @@
 
     },
     "notvm's crash reports" : {
+
+    },
+    "pause the machine “%@”" : {
+
+    },
+    "resume the machine “%@”" : {
+
+    },
+    "save a picture of the screen of “%@”" : {
+
+    },
+    "show the machine “%@”" : {
+
+    },
+    "shut down the machine “%@”" : {
+
+    },
+    "start the machine “%@”" : {
 
     },
     "vendor:product, as 1050:0407" : {
