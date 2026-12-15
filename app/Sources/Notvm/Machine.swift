@@ -218,6 +218,10 @@ struct Machine: Identifiable, Codable, Equatable {
     /// Hiding has only been tried with Linux, so a Windows machine never does it.
     var hidden: Bool { stealth == true && system != .macos }
 
+    /// Whether the machine has the virtio graphics adapter. A hidden machine leaves it out, unless 3D acceleration is
+    /// on as well: that is asked for on purpose, needs the adapter, and cannot disguise it.
+    var showsGraphicsAdapter: Bool { graphics && (!hidden || acceleration) }
+
     /// The machine an archive describes, as far as an archive is to be believed: its name, system and sizes. What lets a
     /// machine out to the Mac (a folder, a drive, the microphone, the camera, a helper, options handed to the program)
     /// is for the person who owns the Mac to give, so everything else starts as it does for a new machine. The disk is
@@ -261,9 +265,9 @@ struct Machine: Identifiable, Codable, Equatable {
             // Windows draws on the screen its firmware set up, and has no use for the adapter Linux needs.
             if hidden { args.append("--no-usb-display") }
         case .linux:
-            if graphics, !hidden { args.append("--gpu") }
+            if showsGraphicsAdapter { args.append("--gpu") }
         case .custom:
-            if graphics, !hidden { args.append("--gpu") }
+            if showsGraphicsAdapter { args.append("--gpu") }
             switch hardware.network {
             case .intel: break
             // The USB adapter needs USB; without it there is no network at all.

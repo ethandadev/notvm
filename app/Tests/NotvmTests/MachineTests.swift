@@ -455,6 +455,21 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!arguments(machine).contains("--share-ro") && !arguments(machine).contains("--balloon"))
 }
 
+@Test func aHiddenMachineKeepsTheGraphicsAdapterOnlyForAcceleration() {
+    var machine = Machine(name: "l", system: .linux, disk: "l.img")
+    machine.stealth = true
+    #expect(!arguments(machine).contains("--gpu"))
+    machine.acceleration = true
+    let args = arguments(machine)
+    #expect(args.contains("--stealth") && args.contains("--gpu"))
+    // Still nothing else that says it is virtual.
+    machine.share = "/tmp/shared"
+    machine.returnMemory = true
+    #expect(!arguments(machine).contains("--share-ro") && !arguments(machine).contains("--balloon"))
+    machine.graphics = false
+    #expect(!arguments(machine).contains("--gpu"))
+}
+
 @Test func onlyWindowsIsGivenAClockOfLocalTime() {
     #expect(arguments(Machine(name: "w", system: .windows, disk: "d")).contains("--local-clock"))
     #expect(!arguments(Machine(name: "l", system: .linux, disk: "d")).contains("--local-clock"))

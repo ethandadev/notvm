@@ -5,6 +5,7 @@ Goal: the guest should look like a real arm64 machine. This is a best-effort tar
 The `--gpu` display adapter is virtio, which any guest can recognise (PCI vendor 1af4). It cannot be disguised: a
 guest's stock driver finds it by that number, and under any other it would not drive it. It is a deliberate trade-off
 for a working desktop. The shared folder (`--share`) and the memory balloon (`--balloon`) are virtio too.
+With `--stealth` the adapter is left out unless it is asked for ([below](#stealth-with-3d)).
 
 ## `--stealth`
 
@@ -14,7 +15,7 @@ keeps drawing on the firmware's screen.
 
 | What gives it away | What `--stealth` does |
 |--------------------|-----------------------|
-| Virtio devices | refuses `--gpu`, `--share` and `--balloon` |
+| Virtio devices | refuses `--share` and `--balloon`. `--gpu` is let through only when asked for, with one line on stderr ([below](#stealth-with-3d)) |
 | The same serial numbers, UUID and MAC on every Mac | draws them once for each disk, kept in `<disk>.identity` |
 | No host bridge or display adapter, as no PC is without | lists Intel's (13th generation). Neither has a driver |
 | The virtual display adapter, which a desktop needs | a DisplayLink USB display adapter, a real product that Linux drives with `udl`. KDE Plasma runs on it, drawn by the processor |
@@ -22,6 +23,39 @@ keeps drawing on the firmware's screen.
 | A desktop network card from 2002 in a laptop | a TP-Link USB adapter |
 | QEMU's network (10.0.2.15, `52:55:0a:00:02:02`) and the same IPv6 network (`fd00:a::/64`) on every machine | a 192.168 subnet with a TP-Link router's address, and a unique local IPv6 network of the machine's own |
 | Every answer from the internet one hop away | a lower TTL and hop limit, and a router as the first hop of a traceroute, over IPv4 and IPv6 |
+
+### Stealth with 3D
+
+`--stealth --gpu` (with `NOTVM_3D=1` for OpenGL, and `NOTVM_VULKAN=1` as well for Vulkan; in the app: "Hide that it is a
+virtual machine" with "3D acceleration" on) keeps everything above and adds the virtio-gpu adapter, because 3D has no
+other way into a guest. At start it prints one line:
+
+```
+notvm: --stealth with --gpu: the guest sees a virtio-gpu display adapter (PCI 1af4:1050, as every virtio-gpu is). Everything else stays hidden
+```
+
+What changes: the USB display adapter and the quiet Intel display function are not added (the guest has one display, the
+working one), and the guest's screen is drawn by the virtio adapter. Names, SMBIOS and ACPI, the disk and its serials,
+the USB and audio IDs, the network and its router, and the missing hypervisor flags are as without `--gpu`.
+`--share` and `--balloon` are still refused.
+
+What a guest can still see because of the adapter, and what cannot be changed:
+
+- **PCI 1af4:1050**, class VGA (030000), `lspci -nn` and `/sys/bus/pci/devices`. Linux's `virtio_gpu` binds on exactly
+  vendor 0x1af4 and device 0x1050, and the virtio-pci driver finds the device by its vendor capabilities, so neither
+  can be given another number without the driver no longer loading. The subsystem IDs are already Lenovo's (17aa:2315),
+  like the rest of the machine's, and nothing in the driver checks them. Nothing more can safely be changed.
+- **The kernel's own messages and the DRM device**: `virtio_gpu` and `[drm] features: +virgl ...` in `dmesg`, the module
+  name in `lsmod`, `/sys/class/drm/card0/device/driver` pointing at `virtio_gpu`.
+- **The OpenGL and Vulkan names**: Mesa reports `virgl (Apple M3 Max)` and `Virtio-GPU Venus (Apple M3 Max)`, which
+  come from the guest's own drivers. A guest can rename them with Mesa's overrides (`force_vk_devicename`), which is
+  inside the guest and so not something notvm does for it. The Apple GPU's name also tells the Mac.
+- **Frame timing**: a 3D frame has a round trip to the Mac's GPU of about a millisecond, which a precise test can tell
+  from a real graphics card's.
+- The virtio adapter's interrupt and memory window sit where `/proc/iomem` and `/proc/interrupts` show a virtio device.
+
+It is therefore a machine that is hidden except for one device, which is what the line at start says. Whoever needs the
+last part hidden too has to run without 3D, where the USB display adapter takes its place.
 
 Without it, machines stay as they were, so a suspended one resumes and Windows sees no new hardware.
 

@@ -399,7 +399,7 @@ struct MachineView: View {
                     Text("Gives the machine hardware numbers and a network of its own, in place of the ones every notvm machine shares. Tried only as far as Windows Setup; an installed Windows may ask to be activated again.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text("Leaves out the devices that say they are virtual: 3D graphics, memory give-back and direct folder mounting. The screen becomes a USB display adapter, and the shared folder stays reachable over the network.")
+                    Text("Leaves out the devices that say they are virtual: memory give-back and direct folder mounting. The screen becomes a USB display adapter, and the shared folder stays reachable over the network. With 3D acceleration on, the machine keeps its virtio graphics adapter instead: it is the one thing a guest can still see is virtual.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

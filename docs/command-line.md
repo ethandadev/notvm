@@ -168,6 +168,10 @@ NOTVM_3D=1 NOTVM_VULKAN=1 NOTVM_VIRGL_LIBRARY=$PWD/build/virgl/lib/libvirglrende
 It does not make OpenGL newer, and there is no Vulkan for Windows guests, which have no driver for this adapter.
 Details and what has not been checked are in [docs/vulkan-plan.md](vulkan-plan.md).
 
+`--stealth` leaves the adapter out, and with it 3D. `--stealth --gpu` (with `NOTVM_3D=1`) asks for both: everything else
+stays hidden, the adapter shows as virtio-gpu (PCI 1af4:1050, which cannot be changed), and `notvm` prints a line saying
+so. See [what a guest still sees](stealth.md#stealth-with-3d).
+
 The graphics device's name comes from the guest's own driver, so the Mac cannot change it. The guest can, with Mesa's
 overrides, for example in its `/etc/environment`:
 
