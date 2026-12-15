@@ -27,6 +27,7 @@ struct HelpMenuItems: View {
         Divider()
         Button("Documentation") { Support.open(Support.documentation) }
             .keyboardShortcut("?")
+        Button("Keyboard Shortcuts") { openWindow(id: "shortcuts") }
         Button("Release Notes") { Support.open(Support.releases) }
         Button("notvm on GitHub") { Support.open(Support.repository) }
         Divider()

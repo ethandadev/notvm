@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// The socket every running machine listens on (see `crates/notvm-cli/src/control.rs`). With it the app sees and
@@ -17,7 +18,9 @@ enum Control {
         /// From the answer to `status`: `running <process> <disk>`, or `paused` in place of `running`.
         init?(_ answer: String) {
             let words = answer.split(separator: " ", maxSplits: 2)
-            guard words.count == 3, words[0] == "running" || words[0] == "paused", let pid = Int32(words[1]) else {
+            guard words.count == 3, words[0] == "running" || words[0] == "paused", let pid = Int32(words[1]),
+                  // 0 and -1 are not a process but groups of them, and 1 is launchd: this is only ever one machine.
+                  pid > 1 else {
                 return nil
             }
             self.pid = pid
@@ -25,8 +28,36 @@ enum Control {
         }
     }
 
+    /// Whether `path` is where a program that runs machines is: notvm, or notvm-mac for a Mac.
+    static func isMachineProgram(_ path: String) -> Bool {
+        ["notvm", "notvm-mac"].contains((path as NSString).lastPathComponent)
+    }
+
+    /// Whether `pid` is, at this moment, a process that runs machines. A number that a socket gave long ago may have
+    /// gone to something else since, which must not be killed in a machine's place.
+    static func isMachine(_ pid: Int32) -> Bool {
+        guard pid > 1 else { return false }
+        var path = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+        return isMachineProgram(String(cString: path))
+    }
+
     static func status(_ disk: String, within milliseconds: Int32 = 200) -> Status? {
         ask(disk, "status", within: milliseconds).flatMap(Status.init)
+    }
+
+    /// Where the sockets may be, in the order notvm looks (`directory` in `crates/notvm-cli/src/control.rs`): /tmp, whose
+    /// folder anyone could have made before us, and then the folder of this user's caches that nobody else can enter.
+    static func socketFolders(user: uid_t = getuid(), caches: String? = userCacheFolder()) -> [String] {
+        ["/tmp/notvm-\(user)"] + (caches.map { [($0 as NSString).appendingPathComponent("notvm")] } ?? [])
+    }
+
+    /// The system's folder for this user's caches, as `confstr` gives it.
+    static func userCacheFolder() -> String? {
+        var found = [CChar](repeating: 0, count: 1024)
+        let length = confstr(_CS_DARWIN_USER_CACHE_DIR, &found, found.count)
+        guard length > 1, length <= found.count else { return nil }
+        return String(cString: found)
     }
 
     /// Whether the folder is ours and ours alone, as notvm makes it. Anyone may make folders in /tmp, and what is
@@ -41,8 +72,7 @@ enum Control {
     static func ask(_ disk: String, _ request: String, within milliseconds: Int32 = 200) -> String? {
         guard let real = realpath(disk, nil) else { return nil }
         defer { free(real) }
-        let folder = "/tmp/notvm-\(getuid())"
-        guard isPrivate(folder) else { return nil }
+        guard let folder = socketFolders().first(where: isPrivate) else { return nil }
         let path = folder + "/" + socketName(String(cString: real))
 
         var address = sockaddr_un()

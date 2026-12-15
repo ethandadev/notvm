@@ -137,7 +137,15 @@ done
 if [ -f "$APP/Contents/Helpers/virgl_render_server" ]; then
     sign "" app/Renderer.entitlements "$APP/Contents/Helpers/virgl_render_server"
 fi
-sign entitlements.plist app/Helper.entitlements "$APP/Contents/Helpers/notvm"
+# The libraries above are signed with the same certificate as the program, which is what library validation asks of
+# them. Without a certificate there is no such thing as the same one, so a build for this Mac only is let load them.
+HELPER_ENTITLEMENTS=app/Helper.entitlements
+if [ "$IDENTITY" = - ]; then
+    HELPER_ENTITLEMENTS=build/Helper-this-mac.entitlements
+    cp app/Helper.entitlements "$HELPER_ENTITLEMENTS"
+    plutil -insert 'com\.apple\.security\.cs\.disable-library-validation' -bool true "$HELPER_ENTITLEMENTS"
+fi
+sign entitlements.plist "$HELPER_ENTITLEMENTS" "$APP/Contents/Helpers/notvm"
 cp target/release/notvm-mac "$APP/Contents/Helpers/notvm-mac"
 sign app/mac.entitlements app/mac.entitlements "$APP/Contents/Helpers/notvm-mac"
 if [ -f artifacts/notvm-efi.fd ]; then

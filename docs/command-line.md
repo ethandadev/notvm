@@ -55,6 +55,17 @@ forward = ["2222:22"]
 ./target/release/notvm ctl artifacts/arch-uefi.img replug         # reconnect its network cable
 ```
 
+### Tab completion
+
+`notvm completions zsh|bash|fish` prints a script that completes the commands, the `ctl` requests and the names of the
+machines of the app (for `notvm run`):
+
+```sh
+notvm completions zsh > ~/.zfunc/_notvm      # a folder on zsh's fpath
+source <(notvm completions bash)             # or add this line to ~/.bashrc
+notvm completions fish > ~/.config/fish/completions/notvm.fish
+```
+
 ## With a screen
 
 Add a window to either boot path:
@@ -210,7 +221,9 @@ device threads at the utility class, which prefers them: slower, and easier on t
 the user-interactive class. `any`, the default, is as before: the processors at the user-interactive class (utility
 with `--background`) and the device threads left to macOS. `--battery-saver` behaves as `--cores efficiency` while
 the Mac runs on its battery and as the `--cores` given otherwise; it asks IOKit for the power source every 30 seconds,
-and says so on the console when it switches. The device threads are those of the Intel network card, USB devices
+and says so on the console when it switches. `notvm ctl <disk> pressure on|off` does the same for a Mac that is hot
+or in Low Power Mode, with or without `--battery-saver`: the app sends it while Settings, "Ease machines off when the
+Mac is hot or in Low Power Mode", is on. The device threads are those of the Intel network card, USB devices
 handed over from the Mac, the shared folder and the GPU; the network's own threads are left to macOS.
 In the app these are under Performance and Network.
 

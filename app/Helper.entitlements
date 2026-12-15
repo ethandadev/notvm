@@ -4,9 +4,9 @@
 <dict>
     <key>com.apple.security.hypervisor</key>
     <true/>
-    <!-- libtpms, libusb and virglrenderer come from Homebrew, signed by nobody in particular. -->
-    <key>com.apple.security.cs.disable-library-validation</key>
-    <true/>
+    <!-- No disable-library-validation: libtpms, libusb and virglrenderer are carried in the app, signed with the same
+         certificate as the program (scripts/build-app.sh). A build signed for this Mac only has no certificate to
+         share, and that script adds the key for it. -->
     <!-- For the machines given the microphone or the camera. -->
     <key>com.apple.security.device.audio-input</key>
     <true/>

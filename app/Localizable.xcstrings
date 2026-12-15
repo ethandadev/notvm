@@ -171,6 +171,9 @@
     "A disk is still being copied" : {
 
     },
+    "A disk takes room only for what has been written to it. A snapshot shares what the disk has not changed since, so the figures are the most each can take." : {
+
+    },
     "A download is not finished" : {
 
     },
@@ -219,6 +222,9 @@
     "A picture of the machine's screen" : {
 
     },
+    "A port of this Mac, reachable from this Mac only, then leads to port 22 of the machine. The machine needs an SSH server running." : {
+
+    },
     "A second Mac that runs macOS." : {
 
     },
@@ -243,6 +249,9 @@
     "A throwaway machine starts with an empty disk and this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Your file is not changed." : {
 
     },
+    "A web page or another app asked notvm to %@. If you did not ask for that, choose Don't Allow. To stop being asked, turn on “Allow links to control machines” in Settings." : {
+
+    },
     "A window on your Mac" : {
 
     },
@@ -261,7 +270,16 @@
     "All Machines" : {
 
     },
+    "Allow" : {
+
+    },
+    "Allow links to control machines" : {
+
+    },
     "Allow notvm under Login Items in System Settings." : {
+
+    },
+    "Allow this link to control a machine?" : {
 
     },
     "Allowed" : {
@@ -321,13 +339,25 @@
     "Battery saver (efficiency cores on battery power)" : {
 
     },
+    "Before a restore · %@" : {
+
+    },
+    "Before growing the disk · %@" : {
+
+    },
     "Before the last restore" : {
+
+    },
+    "Blue" : {
 
     },
     "Bluetooth" : {
 
     },
     "Bluetooth is off." : {
+
+    },
+    "Bolt" : {
 
     },
     "Boot timings and exit counts" : {
@@ -417,6 +447,9 @@
     "Collect Diagnostics…" : {
 
     },
+    "Colour" : {
+
+    },
     "Command" : {
 
     },
@@ -424,6 +457,9 @@
 
     },
     "Command key acts as Control" : {
+
+    },
+    "Command palette" : {
 
     },
     "Connect" : {
@@ -450,6 +486,9 @@
     "Control" : {
 
     },
+    "Copies a picture of the screen to the clipboard" : {
+
+    },
     "Copy All" : {
 
     },
@@ -463,6 +502,12 @@
 
     },
     "Copy Version Information" : {
+
+    },
+    "Copy ssh Command" : {
+
+    },
+    "Copy, in the machine (Command acts as Control)" : {
 
     },
     "Copying %@…" : {
@@ -532,6 +577,9 @@
     "Create" : {
 
     },
+    "Cube" : {
+
+    },
     "Custom" : {
 
     },
@@ -550,16 +598,31 @@
     "Delete snapshot %@" : {
 
     },
+    "Delete the app's own snapshots (%lld)…" : {
+
+    },
     "Delete the snapshot “%@”?" : {
 
     },
+    "Delete the snapshots the app took by itself?" : {
+
+    },
     "Delete this snapshot" : {
+
+    },
+    "Deleting snapshots…" : {
 
     },
     "Deleting snapshot…" : {
 
     },
     "Dell XPS" : {
+
+    },
+    "Design" : {
+
+    },
+    "Desktop" : {
 
     },
     "Detach" : {
@@ -592,6 +655,9 @@
     "Disk size" : {
 
     },
+    "Disk usage" : {
+
+    },
     "Display" : {
 
     },
@@ -599,6 +665,9 @@
 
     },
     "Documentation" : {
+
+    },
+    "Don't Allow" : {
 
     },
     "Done" : {
@@ -655,6 +724,9 @@
     "Each can be changed any time in Settings." : {
 
     },
+    "Ease machines off when the Mac is hot or in Low Power Mode" : {
+
+    },
     "Efficiency (slower, uses less power)" : {
 
     },
@@ -682,7 +754,16 @@
     "Escape" : {
 
     },
+    "Every day" : {
+
+    },
+    "Every week" : {
+
+    },
     "Everything done since it started is thrown away." : {
+
+    },
+    "Experiments" : {
 
     },
     "Exporting…" : {
@@ -706,10 +787,19 @@
     "Firmware that comes with notvm" : {
 
     },
+    "Fit This Display" : {
+
+    },
+    "Flame" : {
+
+    },
     "For developers" : {
 
     },
     "For experienced users: Arch Linux ARM through Archboot, a community installer. It starts at a command line." : {
+
+    },
+    "For the ssh command, as you sign in to the machine" : {
 
     },
     "Force Stop" : {
@@ -727,6 +817,9 @@
     "Forward Delete" : {
 
     },
+    "Forward Port %@" : {
+
+    },
     "Framework" : {
 
     },
@@ -739,6 +832,9 @@
     "From the model" : {
 
     },
+    "Full screen, and back" : {
+
+    },
     "GPU" : {
 
     },
@@ -746,6 +842,9 @@
 
     },
     "GPU name" : {
+
+    },
+    "Games" : {
 
     },
     "General" : {
@@ -790,6 +889,12 @@
     "Graphics adapter (needed for a desktop)" : {
 
     },
+    "Graphite" : {
+
+    },
+    "Green" : {
+
+    },
     "Grow" : {
 
     },
@@ -797,6 +902,9 @@
 
     },
     "Growing disk…" : {
+
+    },
+    "Half of This Display" : {
 
     },
     "Hardware" : {
@@ -823,6 +931,15 @@
     "Immersive mode" : {
 
     },
+    "In a machine's window" : {
+
+    },
+    "In immersive mode" : {
+
+    },
+    "In the app" : {
+
+    },
     "In the machine, open %@" : {
 
     },
@@ -833,6 +950,9 @@
 
     },
     "In the report" : {
+
+    },
+    "Indigo" : {
 
     },
     "Install" : {
@@ -908,6 +1028,9 @@
     "Its disk file is missing: %@. Move the file back, or remove this machine." : {
 
     },
+    "Its system's" : {
+
+    },
     "Join" : {
 
     },
@@ -917,10 +1040,19 @@
     "Keep the Mac awake while a machine runs" : {
 
     },
+    "Keep the latest" : {
+
+    },
     "Keyboard" : {
 
     },
+    "Keyboard Shortcuts" : {
+
+    },
     "Keyboard capture" : {
+
+    },
+    "Laptop" : {
 
     },
     "Laptop model" : {
@@ -935,6 +1067,9 @@
     "Later" : {
 
     },
+    "Leaf" : {
+
+    },
     "Leave Running" : {
 
     },
@@ -945,6 +1080,9 @@
 
     },
     "Left out while changes are thrown away." : {
+
+    },
+    "Links that start, pause or shut down a machine, from a web page or `notvm run`, are otherwise asked about." : {
 
     },
     "Linux" : {
@@ -1088,6 +1226,9 @@
     "Microsoft hands this out itself and needs a licence of yours. Drop the .iso on this window when it has downloaded." : {
 
     },
+    "Mint" : {
+
+    },
     "Model" : {
 
     },
@@ -1115,6 +1256,9 @@
     "Networks" : {
 
     },
+    "Never" : {
+
+    },
     "New Machine" : {
 
     },
@@ -1140,6 +1284,9 @@
 
     },
     "No Machines" : {
+
+    },
+    "No colour" : {
 
     },
     "No filter is perfect, and what the system inside printed can name anything. Look through the report before you share it." : {
@@ -1181,6 +1328,9 @@
     "Offer this Mac’s printers" : {
 
     },
+    "Office" : {
+
+    },
     "Offline" : {
 
     },
@@ -1214,6 +1364,9 @@
     "Open notvm when you log in" : {
 
     },
+    "Open ssh in Terminal" : {
+
+    },
     "Opening %@…" : {
 
     },
@@ -1221,6 +1374,9 @@
 
     },
     "Option" : {
+
+    },
+    "Orange" : {
 
     },
     "Page Down" : {
@@ -1250,6 +1406,9 @@
     "Pause or resume" : {
 
     },
+    "Pause or resume the machine" : {
+
+    },
     "Paused" : {
 
     },
@@ -1263,6 +1422,9 @@
 
     },
     "Pick up where you left off." : {
+
+    },
+    "Pink" : {
 
     },
     "Plays a short film about notvm, with sound" : {
@@ -1287,6 +1449,9 @@
 
     },
     "Processor cores" : {
+
+    },
+    "Purple" : {
 
     },
     "Put the Disguise Back On" : {
@@ -1314,6 +1479,9 @@
 
     },
     "Records a new shortcut. Escape cancels." : {
+
+    },
+    "Red" : {
 
     },
     "Relaunch Now" : {
@@ -1416,6 +1584,12 @@
     "Running." : {
 
     },
+    "SSH user" : {
+
+    },
+    "Safe" : {
+
+    },
     "Save Report…" : {
 
     },
@@ -1429,6 +1603,12 @@
 
     },
     "Scan" : {
+
+    },
+    "Scheduled · %@" : {
+
+    },
+    "Screen Size" : {
 
     },
     "Search actions and machines" : {
@@ -1452,10 +1632,22 @@
     "Send Control-Alt-Delete" : {
 
     },
+    "Sends Control-Alt-Delete" : {
+
+    },
     "Serial console (what the system inside printed)" : {
 
     },
     "Serial number" : {
+
+    },
+    "Server" : {
+
+    },
+    "Set Up SSH…" : {
+
+    },
+    "Set up SSH to “%@”?" : {
 
     },
     "Settings…" : {
@@ -1545,7 +1737,13 @@
     "Shut down %@" : {
 
     },
+    "Shut down the machine to delete snapshots." : {
+
+    },
     "Shut down the machine to take, restore or delete snapshots." : {
+
+    },
+    "Shut the machine down" : {
 
     },
     "Skip" : {
@@ -1554,7 +1752,13 @@
     "Skip This Version" : {
 
     },
+    "Snapshot machines that are off" : {
+
+    },
     "Snapshots" : {
+
+    },
+    "Snapshots (%lld)" : {
 
     },
     "So a long install isn't cut short." : {
@@ -1570,6 +1774,9 @@
 
     },
     "Space" : {
+
+    },
+    "Star" : {
 
     },
     "Start" : {
@@ -1588,6 +1795,9 @@
 
     },
     "Start it again. If it keeps happening, the crash report says why." : {
+
+    },
+    "Start or resume the machine" : {
 
     },
     "Start the machine, then run the command the Console tab shows." : {
@@ -1630,6 +1840,9 @@
     "Suspend a machine and everything open in it is kept. Resume it and it's all still there. Try it." : {
 
     },
+    "Suspend the machine" : {
+
+    },
     "Suspended" : {
 
     },
@@ -1652,6 +1865,9 @@
     "Suspending…" : {
 
     },
+    "Symbol" : {
+
+    },
     "System" : {
 
     },
@@ -1664,7 +1880,19 @@
     "Take Snapshot" : {
 
     },
+    "Take a snapshot before restoring one or making a disk bigger" : {
+
+    },
+    "Taking a snapshot first…" : {
+
+    },
+    "Taking a snapshot…" : {
+
+    },
     "Taking snapshot…" : {
+
+    },
+    "Teal" : {
 
     },
     "Tell me when a machine stops" : {
@@ -1679,6 +1907,9 @@
           }
         }
       }
+    },
+    "Terminal" : {
+
     },
     "The Arch Linux ARM installer is made by Archboot, a community project, not by the Arch Linux ARM team." : {
 
@@ -1780,6 +2011,9 @@
     "The machine's log" : {
 
     },
+    "The most it takes. It shares what the disk has not changed since." : {
+
+    },
     "The newest release has no disk image to install from." : {
 
     },
@@ -1787,6 +2021,9 @@
 
     },
     "The one the window is on" : {
+
+    },
+    "The parts of a machine's page" : {
 
     },
     "The report could not be made." : {
@@ -1840,6 +2077,12 @@
     "This throwaway machine, its disk and everything done in it will be deleted." : {
 
     },
+    "Those taken before a restore, before making a disk bigger, or on a schedule. Snapshots you took yourself stay. This cannot be undone." : {
+
+    },
+    "Three Quarters of This Display" : {
+
+    },
     "Throw away changes at power off" : {
 
     },
@@ -1853,6 +2096,12 @@
 
     },
     "To start afresh, use Discard Saved State on the machine's page" : {
+
+    },
+    "Together on this Mac" : {
+
+    },
+    "Together they take up to %@. On this Mac's file system a snapshot shares what the disk has not changed since, so they take less." : {
 
     },
     "Try Again" : {
@@ -1877,6 +2126,12 @@
 
     },
     "Type into the serial console" : {
+
+    },
+    "Type the clipboard into the machine" : {
+
+    },
+    "Types the Mac's clipboard into the machine" : {
 
     },
     "USB device" : {
@@ -1909,6 +2164,9 @@
     "Use an Existing Disk…" : {
 
     },
+    "Use an existing disk" : {
+
+    },
     "Use as a template" : {
 
     },
@@ -1925,6 +2183,9 @@
 
     },
     "Watch the Film" : {
+
+    },
+    "Web" : {
 
     },
     "Welcome to notvm" : {
@@ -1981,7 +2242,13 @@
     "Windows: in File Explorer, “Map network drive”. Linux: “dav://” in place of “http://” in the file manager. macOS: Finder, “Connect to Server”." : {
 
     },
+    "Work" : {
+
+    },
     "Work that is not saved is lost, as on a real computer." : {
+
+    },
+    "Yellow" : {
 
     },
     "You can change this in Settings." : {
@@ -2076,6 +2343,27 @@
 
     },
     "notvm's crash reports" : {
+
+    },
+    "pause the machine “%@”" : {
+
+    },
+    "resume the machine “%@”" : {
+
+    },
+    "save a picture of the screen of “%@”" : {
+
+    },
+    "show the machine “%@”" : {
+
+    },
+    "shut down the machine “%@”" : {
+
+    },
+    "start the machine “%@”" : {
+
+    },
+    "up to %@" : {
 
     },
     "vendor:product, as 1050:0407" : {

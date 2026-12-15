@@ -1,0 +1,277 @@
+import Foundation
+import Testing
+
+@testable import Notvm
+
+@Suite(.serialized) struct AutoSnapshotTests {
+    private func date(_ text: String) -> Date {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter.date(from: text)!
+    }
+
+    @Test func theAppsOwnSnapshotsAreNamedForWhenAndWhy() throws {
+        let name = AutoSnapshots.name(.restore, at: date("2026-12-15 10:00:05"))
+        #expect(name == "auto-2026-12-15_10.00.05-restore")
+        // Accepted by `notvm snapshot`: letters, digits, dots, dashes and underscores.
+        #expect(name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) })
+        let parsed = try #require(AutoSnapshots.parse(name))
+        #expect(parsed.reason == .restore && parsed.date == date("2026-12-15 10:00:05"))
+        #expect(AutoSnapshots.parse("auto-2026-12-15_10.00.05-lunch") == nil)
+        #expect(AutoSnapshots.parse("before-postgres-17") == nil)
+        #expect(AutoSnapshots.parse("auto-nonsense-grow") == nil)
+        #expect(SnapshotsView.title(of: "before-postgres-17") == "before-postgres-17")
+        #expect(SnapshotsView.title(of: name).hasPrefix("Before a restore"))
+    }
+
+    @Test func onlyTheOldestOfEachKindPastTheNumberKeptGoAndNothingAPersonMade() {
+        let restore = (1...5).map { AutoSnapshots.name(.restore, at: date("2026-12-0\($0) 09:00:00")) }
+        let grow = (1...2).map { AutoSnapshots.name(.grow, at: date("2026-11-0\($0) 09:00:00")) }
+        let scheduled = AutoSnapshots.name(.scheduled, at: date("2026-10-01 09:00:00"))
+        let mine = ["my-snapshot", "before-restore", "auto-lunch", "2026-12-01_09.00.00"]
+        let all = (mine + restore + grow + [scheduled]).shuffled()
+        #expect(AutoSnapshots.toPrune(all, keep: 3) == Array(restore.prefix(2)))
+        #expect(AutoSnapshots.toPrune(all, keep: 1) == (Array(restore.prefix(4)) + [grow[0]]).sorted())
+        #expect(AutoSnapshots.toPrune(all, keep: 5).isEmpty)
+        // Never none at all.
+        #expect(AutoSnapshots.toPrune(restore, keep: 0).count == 4)
+        #expect(AutoSnapshots.toPrune([], keep: 3).isEmpty)
+    }
+
+    @Test func aSnapshotsSizeIsWhatItsFileTakes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sizes-\(UUID().uuidString)")
+        let disk = dir.appendingPathComponent("d.img")
+        try FileManager.default.createDirectory(at: URL(fileURLWithPath: disk.path + ".snapshots"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data(count: 100_000).write(to: URL(fileURLWithPath: disk.path + ".snapshots/big"))
+        #expect((Library.snapshotSize(of: disk.path, named: "big") ?? 0) >= 100_000)
+        #expect(Library.snapshotSize(of: disk.path, named: "nothing") == nil)
+    }
+
+    /// A library whose `notvm` is a script that keeps snapshots as files and a log of what it was asked.
+    @MainActor private func library(in dir: URL) throws -> (Library, Machine) {
+        let helpers = dir.appendingPathComponent("target/release")
+        try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
+        let tool = helpers.appendingPathComponent("notvm")
+        let script = """
+            #!/bin/sh
+            d="$2.snapshots"; mkdir -p "$d"
+            echo "$3 $4" >> "$2.log"
+            [ "$3" = save ] && [ -f "$2.fail" ] && { echo 'notvm: no room for it' >&2; exit 1; }
+            case "$3" in
+            save) echo data > "$d/$4" ;;
+            delete) rm -f "$d/$4" ;;
+            list) ls "$d" ;;
+            esac
+            """
+        try Data(script.utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+        setenv("NOTVM_ROOT", dir.path, 1)
+        let library = Library()
+        library.schedulesItself = false
+        unsetenv("NOTVM_ROOT")
+        let disk = dir.appendingPathComponent("disk.img")
+        try Data(count: 10).write(to: disk)
+        let id = try #require(library.add(disk: disk))
+        return (library, try #require(library.machines.first { $0.id == id }))
+    }
+
+    private func log(of machine: Machine) -> [String] {
+        ((try? String(contentsOfFile: machine.disk + ".log", encoding: .utf8)) ?? "")
+            .split(separator: "\n").map(String.init)
+    }
+
+    @MainActor @Test func aRestoreIsPrecededByASnapshotAndTheOldestOnesGo() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("auto-restore-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.autoSnapshots) }
+        let (library, machine) = try library(in: dir)
+        UserDefaults.standard.set(true, forKey: Settings.autoSnapshots)
+        UserDefaults.standard.removeObject(forKey: Settings.autoSnapshotsKept)
+        let folder = URL(fileURLWithPath: machine.disk + ".snapshots")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old = (1...3).map { AutoSnapshots.name(.restore, at: date("2025-01-0\($0) 09:00:00")) }
+        for name in old + ["mine"] { try Data("x".utf8).write(to: folder.appendingPathComponent(name)) }
+
+        await library.snapshot("restore", "mine", of: machine)
+
+        let calls = log(of: machine)
+        let saved = try #require(calls.first)
+        #expect(saved.hasPrefix("save auto-") && saved.hasSuffix("-restore"))
+        #expect(calls.contains("restore mine"))
+        #expect(calls.contains("delete \(old[0])"))
+        #expect(calls.firstIndex(of: "delete \(old[0])")! < calls.firstIndex(of: "restore mine")!)
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        #expect(left.count == 4 && left.contains("mine") && !left.contains(old[0]))
+        #expect(library.snapshots[machine.id]?.contains("mine") == true)
+        #expect(library.snapshotSizes[machine.id]?["mine"] != nil)
+
+        // Turned off, nothing is taken first.
+        UserDefaults.standard.set(false, forKey: Settings.autoSnapshots)
+        try FileManager.default.removeItem(atPath: machine.disk + ".log")
+        await library.snapshot("restore", "mine", of: machine)
+        #expect(log(of: machine).filter { $0.hasPrefix("save") }.isEmpty)
+        #expect(log(of: machine).contains("restore mine"))
+    }
+
+    @MainActor @Test func aSnapshotThatCannotBeTakenStopsTheRestoreAndTheGrowing() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("auto-fail-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.autoSnapshots) }
+        let (library, machine) = try library(in: dir)
+        UserDefaults.standard.set(true, forKey: Settings.autoSnapshots)
+        try Data().write(to: URL(fileURLWithPath: machine.disk + ".fail"))
+        await library.snapshot("restore", "mine", of: machine)
+        #expect(!log(of: machine).contains("restore mine"))
+        #expect(library.problem?.contains("room") == true)
+        await library.growSafely(machine, toGigabytes: 2)
+        #expect(DiskSpace(machine.disk)?.size == 10)
+        #expect(library.activity[machine.id] == nil)
+
+        // With room again, the disk grows after its snapshot.
+        try FileManager.default.removeItem(atPath: machine.disk + ".fail")
+        await library.growSafely(machine, toGigabytes: 2)
+        #expect(log(of: machine).contains { $0.hasPrefix("save auto-") && $0.hasSuffix("-grow") })
+        #expect(DiskSpace(machine.disk)?.size == 2 << 30)
+    }
+
+    @Test func aScheduledSnapshotIsDueOnceTheIntervalHasPassed() {
+        let now = date("2026-12-15 10:00:00")
+        #expect(SnapshotSchedule.isDue(last: nil, now: now, interval: .daily))
+        #expect(!SnapshotSchedule.isDue(last: nil, now: now, interval: .never))
+        #expect(!SnapshotSchedule.isDue(last: now - 3600, now: now, interval: .daily))
+        #expect(SnapshotSchedule.isDue(last: now - 24 * 3600, now: now, interval: .daily))
+        #expect(!SnapshotSchedule.isDue(last: now - 6 * 24 * 3600, now: now, interval: .weekly))
+        #expect(SnapshotSchedule.isDue(last: now - 7 * 24 * 3600, now: now, interval: .weekly))
+        // Only the schedule's own snapshots say when the last was.
+        let names = [AutoSnapshots.name(.scheduled, at: now - 5000), AutoSnapshots.name(.scheduled, at: now - 100),
+                     AutoSnapshots.name(.restore, at: now - 10), "mine"]
+        #expect(SnapshotSchedule.last(in: names) == now - 100)
+        #expect(SnapshotSchedule.last(in: ["mine"]) == nil)
+    }
+
+    @Test func onlyAMachineThatIsOffAndKeepsItsChangesIsSnapshotted() {
+        let machine = Machine(name: "m", system: .linux, disk: "/d.img")
+        #expect(SnapshotSchedule.eligible(machine, running: false, busy: false))
+        #expect(!SnapshotSchedule.eligible(machine, running: true, busy: false))
+        #expect(!SnapshotSchedule.eligible(machine, running: false, busy: true))
+        var other = machine
+        other.disposable = true
+        #expect(!SnapshotSchedule.eligible(other, running: false, busy: false))
+        #expect(!SnapshotSchedule.eligible(Machine(name: "m", system: .macos, disk: "/d.img"), running: false, busy: false))
+    }
+
+    @MainActor @Test func machinesThatAreOffAreSnapshottedOnTheScheduleAndNotBefore() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("scheduled-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            for key in [Settings.scheduledSnapshots, Settings.autoSnapshotsKept] { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        let (library, machine) = try library(in: dir)
+        func saves() -> Int { log(of: machine).filter { $0.hasPrefix("save auto-") && $0.hasSuffix("-scheduled") }.count }
+        let start = date("2026-12-15 10:00:00")
+        UserDefaults.standard.set("never", forKey: Settings.scheduledSnapshots)
+        await library.takeScheduledSnapshots(now: start)
+        #expect(saves() == 0)
+
+        UserDefaults.standard.set("daily", forKey: Settings.scheduledSnapshots)
+        UserDefaults.standard.set(2, forKey: Settings.autoSnapshotsKept)
+        await library.takeScheduledSnapshots(now: start)
+        #expect(saves() == 1 && library.activity[machine.id] == nil)
+        // Not again within the day.
+        await library.takeScheduledSnapshots(now: start + 3600)
+        #expect(saves() == 1)
+        await library.takeScheduledSnapshots(now: start + 25 * 3600)
+        #expect(saves() == 2)
+        // Only the latest two are kept.
+        await library.takeScheduledSnapshots(now: start + 50 * 3600)
+        #expect(saves() == 3)
+        #expect(library.snapshots[machine.id]?.count == 2)
+        #expect(log(of: machine).contains("delete " + AutoSnapshots.name(.scheduled, at: start)))
+    }
+
+    @MainActor @Test func aScheduledSnapshotThatFailsIsNotShownAndIsTriedAgainAnHourOn() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("scheduled-fail-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.scheduledSnapshots) }
+        let (library, machine) = try library(in: dir)
+        UserDefaults.standard.set("daily", forKey: Settings.scheduledSnapshots)
+        try Data().write(to: URL(fileURLWithPath: machine.disk + ".fail"))
+        func tries() -> Int { log(of: machine).filter { $0.hasPrefix("save") }.count }
+        let start = date("2026-12-15 10:00:00")
+        await library.takeScheduledSnapshots(now: start)
+        #expect(tries() == 1 && library.problem == nil)
+        await library.takeScheduledSnapshots(now: start + 600)
+        #expect(tries() == 1)
+        await library.takeScheduledSnapshots(now: start + 3700)
+        #expect(tries() == 2 && library.problem == nil)
+    }
+}
+
+@Suite(.serialized) struct DiskUsageTests {
+    @Test func aDiskIsMeasuredByWhatItHoldsAndWhatItTakes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("usage-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // A disk of a gigabyte with a megabyte written to it: the rest is a hole, which takes no room.
+        let disk = dir.appendingPathComponent("d.img")
+        FileManager.default.createFile(atPath: disk.path, contents: nil)
+        let file = try FileHandle(forWritingTo: disk)
+        try file.truncate(atOffset: 1 << 30)
+        try file.seek(toOffset: 0)
+        file.write(Data(repeating: 7, count: 1 << 20))
+        try file.close()
+        let second = dir.appendingPathComponent("second.img")
+        try Data(count: 4096).write(to: second)
+        let auto = AutoSnapshots.name(.restore, at: .now)
+        let usage = DiskUsage.measure(
+            disk: disk.path, secondDisk: second.path, snapshots: [auto, "mine"],
+            snapshotSizes: [auto: 3_000_000, "mine": 5_000_000])
+        #expect(usage.parts.map(\.id) == ["disk", "second"])
+        #expect(usage.parts[0].virtual == 1 << 30)
+        #expect(usage.parts[0].actual >= 1 << 20 && usage.parts[0].actual < 8 << 20)
+        #expect(usage.virtualTotal == (1 << 30) + 4096)
+        #expect(usage.snapshotBytes == 8_000_000 && usage.snapshotCount == 2 && usage.automatic == [auto])
+        #expect(usage.actualTotal == usage.parts[0].actual + usage.parts[1].actual + 8_000_000)
+        // A disk that is not there (an unplugged drive) is left out, not made up.
+        let gone = DiskUsage.measure(disk: dir.appendingPathComponent("gone.img").path, secondDisk: nil, snapshots: [], snapshotSizes: [:])
+        #expect(gone.parts.isEmpty && gone.actualTotal == 0)
+    }
+
+    @MainActor @Test func theAppsOwnSnapshotsCanBeDeletedAndNoOthers() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("usage-delete-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("target/release"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let tool = dir.appendingPathComponent("target/release/notvm")
+        let script = """
+            #!/bin/sh
+            d="$2.snapshots"; mkdir -p "$d"
+            case "$3" in
+            delete) rm -f "$d/$4" ;;
+            list) ls "$d" ;;
+            esac
+            """
+        try Data(script.utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+        setenv("NOTVM_ROOT", dir.path, 1)
+        let library = Library()
+        library.schedulesItself = false
+        unsetenv("NOTVM_ROOT")
+        let disk = dir.appendingPathComponent("disk.img")
+        try Data(count: 10).write(to: disk)
+        let id = try #require(library.add(disk: disk))
+        let machine = try #require(library.machines.first { $0.id == id })
+        let folder = URL(fileURLWithPath: disk.path + ".snapshots")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let names = [AutoSnapshots.name(.restore, at: .now), AutoSnapshots.name(.grow, at: .now - 5), "mine", "before-restore"]
+        for name in names { try Data("x".utf8).write(to: folder.appendingPathComponent(name)) }
+
+        await library.deleteAutomaticSnapshots(of: machine)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["before-restore", "mine"])
+        #expect(library.snapshots[id] == ["before-restore", "mine"] && library.activity[id] == nil)
+    }
+}

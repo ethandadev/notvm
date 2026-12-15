@@ -1,3 +1,4 @@
+mod completions;
 mod config;
 mod control;
 mod gdb;
@@ -205,10 +206,11 @@ fn print_usage() {
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
     eprintln!("       notvm ps");
+    eprintln!("       notvm completions zsh|bash|fish");
     eprintln!("       notvm report [<machine or disk>] [options]");
     eprintln!("       notvm --version");
     eprintln!(
-        "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|replug|log|type|key|move|click|screenshot …"
+        "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|replug|pressure|log|type|key|move|click|screenshot …"
     );
 }
 
@@ -220,11 +222,21 @@ fn usb_mac(configured: [u8; 6]) -> [u8; 6] {
     }
 }
 
+/// Bind a Unix socket that no one else can connect to from the moment it exists: the file is made under a mask that
+/// takes every right from the group and others, rather than made open and closed afterwards.
+fn bind_private(path: &str) -> std::io::Result<std::os::unix::net::UnixListener> {
+    // SAFETY: sets the mask of new files and puts it back; no other thread is making a file for this socket.
+    let before = unsafe { libc::umask(0o077) };
+    let bound = std::os::unix::net::UnixListener::bind(path);
+    // SAFETY: as above.
+    unsafe { libc::umask(before) };
+    bound
+}
+
 /// Make the serial console reachable through a Unix socket at `path` as well: what the guest prints goes to every
 /// program attached, and what they send is typed into it.
 fn serial_socket(path: &str, uart: Arc<Mutex<Pl011>>) -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-    use std::os::unix::net::UnixListener;
     // A socket left by an earlier run is replaced; anything else at that path is left alone.
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if !meta.file_type().is_socket() {
@@ -232,7 +244,7 @@ fn serial_socket(path: &str, uart: Arc<Mutex<Pl011>>) -> Result<(), Box<dyn std:
         }
         std::fs::remove_file(path)?;
     }
-    let listener = UnixListener::bind(path).map_err(|e| format!("--serial-socket {path}: {e}"))?;
+    let listener = bind_private(path).map_err(|e| format!("--serial-socket {path}: {e}"))?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     let clients = Arc::new(Mutex::new(Vec::new()));
     uart.lock().unwrap().share(clients.clone());
@@ -632,6 +644,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("ctl") => control::command(&arguments[1..]),
         Some("img") => img::command(&arguments[1..]),
         Some("report") => report::command(&arguments[1..]),
+        Some("completions") => completions::command(&arguments[1..]),
         Some("--version" | "version") => {
             println!("notvm {}", env!("NOTVM_VERSION"));
             return Ok(());
@@ -1373,6 +1386,7 @@ fn actions(
                 notvm_core::log::set_debug(on);
                 notvm_core::debug!("ctl", "the debug log is on");
             }
+            Request::Pressure(on) => notvm_core::cores::set_pressure(on),
             Request::Send(path) => {
                 helper.as_ref().ok_or("this machine was not started with --helper")?.give(&path)?;
             }
@@ -1660,5 +1674,25 @@ mod input_tests {
         in_turn(|| ()).recv().unwrap();
         assert_eq!(*done.lock().unwrap(), ["paste", "key"]);
         assert_eq!(answer(in_turn(|| Err("off the screen".to_string()))), Err("off the screen".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod socket_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_serial_socket_is_closed_to_others_from_the_moment_it_exists() {
+        let path = std::env::temp_dir().join(format!("notvm-serial-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let before = unsafe { libc::umask(0o022) };
+        let listener = super::bind_private(path.to_str().unwrap()).unwrap();
+        // No chmod has been done: the mask alone shut it.
+        assert_eq!(std::fs::symlink_metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        // And the program's own mask is back.
+        let after = unsafe { libc::umask(before) };
+        assert_eq!(after, 0o022);
+        drop(listener);
+        std::fs::remove_file(&path).unwrap();
     }
 }

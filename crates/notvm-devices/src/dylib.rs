@@ -23,10 +23,45 @@ pub fn renderer_environment(program: &Path) -> Vec<(&'static str, PathBuf)> {
     found.into_iter().filter(|(_, path)| path.is_file()).collect()
 }
 
-/// Open the library `name`: the app's own copy if there is one, else the file at `fallback`. Null if neither loads.
+/// Whether the program at `program` is inside an app (`Some.app/Contents/Helpers/notvm`), rather than in a checkout.
+pub fn in_app(program: &Path) -> bool {
+    let Some(helpers) = program.parent().filter(|helpers| helpers.file_name().is_some_and(|name| name == "Helpers"))
+    else {
+        return false;
+    };
+    let Some(contents) =
+        helpers.parent().filter(|contents| contents.file_name().is_some_and(|name| name == "Contents"))
+    else {
+        return false;
+    };
+    contents.parent().is_some_and(|app| app.extension().is_some_and(|ending| ending == "app"))
+}
+
+/// Whether the program being run is in an app, which loads only the libraries it carries.
+fn running_in_app() -> bool {
+    std::env::current_exe().is_ok_and(|program| in_app(&program))
+}
+
+/// Whether a path in the environment (`NOTVM_VIRGL_LIBRARY`) may say which library to load. Not in an app: the app is
+/// signed to run its own libraries, and the environment of a process is not for others to choose code from.
+pub fn override_allowed() -> bool {
+    !running_in_app()
+}
+
+/// Where to try loading `name` for the program at `program`, in order: the app's own copy, then `fallback`, which a
+/// program in an app does not try, since whoever can write there would be running code in a program that holds the
+/// hypervisor, the camera and the microphone.
+fn candidates(program: Option<&Path>, name: &str, fallback: &str) -> Vec<String> {
+    let own = program.and_then(|program| bundled(program, name));
+    let outside = !program.is_some_and(in_app);
+    own.iter().map(|path| path.to_string_lossy().into_owned()).chain(outside.then(|| fallback.to_string())).collect()
+}
+
+/// Open the library `name`: the app's own copy if there is one, else (outside an app) the file at `fallback`. Null if
+/// neither loads.
 pub fn open(name: &str, fallback: &str) -> *mut c_void {
-    let own = std::env::current_exe().ok().and_then(|program| bundled(&program, name));
-    for path in own.iter().map(|p| p.to_string_lossy().into_owned()).chain([fallback.to_string()]) {
+    let program = std::env::current_exe().ok();
+    for path in candidates(program.as_deref(), name, fallback) {
         let Ok(path) = CString::new(path) else { continue };
         // SAFETY: a null-terminated path; loading a library runs its initialisers, which these libraries do not
         // depend on the caller for.
@@ -67,6 +102,36 @@ mod tests {
         let names: Vec<_> = renderer_environment(&program).iter().map(|(name, _)| *name).collect();
         assert_eq!(names, ["RENDER_SERVER_EXEC_PATH", "VK_DRIVER_FILES"]);
         std::fs::remove_dir_all(app).unwrap();
+    }
+
+    #[test]
+    fn an_app_is_known_by_its_layout() {
+        assert!(in_app(Path::new("/Applications/notvm.app/Contents/Helpers/notvm")));
+        assert!(!in_app(Path::new("/src/notvm/target/release/notvm")));
+        assert!(!in_app(Path::new("/Applications/notvm.app/Contents/MacOS/notvm")));
+        assert!(!in_app(Path::new("/x/Contents/Helpers/notvm")));
+        assert!(!in_app(Path::new("notvm")));
+    }
+
+    #[test]
+    fn a_program_in_an_app_never_loads_from_homebrew() {
+        let root = std::env::temp_dir().join(format!("notvm-candidates-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let app = root.join("notvm.app/Contents");
+        std::fs::create_dir_all(app.join("Helpers")).unwrap();
+        std::fs::create_dir_all(app.join("Frameworks")).unwrap();
+        let program = app.join("Helpers/notvm");
+        let homebrew = "/opt/homebrew/opt/libx/lib/libx.dylib";
+        // The library is not in the app: nothing is tried, not even Homebrew's.
+        assert!(candidates(Some(&program), "libx.dylib", homebrew).is_empty());
+        std::fs::write(app.join("Frameworks/libx.dylib"), "").unwrap();
+        let own = app.join("Frameworks/libx.dylib").to_string_lossy().into_owned();
+        assert_eq!(candidates(Some(&program), "libx.dylib", homebrew), [own]);
+        // A checkout, which has no Frameworks, uses Homebrew's; one that has them still prefers them.
+        let checkout = root.join("target/release/notvm");
+        assert_eq!(candidates(Some(&checkout), "libx.dylib", homebrew), [homebrew]);
+        assert_eq!(candidates(None, "libx.dylib", homebrew), [homebrew]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

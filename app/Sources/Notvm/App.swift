@@ -29,6 +29,9 @@ struct NotvmApp: App {
             UpdateCommands()
         }
 
+        Window("Keyboard Shortcuts", id: "shortcuts") { ShortcutSheet(library: library) }
+            .windowResizability(.contentSize)
+
         SwiftUI.Settings { SettingsView().environment(library) }
         UpdateScene(library: library)
 
@@ -195,6 +198,7 @@ struct MachineCommands: Commands {
         Button("Type Clipboard into Machine") { if let selected { library.typeClipboard(into: selected.id) } }
             .keyboardShortcut("v", modifiers: [.command, .shift])
             .disabled(!running || !controls || paused)
+        ScreenSizeMenu(library: library)
         Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
             .disabled(!running || !controls || paused)
         Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }

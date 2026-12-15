@@ -5,6 +5,7 @@ struct MachineHeader: View {
     @Environment(Library.self) private var library
     let machine: Machine
     @State private var discarding = false
+    @State private var offeringSSH = false
     @State private var narrow = false
     private var screenWidth: CGFloat { narrow ? 190 : 272 }
     @Namespace private var glass
@@ -39,6 +40,13 @@ struct MachineHeader: View {
         } message: {
             Text("Anything not saved inside the machine is lost. This cannot be undone.")
         }
+        .confirmationDialog("Set up SSH to “\(machine.name)”?", isPresented: $offeringSSH) {
+            Button("Forward Port \(String(machine.sshPortToOffer))") {
+                library.addSSHForward(to: machine)
+            }
+        } message: {
+            Text("A port of this Mac, reachable from this Mac only, then leads to port 22 of the machine. The machine needs an SSH server running.")
+        }
     }
 
     private var screen: some View {
@@ -67,7 +75,15 @@ struct MachineHeader: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(machine.name).font(.largeTitle.bold()).lineLimit(1)
+                HStack(spacing: 8) {
+                    if let accent = machine.accentColour ?? (machine.glyph == nil ? nil : MachineLook.accent("graphite")) {
+                        Image(systemName: machine.symbolName)
+                            .font(.title2)
+                            .foregroundStyle(accent.colour)
+                            .accessibilityHidden(true)
+                    }
+                    Text(machine.name).font(.largeTitle.bold()).lineLimit(1)
+                }
                 status
             }
             // A macOS machine says nothing of its use, so its hardware is shown while it runs too.
@@ -182,6 +198,14 @@ struct MachineHeader: View {
             tool("Send Control-Alt-Delete", "keyboard", disabled: paused) { library.sendControlAltDelete(machine.id) }
             tool("Copy Screenshot", "doc.on.doc") { library.copyScreenshot(of: machine.id) }
             tool("Save Screenshot…", "camera") { library.saveScreenshot(of: machine.id) }
+            if machine.canForwardPorts {
+                if machine.sshPort != nil {
+                    tool("Copy ssh Command", "doc.on.clipboard") { library.copySSHCommand(of: machine) }
+                    tool("Open ssh in Terminal", "terminal") { library.openSSH(of: machine) }
+                } else {
+                    tool("Set Up SSH…", "terminal") { offeringSSH = true }
+                }
+            }
         }
         .buttonStyle(.borderless)
     }
@@ -374,7 +398,8 @@ extension NSImage {
 
 extension Machine {
     var tint: Color {
-        switch system {
+        if let accentColour { return accentColour.colour }
+        return switch system {
         case .windows: .blue
         case .macos: .gray
         case .linux: .indigo

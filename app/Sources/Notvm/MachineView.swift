@@ -123,6 +123,7 @@ struct MachineView: View {
     @ViewBuilder private var general: some View {
                 Section("Machine") {
                     TextField("Name", text: $machine.name)
+                    LookPicker(machine: $machine)
                     Picker("System", selection: $machine.system) {
                         ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -141,7 +142,8 @@ struct MachineView: View {
                                 Button("Grow to \(biggerDisk) GB…") { growing = true }
                                     .confirmationDialog("Make the disk \(biggerDisk) GB?", isPresented: $growing) {
                                         Button("Grow") {
-                                            library.grow(machine, toGigabytes: biggerDisk)
+                                            let size = biggerDisk
+                                            Task { await library.growSafely(machine, toGigabytes: size) }
                                             biggerDisk = 0
                                         }
                                     } message: {
@@ -173,6 +175,7 @@ struct MachineView: View {
                             .disabled(running || library.busy.contains(machine.id))
                     }
                 }
+                if machine.hasControls { DiskUsageSection(machine: machine) }
                 Section("Extras") {
                     attachment("Installer image", path: machine.installer, choose: .installer, removal: "Eject") {
                         machine.installer = nil
@@ -413,6 +416,8 @@ struct MachineView: View {
                 name("Memory maker", \.memoryMaker)
                 name("Disk model", \.disk)
                 name("Disk serial number", \.diskSerial)
+                TextField("SSH user", text: Binding { machine.sshUser ?? "" } set: { machine.sshUser = $0.isEmpty ? nil : $0 },
+                          prompt: Text("For the ssh command, as you sign in to the machine"))
                 TextField("MAC address", text: $machine.advanced.mac, prompt: Text("From the model"))
             }
             if machine.system == .windows {

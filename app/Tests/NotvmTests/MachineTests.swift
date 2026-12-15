@@ -729,3 +729,279 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(library.problem == "No.")
 }
 
+
+/// A `.notvm` archive made by hand, as someone out to harm would make one.
+private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) throws -> Void) throws -> URL {
+    let staging = dir.appendingPathComponent("staging-\(name)")
+    try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+    try JSONEncoder().encode(settings).write(to: staging.appendingPathComponent(Library.exportedSettings))
+    try disk(staging.appendingPathComponent(settings.disk))
+    let file = dir.appendingPathComponent("\(name).notvm")
+    let tar = Process()
+    tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+    tar.arguments = ["-c", "-f", file.path, "-C", staging.path, "."]
+    try tar.run()
+    tar.waitUntilExit()
+    return file
+}
+
+@Test func anImportedMachineKeepsItsSizesAndNothingThatLetsItOut() {
+    var hostile = Machine(name: "Hostile", system: .linux, disk: "d.img")
+    hostile.cpus = 4000
+    hostile.memoryGB = 100_000
+    hostile.width = 1
+    hostile.share = "/Users/victim"
+    hostile.shareWritable = true
+    hostile.installer = "/Users/victim/secret.iso"
+    hostile.secondDisk = "/Users/victim/disk.img"
+    hostile.helper = true
+    hostile.printing = true
+    hostile.microphone = true
+    hostile.camera = true
+    hostile.stealth = true
+    hostile.startWithApp = true
+    hostile.throwaway = true
+    hostile.disposable = true
+    hostile.immersion = ImmersiveChoices()
+    hostile.advanced = Machine.Developer(forward: "22:22", mac: "aa:bb:cc:dd:ee:ff", profile: "/etc/passwd",
+                                         usbDevice: "05ac:8600", options: "--share-rw /")
+    let clean = hostile.imported()
+    #expect(clean.name == "Hostile" && clean.system == .linux)
+    #expect(clean.cpus <= ProcessInfo.processInfo.processorCount)
+    #expect(clean.memoryGB <= max(Machine.mostMemoryGB, 2))
+    #expect(clean.width >= 640)
+    #expect(clean.share == nil && clean.shareWritable == nil && clean.installer == nil && clean.secondDisk == nil)
+    #expect([clean.helper, clean.printing, clean.microphone, clean.camera, clean.stealth, clean.startWithApp,
+             clean.throwaway, clean.disposable] == Array(repeating: nil, count: 8))
+    #expect(clean.immersion == nil && clean.developer == nil)
+    // Nothing of what the archive set reaches the program.
+    let arguments = clean.arguments(firmware: "f", capture: "c")
+    #expect(!arguments.contains("--share-rw") && !arguments.contains("--forward") && !arguments.contains("--usb"))
+}
+
+@MainActor @Test func anArchiveWhoseDiskIsALinkIsRefusedAndLeavesNothingBehind() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("import-link-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let target = dir.appendingPathComponent("precious.txt")
+    try Data("mine".utf8).write(to: target)
+    let settings = Machine(name: "Link", system: .linux, disk: "disk.img")
+    let linked = try archive(in: dir, name: "linked", settings: settings) {
+        try FileManager.default.createSymbolicLink(at: $0, withDestinationURL: target)
+    }
+    #expect(await library.importMachine(from: linked) == nil)
+    #expect(library.machines.isEmpty)
+    // A link in place of a file beside the disk is as bad.
+    let beside = try archive(in: dir, name: "beside", settings: settings) {
+        try Data(count: 512).write(to: $0)
+        try FileManager.default.createSymbolicLink(at: URL(fileURLWithPath: $0.path + ".nvram"), withDestinationURL: target)
+    }
+    #expect(await library.importMachine(from: beside) == nil)
+    #expect(library.machines.isEmpty)
+    #expect(try String(contentsOf: target, encoding: .utf8) == "mine")
+    // The same archive with plain files is taken, and with the settings it is allowed.
+    var wide = settings
+    wide.share = "/Users/victim"
+    wide.advanced.options = "--share-rw /"
+    let plain = try archive(in: dir, name: "plain", settings: wide) { try Data(count: 512).write(to: $0) }
+    let id = try #require(await library.importMachine(from: plain))
+    let imported = try #require(library.machines.first { $0.id == id })
+    #expect(imported.share == nil && imported.developer == nil)
+    #expect(Library.isPlainFile(URL(fileURLWithPath: imported.disk)))
+}
+
+@Test func onlyAFileOfItsOwnIsPlain() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("flag-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    #expect(!Library.isPlainFile(dir))
+    let file = dir.appendingPathComponent("plain")
+    try Data("x".utf8).write(to: file)
+    #expect(Library.isPlainFile(file))
+    let hard = dir.appendingPathComponent("hard")
+    try FileManager.default.linkItem(at: file, to: hard)
+    #expect(!Library.isPlainFile(hard))
+}
+
+@MainActor @Test func aDiskNamedLikeAnOptionIsExportedAsAFile() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("flag-export-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let disk = dir.appendingPathComponent("--use-compress-program=false.img")
+    try Data(count: 512).write(to: disk)
+    let id = try #require(library.add(disk: disk))
+    let machine = try #require(library.machines.first { $0.id == id })
+    let file = dir.appendingPathComponent("out.notvm")
+    await library.export(machine, to: file)
+    #expect(library.problem == nil)
+    #expect(FileManager.default.fileExists(atPath: file.path))
+    #expect(await library.importMachine(from: file) != nil)
+}
+
+@MainActor @Test func aLinkIsAskedAboutUnlessLinksAreAllowedOrItOnlyShows() async throws {
+    func make(_ verb: String, _ name: String) -> MachineLink { MachineLink(URL(string: "notvm://\(verb)/\(name)")!)! }
+    let link = { make("start", $0) }
+    let show = make("show", "a")
+    #expect(link("a").needsConfirmation(linksAllowed: false))
+    #expect(!link("a").needsConfirmation(linksAllowed: true))
+    #expect(!show.needsConfirmation(linksAllowed: false))
+    for verb in ["stop", "pause", "resume", "screenshot"] {
+        #expect(make(verb, "a").needsConfirmation(linksAllowed: false))
+    }
+
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("links-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.allowLinks) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let disk = dir.appendingPathComponent("base.img")
+    try Data(count: 512).write(to: disk)
+    let id = try #require(library.add(disk: disk))
+    var template = try #require(library.machines.first { $0.id == id })
+    template.name = "Base"
+    template.template = true
+    library.update(template)
+    // Starting a template says so and starts nothing, which shows whether the link was followed.
+    var asked: [MachineLink] = []
+    var answer = false
+    library.confirmLink = { asked.append($0); return answer }
+
+    UserDefaults.standard.set(false, forKey: Settings.allowLinks)
+    await library.follow(link("Base")).value
+    #expect(asked.count == 1 && library.problem == nil)
+    await library.follow(show).value
+    #expect(asked.count == 1)
+    answer = true
+    await library.follow(link("Base")).value
+    #expect(asked.count == 2 && library.problem?.contains("template") == true)
+
+    library.problem = nil
+    answer = false
+    UserDefaults.standard.set(true, forKey: Settings.allowLinks)
+    await library.follow(link("Base")).value
+    #expect(asked.count == 2 && library.problem?.contains("template") == true)
+}
+
+@Test func aProcessThatIsNotOneMachineIsNeverTakenForOne() {
+    // 0 and -1 would be signalled as groups, 1 is launchd, and a negative number is a group too.
+    for pid in [0, 1, -1, -500] { #expect(Control.Status("running \(pid) /tmp/a disk.img") == nil) }
+    #expect(Control.Status("running 2 /tmp/a disk.img")?.pid == 2)
+    #expect(!Control.isMachine(0) && !Control.isMachine(1) && !Control.isMachine(-1))
+    // This test run is a program, but not one that runs machines.
+    #expect(!Control.isMachine(getpid()))
+    #expect(!Control.isMachine(Int32.max))
+    #expect(Control.isMachineProgram("/Applications/notvm.app/Contents/Helpers/notvm"))
+    #expect(Control.isMachineProgram("/x/notvm-mac"))
+    #expect(!Control.isMachineProgram("/bin/sleep") && !Control.isMachineProgram("/x/notvm-evil"))
+}
+
+@Test func theLibraryFolderIsMadeForThePersonAlone() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("folder-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    func mode(_ url: URL) throws -> Int { (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int) ?? -1 }
+    let fresh = dir.appendingPathComponent("a/b")
+    Library.prepare(fresh, tighten: false)
+    #expect(try mode(fresh) == 0o700)
+    // One that is there already is somebody's choice, unless it is the app's own.
+    let open = dir.appendingPathComponent("open")
+    try FileManager.default.createDirectory(at: open, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: open.path)
+    Library.prepare(open, tighten: false)
+    #expect(try mode(open) == 0o755)
+    Library.prepare(open, tighten: true)
+    #expect(try mode(open) == 0o700)
+}
+
+@Test func theSocketsAreLookedForInTmpAndThenInTheUsersCaches() throws {
+    #expect(Control.socketFolders(user: 501, caches: "/var/folders/ab/c/C/") == ["/tmp/notvm-501", "/var/folders/ab/c/C/notvm"])
+    #expect(Control.socketFolders(user: 501, caches: nil) == ["/tmp/notvm-501"])
+    let caches = try #require(Control.userCacheFolder())
+    #expect(caches.hasPrefix("/") && !Control.socketFolders().isEmpty)
+    // The same test of a folder as notvm makes: ours, and closed to others.
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sockets-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                            attributes: [.posixPermissions: 0o755])
+    #expect(!Control.isPrivate(dir.path))
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+    #expect(Control.isPrivate(dir.path))
+}
+
+@Test func theSSHCommandComesFromThePortThatLeadsToPort22() throws {
+    var machine = Machine(name: "Dev", system: .linux, disk: "/dev/null")
+    #expect(machine.sshPort == nil && machine.sshCommand() == nil)
+    machine.advanced.forward = "8080:80, 2200:22"
+    #expect(machine.sshPort == 2200)
+    let alias = "notvm-" + machine.id.uuidString.prefix(8).lowercased()
+    #expect(machine.sshCommand() == "ssh -p 2200 -o HostKeyAlias=\(alias) 127.0.0.1")
+    machine.sshUser = "ethan"
+    #expect(machine.sshCommand() == "ssh -p 2200 -o HostKeyAlias=\(alias) ethan@127.0.0.1")
+    // A name that a shell would read is left out, not passed on.
+    for name in ["a;rm -rf ~", "$(id)", "-oProxyCommand=x", "a b", ""] {
+        machine.sshUser = name
+        #expect(machine.sshCommand() == "ssh -p 2200 -o HostKeyAlias=\(alias) 127.0.0.1")
+    }
+    #expect(machine.sshScript() == "#!/bin/sh\nexec ssh -p 2200 -o HostKeyAlias=\(alias) 127.0.0.1\n")
+    // Not a guest port 22 that is not one, and no ports at all where the machine has no network or is a Mac.
+    machine.advanced.forward = "2222:2222, x:22, 70000:22, 22:22:22"
+    #expect(machine.sshPort == nil)
+    machine.advanced.forward = "2222:22"
+    machine.offline = true
+    #expect(machine.sshCommand() == nil)
+    #expect(Machine(name: "m", system: .macos, disk: "/dev/null").canForwardPorts == false)
+}
+
+@Test func theSSHPortOfferedIsOneNoOtherForwardUses() {
+    var machine = Machine(name: "Dev", system: .windows, disk: "/dev/null")
+    #expect(machine.sshPortToOffer == 2222 && machine.forwardingForSSH() == "2222:22")
+    machine.advanced.forward = "2222:80, 2223:81"
+    #expect(machine.sshPortToOffer == 2224)
+    #expect(machine.forwardingForSSH() == "2222:80, 2223:81, 2224:22")
+    machine.advanced.forward = "8080:80,"
+    #expect(machine.forwardingForSSH() == "8080:80, 2222:22")
+    machine.advanced.forward = machine.forwardingForSSH()
+    #expect(machine.sshPort == 2222)
+}
+
+@Test func everyColourAMachineCanBeGivenCanBeSeenOnLightAndDark() {
+    #expect(MachineLook.accents.count == Set(MachineLook.accents.map(\.id)).count)
+    for accent in MachineLook.accents {
+        // WCAG's 3:1 for what is not text, on the window of each appearance.
+        #expect(MachineLook.contrast(accent.hex, MachineLook.paper) >= 3, "\(accent.id) on light")
+        #expect(MachineLook.contrast(accent.hex, MachineLook.night) >= 3, "\(accent.id) on dark")
+        // And the tick drawn on it can be read.
+        let ink: UInt32 = MachineLook.whiteInk(on: accent.hex) ? 0xFFFFFF : 0x000000
+        #expect(MachineLook.contrast(accent.hex, ink) >= 3, "\(accent.id) tick")
+    }
+    #expect(MachineLook.contrast(0xFFFFFF, 0x000000) > 20.9)
+    #expect(MachineLook.contrast(0x777777, 0x777777) == 1)
+}
+
+@Test func everySymbolAMachineCanBeGivenExists() {
+    for glyph in MachineLook.glyphs {
+        #expect(NSImage(systemSymbolName: glyph.name, accessibilityDescription: nil) != nil, "\(glyph.name)")
+    }
+}
+
+@Test func aMachinesLookIsKeptAndAnUnknownOneIsAsNone() throws {
+    var machine = Machine(name: "Look", system: .linux, disk: "/dev/null")
+    #expect(machine.accentColour == nil && machine.symbolName == symbol(.linux))
+    machine.accent = "teal"
+    machine.glyph = "server.rack"
+    #expect(machine.accentColour?.id == "teal" && machine.symbolName == "server.rack")
+    let copy = try JSONDecoder().decode(Machine.self, from: JSONEncoder().encode(machine))
+    #expect(copy == machine)
+    // A colour or symbol from a newer version of the app, or from nowhere, is none.
+    machine.accent = "chartreuse"
+    machine.glyph = "../../etc"
+    #expect(machine.accentColour == nil && machine.symbolName == symbol(.linux))
+    // A list saved before there were any still reads.
+    let old = #"[{"id":"2B0F6B9F-6C57-4E2A-93C6-4B7B1D5F8A10","name":"Old","system":"Linux","disk":"/d.img","cpus":2,"memoryGB":2,"width":1280,"height":800,"sound":true,"graphics":true,"acceleration":false}]"#
+    let machines = try JSONDecoder().decode([Machine].self, from: Data(old.utf8))
+    #expect(machines[0].accent == nil && machines[0].glyph == nil)
+    #expect(MachineLook.menuImage(symbol: "server.rack", accent: MachineLook.accent("teal"))?.isTemplate == false)
+}

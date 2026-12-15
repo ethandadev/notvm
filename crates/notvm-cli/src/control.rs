@@ -3,27 +3,58 @@
 //! can enter. A request is one line, and so is the answer.
 use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The directory of the sockets. It is under `/tmp` because the path of a socket may be only about a hundred bytes.
-fn directory() -> io::Result<PathBuf> {
-    // SAFETY: always succeeds.
-    let user = unsafe { libc::getuid() };
-    let directory = PathBuf::from(format!("/tmp/notvm-{user}"));
-    match DirBuilder::new().mode(0o700).create(&directory) {
+/// The directories the sockets may be in, the first that can be used first. `/tmp` is first because the path of a
+/// socket may be only about a hundred bytes. Anyone may make a directory in `/tmp` before we do, though, and then we
+/// cannot use it; the folder the system keeps for this user's caches, which no one else can enter, is the other.
+/// The app looks in the same two places, in the same order.
+fn candidates(user: u32) -> Vec<PathBuf> {
+    let mut found = vec![PathBuf::from(format!("/tmp/notvm-{user}"))];
+    let mut cache = vec![0u8; 1024];
+    // SAFETY: fills `cache` with a null-terminated path, and says how many bytes that took.
+    let length = unsafe { libc::confstr(libc::_CS_DARWIN_USER_CACHE_DIR, cache.as_mut_ptr().cast(), cache.len()) };
+    if length > 1 && length <= cache.len() {
+        cache.truncate(length - 1);
+        found.push(PathBuf::from(std::ffi::OsString::from_vec(cache)).join("notvm"));
+    }
+    found
+}
+
+/// Make `directory` if it is not there, and say whether it is ours and closed to others.
+fn private_to(directory: &Path, user: u32) -> io::Result<()> {
+    match DirBuilder::new().mode(0o700).recursive(true).create(directory) {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
         _ => {}
     }
-    // Anyone may make a directory in /tmp first. Use it only if it is ours and closed to others.
-    let found = fs::symlink_metadata(&directory)?;
+    let found = fs::symlink_metadata(directory)?;
     if !found.is_dir() || found.uid() != user || found.mode() & 0o077 != 0 {
         return Err(io::Error::other(format!("{} is not a private directory of ours", directory.display())));
     }
-    Ok(directory)
+    Ok(())
+}
+
+/// The first of `places` that is private to `user`; the complaint about the first if none is.
+fn first_private(places: &[PathBuf], user: u32) -> io::Result<PathBuf> {
+    let mut complaint = None;
+    for place in places {
+        match private_to(place, user) {
+            Ok(()) => return Ok(place.clone()),
+            Err(e) => complaint = complaint.or(Some(e)),
+        }
+    }
+    Err(complaint.unwrap_or_else(|| io::Error::other("there is nowhere for the control socket")))
+}
+
+fn directory() -> io::Result<PathBuf> {
+    // SAFETY: always succeeds.
+    let user = unsafe { libc::getuid() };
+    first_private(&candidates(user), user)
 }
 
 /// FNV-1a. The app computes the same name from the same path.
@@ -71,6 +102,8 @@ pub enum Request {
     Replug,
     /// Turn the debug log on or off.
     Log(bool),
+    /// The Mac is hot or in Low Power Mode (or is not any more): keep to the efficiency cores meanwhile.
+    Pressure(bool),
     /// Put the pointer at a place on the screen.
     Move {
         x: u32,
@@ -93,6 +126,31 @@ pub struct Actions {
     pub paused: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
+/// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
+/// keeps this list to the words it knows.
+pub const VERBS: [&str; 20] = [
+    "status",
+    "shutdown",
+    "stop",
+    "pause",
+    "resume",
+    "suspend",
+    "replug",
+    "pressure",
+    "immersive",
+    "log",
+    "resize",
+    "type",
+    "key",
+    "click",
+    "doubleclick",
+    "rightclick",
+    "forward",
+    "send",
+    "move",
+    "screenshot",
+];
+
 fn parse(line: &str) -> Option<Request> {
     let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
     let numbers = || rest.split(' ').map(|n| n.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
@@ -109,6 +167,7 @@ fn parse(line: &str) -> Option<Request> {
         "replug" if rest.is_empty() => Request::Replug,
         "immersive" if rest == "on" || rest == "off" => Request::Immersive(rest == "on"),
         "log" if rest == "debug" || rest == "normal" => Request::Log(rest == "debug"),
+        "pressure" if rest == "on" || rest == "off" => Request::Pressure(rest == "on"),
         "resize" => {
             let (width, height) = size(rest)?;
             Request::Resize(width, height)
@@ -270,7 +329,8 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
        notvm ctl <disk> screenshot <file.png> [<widest>]
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
-       notvm ctl <disk> log debug|normal";
+       notvm ctl <disk> log debug|normal
+       notvm ctl <disk> pressure on|off                      (keep to the efficiency cores)";
 
 /// The line to send for the words after `notvm ctl <disk>`.
 pub(crate) fn line_for(words: &[String]) -> Option<String> {
@@ -327,6 +387,10 @@ mod tests {
         assert_eq!(parse("replug"), Some(Request::Replug));
         assert_eq!(parse("log debug"), Some(Request::Log(true)));
         assert_eq!(parse("log normal"), Some(Request::Log(false)));
+        assert_eq!(parse("pressure on"), Some(Request::Pressure(true)));
+        assert_eq!(parse("pressure off"), Some(Request::Pressure(false)));
+        assert_eq!(parse("pressure"), None);
+        assert_eq!(parse("pressure maybe"), None);
         let words = ["log".to_string(), "debug".to_string()];
         assert_eq!(line_for(&words).as_deref(), Some("log debug"));
         assert_eq!(
@@ -391,6 +455,44 @@ mod tests {
         assert_eq!(asked.lock().unwrap()[..], [Request::Shutdown, Request::Resize(800, 600), Request::Pause]);
         fs::remove_file(socket).unwrap();
         fs::remove_file(disk).unwrap();
+    }
+
+    #[test]
+    fn a_directory_someone_else_made_first_is_not_used() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("notvm-dirs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        // SAFETY: always succeeds.
+        let user = unsafe { libc::getuid() };
+        let (first, second) = (base.join("first"), base.join("second"));
+        // A folder open to others, as another user could have made it in /tmp, is passed over for the next.
+        fs::create_dir(&first).unwrap();
+        fs::set_permissions(&first, fs::Permissions::from_mode(0o755)).unwrap();
+        let places = [first.clone(), second.clone()];
+        assert_eq!(first_private(&places, user).unwrap(), second);
+        assert_eq!(fs::metadata(&second).unwrap().mode() & 0o777, 0o700);
+        // One owned by another user is refused too.
+        assert!(private_to(&second, user + 1).is_err());
+        // Closed to others and ours, the first is used.
+        fs::set_permissions(&first, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(first_private(&places, user).unwrap(), first);
+        // None usable: the first complaint.
+        fs::set_permissions(&first, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&second, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(first_private(&places, user).unwrap_err().to_string().contains("first"));
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_sockets_have_a_place_in_tmp_and_one_in_the_users_caches() {
+        // SAFETY: always succeeds.
+        let user = unsafe { libc::getuid() };
+        let places = candidates(user);
+        assert_eq!(places[0], PathBuf::from(format!("/tmp/notvm-{user}")));
+        assert!(places[1].ends_with("notvm") && places[1].is_absolute());
+        // Short enough for the path of a socket, which holds about a hundred bytes.
+        assert!(places[1].as_os_str().len() + 1 + 21 < 104);
     }
 
     #[test]

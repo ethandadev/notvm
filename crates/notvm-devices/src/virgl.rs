@@ -383,9 +383,10 @@ impl Virgl {
         unsafe {
             // Vulkan needs a renderer built with our patches, and somewhere for it to send GPU memory.
             let vulkan = std::env::var_os("NOTVM_MEMORY_PORT").is_some();
+            // The environment picks the library only for a checkout: an app loads the one it carries.
             let lib = match std::env::var("NOTVM_VIRGL_LIBRARY") {
-                Ok(path) => crate::dylib::open(&path, &path),
-                Err(_) => crate::dylib::open(LIBRARY.0, LIBRARY.1),
+                Ok(path) if crate::dylib::override_allowed() => crate::dylib::open(&path, &path),
+                _ => crate::dylib::open(LIBRARY.0, LIBRARY.1),
             };
             if lib.is_null() || STARTED.swap(true, Ordering::SeqCst) {
                 return None;

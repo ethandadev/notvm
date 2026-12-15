@@ -14,6 +14,8 @@ final class Library {
     private(set) var running: Set<UUID> = []
     /// What each running machine says of itself, and what it is using.
     private(set) var statuses: [UUID: Control.Status] = [:]
+    /// Whether each running machine was last told that the Mac is under pressure (hot, or in Low Power Mode).
+    @ObservationIgnored var told: [UUID: Bool] = [:]
     /// The ports each running machine has been asked to forward.
     private var forwarded: [UUID: Set<String>] = [:]
     private(set) var usage: [UUID: Usage] = [:]
@@ -26,6 +28,8 @@ final class Library {
     private(set) var pictures: [UUID: NSImage] = [:]
     /// The snapshots of each machine's disk, and the machines whose disk is being copied.
     private(set) var snapshots: [UUID: [String]] = [:]
+    /// What each of them takes of the disk's room, where that can be told.
+    private(set) var snapshotSizes: [UUID: [String: Int64]] = [:]
     /// What is being done to a machine's disk, by machine, as its page says it.
     private(set) var activity: [UUID: String] = [:]
     /// The machines whose disks are being worked on, which are not to be touched meanwhile.
@@ -153,7 +157,7 @@ final class Library {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let directory = environment["NOTVM_LIBRARY"].map { URL(fileURLWithPath: $0) }
             ?? support.appendingPathComponent("notvm")
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        Self.prepare(directory, tighten: environment["NOTVM_LIBRARY"] == nil)
         store = directory.appendingPathComponent("machines.json")
         machineLogs = environment["NOTVM_LIBRARY"] == nil ? Support.logsFolder.appendingPathComponent("machines") : directory
         load()
@@ -172,6 +176,21 @@ final class Library {
         // In every mode: while the app waits for machines to stop before quitting, the run loop is not in the usual one.
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    /// Make the library folder for the person alone: it holds disks, pictures of screens and captures of traffic. One
+    /// that is already there is left as it is, unless it is the app's own (`tighten`), which an earlier version made
+    /// readable by others.
+    nonisolated static func prepare(_ folder: URL, tighten: Bool) {
+        var found = stat()
+        if lstat(folder.path, &found) == 0 {
+            if tighten, found.st_mode & S_IFMT == S_IFDIR, found.st_uid == getuid(), found.st_mode & 0o077 != 0 {
+                chmod(folder.path, 0o700)
+            }
+            return
+        }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
     }
 
     private func load() {
@@ -342,7 +361,7 @@ final class Library {
     }
 
     /// Run `notvm snapshot`, which knows what belongs to a machine: its disk, UEFI variables and TPM.
-    private func snapshot(_ arguments: [String]) async -> String? {
+    func snapshotTool(_ arguments: [String]) async -> String? {
         await tool(["snapshot"] + arguments)
     }
 
@@ -398,8 +417,9 @@ final class Library {
         let folder = disk.deletingLastPathComponent()
         let beside = ([".nvram", ".tpm"] + Self.macFiles).map { disk.lastPathComponent + $0 }
             .filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
-        let arguments = ["-c", "-f", file.path, "-C", staging.path, Self.exportedSettings, "-C", folder.path,
-                         disk.lastPathComponent] + beside
+        // "./" so that a name that starts with a dash is a file for tar, never an option of it.
+        let arguments = ["-c", "-f", file.path, "-C", staging.path, "./" + Self.exportedSettings, "-C", folder.path,
+                         "./" + disk.lastPathComponent] + beside.map { "./" + $0 }
         if await run(URL(fileURLWithPath: "/usr/bin/tar"), arguments) == nil {
             try? FileManager.default.removeItem(at: file)
         }
@@ -420,19 +440,31 @@ final class Library {
             return nil
         }
         guard let data = try? Data(contentsOf: staging.appendingPathComponent(Self.exportedSettings)),
-              var machine = try? JSONDecoder().decode(Machine.self, from: data),
-              !machine.disk.isEmpty, !machine.disk.contains("/"), !machine.disk.hasPrefix("."),
-              FileManager.default.fileExists(atPath: staging.appendingPathComponent(machine.disk).path) else {
+              let decoded = try? JSONDecoder().decode(Machine.self, from: data),
+              !decoded.disk.isEmpty, !decoded.disk.contains("/"), !decoded.disk.hasPrefix(".") else {
             problem = String(localized: "\(file.lastPathComponent) is not a machine exported by notvm.")
             return nil
         }
+        // What the archive holds is not to be trusted: not what it says the machine may open, and not what its files
+        // are. A link in place of the disk would have the machine write over whatever it points at.
+        let sidecars = [""] + [".nvram", ".tpm"] + Self.macFiles
+        for suffix in sidecars {
+            let from = staging.appendingPathComponent(decoded.disk + suffix)
+            // The disk has to be there; the rest only if there is something by its name.
+            guard Self.isPlainFile(from) || (!suffix.isEmpty && !Self.exists(from)) else {
+                problem = String(localized: "\(file.lastPathComponent) is not a machine exported by notvm.")
+                return nil
+            }
+        }
+        var machine = decoded.imported()
         machine.id = UUID()
-        let ending = URL(fileURLWithPath: machine.disk).pathExtension
+        let named = URL(fileURLWithPath: decoded.disk).pathExtension
+        let ending = Self.diskEndings.contains(named) ? named : "img"
         let disk = disks.appendingPathComponent(machine.id.uuidString).appendingPathExtension(ending)
         do {
-            for suffix in [""] + [".nvram", ".tpm"] + Self.macFiles {
-                let from = staging.appendingPathComponent(machine.disk + suffix)
-                if FileManager.default.fileExists(atPath: from.path) {
+            for suffix in sidecars {
+                let from = staging.appendingPathComponent(decoded.disk + suffix)
+                if Self.isPlainFile(from) {
                     try FileManager.default.moveItem(at: from, to: URL(fileURLWithPath: disk.path + suffix))
                 }
             }
@@ -445,10 +477,22 @@ final class Library {
         if names.contains(machine.name) {
             machine.name = (2...).lazy.map { "\(machine.name) \($0)" }.first { !names.contains($0) } ?? machine.name
         }
-        machine.startWithApp = nil
         machines.append(machine)
         save()
         return machine.id
+    }
+
+    /// Whether something is there, a link included, which `fileExists` does not say of one that points nowhere.
+    nonisolated static func exists(_ url: URL) -> Bool {
+        var found = stat()
+        return lstat(url.path, &found) == 0
+    }
+
+    /// Whether `url` is a file of its own: not a link, a folder or a device, and not another name for a file that is
+    /// somewhere else too.
+    nonisolated static func isPlainFile(_ url: URL) -> Bool {
+        var found = stat()
+        return lstat(url.path, &found) == 0 && found.st_mode & S_IFMT == S_IFREG && found.st_nlink == 1
     }
 
     /// What is plugged into the Mac's USB ports, for handing to a machine.
@@ -472,14 +516,19 @@ final class Library {
     func loadSnapshots(_ machine: Machine) async {
         guard !stillLife else { return }
         // The disk of a running machine is locked, and the list does not need it.
-        let list = await snapshot([machine.disk, "list"])
+        let list = await snapshotTool([machine.disk, "list"])
         // Not known, rather than none, when they cannot be read. The tool lists nothing, and does not fail, for a disk
         // that is not there, as on a drive that is unplugged.
         guard let list, !list.isEmpty || FileManager.default.fileExists(atPath: machine.disk) else {
             snapshots[machine.id] = nil
             return
         }
-        snapshots[machine.id] = list.split(separator: "\n").map(String.init)
+        let names = list.split(separator: "\n").map(String.init)
+        snapshots[machine.id] = names
+        let disk = machine.disk
+        snapshotSizes[machine.id] = names.reduce(into: [:]) { sizes, name in
+            sizes[name] = Self.snapshotSize(of: disk, named: name)
+        }
     }
 
     /// `verb` is `save`, `restore` or `delete`.
@@ -490,7 +539,12 @@ final class Library {
         case "delete": String(localized: "Deleting snapshot…")
         default: String(localized: "Taking snapshot…")
         }
-        _ = await snapshot([machine.disk, verb, name])
+        // What is about to be thrown away is kept first, as one of the app's own snapshots, unless that is turned off.
+        if verb == "restore", AutoSnapshots.beforeRisk, !(await autoSnapshot(machine, .restore)) {
+            activity[machine.id] = nil
+            return
+        }
+        _ = await snapshotTool([machine.disk, verb, name])
         await loadSnapshots(machine)
         activity[machine.id] = nil
     }
@@ -534,7 +588,7 @@ final class Library {
                 return nil
             }
         } else {
-            guard await snapshot([machine.disk, "duplicate", twin.disk]) != nil else { return nil }
+            guard await snapshotTool([machine.disk, "duplicate", twin.disk]) != nil else { return nil }
         }
         machines.append(twin)
         save()
@@ -928,11 +982,28 @@ final class Library {
         }
     }
 
-    /// Do what a `notvm://` address says. Stopping is a polite shutdown, never a forced one, because any web page
-    /// can open an address.
-    func follow(_ link: MachineLink) {
+    /// Asks whether a link may do what it says, once links are not allowed to; tests answer for themselves.
+    @ObservationIgnored var confirmLink: @MainActor (MachineLink) -> Bool = { link in
+        NSApp?.activate()
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Allow this link to control a machine?")
+        alert.informativeText = String(localized: """
+            A web page or another app asked notvm to \(link.sentence). If you did not ask for that, choose Don't Allow. \
+            To stop being asked, turn on “Allow links to control machines” in Settings.
+            """)
+        alert.addButton(withTitle: String(localized: "Don't Allow"))
+        alert.addButton(withTitle: String(localized: "Allow"))
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// Do what a `notvm://` address says, if the person allows it. Stopping is a polite shutdown, never a forced one,
+    /// because any web page can open an address.
+    @discardableResult
+    func follow(_ link: MachineLink) -> Task<Void, Never> {
         Task {
             await firstLook?.value
+            let allowed = UserDefaults.standard.bool(forKey: Settings.allowLinks)
+            guard !link.needsConfirmation(linksAllowed: allowed) || confirmLink(link) else { return }
             act(on: link)
         }
     }
@@ -1236,7 +1307,9 @@ final class Library {
         Task {
             let answer = await Task.detached { Control.ask(disk, request, within: 2000) }.value
             guard answer == nil, running.contains(id) else { return }
-            if request == "stop", let pid = processes[id]?.processIdentifier ?? statuses[id]?.pid {
+            // A pid the socket gave is checked again now, as it may have been given to another program since.
+            let reported = statuses[id].map(\.pid).flatMap { Control.isMachine($0) ? $0 : nil }
+            if request == "stop", let pid = processes[id]?.processIdentifier ?? reported {
                 // Cutting the power has to work on a machine that has hung.
                 kill(pid, SIGKILL)
             } else if inputs[id] != nil {
@@ -1295,8 +1368,70 @@ final class Library {
         }
     }
 
+    /// Make a raw disk bigger, after a snapshot of it as it is, if the person has not turned that off.
+    func growSafely(_ machine: Machine, toGigabytes size: Int) async {
+        guard !running.contains(machine.id), activity[machine.id] == nil else { return }
+        if AutoSnapshots.beforeRisk, machine.hasControls {
+            activity[machine.id] = String(localized: "Taking a snapshot first…")
+            let taken = await autoSnapshot(machine, .grow)
+            activity[machine.id] = nil
+            guard taken else { return }
+        }
+        grow(machine, toGigabytes: size)
+    }
+
+    /// Delete the snapshots the app took by itself, which gives their room back. Not while the machine runs or is being
+    /// worked on, and never those a person made.
+    func deleteAutomaticSnapshots(of machine: Machine) async {
+        guard !running.contains(machine.id), activity[machine.id] == nil else { return }
+        activity[machine.id] = String(localized: "Deleting snapshots…")
+        defer { activity[machine.id] = nil }
+        await loadSnapshots(machine)
+        for name in (snapshots[machine.id] ?? []) where AutoSnapshots.parse(name) != nil {
+            guard await snapshotTool([machine.disk, "delete", name]) != nil else { break }
+        }
+        await loadSnapshots(machine)
+    }
+
     private func refresh() {
         Task { await poll() }
+        if schedulesItself, Date.now.timeIntervalSince(lastScheduleLook) >= SnapshotSchedule.lookEvery,
+           SnapshotSchedule.interval != .never {
+            Task { await takeScheduledSnapshots() }
+        }
+    }
+
+    /// When the app last looked at which machines are due a snapshot, and when it last tried for each.
+    @ObservationIgnored private var lastScheduleLook = Date.distantPast
+    /// Whether the app looks for itself, every few minutes; tests call `takeScheduledSnapshots` at times of their own.
+    @ObservationIgnored var schedulesItself = true
+    @ObservationIgnored private var scheduleTried: [UUID: Date] = [:]
+
+    /// Take the snapshot each machine that is off is due, if the person asked for them. A try that fails is not shown
+    /// as a problem, as nobody asked at that moment, and is made again an hour on.
+    func takeScheduledSnapshots(now: Date = .now) async {
+        lastScheduleLook = now
+        let interval = SnapshotSchedule.interval
+        guard interval != .never, !stillLife else { return }
+        await firstLook?.value
+        for machine in machines {
+            guard SnapshotSchedule.eligible(machine, running: running.contains(machine.id), busy: busy.contains(machine.id)),
+                  FileManager.default.fileExists(atPath: machine.disk),
+                  scheduleTried[machine.id].map({ now.timeIntervalSince($0) >= SnapshotSchedule.retryAfter }) ?? true
+            else { continue }
+            await loadSnapshots(machine)
+            // Not known, so not done: the list could not be read.
+            guard let names = snapshots[machine.id],
+                  SnapshotSchedule.isDue(last: SnapshotSchedule.last(in: names), now: now, interval: interval) else { continue }
+            scheduleTried[machine.id] = now
+            // Rechecked: a machine may have been started while the list was read.
+            guard !running.contains(machine.id), activity[machine.id] == nil else { continue }
+            activity[machine.id] = String(localized: "Taking a snapshot…")
+            let shown = (problem, problemTitle)
+            if await autoSnapshot(machine, .scheduled, now: now) { scheduleTried[machine.id] = nil }
+            (problem, problemTitle) = shown
+            activity[machine.id] = nil
+        }
     }
 
     /// Ask every machine whether it is running, away from the main thread: one that has hung must not freeze the app.
@@ -1342,6 +1477,7 @@ final class Library {
             running = found
             NSApp?.dockTile.badgeLabel = running.isEmpty ? nil : String(running.count)
         }
+        easeMachines()
         for id in running {
             // Only the machine's own process: the one this app started may be a supervisor around it.
             guard let pid = answers[id]?.pid else { continue }

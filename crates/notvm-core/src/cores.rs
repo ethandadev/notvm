@@ -46,6 +46,8 @@ static CHOSEN: AtomicU8 = AtomicU8::new(Cores::Any as u8);
 static BACKGROUND: AtomicBool = AtomicBool::new(false);
 static SAVER: AtomicBool = AtomicBool::new(false);
 static ON_BATTERY: AtomicBool = AtomicBool::new(false);
+/// The app says the Mac is hot or in Low Power Mode, and the machine is to keep to the efficiency cores meanwhile.
+static PRESSURE: AtomicBool = AtomicBool::new(false);
 /// Changed whenever the class the threads should have changes.
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 
@@ -57,12 +59,38 @@ pub fn configure(cores: Cores, background: bool, battery_saver: bool) {
     GENERATION.fetch_add(1, Ordering::Release);
 }
 
-/// The cores the machine should be on now.
-pub fn effective() -> Cores {
-    if SAVER.load(Ordering::Relaxed) && ON_BATTERY.load(Ordering::Relaxed) {
+/// The cores a machine with the choice `chosen` should be on: the efficiency cores while the Mac is under pressure (hot,
+/// or in Low Power Mode, as the app tells it), and while the battery saver is on and the Mac runs on its battery;
+/// otherwise as chosen.
+pub fn decide(chosen: Cores, saver: bool, on_battery: bool, pressure: bool) -> Cores {
+    if pressure || (saver && on_battery) {
         Cores::Efficiency
     } else {
-        Cores::from_u8(CHOSEN.load(Ordering::Relaxed))
+        chosen
+    }
+}
+
+/// The cores the machine should be on now.
+pub fn effective() -> Cores {
+    decide(
+        Cores::from_u8(CHOSEN.load(Ordering::Relaxed)),
+        SAVER.load(Ordering::Relaxed),
+        ON_BATTERY.load(Ordering::Relaxed),
+        PRESSURE.load(Ordering::Relaxed),
+    )
+}
+
+/// Note that the Mac is under pressure, or no longer. Moves the machine's threads at once, whether or not the battery
+/// saver is on: the app asks only where the person has agreed to it.
+pub fn set_pressure(on: bool) {
+    if PRESSURE.swap(on, Ordering::Relaxed) != on {
+        GENERATION.fetch_add(1, Ordering::Release);
+        let now = if on {
+            "the Mac is hot or in Low Power Mode: efficiency cores"
+        } else {
+            "the Mac is cool again: cores as chosen"
+        };
+        eprintln!("[notvm] {now}");
     }
 }
 
@@ -190,6 +218,22 @@ mod tests {
     }
 
     #[test]
+    fn pressure_and_the_battery_each_move_the_machine_to_the_efficiency_cores() {
+        use Cores::*;
+        // As chosen when nothing asks otherwise, whatever was chosen.
+        for chosen in [Any, Performance, Efficiency] {
+            assert_eq!(decide(chosen, false, false, false), chosen);
+            assert_eq!(decide(chosen, true, false, false), chosen);
+            // On battery counts only with the saver on.
+            assert_eq!(decide(chosen, false, true, false), chosen);
+            assert_eq!(decide(chosen, true, true, false), Efficiency);
+            // Pressure counts with or without it.
+            assert_eq!(decide(chosen, false, false, true), Efficiency);
+            assert_eq!(decide(chosen, true, true, true), Efficiency);
+        }
+    }
+
+    #[test]
     fn the_battery_saver_moves_to_efficiency_on_battery_and_back() {
         configure(Cores::Performance, false, true);
         set_on_battery(false);
@@ -206,6 +250,15 @@ mod tests {
         follow.keep_up();
         assert_eq!(now(), QOS_CLASS_BACKGROUND as u32);
         set_on_battery(false);
+        follow.keep_up();
+        assert_eq!(now(), QOS_CLASS_USER_INTERACTIVE as u32);
+        // Pressure does the same without the saver, and is let go of in turn.
+        configure(Cores::Performance, false, false);
+        set_pressure(true);
+        assert_eq!(effective(), Cores::Efficiency);
+        follow.keep_up();
+        assert_eq!(now(), QOS_CLASS_BACKGROUND as u32);
+        set_pressure(false);
         follow.keep_up();
         assert_eq!(now(), QOS_CLASS_USER_INTERACTIVE as u32);
         configure(Cores::Any, false, false);
