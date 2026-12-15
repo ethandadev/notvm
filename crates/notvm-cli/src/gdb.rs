@@ -646,7 +646,7 @@ impl Link for UnixStream {
 fn bind_private(path: &std::path::Path) -> std::io::Result<UnixListener> {
     use std::os::unix::fs::PermissionsExt;
     // SAFETY: umask only sets the process's file creation mask, and is put back.
-    let before = unsafe { libc::umask(0o177) };
+    let before = unsafe { libc::umask(0o077) };
     let bound = UnixListener::bind(path);
     unsafe { libc::umask(before) };
     let listener = bound?;

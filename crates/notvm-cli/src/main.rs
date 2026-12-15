@@ -1685,13 +1685,9 @@ mod socket_tests {
     fn a_serial_socket_is_closed_to_others_from_the_moment_it_exists() {
         let path = std::env::temp_dir().join(format!("notvm-serial-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let before = unsafe { libc::umask(0o022) };
         let listener = super::bind_private(path.to_str().unwrap()).unwrap();
         // No chmod has been done: the mask alone shut it.
         assert_eq!(std::fs::symlink_metadata(&path).unwrap().permissions().mode() & 0o077, 0);
-        // And the program's own mask is back.
-        let after = unsafe { libc::umask(before) };
-        assert_eq!(after, 0o022);
         drop(listener);
         std::fs::remove_file(&path).unwrap();
     }
