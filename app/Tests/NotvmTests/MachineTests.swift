@@ -963,3 +963,42 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     machine.advanced.forward = machine.forwardingForSSH()
     #expect(machine.sshPort == 2222)
 }
+
+@Test func everyColourAMachineCanBeGivenCanBeSeenOnLightAndDark() {
+    #expect(MachineLook.accents.count == Set(MachineLook.accents.map(\.id)).count)
+    for accent in MachineLook.accents {
+        // WCAG's 3:1 for what is not text, on the window of each appearance.
+        #expect(MachineLook.contrast(accent.hex, MachineLook.paper) >= 3, "\(accent.id) on light")
+        #expect(MachineLook.contrast(accent.hex, MachineLook.night) >= 3, "\(accent.id) on dark")
+        // And the tick drawn on it can be read.
+        let ink: UInt32 = MachineLook.whiteInk(on: accent.hex) ? 0xFFFFFF : 0x000000
+        #expect(MachineLook.contrast(accent.hex, ink) >= 3, "\(accent.id) tick")
+    }
+    #expect(MachineLook.contrast(0xFFFFFF, 0x000000) > 20.9)
+    #expect(MachineLook.contrast(0x777777, 0x777777) == 1)
+}
+
+@Test func everySymbolAMachineCanBeGivenExists() {
+    for glyph in MachineLook.glyphs {
+        #expect(NSImage(systemSymbolName: glyph.name, accessibilityDescription: nil) != nil, "\(glyph.name)")
+    }
+}
+
+@Test func aMachinesLookIsKeptAndAnUnknownOneIsAsNone() throws {
+    var machine = Machine(name: "Look", system: .linux, disk: "/dev/null")
+    #expect(machine.accentColour == nil && machine.symbolName == symbol(.linux))
+    machine.accent = "teal"
+    machine.glyph = "server.rack"
+    #expect(machine.accentColour?.id == "teal" && machine.symbolName == "server.rack")
+    let copy = try JSONDecoder().decode(Machine.self, from: JSONEncoder().encode(machine))
+    #expect(copy == machine)
+    // A colour or symbol from a newer version of the app, or from nowhere, is none.
+    machine.accent = "chartreuse"
+    machine.glyph = "../../etc"
+    #expect(machine.accentColour == nil && machine.symbolName == symbol(.linux))
+    // A list saved before there were any still reads.
+    let old = #"[{"id":"2B0F6B9F-6C57-4E2A-93C6-4B7B1D5F8A10","name":"Old","system":"Linux","disk":"/d.img","cpus":2,"memoryGB":2,"width":1280,"height":800,"sound":true,"graphics":true,"acceleration":false}]"#
+    let machines = try JSONDecoder().decode([Machine].self, from: Data(old.utf8))
+    #expect(machines[0].accent == nil && machines[0].glyph == nil)
+    #expect(MachineLook.menuImage(symbol: "server.rack", accent: MachineLook.accent("teal"))?.isTemplate == false)
+}

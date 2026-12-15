@@ -345,10 +345,16 @@
     "Before the last restore" : {
 
     },
+    "Blue" : {
+
+    },
     "Bluetooth" : {
 
     },
     "Bluetooth is off." : {
+
+    },
+    "Bolt" : {
 
     },
     "Boot timings and exit counts" : {
@@ -430,6 +436,9 @@
 
     },
     "Collect Diagnostics…" : {
+
+    },
+    "Colour" : {
 
     },
     "Command" : {
@@ -550,6 +559,9 @@
     "Create" : {
 
     },
+    "Cube" : {
+
+    },
     "Custom" : {
 
     },
@@ -578,6 +590,12 @@
 
     },
     "Dell XPS" : {
+
+    },
+    "Design" : {
+
+    },
+    "Desktop" : {
 
     },
     "Detach" : {
@@ -703,6 +721,9 @@
     "Everything done since it started is thrown away." : {
 
     },
+    "Experiments" : {
+
+    },
     "Exporting…" : {
 
     },
@@ -722,6 +743,9 @@
 
     },
     "Firmware that comes with notvm" : {
+
+    },
+    "Flame" : {
 
     },
     "For developers" : {
@@ -769,6 +793,9 @@
     "GPU name" : {
 
     },
+    "Games" : {
+
+    },
     "General" : {
 
     },
@@ -809,6 +836,12 @@
 
     },
     "Graphics adapter (needed for a desktop)" : {
+
+    },
+    "Graphite" : {
+
+    },
+    "Green" : {
 
     },
     "Grow" : {
@@ -854,6 +887,9 @@
 
     },
     "In the report" : {
+
+    },
+    "Indigo" : {
 
     },
     "Install" : {
@@ -923,6 +959,9 @@
     "Its disk file is missing: %@. Move the file back, or remove this machine." : {
 
     },
+    "Its system's" : {
+
+    },
     "Join" : {
 
     },
@@ -938,6 +977,9 @@
     "Keyboard capture" : {
 
     },
+    "Laptop" : {
+
+    },
     "Laptop model" : {
 
     },
@@ -948,6 +990,9 @@
 
     },
     "Later" : {
+
+    },
+    "Leaf" : {
 
     },
     "Leave Running" : {
@@ -1100,6 +1145,9 @@
     "Microsoft hands this out itself and needs a licence of yours. Drop the .iso on this window when it has downloaded." : {
 
     },
+    "Mint" : {
+
+    },
     "Model" : {
 
     },
@@ -1157,6 +1205,9 @@
     "No Machines" : {
 
     },
+    "No colour" : {
+
+    },
     "No filter is perfect, and what the system inside printed can name anything. Look through the report before you share it." : {
 
     },
@@ -1194,6 +1245,9 @@
 
     },
     "Offer this Mac’s printers" : {
+
+    },
+    "Office" : {
 
     },
     "Offline" : {
@@ -1244,6 +1298,9 @@
     "Option" : {
 
     },
+    "Orange" : {
+
+    },
     "Page Down" : {
 
     },
@@ -1283,6 +1340,9 @@
     "Pick up where you left off." : {
 
     },
+    "Pink" : {
+
+    },
     "Plays a short film about notvm, with sound" : {
 
     },
@@ -1307,6 +1367,9 @@
     "Processor cores" : {
 
     },
+    "Purple" : {
+
+    },
     "Put the Disguise Back On" : {
 
     },
@@ -1329,6 +1392,9 @@
 
     },
     "Records a new shortcut. Escape cancels." : {
+
+    },
+    "Red" : {
 
     },
     "Relaunch Now" : {
@@ -1434,6 +1500,9 @@
     "SSH user" : {
 
     },
+    "Safe" : {
+
+    },
     "Save Report…" : {
 
     },
@@ -1474,6 +1543,9 @@
 
     },
     "Serial number" : {
+
+    },
+    "Server" : {
 
     },
     "Set Up SSH…" : {
@@ -1593,6 +1665,9 @@
     "Space" : {
 
     },
+    "Star" : {
+
+    },
     "Start" : {
 
     },
@@ -1673,6 +1748,9 @@
     "Suspending…" : {
 
     },
+    "Symbol" : {
+
+    },
     "System" : {
 
     },
@@ -1688,6 +1766,9 @@
     "Taking snapshot…" : {
 
     },
+    "Teal" : {
+
+    },
     "Tell me when a machine stops" : {
 
     },
@@ -1700,6 +1781,9 @@
           }
         }
       }
+    },
+    "Terminal" : {
+
     },
     "The Arch Linux ARM installer is made by Archboot, a community project, not by the Arch Linux ARM team." : {
 
@@ -1945,6 +2029,9 @@
     "Watch the Film" : {
 
     },
+    "Web" : {
+
+    },
     "Welcome to notvm" : {
 
     },
@@ -1999,7 +2086,13 @@
     "Windows: in File Explorer, “Map network drive”. Linux: “dav://” in place of “http://” in the file manager. macOS: Finder, “Connect to Server”." : {
 
     },
+    "Work" : {
+
+    },
     "Work that is not saved is lost, as on a real computer." : {
+
+    },
+    "Yellow" : {
 
     },
     "You can change this in Settings." : {

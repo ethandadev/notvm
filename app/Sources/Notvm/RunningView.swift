@@ -117,6 +117,11 @@ struct OverviewView: View {
             ScreenPreview(machine: machine) { library.page = .machine(machine.id) }
                 .aspectRatio(16 / 10, contentMode: .fit)
             HStack {
+                if machine.accentColour != nil || machine.glyph != nil {
+                    Image(systemName: machine.symbolName)
+                        .foregroundStyle(machine.accentColour?.colour ?? Color.secondary)
+                        .accessibilityHidden(true)
+                }
                 Button(machine.name) { library.page = .machine(machine.id) }
                     .buttonStyle(.plain)
                     .font(.headline)
@@ -178,7 +183,7 @@ struct MenuBarMenu: View {
             let paused = library.statuses[machine.id]?.paused == true
             let suspended = library.isSuspended(machine)
             let state = running ? (paused ? "paused" : "running") : suspended ? "suspended" : nil
-            Menu(state.map { "\(machine.name) — \($0)" } ?? machine.name) {
+            Menu {
                 if running {
                     Button("Show Window") { library.showWindow(of: machine.id) }
                     if machine.hasControls {
@@ -203,6 +208,15 @@ struct MenuBarMenu: View {
                 } else {
                     Button(suspended ? "Resume" : "Start") { library.start(machine) }
                         .disabled(library.busy.contains(machine.id))
+                }
+            } label: {
+                let title = state.map { "\(machine.name) — \($0)" } ?? machine.name
+                // A machine that was given a look shows it here, where a menu draws an image as it is given.
+                if machine.accentColour != nil || machine.glyph != nil,
+                   let image = MachineLook.menuImage(symbol: machine.symbolName, accent: machine.accentColour) {
+                    Label { Text(title) } icon: { Image(nsImage: image) }
+                } else {
+                    Text(title)
                 }
             }
         }

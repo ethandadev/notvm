@@ -96,6 +96,10 @@ struct Machine: Identifiable, Codable, Equatable {
     var cores: Cores?
     /// Keep to the efficiency cores while the Mac runs on its battery.
     var batterySaver: Bool?
+    /// A colour and a symbol of the person's choosing, by their names in `MachineLook`. Optional, so that a list saved by an
+    /// earlier version still reads; one that the app does not know is as none.
+    var accent: String?
+    var glyph: String?
     /// The name to sign in as over SSH, for the command the app offers. Not a secret, and not the Mac's.
     var sshUser: String?
 

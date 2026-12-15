@@ -122,6 +122,7 @@ struct MachineView: View {
     @ViewBuilder private var general: some View {
                 Section("Machine") {
                     TextField("Name", text: $machine.name)
+                    LookPicker(machine: $machine)
                     Picker("System", selection: $machine.system) {
                         ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
                     }

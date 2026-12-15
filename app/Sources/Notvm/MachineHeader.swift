@@ -75,7 +75,15 @@ struct MachineHeader: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(machine.name).font(.largeTitle.bold()).lineLimit(1)
+                HStack(spacing: 8) {
+                    if let accent = machine.accentColour ?? (machine.glyph == nil ? nil : MachineLook.accent("graphite")) {
+                        Image(systemName: machine.symbolName)
+                            .font(.title2)
+                            .foregroundStyle(accent.colour)
+                            .accessibilityHidden(true)
+                    }
+                    Text(machine.name).font(.largeTitle.bold()).lineLimit(1)
+                }
                 status
             }
             // A macOS machine says nothing of its use, so its hardware is shown while it runs too.
@@ -390,7 +398,8 @@ extension NSImage {
 
 extension Machine {
     var tint: Color {
-        switch system {
+        if let accentColour { return accentColour.colour }
+        return switch system {
         case .windows: .blue
         case .macos: .gray
         case .linux: .indigo
