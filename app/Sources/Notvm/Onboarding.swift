@@ -52,6 +52,8 @@ struct OnboardingView: View {
     @Environment(\.stillFrame) private var stillFrame
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var image: URL?
+    @State private var choosingImage = false
     @AppStorage(Settings.onboarded) private var onboarded = false
     @AppStorage(Settings.model) private var model = ""
     @AppStorage(Settings.menuBar) private var menuBar = true
@@ -134,6 +136,9 @@ struct OnboardingView: View {
     // MARK: What is shown
 
     private var system: Machine.System { library.preferredSystem }
+    /// Whether the machine is installed from a file of the user's own, which the welcome has to be given before it makes one.
+    private var needsFile: Bool { currentPick.installer == nil }
+    private var canMake: Bool { !needsFile || image != nil || presetPrimary != nil }
     private var currentPick: Pick {
         pick ?? Pick(installerID: library.preferredInstaller, system: system) ?? Pick.standard(for: system)
     }
@@ -185,6 +190,9 @@ struct OnboardingView: View {
         .presentationBackground { OnboardingBackdrop.Base() }
         .presentationSizing(.fitted)
         .interactiveDismissDisabled(watching)
+        .fileImporter(isPresented: $choosingImage, allowedContentTypes: [.data, .diskImage]) { result in
+            if case .success(let url) = result { image = url }
+        }
         .onKeyPress { _ in
             pointer.touched()
             return .ignored
@@ -238,7 +246,8 @@ struct OnboardingView: View {
             HabitsPage(menuBar: habit(.menuBar, $menuBar), keepAwake: habit(.keepAwake, $keepAwake),
                        notify: habit(.notify, $notify), peeking: peeking, banner: banner, machine: Self.machineName(system: system, pick: currentPick))
         case .ready:
-            ReadyPage(summary: Self.summary(chip: model, system: system, pick: currentPick))
+            ReadyPage(summary: Self.summary(chip: model, system: system, pick: currentPick), needsFile: needsFile,
+                      file: image, windows: system == .windows, choose: { choosingImage = true })
         }
     }
 
@@ -259,7 +268,7 @@ struct OnboardingView: View {
             .frame(height: 44)
             Spacer(minLength: 0)
             OnboardingFooter(
-                step: step, primary: primaryTitle, back: { go(by: -1) }, next: primary,
+                step: step, primary: primaryTitle, canGoOn: step != .ready || canMake, back: { go(by: -1) }, next: primary,
                 notNow: step == .ready ? close : nil, magnetic: step == .hello || step == .ready,
                 watch: step == .hello && film != nil ? watchFilm : nil)
                 .padding(.horizontal, 20)
@@ -417,6 +426,8 @@ struct OnboardingView: View {
             pointer.touched()
             withAnimation(reduceMotion ? nil : .flow) { setting.wrappedValue = on }
             play(which, on: on)
+            // The system's question comes when the switch is turned on, not when the step is left.
+            if which == .notify, on { askToNotify() }
         }
     }
 
@@ -425,9 +436,6 @@ struct OnboardingView: View {
     private func primary() {
         switch step {
         case .ready: make()
-        case .habits:
-            askToNotify()
-            go(by: 1)
         default: go(by: 1)
         }
     }
@@ -443,6 +451,9 @@ struct OnboardingView: View {
     private func close() {
         guard !zooming, !covering else { return }
         onboarded = true
+        // Skipping keeps what was chosen: the system as it was picked, and the installer once the second step has been
+        // seen, so that an empty library offers to go on with it.
+        if step.rawValue > Step.system.rawValue || pick != nil { library.preferredInstaller = currentPick.installer?.id }
         dismiss()
     }
 
@@ -454,6 +465,7 @@ struct OnboardingView: View {
         // was never touched. It is not written as the welcome opens: a welcome closed with Skip leaves the next New
         // Machine plain.
         library.preferredInstaller = currentPick.installer?.id
+        FirstImage.shared.url = needsFile ? image : nil
         if reduceMotion {
             withAnimation(.easeInOut(duration: 0.2), completionCriteria: .logicallyComplete) { covering = true } completion: {
                 onMake()
@@ -598,7 +610,7 @@ struct OnboardingView: View {
 
     /// The system asks, in context, the first time someone wants to be told and has not yet been asked.
     private func askToNotify() {
-        guard notify, Bundle.main.bundleIdentifier != nil else { return }
+        guard Bundle.main.bundleIdentifier != nil else { return }
         Task { @MainActor in
             let center = UNUserNotificationCenter.current()
             guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
@@ -622,6 +634,7 @@ private struct PageShift: ViewModifier {
 struct OnboardingFooter: View {
     let step: OnboardingView.Step
     let primary: String
+    var canGoOn = true
     let back: () -> Void
     let next: () -> Void
     var notNow: (() -> Void)?
@@ -679,6 +692,7 @@ struct OnboardingFooter: View {
         .welcomeButton(.prominent)
         .controlSize(.large)
         .keyboardShortcut(.defaultAction)
+        .disabled(!canGoOn)
     }
 }
 
@@ -783,14 +797,34 @@ enum Pick: Hashable, CaseIterable {
         case .ubuntu: String(localized: "Ubuntu Server")
         case .fedora: String(localized: "Fedora Server")
         case .alpine: String(localized: "Alpine")
-        case .arch: String(localized: "Arch")
+        case .arch: String(localized: "Arch (advanced)")
         case .newestMac: String(localized: "Newest macOS")
         case .ownImage: String(localized: "My own image")
         }
     }
 }
 
+/// An installer file chosen in the welcome, which the New Machine form that follows it picks up.
+@MainActor
+final class FirstImage {
+    static let shared = FirstImage()
+    var url: URL?
+
+    func take() -> URL? {
+        defer { url = nil }
+        return url
+    }
+}
+
 extension OnboardingView {
+    /// What an empty library offers after the welcome was left with a choice made, or nil when none was.
+    static func continuing(system: Machine.System, installerID: String?) -> String? {
+        let pick = Pick(installerID: installerID, system: system)
+        guard pick != nil || system != .linux else { return nil }
+        let name = pick.map { $0 == .ownImage ? systemTitle(system) : $0.title } ?? systemTitle(system)
+        return String(localized: "Continue Setting Up \(name)")
+    }
+
     /// The systems in the welcome's own order, which is not the order they are declared in.
     static let systems: [Machine.System] = [.linux, .windows, .macos, .custom]
 
@@ -840,8 +874,8 @@ extension OnboardingView {
             String(localized: "Tiny and quick. It starts at a command line.")
         case (.linux, .arch):
             String(localized: """
-                Arch Linux ARM, set up by Archboot, a community installer not from the Arch Linux ARM team. It starts \
-                at a command line.
+                For experienced users: Arch Linux ARM through Archboot, a community installer. It starts at a command \
+                line.
                 """)
         case (.linux, _):
             String(localized: "Any ARM64 Linux installer (.iso) works. You choose it in the next window.")

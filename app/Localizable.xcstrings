@@ -222,9 +222,6 @@
     "A second Mac that runs macOS." : {
 
     },
-    "A second computer, inside your Mac." : {
-
-    },
     "A small download that fetches the rest as it installs. It starts at a command line." : {
 
     },
@@ -232,6 +229,9 @@
 
     },
     "A snapshot of a suspended machine holds its disk only, as after cutting the power." : {
+
+    },
+    "A suspended machine comes back in moments, not a boot." : {
 
     },
     "A template is not started. Use New Machine from Template to make copies; they take no extra room until they change." : {
@@ -303,13 +303,10 @@
     "Apple, actually" : {
 
     },
-    "Arch" : {
+    "Arch (advanced)" : {
 
     },
     "Arch Linux ARM" : {
-
-    },
-    "Arch Linux ARM, set up by Archboot, a community installer not from the Arch Linux ARM team. It starts at a command line." : {
 
     },
     "Asking GitHub for the newest release. Nothing else is sent." : {
@@ -390,6 +387,12 @@
     "Checking notvm %@…" : {
 
     },
+    "Choose Another…" : {
+
+    },
+    "Choose a File…" : {
+
+    },
     "Choose a macOS restore file (.ipsw), or pick macOS under Install to download it. The disk takes up space on the Mac only as the machine fills it." : {
 
     },
@@ -439,6 +442,9 @@
 
     },
     "Continue" : {
+
+    },
+    "Continue Setting Up %@" : {
 
     },
     "Control" : {
@@ -646,6 +652,9 @@
     "Duplicating…" : {
 
     },
+    "Each can be changed any time in Settings." : {
+
+    },
     "Efficiency (slower, uses less power)" : {
 
     },
@@ -700,6 +709,9 @@
     "For developers" : {
 
     },
+    "For experienced users: Arch Linux ARM through Archboot, a community installer. It starts at a command line." : {
+
+    },
     "Force Stop" : {
 
     },
@@ -742,6 +754,9 @@
     "Get %@" : {
 
     },
+    "Get Windows 11 for ARM…" : {
+
+    },
     "Get an Installer" : {
 
     },
@@ -761,9 +776,6 @@
 
     },
     "Give unused memory back to the Mac (Linux)" : {
-
-    },
-    "Give your Mac" : {
 
     },
     "Gives the machine hardware numbers and a network of its own, in place of the ones every notvm machine shares. Tried only as far as Windows Setup; an installed Windows may ask to be activated again." : {
@@ -835,7 +847,13 @@
     "Installer image" : {
 
     },
+    "Installing from “%@”." : {
+
+    },
     "Installing notvm %@…" : {
+
+    },
+    "Installs from an image file of your own." : {
 
     },
     "Issues are public. Look through the files first; delete any you would rather not send." : {
@@ -1097,9 +1115,6 @@
     "Networks" : {
 
     },
-    "New Linux and Windows machines start with these names. Change them on any machine’s Hardware tab." : {
-
-    },
     "New Machine" : {
 
     },
@@ -1169,10 +1184,10 @@
     "Offline" : {
 
     },
-    "On an M3 Max, an idle machine comes back in 0.4 seconds." : {
+    "Once a day at most, notvm would ask GitHub for its newest release. It is one anonymous request, and nothing else is sent. Nothing is installed without your say." : {
 
     },
-    "Once a day at most, notvm would ask GitHub for its newest release. It is one anonymous request, and nothing else is sent. Nothing is installed without your say." : {
+    "Only the names it reports change, not the hardware. New Linux and Windows machines start with these; change them on a machine’s Hardware tab." : {
 
     },
     "Open %@" : {
@@ -1241,6 +1256,9 @@
     "Performance" : {
 
     },
+    "Pick a system, and where its installer comes from. You can make more machines later." : {
+
+    },
     "Pick the laptop it passes for. Move over the card to see what is really there." : {
 
     },
@@ -1287,6 +1305,9 @@
 
     },
     "Quitting stops it, and it starts from the beginning next time." : {
+
+    },
+    "Ready when" : {
 
     },
     "Recording, press keys" : {
@@ -1819,9 +1840,6 @@
     "This throwaway machine, its disk and everything done in it will be deleted." : {
 
     },
-    "Three choices. You can change them any time in Settings." : {
-
-    },
     "Throw away changes at power off" : {
 
     },
@@ -1918,6 +1936,9 @@
     "What happened?" : {
 
     },
+    "What should it run first?" : {
+
+    },
     "What the disk holds now is kept as “Before the last restore”." : {
 
     },
@@ -1925,9 +1946,6 @@
 
     },
     "What the machine reports" : {
-
-    },
-    "What will it run first? You can make more machines later." : {
 
     },
     "What you did, what you expected, and what happened instead" : {
@@ -1982,9 +2000,6 @@
 
     },
     "a laptop." : {
-
-    },
-    "a second laptop." : {
 
     },
     "a system you choose" : {
@@ -2064,6 +2079,9 @@
 
     },
     "vendor:product, as 1050:0407" : {
+
+    },
+    "you are." : {
 
     },
     "·" : {

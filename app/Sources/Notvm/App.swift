@@ -475,6 +475,10 @@ struct NoMachines: View {
         } description: {
             Text("Make a new machine, or drop a disk image or an installer here.")
         } actions: {
+            if let next = OnboardingView.continuing(system: library.preferredSystem, installerID: library.preferredInstaller) {
+                Button(next) { library.creating = true }
+                    .buttonStyle(.borderedProminent)
+            }
             Button("New Machine…") { library.creating = true }
             Button("Use an Existing Disk…") { library.adding = true }
             // No ellipsis: it only goes to the page.

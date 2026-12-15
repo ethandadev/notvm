@@ -60,6 +60,8 @@ struct NewMachineView: View {
             system = library.preferredSystem
             // As if picked here: the name, the size of the download and the button all follow.
             if let id = library.takePreferredInstaller() { chosen.wrappedValue = id }
+            // The file the welcome was given, for a system that is installed from one.
+            if let url = FirstImage.shared.take(), fetched == nil { installer = url }
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
