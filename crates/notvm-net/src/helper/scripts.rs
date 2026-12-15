@@ -6,11 +6,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const LINUX: &str = include_str!("linux.sh");
+pub(super) const LINUX: &str = include_str!("linux.sh");
 const WINDOWS: &str = include_str!("windows.ps1");
 
 /// A folder of this test's own, with the script in it as the helper serves it.
-fn scratch(name: &str, script: &str, file: &str) -> (PathBuf, PathBuf) {
+pub(super) fn scratch(name: &str, script: &str, file: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("notvm-scripts-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("home")).unwrap();
@@ -32,7 +32,7 @@ fn sh(dir: &Path, script: &Path, words: &[&str]) -> Output {
         .unwrap()
 }
 
-fn said(out: &Output) -> String {
+pub(super) fn said(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 

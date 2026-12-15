@@ -6,6 +6,11 @@
 //! another file, and marked as downloaded, so that macOS asks before running one). A page in the guest's browser can do
 //! neither: it may not set the header asked for without the server's leave, which is never given, and a name that only
 //! resolves to the gateway is not the address asked for in `Host`.
+//!
+//! What a password manager marks as secret (see [`is_concealed`]) is never handed to the guest. The guest hears of a new
+//! copy by asking again with the count it last had (`X-Since`) and, to be told the moment there is one, for how long it
+//! may be kept waiting (`X-Wait`, in seconds). A script that does neither still gets the text every time. Connections
+//! and requests are capped, and the Mac is told whenever the guest sets its clipboard.
 
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -13,7 +18,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -24,8 +29,17 @@ const MOST: u64 = 1 << 20;
 /// The largest picture that moves either way.
 const MOST_IMAGE: u64 = 32 << 20;
 /// The most one file may hold, and all files of a run together, on their way to the Mac.
-const MOST_FILE: u64 = 4 << 30;
-const MOST_ALL: u64 = 16 << 30;
+const MOST_FILE: u64 = 2 << 30;
+const MOST_ALL: u64 = 4 << 30;
+/// The most connections served at once, and requests in any second.
+const CONNECTIONS: usize = 32;
+const REQUESTS_A_SECOND: u32 = 100;
+/// The longest a request for the clipboard may be kept waiting for a change, in seconds.
+const MOST_WAIT: u64 = 25;
+/// How long a folder's zip waits for a guest that never says it has it.
+const KEEP_ZIP: Duration = Duration::from_secs(2 * 3600);
+/// How often the Mac is shown that the guest set its clipboard; every time is written to the log.
+const WROTE_EVERY: Duration = Duration::from_secs(30);
 /// How long without asking before the script is taken not to be running.
 const GONE: Duration = Duration::from_secs(10);
 /// The most a notification may say, and how often the guest may show one on the Mac.
@@ -99,7 +113,75 @@ mod pictures {
         autoreleasepool(|_| unsafe { msg_send![board(), changeCount] })
     }
 
+    /// The names of the types of what is on the pasteboard.
+    fn types() -> Vec<String> {
+        autoreleasepool(|_| {
+            // SAFETY: an NSArray of NSStrings, read through its count and the strings' UTF-8; nil is checked for.
+            unsafe {
+                let types: *mut AnyObject = msg_send![board(), types];
+                if types.is_null() {
+                    return Vec::new();
+                }
+                let count: usize = msg_send![types, count];
+                let mut names = Vec::new();
+                for at in 0..count {
+                    let name: *mut AnyObject = msg_send![types, objectAtIndex: at];
+                    if name.is_null() {
+                        continue;
+                    }
+                    let utf8: *const std::ffi::c_char = msg_send![name, UTF8String];
+                    if !utf8.is_null() {
+                        names.push(std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned());
+                    }
+                }
+                names
+            }
+        })
+    }
+
+    /// Whether what is on the pasteboard is marked as not to be kept or shown around.
+    pub fn concealed() -> bool {
+        super::is_concealed(&types())
+    }
+
+    /// The text on the pasteboard, unless something marked it as secret.
+    pub fn text() -> Option<Vec<u8>> {
+        if concealed() {
+            return None;
+        }
+        autoreleasepool(|_| {
+            // SAFETY: the pasteboard's string, an NSString whose UTF-8 is valid while it lives, which is through this call.
+            unsafe {
+                let text: *mut AnyObject = msg_send![board(), stringForType: string("public.utf8-plain-text")];
+                if text.is_null() {
+                    return None;
+                }
+                let utf8: *const std::ffi::c_char = msg_send![text, UTF8String];
+                (!utf8.is_null()).then(|| std::ffi::CStr::from_ptr(utf8).to_bytes().to_vec())
+            }
+        })
+    }
+
+    pub fn set_text(text: &[u8]) -> i64 {
+        set("public.utf8-plain-text", text)
+    }
+
+    /// Add `bytes` of type `kind` to what is on the pasteboard.
+    #[cfg(test)]
+    pub(super) fn add(kind: &str, bytes: &[u8]) {
+        autoreleasepool(|_| {
+            // SAFETY: as in `set`.
+            unsafe {
+                let data: *mut AnyObject = msg_send![class!(NSData), dataWithBytes: bytes.as_ptr().cast::<std::ffi::c_void>(), length: bytes.len()];
+                let _: bool = msg_send![board(), setData: data, forType: string(kind)];
+            }
+        })
+    }
+
     pub fn image() -> Option<Vec<u8>> {
+        if concealed() {
+            return None;
+        }
         autoreleasepool(|_| {
             let board = board();
             // SAFETY: pasteboard and image calls with the arguments they take; nil is checked for.
@@ -142,34 +224,28 @@ mod pictures {
     }
 }
 
-/// `pbpaste` and `pbcopy`. `NOTVM_PBOARD=find` has them use that pasteboard, for trying this out without touching
+/// The Mac's general pasteboard. `NOTVM_PBOARD=find` has it use that pasteboard, for trying this out without touching
 /// what is on the clipboard.
 pub struct Pasteboard;
 
-impl Pasteboard {
-    fn command(program: &str) -> Command {
-        let mut command = Command::new(program);
-        // Or anything but ASCII is mangled.
-        command.env("LC_CTYPE", "UTF-8");
-        if let Ok(board) = std::env::var("NOTVM_PBOARD") {
-            command.args(["-pboard", &board]);
-        }
-        command
-    }
+/// The pasteboard types password managers and other programs put on what they copy to say it is not for keeping:
+/// secrets (`ConcealedType`), what is gone in a moment (`TransientType`) and what a program made up (`AutoGeneratedType`).
+/// See nspasteboard.org.
+const CONCEALED: [&str; 3] =
+    ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType"];
+
+/// Whether pasteboard types, by name, say what has them is not to be shared.
+pub fn is_concealed<S: AsRef<str>>(types: &[S]) -> bool {
+    types.iter().any(|t| CONCEALED.contains(&t.as_ref()))
 }
 
 impl Board for Pasteboard {
     fn get(&self) -> Vec<u8> {
-        let out = Pasteboard::command("/usr/bin/pbpaste").output();
-        out.map(|o| o.stdout).unwrap_or_default()
+        pictures::text().unwrap_or_default()
     }
 
     fn set(&self, text: &[u8]) {
-        let Ok(mut child) = Pasteboard::command("/usr/bin/pbcopy").stdin(Stdio::piped()).spawn() else { return };
-        if let Some(mut input) = child.stdin.take() {
-            let _ = input.write_all(text);
-        }
-        let _ = child.wait();
+        pictures::set_text(text);
     }
 
     fn notify(&self, title: &str, body: &str) {
@@ -211,6 +287,8 @@ struct Served {
     name: String,
     /// The source ports of connections the NAT has made here.
     ours: Mutex<HashSet<u16>>,
+    /// Whether every connection is taken for one the NAT made, which only a test that is no NAT says.
+    everyone: AtomicBool,
     /// Files waiting to go to the guest.
     waiting: Mutex<Vec<Waiting>>,
     next: AtomicU64,
@@ -221,14 +299,21 @@ struct Served {
     /// Where files from the guest are put, and how much has come.
     downloads: PathBuf,
     received: AtomicU64,
+    /// How many connections are being served, and how many requests came in the second that began at the instant.
+    connections: AtomicUsize,
+    rate: Mutex<(Instant, u32)>,
+    /// When the Mac was last shown that the guest set its clipboard.
+    wrote: Mutex<Option<Instant>>,
 }
 
 struct Waiting {
     id: u64,
     path: PathBuf,
     name: String,
-    /// A folder, sent as a zip of what is in it that the guest unpacks. The zip is ours, and goes once sent.
+    /// A folder, sent as a zip of what is in it that the guest unpacks. The zip is ours, and goes once sent, or when
+    /// the guest has not said so for long.
     folder: bool,
+    made: Instant,
 }
 
 #[derive(Clone)]
@@ -246,24 +331,39 @@ impl Helper {
             board,
             name: format!("{gateway}:{PORT}"),
             ours: Mutex::default(),
+            everyone: AtomicBool::new(false),
             waiting: Mutex::default(),
             next: AtomicU64::new(1),
             asked: Mutex::default(),
             noticed: Mutex::default(),
             downloads,
             received: AtomicU64::new(0),
+            connections: AtomicUsize::new(0),
+            rate: Mutex::new((Instant::now(), 0)),
+            wrote: Mutex::default(),
         });
+        // Zips that an earlier run left behind, whose guest never said it had them.
+        remove_stale_zips(&std::env::temp_dir());
         let all = served.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                // Past the most there may be at once, a connection is closed as it comes.
+                if all.connections.fetch_add(1, Ordering::AcqRel) >= CONNECTIONS {
+                    all.connections.fetch_sub(1, Ordering::AcqRel);
+                    continue;
+                }
                 let served = all.clone();
-                std::thread::spawn(move || {
+                let started = std::thread::Builder::new().spawn(move || {
                     let port = stream.peer_addr().map(|a| a.port());
                     let _ = served.answer(stream);
                     if let Ok(port) = port {
                         served.ours.lock().unwrap().remove(&port);
                     }
+                    served.connections.fetch_sub(1, Ordering::AcqRel);
                 });
+                if started.is_err() {
+                    all.connections.fetch_sub(1, Ordering::AcqRel);
+                }
             }
         });
         Ok(Helper { served, address })
@@ -279,6 +379,7 @@ impl Helper {
         let name = safe_name(&path.file_name().unwrap_or_default().to_string_lossy());
         let about = fs::metadata(path).map_err(|e| format!("cannot read {name}: {e}"))?;
         let id = self.served.next.fetch_add(1, Ordering::Relaxed);
+        self.served.expire(KEEP_ZIP);
         if about.is_dir() {
             // Compressing a large folder takes a while, and whoever dropped it should not wait for that.
             let zip = std::env::temp_dir().join(format!("notvm-{}-{id}.zip", std::process::id()));
@@ -290,9 +391,13 @@ impl Helper {
                     .arg(&zip)
                     .status();
                 match made {
-                    Ok(status) if status.success() => {
-                        served.waiting.lock().unwrap().push(Waiting { id, path: zip, name: shown, folder: true })
-                    }
+                    Ok(status) if status.success() => served.waiting.lock().unwrap().push(Waiting {
+                        id,
+                        path: zip,
+                        name: shown,
+                        folder: true,
+                        made: Instant::now(),
+                    }),
                     _ => {
                         eprintln!("notvm: cannot compress {} to send it", folder.display());
                         let _ = fs::remove_file(&zip);
@@ -309,6 +414,7 @@ impl Helper {
             path: path.to_path_buf(),
             name: name.clone(),
             folder: false,
+            made: Instant::now(),
         });
         let running = self.served.asked.lock().unwrap().is_some_and(|at| at.elapsed() < GONE);
         Ok(if running {
@@ -316,6 +422,12 @@ impl Helper {
         } else {
             format!("{name} is waiting: run the helper script in the machine")
         })
+    }
+
+    /// Answer every connection, as a test does that has no NAT to say which are the guest's.
+    #[cfg(test)]
+    fn admit_everyone(&self) {
+        self.served.everyone.store(true, Ordering::Relaxed);
     }
 
     /// Answer the connection made from `port` of the loopback address.
@@ -343,8 +455,11 @@ impl Served {
             head.push(line.to_string());
         }
         // Nothing is sent before the NAT has said which port it connected from, so by now it has.
-        if !self.ours.lock().unwrap().contains(&port) {
+        if !self.everyone.load(Ordering::Relaxed) && !self.ours.lock().unwrap().contains(&port) {
             return Ok(());
+        }
+        if !self.within_rate() {
+            return write!(stream, "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         }
         let value = |wanted: &str| {
             head.iter()
@@ -365,10 +480,29 @@ impl Served {
                 ("GET", "/linux.sh") => ("200 OK", script(include_str!("helper/linux.sh"))),
                 ("GET", "/windows.ps1") => ("200 OK", script(include_str!("helper/windows.ps1"))),
                 _ if value("X-Notvm").is_none() => ("403 Forbidden", Vec::new()),
+                // The text the Mac has copied, nothing if it was marked secret. With `X-Since`, only if the count has moved
+                // from that; and then `X-Wait` says how many seconds it may be waited for. `X-Change` says where the
+                // count is.
                 ("GET", "/clipboard") => {
-                    let mut text = self.board.get();
+                    let since = value("X-Since").and_then(|v| v.parse::<i64>().ok());
+                    let wait = value("X-Wait").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0).min(MOST_WAIT);
+                    let until = Instant::now() + Duration::from_secs(wait);
+                    let mut change = self.board.change();
+                    *self.asked.lock().unwrap() = Some(Instant::now());
+                    while since == Some(change) && Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(50));
+                        change = self.board.change();
+                        *self.asked.lock().unwrap() = Some(Instant::now());
+                    }
+                    let mut text = if since == Some(change) { Vec::new() } else { self.board.get() };
                     text.truncate(MOST as usize);
-                    ("200 OK", text)
+                    let status = if since == Some(change) { "204 No Content" } else { "200 OK" };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nX-Change: {change}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        text.len()
+                    )?;
+                    return stream.write_all(&text);
                 }
                 ("POST", "/clipboard") => match length {
                     Some(length) if length <= MOST => {
@@ -379,7 +513,13 @@ impl Served {
                         let mut text = vec![0; length as usize];
                         from.read_exact(&mut text)?;
                         self.board.set(&text);
-                        ("200 OK", Vec::new())
+                        self.guest_wrote("text", length);
+                        let change = self.board.change();
+                        write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nX-Change: {change}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        )?;
+                        return Ok(());
                     }
                     _ => ("413 Content Too Large", Vec::new()),
                 },
@@ -413,6 +553,7 @@ impl Served {
                             ("415 Unsupported Media Type", Vec::new())
                         } else {
                             let change = self.board.set_image(&png);
+                            self.guest_wrote("picture", length);
                             write!(
                                 stream,
                                 "HTTP/1.1 200 OK\r\nX-Change: {change}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -445,6 +586,7 @@ impl Served {
                 // One line a file: its number, its size and its name, with tabs between, and "folder" after a folder.
                 ("GET", "/files") => {
                     *self.asked.lock().unwrap() = Some(Instant::now());
+                    self.expire(KEEP_ZIP);
                     let mut list = String::new();
                     for file in self.waiting.lock().unwrap().iter() {
                         let size = fs::metadata(&file.path).map_or(0, |m| m.len());
@@ -487,6 +629,7 @@ impl Served {
                                     ("200 OK", Vec::new())
                                 }
                                 Err(e) => {
+                                    self.received.fetch_sub(length, Ordering::Relaxed);
                                     eprintln!("notvm: cannot keep {name} from the machine: {e}");
                                     ("500 Internal Server Error", Vec::new())
                                 }
@@ -515,9 +658,59 @@ impl Served {
         self.waiting.lock().unwrap().iter().position(|f| f.id == id)
     }
 
+    /// Whether this is within the most requests there may be in a second, which it then counts as one of.
+    fn within_rate(&self) -> bool {
+        let mut rate = self.rate.lock().unwrap();
+        if rate.0.elapsed() >= Duration::from_secs(1) {
+            *rate = (Instant::now(), 0);
+        }
+        rate.1 += 1;
+        rate.1 <= REQUESTS_A_SECOND
+    }
+
+    /// Say that the guest set the Mac's clipboard: in the log, and now and then to the Mac itself.
+    fn guest_wrote(&self, what: &str, size: u64) {
+        eprintln!("notvm: the machine set the Mac's clipboard ({what}, {size} bytes)");
+        let mut wrote = self.wrote.lock().unwrap();
+        if wrote.is_none_or(|at| at.elapsed() >= WROTE_EVERY) {
+            *wrote = Some(Instant::now());
+            self.board.notify("notvm", &format!("The machine put a {what} on the Mac's clipboard"));
+        }
+    }
+
+    /// Stop offering the folders whose zips have waited `age` or longer for the guest to say it has them, and delete
+    /// the zips.
+    fn expire(&self, age: Duration) {
+        self.waiting.lock().unwrap().retain(|f| {
+            let old = f.folder && f.made.elapsed() >= age;
+            if old {
+                let _ = fs::remove_file(&f.path);
+            }
+            !old
+        });
+    }
+
     /// Whether one more file of this size is within what a guest may send, which it then counts as.
     fn room_for(&self, length: u64) -> bool {
         length <= MOST_FILE && self.received.fetch_add(length, Ordering::Relaxed) + length <= MOST_ALL
+    }
+}
+
+/// Delete the zips of folders in `folder` that a run of notvm that is no more made and never finished sending. They are
+/// named `notvm-<process>-<number>.zip`.
+fn remove_stale_zips(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix("notvm-").and_then(|n| n.strip_suffix(".zip")) else { continue };
+        let Some((process, number)) = rest.split_once('-') else { continue };
+        let (Ok(process), Ok(_)) = (process.parse::<i32>(), number.parse::<u64>()) else { continue };
+        // SAFETY: signal 0 only asks whether the process is there.
+        let gone = process > 1
+            && unsafe { libc::kill(process, 0) } == -1
+            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -684,6 +877,254 @@ mod tests {
         assert!(ask(&helper, true, text).starts_with("HTTP/1.1 415"));
         let page = get("0").replace("X-Notvm: 1\r\n", "");
         assert!(ask(&helper, true, &page).starts_with("HTTP/1.1 403"));
+    }
+
+    const HEAD: &str = "Host: 10.0.2.2:81\r\nX-Notvm: 1\r\n";
+
+    fn get(target: &str, more: &str) -> String {
+        format!("GET {target} HTTP/1.1\r\n{HEAD}{more}\r\n")
+    }
+
+    fn change_of(answer: &str) -> i64 {
+        let line = answer.lines().find_map(|l| l.strip_prefix("X-Change: ")).unwrap();
+        line.trim().parse().unwrap()
+    }
+
+    #[test]
+    fn what_password_managers_mark_is_not_shared() {
+        assert!(is_concealed(&["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]));
+        assert!(is_concealed(&["org.nspasteboard.TransientType"]));
+        assert!(is_concealed(&["org.nspasteboard.AutoGeneratedType", "public.png"]));
+        assert!(!is_concealed(&["public.utf8-plain-text", "public.html"]));
+        assert!(!is_concealed::<&str>(&[]));
+    }
+
+    /// The Mac's own pasteboard, a private one of it: run with `--ignored`, since it needs a login session.
+    #[test]
+    #[ignore]
+    fn the_macs_pasteboard_gives_text_unless_it_is_secret() {
+        // SAFETY: no other test reads this variable, and this one runs on its own.
+        unsafe { std::env::set_var("NOTVM_PBOARD", format!("notvm-test-text-{}", std::process::id())) };
+        Pasteboard.set("héllo\nworld".as_bytes());
+        assert_eq!(Pasteboard.get(), "héllo\nworld".as_bytes());
+        pictures::add("org.nspasteboard.ConcealedType", b"");
+        assert!(pictures::concealed());
+        assert_eq!(Pasteboard.get(), b"", "a secret is not given");
+        assert!(Pasteboard.image().is_none());
+        Pasteboard.set(b"plain again");
+        assert_eq!(Pasteboard.get(), b"plain again");
+    }
+
+    #[test]
+    fn a_change_of_the_clipboard_is_waited_for_and_told_at_once() {
+        let kept = Kept::default();
+        kept.set(b"first");
+        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(kept.clone()), std::env::temp_dir()).unwrap();
+        // Asked without a count, as an older script does: the text, every time.
+        let answer = ask(&helper, true, &get("/clipboard", ""));
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("\r\n\r\nfirst"));
+        let count = change_of(&answer);
+        // Nothing new: told so at once, or after the wait.
+        let same = ask(&helper, true, &get("/clipboard", &format!("X-Since: {count}\r\n")));
+        assert!(same.starts_with("HTTP/1.1 204") && change_of(&same) == count, "{same}");
+        let before = Instant::now();
+        let waited = ask(&helper, true, &get("/clipboard", &format!("X-Since: {count}\r\nX-Wait: 1\r\n")));
+        assert!(waited.starts_with("HTTP/1.1 204") && before.elapsed() >= Duration::from_millis(900));
+        // A copy while it waits ends the wait.
+        let copier = kept.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            copier.set(b"second, and longer");
+        });
+        let before = Instant::now();
+        let woken = ask(&helper, true, &get("/clipboard", &format!("X-Since: {count}\r\nX-Wait: 20\r\n")));
+        assert!(woken.ends_with("\r\n\r\nsecond, and longer"), "{woken}");
+        assert!(before.elapsed() < Duration::from_secs(5), "it did not wait out the whole time");
+        assert_ne!(change_of(&woken), count);
+        // A wait is never longer than there is leave for, and the script that is waiting counts as running.
+        assert!(helper.served.asked.lock().unwrap().is_some_and(|at| at.elapsed() < GONE));
+    }
+
+    #[test]
+    fn the_mac_is_told_when_the_guest_sets_its_clipboard() {
+        let kept = Kept::default();
+        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(kept.clone()), std::env::temp_dir()).unwrap();
+        let post =
+            |text: &str| format!("POST /clipboard HTTP/1.1\r\n{HEAD}Content-Length: {}\r\n\r\n{text}", text.len());
+        let answer = ask(&helper, true, &post("one"));
+        assert!(answer.starts_with("HTTP/1.1 200") && change_of(&answer) == 3, "{answer}");
+        ask(&helper, true, &post("and two"));
+        // Every time is in the log; the Mac is shown one now and then.
+        let notices = kept.1.lock().unwrap().clone();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert_eq!(notices[0].0, "notvm");
+        assert!(notices[0].1.contains("clipboard"));
+    }
+
+    #[test]
+    fn connections_and_requests_are_capped() {
+        let helper =
+            Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(Kept::default()), std::env::temp_dir()).unwrap();
+        // The most there may be at once, each saying nothing.
+        let idle: Vec<TcpStream> = (0..CONNECTIONS)
+            .map(|_| {
+                let stream = TcpStream::connect(helper.address()).unwrap();
+                helper.admit(stream.local_addr().unwrap().port());
+                stream
+            })
+            .collect();
+        for _ in 0..100 {
+            if helper.served.connections.load(Ordering::Acquire) == CONNECTIONS {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(ask(&helper, true, &get("/files", "")), "", "one more is turned away");
+        drop(idle);
+        // Past the most requests in a second, no answer is given but to say so.
+        let mut told = false;
+        for _ in 0..(REQUESTS_A_SECOND * 4) {
+            // Some of these may find the connections of the first part not yet gone.
+            if ask(&helper, true, &get("/files", "")).starts_with("HTTP/1.1 429") {
+                told = true;
+                break;
+            }
+        }
+        assert!(told, "a flood is answered with 429");
+    }
+
+    #[test]
+    fn the_zip_of_a_folder_nobody_confirms_is_removed() {
+        let dir = std::env::temp_dir().join(format!("notvm-helper-expire-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(Kept::default()), dir.clone()).unwrap();
+        // A folder whose zip was made, and a file that waits as long as it takes.
+        let (zip, file) = (dir.join("folder.zip"), dir.join("file.txt"));
+        fs::write(&zip, "PK").unwrap();
+        fs::write(&file, "mine").unwrap();
+        let waiting = |id, path: &PathBuf, folder| Waiting {
+            id,
+            path: path.clone(),
+            name: "x".into(),
+            folder,
+            made: Instant::now(),
+        };
+        helper.served.waiting.lock().unwrap().extend([waiting(1, &zip, true), waiting(2, &file, false)]);
+        // Not yet old: it stays. Old: it is no longer offered and the zip is gone; a file is the user's, and stays.
+        helper.served.expire(Duration::from_secs(3600));
+        assert!(zip.exists() && helper.served.waiting.lock().unwrap().len() == 2);
+        helper.served.expire(Duration::ZERO);
+        assert!(!zip.exists() && file.exists());
+        assert_eq!(helper.served.waiting.lock().unwrap().len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn zips_of_runs_that_are_gone_are_swept_up_and_the_rest_left_alone() {
+        let dir = std::env::temp_dir().join(format!("notvm-helper-stale-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // A process that has ended.
+        let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        let stale = dir.join(format!("notvm-{dead}-3.zip"));
+        let ours = dir.join(format!("notvm-{}-3.zip", std::process::id()));
+        let other = dir.join("notvm-notes.zip");
+        let notzip = dir.join(format!("notvm-{dead}-3.txt"));
+        for file in [&stale, &ours, &other, &notzip] {
+            fs::write(file, "x").unwrap();
+        }
+        remove_stale_zips(&dir);
+        assert!(!stale.exists());
+        assert!(ours.exists() && other.exists() && notzip.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_a_guest_may_send_in_a_run_is_limited() {
+        let helper =
+            Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(Kept::default()), std::env::temp_dir()).unwrap();
+        assert!(!helper.served.room_for(MOST_FILE + 1));
+        assert!(helper.served.room_for(MOST_FILE));
+        assert!(helper.served.room_for(MOST_FILE));
+        assert!(!helper.served.room_for(1), "the run's share is used up");
+    }
+
+    /// The Linux script, run for real against this server with a clipboard of files in place of the desktop's: the
+    /// text goes both ways, the Mac's arrives as it is copied, and the helper stops when told to.
+    #[test]
+    fn the_linux_script_shares_the_clipboard_both_ways() {
+        use std::os::unix::fs::PermissionsExt;
+        let kept = Kept::default();
+        kept.set(b"from the Mac");
+        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(kept.clone()), std::env::temp_dir()).unwrap();
+        helper.admit_everyone();
+        let (dir, script) = scripts::scratch("run", scripts::LINUX, "helper.sh");
+        let (bin, clip) = (dir.join("bin"), dir.join("clipboard"));
+        fs::create_dir_all(&bin).unwrap();
+        // `curl` that finds the gateway where this server is, and a stand-in for xclip.
+        let tools = [
+            (
+                "curl",
+                format!(
+                    "#!/bin/sh\nexec /usr/bin/curl --connect-to 10.0.2.2:81:127.0.0.1:{} \"$@\"\n",
+                    helper.address().port()
+                ),
+            ),
+            (
+                "xclip",
+                "#!/bin/sh\ncase \" $* \" in\n*\" -i \"*) cat >\"$FAKE_CLIPBOARD\" ;;\n*TARGETS*) exit 1 ;;\n*) cat \"$FAKE_CLIPBOARD\" 2>/dev/null ;;\nesac\n"
+                    .to_string(),
+            ),
+        ];
+        for (name, text) in tools {
+            fs::write(bin.join(name), text).unwrap();
+            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut child = Command::new("/bin/sh")
+            .arg(&script)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("HOME", dir.join("home"))
+            .env("TMPDIR", &dir)
+            .env("DISPLAY", ":0")
+            .env("FAKE_CLIPBOARD", &clip)
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("XDG_RUNTIME_DIR")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let until = |what: &str, done: &dyn Fn() -> bool| {
+            for _ in 0..200 {
+                if done() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            panic!("{what}");
+        };
+        let here = || fs::read_to_string(&clip).unwrap_or_default();
+        until("the Mac's text reaches the guest", &|| here() == "from the Mac");
+        // A copy on the Mac arrives without waiting for a poll that is a second away.
+        kept.set(b"copied later on the Mac");
+        let before = Instant::now();
+        until("the Mac's next copy reaches the guest", &|| here() == "copied later on the Mac");
+        assert!(before.elapsed() < Duration::from_millis(900), "{:?}", before.elapsed());
+        // And a copy in the guest reaches the Mac.
+        fs::write(&clip, "typed in the guest").unwrap();
+        until("the guest's text reaches the Mac", &|| kept.get() == b"typed in the guest");
+        // The helper that is running keeps a second from running, and stops when it is told to.
+        let second = Command::new("/bin/sh").arg(&script).env("HOME", dir.join("home")).env("TMPDIR", &dir).output();
+        assert!(scripts::said(&second.unwrap()).contains("already running"));
+        // SAFETY: a signal to the child, which is ours.
+        unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+        let ended = child.wait().unwrap();
+        assert!(ended.success(), "{ended:?}");
+        assert!(!dir.join(format!("notvm-helper-{}", unsafe { libc::getuid() })).exists(), "the lock is released");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

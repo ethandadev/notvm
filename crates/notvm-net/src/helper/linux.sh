@@ -264,21 +264,41 @@ fi
 
 echo "notvm: sharing with your Mac. Put files for the Mac in: $outbox"
 echo "notvm: Ctrl-C stops it."
-# What is already here is not sent, so starting this never replaces what the Mac has copied.
-last=$(get)
+# What is already here is not sent, so starting this never replaces what the Mac has copied. The text last known to be
+# on both sides is kept in a file, which this and the loop that follows the Mac both go by.
+printf %s "$(get)" >"$scratch/last"
 picture >"$scratch/here.png"
 pictured=$(cksum <"$scratch/here.png")
+
+# The Mac's text, as it is copied: each request is held until the Mac's clipboard changes, or for 25 seconds, and says
+# where its count is, which is what the next one asks from.
+follow() {
+    since=none
+    while :; do
+        code=$(ask -m 40 -H "X-Since: $since" -H 'X-Wait: 25' -D "$scratch/head" -o "$scratch/mac.txt" -w '%{http_code}' "$base/clipboard")
+        count=$(sed -n 's/^[Xx]-[Cc]hange: *//p' "$scratch/head" 2>/dev/null | tr -d '\r\n')
+        if [ "$code" = 200 ] || [ "$code" = 204 ]; then
+            mac=$(cat "$scratch/mac.txt")
+            if [ "$code" = 200 ] && [ -n "$mac" ] && [ "$mac" != "$(cat "$scratch/last")" ]; then
+                printf %s "$mac" | put
+                printf %s "$mac" >"$scratch/last"
+            fi
+            [ -n "$count" ] && since=$count && continue
+        fi
+        # Not answered, or by one that does not hold requests: not faster than once a second.
+        sleep 1
+    done
+}
+follow &
+follower=$!
+trap 'kill "$follower" 2>/dev/null; rm -rf "$scratch" "$lock"' EXIT
+trap 'exit 0' INT TERM HUP
 since=none
 while :; do
-    mac=$(ask "$base/clipboard")
-    if [ -n "$mac" ] && [ "$mac" != "$last" ]; then
-        printf %s "$mac" | put
-        last=$mac
-    else
-        here=$(get)
-        if [ -n "$here" ] && [ "$here" != "$last" ]; then
-            printf %s "$here" | ask --data-binary @- "$base/clipboard" >/dev/null && last=$here
-        fi
+    last=$(cat "$scratch/last")
+    here=$(get)
+    if [ -n "$here" ] && [ "$here" != "$last" ]; then
+        printf %s "$here" | ask --data-binary @- "$base/clipboard" >/dev/null && printf %s "$here" >"$scratch/last"
     fi
 
     # A picture the Mac copied since the last one is shown here; one copied here goes to the Mac. The Mac's count of

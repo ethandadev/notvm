@@ -117,9 +117,13 @@ function Run {
     Write-Host 'notvm: close this window to stop.'
     # What is already here is not sent, so starting this never replaces what the Mac has copied.
     $last = [string](Get-Clipboard -Raw) -replace "`r`n", "`n"
+    # The Mac's count of what was copied: it answers at once, and with nothing, when nothing was copied since.
+    $since = 'none'
     while ($true) {
         try {
-            $reply = Invoke-WebRequest -UseBasicParsing -Uri "$base/clipboard" -Headers $ours
+            $reply = Invoke-WebRequest -UseBasicParsing -Uri "$base/clipboard" -Headers @{ 'X-Notvm' = '1'; 'X-Since' = $since }
+            $count = [string]$reply.Headers['X-Change']
+            if ($count) { $since = $count }
             $mac = [Text.Encoding]::UTF8.GetString($reply.RawContentStream.ToArray())
             if ($mac -and $mac -cne $last) {
                 Set-Clipboard -Value $mac
