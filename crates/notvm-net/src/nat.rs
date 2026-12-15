@@ -1,6 +1,7 @@
 //! User-mode NAT: answers ARP/DHCP locally and proxies ICMP/UDP/TCP through host sockets.
 //!
-//! Guest network: 10.0.2.0/24, guest 10.0.2.15, gateway 10.0.2.2 (also reaches the host's loopback),
+//! Guest network: 10.0.2.0/24, guest 10.0.2.15, gateway 10.0.2.2 (which reaches the host's loopback only where the
+//! machine was given leave: see [`HostAccess`]),
 //! DNS 10.0.2.3 (forwarded to the host's resolver). Host ports can be forwarded to the guest (e.g. for SSH); the
 //! guest sees those connections coming from the gateway.
 //!
@@ -73,6 +74,18 @@ struct Flow {
     queued: Arc<AtomicUsize>,
 }
 
+impl Flow {
+    fn new(st: TcpState, writer: Option<TcpStream>) -> Arc<Flow> {
+        Arc::new(Flow {
+            st: Mutex::new(st),
+            cv: Condvar::new(),
+            writer: Mutex::new(writer),
+            upload: Mutex::new(None),
+            queued: Arc::default(),
+        })
+    }
+}
+
 /// Part of what the guest sent, to be written and then acknowledged.
 struct Upload {
     data: Vec<u8>,
@@ -104,28 +117,101 @@ struct Inner {
     outbound: OnceLock<SyncSender<Vec<u8>>>,
     /// Set once router advertisements are sent every so often.
     advertising: OnceLock<()>,
+    /// What of the Mac's own loopback the guest may reach at the gateway's address.
+    host: OnceLock<HostAccess>,
+    /// How many pings are being waited for.
+    pings: AtomicUsize,
+    /// The most flows of each kind at once.
+    caps: Caps,
     /// Lets tests reach a listener on the Mac's IPv6 loopback, which the guest never may.
     #[cfg(test)]
     loopback6: std::sync::atomic::AtomicBool,
     /// Addresses tests have the Mac take as its own, besides those it has.
     #[cfg(test)]
     own6: Mutex<Vec<Ipv6Addr>>,
+    #[cfg(test)]
+    own4: Mutex<Vec<Ipv4Addr>>,
+}
+
+/// The most flows the guest may have open at once. Each takes a thread or two, and a socket.
+#[derive(Clone, Copy)]
+struct Caps {
+    tcp: usize,
+    udp: usize,
+    pings: usize,
+}
+
+const CAPS: Caps = Caps { tcp: 1024, udp: 256, pings: 16 };
+
+/// How long a connection may be held up by a guest that will take nothing more, and say nothing, before it is cut.
+const STALLED: Duration = Duration::from_secs(600);
+
+/// What of the Mac the guest may reach at the gateway's address. The gateway is the Mac's loopback only for ports
+/// the machine was given leave for: a guest that reached all of it would reach whatever listens there, such as the
+/// debugger of the machine itself or a database. The folder, the helper and printing are the gateway's own, apart
+/// from this.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum HostAccess {
+    #[default]
+    Nothing,
+    Ports(Vec<u16>),
+    Everything,
+}
+
+impl HostAccess {
+    fn allows(&self, port: u16) -> bool {
+        match self {
+            HostAccess::Nothing => false,
+            HostAccess::Ports(ports) => ports.contains(&port),
+            HostAccess::Everything => true,
+        }
+    }
+}
+
+/// Counts a ping while it lives, wherever its thread ends.
+struct Ping(Arc<Inner>);
+
+impl Drop for Ping {
+    fn drop(&mut self) {
+        self.0.pings.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Start a thread, or say that it could not be, as a machine out of them cannot be allowed to stop the monitor.
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> bool {
+    std::thread::Builder::new().name(name.into()).spawn(work).is_ok()
 }
 
 #[derive(Clone)]
 pub struct Nat(Arc<Inner>);
 
+/// The name server to ask: the first IPv4 one the Mac lists, or if it lists none, Cloudflare's, which the log says.
 fn host_resolver() -> Ipv4Addr {
-    std::fs::read_to_string("/etc/resolv.conf")
-        .ok()
-        .and_then(|s| {
-            s.lines().find_map(|l| {
-                let mut it = l.split_whitespace();
-                (it.next() == Some("nameserver")).then(|| it.next()?.parse::<Ipv4Addr>().ok()).flatten()
-            })
+    static KNOWN: Mutex<Option<(Instant, Ipv4Addr, bool)>> = Mutex::new(None);
+    let mut known = KNOWN.lock().unwrap();
+    if let Some((at, server, _)) = known.as_ref() {
+        if at.elapsed() < RESOLVER_FOR {
+            return *server;
+        }
+    }
+    let listed = std::fs::read_to_string("/etc/resolv.conf").ok().and_then(|s| {
+        s.lines().find_map(|l| {
+            let mut it = l.split_whitespace();
+            (it.next() == Some("nameserver")).then(|| it.next()?.parse::<Ipv4Addr>().ok()).flatten()
         })
-        .unwrap_or(Ipv4Addr::new(1, 1, 1, 1))
+    });
+    let fallback = listed.is_none();
+    let was_fallback = known.as_ref().is_some_and(|(_, _, f)| *f);
+    if fallback && !was_fallback {
+        eprintln!("notvm: the Mac lists no IPv4 name server; names are asked of 1.1.1.1 instead");
+    }
+    let server = listed.unwrap_or(Ipv4Addr::new(1, 1, 1, 1));
+    *known = Some((Instant::now(), server, fallback));
+    server
 }
+
+/// How long the Mac's name server is taken to stay as it was last read. It is asked for with every datagram.
+const RESOLVER_FOR: Duration = Duration::from_secs(5);
 
 /// How many of the guest's frames may wait to be handled.
 const OUTBOUND: usize = 1024;
@@ -229,22 +315,15 @@ impl Lan {
     fn gateway6(&self, ip: Ipv6Addr) -> bool {
         ip == self.router6 || ip == self.link_local()
     }
-
-    /// The real address to reach for `ip`, at `port`. The gateway is this Mac, and names are asked of its resolver.
-    fn real_dst(&self, ip: Ipv4Addr, port: u16) -> Ipv4Addr {
-        if ip == self.dns && (port == 53 || self.dns != self.gateway) {
-            host_resolver()
-        } else if ip == self.gateway {
-            Ipv4Addr::LOCALHOST
-        } else {
-            ip
-        }
-    }
 }
 
 impl Nat {
     /// `tx` receives Ethernet frames destined for the guest.
     pub fn new(tx: SyncSender<Vec<u8>>) -> Nat {
+        Nat::with_caps(tx, CAPS)
+    }
+
+    fn with_caps(tx: SyncSender<Vec<u8>>, caps: Caps) -> Nat {
         Nat(Arc::new(Inner {
             tx,
             guest_mac: Mutex::new([0xff; 6]),
@@ -260,11 +339,22 @@ impl Nat {
             later: OnceLock::new(),
             outbound: OnceLock::new(),
             advertising: OnceLock::new(),
+            host: OnceLock::new(),
+            pings: AtomicUsize::new(0),
+            caps,
             #[cfg(test)]
             loopback6: Default::default(),
             #[cfg(test)]
             own6: Default::default(),
+            #[cfg(test)]
+            own4: Default::default(),
         }))
+    }
+
+    /// Let the guest reach the Mac's own loopback at the gateway's address, as far as `access` says. By default it
+    /// reaches none of it.
+    pub fn host_access(&self, access: HostAccess) {
+        let _ = self.0.host.set(access);
     }
 
     /// Serve `dav` to the guest as a web server on the gateway.
@@ -395,11 +485,40 @@ impl Nat {
     fn destination(&self, ip: IpAddr, port: u16) -> Option<SocketAddr> {
         let lan = self.lan();
         match ip {
-            IpAddr::V4(ip) => Some(SocketAddr::from((lan.real_dst(ip, port), port))),
+            IpAddr::V4(ip) => self.destination4(ip, port).map(|ip| SocketAddr::from((ip, port))),
             // Over IPv6 the gateway answers for names and nothing else.
             IpAddr::V6(ip) if lan.gateway6(ip) => (port == 53).then(|| SocketAddr::from((host_resolver(), 53))),
             IpAddr::V6(ip) => self.reachable6(ip).then(|| SocketAddr::from((ip, port))),
         }
+    }
+
+    /// The real address to reach for `ip`, at `port`, over IPv4. The Mac's resolver answers for names. The gateway is
+    /// the Mac only as far as [`HostAccess`] says. Anything else is out in the world, never the Mac itself, nor
+    /// anywhere that is no place to go to.
+    fn destination4(&self, ip: Ipv4Addr, port: u16) -> Option<Ipv4Addr> {
+        let lan = self.lan();
+        if ip == lan.dns && (port == 53 || lan.dns != lan.gateway) {
+            Some(host_resolver())
+        } else if ip == lan.gateway {
+            self.0.host.get().is_some_and(|host| host.allows(port)).then_some(Ipv4Addr::LOCALHOST)
+        } else {
+            self.reachable4(ip).then_some(ip)
+        }
+    }
+
+    fn reachable4(&self, ip: Ipv4Addr) -> bool {
+        // Not the guest's own network, where there is only the gateway, nor the Mac, which a connection to one of its
+        // own addresses would reach from within, past any firewall.
+        reachable4(ip) && !self.lan().neighbour(ip) && !self.own4(ip)
+    }
+
+    /// Whether `ip` is one of the Mac's own addresses.
+    fn own4(&self, ip: Ipv4Addr) -> bool {
+        #[cfg(test)]
+        if self.0.own4.lock().unwrap().contains(&ip) {
+            return true;
+        }
+        own4(ip)
     }
 
     fn reachable6(&self, ip: Ipv6Addr) -> bool {
@@ -573,11 +692,23 @@ impl Nat {
             me.icmp_reply(dst, &req);
             return;
         }
-        std::thread::spawn(move || {
-            if host_ping(me.lan().real_dst(dst, 0), &req) {
+        let Some(real) = self.destination4(dst, 0) else { return };
+        let Some(ping) = self.ping() else { return };
+        spawn("nat-ping", move || {
+            let _ping = ping;
+            if host_ping(real, &req) {
                 me.icmp_reply(dst, &req);
             }
         });
+    }
+
+    /// Room for one more ping to be waited for, or none: the rest are not answered, as a busy network drops them.
+    fn ping(&self) -> Option<Ping> {
+        if self.0.pings.fetch_add(1, Ordering::AcqRel) >= self.0.caps.pings {
+            self.0.pings.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Ping(self.0.clone()))
     }
 
     fn icmp_reply(&self, from: Ipv4Addr, req: &[u8]) {
@@ -677,7 +808,9 @@ impl Nat {
             return self.icmp6_error(ip, 1, 1);
         }
         let me = self.clone();
-        std::thread::spawn(move || {
+        let Some(ping) = self.ping() else { return };
+        spawn("nat-ping", move || {
+            let _ping = ping;
             if host_ping6(dst, &req) {
                 me.echo6_reply(dst, guest, &req);
             }
@@ -730,13 +863,17 @@ impl Nat {
             match map.get(&key) {
                 Some(s) => s.clone(),
                 None => {
+                    if map.len() >= self.0.caps.udp {
+                        return None; // too many: dropped, as a busy network drops them
+                    }
                     let any = if to.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
                     let Ok(s) = UdpSocket::bind(any) else { return None };
-                    let _ = s.set_read_timeout(Some(Duration::from_secs(60)));
+                    // A question for a name is answered at once or not at all; anything else may take longer.
+                    let _ = s.set_read_timeout(Some(Duration::from_secs(if dport == 53 { 10 } else { 60 })));
                     let s = Arc::new(s);
                     map.insert(key, s.clone());
                     let (me, rs) = (self.clone(), s.clone());
-                    std::thread::spawn(move || {
+                    let started = spawn("nat-udp", move || {
                         let mut buf = vec![0u8; 65536];
                         while let Ok((n, _)) = rs.recv_from(&mut buf) {
                             me.pace(n);
@@ -745,6 +882,10 @@ impl Nat {
                         }
                         me.0.udp.lock().unwrap().remove(&key);
                     });
+                    if !started {
+                        map.remove(&key);
+                        return None;
+                    }
                     s
                 }
             }
@@ -940,16 +1081,33 @@ impl Nat {
 
     /// Hand `upload` to the connection's writer, starting one with the first.
     fn upload(&self, key: TcpKey, flow: &Flow, upload: Upload) {
-        let mut queue = flow.upload.lock().unwrap();
-        let queue = queue.get_or_insert_with(|| {
+        let mut slot = flow.upload.lock().unwrap();
+        if slot.is_none() {
             let (queue, uploads) = channel::<Upload>();
             let stream = flow.writer.lock().unwrap().as_ref().and_then(|s| s.try_clone().ok());
             let (me, queued) = (self.clone(), flow.queued.clone());
-            std::thread::spawn(move || me.tcp_writer(key, stream, uploads, &queued));
-            queue
-        });
+            if !spawn("nat-write", move || me.tcp_writer(key, stream, uploads, &queued)) {
+                // No thread to write it: the bytes are lost, and the guest has to hear that.
+                drop(slot);
+                return self.abort(&key, upload.ack.0, upload.ack.1);
+            }
+            *slot = Some(queue);
+        }
         flow.queued.fetch_add(upload.data.len(), Ordering::AcqRel);
-        let _ = queue.send(upload);
+        if let Some(queue) = slot.as_ref() {
+            let _ = queue.send(upload);
+        }
+    }
+
+    /// Break a connection the guest has bytes in that cannot be written: tell the guest, and let the host side go.
+    fn abort(&self, key: &TcpKey, seq: u32, g_next: u32) {
+        let Some(flow) = self.0.tcp.lock().unwrap().remove(key) else { return };
+        flow.st.lock().unwrap().closed = true;
+        flow.cv.notify_all();
+        if let Some(w) = flow.writer.lock().unwrap().take() {
+            let _ = w.shutdown(Shutdown::Both);
+        }
+        self.emit_tcp(key, seq, g_next, TCP_RST | TCP_ACK, &[], &[]);
     }
 
     /// Guest -> host direction. Ends when the connection is forgotten and everything it sent is written.
@@ -957,14 +1115,7 @@ impl Nat {
         for Upload { data, fin, ack: (seq, g_next), need_ack } in uploads {
             if !data.is_empty() && stream.as_mut().is_some_and(|w| w.write_all(&data).is_err()) {
                 // The bytes are lost: the guest has to hear that the connection is broken, not that all is well.
-                let Some(flow) = self.0.tcp.lock().unwrap().remove(&key) else { return };
-                flow.st.lock().unwrap().closed = true;
-                flow.cv.notify_all();
-                if let Some(w) = flow.writer.lock().unwrap().take() {
-                    let _ = w.shutdown(Shutdown::Both);
-                }
-                self.emit_tcp(&key, seq, g_next, TCP_RST | TCP_ACK, &[], &[]);
-                return;
+                return self.abort(&key, seq, g_next);
             }
             queued.fetch_sub(data.len(), Ordering::AcqRel);
             if fin {
@@ -989,9 +1140,10 @@ impl Nat {
     }
 
     fn tcp_connect(&self, key: TcpKey, guest_isn: u32, scale: Option<u8>) {
-        let flow = Arc::new(Flow {
-            st: Mutex::new(TcpState {
-                g_next: guest_isn.wrapping_add(1),
+        let g_next = guest_isn.wrapping_add(1);
+        let flow = Flow::new(
+            TcpState {
+                g_next,
                 our_seq: 0,
                 acked: 0,
                 win: 65535,
@@ -1001,15 +1153,20 @@ impl Nat {
                 fin_sent: false,
                 fin_rcvd: false,
                 closed: false,
-            }),
-            cv: Condvar::new(),
-            writer: Mutex::new(None),
-            upload: Mutex::new(None),
-            queued: Arc::default(),
-        });
-        self.0.tcp.lock().unwrap().insert(key, flow.clone());
+            },
+            None,
+        );
+        {
+            let mut flows = self.0.tcp.lock().unwrap();
+            if flows.len() >= self.0.caps.tcp {
+                drop(flows);
+                notvm_core::debug_limited!(20, "net", "too many TCP connections: one refused");
+                return self.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);
+            }
+            flows.insert(key, flow.clone());
+        }
         let me = self.clone();
-        std::thread::spawn(move || {
+        let started = spawn("nat-tcp", move || {
             let gateway = key.1 == IpAddr::V4(me.lan().gateway);
             let share = me.0.share.get().filter(|_| gateway && key.2 == 80);
             let help = me.0.helper.get().filter(|_| gateway && key.2 == helper::PORT);
@@ -1065,18 +1222,26 @@ impl Nat {
             }
             me.tcp_reader(key, flow, stream);
         });
+        if !started {
+            // No thread for it: as if nothing listened.
+            self.0.tcp.lock().unwrap().remove(&key);
+            self.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);
+        }
     }
 
     /// Open a connection into the guest for one accepted on a forwarded port.
     fn tcp_accept(&self, stream: TcpStream, guest_port: u16) {
+        if self.0.tcp.lock().unwrap().len() >= self.0.caps.tcp {
+            return; // too many: the connection is closed
+        }
         let Ok(peer) = stream.peer_addr() else { return };
         let lan = self.lan();
         let key: TcpKey = (guest_port, IpAddr::V4(lan.gateway), peer.port(), IpAddr::V4(lan.guest));
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
         let isn = initial_seq();
-        let flow = Arc::new(Flow {
-            st: Mutex::new(TcpState {
+        let flow = Flow::new(
+            TcpState {
                 g_next: 0,
                 our_seq: isn.wrapping_add(1),
                 acked: isn,
@@ -1087,15 +1252,12 @@ impl Nat {
                 fin_sent: false,
                 fin_rcvd: false,
                 closed: false,
-            }),
-            cv: Condvar::new(),
-            writer: Mutex::new(stream.try_clone().ok()),
-            upload: Mutex::new(None),
-            queued: Arc::default(),
-        });
+            },
+            stream.try_clone().ok(),
+        );
         self.0.tcp.lock().unwrap().insert(key, flow.clone());
         let me = self.clone();
-        std::thread::spawn(move || {
+        let started = spawn("nat-tcp", move || {
             let mut st = flow.st.lock().unwrap();
             // Repeat the SYN a few times: the guest may be busy, or still bringing its network up.
             for _ in 0..4 {
@@ -1114,6 +1276,9 @@ impl Nat {
                 me.0.tcp.lock().unwrap().remove(&key);
             }
         });
+        if !started {
+            self.0.tcp.lock().unwrap().remove(&key);
+        }
     }
 
     /// Host -> guest direction: read from the host socket and segment into the guest's window.
@@ -1137,7 +1302,14 @@ impl Nat {
                     let in_flight = st.our_seq.wrapping_sub(st.acked);
                     let room = st.win.min(MAX_IN_FLIGHT).saturating_sub(in_flight) as usize;
                     if room == 0 {
-                        st = flow.cv.wait(st).unwrap();
+                        let (waited, timeout) = flow.cv.wait_timeout(st, STALLED).unwrap();
+                        st = waited;
+                        if timeout.timed_out() && !st.closed {
+                            // The guest has taken nothing and said nothing for a long while: it is gone.
+                            let (seq, g_next) = (st.our_seq, st.g_next);
+                            drop(st);
+                            return self.abort(&key, seq, g_next);
+                        }
                         continue;
                     }
                     let (now, later) = data.split_at(room.min(data.len()).min(mss));
@@ -1183,6 +1355,53 @@ fn reachable6(ip: Ipv6Addr) -> bool {
     };
     let local = embedded.is_some_and(|v4| v4.is_loopback() || v4.is_unspecified());
     (global || unique_local || nat64) && !local
+}
+
+/// Whether the guest may be put through to `ip` over IPv4 at all: not the Mac's loopback, "this host" (0.0.0.0/8, which
+/// reaches the Mac itself), a link-local address, which is no place beyond the guest's own link, nor a broadcast or
+/// multicast address.
+fn reachable4(ip: Ipv4Addr) -> bool {
+    !(ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.octets()[0] == 0
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_multicast())
+}
+
+/// The IPv4 addresses the Mac's network interfaces have now, or none if they cannot be listed.
+fn own_addresses4() -> Option<Vec<Ipv4Addr>> {
+    let mut found = Vec::new();
+    // SAFETY: the list getifaddrs makes is read while it is there, then freed once.
+    unsafe {
+        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut list) != 0 {
+            return None;
+        }
+        let mut at = list;
+        while !at.is_null() {
+            let addr = (*at).ifa_addr;
+            if !addr.is_null() && i32::from((*addr).sa_family) == libc::AF_INET {
+                let raw = (*addr.cast::<libc::sockaddr_in>()).sin_addr.s_addr;
+                found.push(Ipv4Addr::from(raw.to_ne_bytes()));
+            }
+            at = (*at).ifa_next;
+        }
+        libc::freeifaddrs(list);
+    }
+    Some(found)
+}
+
+/// Whether `ip` is one of the Mac's own addresses.
+fn own4(ip: Ipv4Addr) -> bool {
+    static OWN: Mutex<Option<(Instant, Vec<Ipv4Addr>)>> = Mutex::new(None);
+    let mut own = OWN.lock().unwrap();
+    if own.as_ref().is_none_or(|(at, _)| at.elapsed() >= OWN_FOR) {
+        if let Some(now) = own_addresses4() {
+            *own = Some((Instant::now(), now));
+        }
+    }
+    own.as_ref().is_some_and(|(_, addresses)| addresses.contains(&ip))
 }
 
 /// The IPv6 addresses the Mac's network interfaces have now, or none if they cannot be listed.
@@ -1321,7 +1540,15 @@ mod tests {
 
     const GMAC: [u8; 6] = [0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e];
 
+    /// A network whose guest may reach the Mac's loopback at the gateway, for tests that serve from it.
     fn setup() -> (Nat, Receiver<Vec<u8>>) {
+        let (nat, rx) = setup_closed();
+        nat.host_access(HostAccess::Everything);
+        (nat, rx)
+    }
+
+    /// As it is made: the gateway is not the Mac's loopback.
+    fn setup_closed() -> (Nat, Receiver<Vec<u8>>) {
         let (tx, rx) = sync_channel(256);
         (Nat::new(tx), rx)
     }
@@ -1814,6 +2041,124 @@ mod tests {
             nat.from_guest(&arp);
         }
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "they are handled all the same");
+    }
+
+    // ---- Limits on what the guest may open, and where it may go ----
+
+    fn small_caps() -> (Nat, Receiver<Vec<u8>>) {
+        let (tx, rx) = sync_channel(256);
+        let nat = Nat::with_caps(tx, Caps { tcp: 2, udp: 2, pings: 1 });
+        nat.host_access(HostAccess::Everything);
+        (nat, rx)
+    }
+
+    #[test]
+    fn a_guest_cannot_open_more_connections_than_the_cap() {
+        let (nat, rx) = small_caps();
+        let blank = || {
+            let st = TcpState {
+                g_next: 0,
+                our_seq: 0,
+                acked: 0,
+                win: 0,
+                shift: 0,
+                connected: true,
+                inbound: false,
+                fin_sent: false,
+                fin_rcvd: false,
+                closed: false,
+            };
+            Flow::new(st, None)
+        };
+        for n in 0..2u16 {
+            let key = (1000 + n, IpAddr::V4(GW_IP), 80, IpAddr::V4(GUEST_IP));
+            nat.0.tcp.lock().unwrap().insert(key, blank());
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        nat.handle(&tcp_from_guest(GW_IP, port, 1000, 0, TCP_SYN, &[]));
+        assert_eq!(next_tcp(&rx).0, TCP_RST | TCP_ACK);
+        assert!(listener.accept().is_err(), "a connection was made past the cap");
+        assert_eq!(nat.0.tcp.lock().unwrap().len(), 2);
+        // A forwarded connection is refused too, without a thread.
+        let port = nat.forward(0, 22).unwrap();
+        drop(TcpStream::connect(("127.0.0.1", port)).unwrap());
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(nat.0.tcp.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_guest_cannot_open_more_datagram_flows_than_the_cap() {
+        let (nat, _rx) = small_caps();
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        server.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        let port = server.local_addr().unwrap().port();
+        for sport in 5000..5010u16 {
+            let d = udp_datagram(GUEST_IP, GW_IP, sport, port, b"hi");
+            nat.handle(&guest_ip_frame(GW_IP, PROTO_UDP, &d));
+        }
+        assert_eq!(nat.0.udp.lock().unwrap().len(), 2);
+        let mut got = 0;
+        while server.recv_from(&mut [0u8; 16]).is_ok() {
+            got += 1;
+        }
+        assert_eq!(got, 2);
+    }
+
+    #[test]
+    fn a_guest_cannot_wait_for_more_pings_than_the_cap() {
+        let (nat, _rx) = small_caps();
+        let first = nat.ping().expect("room for one");
+        assert!(nat.ping().is_none(), "a second at once");
+        assert_eq!(nat.0.pings.load(Ordering::Relaxed), 1);
+        drop(first);
+        assert!(nat.ping().is_some(), "room again once it is done");
+    }
+
+    #[test]
+    fn the_macs_own_addresses_are_out_of_reach_over_ipv4() {
+        let (nat, rx) = setup();
+        let own = Ipv4Addr::new(192, 0, 2, 77);
+        nat.0.own4.lock().unwrap().push(own);
+        let out_of_reach = [
+            Ipv4Addr::LOCALHOST,
+            Ipv4Addr::new(127, 8, 8, 8),
+            Ipv4Addr::UNSPECIFIED,
+            Ipv4Addr::new(0, 1, 2, 3),
+            Ipv4Addr::new(169, 254, 1, 1),
+            Ipv4Addr::BROADCAST,
+            Ipv4Addr::new(224, 0, 0, 251),
+            // The guest's own network, where there is only the gateway.
+            Ipv4Addr::new(10, 0, 2, 99),
+            own,
+        ];
+        for ip in out_of_reach {
+            assert!(nat.destination(IpAddr::V4(ip), 22).is_none(), "{ip}");
+        }
+        // Listening on loopback, as a debugger or a database does.
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        nat.handle(&tcp_from_guest(Ipv4Addr::LOCALHOST, port, 1000, 0, TCP_SYN, &[]));
+        assert_eq!(next_tcp(&rx).0, TCP_RST | TCP_ACK);
+        assert!(l.accept().is_err(), "the guest reached the Mac's loopback");
+        // Out in the world, and the machines of a home network, are not.
+        for ip in [Ipv4Addr::new(8, 8, 8, 8), Ipv4Addr::new(192, 168, 1, 1)] {
+            assert_eq!(nat.destination(IpAddr::V4(ip), 443), Some(SocketAddr::from((ip, 443))), "{ip}");
+        }
+    }
+
+    #[test]
+    fn the_gateway_is_the_mac_only_where_it_was_allowed() {
+        let (nat, _rx) = setup_closed();
+        assert_eq!(nat.destination(IpAddr::V4(GW_IP), 80), None);
+        let (nat, _rx) = setup_closed();
+        nat.host_access(HostAccess::Ports(vec![8080]));
+        assert_eq!(nat.destination(IpAddr::V4(GW_IP), 8080), Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 8080))));
+        assert_eq!(nat.destination(IpAddr::V4(GW_IP), 5555), None);
+        // Names are asked of the Mac's resolver all the same.
+        assert_eq!(nat.destination(IpAddr::V4(DNS_IP), 53), Some(SocketAddr::from((host_resolver(), 53))));
     }
 
     // ---- IPv6 ----
