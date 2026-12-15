@@ -1,11 +1,13 @@
 // The baseline for the benchmark: boot a Linux kernel with Apple's Virtualization.framework, serial console on the
-// terminal. Usage: vzrun <Image> <initramfs> <disk> <cpus> <MiB>
+// terminal. Usage: vzrun <Image> <initramfs> <disk> <cpus> <MiB> [<shared folder>]
+// With a shared folder (mounted in the guest as `mount -t virtiofs host /mnt`) it also gives the guest a 1280x720
+// virtio-gpu display adapter, for the graphics benchmark: Virtualization.framework offers Linux guests 2D only.
 import Foundation
 import Virtualization
 
 let arguments = CommandLine.arguments
-guard arguments.count == 6, let cpus = Int(arguments[4]), let megabytes = UInt64(arguments[5]) else {
-    fputs("usage: vzrun <Image> <initramfs> <disk> <cpus> <MiB>\n", stderr)
+guard arguments.count == 6 || arguments.count == 7, let cpus = Int(arguments[4]), let megabytes = UInt64(arguments[5]) else {
+    fputs("usage: vzrun <Image> <initramfs> <disk> <cpus> <MiB> [<shared folder>]\n", stderr)
     exit(2)
 }
 
@@ -41,6 +43,15 @@ do {
         url: URL(fileURLWithPath: arguments[3]), readOnly: false, cachingMode: .cached, synchronizationMode: .fsync)
     configuration.storageDevices = [VZNVMExpressControllerDeviceConfiguration(attachment: disk)]
     configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
+    if arguments.count == 7 {
+        let folder = VZVirtioFileSystemDeviceConfiguration(tag: "host")
+        folder.share = VZSingleDirectoryShare(
+            directory: VZSharedDirectory(url: URL(fileURLWithPath: arguments[6]), readOnly: true))
+        configuration.directorySharingDevices = [folder]
+        let graphics = VZVirtioGraphicsDeviceConfiguration()
+        graphics.scanouts = [VZVirtioGraphicsScanoutConfiguration(widthInPixels: 1280, heightInPixels: 720)]
+        configuration.graphicsDevices = [graphics]
+    }
     try configuration.validate()
 
     let machine = VZVirtualMachine(configuration: configuration)
