@@ -10,6 +10,11 @@ const END: u8 = 3;
 
 /// The most of a request before its document.
 const MOST: usize = 64 << 10;
+/// The most attribute values in one. A value of an attribute with no name of its own takes the name of the one
+/// before, so that without a limit the names taken are as many as the values, each as long as a name may be.
+const MOST_ATTRIBUTES: usize = 256;
+/// The longest name of an attribute, as RFC 8011 has it.
+const MOST_NAME: usize = 255;
 
 /// A request as far as its document, which is still to be read.
 #[derive(Default)]
@@ -77,6 +82,9 @@ impl Request {
                 piece(from, usize::from(u16::from_be_bytes([length[0], length[1]])))
             };
             let given = sized(from)?;
+            if given.len() > MOST_NAME || request.attributes.len() >= MOST_ATTRIBUTES {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
             let value = sized(from)?;
             // An empty name is another value of the attribute before.
             if !given.is_empty() {
@@ -190,5 +198,58 @@ impl Answer {
     pub fn finish(mut self) -> Vec<u8> {
         self.out.push(END);
         self.out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn head() -> Vec<u8> {
+        vec![2, 0, 0, 0x0b, 0, 0, 0, 1]
+    }
+
+    fn entry(tag: u8, name: &[u8], value: &[u8]) -> Vec<u8> {
+        let mut out = vec![tag];
+        for part in [name, value] {
+            out.extend_from_slice(&(part.len() as u16).to_be_bytes());
+            out.extend_from_slice(part);
+        }
+        out
+    }
+
+    #[test]
+    fn a_request_is_read_with_its_values() {
+        let mut bytes = head();
+        bytes.push(OPERATION);
+        bytes.extend(entry(0x47, b"attributes-charset", b"utf-8"));
+        bytes.extend(entry(0x44, b"requested-attributes", b"a"));
+        bytes.extend(entry(0x44, b"", b"b"));
+        bytes.push(END);
+        let request = Request::read(&mut bytes.as_slice()).unwrap();
+        assert_eq!(request.values("requested-attributes").collect::<Vec<_>>(), [b"a", b"b"]);
+    }
+
+    /// A long name, and after it as many values as can be put into the room a request has, each of which would take
+    /// the name again.
+    #[test]
+    fn values_that_repeat_a_long_name_are_not_without_end() {
+        let mut bytes = head();
+        bytes.push(OPERATION);
+        bytes.extend(entry(0x44, &[b'x'; 32 << 10], b"a"));
+        while bytes.len() < MOST - 5 {
+            bytes.extend(entry(0x44, b"", b""));
+        }
+        bytes.push(END);
+        assert!(Request::read(&mut bytes.as_slice()).is_err());
+        // Short names, and values without end.
+        let mut bytes = head();
+        bytes.push(OPERATION);
+        bytes.extend(entry(0x44, b"n", b"a"));
+        for _ in 0..MOST_ATTRIBUTES + 10 {
+            bytes.extend(entry(0x44, b"", b""));
+        }
+        bytes.push(END);
+        assert!(Request::read(&mut bytes.as_slice()).is_err());
     }
 }
