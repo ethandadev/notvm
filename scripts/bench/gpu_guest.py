@@ -30,6 +30,11 @@ def parse_bench(output, into):
                 pass
 
 
+def lines_of(output):
+    """The lines of a command's output that are not the shell's prompt."""
+    return [line.strip() for line in output.splitlines() if line.strip() and not line.startswith("[root@")]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("run_script")
@@ -48,13 +53,13 @@ def main():
         mounted = machine.run("mount -t virtiofs host /mnt && echo MOUNTED", timeout=60) or ""
         if "MOUNTED" not in mounted:
             sys.exit("the shared folder did not mount: " + mounted)
-        info = machine.run("uname -r; python3 -c \"import ctypes; print('ok')\"", timeout=30) or ""
+        kernel = (lines_of(machine.run("uname -r", timeout=30) or "") or ["?"])[0]
+        renderer = ""
         for _ in range(options.rounds):
             out = machine.run("python3 /mnt/egl_bench.py 3 2>&1", timeout=300) or ""
             parse_bench(out, results)
-            renderer = re.search(r"renderer: (.*)", out)
-            if renderer:
-                info += "\nOpenGL ES renderer: " + renderer.group(1)
+            found = re.search(r"renderer: (.*)", out)
+            renderer = found.group(1).strip() if found else renderer
         if options.tools:
             for tool, command, pattern in [
                 ("glmark2 (OpenGL ES 2, off screen, 1280x720)",
@@ -72,10 +77,12 @@ def main():
                 extra.append((tool, found.group(1) if found else "not installed, or it did not finish"))
     finally:
         machine.close()
+    # With `--timings` the program prints how often the guest left the processor, as it exits.
+    stats = [line for line in machine.buf.decode(errors="replace").splitlines() if line.startswith("[stats]")]
 
     print(f"\n{options.label}\n".strip() if options.label else "")
-    print(f"Median of {options.rounds} rounds, {os.environ.get('NOTVM_BENCH_CPUS', '4')} cores, guest: "
-          + info.replace("\n", "; ").strip())
+    print(f"Median of {options.rounds} rounds, {os.environ.get('NOTVM_BENCH_CPUS', '4')} cores, Linux {kernel}, "
+          f"OpenGL ES renderer: {renderer or 'none'}")
     print("\n| Scene | Result | Rounds |")
     print("|---|---|---|")
     for (name, unit), values in results.items():
@@ -87,6 +94,8 @@ def main():
         print(f"| {name} | {statistics.median(values):,.0f} {unit}{tail} | {shown} |")
     for tool, value in extra:
         print(f"| {tool} | {value} | |")
+    if stats:
+        print("\n" + "\n".join(stats))
 
 
 if __name__ == "__main__":

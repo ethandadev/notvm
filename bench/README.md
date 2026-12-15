@@ -51,7 +51,8 @@ nothing else (a build, a browser) running meanwhile. `--extra "--timings"` adds 
 
 ## Other virtual machines
 
-`scripts/bench/run.py` runs the CPU, disk and start-up tests under notvm and under Apple's Virtualization.framework
-with the same kernel, and `scripts/bench/vzrun.swift` is the Virtualization.framework side. There is no graphics
-comparison with Virtualization.framework here: it offers a 2D virtio-gpu only, with no 3D for Linux guests. UTM and
-Parallels are not part of the harness and have not been measured.
+`--vz` runs the same programs under Apple's Virtualization.framework (`scripts/bench/vzrun.swift`, built with `swiftc`;
+needs mtools to take the kernel out of the disk). Apple gives a Linux guest a 2D virtio-gpu only, so Mesa draws with the
+guest's CPU (`llvmpipe`) there; the table in [docs/benchmarks.md](../docs/benchmarks.md) has the result.
+`scripts/bench/run.py` does the CPU, disk and start-up tests against it. UTM and Parallels are not part of the harness
+and have not been measured.
