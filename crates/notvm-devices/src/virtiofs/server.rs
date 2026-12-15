@@ -270,8 +270,7 @@ impl Server {
             6 => {
                 let (new, rest) = name(body)?;
                 let end = rest.iter().position(|&c| c == 0).ok_or(EINVAL)?;
-                let depth = self.depth(node)?;
-                keeps_inside(&rest[..end], depth)?;
+                keeps_inside(&rest[..end])?;
                 let (dir, target) = (self.directory(node)?, c_string(&rest[..end])?);
                 // SAFETY: both are C strings, and `dir` is open.
                 check(unsafe { libc::symlinkat(target.as_ptr(), dir.as_raw_fd(), c_string(new)?.as_ptr()) })?;
@@ -405,20 +404,6 @@ impl Server {
             // Extended attributes, locks and the rest: the guest does without.
             _ => Err(Errno(LINUX_ENOSYS)),
         }
-    }
-
-    /// How many names lie between the folder and directory node `id`.
-    fn depth(&self, id: u64) -> std::result::Result<usize, Errno> {
-        let (mut depth, mut at) = (0, id);
-        while at != ROOT {
-            let node = self.nodes.get(&at).filter(|n| !n.deleted).ok_or(ENOENT)?;
-            at = node.parent;
-            depth += 1;
-            if depth > 1024 {
-                return Err(Errno(LINUX_ELOOP));
-            }
-        }
-        Ok(depth)
     }
 
     /// The directory node `id` names, opened.
@@ -786,25 +771,15 @@ fn raise_file_limit() {
     }
 }
 
-/// Whether a link made `depth` names below the folder, to `target`, leads nowhere outside it: not to an absolute
-/// path, nor up past the folder. What follows such a link on the Mac, a program of its own, would leave the folder.
-fn keeps_inside(target: &[u8], depth: usize) -> std::result::Result<(), Errno> {
+/// Whether a link the guest makes, to `target`, may be made: not empty, not to an absolute path, and without a `..`
+/// anywhere. Each link on its own might stay inside, but links can be chained (`sub/a -> ..`, `sub/b -> a/..`, and so
+/// on) to climb out of the folder, and what follows them on the Mac, a program of its own, would leave it.
+fn keeps_inside(target: &[u8]) -> std::result::Result<(), Errno> {
     if target.is_empty() {
         return Err(EINVAL);
     }
-    if target.starts_with(b"/") {
+    if target.starts_with(b"/") || target.split(|&c| c == b'/').any(|part| part == b"..") {
         return Err(Errno(libc::EPERM));
-    }
-    let mut depth = depth as i64;
-    for part in target.split(|&c| c == b'/') {
-        match part {
-            b"" | b"." => {}
-            b".." => depth -= 1,
-            _ => depth += 1,
-        }
-        if depth < 0 {
-            return Err(Errno(libc::EPERM));
-        }
     }
     Ok(())
 }
@@ -1013,20 +988,25 @@ mod tests {
     fn a_link_may_not_point_outside_the_folder() {
         let dir = scratch("links");
         let mut s = Server::new(&dir.join("share"), false).unwrap();
-        for ok in ["a", "./a/b", "a/../b"] {
+        for ok in ["a", "./a/b", "a/b/"] {
             assert_eq!(symlink(&mut s, ROOT, "ok", ok), 0, "{ok}");
             assert_eq!(ask(&mut s, 10, ROOT, &named(Bytes::default(), "ok")).0, 0);
         }
-        for bad in ["/etc/passwd", "/", "..", "../secret", "a/../../secret", "./.."] {
+        for bad in ["/etc/passwd", "/", "..", "../secret", "a/../../secret", "./..", "a/../b"] {
             assert_eq!(symlink(&mut s, ROOT, "bad", bad), -libc::EPERM, "{bad}");
             assert!(!dir.join("share/bad").exists() && std::fs::symlink_metadata(dir.join("share/bad")).is_err());
         }
         assert_eq!(symlink(&mut s, ROOT, "empty", ""), -libc::EINVAL);
-        // Below the top, one step up is still inside.
+        // Not even one step up, below the top: chains of such links climb out of the folder.
         let (_, sub) = ask(&mut s, 9, ROOT, &named(Bytes::default().u32(0o755).u32(0), "sub"));
         let sub = le64(&sub, 0);
-        assert_eq!(symlink(&mut s, sub, "up", "../a"), 0);
+        assert_eq!(symlink(&mut s, sub, "up", "../a"), -libc::EPERM);
         assert_eq!(symlink(&mut s, sub, "out", "../../secret"), -libc::EPERM);
+        // sub/a -> .., sub/b -> a/.., and so on, each of which stays inside on its own.
+        for (new, target) in [("a", ".."), ("b", "a/.."), ("c", "b/.."), ("d", "c/..")] {
+            assert_eq!(symlink(&mut s, sub, new, target), -libc::EPERM, "{new} -> {target}");
+            assert!(std::fs::symlink_metadata(dir.join("share/sub").join(new)).is_err());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
