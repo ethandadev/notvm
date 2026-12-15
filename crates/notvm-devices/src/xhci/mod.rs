@@ -127,10 +127,9 @@ struct Inner {
     busy: usize,
     /// Ports whose devices changed over a suspend, and the guest is yet to be told.
     replugged: Vec<usize>,
+    /// The port of the mouse beside a tablet: a port that was free when the tablet was given.
+    companion: Option<usize>,
 }
-
-/// The port of the mouse beside a tablet.
-const COMPANION: usize = 2;
 
 /// A speed as the port status register has it.
 fn portsc_speed(speed: Speed) -> u32 {
@@ -177,6 +176,7 @@ impl Inner {
             me: std::sync::Weak::new(),
             busy: 0,
             replugged: Vec::new(),
+            companion: None,
         };
         s.reset();
         s
@@ -346,7 +346,7 @@ impl Inner {
                 (3, _) => true,
                 (0, Some(Attached::Host(_))) => true,
                 // Suspended before a tablet had a mouse beside it: it is there, but nobody has plugged it in.
-                (0, Some(Attached::Hid(_))) if port == COMPANION => false,
+                (0, Some(Attached::Hid(_))) if self.companion == Some(port) => false,
                 _ => return Err("the machine was suspended with other USB devices".into()),
             };
             if changed {
@@ -1009,11 +1009,12 @@ impl XhciInput {
     pub fn push(&self, dx: i8, dy: i8) {
         let mut s = self.0.lock().unwrap();
         let beside = matches!(&s.devs[1], Some(Attached::Hid(d)) if d.kind == Kind::Tablet);
-        match s.devs[COMPANION].as_mut() {
+        let Some(port) = s.companion else { return };
+        match s.devs[port].as_mut() {
             Some(Attached::Hid(d)) if beside && d.kind == Kind::Mouse => d.mouse(dx, dy, 0, 0),
             _ => return,
         }
-        s.poll_port(COMPANION);
+        s.poll_port(port);
     }
 
     /// Whether the pointer is a tablet, which is told where it is, rather than a mouse.
@@ -1072,7 +1073,11 @@ impl Xhci {
     pub fn use_tablet(&mut self) {
         let mut s = self.inner.lock().unwrap();
         s.devs[1] = Some(Attached::Hid(HidDevice::new(Kind::Tablet)));
-        s.devs[COMPANION] = Some(Attached::Hid(HidDevice::new(Kind::Mouse)));
+        // Beside it goes in a port nothing else holds, for a device plugged in before is not to be pushed out.
+        s.companion = (2..USB2_PORTS).find(|&p| s.devs[p].is_none());
+        if let Some(port) = s.companion {
+            s.devs[port] = Some(Attached::Hid(HidDevice::new(Kind::Mouse)));
+        }
         s.reset();
     }
 
@@ -1468,13 +1473,29 @@ mod tests {
         let (mut x, input) = Xhci::with_irq(ram, Box::new(|_| {}));
         // With a mouse of its own, there is nothing beside it.
         input.push(5, 0);
-        assert!(x.inner.lock().unwrap().devs[COMPANION].is_none());
+        assert!(x.inner.lock().unwrap().companion.is_none());
         x.use_tablet();
         input.push(-5, 3);
         let s = x.inner.lock().unwrap();
         let Some(Attached::Hid(tablet)) = &s.devs[1] else { panic!("no tablet") };
         assert!(!tablet.has_report(), "the tablet is told where, not how far");
-        let Some(Attached::Hid(mouse)) = &s.devs[COMPANION] else { panic!("no mouse beside the tablet") };
+        let Some(Attached::Hid(mouse)) = &s.devs[s.companion.unwrap()] else { panic!("no mouse beside the tablet") };
+        assert!(mouse.kind == Kind::Mouse && mouse.has_report());
+    }
+
+    #[test]
+    fn a_tablet_does_not_push_out_a_device_plugged_in_before() {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 16));
+        let (mut x, input) = Xhci::with_irq(ram, Box::new(|_| {}));
+        assert!(x.attach(Arc::new(Counting)));
+        let at = (0..USB2_PORTS).find(|&p| matches!(x.inner.lock().unwrap().devs[p], Some(Attached::Host(_)))).unwrap();
+        x.use_tablet();
+        input.push(4, 4);
+        let s = x.inner.lock().unwrap();
+        assert!(matches!(s.devs[at], Some(Attached::Host(_))), "the device is still there");
+        let port = s.companion.expect("a free port for the mouse");
+        assert_ne!(port, at);
+        let Some(Attached::Hid(mouse)) = &s.devs[port] else { panic!("no mouse beside the tablet") };
         assert!(mouse.kind == Kind::Mouse && mouse.has_report());
     }
 
