@@ -186,6 +186,10 @@ struct MenuBarMenu: View {
                         Button(paused ? "Resume" : "Pause") { library.togglePause(machine.id) }
                         Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
                     }
+                    if machine.sshCommand() != nil {
+                        Button("Copy ssh Command") { library.copySSHCommand(of: machine) }
+                        Button("Open ssh in Terminal") { library.openSSH(of: machine) }
+                    }
                     Button("Shut Down") { library.shutDown(machine.id) }
                 } else if machine.template == true {
                     Button("New Machine from Template") {

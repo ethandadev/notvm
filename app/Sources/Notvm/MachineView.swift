@@ -406,6 +406,8 @@ struct MachineView: View {
                 name("Memory maker", \.memoryMaker)
                 name("Disk model", \.disk)
                 name("Disk serial number", \.diskSerial)
+                TextField("SSH user", text: Binding { machine.sshUser ?? "" } set: { machine.sshUser = $0.isEmpty ? nil : $0 },
+                          prompt: Text("For the ssh command, as you sign in to the machine"))
                 TextField("MAC address", text: $machine.advanced.mac, prompt: Text("From the model"))
             }
             if machine.system == .windows {

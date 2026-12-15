@@ -927,3 +927,39 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
     #expect(Control.isPrivate(dir.path))
 }
+
+@Test func theSSHCommandComesFromThePortThatLeadsToPort22() throws {
+    var machine = Machine(name: "Dev", system: .linux, disk: "/dev/null")
+    #expect(machine.sshPort == nil && machine.sshCommand() == nil)
+    machine.advanced.forward = "8080:80, 2200:22"
+    #expect(machine.sshPort == 2200)
+    let alias = "notvm-" + machine.id.uuidString.prefix(8).lowercased()
+    #expect(machine.sshCommand() == "ssh -p 2200 -o HostKeyAlias=\(alias) 127.0.0.1")
+    machine.sshUser = "ethan"
+    #expect(machine.sshCommand() == "ssh -p 2200 -o HostKeyAlias=\(alias) ethan@127.0.0.1")
+    // A name that a shell would read is left out, not passed on.
+    for name in ["a;rm -rf ~", "$(id)", "-oProxyCommand=x", "a b", ""] {
+        machine.sshUser = name
+        #expect(machine.sshCommand() == "ssh -p 2200 -o HostKeyAlias=\(alias) 127.0.0.1")
+    }
+    #expect(machine.sshScript() == "#!/bin/sh\nexec ssh -p 2200 -o HostKeyAlias=\(alias) 127.0.0.1\n")
+    // Not a guest port 22 that is not one, and no ports at all where the machine has no network or is a Mac.
+    machine.advanced.forward = "2222:2222, x:22, 70000:22, 22:22:22"
+    #expect(machine.sshPort == nil)
+    machine.advanced.forward = "2222:22"
+    machine.offline = true
+    #expect(machine.sshCommand() == nil)
+    #expect(Machine(name: "m", system: .macos, disk: "/dev/null").canForwardPorts == false)
+}
+
+@Test func theSSHPortOfferedIsOneNoOtherForwardUses() {
+    var machine = Machine(name: "Dev", system: .windows, disk: "/dev/null")
+    #expect(machine.sshPortToOffer == 2222 && machine.forwardingForSSH() == "2222:22")
+    machine.advanced.forward = "2222:80, 2223:81"
+    #expect(machine.sshPortToOffer == 2224)
+    #expect(machine.forwardingForSSH() == "2222:80, 2223:81, 2224:22")
+    machine.advanced.forward = "8080:80,"
+    #expect(machine.forwardingForSSH() == "8080:80, 2222:22")
+    machine.advanced.forward = machine.forwardingForSSH()
+    #expect(machine.sshPort == 2222)
+}

@@ -219,6 +219,9 @@
     "A picture of the machine's screen" : {
 
     },
+    "A port of this Mac, reachable from this Mac only, then leads to port 22 of the machine. The machine needs an SSH server running." : {
+
+    },
     "A second Mac that runs macOS." : {
 
     },
@@ -477,6 +480,9 @@
     "Copy Version Information" : {
 
     },
+    "Copy ssh Command" : {
+
+    },
     "Copying %@…" : {
 
     },
@@ -721,6 +727,9 @@
     "For developers" : {
 
     },
+    "For the ssh command, as you sign in to the machine" : {
+
+    },
     "Force Stop" : {
 
     },
@@ -734,6 +743,9 @@
 
     },
     "Forward Delete" : {
+
+    },
+    "Forward Port %@" : {
 
     },
     "Framework" : {
@@ -1220,6 +1232,9 @@
     "Open notvm when you log in" : {
 
     },
+    "Open ssh in Terminal" : {
+
+    },
     "Opening %@…" : {
 
     },
@@ -1416,6 +1431,9 @@
     "Running." : {
 
     },
+    "SSH user" : {
+
+    },
     "Save Report…" : {
 
     },
@@ -1456,6 +1474,12 @@
 
     },
     "Serial number" : {
+
+    },
+    "Set Up SSH…" : {
+
+    },
+    "Set up SSH to “%@”?" : {
 
     },
     "Settings…" : {

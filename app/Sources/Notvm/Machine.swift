@@ -96,6 +96,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var cores: Cores?
     /// Keep to the efficiency cores while the Mac runs on its battery.
     var batterySaver: Bool?
+    /// The name to sign in as over SSH, for the command the app offers. Not a secret, and not the Mac's.
+    var sshUser: String?
 
     enum Cores: String, Codable, CaseIterable, Identifiable {
         case any, performance, efficiency
