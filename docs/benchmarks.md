@@ -60,8 +60,7 @@ is for what each offers a Linux guest today, not of the two machines' CPU or dis
 
 ## Not measured
 
-- **UTM and Parallels.** Not installed here for this test, and nothing was downloaded. No figure for either is given.
-  (Parallels Desktop is installed on this Mac but was not driven: its graphics need a guest tools installation.)
+- **UTM and Parallels.** Not run: no guest was set up under either, and nothing was downloaded. No figure for either is given.
 - **glmark2, vkmark, vkcube, vulkaninfo** in this image: none is installed, and installing them downloads packages. The
   scores in [graphics-plan.md](graphics-plan.md) (glmark2 628, vkmark 714 off screen, December 13) and in the README were
   measured earlier on another image and are not repeated here. The Vulkan path was not run for this change at all.
