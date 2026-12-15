@@ -23,6 +23,14 @@ pub struct GuestRam {
 unsafe impl Send for GuestRam {}
 unsafe impl Sync for GuestRam {}
 
+/// How many times the hypervisor is asked to map a range it was given back, before it is left unmapped.
+const MAP_TRIES: usize = 4;
+
+/// Whether `attempt`, which returns 0 when it works, did within `tries` goes.
+fn retried(tries: usize, mut attempt: impl FnMut() -> i32) -> bool {
+    (0..tries).any(|_| attempt() == 0)
+}
+
 impl GuestRam {
     pub fn new(base: u64, size: usize) -> GuestRam {
         GuestRam::with_low(base, size, 0, 0)
@@ -165,8 +173,12 @@ impl GuestRam {
         };
         // If it could not be replaced, the old pages are still there and go back as they were.
         // SAFETY: `host` is page-aligned memory of ours, `len` bytes long.
-        if mapped && unsafe { notvm_hv::ffi::hv_vm_map(host.cast(), at, len, RWX) } != 0 {
-            panic!("lost {len} bytes of guest memory at {at:#x}: the hypervisor would not map them again");
+        // The guest chooses what it gives back, so a failure here is not a reason to end the machine: the pages are
+        // fresh and empty, which is what was asked for, and the hypervisor is asked again before it is given up on.
+        // SAFETY: as above.
+        if mapped && !retried(MAP_TRIES, || unsafe { notvm_hv::ffi::hv_vm_map(host.cast(), at, len, RWX) }) {
+            eprintln!("notvm: the hypervisor would not map {len} bytes of guest memory at {at:#x} again");
+            return 0;
         }
         if fresh == libc::MAP_FAILED {
             0
@@ -185,6 +197,35 @@ impl GuestRam {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_range_the_hypervisor_will_not_map_is_left_alone_not_fatal() {
+        let mut calls = 0;
+        assert!(retried(4, || {
+            calls += 1;
+            if calls < 3 {
+                1
+            } else {
+                0
+            }
+        }));
+        assert_eq!(calls, 3);
+        calls = 0;
+        assert!(!retried(4, || {
+            calls += 1;
+            1
+        }));
+        assert_eq!(calls, 4);
+        // And release on memory that is not mapped into any machine keeps what it did, with no panic.
+        let ram = GuestRam::new(0x4000_0000, 1 << 20);
+        ram.write(0x4000_0000, &[7; 8]);
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+        assert_eq!(ram.release(0x4000_0000, page * 2), page * 2);
+        assert_eq!(ram.read_u64(0x4000_0000), 0);
+        // Outside memory: nothing released.
+        assert_eq!(ram.release(0, page), 0);
+        assert_eq!(ram.release(0x4000_0000, usize::MAX), 0);
+    }
 
     #[test]
     fn read_write_roundtrip() {
