@@ -342,6 +342,12 @@
     "Battery saver (efficiency cores on battery power)" : {
 
     },
+    "Before a restore · %@" : {
+
+    },
+    "Before growing the disk · %@" : {
+
+    },
     "Before the last restore" : {
 
     },
@@ -998,6 +1004,9 @@
     "Keep the Mac awake while a machine runs" : {
 
     },
+    "Keep the latest" : {
+
+    },
     "Keyboard" : {
 
     },
@@ -1551,6 +1560,9 @@
     "Scan" : {
 
     },
+    "Scheduled · %@" : {
+
+    },
     "Screen Size" : {
 
     },
@@ -1692,6 +1704,9 @@
     "Snapshots" : {
 
     },
+    "Snapshots the app takes by itself are named for when and why. Each kind keeps the latest few." : {
+
+    },
     "So a long install isn't cut short." : {
 
     },
@@ -1809,6 +1824,12 @@
 
     },
     "Take Snapshot" : {
+
+    },
+    "Take a snapshot before restoring one or making a disk bigger" : {
+
+    },
+    "Taking a snapshot first…" : {
 
     },
     "Taking snapshot…" : {
@@ -1930,6 +1951,9 @@
     "The machine's log" : {
 
     },
+    "The most it takes. It shares what the disk has not changed since." : {
+
+    },
     "The newest release has no disk image to install from." : {
 
     },
@@ -2012,6 +2036,9 @@
 
     },
     "To start afresh, use Discard Saved State on the machine's page" : {
+
+    },
+    "Together they take up to %@. On this Mac's file system a snapshot shares what the disk has not changed since, so they take less." : {
 
     },
     "Try Again" : {

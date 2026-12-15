@@ -26,6 +26,8 @@ final class Library {
     private(set) var pictures: [UUID: NSImage] = [:]
     /// The snapshots of each machine's disk, and the machines whose disk is being copied.
     private(set) var snapshots: [UUID: [String]] = [:]
+    /// What each of them takes of the disk's room, where that can be told.
+    private(set) var snapshotSizes: [UUID: [String: Int64]] = [:]
     /// What is being done to a machine's disk, by machine, as its page says it.
     private(set) var activity: [UUID: String] = [:]
     /// The machines whose disks are being worked on, which are not to be touched meanwhile.
@@ -357,7 +359,7 @@ final class Library {
     }
 
     /// Run `notvm snapshot`, which knows what belongs to a machine: its disk, UEFI variables and TPM.
-    private func snapshot(_ arguments: [String]) async -> String? {
+    func snapshotTool(_ arguments: [String]) async -> String? {
         await tool(["snapshot"] + arguments)
     }
 
@@ -512,14 +514,19 @@ final class Library {
     func loadSnapshots(_ machine: Machine) async {
         guard !stillLife else { return }
         // The disk of a running machine is locked, and the list does not need it.
-        let list = await snapshot([machine.disk, "list"])
+        let list = await snapshotTool([machine.disk, "list"])
         // Not known, rather than none, when they cannot be read. The tool lists nothing, and does not fail, for a disk
         // that is not there, as on a drive that is unplugged.
         guard let list, !list.isEmpty || FileManager.default.fileExists(atPath: machine.disk) else {
             snapshots[machine.id] = nil
             return
         }
-        snapshots[machine.id] = list.split(separator: "\n").map(String.init)
+        let names = list.split(separator: "\n").map(String.init)
+        snapshots[machine.id] = names
+        let disk = machine.disk
+        snapshotSizes[machine.id] = names.reduce(into: [:]) { sizes, name in
+            sizes[name] = Self.snapshotSize(of: disk, named: name)
+        }
     }
 
     /// `verb` is `save`, `restore` or `delete`.
@@ -530,7 +537,12 @@ final class Library {
         case "delete": String(localized: "Deleting snapshot…")
         default: String(localized: "Taking snapshot…")
         }
-        _ = await snapshot([machine.disk, verb, name])
+        // What is about to be thrown away is kept first, as one of the app's own snapshots, unless that is turned off.
+        if verb == "restore", AutoSnapshots.beforeRisk, !(await autoSnapshot(machine, .restore)) {
+            activity[machine.id] = nil
+            return
+        }
+        _ = await snapshotTool([machine.disk, verb, name])
         await loadSnapshots(machine)
         activity[machine.id] = nil
     }
@@ -574,7 +586,7 @@ final class Library {
                 return nil
             }
         } else {
-            guard await snapshot([machine.disk, "duplicate", twin.disk]) != nil else { return nil }
+            guard await snapshotTool([machine.disk, "duplicate", twin.disk]) != nil else { return nil }
         }
         machines.append(twin)
         save()
@@ -1352,6 +1364,18 @@ final class Library {
         } catch {
             problem = String(localized: "Could not grow the disk: \(error.localizedDescription)")
         }
+    }
+
+    /// Make a raw disk bigger, after a snapshot of it as it is, if the person has not turned that off.
+    func growSafely(_ machine: Machine, toGigabytes size: Int) async {
+        guard !running.contains(machine.id), activity[machine.id] == nil else { return }
+        if AutoSnapshots.beforeRisk, machine.hasControls {
+            activity[machine.id] = String(localized: "Taking a snapshot first…")
+            let taken = await autoSnapshot(machine, .grow)
+            activity[machine.id] = nil
+            guard taken else { return }
+        }
+        grow(machine, toGigabytes: size)
     }
 
     private func refresh() {

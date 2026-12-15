@@ -141,7 +141,8 @@ struct MachineView: View {
                                 Button("Grow to \(biggerDisk) GB…") { growing = true }
                                     .confirmationDialog("Make the disk \(biggerDisk) GB?", isPresented: $growing) {
                                         Button("Grow") {
-                                            library.grow(machine, toGigabytes: biggerDisk)
+                                            let size = biggerDisk
+                                            Task { await library.growSafely(machine, toGigabytes: size) }
                                             biggerDisk = 0
                                         }
                                     } message: {

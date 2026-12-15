@@ -27,6 +27,10 @@ struct SnapshotsView: View {
             ForEach(library.snapshots[machine.id] ?? [], id: \.self) { snapshot in
                 let title = Self.title(of: snapshot)
                 LabeledContent(title) {
+                    if let size = library.snapshotSizes[machine.id]?[snapshot] {
+                        Text(DiskSpace.capacity(size)).monospacedDigit().foregroundStyle(.secondary)
+                            .help("The most it takes. It shares what the disk has not changed since.")
+                    }
                     Button("Restore…") { restoring = snapshot }
                         .accessibilityLabel("Restore \(title)")
                     Button("Delete", systemImage: "trash", role: .destructive) { deleting = snapshot }
@@ -35,6 +39,10 @@ struct SnapshotsView: View {
                         .accessibilityLabel("Delete snapshot \(title)")
                 }
                 .disabled(locked)
+            }
+            if let total = library.snapshotSizes[machine.id].map({ $0.values.reduce(0, +) }), total > 0 {
+                Text("Together they take up to \(DiskSpace.capacity(total)). On this Mac's file system a snapshot shares what the disk has not changed since, so they take less.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
                 TextField("Name", text: $name, prompt: Text("Name (optional)"))
@@ -85,7 +93,8 @@ struct SnapshotsView: View {
 
     /// The snapshot `notvm snapshot restore` takes by itself is named in words, here and in the questions about it.
     nonisolated static func title(of snapshot: String) -> String {
-        snapshot == "before-restore" ? String(localized: "Before the last restore") : snapshot
+        if snapshot == "before-restore" { return String(localized: "Before the last restore") }
+        return AutoSnapshots.title(of: snapshot) ?? snapshot
     }
 
     /// Spaces become dashes; without a name, the time is one.

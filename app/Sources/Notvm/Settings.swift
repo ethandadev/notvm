@@ -17,6 +17,10 @@ enum Settings {
     static let debugLog = "debugLog"
     /// Whether a notvm:// link may start, stop or pause a machine without asking. Off until the person turns it on.
     static let allowLinks = "allowLinksToControlMachines"
+    /// Whether a snapshot is taken before one is restored or a disk made bigger (on unless turned off), and how many of
+    /// each kind of the app's own snapshots are kept.
+    static let autoSnapshots = "snapshotBeforeRisk"
+    static let autoSnapshotsKept = "autoSnapshotsKept"
 
     /// What a new machine gets: what was chosen, or what suits this Mac.
     static var newCPUs: Int { chosen(cpus, or: Machine.defaultCPUs, in: 1...ProcessInfo.processInfo.processorCount) }
@@ -101,6 +105,7 @@ struct SettingsView: View {
             openWindow(id: "main")
             library.welcoming = true
         }
+        SnapshotSettings()
         HelpSettings()
         UpdateSettings()
     }
