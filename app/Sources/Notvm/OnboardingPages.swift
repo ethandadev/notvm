@@ -37,10 +37,10 @@ struct SystemPage: View {
         let needs = OnboardingView.needs(system: system, pick: pick)
         ZStack(alignment: .top) {
             VStack(spacing: 6) {
-                RisingHeadline(lines: [String(localized: "A second computer, inside your Mac.")], size: 30, tracking: -0.9)
+                RisingHeadline(lines: [String(localized: "What should it run first?")], size: 30, tracking: -0.9)
                     .foregroundStyle(Ink.primary(scheme))
                     .welcomeHeadline(.system)
-                Text("What will it run first? You can make more machines later.")
+                Text("Pick a system, and where its installer comes from. You can make more machines later.")
                     .font(.system(size: 14))
                     .foregroundStyle(Ink.muted(scheme))
                     .unblurs(delay: 0.1)
@@ -69,12 +69,12 @@ struct SystemPage: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Ink.muted(scheme))
                         .multilineTextAlignment(.center)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(width: 480)
                         .id(needs)
                         .transition(.modifier(active: Unfocused(blur: 4, opacity: 0), identity: Unfocused(blur: 0, opacity: 1)))
                 }
-                .frame(height: 36, alignment: .top)
+                .frame(minHeight: 36, alignment: .top)
                 .arrives(3)
             }
             .padding(.top, 350)
@@ -135,10 +135,9 @@ struct DisguisePage: View {
             }
             .welcomeButton(.link)
             .arrives(3)
-            Text("New Linux and Windows machines start with these names. Change them on any machine’s Hardware tab.")
-                .font(.system(size: 11))
+            Text("Only the names it reports change, not the hardware. New Linux and Windows machines start with these; change them on a machine’s Hardware tab.")
+                .font(.callout)
                 .foregroundStyle(Ink.muted(scheme))
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .arrives(3)
         }
@@ -206,8 +205,8 @@ struct SuspendPage: View {
                 .animation(reduceMotion ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.5), value: nap)
                 .frame(height: 18)
                 .arrives(2)
-                Text("On an M3 Max, an idle machine comes back in 0.4 seconds.")
-                    .font(.system(size: 11))
+                Text("A suspended machine comes back in moments, not a boot.")
+                    .font(.callout)
                     .foregroundStyle(Ink.muted(scheme))
                     .arrives(3)
             }
@@ -249,7 +248,7 @@ struct HabitsPage: View {
                 RisingHeadline(lines: [String(localized: "Make it feel at home.")], size: 30, tracking: -0.9, delay: 0.05)
                     .foregroundStyle(Ink.primary(scheme))
                     .welcomeHeadline(.habits)
-                Text("Three choices. You can change them any time in Settings.")
+                Text("Each can be changed any time in Settings.")
                     .font(.system(size: 13))
                     .foregroundStyle(Ink.muted(scheme))
                     .unblurs(delay: 0.15)
@@ -303,11 +302,16 @@ struct HabitsPage: View {
 /// The last step: one button that names what it makes.
 struct ReadyPage: View {
     let summary: String
+    /// For a system installed from an image of the user's own: the file chosen so far, which the button waits for.
+    var needsFile = false
+    var file: URL?
+    var windows = false
+    var choose: () -> Void = {}
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(spacing: 8) {
-            RisingHeadline(lines: [String(localized: "Give your Mac"), String(localized: "a second laptop.")], size: 48,
+        VStack(spacing: 6) {
+            RisingHeadline(lines: [String(localized: "Ready when"), String(localized: "you are.")], size: 48,
                            tracking: -2)
                 .foregroundStyle(Ink.primary(scheme))
                 .welcomeHeadline(.ready)
@@ -315,16 +319,37 @@ struct ReadyPage: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Ink.primary(scheme))
                 .unblurs(delay: 0.25)
-            Text("Make it now, or drop an installer on the window whenever you like.")
-                .font(.system(size: 14))
-                .foregroundStyle(Ink.muted(scheme))
+            if needsFile {
+                VStack(spacing: 6) {
+                    Text(file == nil ? "Installs from an image file of your own."
+                         : "Installing from “\(file?.lastPathComponent ?? "")”.")
+                        .font(.system(size: 14))
+                        .lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(Ink.muted(scheme))
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: 14) {
+                        Button(file == nil ? "Choose a File…" : "Choose Another…", action: choose)
+                            .welcomeButton(.link)
+                        if windows {
+                            Button("Get Windows 11 for ARM…") { NSWorkspace.shared.open(Installer.windowsPage) }
+                                .welcomeButton(.link)
+                        }
+                    }
+                }
+                .frame(maxWidth: 480)
                 .unblurs(delay: 0.33)
+            } else {
+                Text("Make it now, or drop an installer on the window whenever you like.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Ink.muted(scheme))
+                    .unblurs(delay: 0.33)
+            }
             Text("Help ▸ Welcome to notvm brings this back.")
-                .font(.system(size: 11))
+                .font(.callout)
                 .foregroundStyle(Ink.muted(scheme))
                 .unblurs(delay: 0.41)
         }
-        .padding(.top, 46)
+        .padding(.top, 40)
         .frame(width: 720, height: 540, alignment: .top)
     }
 }

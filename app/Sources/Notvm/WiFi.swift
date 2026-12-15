@@ -23,6 +23,8 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
     private(set) var busy = false
     /// macOS only tells network names to apps that may know the location.
     private(set) var namesAllowed = false
+    /// macOS has not been asked yet, so a button here may ask it. After a refusal only Privacy Settings can change it.
+    private(set) var canAsk = false
     var problem: String?
 
     private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "wifi")
@@ -38,17 +40,28 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored var stillLife = false
 
     /// Show these, for a picture of the app.
-    func pose(on: Bool, current: String?, networks: [(name: String, signal: Int, secured: Bool)], namesAllowed: Bool) {
+    func pose(on: Bool, current: String?, networks: [(name: String, signal: Int, secured: Bool)], namesAllowed: Bool,
+              canAsk: Bool = false) {
         stillLife = true
-        (self.on, self.current, self.namesAllowed) = (on, current, namesAllowed)
+        (self.on, self.current, self.namesAllowed, self.canAsk) = (on, current, namesAllowed, canAsk)
         self.networks = networks.map { Network(name: $0.name, signal: $0.signal, secured: $0.secured, handle: CWNetwork()) }
     }
 
+    /// Looking at the panel asks nothing of the user: the Location question is put only by `askForNames`.
     func appear() {
         guard !stillLife else { return }
-        if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
         refresh()
         scan()
+    }
+
+    /// For the button that shows network names: macOS asks once, and afterwards only Privacy Settings can say yes.
+    func askForNames() {
+        guard !stillLife else { return }
+        if location.authorizationStatus == .notDetermined {
+            location.requestWhenInUseAuthorization()
+        } else {
+            open("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
+        }
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -62,6 +75,7 @@ final class WiFi: NSObject, CLLocationManagerDelegate {
         guard !stillLife else { return }
         let status = location.authorizationStatus
         namesAllowed = status == .authorizedAlways
+        canAsk = status == .notDetermined
         available = interface != nil
         on = interface?.powerOn() ?? false
         current = interface?.ssid()
@@ -141,14 +155,16 @@ struct WiFiView: View {
     @State private var joining: WiFi.Network?
     @State private var password = ""
     @FocusState private var typing: Bool
+    /// In the popover of the toolbar, where there is no room for a page's title or a grouped form.
+    var compact = false
 
     /// `joining` opens with the password asked for, as in a picture of the app.
-    init(joining: WiFi.Network? = nil) {
+    init(joining: WiFi.Network? = nil, compact: Bool = false) {
         _joining = State(initialValue: joining)
+        self.compact = compact
     }
 
     var body: some View {
-        @Bindable var wifi = wifi
         Form {
             Section {
                 Toggle("Wi-Fi", isOn: Binding(get: { wifi.on }, set: { wifi.setPower($0) }))
@@ -160,10 +176,8 @@ struct WiFiView: View {
             }
             if !wifi.namesAllowed {
                 Section {
-                    Label("Allow location access for notvm to see network names.", systemImage: "location.slash")
-                    Button("Open Privacy Settings") {
-                        open("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
-                    }
+                    Label("notvm can show network names once macOS lets it see where the Mac is.", systemImage: "location.slash")
+                    Button("Show network names") { wifi.askForNames() }
                 }
             }
             // Without leave to see the names there is nothing to list, and the section above says why.
@@ -200,34 +214,40 @@ struct WiFiView: View {
                     }
                 }
             }
-        }
-        .formStyle(.grouped)
-        .navigationTitle("Wi-Fi")
-        .onAppear { wifi.appear() }
-        .sheet(item: $joining) { network in
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Password for “\(network.name)”").font(.headline)
-                SecureField("Password", text: $password)
-                    .focused($typing)
-                HStack {
-                    Spacer()
-                    Button("Cancel", role: .cancel) { joining = nil }
-                        .keyboardShortcut(.cancelAction)
-                    Button("Join") {
-                        wifi.join(network, password: password)
-                        password = ""
-                        joining = nil
+            if let network = joining {
+                Section {
+                    Text("Password for “\(network.name)”").font(.headline)
+                    SecureField("Password", text: $password)
+                        .focused($typing)
+                        .onSubmit { join(network) }
+                    HStack {
+                        Spacer()
+                        Button("Cancel", role: .cancel) { joining = nil }
+                            .keyboardShortcut(.cancelAction)
+                        Button("Join") { join(network) }
+                            .keyboardShortcut(.defaultAction).disabled(password.isEmpty)
                     }
-                    .keyboardShortcut(.defaultAction).disabled(password.isEmpty)
+                }
+                .defaultFocus($typing, true)
+            }
+            if let problem = wifi.problem {
+                Section {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    Button("OK") { wifi.problem = nil }
                 }
             }
-            .padding(20).frame(width: 340)
-            .defaultFocus($typing, true)
         }
-        .alert("Wi-Fi", isPresented: Binding(get: { wifi.problem != nil }, set: { if !$0 { wifi.problem = nil } })) {
-        } message: {
-            Text(wifi.problem ?? "")
-        }
+        .formStyle(.grouped)
+        .scrollContentBackground(compact ? .hidden : .automatic)
+        .navigationTitle("Wi-Fi")
+        .onAppear { wifi.appear() }
+    }
+
+    private func join(_ network: WiFi.Network) {
+        guard !password.isEmpty else { return }
+        wifi.join(network, password: password)
+        password = ""
+        joining = nil
     }
 
     /// Why there is no network to list.

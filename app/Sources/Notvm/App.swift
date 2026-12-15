@@ -7,6 +7,7 @@ struct NotvmApp: App {
     @State private var library = Library()
     @State private var wifi = WiFi()
     @State private var bluetooth = Bluetooth()
+    @State private var connections = Connections()
     @AppStorage(Settings.menuBar) private var menuBar = true
 
     var body: some Scene {
@@ -15,6 +16,7 @@ struct NotvmApp: App {
                 .environment(library)
                 .environment(wifi)
                 .environment(bluetooth)
+                .environment(connections)
                 .frame(minWidth: 780, minHeight: 600)
                 .onAppear { delegate.library = library }
                 .onOpenURL { url in if let link = MachineLink(url) { library.follow(link) } }
@@ -110,22 +112,18 @@ enum Page: Hashable {
     case overview
     case installers
     case machine(UUID)
-    case wifi
-    case bluetooth
 
-    /// As it is kept between launches.
+    /// As it is kept between launches. A page that no longer exists (Wi-Fi and Bluetooth were pages once) is read as none.
     var stored: String {
         switch self {
         case .overview: "overview"
         case .installers: "installers"
         case .machine(let id): id.uuidString
-        case .wifi: "wifi"
-        case .bluetooth: "bluetooth"
         }
     }
 
     init?(stored: String) {
-        let pages: [Page] = [.overview, .installers, .wifi, .bluetooth]
+        let pages: [Page] = [.overview, .installers]
         if let page = pages.first(where: { $0.stored == stored }) {
             self = page
         } else if let id = UUID(uuidString: stored) {
@@ -261,11 +259,26 @@ struct ViewMenuItems: View {
 
 struct ContentView: View {
     @Environment(Library.self) private var library
+    @Environment(Connections.self) private var connections
     @AppStorage(Settings.onboarded) private var onboarded = false
     /// Set by the welcome's last button. The form opens only once the welcome has gone, as one sheet after another.
     @State private var makeAfterWelcome = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ToolbarContentBuilder private var addToolbar: some ToolbarContent {
+        ToolbarItem {
+            Menu("Add a machine", systemImage: "plus") {
+                Button("New Machine…") { library.creating = true }
+                Button("Use an Existing Disk…") { library.adding = true }
+            }
+        }
+        ToolbarItem(placement: .navigation) {
+            Button("Mac Connections", systemImage: "wifi") { connections.shown.toggle() }
+                .help("The Mac's Wi-Fi and Bluetooth, which running machines use")
+                .popover(isPresented: Bindable(connections).shown, arrowEdge: .bottom) { ConnectionsView() }
+        }
+    }
 
     var body: some View {
         @Bindable var library = library
@@ -297,10 +310,6 @@ struct ContentView: View {
                     }
                     .onMove { library.move($0, to: $1) }
                 }
-                Section("Connections") {
-                    Label("Wi-Fi", systemImage: "wifi").tag(Page.wifi)
-                    Label("Bluetooth", systemImage: "dot.radiowaves.left.and.right").tag(Page.bluetooth)
-                }
             }
             .animation(.flow, value: library.machines.map(\.id))
             .onDeleteCommand {
@@ -309,12 +318,7 @@ struct ContentView: View {
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 220)
-            .toolbar {
-                Menu("Add a machine", systemImage: "plus") {
-                    Button("New Machine…") { library.creating = true }
-                    Button("Use an Existing Disk…") { library.adding = true }
-                }
-            }
+            .toolbar { addToolbar }
         } detail: {
             Group {
             switch library.page {
@@ -326,8 +330,6 @@ struct ContentView: View {
                 }
             case .overview, nil: OverviewView()
             case .installers: InstallersView()
-            case .wifi: WiFiView()
-            case .bluetooth: BluetoothView()
             }
             }
             .id(library.page)
@@ -473,6 +475,10 @@ struct NoMachines: View {
         } description: {
             Text("Make a new machine, or drop a disk image or an installer here.")
         } actions: {
+            if let next = OnboardingView.continuing(system: library.preferredSystem, installerID: library.preferredInstaller) {
+                Button(next) { library.creating = true }
+                    .buttonStyle(.borderedProminent)
+            }
             Button("New Machine…") { library.creating = true }
             Button("Use an Existing Disk…") { library.adding = true }
             // No ellipsis: it only goes to the page.

@@ -429,9 +429,12 @@ private func arguments(_ machine: Machine) -> [String] {
 }
 
 @Test func thePageShownIsKeptAndReadBack() {
-    let pages: [Page] = [.overview, .installers, .wifi, .bluetooth, .machine(UUID())]
+    let pages: [Page] = [.overview, .installers, .machine(UUID())]
     #expect(pages.allSatisfy { Page(stored: $0.stored) == $0 })
     #expect(Page(stored: "no such page") == nil)
+    // Wi-Fi and Bluetooth were pages once; a launch that finds one kept has no page to go back to.
+    #expect(Page(stored: "wifi") == nil)
+    #expect(Page(stored: "bluetooth") == nil)
 }
 
 /// A watched setting with a dot in its name has the app redraw without end.

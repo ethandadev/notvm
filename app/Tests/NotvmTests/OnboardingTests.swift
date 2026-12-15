@@ -149,3 +149,30 @@ import Testing
     #expect(FooterLayout.crowded(width: 680, leading: 140, marks: 87, trailing: 300))
     #expect(FooterLayout.crowded(width: 680, leading: 300, marks: 87, trailing: 120))
 }
+
+@Test func aSkippedWelcomeOffersToGoOnWithWhatWasChosen() {
+    #expect(OnboardingView.continuing(system: .linux, installerID: nil) == nil)
+    let debian = Pick.debian.installer?.id
+    #expect(OnboardingView.continuing(system: .linux, installerID: debian)?.contains("Debian") == true)
+    #expect(OnboardingView.continuing(system: .windows, installerID: nil)?.contains("Windows") == true)
+}
+
+@Test func onlyASystemWithoutADownloadWaitsForAFile() {
+    let withoutFile = Machine.System.allCases.flatMap { system in
+        Pick.choices(for: system).filter { $0.installer == nil }.map { (system, $0) }
+    }
+    #expect(withoutFile.contains { $0.0 == .windows } && withoutFile.contains { $0.0 == .custom })
+    #expect(Pick.debian.installer != nil && Pick.arch.installer != nil)
+}
+
+@Test func archIsSaidToBeAdvancedInAShortCaveat() {
+    #expect(Pick.arch.title.contains("advanced"))
+    #expect(OnboardingView.needs(system: .linux, pick: .arch).count < 130)
+}
+
+@Test @MainActor func theFirstImageIsGivenOnce() {
+    let url = URL(fileURLWithPath: "/tmp/windows.iso")
+    FirstImage.shared.url = url
+    #expect(FirstImage.shared.take() == url)
+    #expect(FirstImage.shared.take() == nil)
+}
