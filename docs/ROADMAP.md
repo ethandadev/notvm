@@ -25,6 +25,13 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
   reports `virgl (Apple M3 Max)`. Experimental and off by default, for Linux
 - [x] Vulkan 1.4 for Linux through Mesa's Venus and KosmicKrisp: blob resources, a sandboxed render server, carried in the app
   (`NOTVM_VULKAN=1`, "Vulkan" in the app). Experimental; not yet tried on a Mac that never had Homebrew ([vulkan-plan.md](vulkan-plan.md))
+- [x] Measured with real programs in the lab VM (December 16, [benchmarks.md](benchmarks.md)): glmark2 505 (llvmpipe) against
+  1194 (virgl); vkmark 493 (lavapipe) against 947 (Venus); SuperTuxKart 89 against 119 FPS; 0 A.D. 7 against 52 FPS
+- [ ] `--3d`: the third SuperTuxKart launch in one boot hangs the GPU for every OpenGL client until a reboot
+  ([benchmarks.md](benchmarks.md)); 0 A.D.'s Vulkan backend fails on Venus with `VK_ERROR_OUT_OF_DEVICE_MEMORY`
+- [ ] Direct3D on a Linux guest: DXVK 3.2.1 rejects Venus's device (no `geometryShader`, no `fillModeNonSolid`, which the Mac's
+  own KosmicKrisp lacks too), VKD3D-Proton 3.2 needs `VK_EXT_transform_feedback`. A DXVK patched to drop the two checks
+  rendered a D3D9 and a D3D11 sample on Venus ([directx-on-linux.md](directx-on-linux.md))
 - [x] Zero-copy present: a 3D frame goes from the GPU into an IOSurface that the window layer shows, with no CPU copy
 - [x] The command thread waits on the GPU's fence instead of sleeping and looking again, and listens briefly for the
   next command before it sleeps ([benchmarks.md](benchmarks.md))

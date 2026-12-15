@@ -61,12 +61,105 @@ is for what each offers a Linux guest today, not of the two machines' CPU or dis
 ## Not measured
 
 - **UTM and Parallels.** Not run: no guest was set up under either, and nothing was downloaded. No figure for either is given.
-- **glmark2, vkmark, vkcube, vulkaninfo** in this image: none is installed, and installing them downloads packages. The
-  scores in [graphics-plan.md](graphics-plan.md) (glmark2 628, vkmark 714 off screen, December 13) and in the README were
-  measured earlier on another image and are not repeated here. The Vulkan path was not run for this change at all.
-- **3D games.** None is installed in a guest image, and nothing was fetched. `egl_bench.py` stands in, and says nothing
-  about a game's shaders or textures.
-- **Frames shown in a window.** Everything above is off screen. The path that shows a frame (copy into an IOSurface, the
-  window layer) was not timed, and neither was KDE Plasma's compositor.
+- **glmark2 and vkmark on the Mac itself.** Neither has a macOS build (they need X11, Wayland, DRM or a Vulkan window
+  system that macOS does not have), and Homebrew has no formula for either. There is no native figure, so no percentage
+  of native. See the games section below for the one test that does have a native build.
+- **Frames shown in a window.** Everything above and below is off screen or in a headless guest. The path that shows a
+  frame (copy into an IOSurface, the window layer) was not timed, and neither was KDE Plasma's compositor.
 - **Windows.** There is no 3D driver for it.
 - The user's own Arch machine ("ethandadev") asks for a password that this harness does not have. It was not booted.
+
+## Games and 3D benchmarks in the lab VM (16 December 2026)
+
+What a Linux guest gets from each of the three graphics modes, with real programs rather than `egl_bench.py`. Everything
+here ran in the Debian 13 lab VM ([lab-vm.md](lab-vm.md)), headless (no `--window`), against a VMM built from this
+checkout (`./build.sh`, `NOTVM_BIN=target/release/notvm`).
+
+**Machine.** M3 Max, macOS 26.6.2, 4 vCPUs, 4 GiB, a 1920x1200 guest display. Guest: Debian 13.8 arm64, kernel 6.12.121,
+Mesa 25.0.7 for OpenGL (virgl and llvmpipe), Mesa 26.1.6 (backports) for Vulkan (Venus and lavapipe), LLVM 19.1.7.
+glmark2 2023.01, vkmark 2025.01, SuperTuxKart 1.4, 0 A.D. 0.27.0. Host Vulkan: KosmicKrisp (Mesa 26.3.1), Vulkan 1.4.363.
+Modes are `scripts/lab-vm.sh start --gpu | --3d | --vulkan` (llvmpipe; virgl, OpenGL 2.1 compat / ES 3.0; Venus Vulkan 1.4
+plus the same virgl OpenGL).
+
+**Method.** Each figure is the median of 3 runs (the three runs are shown). Every `--3d` and `--vulkan` run was made in a
+freshly booted VM, because of the wedge described below; the `--gpu` runs were back to back in one boot. Run with
+[scripts/bench/game-bench.sh](../scripts/bench/game-bench.sh) (`game-bench.sh <mode> <test> [runs] [outdir]`), summarised
+by [game-summary.py](../scripts/bench/game-summary.py). While each run was going, [hostsample.py](../scripts/bench/hostsample.py)
+sampled the Mac with `top -l 0 -s 2` (CPU of the VM process, and of `virgl_render_server` when there is one) and
+`ioreg -c IOAccelerator` ("Device Utilization %"). Resolution is 1280x720 in every test.
+
+| Test (commands in the guest) | `--gpu` (llvmpipe) | `--3d` (virgl) | `--vulkan` (Venus) |
+|---|---|---|---|
+| glmark2, GLX: `glmark2 -s 1280x720` (score) | 505 (503/506/505) | 1194 (1194/1193/1195) | 1192 (1 run) |
+| glmark2, ES 2: `glmark2-es2 -s 1280x720` (score) | 394 (388/394/395) | 1191 (1191/1193/1188) | 1187 (1 run) |
+| vkmark: `vkmark -s 1280x720 --present-mode mailbox` (score) | 493 (491/493/494), lavapipe | 506 (503/506/506), lavapipe | **947** (958/947/939), Venus |
+| SuperTuxKart: see below (average FPS) | 88.95 (88.63/88.95/89.43) | 119.01 (119.01/119.02/119.01) | 118.85 (1 run) |
+| 0 A.D. replay: see below (average FPS) | 7.03 (7.03/7.12/7.01) | 51.93 (50.17/52.81/51.93) | 52.47 (1 run, OpenGL path) |
+
+Read the table like this:
+
+- OpenGL is the same virgl path in `--3d` and `--vulkan`, so those two columns agree within noise (the "1 run" cells
+  confirm this and were not repeated three times). virgl is **2.4x llvmpipe in glmark2 GLX and 3.0x in ES 2**, 1.34x
+  in SuperTuxKart and 7.4x in 0 A.D.
+- vkmark only uses the GPU in `--vulkan`. In `--gpu` and `--3d` the guest's only Vulkan device is lavapipe (a CPU
+  renderer), which is why those two columns are alike. Venus gives **1.9x lavapipe**. (The earlier 714 in
+  [graphics-plan.md](graphics-plan.md) was another image and another vkmark build.)
+- SuperTuxKart in `--3d` and `--vulkan` stops at about 119 FPS. The Mac's own build of SuperTuxKart (below) stops at
+  about 118 FPS too, so the cap is the 120 Hz screen or the game's own limit, not the guest; the figure says "as fast as the
+  cap", not how much headroom there is. It is also not a clean comparison: virglrenderer logs `Shader failed to compile
+  ... GL_ARB_uniform_buffer_object is not supported ... Dropping rendering due to missing shaders: supertuxkart` on every
+  run in `--3d` and `--vulkan`, so some of the draw calls are dropped.
+
+### Commands
+
+- **SuperTuxKart**, 1.4 (Debian's package): `supertuxkart --profile-time=30 --screensize=1280x720 -w --track=lighthouse
+  --numkarts=4 --seed=1 --no-start-screen`. The reported figure is the "Average FPS" line. Every run drew the same 4,205 frames.
+- **0 A.D.** 0.27.0, no benchmark of its own that can be scripted, so this one replays a recorded game. The game was
+  recorded headless with `pyrogenesis -mod=public -autostart="skirmishes/acropolis_bay_2p" -autostart-ai=1:petra
+  -autostart-ai=2:petra -autostart-seed=1 -autostart-nonvisual` (60 s of wall time, 11,994 turns; the recording is
+  [scripts/bench/0ad-replay](../scripts/bench/0ad-replay)). It is replayed in a window with `pyrogenesis -mod=public
+  -mod=fpslog -replay-visual=<commands.txt> -conf=xres:1280 -conf=yres:720 -conf=windowed:true -conf=vsync:false`. The small
+  mod [fpslog](../scripts/bench/0ad-fpslog) fast-forwards the simulation to 300 s of game time (rate 30), then counts
+  frames for 40 s of wall time at normal speed, prints `FPSLOG RESULT ... average FPS` and exits. The figure is a mix of
+  rendering and the simulation of two AIs, so it is partly CPU-bound.
+- **glmark2 / vkmark**: the whole default suite, the "glmark2 Score" and "vkmark Score" lines. The display is X11
+  (Xorg, `DISPLAY=:0`).
+
+### Host load while the tests ran
+
+Means over each run (the first sample dropped). "VM" is the CPU percentage of the notvm process tree (100% is one Mac
+core), "render server" is `virgl_render_server`, which exists only in `--vulkan`, and "GPU" is the Mac's "Device
+Utilization %" mean, with the highest sample in brackets. The GPU figure includes a few idle seconds around each run,
+so a short, GPU-bound test reads lower than it was.
+
+| Test | `--gpu`: VM / GPU | `--3d`: VM / GPU | `--vulkan`: VM / render server / GPU |
+|---|---|---|---|
+| glmark2 GLX | 334% / 0.2% | 120% / 27% (94) | 120% / 0% / 34% (93) |
+| glmark2 ES 2 | 318% / 0.1% | 120% / 34% (93) | 121% / 0% / 40% |
+| vkmark | 353% / 0.2% | 375% / 1.2% (lavapipe) | 108% / 29% / 66% (83) |
+| SuperTuxKart | 357% / 0.2% | 107% / 2.5% | 103% / 0% / 0% |
+| 0 A.D. | 347% / 0.1% | 76% / 16% | 78% / 0% / 19% |
+
+llvmpipe uses all four virtual cores of the guest (about 3.3 to 3.6 of the Mac's cores) and none of the GPU. virgl
+uses about one core and the GPU. Venus puts about 0.3 of a core into the render server, and 66% GPU utilisation in vkmark.
+
+### Against the same Mac, natively
+
+Only SuperTuxKart has a macOS build. The Homebrew cask is 1.5 (the guest has 1.4, so the track and the shaders are not
+identical): the unpacked `SuperTuxKart-1.5-mac-signed.zip` (sha256 `c266acdb...3b303`, checked against the cask) with the same
+options gave **118 FPS** (116.0, 118.0, 118.0; the same 4,205 frames; OpenGL 4.1 Metal). `--3d` at 119 FPS is
+therefore "at native" - and so is any figure at the cap - but this test cannot tell a 2x slower guest from an equal one.
+glmark2 and vkmark have no macOS build (see above) and a 0 A.D. replay needs the same version as the recording (the cask
+is 0.28). No percentage of native is given for those.
+
+### Problems found while measuring
+
+- **`--3d` GPU wedge.** Launching SuperTuxKart a third time in the same `--3d` boot hung it, and from then on every OpenGL
+  client in the guest (0 A.D., glxinfo, glmark2) hung at start-up. The guest kernel logged a `virtio_gpu_queue_fenced_ctrl_buffer`
+  warning (`virtgpu_vq.c:373`) when SuperTuxKart was killed, and the VMM was idle: the fence never came back. Not
+  understood; not fixed here. Every `--3d` and `--vulkan` figure above was therefore taken with one boot per run, where all
+  runs finished. (Logs: the scratch directory used for this run; not committed.)
+- **0 A.D.'s Vulkan backend on Venus fails.** `-conf=rendererbackend:vulkan` stops at `Failed to create VkBuffer: -2
+  (VK_ERROR_OUT_OF_DEVICE_MEMORY)`. So the 0 A.D. figure in the Venus column is the OpenGL backend, and no game was run
+  through Venus's Vulkan other than vkmark.
+- 0 A.D. is set to `vsync:false`; SuperTuxKart runs in a window, with whatever the X server does.

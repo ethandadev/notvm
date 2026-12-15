@@ -1,0 +1,7 @@
+{
+	"name": "fpslog",
+	"version": "0.0.1",
+	"label": "FPS log for benchmarks",
+	"description": "Counts frames of a game session and prints the average frames a second, then quits. Used by scripts/bench/game-bench.sh.",
+	"dependencies": ["0ad"]
+}
