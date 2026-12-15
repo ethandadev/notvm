@@ -41,7 +41,11 @@ the USB and audio IDs, the network and its router, and the missing hypervisor fl
 
 What a guest can still see because of the adapter, and what cannot be changed:
 
-- **PCI 1af4:1050**, class VGA (030000), `lspci -nn` and `/sys/bus/pci/devices`. Linux's `virtio_gpu` binds on exactly
+- **PCI 1af4:1050**, class VGA (030000), `lspci -nn` and `/sys/bus/pci/devices`. Checked with Arch (kernel 7.3) under
+  `--stealth --gpu`: `lspci -nn` lists the Intel host bridge, a Samsung NVMe disk, an Intel xHCI controller, and
+  `00:04.0 VGA compatible controller [0300]: Red Hat, Inc. Virtio 1.0 GPU [1af4:1050]` (the name is from the PCI ID
+  database, which names vendor 1af4 after Red Hat). DMI says LENOVO, `systemd-detect-virt` says `none`, and `dmesg` says
+  `virtio-pci 0000:00:04.0`, `[drm] pci: virtio-vga detected` and `+virgl`. Linux's `virtio_gpu` binds on exactly
   vendor 0x1af4 and device 0x1050, and the virtio-pci driver finds the device by its vendor capabilities, so neither
   can be given another number without the driver no longer loading. The subsystem IDs are already Lenovo's (17aa:2315),
   like the rest of the machine's, and nothing in the driver checks them. Nothing more can safely be changed.

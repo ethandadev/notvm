@@ -139,7 +139,7 @@ The benchmarks are `run.py`, `host.py` and `net.py` in [scripts/bench](scripts/b
 
 ## What it can't do
 
-- **Hide completely.** Linux passes the usual checks (`systemd-detect-virt` says `none`), and `--stealth` hides more, with a desktop on an emulated USB display adapter, but timing is never quite like real hardware, and 3D is a virtual device that says so. More in [docs/stealth.md](docs/stealth.md).
+- **Hide completely.** Linux passes the usual checks (`systemd-detect-virt` says `none`), and `--stealth` hides more, with a desktop on an emulated USB display adapter, but timing is never quite like real hardware, and 3D is a virtual device that says so (`--stealth --gpu` allows both: a hidden machine whose one visible tell is a virtio-gpu adapter). More in [docs/stealth.md](docs/stealth.md).
 - **Run x86.** ARM guests on Apple silicon only.
 - **Promise much about Windows yet.** Windows 11 installs with TPM and Secure Boot and runs to the desktop. Little beyond that has been tested.
 - **Accelerate Windows graphics.** 3D (OpenGL and Vulkan, experimental, off by default) is for Linux only. Use it only with a machine you trust.
