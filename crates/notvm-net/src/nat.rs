@@ -497,7 +497,7 @@ impl Nat {
     /// anywhere that is no place to go to.
     fn destination4(&self, ip: Ipv4Addr, port: u16) -> Option<Ipv4Addr> {
         let lan = self.lan();
-        if ip == lan.dns && (port == 53 || lan.dns != lan.gateway) {
+        if ip == lan.dns && port == 53 {
             Some(host_resolver())
         } else if ip == lan.gateway {
             self.0.host.get().is_some_and(|host| host.allows(port)).then_some(Ipv4Addr::LOCALHOST)
@@ -2159,6 +2159,22 @@ mod tests {
         assert_eq!(nat.destination(IpAddr::V4(GW_IP), 5555), None);
         // Names are asked of the Mac's resolver all the same.
         assert_eq!(nat.destination(IpAddr::V4(DNS_IP), 53), Some(SocketAddr::from((host_resolver(), 53))));
+    }
+
+    /// Only port 53 of the resolver's address is the resolver: any other would reach, say, every port of a loopback
+    /// resolver, past the rule that the guest may not reach the Mac.
+    #[test]
+    fn only_port_53_of_the_dns_address_is_the_resolver() {
+        let (nat, rx) = setup_closed();
+        for port in [22, 80, 5353, 8080] {
+            assert_eq!(nat.destination(IpAddr::V4(DNS_IP), port), None, "{port}");
+        }
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        nat.handle(&tcp_from_guest(DNS_IP, port, 1000, 0, TCP_SYN, &[]));
+        assert_eq!(next_tcp(&rx).0, TCP_RST | TCP_ACK);
+        assert!(l.accept().is_err(), "the guest reached the Mac through the DNS address");
     }
 
     // ---- IPv6 ----
