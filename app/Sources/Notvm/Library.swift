@@ -398,8 +398,9 @@ final class Library {
         let folder = disk.deletingLastPathComponent()
         let beside = ([".nvram", ".tpm"] + Self.macFiles).map { disk.lastPathComponent + $0 }
             .filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
-        let arguments = ["-c", "-f", file.path, "-C", staging.path, Self.exportedSettings, "-C", folder.path,
-                         disk.lastPathComponent] + beside
+        // "./" so that a name that starts with a dash is a file for tar, never an option of it.
+        let arguments = ["-c", "-f", file.path, "-C", staging.path, "./" + Self.exportedSettings, "-C", folder.path,
+                         "./" + disk.lastPathComponent] + beside.map { "./" + $0 }
         if await run(URL(fileURLWithPath: "/usr/bin/tar"), arguments) == nil {
             try? FileManager.default.removeItem(at: file)
         }
@@ -420,19 +421,31 @@ final class Library {
             return nil
         }
         guard let data = try? Data(contentsOf: staging.appendingPathComponent(Self.exportedSettings)),
-              var machine = try? JSONDecoder().decode(Machine.self, from: data),
-              !machine.disk.isEmpty, !machine.disk.contains("/"), !machine.disk.hasPrefix("."),
-              FileManager.default.fileExists(atPath: staging.appendingPathComponent(machine.disk).path) else {
+              let decoded = try? JSONDecoder().decode(Machine.self, from: data),
+              !decoded.disk.isEmpty, !decoded.disk.contains("/"), !decoded.disk.hasPrefix(".") else {
             problem = String(localized: "\(file.lastPathComponent) is not a machine exported by notvm.")
             return nil
         }
+        // What the archive holds is not to be trusted: not what it says the machine may open, and not what its files
+        // are. A link in place of the disk would have the machine write over whatever it points at.
+        let sidecars = [""] + [".nvram", ".tpm"] + Self.macFiles
+        for suffix in sidecars {
+            let from = staging.appendingPathComponent(decoded.disk + suffix)
+            // The disk has to be there; the rest only if there is something by its name.
+            guard Self.isPlainFile(from) || (!suffix.isEmpty && !Self.exists(from)) else {
+                problem = String(localized: "\(file.lastPathComponent) is not a machine exported by notvm.")
+                return nil
+            }
+        }
+        var machine = decoded.imported()
         machine.id = UUID()
-        let ending = URL(fileURLWithPath: machine.disk).pathExtension
+        let named = URL(fileURLWithPath: decoded.disk).pathExtension
+        let ending = Self.diskEndings.contains(named) ? named : "img"
         let disk = disks.appendingPathComponent(machine.id.uuidString).appendingPathExtension(ending)
         do {
-            for suffix in [""] + [".nvram", ".tpm"] + Self.macFiles {
-                let from = staging.appendingPathComponent(machine.disk + suffix)
-                if FileManager.default.fileExists(atPath: from.path) {
+            for suffix in sidecars {
+                let from = staging.appendingPathComponent(decoded.disk + suffix)
+                if Self.isPlainFile(from) {
                     try FileManager.default.moveItem(at: from, to: URL(fileURLWithPath: disk.path + suffix))
                 }
             }
@@ -445,10 +458,22 @@ final class Library {
         if names.contains(machine.name) {
             machine.name = (2...).lazy.map { "\(machine.name) \($0)" }.first { !names.contains($0) } ?? machine.name
         }
-        machine.startWithApp = nil
         machines.append(machine)
         save()
         return machine.id
+    }
+
+    /// Whether something is there, a link included, which `fileExists` does not say of one that points nowhere.
+    nonisolated static func exists(_ url: URL) -> Bool {
+        var found = stat()
+        return lstat(url.path, &found) == 0
+    }
+
+    /// Whether `url` is a file of its own: not a link, a folder or a device, and not another name for a file that is
+    /// somewhere else too.
+    nonisolated static func isPlainFile(_ url: URL) -> Bool {
+        var found = stat()
+        return lstat(url.path, &found) == 0 && found.st_mode & S_IFMT == S_IFREG && found.st_nlink == 1
     }
 
     /// What is plugged into the Mac's USB ports, for handing to a machine.

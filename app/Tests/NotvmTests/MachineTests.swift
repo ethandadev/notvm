@@ -726,3 +726,115 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(library.problem == "No.")
 }
 
+
+/// A `.notvm` archive made by hand, as someone out to harm would make one.
+private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) throws -> Void) throws -> URL {
+    let staging = dir.appendingPathComponent("staging-\(name)")
+    try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+    try JSONEncoder().encode(settings).write(to: staging.appendingPathComponent(Library.exportedSettings))
+    try disk(staging.appendingPathComponent(settings.disk))
+    let file = dir.appendingPathComponent("\(name).notvm")
+    let tar = Process()
+    tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+    tar.arguments = ["-c", "-f", file.path, "-C", staging.path, "."]
+    try tar.run()
+    tar.waitUntilExit()
+    return file
+}
+
+@Test func anImportedMachineKeepsItsSizesAndNothingThatLetsItOut() {
+    var hostile = Machine(name: "Hostile", system: .linux, disk: "d.img")
+    hostile.cpus = 4000
+    hostile.memoryGB = 100_000
+    hostile.width = 1
+    hostile.share = "/Users/victim"
+    hostile.shareWritable = true
+    hostile.installer = "/Users/victim/secret.iso"
+    hostile.secondDisk = "/Users/victim/disk.img"
+    hostile.helper = true
+    hostile.printing = true
+    hostile.microphone = true
+    hostile.camera = true
+    hostile.stealth = true
+    hostile.startWithApp = true
+    hostile.throwaway = true
+    hostile.disposable = true
+    hostile.immersion = ImmersiveChoices()
+    hostile.advanced = Machine.Developer(forward: "22:22", mac: "aa:bb:cc:dd:ee:ff", profile: "/etc/passwd",
+                                         usbDevice: "05ac:8600", options: "--share-rw /")
+    let clean = hostile.imported()
+    #expect(clean.name == "Hostile" && clean.system == .linux)
+    #expect(clean.cpus <= ProcessInfo.processInfo.processorCount)
+    #expect(clean.memoryGB <= max(Machine.mostMemoryGB, 2))
+    #expect(clean.width >= 640)
+    #expect(clean.share == nil && clean.shareWritable == nil && clean.installer == nil && clean.secondDisk == nil)
+    #expect([clean.helper, clean.printing, clean.microphone, clean.camera, clean.stealth, clean.startWithApp,
+             clean.throwaway, clean.disposable] == Array(repeating: nil, count: 8))
+    #expect(clean.immersion == nil && clean.developer == nil)
+    // Nothing of what the archive set reaches the program.
+    let arguments = clean.arguments(firmware: "f", capture: "c")
+    #expect(!arguments.contains("--share-rw") && !arguments.contains("--forward") && !arguments.contains("--usb"))
+}
+
+@MainActor @Test func anArchiveWhoseDiskIsALinkIsRefusedAndLeavesNothingBehind() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("import-link-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let target = dir.appendingPathComponent("precious.txt")
+    try Data("mine".utf8).write(to: target)
+    let settings = Machine(name: "Link", system: .linux, disk: "disk.img")
+    let linked = try archive(in: dir, name: "linked", settings: settings) {
+        try FileManager.default.createSymbolicLink(at: $0, withDestinationURL: target)
+    }
+    #expect(await library.importMachine(from: linked) == nil)
+    #expect(library.machines.isEmpty)
+    // A link in place of a file beside the disk is as bad.
+    let beside = try archive(in: dir, name: "beside", settings: settings) {
+        try Data(count: 512).write(to: $0)
+        try FileManager.default.createSymbolicLink(at: URL(fileURLWithPath: $0.path + ".nvram"), withDestinationURL: target)
+    }
+    #expect(await library.importMachine(from: beside) == nil)
+    #expect(library.machines.isEmpty)
+    #expect(try String(contentsOf: target, encoding: .utf8) == "mine")
+    // The same archive with plain files is taken, and with the settings it is allowed.
+    var wide = settings
+    wide.share = "/Users/victim"
+    wide.advanced.options = "--share-rw /"
+    let plain = try archive(in: dir, name: "plain", settings: wide) { try Data(count: 512).write(to: $0) }
+    let id = try #require(await library.importMachine(from: plain))
+    let imported = try #require(library.machines.first { $0.id == id })
+    #expect(imported.share == nil && imported.developer == nil)
+    #expect(Library.isPlainFile(URL(fileURLWithPath: imported.disk)))
+}
+
+@Test func onlyAFileOfItsOwnIsPlain() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("flag-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    #expect(!Library.isPlainFile(dir))
+    let file = dir.appendingPathComponent("plain")
+    try Data("x".utf8).write(to: file)
+    #expect(Library.isPlainFile(file))
+    let hard = dir.appendingPathComponent("hard")
+    try FileManager.default.linkItem(at: file, to: hard)
+    #expect(!Library.isPlainFile(hard))
+}
+
+@MainActor @Test func aDiskNamedLikeAnOptionIsExportedAsAFile() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("flag-export-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let disk = dir.appendingPathComponent("--use-compress-program=false.img")
+    try Data(count: 512).write(to: disk)
+    let id = try #require(library.add(disk: disk))
+    let machine = try #require(library.machines.first { $0.id == id })
+    let file = dir.appendingPathComponent("out.notvm")
+    await library.export(machine, to: file)
+    #expect(library.problem == nil)
+    #expect(FileManager.default.fileExists(atPath: file.path))
+    #expect(await library.importMachine(from: file) != nil)
+}

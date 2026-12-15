@@ -212,6 +212,25 @@ struct Machine: Identifiable, Codable, Equatable {
     /// Hiding has only been tried with Linux, so a Windows machine never does it.
     var hidden: Bool { stealth == true && system != .macos }
 
+    /// The machine an archive describes, as far as an archive is to be believed: its name, system and sizes. What lets a
+    /// machine out to the Mac (a folder, a drive, the microphone, the camera, a helper, options handed to the program)
+    /// is for the person who owns the Mac to give, so everything else starts as it does for a new machine. The disk is
+    /// left for the caller, which knows where the file went.
+    func imported() -> Machine {
+        let title = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
+        var clean = Machine(name: title.isEmpty ? "Imported machine" : title, system: system, disk: "")
+        clean.cpus = min(max(cpus, 1), ProcessInfo.processInfo.processorCount)
+        clean.memoryGB = min(max(memoryGB, 1), max(Machine.mostMemoryGB, 2))
+        clean.width = min(max(width, 640), 6144)
+        clean.height = min(max(height, 480), 3456)
+        clean.graphics = graphics
+        clean.sound = sound
+        clean.acceleration = acceleration
+        clean.vulkan = vulkan
+        if system == .custom { clean.custom = custom }
+        return clean
+    }
+
     /// The command line of `notvm` for this machine. `verbose` is the app's debug log for every machine.
     func arguments(
         firmware: String, capture: String, identity: String? = nil, window: [String] = [], verbose: Bool = false
