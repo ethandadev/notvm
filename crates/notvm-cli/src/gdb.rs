@@ -1,6 +1,8 @@
-//! `--gdb <port>`: a stub for GDB's remote serial protocol, so that GDB or LLDB can debug the guest's kernel.
+//! `--gdb <port>` or `--gdb <path>`: a stub for GDB's remote serial protocol, so that GDB or LLDB can debug the
+//! guest's kernel.
 //!
-//! It listens on 127.0.0.1 only. A debugger that connects stops every processor; each processor is a thread to it.
+//! It listens on 127.0.0.1 only, or on a Unix socket that only its user may open, which is how to keep any other
+//! program, with no way to say who it is on a TCP port, away from a debugger that can read and write the machine. A debugger that connects stops every processor; each processor is a thread to it.
 //! Registers are those of `org.gnu.gdb.aarch64.core` and `.fpu`, and some of EL1's system registers besides; memory
 //! is read and written at virtual addresses, through the page tables of the processor being looked at, or at physical
 //! ones after `monitor phys on`. Breakpoints are BRK instructions put into guest memory (`Z0`), stepping steps one
@@ -13,6 +15,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -591,28 +595,108 @@ impl Target for Live {
     }
 }
 
-/// Listen on 127.0.0.1:`port`, one debugger at a time. `kill` cuts the machine's power.
+/// Where the stub listens.
+#[derive(Clone, Debug, PartialEq)]
+pub enum At {
+    /// A TCP port of 127.0.0.1.
+    Port(u16),
+    /// A Unix socket at this path, which only the user running the machine may open.
+    Socket(PathBuf),
+}
+
+impl At {
+    /// A port number, or a path (which has a slash in it).
+    pub fn parse(text: &str) -> Option<At> {
+        match text.parse::<u16>() {
+            Ok(0) => None,
+            Ok(port) => Some(At::Port(port)),
+            Err(_) if text.contains('/') => Some(At::Socket(text.into())),
+            Err(_) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for At {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            At::Port(port) => write!(f, "127.0.0.1:{port}"),
+            At::Socket(path) => write!(f, "{}", path.display()),
+        }
+    }
+}
+
+/// What a debugger's connection is made of: a stream that can be read from with a limit on the wait.
+trait Link: Read + Write + Send {
+    fn wait_at_most(&self, time: Option<Duration>) -> std::io::Result<()>;
+}
+
+impl Link for TcpStream {
+    fn wait_at_most(&self, time: Option<Duration>) -> std::io::Result<()> {
+        self.set_read_timeout(time)
+    }
+}
+
+impl Link for UnixStream {
+    fn wait_at_most(&self, time: Option<Duration>) -> std::io::Result<()> {
+        self.set_read_timeout(time)
+    }
+}
+
+/// A socket only its owner may use: made so from the first, not changed after it is there.
+fn bind_private(path: &std::path::Path) -> std::io::Result<UnixListener> {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: umask only sets the process's file creation mask, and is put back.
+    let before = unsafe { libc::umask(0o177) };
+    let bound = UnixListener::bind(path);
+    unsafe { libc::umask(before) };
+    let listener = bound?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+/// Listen at `at`, one debugger at a time. `kill` cuts the machine's power.
 pub fn listen(
-    port: u16,
+    at: &At,
     machine: Arc<Machine>,
     debugger: Arc<Debugger>,
     kill: Box<dyn Fn() + Send>,
 ) -> std::io::Result<()> {
-    let listener = TcpListener::bind(("127.0.0.1", port))?;
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut attached = false;
-            if let Err(e) = connection(stream, &machine, &debugger, &*kill, &mut attached) {
-                eprintln!("notvm: the debugger's connection: {e}\r");
-            }
-            // However a debugger's connection ended, the machine runs on.
-            if attached {
-                debugger.remove_all();
-                debugger.set_attached(false);
-                machine.debug_go(None);
-            }
+    let serve = move |stream: Box<dyn Link>| {
+        let mut attached = false;
+        if let Err(e) = connection(stream, &machine, &debugger, &*kill, &mut attached) {
+            eprintln!("notvm: the debugger's connection: {e}\r");
         }
-    });
+        // However a debugger's connection ended, the machine runs on.
+        if attached {
+            debugger.remove_all();
+            debugger.set_attached(false);
+            machine.debug_go(None);
+        }
+    };
+    match at {
+        At::Port(port) => {
+            let listener = TcpListener::bind(("127.0.0.1", *port))?;
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let _ = stream.set_nodelay(true);
+                    serve(Box::new(stream));
+                }
+            });
+        }
+        At::Socket(path) => {
+            // A socket left by a machine that is gone is in the way; anything else there is not ours to remove.
+            if std::fs::symlink_metadata(path).is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_socket(&m.file_type()))
+            {
+                std::fs::remove_file(path)?;
+            }
+            let listener = bind_private(path)?;
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    serve(Box::new(stream));
+                }
+            });
+        }
+    }
     Ok(())
 }
 
@@ -625,7 +709,7 @@ fn stop(machine: &Machine, debugger: &Debugger) {
 }
 
 struct Wire {
-    stream: TcpStream,
+    stream: Box<dyn Link>,
     decoder: Decoder,
     /// The last packet sent, for sending again when the debugger asks.
     last: Vec<u8>,
@@ -688,13 +772,12 @@ impl Wire {
 /// One connection. It is a debugger's, and `attached` is set, only once a well-formed packet has come: until then it
 /// could be anything that reached the port, and the machine runs on.
 fn connection(
-    stream: TcpStream,
+    stream: Box<dyn Link>,
     machine: &Machine,
     debugger: &Arc<Debugger>,
     kill: &dyn Fn(),
     attached: &mut bool,
 ) -> std::io::Result<()> {
-    stream.set_nodelay(true)?;
     let mut wire = Wire { stream, decoder: Decoder::default(), last: Vec::new(), no_ack: false };
     let Some(mut packet) = wire.packet()? else { return Ok(()) };
     if !debugger.attach() {
@@ -736,7 +819,7 @@ fn connection(
 
 /// While the processors run: wait for them to stop, or for the debugger to stop them. None if it went away.
 fn run(wire: &mut Wire, machine: &Machine, debugger: &Debugger, current: usize) -> std::io::Result<Option<Stop>> {
-    wire.stream.set_read_timeout(Some(Duration::from_millis(20)))?;
+    wire.stream.wait_at_most(Some(Duration::from_millis(20)))?;
     let stopped = loop {
         if let Some(stop) = debugger.wait_stop(Duration::from_millis(20)) {
             break Some(stop);
@@ -751,7 +834,7 @@ fn run(wire: &mut Wire, machine: &Machine, debugger: &Debugger, current: usize) 
             Some(_) => {}
         }
     };
-    wire.stream.set_read_timeout(None)?;
+    wire.stream.wait_at_most(None)?;
     if stopped.is_some() {
         stop(machine, debugger);
     }
@@ -978,12 +1061,44 @@ mod tests {
         let (stream, _) = listener.accept().unwrap();
         let killed = std::cell::Cell::new(false);
         let mut attached = false;
-        let ended = connection(stream, &machine, &debugger, &|| killed.set(true), &mut attached);
+        let _ = stream.set_nodelay(true);
+        let ended = connection(Box::new(stream), &machine, &debugger, &|| killed.set(true), &mut attached);
         assert!(!killed.get(), "the machine was killed");
         let mut answer = Vec::new();
         // Closing with what was sent unread resets the connection, which is not the point here.
         let _ = client.read_to_end(&mut answer);
         (debugger, attached, ended, answer)
+    }
+
+    #[test]
+    fn the_stub_listens_at_a_port_or_at_a_socket_of_its_users() {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(At::parse("1234"), Some(At::Port(1234)));
+        assert_eq!(At::parse("/tmp/debug.sock"), Some(At::Socket("/tmp/debug.sock".into())));
+        for no in ["0", "70000", "debug", ""] {
+            assert_eq!(At::parse(no), None, "{no}");
+        }
+        let path = std::env::temp_dir().join(format!("notvm-gdb-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = bind_private(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}: others may open it");
+        // A debugger that connects there is one, as over a port.
+        let mut client = UnixStream::connect(&path).unwrap();
+        client.write_all(b"+$?#3f").unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let ram = Arc::new(notvm_core::mem::GuestRam::new(0x4000_0000, 1 << 20));
+        let machine = Machine::new(notvm_core::bus::Bus::default(), ram.clone(), Box::new(|| {}));
+        let debugger = Arc::new(Debugger::new(1, ram, false));
+        machine.attach_debugger(debugger.clone());
+        let mut attached = false;
+        connection(Box::new(stream), &machine, &debugger, &|| {}, &mut attached).unwrap();
+        assert!(attached);
+        let mut answer = Vec::new();
+        let _ = client.read_to_end(&mut answer);
+        assert!(answer.starts_with(b"+$T05"), "{}", String::from_utf8_lossy(&answer));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

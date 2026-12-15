@@ -36,7 +36,7 @@ use notvm_devices::xhci::Xhci;
 use notvm_hv::{ffi::*, Gic, Vm};
 use notvm_net::dav::Dav;
 use notvm_net::helper::{Helper, Pasteboard};
-use notvm_net::nat::Nat;
+use notvm_net::nat::{HostAccess, Nat};
 use notvm_net::printing::{Lp, Printing};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -64,6 +64,8 @@ struct Args {
     net: bool,
     /// (host port, guest port) pairs forwarded to the guest.
     forwards: Vec<(u16, u16)>,
+    /// Ports of the Mac's own loopback the guest may reach at the gateway.
+    host_ports: Vec<u16>,
     usb: bool,
     /// The pointer is a tablet, which follows the Mac's, rather than a mouse that has to be captured.
     tablet: bool,
@@ -129,7 +131,7 @@ struct Args {
     /// With `--stealth`, what this machine's serial numbers and network are drawn from.
     stealth: Option<u64>,
     /// A port on 127.0.0.1 for GDB's remote protocol, and whether the processors wait for it before they start.
-    gdb: Option<u16>,
+    gdb: Option<gdb::At>,
     gdb_wait: bool,
 }
 
@@ -195,7 +197,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
@@ -337,6 +339,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         secure_boot: false,
         net: true,
         forwards: Vec::new(),
+        host_ports: Vec::new(),
         usb: true,
         tablet: true,
         usb_nic: false,
@@ -418,6 +421,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
                 _ => refuse(&k),
             },
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| refuse(&k))),
+            "--host-port" => a.host_ports.push(val().parse().ok().filter(|&p| p != 0).unwrap_or_else(|| refuse(&k))),
             "--gpu" => a.gpu = true,
             "--balloon" => a.balloon = true,
             "--no-usb" => a.usb = false,
@@ -500,7 +504,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
                 }
             }
             "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| refuse(&k)),
-            "--gdb" => a.gdb = Some(val().parse().ok().filter(|&p| p != 0).unwrap_or_else(|| refuse(&k))),
+            "--gdb" => a.gdb = Some(gdb::At::parse(&val()).unwrap_or_else(|| refuse(&k))),
             "--gdb-wait" => a.gdb_wait = true,
             _ => refuse(&k),
         }
@@ -523,7 +527,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         a.screen.get_or_insert((1920, 1200));
     }
     if a.gdb_wait && a.gdb.is_none() {
-        eprintln!("notvm: --gdb-wait goes with --gdb <port>");
+        eprintln!("notvm: --gdb-wait goes with --gdb <port or socket path>");
         usage();
     }
     if a.kernel.is_empty() && a.firmware.is_none() || a.disposable && a.disk.is_none() {
@@ -908,6 +912,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         cable = Some(nic.cable());
         replug_after_sleep(nic.cable());
         forward(nic.nat(), &args.forwards);
+        nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
         nic.nat().limit(args.net_down, args.net_up);
         if let Some(dav) = &web_share {
             nic.nat().share(dav.clone());
@@ -938,6 +943,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             network = Some(nic.nat().clone());
             forward(nic.nat(), &args.forwards);
+            nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
             nic.nat().limit(args.net_down, args.net_up);
             if let Some(dav) = &web_share {
                 nic.nat().share(dav.clone());
@@ -1101,7 +1107,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }),
     ));
     let _ = RUNNING.set(machine.clone());
-    if let Some(port) = args.gdb {
+    if let Some(at) = &args.gdb {
         let debugger = Arc::new(notvm_core::debug::Debugger::new(args.cpus as usize, ram.clone(), args.gdb_wait));
         machine.attach_debugger(debugger.clone());
         let killed = machine.clone();
@@ -1110,9 +1116,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             restore_terminal();
             std::process::exit(0);
         });
-        gdb::listen(port, machine.clone(), debugger, kill).map_err(|e| format!("--gdb {port}: {e}"))?;
+        gdb::listen(at, machine.clone(), debugger, kill).map_err(|e| format!("--gdb {at}: {e}"))?;
         let waiting = if args.gdb_wait { "; the machine waits for it to start" } else { "" };
-        eprintln!("notvm: a debugger can connect to 127.0.0.1:{port}{waiting}\r");
+        eprintln!("notvm: a debugger can connect to {at}{waiting}\r");
     }
     let how = match saved {
         None => Boot::Fresh { entry: entry.0, x0: entry.1 },
