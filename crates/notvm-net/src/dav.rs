@@ -9,7 +9,7 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +19,8 @@ const MAX_HEAD: u64 = 32 << 10;
 const MAX_XML: u64 = 1 << 20;
 /// How long a connection may say nothing.
 const IDLE: Duration = Duration::from_secs(300);
+/// The most connections served at once: each has a thread, and the guest may open as many as it likes.
+const CONNECTIONS: usize = 64;
 
 struct Share {
     root: PathBuf,
@@ -26,6 +28,8 @@ struct Share {
     /// The source ports of connections the NAT has made here.
     ours: Mutex<HashSet<u16>>,
     locks: AtomicU64,
+    /// How many connections are being served.
+    connections: AtomicUsize,
 }
 
 /// The server of one shared folder.
@@ -457,24 +461,43 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 impl Dav {
     /// Serve `folder`, which the guest may change only if `writable`.
     pub fn start(folder: &Path, writable: bool) -> io::Result<Dav> {
+        Dav::start_with(folder, writable, CONNECTIONS)
+    }
+
+    fn start_with(folder: &Path, writable: bool, most: usize) -> io::Result<Dav> {
         let root = folder.canonicalize()?;
         if !root.is_dir() {
             return Err(io::ErrorKind::NotADirectory.into());
         }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
-        let share = Arc::new(Share { root, writable, ours: Mutex::default(), locks: AtomicU64::new(1) });
+        let share = Arc::new(Share {
+            root,
+            writable,
+            ours: Mutex::default(),
+            locks: AtomicU64::new(1),
+            connections: AtomicUsize::new(0),
+        });
         let served = share.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                // Past the most, the connection is closed, which a client that wants one tries again.
+                if served.connections.fetch_add(1, Ordering::AcqRel) >= most {
+                    served.connections.fetch_sub(1, Ordering::AcqRel);
+                    continue;
+                }
                 let share = served.clone();
-                std::thread::spawn(move || {
+                let started = std::thread::Builder::new().name("dav".into()).spawn(move || {
                     let port = stream.peer_addr().map(|a| a.port());
                     let _ = share.serve(stream);
                     if let Ok(port) = port {
                         share.ours.lock().unwrap().remove(&port);
                     }
+                    share.connections.fetch_sub(1, Ordering::AcqRel);
                 });
+                if started.is_err() {
+                    served.connections.fetch_sub(1, Ordering::AcqRel);
+                }
             }
         });
         Ok(Dav { share, address })
@@ -513,6 +536,34 @@ mod tests {
         let mut answer = String::new();
         let _ = stream.read_to_string(&mut answer);
         answer
+    }
+
+    #[test]
+    fn connections_past_the_most_are_closed() {
+        let dir = folder("many");
+        let dav = Dav::start_with(&dir.join("share"), true, 3).unwrap();
+        // Connections that say nothing hold their places.
+        let held: Vec<TcpStream> = (0..3).map(|_| TcpStream::connect(dav.address()).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(200));
+        for _ in 0..5 {
+            let mut over = TcpStream::connect(dav.address()).unwrap();
+            over.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            // Closed by the server, not left waiting: end of stream, not a timeout.
+            assert_eq!(over.read(&mut [0u8; 8]).unwrap_or(usize::MAX), 0);
+        }
+        drop(held);
+        // Their places come back when they are gone.
+        let mut served = false;
+        for _ in 0..50 {
+            let answer = ask(&dav, &request("GET", "/a%20file.txt", "", ""));
+            if answer.starts_with("HTTP/1.1 200") {
+                served = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(served);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     fn request(method: &str, target: &str, headers: &str, body: &str) -> String {
