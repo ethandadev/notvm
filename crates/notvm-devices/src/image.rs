@@ -27,7 +27,8 @@ const ZEROS: u64 = 1;
 const TABLE: u64 = CLUSTER;
 /// Entries written to the table together.
 const PAGE_ENTRIES: usize = 512;
-const MAX_SIZE: u64 = 8 << 40;
+/// The largest disk. Its table takes 128 KiB for every GiB, in memory, as soon as the image is opened.
+const MAX_SIZE: u64 = 2 << 40;
 /// Images under images.
 const MAX_DEPTH: usize = 8;
 const HOST_PAGE: u64 = 4096;
@@ -162,6 +163,9 @@ impl Header {
             Some(name) => Some(PathBuf::from(std::str::from_utf8(name).map_err(|_| invalid("bad backing name"))?)),
             None => return Err(invalid("bad backing name")),
         };
+        if backing.as_deref().is_some_and(|name| !keeps_to_bundle(name)) {
+            return Err(invalid("the image names a file underneath it that is not beside it"));
+        }
         Ok(Header { size, backing, backing_stamp: (u64_at(24), u64_at(32) as i64) })
     }
 
@@ -181,6 +185,14 @@ impl Header {
         h.extend_from_slice(name.as_bytes());
         file.write_all_at(&h, 0)
     }
+}
+
+/// Whether a backing file's name is one this tool writes: a whole path, which is what it makes of an image that is
+/// somewhere else, or a name beside the image, or inside a folder beside it. Not one that climbs out of the folder
+/// of the image: an image that came from someone else could have it read any file of the Mac as its lower layer.
+fn keeps_to_bundle(name: &Path) -> bool {
+    use std::path::Component;
+    name.is_absolute() || name.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
 /// A backing file named in an image is found from the image's own directory.
@@ -204,7 +216,10 @@ pub fn create(path: &Path, size: u64, backing: Option<&Path>) -> io::Result<()> 
         return Err(invalid("the name of a notvm disk image ends in .ndisk"));
     }
     if size == 0 || size > MAX_SIZE {
-        return Err(invalid("the size must be between 1 byte and 8 TiB"));
+        return Err(invalid("the size must be between 1 byte and 2 TiB"));
+    }
+    if backing.is_some_and(|name| !keeps_to_bundle(name)) {
+        return Err(invalid("the image underneath is to be beside this one, or named by its whole path"));
     }
     let backing_stamp = match backing {
         Some(b) => stamp(&beside(path, b))?,
@@ -233,7 +248,7 @@ pub fn grow(file: &File, size: u64) -> io::Result<()> {
         return Err(invalid("a disk can only be made bigger"));
     }
     if size > MAX_SIZE {
-        return Err(invalid("the size must be at most 8 TiB"));
+        return Err(invalid("the size must be at most 2 TiB"));
     }
     let mut bytes = vec![0; clusters(header.size) * 8];
     read_zero_filled(file, &mut bytes, TABLE)?;
@@ -675,6 +690,40 @@ mod tests {
         assert_eq!(bytes(&image, big - 8, 8), [9; 8]);
         assert_eq!(bytes(&image, 0, 8), [8; 8]);
         assert_eq!(bytes(&image, 8, small as usize - 8), expected[8..]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_image_cannot_name_a_file_outside_its_folder_or_be_enormous() {
+        let dir = directory("names");
+        std::fs::write(dir.join("outside.img"), vec![5; CLUSTER as usize]).unwrap();
+        std::fs::create_dir_all(dir.join("bundle")).unwrap();
+        std::fs::write(dir.join("bundle/base.img"), vec![1; CLUSTER as usize]).unwrap();
+        let top = dir.join("bundle/top.ndisk");
+        assert!(create(&top, 1 << 20, Some(Path::new("../outside.img"))).is_err());
+        assert!(!top.exists());
+        create(&top, 1 << 20, Some(Path::new("base.img"))).unwrap();
+        assert_eq!(bytes(&open(&top).unwrap(), 0, 2), [1, 1]);
+        // As someone else's bundle could be made: the header says the name, and its stamp is that of the file.
+        let file = File::options().read(true).write(true).open(&top).unwrap();
+        let mut header = Header::read(&file).unwrap();
+        header.backing = Some(PathBuf::from("../outside.img"));
+        header.backing_stamp = stamp(&dir.join("outside.img")).unwrap();
+        header.write(&file).unwrap();
+        let error = open(&top).err().expect("the file outside was taken as the lower layer");
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        header.backing = Some(PathBuf::from("a/../../outside.img"));
+        header.write(&file).unwrap();
+        assert!(open(&top).is_err());
+        // An absolute name, which is what an image at another place is given, is as it was.
+        header.backing = Some(dir.join("outside.img"));
+        header.write(&file).unwrap();
+        assert_eq!(bytes(&open(&top).unwrap(), 0, 2), [5, 5]);
+        // A disk of more than the most.
+        header.size = MAX_SIZE * 2;
+        header.write(&file).unwrap();
+        assert!(open(&top).is_err());
+        assert!(create(&dir.join("big.ndisk"), MAX_SIZE + 1, None).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
