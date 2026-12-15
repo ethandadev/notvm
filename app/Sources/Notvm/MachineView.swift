@@ -29,6 +29,7 @@ enum MachineTab: String, CaseIterable, Identifiable {
 
 struct MachineView: View {
     @Environment(Library.self) private var library
+    @Environment(Connections.self) private var connections: Connections?
     @State var machine: Machine
     @AppStorage("machineTab") private var tab = MachineTab.general
     @State private var plugged: [USBDevice] = []
@@ -214,7 +215,7 @@ struct MachineView: View {
                             }
                         }
                         .task { plugged = await library.usbDevices() }
-                        .help("The machine takes the device over while it runs: a security key, a serial adapter, or a Wi-Fi or Bluetooth stick. macOS keeps some devices for itself.")
+                        .help("The machine takes the device over while it runs: a security key, a serial adapter, or a Bluetooth or Wi-Fi stick plugged into the Mac. The Mac's own Wi-Fi and Bluetooth cannot be handed over. macOS keeps some devices for itself.")
                     }
                     if machine.system != .macos {
                         Toggle("Throw away changes at power off", isOn: flag(\.disposable))
@@ -252,6 +253,12 @@ struct MachineView: View {
                 }
                 .disabled(frozen)
                 Section("Network") {
+                    LabeledContent {
+                        Button("Mac Connections…") { connections?.shown = true }
+                    } label: {
+                        Text("Uses this Mac's connection, shown as Ethernet. Wi-Fi and Bluetooth are the Mac's to manage.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     Toggle("Offline", isOn: flag(\.offline))
                     if machine.system != .macos {
                         speed("Download limit", $machine.downloadLimit)

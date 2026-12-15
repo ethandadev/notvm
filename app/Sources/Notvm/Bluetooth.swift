@@ -82,17 +82,23 @@ final class Bluetooth {
 
 struct BluetoothView: View {
     @Environment(Bluetooth.self) private var bluetooth
+    var compact = false
 
     var body: some View {
-        @Bindable var bluetooth = bluetooth
         Form {
             Section {
                 LabeledContent("Bluetooth", value: bluetooth.on ? "On" : "Off")
                 Button("Open Bluetooth Settings") { open("x-apple.systempreferences:com.apple.BluetoothSettings") }
             } footer: {
-                Text("Keyboards, mice and headsets connected to the Mac work in running machines. Pair new ones in "
-                    + "System Settings.")
+                Text("A keyboard, mouse or headset connected to the Mac works in running machines through the Mac. "
+                    + "Pair new ones in System Settings.")
                     .foregroundStyle(.secondary)
+            }
+            if let problem = bluetooth.problem {
+                Section {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    Button("OK") { bluetooth.problem = nil }
+                }
             }
             Section("Paired devices") {
                 if bluetooth.devices.isEmpty {
@@ -116,12 +122,8 @@ struct BluetoothView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(compact ? .hidden : .automatic)
         .navigationTitle("Bluetooth")
         .onAppear { bluetooth.refresh() }
-        .alert("Bluetooth",
-               isPresented: Binding(get: { bluetooth.problem != nil }, set: { if !$0 { bluetooth.problem = nil } })) {
-        } message: {
-            Text(bluetooth.problem ?? "")
-        }
     }
 }

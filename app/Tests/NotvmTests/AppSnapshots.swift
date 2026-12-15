@@ -25,7 +25,9 @@ struct AppSnapshots {
         case main(width: CGFloat = 940, height: CGFloat = 660)
         /// The main window, tall enough for the whole of a machine's page to show.
         static let tall = Scene.main(height: 1520)
-        /// The Wi-Fi page alone, asking for a network's password: the one question that only its page can ask.
+        /// The popover of the toolbar's Mac Connections button, alone.
+        case connections
+        /// The same, asking for a network's password.
         case wifiPassword(String)
         /// The settings window, on one of its tabs.
         case settings(SettingsView.Pane)
@@ -59,6 +61,7 @@ struct AppSnapshots {
         let library: Library
         let wifi = WiFi()
         let bluetooth = Bluetooth()
+        let connections = Connections()
         let store: UserDefaults
         private var named: [String: Machine] = [:]
 
@@ -228,31 +231,22 @@ struct AppSnapshots {
                 world.library.pose(working: ["Opening Work laptop.notvm…"])
             },
 
-            Shot(name: "50-wifi") { $0.library.page = .wifi },
-            Shot(name: "51-wifi-no-location") { world in
-                world.library.page = .wifi
-                world.wifi.pose(on: true, current: nil, networks: [], namesAllowed: false)
+            Shot(name: "50-connections", scene: .connections),
+            Shot(name: "51-connections-no-location", scene: .connections) { world in
+                world.wifi.pose(on: true, current: nil, networks: [], namesAllowed: false, canAsk: true)
             },
-            Shot(name: "52-wifi-off") { world in
-                world.library.page = .wifi
+            Shot(name: "52-connections-off", scene: .connections) { world in
                 world.wifi.pose(on: false, current: nil, networks: [], namesAllowed: true)
-            },
-            Shot(name: "53-wifi-password", scene: .wifiPassword("Lighthouse 5G")),
-            Shot(name: "54-wifi-problem") { world in
-                world.library.page = .wifi
-                world.wifi.problem = WiFi.couldNotJoin("Studio 5G", secured: true)
-            },
-            Shot(name: "55-bluetooth") { world in
-                world.library.page = .bluetooth
-                world.bluetooth.pose(on: true, devices: Samples.devices, busy: ["AirPods Pro"])
-            },
-            Shot(name: "56-bluetooth-off") { world in
-                world.library.page = .bluetooth
                 world.bluetooth.pose(on: false, devices: [])
             },
-            Shot(name: "57-bluetooth-problem") { world in
-                world.library.page = .bluetooth
+            Shot(name: "53-wifi-password", scene: .wifiPassword("Lighthouse 5G")),
+            Shot(name: "54-connections-problems", scene: .connections) { world in
+                world.wifi.problem = WiFi.couldNotJoin("Studio 5G", secured: true)
                 world.bluetooth.problem = String(localized: "“MX Master 3S” did not answer.")
+            },
+            Shot(name: "55-connections-in-the-window") { world in
+                world.library.page = .overview
+                world.connections.shown = true
             },
 
             Shot(name: "60-new-machine") { world in
@@ -450,6 +444,7 @@ struct AppSnapshots {
                 .environment(world.library)
                 .environment(world.wifi)
                 .environment(world.bluetooth)
+                .environment(world.connections)
                 .defaultAppStorage(world.store)
             // A machine's page hides the toolbar's background, which the app's scene hands to its window but a hosting
             // view in a window of our own does not.
@@ -458,8 +453,11 @@ struct AppSnapshots {
                                      transparentTitleBar: machinePage)
         case .wifiPassword(let network):
             let joining = world.wifi.networks.first { $0.name == network }
-            let view = NavigationStack { WiFiView(joining: joining) }.environment(world.wifi)
-            return try await capture(view, size: CGSize(width: 720, height: 560), scheme: scheme)
+            let view = WiFiView(joining: joining, compact: true).environment(world.wifi).frame(width: 360)
+            return try await capture(view, size: nil, scheme: scheme)
+        case .connections:
+            let view = ConnectionsView().environment(world.wifi).environment(world.bluetooth)
+            return try await capture(view, size: nil, scheme: scheme)
         case .settings(let pane):
             world.store.set(pane.rawValue, forKey: Settings.pane)
             let view = SettingsView().environment(world.library).defaultAppStorage(world.store)

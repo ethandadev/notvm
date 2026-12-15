@@ -40,6 +40,7 @@ private struct Command: Identifiable {
 /// Everything the app can do, a few keystrokes away: ⌘K, type, Return.
 struct CommandPalette: View {
     @Environment(Library.self) private var library
+    @Environment(Connections.self) private var connections: Connections?
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var query = ""
@@ -217,8 +218,8 @@ struct CommandPalette: View {
         app("add", String(localized: "Use an Existing Disk…"), "externaldrive.badge.plus") { library.adding = true }
         app("all", String(localized: "All Machines"), "square.grid.2x2") { library.page = .overview }
         app("installers", String(localized: "Get an Installer"), "arrow.down.circle") { library.page = .installers }
-        app("wifi", String(localized: "Wi-Fi"), "wifi") { library.page = .wifi }
-        app("bluetooth", String(localized: "Bluetooth"), "dot.radiowaves.left.and.right") { library.page = .bluetooth }
+        app("wifi", String(localized: "Wi-Fi"), "wifi") { connections?.shown = true }
+        app("bluetooth", String(localized: "Bluetooth"), "dot.radiowaves.left.and.right") { connections?.shown = true }
         app("settings", String(localized: "Settings…"), "gearshape") { openSettings() }
         app("welcome", String(localized: "Welcome to notvm"), "hand.wave") {
             library.welcoming = true
