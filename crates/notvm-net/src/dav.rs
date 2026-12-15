@@ -272,8 +272,8 @@ impl Share {
                 }
                 // Under another name until it is whole, so that a broken transfer leaves the old file.
                 let mut part = path.clone().into_os_string();
-                part.push(format!(".{}.part", std::process::id()));
-                let written = File::create(&part).and_then(|mut file| io::copy(body, &mut file));
+                part.push(format!(".{}.{}.part", std::process::id(), PARTS.fetch_add(1, Ordering::Relaxed)));
+                let written = write_new(Path::new(&part), body);
                 if let Err(e) = written.and_then(|_| fs::rename(&part, &path)) {
                     let _ = fs::remove_file(&part);
                     return Err(e);
@@ -443,6 +443,17 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// For the names of the files a transfer is written to.
+static PARTS: AtomicU64 = AtomicU64::new(0);
+
+/// Make the file at `path`, which is not there, and put `from` into it. A link in its place, which is not the
+/// folder's own doing, is not followed: it fails, as anything that is there does.
+fn write_new(path: &Path, from: &mut impl Read) -> io::Result<u64> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+    io::copy(from, &mut file)
+}
+
 /// Links are not followed: what they lead to may be outside the folder.
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
     let about = fs::symlink_metadata(from)?;
@@ -592,6 +603,24 @@ mod tests {
         assert!(ask(&dav, &request("LOCK", "/new/d", "", "<x/>")).contains("Lock-Token: <opaquelocktoken:"));
         assert!(ask(&dav, &request("DELETE", "/new", "", "")).starts_with("HTTP/1.1 204"));
         assert!(!dir.join("share/new").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_transfer_is_not_written_through_a_link() {
+        let dir = folder("part");
+        let victim = dir.join("secret");
+        let part = dir.join("share/a.part");
+        std::os::unix::fs::symlink(&victim, &part).unwrap();
+        assert!(write_new(&part, &mut "overwritten".as_bytes()).is_err());
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "outside");
+        // Nor over a file that is there.
+        let there = dir.join("share/a file.txt");
+        assert!(write_new(&there, &mut "x".as_bytes()).is_err());
+        assert_eq!(fs::read_to_string(&there).unwrap(), "0123456789");
+        let fresh = dir.join("share/fresh.part");
+        assert_eq!(write_new(&fresh, &mut "hello".as_bytes()).unwrap(), 5);
+        assert_eq!(fs::read_to_string(&fresh).unwrap(), "hello");
         fs::remove_dir_all(dir).unwrap();
     }
 
