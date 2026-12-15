@@ -8,6 +8,9 @@
 
 mod ipp;
 mod raster;
+mod sink;
+
+pub use sink::{document_kind, Choice, Saver, PDF_PRINTER};
 
 use crate::dav::{line, Body};
 use ipp::{Answer, Request, Value, JOB, PRINTER};
@@ -61,6 +64,14 @@ pub trait Spool: Send + Sync {
     fn printers(&self) -> Vec<String>;
     /// Print the file, a PDF or a JPEG, which is removed afterwards.
     fn print(&self, ticket: &Ticket, document: &Path) -> Result<(), String>;
+    /// The name of the printer at `/ipp/print`.
+    fn default_name(&self) -> String {
+        "Mac".into()
+    }
+    /// What to tell the guest about the printer called `name`.
+    fn describe(&self, name: &str) -> String {
+        format!("{name} (the Mac's printer)")
+    }
 }
 
 /// `lp` and `lpstat`.
@@ -416,14 +427,15 @@ impl Served {
         if size > MOST {
             return Err((0x0408, "the document is larger than 256 MB".into()));
         }
-        // Told by what it begins with, whatever it is said to be: the Mac would take other things, as they come.
+        // Told by what it begins with, whatever it is said to be: the Mac would take other things, as they come. Nothing
+        // that is not a PDF, a JPEG or raster that becomes a PDF goes any further.
         let mut start = [0; 12];
         let mut file = File::open(&held.0).map_err(failed)?;
-        let _ = file.read(&mut start).map_err(failed)?;
-        if start.starts_with(b"%PDF-") || start.starts_with(&[0xff, 0xd8, 0xff]) {
+        let read = file.read(&mut start).map_err(failed)?;
+        if document_kind(&start[..read]).is_some() {
             return self.spool.print(ticket, &held.0).map_err(|e| (0x0500, e));
         }
-        if &start != b"RaS2PwgRaste" {
+        if read < 12 || &start != b"RaS2PwgRaste" {
             return Err((0x040a, "not a PDF, a JPEG or PWG raster".into()));
         }
         let (pdf, out) = temporary().map_err(failed)?;
@@ -479,13 +491,13 @@ impl Served {
         }
         let mut add = |name: &str, values: &[Value]| answer.add(name, values);
         let words = |list: &[&str]| list.iter().map(|w| Keyword(w.to_string())).collect::<Vec<_>>();
-        let name = printer.clone().unwrap_or_else(|| "Mac".into());
+        let name = printer.clone().unwrap_or_else(|| self.spool.default_name());
         let queued = self.jobs.lock().unwrap().iter().filter(|j| j.state < 7).count();
         add("printer-uri-supported", &[Uri(self.uri(printer))]);
         add("uri-security-supported", &words(&["none"]));
         add("uri-authentication-supported", &words(&["none"]));
         add("printer-name", &[Name(name.clone())]);
-        add("printer-info", &[Text(format!("{name} (the Mac's printer)"))]);
+        add("printer-info", &[Text(self.spool.describe(&name))]);
         add("printer-location", &[Text("On the Mac".into())]);
         add("printer-make-and-model", &[Text("notvm Mac printer".into())]);
         add("printer-device-id", &[Text("MFG:notvm;MDL:Mac printer;CMD:PDF,PWGRaster,JPEG;".into())]);

@@ -1,10 +1,242 @@
 #!/bin/sh
-# notvm's helper for Linux: run it in your desktop session. It shares the clipboard with your Mac (text: KDE as it
-# comes, others with wl-clipboard, xclip or xsel; pictures: wl-clipboard or xclip), puts files and folders dropped on
-# the machine's window into Downloads, sends the Mac what you put into the "To Mac" folder on the desktop, and shows
-# its notifications on the Mac. It needs curl.
+# notvm's helper for Linux. It shares the clipboard with your Mac (text: KDE as it comes, others with wl-clipboard,
+# xclip or xsel; pictures: wl-clipboard or xclip), puts files and folders dropped on the machine's window into
+# Downloads, sends the Mac what you put into the "To Mac" folder on the desktop, and shows its notifications on the
+# Mac. It needs curl.
+#
+#   curl -s http://@ADDRESS@/linux.sh | sh              run it now, in this terminal; Ctrl-C stops it
+#   curl -s http://@ADDRESS@/linux.sh | sh -s install    keep it: it then starts with your desktop session
+#   curl -s http://@ADDRESS@/linux.sh | sh -s uninstall  undo `install`, leaving nothing behind
+#
+# `install` adds only these, all in your home folder, and `uninstall` removes exactly these:
+#   ~/.local/share/notvm/helper.sh                       a copy of this script
+#   ~/.config/autostart/notvm-helper.desktop             starts it with the desktop session
+#   ~/.config/systemd/user/notvm-helper.service          the same, and starts it again if it stops
+# If the machine was started with printing on, `install` also adds a printer called Mac (a PDF saved on the Mac and
+# opened in Preview, or a printer of the Mac's, as the machine's printing was set up), with lpadmin; `uninstall` removes
+# it again. Add --dry-run to see what a mode would do without doing it, --no-start to leave out starting or stopping
+# anything, and --no-printer to leave the printer alone.
 base=http://@ADDRESS@
-tab=$(printf '\t')
+mode=run
+dry=
+nostart=
+noprinter=
+for word in "$@"; do
+    case $word in
+    run | install | uninstall) mode=$word ;;
+    --dry-run) dry=1 ;;
+    --no-start) nostart=1 ;;
+    --no-printer) noprinter=1 ;;
+    *) echo "notvm: unknown word: $word (install, uninstall, --dry-run, --no-start, --no-printer)" >&2; exit 2 ;;
+    esac
+done
+
+# Where `install` puts things.
+data=${XDG_DATA_HOME:-$HOME/.local/share}/notvm
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+installed=$data/helper.sh
+autostart=$config/autostart/notvm-helper.desktop
+unit=$config/systemd/user/notvm-helper.service
+# The printer: its name here, the note that it was `install` that made it, and where the Mac offers it.
+printer=Mac
+marker=$data/printer
+gateway=${base#http://}
+gateway=${gateway%:*}
+lock=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/notvm-helper-$(id -u)
+
+# Do what the arguments say, or with --dry-run only say it.
+act() {
+    if [ -n "$dry" ]; then echo "notvm: would run: $*"; else "$@"; fi
+}
+
+# Write standard input to file $1.
+put_file() {
+    if [ -n "$dry" ]; then
+        echo "notvm: would write $1:"
+        sed 's/^/    /'
+    else
+        mkdir -p "$(dirname "$1")" && cat >"$1.new" && mv "$1.new" "$1"
+    fi
+}
+
+# The text of the autostart entry and of the service, for the copy at $1. A % means something in both.
+desktop_text() {
+    path=$(printf %s "$1" | sed 's/%/%%/g')
+    cat <<TEXT
+[Desktop Entry]
+Type=Application
+Name=notvm helper
+Comment=Shares the clipboard and files with the Mac that runs this machine
+Exec=/bin/sh "$path"
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+TEXT
+}
+
+unit_text() {
+    path=$(printf %s "$1" | sed 's/%/%%/g')
+    cat <<TEXT
+[Unit]
+Description=notvm: shares the clipboard and files with the Mac
+After=graphical-session.target
+PartOf=graphical-session.target
+ConditionEnvironment=|WAYLAND_DISPLAY
+ConditionEnvironment=|DISPLAY
+
+[Service]
+ExecStart=/bin/sh "$path"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
+TEXT
+}
+
+# Whether this user's systemd can be told what to do.
+have_systemd() {
+    command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1
+}
+
+# Remove folder $1 if nothing is in it.
+drop_empty() {
+    [ -d "$1" ] || return 0
+    if [ -n "$dry" ]; then echo "notvm: would remove $1 if it is empty"; else rmdir "$1" 2>/dev/null; fi
+    return 0
+}
+
+# Add the Mac's printer, if the Mac offers one: its printing server answers a plain request in its own way.
+add_printer() {
+    uri=ipp://$gateway:631/ipp/print
+    if [ -n "$dry" ]; then
+        echo "notvm: would add the printer $printer at $uri, if the Mac is offering one"
+        return 0
+    fi
+    kind=$(curl -s -m 3 -o /dev/null -w '%{content_type}' "http://$gateway:631/" 2>/dev/null)
+    case $kind in
+    application/ipp*) ;;
+    *)
+        echo "notvm: no printer added: the Mac is not offering one (turn printing on for this machine)"
+        return 0
+        ;;
+    esac
+    if ! command -v lpadmin >/dev/null; then
+        echo "notvm: no printer added: lpadmin (CUPS) is not here. The address is $uri"
+        return 0
+    fi
+    if [ ! -e "$marker" ] && lpstat -p "$printer" >/dev/null 2>&1; then
+        echo "notvm: a printer called $printer is already here, and is left as it is"
+        return 0
+    fi
+    if lpadmin -p "$printer" -E -v "$uri" -m everywhere -D 'Mac (notvm)' 2>/dev/null ||
+        { command -v sudo >/dev/null && sudo -n lpadmin -p "$printer" -E -v "$uri" -m everywhere -D 'Mac (notvm)' 2>/dev/null; }; then
+        mkdir -p "$data" && echo "$printer" >"$marker"
+        echo "notvm: added the printer $printer"
+    else
+        echo "notvm: could not add the printer. As an administrator: lpadmin -p $printer -E -v $uri -m everywhere"
+    fi
+}
+
+# Remove the printer if it was `install` that added it.
+drop_printer() {
+    [ -e "$marker" ] || return 0
+    name=$(cat "$marker")
+    if [ -n "$dry" ]; then
+        echo "notvm: would remove the printer $name"
+        return 0
+    fi
+    case $name in -* | '') name=$printer ;; esac
+    lpadmin -x "$name" 2>/dev/null || { command -v sudo >/dev/null && sudo -n lpadmin -x "$name" 2>/dev/null; } ||
+        echo "notvm: could not remove the printer $name. As an administrator: lpadmin -x $name"
+    rm -f "$marker"
+}
+
+# Stop a helper that is running, whoever started it.
+stop_running() {
+    other=$(cat "$lock/pid" 2>/dev/null)
+    if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+        act kill "$other"
+    fi
+}
+
+case $mode in
+install)
+    if [ -n "$dry" ]; then
+        echo "notvm: would fetch a copy of the script to $installed"
+    else
+        mkdir -p "$data" || exit 1
+        # Run from a file, copy it; run from a pipe, ask for it again.
+        case $0 in
+        */* | *.sh) [ -f "$0" ] && cp "$0" "$installed.new" ;;
+        *) curl -fsS "$base/linux.sh" -o "$installed.new" ;;
+        esac
+        if ! head -n 1 "$installed.new" 2>/dev/null | grep -q '^#!/bin/sh'; then
+            rm -f "$installed.new"
+            echo "notvm: could not get a copy of the script" >&2
+            exit 1
+        fi
+        mv "$installed.new" "$installed"
+    fi
+    desktop_text "$installed" | put_file "$autostart"
+    unit_text "$installed" | put_file "$unit"
+    if [ -z "$nostart" ]; then
+        if have_systemd; then
+            act systemctl --user daemon-reload
+            act systemctl --user enable notvm-helper.service
+        fi
+        # The service starts with the next session; this starts it now. Two never run at once.
+        if [ -n "$dry" ]; then
+            echo "notvm: would start it now"
+        else
+            nohup /bin/sh "$installed" >/dev/null 2>&1 &
+        fi
+    fi
+    if [ -z "$noprinter" ]; then add_printer; fi
+    echo "notvm: installed. To undo it: curl -s $base/linux.sh | sh -s uninstall"
+    exit 0
+    ;;
+uninstall)
+    if [ -z "$nostart" ]; then
+        if have_systemd; then
+            act systemctl --user disable --now notvm-helper.service
+        fi
+        stop_running
+    fi
+    if [ -z "$noprinter" ]; then drop_printer; fi
+    for file in "$autostart" "$unit" "$installed"; do
+        if [ -e "$file" ]; then act rm -f "$file"; fi
+    done
+    if [ -z "$nostart" ] && have_systemd; then act systemctl --user daemon-reload; fi
+    # Folders it made, if nothing of yours is in them.
+    drop_empty "$data"
+    drop_empty "$config/systemd/user"
+    drop_empty "$config/systemd"
+    drop_empty "$config/autostart"
+    if [ -z "$XDG_DATA_HOME" ]; then
+        drop_empty "$HOME/.local/share"
+        drop_empty "$HOME/.local"
+    fi
+    desktop=$(xdg-user-dir DESKTOP 2>/dev/null)
+    outbox="${desktop:-$HOME/Desktop}/To Mac"
+    drop_empty "$outbox/Sent"
+    drop_empty "$outbox"
+    echo "notvm: uninstalled. Files in Downloads and in the To Mac folder, if it has any, are yours and stay."
+    exit 0
+    ;;
+esac
+
+# Running, which one does at a time.
+if ! mkdir "$lock" 2>/dev/null; then
+    other=$(cat "$lock/pid" 2>/dev/null)
+    if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+        echo "notvm: already running"
+        exit 0
+    fi
+    rm -rf "$lock"
+    mkdir "$lock" || exit 1
+fi
+echo $$ >"$lock/pid"
 # KDE's own clipboard service needs nothing installed.
 if command -v qdbus6 >/dev/null && qdbus6 org.kde.klipper /klipper >/dev/null 2>&1; then
     get() { qdbus6 org.kde.klipper /klipper getClipboardContents 2>/dev/null; }
@@ -38,7 +270,7 @@ else
     show() { cat >/dev/null; }
 fi
 scratch=$(mktemp -d) || exit 1
-trap 'rm -rf "$scratch"' EXIT
+trap 'rm -rf "$scratch" "$lock"' EXIT
 downloads=$(xdg-user-dir DOWNLOAD 2>/dev/null)
 desktop=$(xdg-user-dir DESKTOP 2>/dev/null)
 downloads=${downloads:-$HOME/Downloads}
@@ -90,21 +322,41 @@ fi
 
 echo "notvm: sharing with your Mac. Put files for the Mac in: $outbox"
 echo "notvm: Ctrl-C stops it."
-# What is already here is not sent, so starting this never replaces what the Mac has copied.
-last=$(get)
+# What is already here is not sent, so starting this never replaces what the Mac has copied. The text last known to be
+# on both sides is kept in a file, which this and the loop that follows the Mac both go by.
+printf %s "$(get)" >"$scratch/last"
 picture >"$scratch/here.png"
 pictured=$(cksum <"$scratch/here.png")
+
+# The Mac's text, as it is copied: each request is held until the Mac's clipboard changes, or for 25 seconds, and says
+# where its count is, which is what the next one asks from.
+follow() {
+    since=none
+    while :; do
+        code=$(ask -m 40 -H "X-Since: $since" -H 'X-Wait: 25' -D "$scratch/head" -o "$scratch/mac.txt" -w '%{http_code}' "$base/clipboard")
+        count=$(sed -n 's/^[Xx]-[Cc]hange: *//p' "$scratch/head" 2>/dev/null | tr -d '\r\n')
+        if [ "$code" = 200 ] || [ "$code" = 204 ]; then
+            mac=$(cat "$scratch/mac.txt")
+            if [ "$code" = 200 ] && [ -n "$mac" ] && [ "$mac" != "$(cat "$scratch/last")" ]; then
+                printf %s "$mac" | put
+                printf %s "$mac" >"$scratch/last"
+            fi
+            [ -n "$count" ] && since=$count && continue
+        fi
+        # Not answered, or by one that does not hold requests: not faster than once a second.
+        sleep 1
+    done
+}
+follow &
+follower=$!
+trap 'kill "$follower" 2>/dev/null; rm -rf "$scratch" "$lock"' EXIT
+trap 'exit 0' INT TERM HUP
 since=none
 while :; do
-    mac=$(ask "$base/clipboard")
-    if [ -n "$mac" ] && [ "$mac" != "$last" ]; then
-        printf %s "$mac" | put
-        last=$mac
-    else
-        here=$(get)
-        if [ -n "$here" ] && [ "$here" != "$last" ]; then
-            printf %s "$here" | ask --data-binary @- "$base/clipboard" >/dev/null && last=$here
-        fi
+    last=$(cat "$scratch/last")
+    here=$(get)
+    if [ -n "$here" ] && [ "$here" != "$last" ]; then
+        printf %s "$here" | ask --data-binary @- "$base/clipboard" >/dev/null && printf %s "$here" >"$scratch/last"
     fi
 
     # A picture the Mac copied since the last one is shown here; one copied here goes to the Mac. The Mac's count of
