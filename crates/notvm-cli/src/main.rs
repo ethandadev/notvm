@@ -1495,6 +1495,12 @@ impl notvm_display::Input for UsbInput {
         }
     }
 
+    fn push(&self, dx: i8, dy: i8) {
+        if let Some(usb) = &self.0 {
+            usb.push(dx, dy);
+        }
+    }
+
     fn layout(&self) -> notvm_display::Layout {
         self.1
     }

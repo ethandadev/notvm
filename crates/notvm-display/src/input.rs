@@ -31,6 +31,9 @@ pub trait Input {
     }
     /// The pointer's place (0 to [`POINTER_MAX`] across and down the screen), buttons, wheel and sideways wheel.
     fn pointer(&self, _x: u16, _y: u16, _buttons: u8, _wheel: i16, _pan: i16) {}
+    /// Relative motion of a second, plain mouse beside an absolute pointer, which the guest sees as the pointer being
+    /// pushed against an edge of its screen. Nothing happens if the machine has none.
+    fn push(&self, _dx: i8, _dy: i8) {}
     /// The layout the guest reads the keyboard by, for typing text on it.
     fn layout(&self) -> Layout {
         Layout::Us
@@ -49,16 +52,34 @@ const MOST_SCROLL: f64 = 127.0;
 /// How many notches of zoom a pinch that doubles the size on the Mac is worth.
 const PINCH_NOTCHES: f64 = 8.0;
 
+/// How near an edge of the picture, in pixels, the pointer counts as on it.
+const EDGE: f64 = 2.0;
+
 /// Where on the picture a place in the window is: the picture is scaled to fit and centred, so there may be bars
 /// beside it, and a place on a bar counts as the nearest edge.
 pub fn guest_position(window: (f64, f64), picture: (f64, f64), at: (f64, f64)) -> (u16, u16) {
     let scale = (window.0 / picture.0).min(window.1 / picture.1);
     let along = |window: f64, picture: f64, at: f64| {
         let shown = picture * scale;
-        let part = ((at - (window - shown) / 2.0) / shown).clamp(0.0, 1.0);
-        (part * f64::from(POINTER_MAX)).round() as u16
+        // The first pixel is 0 and the last is the far edge, and the pointer within a pixel or two of either
+        // (a Retina pixel is half a point) is on it.
+        let last = (shown - 1.0).max(1.0);
+        let at = at - (window - shown) / 2.0;
+        if at <= EDGE {
+            return 0;
+        }
+        if at >= last - EDGE {
+            return POINTER_MAX;
+        }
+        ((at / last).clamp(0.0, 1.0) * f64::from(POINTER_MAX)).round() as u16
     };
     (along(window.0, picture.0, at.0), along(window.1, picture.1, at.1))
+}
+
+/// The part of a motion that pushes outward against the edge of the screen the pointer is on, if any.
+fn edge_push((x, y): (u16, u16), (dx, dy): (f64, f64)) -> (f64, f64) {
+    let push = |at: u16, d: f64| if (at == 0 && d < 0.0) || (at == POINTER_MAX && d > 0.0) { d } else { 0.0 };
+    (push(x, dx), push(y, dy))
 }
 
 /// What the window has to do after a key press.
@@ -308,16 +329,36 @@ impl<I: Input> Translator<I> {
     }
 
     pub fn motion(&mut self, dx: f64, dy: f64) {
-        if !self.captured {
+        if self.sink.absolute() {
+            // The guest's pointer is where the Mac's is, and an edge of the screen stops it there. The Mac's pointer
+            // goes on pushing, which the guest learns of from a second mouse, as many desktops need for their screen
+            // edges and corners.
+            if self.immersive {
+                let (dx, dy) = edge_push(self.position, (dx, dy));
+                self.send_motion(dx, dy, true);
+            }
             return;
         }
-        self.motion = (self.motion.0 + dx, self.motion.1 + dy);
+        if self.captured {
+            self.send_motion(dx, dy, false);
+        }
+    }
+
+    /// Tell the guest of motion, in steps of whole units, through the mouse or the one beside the tablet.
+    fn send_motion(&mut self, dx: f64, dy: f64, beside_tablet: bool) {
+        // What was left over of a motion that has stopped is of no use to the next one.
+        let keep = |left: f64, d: f64| if beside_tablet && d == 0.0 { 0.0 } else { left + d };
+        self.motion = (keep(self.motion.0, dx), keep(self.motion.1, dy));
         let (mut x, mut y) = (self.motion.0.trunc() as i32, self.motion.1.trunc() as i32);
         self.motion = (self.motion.0.fract(), self.motion.1.fract());
         while x != 0 || y != 0 {
-            let (sx, sy) = (x.clamp(-127, 127), y.clamp(-127, 127));
-            self.sink.mouse(sx as i8, sy as i8, self.buttons, 0);
-            (x, y) = (x - sx, y - sy);
+            let (sx, sy) = (x.clamp(-127, 127) as i8, y.clamp(-127, 127) as i8);
+            if beside_tablet {
+                self.sink.push(sx, sy);
+            } else {
+                self.sink.mouse(sx, sy, self.buttons, 0);
+            }
+            (x, y) = (x - i32::from(sx), y - i32::from(sy));
         }
     }
 
@@ -757,10 +798,116 @@ mod tests {
     #[test]
     fn places_in_the_window_are_places_on_the_picture() {
         let middle = guest_position((800.0, 600.0), (1600.0, 1200.0), (400.0, 300.0));
-        assert_eq!(middle, (16384, 16384));
+        assert_eq!(middle, (16404, 16411));
         // A window wider than the picture has bars at the sides.
         assert_eq!(guest_position((1000.0, 500.0), (500.0, 500.0), (250.0, 0.0)), (0, 0));
         assert_eq!(guest_position((1000.0, 500.0), (500.0, 500.0), (100.0, 600.0)), (0, POINTER_MAX));
-        assert_eq!(guest_position((1000.0, 500.0), (500.0, 500.0), (750.0, 250.0)), (POINTER_MAX, 16384));
+        assert_eq!(guest_position((1000.0, 500.0), (500.0, 500.0), (750.0, 250.0)), (POINTER_MAX, 16416));
+    }
+
+    #[test]
+    fn the_first_and_last_pixel_are_exactly_the_ends() {
+        // A 1920 by 1080 picture in a window of the same size.
+        let at = |x, y| guest_position((1920.0, 1080.0), (1920.0, 1080.0), (x, y));
+        assert_eq!(at(0.0, 0.0), (0, 0));
+        assert_eq!(at(1919.0, 1079.0), (POINTER_MAX, POINTER_MAX));
+        assert_eq!(at(1919.5, 1079.9), (POINTER_MAX, POINTER_MAX));
+        // The Retina pixel next to the last still counts as the last.
+        assert_eq!(at(1918.0, 1078.0), (POINTER_MAX, POINTER_MAX));
+        assert_eq!(at(1.0, 1.0), (0, 0));
+        // Past the window it stays on the edge; a little in is not.
+        assert_eq!(at(-30.0, 5000.0), (0, POINTER_MAX));
+        let (x, y) = at(10.0, 10.0);
+        assert!(x > 0 && y > 0);
+        let (x, _) = at(1909.0, 500.0);
+        assert!(x < POINTER_MAX);
+        // Steps stay in order across the picture.
+        let mut last = 0;
+        for i in 0..1920 {
+            let (x, _) = at(f64::from(i), 0.0);
+            assert!(x >= last);
+            last = x;
+        }
+        // A picture of one pixel does not divide by nothing.
+        assert_eq!(guest_position((1.0, 1.0), (1.0, 1.0), (0.0, 0.0)), (0, 0));
+    }
+
+    /// A tablet with a plain mouse beside it.
+    struct Pair<'a>(&'a Log);
+
+    impl Input for Pair<'_> {
+        fn key(&self, _: u8, _: bool) {}
+        fn mouse(&self, _: i8, _: i8, _: u8, _: i16) {
+            panic!("the mouse beside a tablet is pushed, not moved");
+        }
+        fn absolute(&self) -> bool {
+            true
+        }
+        fn pointer(&self, x: u16, y: u16, _: u8, _: i16, _: i16) {
+            self.0 .0.borrow_mut().push(format!("at {x} {y}"));
+        }
+        fn push(&self, dx: i8, dy: i8) {
+            self.0 .0.borrow_mut().push(format!("push {dx} {dy}"));
+        }
+        fn type_keys(&self, _: Vec<Stroke>) {}
+    }
+
+    #[test]
+    fn only_motion_into_the_edge_the_pointer_is_on_pushes() {
+        assert_eq!(edge_push((0, 100), (-5.0, 3.0)), (-5.0, 0.0));
+        assert_eq!(edge_push((POINTER_MAX, POINTER_MAX), (5.0, 3.0)), (5.0, 3.0));
+        assert_eq!(edge_push((POINTER_MAX, 0), (-5.0, -3.0)), (0.0, -3.0));
+        assert_eq!(edge_push((0, 100), (5.0, 3.0)), (0.0, 0.0));
+        assert_eq!(edge_push((100, 200), (-9.0, 9.0)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn pushing_an_edge_in_immersive_mode_moves_the_mouse_beside_the_tablet() {
+        let log = Log::default();
+        let mut t = Translator::new(Pair(&log));
+        t.set_immersive(true);
+        t.moved((0, 500));
+        taken(&log);
+        t.motion(-4.0, 7.0);
+        t.motion(-2.5, 0.0);
+        t.motion(3.0, 0.0);
+        assert_eq!(taken(&log), ["push -4 0", "push -2 0"]);
+        // The half left over is not carried to a push far from now.
+        t.moved((20, 500));
+        t.motion(-1.0, 0.0);
+        t.moved((0, 500));
+        taken(&log);
+        t.motion(-0.6, 0.0);
+        assert_eq!(taken(&log), Vec::<String>::new());
+        // A long push is sent in steps a mouse report holds.
+        t.motion(-300.0, 0.0);
+        assert_eq!(taken(&log), ["push -127 0", "push -127 0", "push -46 0"]);
+    }
+
+    #[test]
+    fn nothing_is_pushed_in_the_middle_of_the_screen_or_outside_immersive_mode() {
+        let log = Log::default();
+        let mut t = Translator::new(Pair(&log));
+        t.moved((0, 0));
+        taken(&log);
+        t.motion(-10.0, -10.0);
+        assert_eq!(taken(&log), Vec::<String>::new(), "not immersive");
+        t.set_immersive(true);
+        t.moved((16000, 16000));
+        taken(&log);
+        t.motion(-10.0, 10.0);
+        assert_eq!(taken(&log), Vec::<String>::new(), "in the middle");
+        t.moved((POINTER_MAX, 16000));
+        taken(&log);
+        t.motion(10.0, 10.0);
+        assert_eq!(taken(&log), ["push 10 0"]);
+        // A tablet alone is never given a push.
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        t.set_immersive(true);
+        t.moved((0, 0));
+        taken(&log);
+        t.motion(-5.0, -5.0);
+        assert_eq!(taken(&log), Vec::<String>::new());
     }
 }
