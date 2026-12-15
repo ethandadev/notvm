@@ -240,6 +240,16 @@ on top of another disk without changing it.
 `img convert` turns a disk from one format into the other, and `img info` describes it. The disk underneath must not
 be written to afterwards (running it counts); notvm refuses to open an image whose base has changed.
 
+A `.ndisk` is at most 2 TiB. Its table of clusters (128 KiB for every GiB) is read into memory whole when the image
+is opened, not allocated as it is used, so a larger limit would cost a machine gigabytes of memory before it starts.
+
+An image names the disk underneath it either beside itself or by a whole path, which is what `img create` and the
+app's snapshots write for a disk in another folder. A `.ndisk` from someone else can therefore name any file of the
+Mac as its lower layer, and the guest would read that file as disk contents. Only a file whose size and time of last
+change are exactly the ones the image recorded is accepted, which someone who has not seen the file cannot know, but
+that is the whole protection: only open `.ndisk` images you made or trust. Names that climb out of the image's
+folder (`..`) are refused.
+
 `--second-disk <raw or .ndisk image>` adds a second NVMe drive, of the same make as the first with a neighbouring
 serial number, as a laptop with two M.2 slots has. Its size is the image's (make one with `img create … --size <GB>`),
 and it is always written to, so it cannot go with `--disposable`.
