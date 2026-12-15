@@ -46,6 +46,20 @@ enum Control {
         ask(disk, "status", within: milliseconds).flatMap(Status.init)
     }
 
+    /// Where the sockets may be, in the order notvm looks (`directory` in `crates/notvm-cli/src/control.rs`): /tmp, whose
+    /// folder anyone could have made before us, and then the folder of this user's caches that nobody else can enter.
+    static func socketFolders(user: uid_t = getuid(), caches: String? = userCacheFolder()) -> [String] {
+        ["/tmp/notvm-\(user)"] + (caches.map { [($0 as NSString).appendingPathComponent("notvm")] } ?? [])
+    }
+
+    /// The system's folder for this user's caches, as `confstr` gives it.
+    static func userCacheFolder() -> String? {
+        var found = [CChar](repeating: 0, count: 1024)
+        let length = confstr(_CS_DARWIN_USER_CACHE_DIR, &found, found.count)
+        guard length > 1, length <= found.count else { return nil }
+        return String(cString: found)
+    }
+
     /// Whether the folder is ours and ours alone, as notvm makes it. Anyone may make folders in /tmp, and what is
     /// sent to a machine can be private: the clipboard is typed into it through here.
     static func isPrivate(_ folder: String) -> Bool {
@@ -58,8 +72,7 @@ enum Control {
     static func ask(_ disk: String, _ request: String, within milliseconds: Int32 = 200) -> String? {
         guard let real = realpath(disk, nil) else { return nil }
         defer { free(real) }
-        let folder = "/tmp/notvm-\(getuid())"
-        guard isPrivate(folder) else { return nil }
+        guard let folder = socketFolders().first(where: isPrivate) else { return nil }
         let path = folder + "/" + socketName(String(cString: real))
 
         var address = sockaddr_un()

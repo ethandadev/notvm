@@ -912,3 +912,18 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     Library.prepare(open, tighten: true)
     #expect(try mode(open) == 0o700)
 }
+
+@Test func theSocketsAreLookedForInTmpAndThenInTheUsersCaches() throws {
+    #expect(Control.socketFolders(user: 501, caches: "/var/folders/ab/c/C/") == ["/tmp/notvm-501", "/var/folders/ab/c/C/notvm"])
+    #expect(Control.socketFolders(user: 501, caches: nil) == ["/tmp/notvm-501"])
+    let caches = try #require(Control.userCacheFolder())
+    #expect(caches.hasPrefix("/") && !Control.socketFolders().isEmpty)
+    // The same test of a folder as notvm makes: ours, and closed to others.
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sockets-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                            attributes: [.posixPermissions: 0o755])
+    #expect(!Control.isPrivate(dir.path))
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+    #expect(Control.isPrivate(dir.path))
+}
