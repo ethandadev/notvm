@@ -1,10 +1,184 @@
 #!/bin/sh
-# notvm's helper for Linux: run it in your desktop session. It shares the clipboard with your Mac (text: KDE as it
-# comes, others with wl-clipboard, xclip or xsel; pictures: wl-clipboard or xclip), puts files and folders dropped on
-# the machine's window into Downloads, sends the Mac what you put into the "To Mac" folder on the desktop, and shows
-# its notifications on the Mac. It needs curl.
+# notvm's helper for Linux. It shares the clipboard with your Mac (text: KDE as it comes, others with wl-clipboard,
+# xclip or xsel; pictures: wl-clipboard or xclip), puts files and folders dropped on the machine's window into
+# Downloads, sends the Mac what you put into the "To Mac" folder on the desktop, and shows its notifications on the
+# Mac. It needs curl.
+#
+#   curl -s http://@ADDRESS@/linux.sh | sh              run it now, in this terminal; Ctrl-C stops it
+#   curl -s http://@ADDRESS@/linux.sh | sh -s install    keep it: it then starts with your desktop session
+#   curl -s http://@ADDRESS@/linux.sh | sh -s uninstall  undo `install`, leaving nothing behind
+#
+# `install` adds only these, all in your home folder, and `uninstall` removes exactly these:
+#   ~/.local/share/notvm/helper.sh                       a copy of this script
+#   ~/.config/autostart/notvm-helper.desktop             starts it with the desktop session
+#   ~/.config/systemd/user/notvm-helper.service          the same, and starts it again if it stops
+# Add --dry-run to see what a mode would do without doing it, --no-start to leave out starting or stopping anything.
 base=http://@ADDRESS@
-tab=$(printf '\t')
+mode=run
+dry=
+nostart=
+for word in "$@"; do
+    case $word in
+    run | install | uninstall) mode=$word ;;
+    --dry-run) dry=1 ;;
+    --no-start) nostart=1 ;;
+    *) echo "notvm: unknown word: $word (install, uninstall, --dry-run, --no-start)" >&2; exit 2 ;;
+    esac
+done
+
+# Where `install` puts things.
+data=${XDG_DATA_HOME:-$HOME/.local/share}/notvm
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+installed=$data/helper.sh
+autostart=$config/autostart/notvm-helper.desktop
+unit=$config/systemd/user/notvm-helper.service
+lock=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/notvm-helper-$(id -u)
+
+# Do what the arguments say, or with --dry-run only say it.
+act() {
+    if [ -n "$dry" ]; then echo "notvm: would run: $*"; else "$@"; fi
+}
+
+# Write standard input to file $1.
+put_file() {
+    if [ -n "$dry" ]; then
+        echo "notvm: would write $1:"
+        sed 's/^/    /'
+    else
+        mkdir -p "$(dirname "$1")" && cat >"$1.new" && mv "$1.new" "$1"
+    fi
+}
+
+# The text of the autostart entry and of the service, for the copy at $1. A % means something in both.
+desktop_text() {
+    path=$(printf %s "$1" | sed 's/%/%%/g')
+    cat <<TEXT
+[Desktop Entry]
+Type=Application
+Name=notvm helper
+Comment=Shares the clipboard and files with the Mac that runs this machine
+Exec=/bin/sh "$path"
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+TEXT
+}
+
+unit_text() {
+    path=$(printf %s "$1" | sed 's/%/%%/g')
+    cat <<TEXT
+[Unit]
+Description=notvm: shares the clipboard and files with the Mac
+After=graphical-session.target
+PartOf=graphical-session.target
+ConditionEnvironment=|WAYLAND_DISPLAY
+ConditionEnvironment=|DISPLAY
+
+[Service]
+ExecStart=/bin/sh "$path"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
+TEXT
+}
+
+# Whether this user's systemd can be told what to do.
+have_systemd() {
+    command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1
+}
+
+# Remove folder $1 if nothing is in it.
+drop_empty() {
+    [ -d "$1" ] || return 0
+    if [ -n "$dry" ]; then echo "notvm: would remove $1 if it is empty"; else rmdir "$1" 2>/dev/null; fi
+    return 0
+}
+
+# Stop a helper that is running, whoever started it.
+stop_running() {
+    other=$(cat "$lock/pid" 2>/dev/null)
+    if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+        act kill "$other"
+    fi
+}
+
+case $mode in
+install)
+    if [ -n "$dry" ]; then
+        echo "notvm: would fetch a copy of the script to $installed"
+    else
+        mkdir -p "$data" || exit 1
+        # Run from a file, copy it; run from a pipe, ask for it again.
+        case $0 in
+        */* | *.sh) [ -f "$0" ] && cp "$0" "$installed.new" ;;
+        *) curl -fsS "$base/linux.sh" -o "$installed.new" ;;
+        esac
+        if ! head -n 1 "$installed.new" 2>/dev/null | grep -q '^#!/bin/sh'; then
+            rm -f "$installed.new"
+            echo "notvm: could not get a copy of the script" >&2
+            exit 1
+        fi
+        mv "$installed.new" "$installed"
+    fi
+    desktop_text "$installed" | put_file "$autostart"
+    unit_text "$installed" | put_file "$unit"
+    if [ -z "$nostart" ]; then
+        if have_systemd; then
+            act systemctl --user daemon-reload
+            act systemctl --user enable notvm-helper.service
+        fi
+        # The service starts with the next session; this starts it now. Two never run at once.
+        if [ -n "$dry" ]; then
+            echo "notvm: would start it now"
+        else
+            nohup /bin/sh "$installed" >/dev/null 2>&1 &
+        fi
+    fi
+    echo "notvm: installed. To undo it: curl -s $base/linux.sh | sh -s uninstall"
+    exit 0
+    ;;
+uninstall)
+    if [ -z "$nostart" ]; then
+        if have_systemd; then
+            act systemctl --user disable --now notvm-helper.service
+        fi
+        stop_running
+    fi
+    for file in "$autostart" "$unit" "$installed"; do
+        if [ -e "$file" ]; then act rm -f "$file"; fi
+    done
+    if [ -z "$nostart" ] && have_systemd; then act systemctl --user daemon-reload; fi
+    # Folders it made, if nothing of yours is in them.
+    drop_empty "$data"
+    drop_empty "$config/systemd/user"
+    drop_empty "$config/systemd"
+    drop_empty "$config/autostart"
+    if [ -z "$XDG_DATA_HOME" ]; then
+        drop_empty "$HOME/.local/share"
+        drop_empty "$HOME/.local"
+    fi
+    desktop=$(xdg-user-dir DESKTOP 2>/dev/null)
+    outbox="${desktop:-$HOME/Desktop}/To Mac"
+    drop_empty "$outbox/Sent"
+    drop_empty "$outbox"
+    echo "notvm: uninstalled. Files in Downloads and in the To Mac folder, if it has any, are yours and stay."
+    exit 0
+    ;;
+esac
+
+# Running, which one does at a time.
+if ! mkdir "$lock" 2>/dev/null; then
+    other=$(cat "$lock/pid" 2>/dev/null)
+    if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+        echo "notvm: already running"
+        exit 0
+    fi
+    rm -rf "$lock"
+    mkdir "$lock" || exit 1
+fi
+echo $$ >"$lock/pid"
 # KDE's own clipboard service needs nothing installed.
 if command -v qdbus6 >/dev/null && qdbus6 org.kde.klipper /klipper >/dev/null 2>&1; then
     get() { qdbus6 org.kde.klipper /klipper getClipboardContents 2>/dev/null; }
@@ -38,7 +212,7 @@ else
     show() { cat >/dev/null; }
 fi
 scratch=$(mktemp -d) || exit 1
-trap 'rm -rf "$scratch"' EXIT
+trap 'rm -rf "$scratch" "$lock"' EXIT
 downloads=$(xdg-user-dir DOWNLOAD 2>/dev/null)
 desktop=$(xdg-user-dir DESKTOP 2>/dev/null)
 downloads=${downloads:-$HOME/Downloads}

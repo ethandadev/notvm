@@ -595,6 +595,9 @@ fn from_hex(hex: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+mod scripts;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
