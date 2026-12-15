@@ -49,14 +49,26 @@ const MOST_SCROLL: f64 = 127.0;
 /// How many notches of zoom a pinch that doubles the size on the Mac is worth.
 const PINCH_NOTCHES: f64 = 8.0;
 
+/// How near an edge of the picture, in pixels, the pointer counts as on it.
+const EDGE: f64 = 2.0;
+
 /// Where on the picture a place in the window is: the picture is scaled to fit and centred, so there may be bars
 /// beside it, and a place on a bar counts as the nearest edge.
 pub fn guest_position(window: (f64, f64), picture: (f64, f64), at: (f64, f64)) -> (u16, u16) {
     let scale = (window.0 / picture.0).min(window.1 / picture.1);
     let along = |window: f64, picture: f64, at: f64| {
         let shown = picture * scale;
-        let part = ((at - (window - shown) / 2.0) / shown).clamp(0.0, 1.0);
-        (part * f64::from(POINTER_MAX)).round() as u16
+        // The first pixel is 0 and the last is the far edge, and the pointer within a pixel or two of either
+        // (a Retina pixel is half a point) is on it.
+        let last = (shown - 1.0).max(1.0);
+        let at = at - (window - shown) / 2.0;
+        if at <= EDGE {
+            return 0;
+        }
+        if at >= last - EDGE {
+            return POINTER_MAX;
+        }
+        ((at / last).clamp(0.0, 1.0) * f64::from(POINTER_MAX)).round() as u16
     };
     (along(window.0, picture.0, at.0), along(window.1, picture.1, at.1))
 }
@@ -757,10 +769,37 @@ mod tests {
     #[test]
     fn places_in_the_window_are_places_on_the_picture() {
         let middle = guest_position((800.0, 600.0), (1600.0, 1200.0), (400.0, 300.0));
-        assert_eq!(middle, (16384, 16384));
+        assert_eq!(middle, (16404, 16411));
         // A window wider than the picture has bars at the sides.
         assert_eq!(guest_position((1000.0, 500.0), (500.0, 500.0), (250.0, 0.0)), (0, 0));
         assert_eq!(guest_position((1000.0, 500.0), (500.0, 500.0), (100.0, 600.0)), (0, POINTER_MAX));
-        assert_eq!(guest_position((1000.0, 500.0), (500.0, 500.0), (750.0, 250.0)), (POINTER_MAX, 16384));
+        assert_eq!(guest_position((1000.0, 500.0), (500.0, 500.0), (750.0, 250.0)), (POINTER_MAX, 16416));
+    }
+
+    #[test]
+    fn the_first_and_last_pixel_are_exactly_the_ends() {
+        // A 1920 by 1080 picture in a window of the same size.
+        let at = |x, y| guest_position((1920.0, 1080.0), (1920.0, 1080.0), (x, y));
+        assert_eq!(at(0.0, 0.0), (0, 0));
+        assert_eq!(at(1919.0, 1079.0), (POINTER_MAX, POINTER_MAX));
+        assert_eq!(at(1919.5, 1079.9), (POINTER_MAX, POINTER_MAX));
+        // The Retina pixel next to the last still counts as the last.
+        assert_eq!(at(1918.0, 1078.0), (POINTER_MAX, POINTER_MAX));
+        assert_eq!(at(1.0, 1.0), (0, 0));
+        // Past the window it stays on the edge; a little in is not.
+        assert_eq!(at(-30.0, 5000.0), (0, POINTER_MAX));
+        let (x, y) = at(10.0, 10.0);
+        assert!(x > 0 && y > 0);
+        let (x, _) = at(1909.0, 500.0);
+        assert!(x < POINTER_MAX);
+        // Steps stay in order across the picture.
+        let mut last = 0;
+        for i in 0..1920 {
+            let (x, _) = at(f64::from(i), 0.0);
+            assert!(x >= last);
+            last = x;
+        }
+        // A picture of one pixel does not divide by nothing.
+        assert_eq!(guest_position((1.0, 1.0), (1.0, 1.0), (0.0, 0.0)), (0, 0));
     }
 }
