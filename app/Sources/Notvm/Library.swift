@@ -153,7 +153,7 @@ final class Library {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let directory = environment["NOTVM_LIBRARY"].map { URL(fileURLWithPath: $0) }
             ?? support.appendingPathComponent("notvm")
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        Self.prepare(directory, tighten: environment["NOTVM_LIBRARY"] == nil)
         store = directory.appendingPathComponent("machines.json")
         machineLogs = environment["NOTVM_LIBRARY"] == nil ? Support.logsFolder.appendingPathComponent("machines") : directory
         load()
@@ -172,6 +172,21 @@ final class Library {
         // In every mode: while the app waits for machines to stop before quitting, the run loop is not in the usual one.
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    /// Make the library folder for the person alone: it holds disks, pictures of screens and captures of traffic. One
+    /// that is already there is left as it is, unless it is the app's own (`tighten`), which an earlier version made
+    /// readable by others.
+    nonisolated static func prepare(_ folder: URL, tighten: Bool) {
+        var found = stat()
+        if lstat(folder.path, &found) == 0 {
+            if tighten, found.st_mode & S_IFMT == S_IFDIR, found.st_uid == getuid(), found.st_mode & 0o077 != 0 {
+                chmod(folder.path, 0o700)
+            }
+            return
+        }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
     }
 
     private func load() {

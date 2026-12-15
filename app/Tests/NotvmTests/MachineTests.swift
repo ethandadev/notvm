@@ -895,3 +895,20 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     #expect(Control.isMachineProgram("/x/notvm-mac"))
     #expect(!Control.isMachineProgram("/bin/sleep") && !Control.isMachineProgram("/x/notvm-evil"))
 }
+
+@Test func theLibraryFolderIsMadeForThePersonAlone() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("folder-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    func mode(_ url: URL) throws -> Int { (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int) ?? -1 }
+    let fresh = dir.appendingPathComponent("a/b")
+    Library.prepare(fresh, tighten: false)
+    #expect(try mode(fresh) == 0o700)
+    // One that is there already is somebody's choice, unless it is the app's own.
+    let open = dir.appendingPathComponent("open")
+    try FileManager.default.createDirectory(at: open, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: open.path)
+    Library.prepare(open, tighten: false)
+    #expect(try mode(open) == 0o755)
+    Library.prepare(open, tighten: true)
+    #expect(try mode(open) == 0o700)
+}
