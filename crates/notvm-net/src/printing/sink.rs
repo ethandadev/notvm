@@ -7,6 +7,8 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// The name of the printer that saves to files, as the guest sees it at `/printers/<name>`.
 pub const PDF_PRINTER: &str = "Preview";
@@ -49,16 +51,59 @@ fn stamp() -> String {
     }
 }
 
-/// A virtual printer: each job is saved as a file in a folder, and shown in Preview.
+/// The most a machine may save in one run, so that a guest cannot fill the Mac's disk with print jobs.
+const MOST_BYTES: u64 = 2 << 30;
+/// The most jobs a machine may save in one run.
+const MOST_JOBS: u32 = 200;
+/// How long after Preview was asked to show a job the next one may be: the others are saved all the same.
+const OPEN_EVERY: Duration = Duration::from_secs(5);
+
+/// What a run has saved so far, and when Preview was last asked to show one.
+#[derive(Default)]
+struct Spent {
+    bytes: u64,
+    jobs: u32,
+    opened: Option<Instant>,
+}
+
+/// A virtual printer: each job is saved as a file in a folder, and shown in Preview. A run saves at most
+/// [`MOST_BYTES`] and [`MOST_JOBS`], and has Preview show one job in [`OPEN_EVERY`].
 pub struct Saver {
     folder: PathBuf,
     open: bool,
+    spent: Mutex<Spent>,
+    most: (u64, u32),
+    every: Duration,
 }
 
 impl Saver {
     /// Save into `folder`, which is made when the first job comes. With `open`, Preview shows each one.
     pub fn new(folder: PathBuf, open: bool) -> Saver {
-        Saver { folder, open }
+        Saver { folder, open, spent: Mutex::default(), most: (MOST_BYTES, MOST_JOBS), every: OPEN_EVERY }
+    }
+
+    /// Room for a job of `bytes`, which is taken from what is left, or why there is none.
+    fn reserve(&self, bytes: u64) -> Result<(), String> {
+        let mut spent = self.spent.lock().unwrap();
+        if spent.jobs >= self.most.1 {
+            return Err(format!("{} print jobs have been saved: no more in this run", self.most.1));
+        }
+        if spent.bytes.saturating_add(bytes) > self.most.0 {
+            return Err("the print jobs saved in this run have taken all the room they may".into());
+        }
+        spent.jobs += 1;
+        spent.bytes += bytes;
+        Ok(())
+    }
+
+    /// Whether Preview is to be asked to show a job now, which counts as asking if it is.
+    fn open_due(&self, now: Instant) -> bool {
+        let mut spent = self.spent.lock().unwrap();
+        if spent.opened.is_some_and(|at| now.saturating_duration_since(at) < self.every) {
+            return false;
+        }
+        spent.opened = Some(now);
+        true
     }
 
     /// `~/Documents/notvm Prints/<machine>`, or with `NOTVM_PRINTS` that folder.
@@ -110,14 +155,17 @@ impl Spool for Saver {
         let mut start = [0; 8];
         let read = from.read(&mut start).map_err(|e| e.to_string())?;
         let Some(ending) = document_kind(&start[..read]) else { return Err("not a PDF or a JPEG".into()) };
+        let length = from.metadata().map_err(|e| e.to_string())?.len();
+        self.reserve(length)?;
         let (path, mut file) = self.create(&ticket.title, ending).map_err(|e| e.to_string())?;
-        let copied = File::open(document).and_then(|mut again| io::copy(&mut again, &mut file));
+        // What is copied is no more than what was counted.
+        let copied = File::open(document).and_then(|again| io::copy(&mut again.take(length), &mut file));
         if let Err(e) = copied {
             let _ = fs::remove_file(&path);
             return Err(e.to_string());
         }
         eprintln!("notvm: print job saved as {}", path.display());
-        if self.open {
+        if self.open && self.open_due(Instant::now()) {
             // The path is absolute, so it cannot be taken for an option.
             if let Ok(mut child) = Command::new("/usr/bin/open")
                 .args(["-a", "Preview"])
@@ -280,6 +328,38 @@ mod tests {
         let saved = fs::read(saver.folder().join(names.iter().find(|n| n.ends_with("report.pdf")).unwrap())).unwrap();
         assert_eq!(saved, b"%PDF-1.4 the page");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_run_saves_only_so_many_jobs_and_bytes() {
+        let root = folder("caps");
+        let pdf = document(&root, b"%PDF-1.4 the page");
+        let mut saver = Saver::new(root.join("Prints"), false);
+        saver.most = (u64::MAX, 3);
+        for n in 0..3 {
+            saver.print(&ticket(None, &format!("job {n}")), &pdf).unwrap();
+        }
+        assert!(saver.print(&ticket(None, "one more"), &pdf).is_err());
+        assert_eq!(fs::read_dir(saver.folder()).unwrap().count(), 3);
+
+        let mut saver = Saver::new(root.join("Bytes"), false);
+        saver.most = (40, u32::MAX);
+        saver.print(&ticket(None, "a"), &pdf).unwrap();
+        saver.print(&ticket(None, "b"), &pdf).unwrap();
+        assert!(saver.print(&ticket(None, "c"), &pdf).is_err(), "17 + 17 + 17 is more than 40");
+        assert_eq!(fs::read_dir(saver.folder()).unwrap().count(), 2);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn preview_is_asked_to_show_a_job_only_now_and_then() {
+        let saver = Saver::new(PathBuf::from("/nonexistent"), true);
+        let start = Instant::now();
+        assert!(saver.open_due(start));
+        assert!(!saver.open_due(start + Duration::from_secs(1)));
+        assert!(!saver.open_due(start + Duration::from_millis(4999)));
+        assert!(saver.open_due(start + Duration::from_secs(5)));
+        assert!(!saver.open_due(start + Duration::from_secs(6)));
     }
 
     #[test]
