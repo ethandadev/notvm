@@ -882,3 +882,16 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     await library.follow(link("Base")).value
     #expect(asked.count == 2 && library.problem?.contains("template") == true)
 }
+
+@Test func aProcessThatIsNotOneMachineIsNeverTakenForOne() {
+    // 0 and -1 would be signalled as groups, 1 is launchd, and a negative number is a group too.
+    for pid in [0, 1, -1, -500] { #expect(Control.Status("running \(pid) /tmp/a disk.img") == nil) }
+    #expect(Control.Status("running 2 /tmp/a disk.img")?.pid == 2)
+    #expect(!Control.isMachine(0) && !Control.isMachine(1) && !Control.isMachine(-1))
+    // This test run is a program, but not one that runs machines.
+    #expect(!Control.isMachine(getpid()))
+    #expect(!Control.isMachine(Int32.max))
+    #expect(Control.isMachineProgram("/Applications/notvm.app/Contents/Helpers/notvm"))
+    #expect(Control.isMachineProgram("/x/notvm-mac"))
+    #expect(!Control.isMachineProgram("/bin/sleep") && !Control.isMachineProgram("/x/notvm-evil"))
+}

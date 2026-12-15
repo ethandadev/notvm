@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// The socket every running machine listens on (see `crates/notvm-cli/src/control.rs`). With it the app sees and
@@ -17,12 +18,28 @@ enum Control {
         /// From the answer to `status`: `running <process> <disk>`, or `paused` in place of `running`.
         init?(_ answer: String) {
             let words = answer.split(separator: " ", maxSplits: 2)
-            guard words.count == 3, words[0] == "running" || words[0] == "paused", let pid = Int32(words[1]) else {
+            guard words.count == 3, words[0] == "running" || words[0] == "paused", let pid = Int32(words[1]),
+                  // 0 and -1 are not a process but groups of them, and 1 is launchd: this is only ever one machine.
+                  pid > 1 else {
                 return nil
             }
             self.pid = pid
             paused = words[0] == "paused"
         }
+    }
+
+    /// Whether `path` is where a program that runs machines is: notvm, or notvm-mac for a Mac.
+    static func isMachineProgram(_ path: String) -> Bool {
+        ["notvm", "notvm-mac"].contains((path as NSString).lastPathComponent)
+    }
+
+    /// Whether `pid` is, at this moment, a process that runs machines. A number that a socket gave long ago may have
+    /// gone to something else since, which must not be killed in a machine's place.
+    static func isMachine(_ pid: Int32) -> Bool {
+        guard pid > 1 else { return false }
+        var path = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+        return isMachineProgram(String(cString: path))
     }
 
     static func status(_ disk: String, within milliseconds: Int32 = 200) -> Status? {

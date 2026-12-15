@@ -1278,7 +1278,9 @@ final class Library {
         Task {
             let answer = await Task.detached { Control.ask(disk, request, within: 2000) }.value
             guard answer == nil, running.contains(id) else { return }
-            if request == "stop", let pid = processes[id]?.processIdentifier ?? statuses[id]?.pid {
+            // A pid the socket gave is checked again now, as it may have been given to another program since.
+            let reported = statuses[id].map(\.pid).flatMap { Control.isMachine($0) ? $0 : nil }
+            if request == "stop", let pid = processes[id]?.processIdentifier ?? reported {
                 // Cutting the power has to work on a machine that has hung.
                 kill(pid, SIGKILL)
             } else if inputs[id] != nil {
