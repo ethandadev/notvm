@@ -70,6 +70,7 @@ import Testing
         setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
         setenv("NOTVM_ROOT", dir.path, 1)
         let library = Library()
+        library.schedulesItself = false
         unsetenv("NOTVM_ROOT")
         let disk = dir.appendingPathComponent("disk.img")
         try Data(count: 10).write(to: disk)
@@ -134,5 +135,78 @@ import Testing
         await library.growSafely(machine, toGigabytes: 2)
         #expect(log(of: machine).contains { $0.hasPrefix("save auto-") && $0.hasSuffix("-grow") })
         #expect(DiskSpace(machine.disk)?.size == 2 << 30)
+    }
+
+    @Test func aScheduledSnapshotIsDueOnceTheIntervalHasPassed() {
+        let now = date("2026-12-15 10:00:00")
+        #expect(SnapshotSchedule.isDue(last: nil, now: now, interval: .daily))
+        #expect(!SnapshotSchedule.isDue(last: nil, now: now, interval: .never))
+        #expect(!SnapshotSchedule.isDue(last: now - 3600, now: now, interval: .daily))
+        #expect(SnapshotSchedule.isDue(last: now - 24 * 3600, now: now, interval: .daily))
+        #expect(!SnapshotSchedule.isDue(last: now - 6 * 24 * 3600, now: now, interval: .weekly))
+        #expect(SnapshotSchedule.isDue(last: now - 7 * 24 * 3600, now: now, interval: .weekly))
+        // Only the schedule's own snapshots say when the last was.
+        let names = [AutoSnapshots.name(.scheduled, at: now - 5000), AutoSnapshots.name(.scheduled, at: now - 100),
+                     AutoSnapshots.name(.restore, at: now - 10), "mine"]
+        #expect(SnapshotSchedule.last(in: names) == now - 100)
+        #expect(SnapshotSchedule.last(in: ["mine"]) == nil)
+    }
+
+    @Test func onlyAMachineThatIsOffAndKeepsItsChangesIsSnapshotted() {
+        let machine = Machine(name: "m", system: .linux, disk: "/d.img")
+        #expect(SnapshotSchedule.eligible(machine, running: false, busy: false))
+        #expect(!SnapshotSchedule.eligible(machine, running: true, busy: false))
+        #expect(!SnapshotSchedule.eligible(machine, running: false, busy: true))
+        var other = machine
+        other.disposable = true
+        #expect(!SnapshotSchedule.eligible(other, running: false, busy: false))
+        #expect(!SnapshotSchedule.eligible(Machine(name: "m", system: .macos, disk: "/d.img"), running: false, busy: false))
+    }
+
+    @MainActor @Test func machinesThatAreOffAreSnapshottedOnTheScheduleAndNotBefore() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("scheduled-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            for key in [Settings.scheduledSnapshots, Settings.autoSnapshotsKept] { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        let (library, machine) = try library(in: dir)
+        func saves() -> Int { log(of: machine).filter { $0.hasPrefix("save auto-") && $0.hasSuffix("-scheduled") }.count }
+        let start = date("2026-12-15 10:00:00")
+        UserDefaults.standard.set("never", forKey: Settings.scheduledSnapshots)
+        await library.takeScheduledSnapshots(now: start)
+        #expect(saves() == 0)
+
+        UserDefaults.standard.set("daily", forKey: Settings.scheduledSnapshots)
+        UserDefaults.standard.set(2, forKey: Settings.autoSnapshotsKept)
+        await library.takeScheduledSnapshots(now: start)
+        #expect(saves() == 1 && library.activity[machine.id] == nil)
+        // Not again within the day.
+        await library.takeScheduledSnapshots(now: start + 3600)
+        #expect(saves() == 1)
+        await library.takeScheduledSnapshots(now: start + 25 * 3600)
+        #expect(saves() == 2)
+        // Only the latest two are kept.
+        await library.takeScheduledSnapshots(now: start + 50 * 3600)
+        #expect(saves() == 3)
+        #expect(library.snapshots[machine.id]?.count == 2)
+        #expect(log(of: machine).contains("delete " + AutoSnapshots.name(.scheduled, at: start)))
+    }
+
+    @MainActor @Test func aScheduledSnapshotThatFailsIsNotShownAndIsTriedAgainAnHourOn() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("scheduled-fail-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.scheduledSnapshots) }
+        let (library, machine) = try library(in: dir)
+        UserDefaults.standard.set("daily", forKey: Settings.scheduledSnapshots)
+        try Data().write(to: URL(fileURLWithPath: machine.disk + ".fail"))
+        func tries() -> Int { log(of: machine).filter { $0.hasPrefix("save") }.count }
+        let start = date("2026-12-15 10:00:00")
+        await library.takeScheduledSnapshots(now: start)
+        #expect(tries() == 1 && library.problem == nil)
+        await library.takeScheduledSnapshots(now: start + 600)
+        #expect(tries() == 1)
+        await library.takeScheduledSnapshots(now: start + 3700)
+        #expect(tries() == 2 && library.problem == nil)
     }
 }

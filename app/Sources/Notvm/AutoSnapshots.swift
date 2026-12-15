@@ -94,20 +94,75 @@ extension Library {
     }
 }
 
+/// Taking a snapshot of each machine that is off, now and then. Only of one that is off, or suspended: the disk of a
+/// running machine is not at rest, and its snapshot would hold what a power cut leaves.
+enum SnapshotSchedule {
+    enum Interval: String, CaseIterable, Identifiable {
+        case never, daily, weekly
+        var id: String { rawValue }
+        var seconds: TimeInterval? {
+            switch self {
+            case .never: nil
+            case .daily: 24 * 3600
+            case .weekly: 7 * 24 * 3600
+            }
+        }
+        var title: LocalizedStringKey {
+            switch self {
+            case .never: "Never"
+            case .daily: "Every day"
+            case .weekly: "Every week"
+            }
+        }
+    }
+
+    /// How long after a try that did not work the next is made.
+    static let retryAfter: TimeInterval = 3600
+    /// How often the app looks.
+    static let lookEvery: TimeInterval = 600
+
+    static var interval: Interval {
+        UserDefaults.standard.string(forKey: Settings.scheduledSnapshots).flatMap(Interval.init(rawValue:)) ?? .never
+    }
+
+    /// When the last scheduled snapshot among `names` was made.
+    static func last(in names: [String]) -> Date? {
+        names.compactMap { name in AutoSnapshots.parse(name).flatMap { $0.reason == .scheduled ? $0.date : nil } }.max()
+    }
+
+    /// Whether one is due: none has been made, or the interval has passed since the last.
+    static func isDue(last: Date?, now: Date, interval: Interval) -> Bool {
+        guard let seconds = interval.seconds else { return false }
+        guard let last else { return true }
+        return now.timeIntervalSince(last) >= seconds
+    }
+
+    /// Whether the machine is one to snapshot: its engine does snapshots, it is not made to forget its changes or to be
+    /// used once, and nothing is running or being done to it.
+    static func eligible(_ machine: Machine, running: Bool, busy: Bool) -> Bool {
+        machine.hasControls && !running && !busy && machine.disposable != true && machine.throwaway != true
+    }
+}
+
 /// The settings of the app's own snapshots.
 struct SnapshotSettings: View {
     @AppStorage(Settings.autoSnapshots) private var before = true
     @AppStorage(Settings.autoSnapshotsKept) private var kept = 0
+    @AppStorage(Settings.scheduledSnapshots) private var scheduled = SnapshotSchedule.Interval.never
 
     var body: some View {
         Section {
             Toggle("Take a snapshot before restoring one or making a disk bigger", isOn: $before)
             ValueStepper(title: "Keep the latest", shown: "\(AutoSnapshots.kept)",
                          value: Binding { AutoSnapshots.kept } set: { kept = $0 }, range: 1...AutoSnapshots.mostKept)
+            Picker("Snapshot machines that are off", selection: $scheduled) {
+                ForEach(SnapshotSchedule.Interval.allCases) { Text($0.title).tag($0) }
+            }
         } header: {
             Text("Snapshots")
         } footer: {
-            Text("Snapshots the app takes by itself are named for when and why. Each kind keeps the latest few.")
+            Text("Snapshots the app takes by itself are named for when and why. Each kind keeps the latest few. A "
+                 + "machine that is running is left out of the schedule, as its disk would not be at rest.")
         }
     }
 }

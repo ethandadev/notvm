@@ -1380,6 +1380,43 @@ final class Library {
 
     private func refresh() {
         Task { await poll() }
+        if schedulesItself, Date.now.timeIntervalSince(lastScheduleLook) >= SnapshotSchedule.lookEvery,
+           SnapshotSchedule.interval != .never {
+            Task { await takeScheduledSnapshots() }
+        }
+    }
+
+    /// When the app last looked at which machines are due a snapshot, and when it last tried for each.
+    @ObservationIgnored private var lastScheduleLook = Date.distantPast
+    /// Whether the app looks for itself, every few minutes; tests call `takeScheduledSnapshots` at times of their own.
+    @ObservationIgnored var schedulesItself = true
+    @ObservationIgnored private var scheduleTried: [UUID: Date] = [:]
+
+    /// Take the snapshot each machine that is off is due, if the person asked for them. A try that fails is not shown
+    /// as a problem, as nobody asked at that moment, and is made again an hour on.
+    func takeScheduledSnapshots(now: Date = .now) async {
+        lastScheduleLook = now
+        let interval = SnapshotSchedule.interval
+        guard interval != .never, !stillLife else { return }
+        await firstLook?.value
+        for machine in machines {
+            guard SnapshotSchedule.eligible(machine, running: running.contains(machine.id), busy: busy.contains(machine.id)),
+                  FileManager.default.fileExists(atPath: machine.disk),
+                  scheduleTried[machine.id].map({ now.timeIntervalSince($0) >= SnapshotSchedule.retryAfter }) ?? true
+            else { continue }
+            await loadSnapshots(machine)
+            // Not known, so not done: the list could not be read.
+            guard let names = snapshots[machine.id],
+                  SnapshotSchedule.isDue(last: SnapshotSchedule.last(in: names), now: now, interval: interval) else { continue }
+            scheduleTried[machine.id] = now
+            // Rechecked: a machine may have been started while the list was read.
+            guard !running.contains(machine.id), activity[machine.id] == nil else { continue }
+            activity[machine.id] = String(localized: "Taking a snapshot…")
+            let shown = (problem, problemTitle)
+            if await autoSnapshot(machine, .scheduled, now: now) { scheduleTried[machine.id] = nil }
+            (problem, problemTitle) = shown
+            activity[machine.id] = nil
+        }
     }
 
     /// Ask every machine whether it is running, away from the main thread: one that has hung must not freeze the app.

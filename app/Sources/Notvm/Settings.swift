@@ -21,6 +21,8 @@ enum Settings {
     /// each kind of the app's own snapshots are kept.
     static let autoSnapshots = "snapshotBeforeRisk"
     static let autoSnapshotsKept = "autoSnapshotsKept"
+    /// How often machines that are off are snapshotted: never, daily or weekly. Never until it is chosen.
+    static let scheduledSnapshots = "scheduledSnapshots"
 
     /// What a new machine gets: what was chosen, or what suits this Mac.
     static var newCPUs: Int { chosen(cpus, or: Machine.defaultCPUs, in: 1...ProcessInfo.processInfo.processorCount) }

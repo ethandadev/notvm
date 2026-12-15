@@ -733,6 +733,12 @@
     "Escape" : {
 
     },
+    "Every day" : {
+
+    },
+    "Every week" : {
+
+    },
     "Everything done since it started is thrown away." : {
 
     },
@@ -1212,6 +1218,9 @@
 
     },
     "Networks" : {
+
+    },
+    "Never" : {
 
     },
     "New Linux and Windows machines start with these names. Change them on any machine’s Hardware tab." : {
@@ -1701,10 +1710,10 @@
     "Skip This Version" : {
 
     },
-    "Snapshots" : {
+    "Snapshot machines that are off" : {
 
     },
-    "Snapshots the app takes by itself are named for when and why. Each kind keeps the latest few." : {
+    "Snapshots" : {
 
     },
     "So a long install isn't cut short." : {
@@ -1830,6 +1839,9 @@
 
     },
     "Taking a snapshot first…" : {
+
+    },
+    "Taking a snapshot…" : {
 
     },
     "Taking snapshot…" : {
