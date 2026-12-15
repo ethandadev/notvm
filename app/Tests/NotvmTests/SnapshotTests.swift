@@ -116,6 +116,27 @@ import Testing
         #expect(log(of: machine).contains("restore mine"))
     }
 
+    @MainActor @Test func restoringTheOldestAutoSnapshotDoesNotPruneItFirst() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("auto-keep-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.autoSnapshots) }
+        let (library, machine) = try library(in: dir)
+        UserDefaults.standard.set(true, forKey: Settings.autoSnapshots)
+        UserDefaults.standard.removeObject(forKey: Settings.autoSnapshotsKept)
+        let folder = URL(fileURLWithPath: machine.disk + ".snapshots")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old = (1...3).map { AutoSnapshots.name(.restore, at: date("2025-01-0\($0) 09:00:00")) }
+        for name in old { try Data("x".utf8).write(to: folder.appendingPathComponent(name)) }
+
+        // The oldest is the one to go back to, and the new snapshot would push it past the three kept.
+        await library.snapshot("restore", old[0], of: machine)
+
+        let calls = log(of: machine)
+        #expect(calls.contains("restore \(old[0])"))
+        #expect(!calls.contains("delete \(old[0])"))
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent(old[0]).path))
+    }
+
     @MainActor @Test func aSnapshotThatCannotBeTakenStopsTheRestoreAndTheGrowing() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("auto-fail-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

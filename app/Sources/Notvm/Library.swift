@@ -540,7 +540,7 @@ final class Library {
         default: String(localized: "Taking snapshot…")
         }
         // What is about to be thrown away is kept first, as one of the app's own snapshots, unless that is turned off.
-        if verb == "restore", AutoSnapshots.beforeRisk, !(await autoSnapshot(machine, .restore)) {
+        if verb == "restore", AutoSnapshots.beforeRisk, !(await autoSnapshot(machine, .restore, keeping: name)) {
             activity[machine.id] = nil
             return
         }
