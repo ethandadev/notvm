@@ -129,6 +129,9 @@ struct Inner {
     replugged: Vec<usize>,
 }
 
+/// The port of the mouse beside a tablet.
+const COMPANION: usize = 2;
+
 /// A speed as the port status register has it.
 fn portsc_speed(speed: Speed) -> u32 {
     match speed {
@@ -342,6 +345,8 @@ impl Inner {
                 }
                 (3, _) => true,
                 (0, Some(Attached::Host(_))) => true,
+                // Suspended before a tablet had a mouse beside it: it is there, but nobody has plugged it in.
+                (0, Some(Attached::Hid(_))) if port == COMPANION => false,
                 _ => return Err("the machine was suspended with other USB devices".into()),
             };
             if changed {
@@ -999,6 +1004,18 @@ impl XhciInput {
         self.with_pointer(|d| d.pointer(x, y, buttons, wheel, pan), Kind::Tablet);
     }
 
+    /// Move the plain mouse that sits beside a tablet, which is how the guest hears of the pointer being pushed
+    /// against an edge of its screen. Nothing happens without a tablet, or in a state suspended before there was one.
+    pub fn push(&self, dx: i8, dy: i8) {
+        let mut s = self.0.lock().unwrap();
+        let beside = matches!(&s.devs[1], Some(Attached::Hid(d)) if d.kind == Kind::Tablet);
+        match s.devs[COMPANION].as_mut() {
+            Some(Attached::Hid(d)) if beside && d.kind == Kind::Mouse => d.mouse(dx, dy, 0, 0),
+            _ => return,
+        }
+        s.poll_port(COMPANION);
+    }
+
     /// Whether the pointer is a tablet, which is told where it is, rather than a mouse.
     pub fn absolute(&self) -> bool {
         matches!(&self.0.lock().unwrap().devs[1], Some(Attached::Hid(d)) if d.kind == Kind::Tablet)
@@ -1050,10 +1067,12 @@ impl Xhci {
 }
 
 impl Xhci {
-    /// Give the machine a tablet in place of the mouse, before the guest starts.
+    /// Give the machine a tablet in place of the mouse, before the guest starts, and an ordinary mouse beside it
+    /// (see [`XhciInput::push`]).
     pub fn use_tablet(&mut self) {
         let mut s = self.inner.lock().unwrap();
         s.devs[1] = Some(Attached::Hid(HidDevice::new(Kind::Tablet)));
+        s.devs[COMPANION] = Some(Attached::Hid(HidDevice::new(Kind::Mouse)));
         s.reset();
     }
 
@@ -1441,6 +1460,22 @@ mod tests {
         x.bar_write(0, DB + 4, 4, 1);
         assert_eq!(event(ep0 + 32), (CC_SUCCESS, 0));
         assert_eq!(get(&ram, buf + 64), 0x0100_0680);
+    }
+
+    #[test]
+    fn a_tablet_has_a_plain_mouse_beside_it_that_can_be_pushed() {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 16));
+        let (mut x, input) = Xhci::with_irq(ram, Box::new(|_| {}));
+        // With a mouse of its own, there is nothing beside it.
+        input.push(5, 0);
+        assert!(x.inner.lock().unwrap().devs[COMPANION].is_none());
+        x.use_tablet();
+        input.push(-5, 3);
+        let s = x.inner.lock().unwrap();
+        let Some(Attached::Hid(tablet)) = &s.devs[1] else { panic!("no tablet") };
+        assert!(!tablet.has_report(), "the tablet is told where, not how far");
+        let Some(Attached::Hid(mouse)) = &s.devs[COMPANION] else { panic!("no mouse beside the tablet") };
+        assert!(mouse.kind == Kind::Mouse && mouse.has_report());
     }
 
     /// Linux sends so little data in the TRB itself, others point at it: both must reach the tablet.
