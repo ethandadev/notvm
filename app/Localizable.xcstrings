@@ -450,6 +450,9 @@
     "Command key acts as Control" : {
 
     },
+    "Command palette" : {
+
+    },
     "Connect" : {
 
     },
@@ -474,6 +477,9 @@
     "Control" : {
 
     },
+    "Copies a picture of the screen to the clipboard" : {
+
+    },
     "Copy All" : {
 
     },
@@ -490,6 +496,9 @@
 
     },
     "Copy ssh Command" : {
+
+    },
+    "Copy, in the machine (Command acts as Control)" : {
 
     },
     "Copying %@…" : {
@@ -745,6 +754,9 @@
     "Firmware that comes with notvm" : {
 
     },
+    "Fit This Display" : {
+
+    },
     "Flame" : {
 
     },
@@ -782,6 +794,9 @@
 
     },
     "From the model" : {
+
+    },
+    "Full screen, and back" : {
 
     },
     "GPU" : {
@@ -853,6 +868,9 @@
     "Growing disk…" : {
 
     },
+    "Half of This Display" : {
+
+    },
     "Hardware" : {
 
     },
@@ -875,6 +893,15 @@
 
     },
     "Immersive mode" : {
+
+    },
+    "In a machine's window" : {
+
+    },
+    "In immersive mode" : {
+
+    },
+    "In the app" : {
 
     },
     "In the machine, open %@" : {
@@ -972,6 +999,9 @@
 
     },
     "Keyboard" : {
+
+    },
+    "Keyboard Shortcuts" : {
 
     },
     "Keyboard capture" : {
@@ -1328,6 +1358,9 @@
     "Pause or resume" : {
 
     },
+    "Pause or resume the machine" : {
+
+    },
     "Paused" : {
 
     },
@@ -1518,6 +1551,9 @@
     "Scan" : {
 
     },
+    "Screen Size" : {
+
+    },
     "Search actions and machines" : {
 
     },
@@ -1537,6 +1573,9 @@
 
     },
     "Send Control-Alt-Delete" : {
+
+    },
+    "Sends Control-Alt-Delete" : {
 
     },
     "Serial console (what the system inside printed)" : {
@@ -1641,6 +1680,9 @@
     "Shut down the machine to take, restore or delete snapshots." : {
 
     },
+    "Shut the machine down" : {
+
+    },
     "Skip" : {
 
     },
@@ -1686,6 +1728,9 @@
     "Start it again. If it keeps happening, the crash report says why." : {
 
     },
+    "Start or resume the machine" : {
+
+    },
     "Start the machine, then run the command the Console tab shows." : {
 
     },
@@ -1724,6 +1769,9 @@
 
     },
     "Suspend a machine and everything open in it is kept. Resume it and it's all still there. Try it." : {
+
+    },
+    "Suspend the machine" : {
 
     },
     "Suspended" : {
@@ -1891,6 +1939,9 @@
     "The one the window is on" : {
 
     },
+    "The parts of a machine's page" : {
+
+    },
     "The report could not be made." : {
 
     },
@@ -1942,6 +1993,9 @@
     "This throwaway machine, its disk and everything done in it will be deleted." : {
 
     },
+    "Three Quarters of This Display" : {
+
+    },
     "Three choices. You can change them any time in Settings." : {
 
     },
@@ -1984,6 +2038,12 @@
     "Type into the serial console" : {
 
     },
+    "Type the clipboard into the machine" : {
+
+    },
+    "Types the Mac's clipboard into the machine" : {
+
+    },
     "USB device" : {
 
     },
@@ -2012,6 +2072,9 @@
 
     },
     "Use an Existing Disk…" : {
+
+    },
+    "Use an existing disk" : {
 
     },
     "Use as a template" : {
