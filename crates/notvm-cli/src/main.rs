@@ -1,3 +1,4 @@
+mod completions;
 mod config;
 mod control;
 mod gdb;
@@ -200,6 +201,7 @@ fn print_usage() {
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info ...");
     eprintln!("       notvm ps");
+    eprintln!("       notvm completions zsh|bash|fish");
     eprintln!("       notvm report [<machine or disk>] [options]");
     eprintln!("       notvm --version");
     eprintln!(
@@ -633,6 +635,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("ctl") => control::command(&arguments[1..]),
         Some("img") => img::command(&arguments[1..]),
         Some("report") => report::command(&arguments[1..]),
+        Some("completions") => completions::command(&arguments[1..]),
         Some("--version" | "version") => {
             println!("notvm {}", env!("NOTVM_VERSION"));
             return Ok(());

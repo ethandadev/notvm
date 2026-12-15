@@ -55,6 +55,17 @@ forward = ["2222:22"]
 ./target/release/notvm ctl artifacts/arch-uefi.img replug         # reconnect its network cable
 ```
 
+### Tab completion
+
+`notvm completions zsh|bash|fish` prints a script that completes the commands, the `ctl` requests and the names of the
+machines of the app (for `notvm run`):
+
+```sh
+notvm completions zsh > ~/.zfunc/_notvm      # a folder on zsh's fpath
+source <(notvm completions bash)             # or add this line to ~/.bashrc
+notvm completions fish > ~/.config/fish/completions/notvm.fish
+```
+
 ## With a screen
 
 Add a window to either boot path:

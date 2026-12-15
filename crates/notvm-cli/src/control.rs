@@ -124,6 +124,30 @@ pub struct Actions {
     pub paused: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
+/// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
+/// keeps this list to the words it knows.
+pub const VERBS: [&str; 19] = [
+    "status",
+    "shutdown",
+    "stop",
+    "pause",
+    "resume",
+    "suspend",
+    "replug",
+    "immersive",
+    "log",
+    "resize",
+    "type",
+    "key",
+    "click",
+    "doubleclick",
+    "rightclick",
+    "forward",
+    "send",
+    "move",
+    "screenshot",
+];
+
 fn parse(line: &str) -> Option<Request> {
     let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
     let numbers = || rest.split(' ').map(|n| n.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
