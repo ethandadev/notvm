@@ -99,6 +99,8 @@ struct Args {
     no_usb_display: bool,
     /// The firmware's tables name no serial console, as a laptop's do not, so systems put theirs on the screen.
     no_serial_console: bool,
+    /// Give the guest the hypervisor's level (EL2), so that it can run machines of its own.
+    nested: bool,
     /// The hardware clock shows the Mac's local time rather than UTC.
     local_clock: bool,
     /// Devices of the Mac to give the guest, by vendor and product ID.
@@ -213,7 +215,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|info|grow ...");
@@ -306,6 +308,20 @@ fn replug_after_sleep(cable: notvm_devices::e1000::Cable) {
     });
 }
 
+/// Whether `--nested` can be done: the Mac has to offer the hypervisor's level (`supported`), and the debugger reads
+/// only the registers of the guest's own level, so it cannot go with it.
+fn check_nested(supported: bool, gdb: bool) -> Result<(), String> {
+    if !supported {
+        return Err("--nested: this Mac cannot give a machine nested virtualization, which needs an Apple M3 or newer \
+                    and macOS 15 or later"
+            .into());
+    }
+    if gdb {
+        return Err("--nested and --gdb cannot go together: the debugger does not know the hypervisor's level".into());
+    }
+    Ok(())
+}
+
 /// The serial number of a second drive of the same make: bought together, so the same but for the last digits.
 fn second_serial(first: &str) -> String {
     // The last run of digits, before any letters that end the number.
@@ -383,6 +399,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         helper: false,
         printing: false,
         print_on: None,
+        nested: false,
         local_clock: false,
         no_serial_console: false,
         no_usb_display: false,
@@ -465,6 +482,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--share-ro" => a.share = Some((val(), true)),
             "--no-usb-display" => a.no_usb_display = true,
             "--no-serial-console" => a.no_serial_console = true,
+            "--nested" => a.nested = true,
             "--local-clock" => a.local_clock = true,
             "--helper" => a.helper = true,
             "--printing" => a.printing = true,
@@ -687,6 +705,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Before the supervisor, whose own lines it covers too.
     notvm_core::log::set_debug(args.verbose || notvm_core::log::wanted(std::env::var("NOTVM_LOG").ok().as_deref()));
     check_cpus(args.cpus, notvm_hv::max_vcpu_count()?)?;
+    if args.nested {
+        check_nested(notvm_hv::el2_supported()?, args.gdb.is_some())?;
+    }
     if args.mem_mb < 128 {
         return Err("--mem is in MiB, and takes 128 or more".into());
     }
@@ -714,7 +735,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // GPU memory is put where the guest asks, on its own 4 KiB pages.
     let fine = std::env::var_os("NOTVM_FINE_PAGES").is_some() || std::env::var_os("NOTVM_VULKAN").is_some();
-    let vm = if fine { Vm::with_fine_pages()? } else { Vm::new()? };
+    let vm = Vm::configured(fine, args.nested)?;
     notvm_core::timing::mark("VM created");
     let messages = (boot::GIC_MSI_BASE, boot::MSI_INTID_BASE, boot::MSI_INTID_COUNT);
     let gic = Gic::new(boot::GIC_DIST_BASE, boot::GIC_REDIST_BASE, messages)?;
@@ -844,6 +865,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         pcie_irqs: pcie_irqs.clone(),
         // The graphics adapter's Vulkan window does not fit under 4 GiB.
         pcie64: std::env::var_os("NOTVM_VULKAN").is_some(),
+        nested: args.nested,
         dist_size: gic.dist_size as u64,
         redist_size: gic.redist_size as u64,
         tables: pack.as_deref(),
@@ -875,6 +897,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(disk) => suspend::open(disk, &shape)?,
         None => None,
     };
+    if args.nested && saved.is_some() {
+        return Err("the machine was suspended without --nested: resume it without, or add --discard-state to \
+                    start afresh"
+            .into());
+    }
     // Memory that is to be filled from a saved state must not be touched first.
     let entry = match (&saved, &args.firmware) {
         (Some(_), _) => (0, 0),
@@ -1132,7 +1159,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             save_screenshot(&fb, &path);
         });
     }
-    let machine = Arc::new(Machine::new(
+    let machine = Machine::new(
         bus,
         ram.clone(),
         Box::new(move || {
@@ -1149,7 +1176,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = std::fs::write(f, buf);
             }
         }),
-    ));
+    );
+    let machine = Arc::new(if args.nested { machine.nested() } else { machine });
     let _ = RUNNING.set(machine.clone());
     if let Some(nat) = &network {
         let asked = Arc::downgrade(&machine);
@@ -1761,5 +1789,12 @@ mod tests {
         assert_eq!(check_cpus(0, 64).unwrap_err(), "--cpus takes 1 to 64 on this Mac, not 0");
         // More than there is room for between the redistributors and the UART.
         assert!(check_cpus(121, 512).is_err());
+    }
+
+    #[test]
+    fn nested_virtualization_is_refused_where_it_cannot_be_had() {
+        assert!(check_nested(true, false).is_ok());
+        assert!(check_nested(false, false).unwrap_err().contains("M3 or newer"));
+        assert!(check_nested(true, true).unwrap_err().contains("--gdb"));
     }
 }

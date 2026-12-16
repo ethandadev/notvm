@@ -104,6 +104,8 @@ pub struct BootConfig<'a> {
     pub tpm: bool,
     /// The firmware should enroll its keys and turn Secure Boot on.
     pub secure_boot: bool,
+    /// The processors have the hypervisor's level, so the interrupt controller has its maintenance interrupt to name.
+    pub nested: bool,
 }
 
 /// Load a position-independent, device-tree-driven UEFI image (EDK2 `ArmVirtKvmTool`) at the
@@ -279,6 +281,10 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
 
     f.begin_node(&format!("intc@{:x}", GIC_DIST_BASE));
     f.prop_strs("compatible", &["arm,gic-v3"]);
+    if cfg.nested {
+        // The virtual interface's maintenance interrupt, PPI 9 (INTID 25), which a hypervisor in the guest needs.
+        f.prop_cells("interrupts", &[1, 9, 4]);
+    }
     f.prop_u32("#interrupt-cells", 3);
     f.prop_empty("interrupt-controller");
     f.prop_u32("#address-cells", 2);
@@ -442,11 +448,17 @@ mod tests {
             nvram: false,
             tpm: false,
             secure_boot: false,
+            nested: false,
         };
         let found = processors(&build_dtb(&ram, &cfg, None));
         assert_eq!(found.len(), 34);
         assert_eq!(found[15], ("cpu@f".to_string(), 0xf));
         assert_eq!(found[16], ("cpu@100".to_string(), 0x100));
         assert_eq!(found[33], ("cpu@201".to_string(), 0x201));
+        // The maintenance interrupt is named only for a machine whose guest can use it.
+        let cells: Vec<u8> = [1u32, 9, 4].iter().flat_map(|c| c.to_be_bytes()).collect();
+        let named = |blob: Vec<u8>| blob.windows(cells.len()).any(|w| w == cells.as_slice());
+        assert!(!named(build_dtb(&ram, &cfg, None)));
+        assert!(named(build_dtb(&ram, &BootConfig { nested: true, ..cfg }, None)));
     }
 }

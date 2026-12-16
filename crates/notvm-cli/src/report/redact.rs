@@ -157,6 +157,7 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--secure-boot"
         | "--no-net"
         | "--local-clock"
+        | "--nested"
         | "--no-serial-console"
         | "--no-usb-display"
         | "--background"
