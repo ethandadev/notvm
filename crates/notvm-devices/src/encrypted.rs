@@ -32,10 +32,12 @@ const MOST_ROUNDS: u32 = 100_000_000;
 /// How long deriving the key is to take.
 const DERIVATION_MSEC: u32 = 1000;
 
-/// The key a disk's data is encrypted with.
+/// What a password opens: the key a disk's data is encrypted with, followed by the disk's size as the header that
+/// the password vouched for gives it. The header the file is read by later may be another, changed one.
 pub type DataKey = Secret;
 /// The bytes a [`DataKey`] has.
-pub const KEY: usize = 64;
+pub const UNLOCKED: usize = KEY + 8;
+const KEY: usize = 64;
 
 /// Whether `path` is named as an encrypted disk. As with `.ndisk`, it is the name that says, never the contents.
 pub fn is_encrypted(path: &Path) -> bool {
@@ -151,7 +153,11 @@ fn open_header(file: &File, password: &[u8]) -> io::Result<(DataKey, u64)> {
 
 /// The key to the disk at `path`, opened as `file`.
 pub fn unlock(file: &File, password: &[u8]) -> io::Result<DataKey> {
-    open_header(file, password).map(|(key, _)| key)
+    let (key, size) = open_header(file, password)?;
+    let mut unlocked = Vec::with_capacity(UNLOCKED);
+    unlocked.extend_from_slice(&key);
+    unlocked.extend_from_slice(&size.to_le_bytes());
+    Ok(Secret::new(unlocked))
 }
 
 fn write_headers(file: &File, header: &[u8; HEADER]) -> io::Result<()> {
@@ -229,8 +235,14 @@ pub struct Encrypted {
 }
 
 impl Encrypted {
-    pub fn open(file: File, key: &[u8]) -> io::Result<Encrypted> {
-        let size = size_of(&file)?;
+    pub fn open(file: File, unlocked: &[u8]) -> io::Result<Encrypted> {
+        let Some((key, size)) = unlocked.split_last_chunk::<8>() else {
+            return Err(invalid("not the key of an encrypted disk"));
+        };
+        let size = u64::from_le_bytes(*size);
+        if size == 0 || size > MAX_SIZE || !size.is_multiple_of(CLUSTER) {
+            return Err(invalid("not the key of an encrypted disk"));
+        }
         let mut map = vec![0; map_bytes(size)];
         read_zero_filled(&file, &mut map, MAP)?;
         Ok(Encrypted { file, size, xts: Xts::new(key)?, map, dirty: BTreeSet::new(), freed: BTreeSet::new() })
@@ -541,6 +553,11 @@ pub(crate) mod tests {
             let (_, said) = refused(PASSWORD);
             assert!(said.contains("damaged"), "byte {at}: {said}");
         }
+        // A size changed in the first copy only is not taken up: the disk is the size that the password vouched for.
+        let mut bad = good.clone();
+        bad[32 + 4] = 1;
+        std::fs::write(&path, &bad).unwrap();
+        assert_eq!(open(&path, PASSWORD).unwrap().size(), 4 * CLUSTER);
         // Rounds that would take hours are not tried.
         let mut bad = good.clone();
         for copy in [0, SECOND_HEADER as usize] {

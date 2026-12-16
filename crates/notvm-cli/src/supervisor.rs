@@ -11,7 +11,7 @@
 use crate::password;
 use notvm_core::machine::{RESET_DEBUG_EXIT_CODE, RESET_EXIT_CODE};
 use notvm_devices::crypto::Secret;
-use notvm_devices::encrypted::{self, DataKey, KEY};
+use notvm_devices::encrypted::{self, DataKey, UNLOCKED};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -44,7 +44,7 @@ fn key_pipe(key: &[u8]) -> io::Result<OwnedFd> {
 
 /// The key on the descriptor `fd`, which is closed.
 fn read_key(fd: OwnedFd) -> io::Result<DataKey> {
-    let mut key = vec![0; KEY];
+    let mut key = vec![0; UNLOCKED];
     let read = File::from(fd).read_exact(&mut key);
     let key = Secret::new(key);
     read.map(|()| key)
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn the_key_goes_through_a_pipe() {
-        let key: Vec<u8> = (0..KEY as u8).collect();
+        let key: Vec<u8> = (0..UNLOCKED as u8).collect();
         assert_eq!(&*read_key(key_pipe(&key).unwrap()).unwrap(), key);
         assert!(read_key(key_pipe(b"short").unwrap()).is_err());
     }
