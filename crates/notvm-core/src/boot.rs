@@ -2,7 +2,7 @@
 use crate::fb::FB_BASE;
 use crate::fdt::Fdt;
 use crate::mem::GuestRam;
-use crate::topology::{CLUSTER_CPUS, L1D, L1I, L2};
+use crate::topology::{mpidr, CLUSTER_CPUS, L1D, L1I, L2};
 
 pub const FLASH_BASE: u64 = 0x0;
 pub const FLASH_SIZE: u64 = 0x0400_0000; // 64 MiB code flash; the variable store follows at 0x0400_0000
@@ -196,10 +196,12 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
     f.prop_u32("#address-cells", 1);
     f.prop_u32("#size-cells", 0);
     for i in 0..cfg.cpus {
-        f.begin_node(&format!("cpu@{i}"));
+        // Node name and `reg` are the processor's affinity, which is what PSCI is given to start it.
+        let affinity = mpidr(i) as u32;
+        f.begin_node(&format!("cpu@{affinity:x}"));
         f.prop_strs("device_type", &["cpu"]);
         f.prop_strs("compatible", &["arm,arm-v8"]);
-        f.prop_u32("reg", i);
+        f.prop_u32("reg", affinity);
         f.prop_strs("enable-method", &["psci"]);
         for (prefix, cache) in [("d", &L1D), ("i", &L1I)] {
             f.prop_u32(&format!("{prefix}-cache-size"), cache.size);
@@ -370,4 +372,60 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
 
     f.end_node();
     f.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The name and `reg` of every node in the device tree that is a processor.
+    fn processors(dtb: &[u8]) -> Vec<(String, u32)> {
+        let word = |o: usize| u32::from_be_bytes(dtb[o..o + 4].try_into().unwrap());
+        let text = |o: usize| std::str::from_utf8(&dtb[o..o + dtb[o..].iter().position(|&b| b == 0).unwrap()]).unwrap();
+        let (mut at, strings) = (word(8) as usize, word(12) as usize);
+        let (mut node, mut found) = ("", Vec::new());
+        loop {
+            let token = word(at);
+            at += 4;
+            match token {
+                1 => {
+                    node = text(at);
+                    at += (node.len() + 1).next_multiple_of(4);
+                }
+                3 => {
+                    let (len, name) = (word(at) as usize, text(strings + word(at + 4) as usize));
+                    if node.starts_with("cpu@") && name == "reg" {
+                        found.push((node.to_string(), word(at + 8)));
+                    }
+                    at += 8 + len.next_multiple_of(4);
+                }
+                9 => return found,
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn processor_nodes_carry_their_affinity() {
+        let ram = GuestRam::new(RAM_BASE, 16 << 20);
+        let cfg = BootConfig {
+            kernel: &[],
+            initrd: None,
+            cmdline: "",
+            cpus: 34,
+            pcie_irqs: Vec::new(),
+            dist_size: 0x1_0000,
+            redist_size: 0x2_0000,
+            tables: None,
+            screen: None,
+            nvram: false,
+            tpm: false,
+            secure_boot: false,
+        };
+        let found = processors(&build_dtb(&ram, &cfg, None));
+        assert_eq!(found.len(), 34);
+        assert_eq!(found[15], ("cpu@f".to_string(), 0xf));
+        assert_eq!(found[16], ("cpu@100".to_string(), 0x100));
+        assert_eq!(found[33], ("cpu@201".to_string(), 0x201));
+    }
 }
