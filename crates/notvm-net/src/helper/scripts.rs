@@ -250,6 +250,104 @@ fn lpadmin_is_found_outside_the_users_path() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// Run the clock watcher against a made-up clock chip, uptime and `date`, through the `looks` it gets: each is the
+/// chip's time, the seconds the system has been up and what `date` says. The times it set, in order.
+fn watch_the_clock(name: &str, looks: &[(i64, i64, i64)]) -> Vec<String> {
+    let (dir, path) = scratch(name, LINUX, "helper.sh");
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let d = dir.display();
+    for (n, (chip, up, wall)) in looks.iter().enumerate() {
+        fs::write(
+            dir.join(format!("look{n}")),
+            format!("echo {chip} >{d}/chip; echo {up}.00 1 >{d}/up; echo {wall} >{d}/wall"),
+        )
+        .unwrap();
+    }
+    // Each `sleep` puts up the next look, and after the last stops the watcher.
+    let sleep = format!(
+        "#!/bin/sh\nn=$(cat {d}/n); n=$((n+1)); echo $n >{d}/n\n[ -f {d}/look$n ] && . {d}/look$n || kill $PPID\n"
+    );
+    let date = format!("#!/bin/sh\nif [ \"$1\" = -s ]; then echo \"$2\" >>{d}/set; else cat {d}/wall; fi\n");
+    for (tool, text) in [("sleep", sleep), ("date", date)] {
+        fs::write(bin.join(tool), text).unwrap();
+        fs::set_permissions(bin.join(tool), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    fs::write(dir.join("n"), "0").unwrap();
+    assert!(Command::new("/bin/sh").arg(dir.join("look0")).status().unwrap().success());
+    Command::new("/bin/sh")
+        .arg(&path)
+        .arg("clock-run")
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("NOTVM_RTC", dir.join("chip"))
+        .env("NOTVM_UPTIME", dir.join("up"))
+        .env("HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    let set = fs::read_to_string(dir.join("set")).unwrap_or_default().lines().map(String::from).collect();
+    fs::remove_dir_all(dir).unwrap();
+    set
+}
+
+#[test]
+fn time_the_machine_did_not_see_is_added_to_its_clock() {
+    // Ordinary looks, then 600 seconds that only the chip saw, then ordinary ones again.
+    let set = watch_the_clock(
+        "slept",
+        &[(1000, 50, 1000), (1005, 55, 1005), (1610, 60, 1010), (1615, 65, 1615), (1620, 70, 1620)],
+    );
+    assert_eq!(set, ["@1610"]);
+}
+
+#[test]
+fn a_clock_somebody_else_set_is_left_alone() {
+    // A time server takes it back a minute; by hand it is set on an hour, chip and all; after a sleep something else
+    // has set it before the watcher looks. A chip that keeps local time, two hours ahead, changes nothing.
+    let chip = |t: i64| t + 7200;
+    let set = watch_the_clock(
+        "set-by-others",
+        &[
+            (chip(1000), 50, 1000),
+            (chip(1005), 55, 945),
+            (chip(4610), 60, 4550),
+            (chip(5215), 65, 5155),
+            (chip(5220), 70, 5160),
+        ],
+    );
+    assert!(set.is_empty(), "{set:?}");
+}
+
+#[test]
+fn the_clock_service_is_two_files_and_clock_remove_takes_both() {
+    let (dir, path) = scratch("clock", LINUX, "helper.sh");
+    // Somewhere to stand in for the system's folders, and a systemctl so that systemd seems to be there.
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("systemctl"), "#!/bin/sh\n").unwrap();
+    fs::set_permissions(bin.join("systemctl"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let run = |words: &[&str]| {
+        Command::new("/bin/sh")
+            .arg(&path)
+            .args(words)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("NOTVM_ROOT", dir.join("root"))
+            .env("HOME", dir.join("home"))
+            .output()
+            .unwrap()
+    };
+    let out = run(&["clock", "--no-start"]);
+    assert!(out.status.success(), "{}", said(&out));
+    let unit = fs::read_to_string(dir.join("root/etc/systemd/system/notvm-clock.service")).unwrap();
+    assert!(unit.contains("clock.sh clock-run") && unit.contains("multi-user.target"), "{unit}");
+    assert!(dir.join("root/usr/local/lib/notvm/clock.sh").is_file());
+    let out = run(&["clock-remove", "--no-start"]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(!dir.join("root/etc/systemd/system/notvm-clock.service").exists());
+    assert!(!dir.join("root/usr/local/lib/notvm").exists());
+    assert_eq!(files(&dir.join("home")), Vec::<String>::new());
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn the_windows_script_says_what_it_adds_and_where() {
     let text = WINDOWS;

@@ -284,8 +284,9 @@ fn serial_socket(path: &str, uart: Arc<Mutex<Pl011>>) -> Result<(), Box<dyn std:
 }
 
 /// The guest's clock stands still while the Mac sleeps, so afterwards it is behind. When the Mac has slept, pull the
-/// network cable out for a moment and put it back, as a laptop's network goes and comes back when it wakes: the
-/// guest's time service (systemd-timesyncd, chrony, NetworkManager's dispatcher) then sets the clock again.
+/// network cable out for a moment and put it back, as a laptop's network goes and comes back when it wakes: a time
+/// service in the guest that watches the link (systemd-timesyncd) then asks its server again. A guest without one, or
+/// that cannot reach its server, needs the helper script's `clock` service, which goes by the real-time clock.
 fn replug_after_sleep(cable: notvm_devices::e1000::Cable) {
     let clock = |id| {
         let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -313,9 +314,11 @@ fn replug_after_sleep(cable: notvm_devices::e1000::Cable) {
 /// gets its timer's interrupt from the hypervisor and stops at its boot menu.
 fn check_nested(supported: bool, gdb: bool, firmware: bool) -> Result<(), String> {
     if !supported {
-        return Err("--nested: this Mac cannot give a machine nested virtualization, which needs an Apple M3 or newer \
+        return Err(
+            "--nested: this Mac cannot give a machine nested virtualization, which needs an Apple M3 or newer \
                     and macOS 15 or later"
-            .into());
+                .into(),
+        );
     }
     if gdb {
         return Err("--nested and --gdb cannot go together: the debugger does not know the hypervisor's level".into());
@@ -1217,11 +1220,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             // Given up before the guest runs: it must never be used twice.
             let devices = machine.clone();
+            let cable_after_resume = cable.clone();
             Boot::Saved(
                 processors,
                 Box::new(move || {
                     std::fs::remove_file(path).map_err(|e| e.to_string())?;
                     devices.bus.thaw();
+                    // The guest's clock is behind by the time it was saved, and its network is not what it left:
+                    // as after the Mac's sleep, a cable that goes and comes back makes it ask again.
+                    if let Some(cable) = cable_after_resume {
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                            cable.replug();
+                        });
+                    }
                     Ok(())
                 }),
             )
