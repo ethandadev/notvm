@@ -130,6 +130,7 @@ notvm ctl disk.img type 'uname -a
 '
 notvm ctl disk.img key ctrl+alt+f2
 notvm ctl disk.img click 640 400          # also doubleclick, rightclick, move
+notvm ctl disk.img push -20 -20           # push against a screen edge (move there first), as immersive mode does
 notvm ctl disk.img screenshot screen.png  # add a width for a smaller one
 notvm ctl disk.img pause                  # and resume
 notvm ctl disk.img suspend                # save it to disk; the next start carries on

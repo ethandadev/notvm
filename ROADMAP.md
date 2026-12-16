@@ -29,6 +29,9 @@ Fixes first, in this order:
 3. Trackpad and keyboard: smooth scrolling, pinch to zoom, non-US layouts: done for the layouts in
    [docs/command-line.md](docs/command-line.md#keyboard-layouts); still to be tried in real guests.
 4. Windows proven in daily use; little beyond installing it has been tested.
+5. Screen edges and hot corners in immersive mode: partly. KDE Plasma (X11 and Wayland) opens Overview when the
+   mouse beside the tablet is pushed, but this was driven with `notvm ctl`; still to be tried with a real trackpad on a real display, the freeze
+   at the edges included ([docs/immersive.md](docs/immersive.md#screen-edges-and-hot-corners)).
 
 Features worth showing people:
 
