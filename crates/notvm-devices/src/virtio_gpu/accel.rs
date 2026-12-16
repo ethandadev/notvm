@@ -352,7 +352,7 @@ impl Engine {
     }
 
     fn host_create(&mut self, gl: &mut Virgl, args: ResourceArgs) -> Result<(), u32> {
-        if args.handle == 0 || self.hosted.contains_key(&args.handle) {
+        if args.handle == 0 || self.hosted.contains_key(&args.handle) || self.blobs.contains_key(&args.handle) {
             return Err(ERR_RESOURCE);
         }
         may_host(&self.hosted, &args)?;
