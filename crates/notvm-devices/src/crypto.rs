@@ -384,10 +384,7 @@ mod tests {
         let kek = unhex::<32>("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
         let key = unhex::<32>("00112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f");
         let wrapped = wrap(&kek, &key).unwrap();
-        assert_eq!(
-            hex(&wrapped),
-            "28c9f404c4b810f4cbccb35cfb87f8263f5786e2d80ed326cbc7f0e71a99f43bfb988b9b7a02dd21"
-        );
+        assert_eq!(hex(&wrapped), "28c9f404c4b810f4cbccb35cfb87f8263f5786e2d80ed326cbc7f0e71a99f43bfb988b9b7a02dd21");
         assert_eq!(&*unwrap(&kek, &wrapped).unwrap(), key);
         assert!(unwrap(&[1; 32], &wrapped).is_err());
     }

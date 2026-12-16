@@ -311,9 +311,7 @@ impl Image {
     /// never found underneath another image.
     pub fn open_with(file: File, path: &Path, key: Option<&encrypted::DataKey>) -> io::Result<Image> {
         match key {
-            Some(key) if encrypted::is_encrypted(path) => {
-                Ok(Image::Encrypted(Box::new(Encrypted::open(file, key)?)))
-            }
+            Some(key) if encrypted::is_encrypted(path) => Ok(Image::Encrypted(Box::new(Encrypted::open(file, key)?))),
             _ => Image::open(file, path),
         }
     }

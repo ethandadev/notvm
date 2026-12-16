@@ -179,7 +179,8 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--timings"
         | "--verbose"
         | "--stealth"
-        | "--password-stdin" => Takes::Nothing,
+        | "--password-stdin"
+        | "--gamepad" => Takes::Nothing,
         "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--nic" | "--pointer" | "--guest-layout"
         | "--forward" | "--host-port" | "--serial-baud" | "--usb" | "--screen" | "--dpi" | "--shortcuts" => Takes::Kept,
         "--kernel" | "--initrd" | "--disk" | "--second-disk" | "--firmware" | "--nvram" | "--serial-socket"

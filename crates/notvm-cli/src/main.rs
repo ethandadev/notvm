@@ -48,6 +48,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
+/// Whether the window is the one in front, for the gamepad: what is held on it stays with the Mac otherwise.
+static FOCUSED: std::sync::LazyLock<Arc<AtomicBool>> = std::sync::LazyLock::new(|| Arc::new(AtomicBool::new(true)));
+
 /// The machine, for the console's way of quitting, which is set up before there is one.
 static RUNNING: std::sync::OnceLock<Arc<Machine>> = std::sync::OnceLock::new();
 
@@ -92,6 +95,8 @@ struct Args {
     cores: notvm_core::cores::Cores,
     battery_saver: bool,
     camera: bool,
+    /// A USB gamepad, fed from the Mac's game controller and `notvm ctl`.
+    gamepad: bool,
     /// A folder of the Mac for the guest, and whether it may only be read.
     share: Option<(String, bool)>,
     /// A folder served to the guest over its network, and whether only to read.
@@ -224,7 +229,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -421,6 +426,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         cores: notvm_core::cores::Cores::Any,
         battery_saver: false,
         camera: false,
+        gamepad: false,
         share: None,
         web_share: None,
         helper: false,
@@ -554,6 +560,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
                 a.serial_baud = Some(val().parse().ok().filter(|&b| b != 0).unwrap_or_else(|| refuse(&k)));
             }
             "--second-disk" => a.second_disk = Some(val()),
+            "--gamepad" => a.gamepad = true,
             "--password-stdin" => a.password = password::From::Stdin,
             "--password-keychain" => a.password = password::From::Keychain(val()),
             "--shortcuts" => {
@@ -603,6 +610,14 @@ fn parse_args(arguments: Vec<String>) -> Args {
         }
         // A laptop's network is not a desktop card from 2002.
         a.usb_nic = a.usb;
+    }
+    if a.gamepad && !a.usb {
+        eprintln!("notvm: --gamepad is a USB device, which --no-usb leaves no place for");
+        usage();
+    }
+    if a.gamepad && a.stealth.is_some() {
+        eprintln!("notvm: --stealth cannot go with --gamepad, which a guest sees is virtual");
+        std::process::exit(2);
     }
     if a.usb_nic && !a.usb {
         eprintln!("notvm: --nic usb needs the USB controller, which --no-usb takes away");
@@ -1124,6 +1139,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.camera && !xhci.attach(Arc::new(UsbCamera::new())) {
             eprintln!("notvm: no USB port is free for the camera");
         }
+        if args.gamepad && !xhci.add_gamepad() {
+            eprintln!("notvm: no USB port is free for the gamepad");
+        }
         for path in &args.usb_images {
             let drive = notvm_devices::usb_disk::UsbDisk::open(path.as_ref()).map_err(|e| format!("{path}: {e}"))?;
             if !xhci.attach(Arc::new(drive)) {
@@ -1155,6 +1173,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         host.add(boot::PCIE_XHCI_DEV as u8, Box::new(xhci));
         window_input = UsbInput(Some(input.clone()), args.guest_layout);
         let _ = MOUSE.set(input.clone());
+        if args.gamepad && args.window {
+            let pad = input.clone();
+            notvm_devices::gamepad::watch(FOCUSED.clone(), move |state| {
+                pad.gamepad(state);
+            });
+        } else if args.gamepad {
+            eprintln!("notvm: the Mac's own controller is only read with --window; `notvm ctl … gamepad` works");
+        }
         // NOTVM_USB_TYPE="text" types text on the virtual USB keyboard (used by tests until a display exists).
         if let Ok(text) = std::env::var("NOTVM_USB_TYPE") {
             std::thread::spawn(move || usb_type(input, &text));
@@ -1581,6 +1607,19 @@ fn actions(
                 notvm_display::record::begin(screen()?.clone(), &path, length)?;
             }
             Request::RecordStop => notvm_display::record::end()?,
+            Request::Gamepad { state, tap } => {
+                let usb = usb()?.clone();
+                answer(in_turn(move || {
+                    if !usb.gamepad(state) {
+                        return Err("this machine has no gamepad (--gamepad)".into());
+                    }
+                    if tap {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        usb.gamepad(Default::default());
+                    }
+                    Ok(())
+                }))?
+            }
             Request::Attach(path) => attach(usb()?, &path, &own_disks)?,
             Request::Detach(path) => detach(usb()?, &path)?,
             Request::Forward(host, guest) => {
@@ -1788,6 +1827,10 @@ impl notvm_display::Input for UsbInput {
 
     fn layout(&self) -> notvm_display::Layout {
         self.1
+    }
+
+    fn focus(&self, focused: bool) {
+        FOCUSED.store(focused, Ordering::SeqCst);
     }
 
     fn type_keys(&self, strokes: Vec<notvm_display::Stroke>) {

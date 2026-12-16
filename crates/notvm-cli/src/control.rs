@@ -1,6 +1,7 @@
 //! A running machine listens on a Unix socket, so that it can be asked about and stopped from outside the terminal
 //! it runs in: `notvm ps`, `notvm ctl`, and the app. The socket is named for the disk, in a directory only this user
 //! can enter. A request is one line, and so is the answer.
+use notvm_devices::xhci::usb::{pad, PadState};
 use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::ffi::OsStringExt;
@@ -85,6 +86,11 @@ pub enum Request {
     Attach(PathBuf),
     /// Pull it out again.
     Detach(PathBuf),
+    /// Hold this on the gamepad; with `tap`, for a moment only.
+    Gamepad {
+        state: PadState,
+        tap: bool,
+    },
     /// Record the screen into a new MP4 file, for this many seconds if a number is given.
     Record {
         path: PathBuf,
@@ -153,7 +159,7 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 25] = [
+pub const VERBS: [&str; 26] = [
     "status",
     "shutdown",
     "stop",
@@ -179,6 +185,7 @@ pub const VERBS: [&str; 25] = [
     "push",
     "screenshot",
     "record",
+    "gamepad",
 ];
 
 fn parse(line: &str) -> Option<Request> {
@@ -222,6 +229,13 @@ fn parse(line: &str) -> Option<Request> {
             }
             None => return None,
         },
+        "gamepad" => {
+            let (tap, held) = match rest.strip_prefix("tap ") {
+                Some(held) => (true, held),
+                None => (false, rest),
+            };
+            Request::Gamepad { state: gamepad(held)?, tap }
+        }
         "attach" => Request::Attach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "detach" => Request::Detach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "send" => Request::Send(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
@@ -246,6 +260,64 @@ fn parse(line: &str) -> Option<Request> {
         }
         _ => return None,
     })
+}
+
+/// What `gamepad` names as held, separated by spaces: buttons, directions and `lx=` and its like, in hundredths of the
+/// way, right and up positive. `neutral` is nothing at all.
+fn gamepad(held: &str) -> Option<PadState> {
+    let mut state = PadState::default();
+    if held == "neutral" {
+        return Some(state);
+    }
+    for word in held.split(' ') {
+        if let Some((axis, value)) = word.split_once('=') {
+            let value = value.parse::<i32>().ok()?;
+            let stick = || (-100..=100).contains(&value).then(|| (value * i32::from(i16::MAX) / 100) as i16);
+            let pulled = || (0..=100).contains(&value).then(|| ((value * 255 + 50) / 100) as u8);
+            match axis {
+                "lx" => state.left.0 = stick()?,
+                "ly" => state.left.1 = -stick()?,
+                "rx" => state.right.0 = stick()?,
+                "ry" => state.right.1 = -stick()?,
+                "lt" => state.triggers.0 = pulled()?,
+                "rt" => state.triggers.1 = pulled()?,
+                _ => return None,
+            }
+            continue;
+        }
+        let button = match word {
+            "a" => pad::A,
+            "b" => pad::B,
+            "x" => pad::X,
+            "y" => pad::Y,
+            "lb" => pad::LB,
+            "rb" => pad::RB,
+            "lt" => pad::LT,
+            "rt" => pad::RT,
+            "back" => pad::BACK,
+            "start" => pad::START,
+            "guide" => pad::GUIDE,
+            "l3" => pad::L3,
+            "r3" => pad::R3,
+            _ => {
+                state.dpad |= match word {
+                    "up" => pad::UP,
+                    "right" => pad::RIGHT,
+                    "down" => pad::DOWN,
+                    "left" => pad::LEFT,
+                    _ => return None,
+                };
+                continue;
+            }
+        };
+        state.buttons |= button;
+        match button {
+            pad::LT => state.triggers.0 = 255,
+            pad::RT => state.triggers.1 = 255,
+            _ => {}
+        }
+    }
+    Some(state)
 }
 
 /// A request is one line, so the text to type has its line breaks and tabs written as `\n` and `\t`.
@@ -382,6 +454,8 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
        notvm ctl <disk> resize <width>x<height>
        notvm ctl <disk> type <text> | key <ctrl+alt+delete> | move <x> <y>
        notvm ctl <disk> click|doubleclick|rightclick <x> <y>
+       notvm ctl <disk> gamepad [tap] <a b x y lb rb lt rt back start guide l3 r3 up down left right
+                                       lx= ly= rx= ry= lt= rt=>... | neutral     (needs --gamepad)
        notvm ctl <disk> push <dx> <dy>                       (push against a screen edge; tablet only)
        notvm ctl <disk> screenshot <file.png> [<widest>]
        notvm ctl <disk> record <file.mp4> [<seconds>] | record stop
@@ -454,6 +528,20 @@ mod tests {
         assert_eq!(parse("resize 800x600"), Some(Request::Resize(800, 600)));
         assert_eq!(parse("forward 8080:80"), Some(Request::Forward(8080, 80)));
         assert_eq!(parse("replug"), Some(Request::Replug));
+        let held = PadState {
+            buttons: pad::A | pad::LT,
+            dpad: pad::UP,
+            left: (-32767, -16383),
+            triggers: (255, 128),
+            ..PadState::default()
+        };
+        assert_eq!(parse("gamepad a lt up lx=-100 ly=50 rt=50"), Some(Request::Gamepad { state: held, tap: false }));
+        assert_eq!(parse("gamepad neutral"), Some(Request::Gamepad { state: PadState::default(), tap: false }));
+        let b = PadState { buttons: pad::B, ..PadState::default() };
+        assert_eq!(parse("gamepad tap b"), Some(Request::Gamepad { state: b, tap: true }));
+        for bad in ["gamepad", "gamepad tap ", "gamepad z", "gamepad lx=101", "gamepad lt=-1", "gamepad a  b"] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
         assert_eq!(parse("fork /tmp/a b.img"), Some(Request::Fork("/tmp/a b.img".into())));
         assert_eq!(parse("fork b.img"), None);
         assert_eq!(parse("attach /tmp/a b.iso"), Some(Request::Attach("/tmp/a b.iso".into())));

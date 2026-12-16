@@ -227,7 +227,8 @@ fn grow(disk: &Path, gigabytes: &str, passwords: &Passwords) -> io::Result<()> {
     our_own(disk)?;
     let file = writable(disk)?;
     if is_encrypted(disk) {
-        return encrypted::grow(&file, size, &passwords.from.existing()?, passwords.rounds()).map_err(|e| about(disk, e));
+        return encrypted::grow(&file, size, &passwords.from.existing()?, passwords.rounds())
+            .map_err(|e| about(disk, e));
     }
     if image::is_cow(disk) {
         return image::grow(&file, size);

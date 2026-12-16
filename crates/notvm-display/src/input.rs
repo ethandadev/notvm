@@ -21,6 +21,8 @@ use winit::keyboard::KeyCode;
 
 /// The virtual input devices. Keys are USB HID usage codes.
 pub trait Input {
+    /// The window came to the front, or went behind another.
+    fn focus(&self, _focused: bool) {}
     fn key(&self, usage: u8, down: bool);
     /// Relative motion, button mask (bit 0 left, bit 1 right, bit 2 middle) and how far the wheel has turned, in
     /// parts of a [`NOTCH`] (positive scrolls up).
@@ -434,6 +436,11 @@ impl<I: Input> Translator<I> {
     }
 
     /// Let go of everything, so nothing stays pressed in the guest, and free the mouse.
+    /// The window came to the front, or went behind another.
+    pub fn focus(&mut self, focused: bool) {
+        self.sink.focus(focused);
+    }
+
     pub fn release_all(&mut self) {
         self.end_pinch();
         for usage in std::mem::take(&mut self.sent) {

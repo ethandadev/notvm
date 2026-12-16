@@ -9,6 +9,7 @@ pub mod encrypted;
 pub mod flash;
 #[cfg(test)]
 mod fuzz;
+pub mod gamepad;
 pub mod hda;
 pub mod image;
 pub mod import;

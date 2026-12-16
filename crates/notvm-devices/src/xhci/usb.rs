@@ -1,4 +1,4 @@
-//! Virtual USB HID devices (keyboard, mouse) as seen over control and interrupt endpoints.
+//! Virtual USB HID devices (keyboard, mouse, tablet, gamepad) as seen over control and interrupt endpoints.
 use notvm_core::state::{Reader, Writer};
 use std::collections::VecDeque;
 
@@ -32,6 +32,95 @@ pub const TABLET_REPORT_DESC: &[u8] = &[
     0xc0, 0xc0,
 ];
 
+/// A gamepad as Linux and Windows read one without a driver of its own: fifteen buttons, a hat for the direction
+/// pad, two sticks (X and Y, Rx and Ry) and two triggers (Z and Rz). The buttons are in the order Linux gives them
+/// their names in: A, B, C, X, Y, Z, the shoulders, the triggers, Select, Start, Mode and the two stick presses.
+pub const GAMEPAD_REPORT_DESC: &[u8] = &[
+    0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, // gamepad
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x0f, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x0f, 0x81, 0x02, // buttons
+    0x95, 0x01, 0x81, 0x01, // padding
+    0x05, 0x01, 0x09, 0x39, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3b, 0x01, 0x65, 0x14, 0x75, 0x04, 0x81, 0x42, // hat
+    0x45, 0x00, 0x65, 0x00, 0x81, 0x01, // padding
+    0x09, 0x30, 0x09, 0x31, 0x09, 0x33, 0x09, 0x34, 0x16, 0x01, 0x80, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x04, 0x81,
+    0x02, // sticks
+    0x09, 0x32, 0x09, 0x35, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x02, 0x81, 0x02, // triggers
+    0xc0,
+];
+
+/// The bytes of one report of [`GAMEPAD_REPORT_DESC`].
+const PAD_REPORT: usize = 13;
+/// The most reports kept while the guest reads none.
+const PAD_QUEUE: usize = 64;
+
+/// What is held on a gamepad.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct PadState {
+    /// The buttons of [`pad`] that are down.
+    pub buttons: u16,
+    /// The directions of [`pad`] that are down.
+    pub dpad: u8,
+    /// The left and right sticks, right and *down* positive, as HID has it.
+    pub left: (i16, i16),
+    pub right: (i16, i16),
+    /// How far the left and right triggers are pulled.
+    pub triggers: (u8, u8),
+}
+
+/// The bits of a [`PadState`]'s buttons and directions.
+pub mod pad {
+    pub const A: u16 = 1 << 0;
+    pub const B: u16 = 1 << 1;
+    pub const X: u16 = 1 << 3;
+    pub const Y: u16 = 1 << 4;
+    pub const LB: u16 = 1 << 6;
+    pub const RB: u16 = 1 << 7;
+    pub const LT: u16 = 1 << 8;
+    pub const RT: u16 = 1 << 9;
+    pub const BACK: u16 = 1 << 10;
+    pub const START: u16 = 1 << 11;
+    pub const GUIDE: u16 = 1 << 12;
+    pub const L3: u16 = 1 << 13;
+    pub const R3: u16 = 1 << 14;
+    pub const UP: u8 = 1 << 0;
+    pub const RIGHT: u8 = 1 << 1;
+    pub const DOWN: u8 = 1 << 2;
+    pub const LEFT: u8 = 1 << 3;
+}
+
+impl PadState {
+    /// The direction pad as a hat: 0 up, going round in eighths, and 8 for none. Opposite directions cancel.
+    fn hat(self) -> u8 {
+        let held = |bit| i8::from(self.dpad & bit != 0);
+        let x = held(pad::RIGHT) - held(pad::LEFT);
+        let y = held(pad::DOWN) - held(pad::UP);
+        match (x, y) {
+            (0, -1) => 0,
+            (1, -1) => 1,
+            (1, 0) => 2,
+            (1, 1) => 3,
+            (0, 1) => 4,
+            (-1, 1) => 5,
+            (-1, 0) => 6,
+            (-1, -1) => 7,
+            _ => 8,
+        }
+    }
+
+    pub fn report(self) -> [u8; PAD_REPORT] {
+        let mut r = [0; PAD_REPORT];
+        r[..2].copy_from_slice(&(self.buttons & 0x7fff).to_le_bytes());
+        r[2] = self.hat();
+        let axes = [self.left.0, self.left.1, self.right.0, self.right.1];
+        for (at, axis) in axes.into_iter().enumerate() {
+            // The descriptor's range has no -32768.
+            r[3 + at * 2..5 + at * 2].copy_from_slice(&axis.max(-i16::MAX).to_le_bytes());
+        }
+        r[11] = self.triggers.0;
+        r[12] = self.triggers.1;
+        r
+    }
+}
+
 /// The far edge of the screen, as the pointer counts.
 pub const POINTER_MAX: u16 = 0x7fff;
 
@@ -49,6 +138,7 @@ pub enum Kind {
     Keyboard,
     Mouse,
     Tablet,
+    Gamepad,
 }
 
 pub struct HidDevice {
@@ -66,6 +156,8 @@ pub struct HidDevice {
     left: (i16, i16),
     /// The control request being made is one that sends the feature report.
     awaiting_feature: bool,
+    /// What a gamepad was last told it holds.
+    pad: PadState,
 }
 
 /// The whole steps in what has been scrolled; what is left over waits for more.
@@ -97,6 +189,7 @@ impl HidDevice {
             multipliers: 0,
             left: (0, 0),
             awaiting_feature: false,
+            pad: PadState::default(),
         }
     }
 
@@ -124,6 +217,7 @@ impl HidDevice {
             Kind::Keyboard => KBD_REPORT_DESC,
             Kind::Mouse => MOUSE_REPORT_DESC,
             Kind::Tablet => TABLET_REPORT_DESC,
+            Kind::Gamepad => GAMEPAD_REPORT_DESC,
         }
     }
 
@@ -132,8 +226,14 @@ impl HidDevice {
             Kind::Keyboard => (0xc31cu16, 0x6400u16),
             Kind::Mouse => (0xc077, 0x7200),
             Kind::Tablet => (0xa09f, 0x0100),
+            // pid.codes' number for testing: a real pad's would have systems expect that pad's layout.
+            Kind::Gamepad => (0x0001, 0x0100),
         };
-        let vendor: u16 = if self.kind == Kind::Tablet { 0x04d9 } else { 0x046d };
+        let vendor: u16 = match self.kind {
+            Kind::Keyboard | Kind::Mouse => 0x046d,
+            Kind::Tablet => 0x04d9,
+            Kind::Gamepad => 0x1209,
+        };
         let mut d = vec![18, 1, 0x00, 0x02, 0, 0, 0, 64];
         d.extend_from_slice(&vendor.to_le_bytes());
         d.extend_from_slice(&pid.to_le_bytes());
@@ -150,17 +250,18 @@ impl HidDevice {
     }
 
     fn config_desc(&self) -> Vec<u8> {
-        let (proto, mps) = match self.kind {
-            Kind::Keyboard => (1u8, 8u8),
-            Kind::Mouse => (2, 4),
-            Kind::Tablet => (0, 8), // not a boot-protocol device
+        let (proto, mps, interval) = match self.kind {
+            Kind::Keyboard => (1u8, 8u8, 10),
+            Kind::Mouse => (2, 4, 10),
+            Kind::Tablet => (0, 8, 10), // not a boot-protocol device
+            Kind::Gamepad => (0, 16, 4),
         };
         let hid = self.hid_desc();
         let total = 9 + 9 + hid.len() + 7;
         let mut d = vec![9, 2, total as u8, 0, 1, 1, 0, 0xa0, 50];
         d.extend_from_slice(&[9, 4, 0, 0, 1, 3, u8::from(proto != 0), proto, 0]);
         d.extend_from_slice(&hid);
-        d.extend_from_slice(&[7, 5, 0x81, 0x03, mps, 0, 10]);
+        d.extend_from_slice(&[7, 5, 0x81, 0x03, mps, 0, interval]);
         d
     }
 
@@ -182,11 +283,16 @@ impl HidDevice {
                 2 => self.config_desc(),
                 3 => match value as u8 {
                     0 => vec![4, 3, 0x09, 0x04],
-                    1 => string_desc(if self.kind == Kind::Tablet { "Holtek" } else { "Logitech" }),
+                    1 => string_desc(match self.kind {
+                        Kind::Keyboard | Kind::Mouse => "Logitech",
+                        Kind::Tablet => "Holtek",
+                        Kind::Gamepad => "notvm",
+                    }),
                     _ => string_desc(match self.kind {
                         Kind::Keyboard => "USB Keyboard",
                         Kind::Mouse => "USB Optical Mouse",
                         Kind::Tablet => "USB Pointing Device",
+                        Kind::Gamepad => "USB Gamepad",
                     }),
                 },
                 _ => return Err(()),
@@ -199,16 +305,18 @@ impl HidDevice {
             (0x80, 0x08) => vec![1],
             (0xa1, 0x01) if feature => vec![self.multipliers],
             (0x00, _) | (0x01, _) | (0x02, _) => vec![], // SET_ADDRESS/CONFIGURATION/FEATURE...
+            (0xa1, 0x01) if self.kind == Kind::Gamepad => self.pad.report().to_vec(),
             (0xa1, 0x01) => vec![
                 0;
                 match self.kind {
                     Kind::Keyboard => 8,
                     Kind::Mouse => 4,
                     Kind::Tablet => 7,
+                    Kind::Gamepad => PAD_REPORT,
                 }
             ], // GET_REPORT
-            (0xa1, 0x03) => vec![1],                     // GET_PROTOCOL
-            (0x21, 0x09..=0x0b) => vec![],               // SET_REPORT/IDLE/PROTOCOL
+            (0xa1, 0x03) => vec![1],       // GET_PROTOCOL
+            (0x21, 0x09..=0x0b) => vec![], // SET_REPORT/IDLE/PROTOCOL
             _ => return Err(()),
         };
         out.truncate(length);
@@ -240,6 +348,10 @@ impl HidDevice {
     /// Let go of whatever is held down: the Mac's keys and buttons are no longer where they were when the machine
     /// was suspended, and one left down would repeat for ever.
     fn release_all(&mut self) {
+        if self.kind == Kind::Gamepad {
+            self.pad = PadState::default();
+            self.queue.push_back(self.pad.report().to_vec());
+        }
         for usage in self.keys.clone() {
             self.key(usage, false);
         }
@@ -250,7 +362,7 @@ impl HidDevice {
         }
         if self.buttons != 0 {
             match self.kind {
-                Kind::Keyboard => {}
+                Kind::Keyboard | Kind::Gamepad => {}
                 Kind::Mouse => self.mouse(0, 0, 0, 0),
                 Kind::Tablet => self.pointer(self.position.0, self.position.1, 0, 0, 0),
             }
@@ -311,6 +423,23 @@ impl HidDevice {
     /// Where the pointer was last put.
     pub fn position(&self) -> (u16, u16) {
         self.position
+    }
+
+    /// Gamepad: what is held now. Nothing is sent if that is what was held already.
+    pub fn gamepad(&mut self, state: PadState) {
+        if state == self.pad {
+            return;
+        }
+        self.pad = state;
+        let report = state.report();
+        // Sticks the guest has not read yet matter only where they are now; a press or release keeps its report.
+        if self.queue.len() > 1 && self.queue.back().is_some_and(|last| last[..3] == report[..3]) {
+            self.queue.pop_back();
+        }
+        if self.queue.len() >= PAD_QUEUE {
+            self.queue.pop_front();
+        }
+        self.queue.push_back(report.to_vec());
     }
 
     /// Keyboard: USB HID usage ID pressed/released.
@@ -462,15 +591,78 @@ mod tests {
         assert_eq!(turns(&mut back), [(1, 0)]);
     }
 
-    /// The report descriptor's items as (bytes of input, bytes of feature) per report.
     #[test]
-    fn the_tablets_reports_are_as_long_as_its_descriptor_says() {
+    fn the_gamepads_descriptors_and_reports_agree() {
+        let mut g = HidDevice::new(Kind::Gamepad);
+        let device = g.control(&[0x80, 6, 0, 1, 0, 0, 18, 0], &[]).unwrap();
+        assert_eq!((device.len(), &device[8..12]), (18, &[0x09, 0x12, 0x01, 0x00][..]));
+        let config = g.control(&[0x80, 6, 0, 2, 0, 0, 255, 0], &[]).unwrap();
+        assert_eq!(config[2] as usize, config.len());
+        // Its endpoint holds a whole report.
+        assert!(usize::from(config[config.len() - 3]) >= PAD_REPORT);
+        let report = g.control(&[0x81, 6, 0, 0x22, 0, 0, 255, 0], &[]).unwrap();
+        assert_eq!(report, GAMEPAD_REPORT_DESC);
+        let hid = g.control(&[0x81, 6, 0, 0x21, 0, 0, 9, 0], &[]).unwrap();
+        assert_eq!(usize::from(u16::from_le_bytes([hid[7], hid[8]])), report.len());
+        assert_eq!(input_bits(GAMEPAD_REPORT_DESC), (PAD_REPORT as u32 * 8, 0));
+        assert_eq!(g.control(&[0xa1, 1, 0, 1, 0, 0, 64, 0], &[]).unwrap(), PadState::default().report());
+        // At rest: nothing held, the hat nowhere, the sticks in the middle.
+        assert_eq!(PadState::default().report(), [0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let held = PadState {
+            buttons: pad::A | pad::START | pad::R3,
+            dpad: pad::UP | pad::RIGHT,
+            left: (i16::MAX, i16::MIN),
+            right: (-2, 256),
+            triggers: (255, 7),
+        };
+        assert_eq!(held.report(), [0x01, 0x48, 1, 0xff, 0x7f, 0x01, 0x80, 0xfe, 0xff, 0x00, 0x01, 255, 7]);
+    }
+
+    #[test]
+    fn the_direction_pad_is_a_hat() {
+        let hat = |dpad| PadState { dpad, ..PadState::default() }.report()[2];
+        assert_eq!(hat(pad::UP), 0);
+        assert_eq!(hat(pad::RIGHT), 2);
+        assert_eq!(hat(pad::DOWN | pad::LEFT), 5);
+        assert_eq!(hat(pad::LEFT), 6);
+        assert_eq!(hat(pad::LEFT | pad::RIGHT), 8);
+        assert_eq!(hat(pad::LEFT | pad::RIGHT | pad::UP), 0);
+    }
+
+    #[test]
+    fn unread_sticks_replace_each_other_but_no_press_is_lost() {
+        let mut g = HidDevice::new(Kind::Gamepad);
+        let state = |buttons, x| PadState { buttons, left: (x, 0), ..PadState::default() };
+        for s in [state(0, 1), state(0, 2), state(0, 3), state(pad::A, 3), state(0, 3), state(0, 4), state(0, 4)] {
+            g.gamepad(s);
+        }
+        let sent: Vec<_> = std::iter::from_fn(|| g.poll_in()).map(|r| (r[0], r[3])).collect();
+        assert_eq!(sent, [(0, 1), (0, 3), (1, 3), (0, 4)]);
+        for i in 0..1000 {
+            g.gamepad(state(i % 2, 0));
+        }
+        assert_eq!(std::iter::from_fn(|| g.poll_in()).count(), PAD_QUEUE);
+    }
+
+    #[test]
+    fn what_a_gamepad_held_at_suspend_is_let_go_after_resume() {
+        let mut g = HidDevice::new(Kind::Gamepad);
+        g.gamepad(PadState { buttons: pad::B, left: (100, 100), ..PadState::default() });
+        let mut w = Writer::default();
+        g.save(&mut w);
+        let mut back = HidDevice::new(Kind::Gamepad);
+        back.restore(&mut Reader::new(&w.0)).unwrap();
+        assert_eq!(std::iter::from_fn(|| back.poll_in()).last(), Some(PadState::default().report().to_vec()));
+    }
+
+    /// A report descriptor's items as (bits of input, bits of feature).
+    fn input_bits(descriptor: &[u8]) -> (u32, u32) {
         let (mut size, mut count, mut input, mut feature) = (0, 0, 0, 0);
         let mut at = 0;
-        while at < TABLET_REPORT_DESC.len() {
-            let item = TABLET_REPORT_DESC[at];
+        while at < descriptor.len() {
+            let item = descriptor[at];
             let length = [0, 1, 2, 4][usize::from(item & 3)];
-            let value = TABLET_REPORT_DESC.get(at + 1).map_or(0, |&v| u32::from(v));
+            let value = descriptor.get(at + 1).map_or(0, |&v| u32::from(v));
             match item & !3 {
                 0x74 => size = value,
                 0x94 => count = value,
@@ -480,6 +672,11 @@ mod tests {
             }
             at += 1 + length;
         }
-        assert_eq!((input, feature), (7 * 8, 8));
+        (input, feature)
+    }
+
+    #[test]
+    fn the_tablets_reports_are_as_long_as_its_descriptor_says() {
+        assert_eq!(input_bits(TABLET_REPORT_DESC), (7 * 8, 8));
     }
 }
