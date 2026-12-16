@@ -829,7 +829,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.no_serial_console {
             tables.retain(|t| !t.starts_with(b"SPCR"));
         }
-        notvm_core::tablepack::build(&tables, &args.profile, base)
+        notvm_core::tablepack::build(&tables, &args.profile.with_cores(args.cpus), base)
     });
     if let Some(dpi) = args.dpi {
         notvm_devices::virtio_gpu::edid::set_density(dpi);

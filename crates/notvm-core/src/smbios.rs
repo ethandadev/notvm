@@ -89,6 +89,12 @@ impl HardwareProfile {
         self.nic_mac = [0x50, 0xc7, 0xbf, own[0], own[1], own[2]];
     }
 
+    /// The same hardware with the machine's number of processors, which the guest sees for itself and would find
+    /// SMBIOS to contradict.
+    pub fn with_cores(&self, cores: u32) -> HardwareProfile {
+        HardwareProfile { cpu_cores: cores.min(255) as u8, ..self.clone() }
+    }
+
     /// Apply overrides from a simple `key = value` text file (`#` starts a comment). Unknown keys are errors
     /// so typos do not silently leave the default identity in place.
     pub fn apply_overrides(&mut self, text: &str) -> Result<(), String> {
@@ -430,6 +436,23 @@ mod tests {
         assert_eq!(p.disk_bytes, 1000);
         assert!(p.apply_overrides("bogus = 1").is_err());
         assert!(p.apply_overrides("mac = zz").is_err());
+    }
+
+    #[test]
+    fn the_processor_structure_counts_the_machines_processors() {
+        let (_, table) = build(&HardwareProfile::default().with_cores(40), 0);
+        let mut i = 0;
+        while table[i] != 4 {
+            let mut j = i + table[i + 1] as usize;
+            while !(table[j] == 0 && table[j + 1] == 0) {
+                j += 1;
+            }
+            i = j + 2;
+        }
+        let t = &table[i..];
+        // Core, enabled and thread counts, as bytes and as words.
+        assert_eq!(t[0x23..0x26], [40, 40, 40]);
+        assert_eq!(t[0x2a..0x30], [40, 0, 40, 0, 40, 0]);
     }
 
     #[test]
