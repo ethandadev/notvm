@@ -752,7 +752,8 @@ private func arguments(_ machine: Machine) -> [String] {
 }
 
 @Test func theSnapshotTakenBeforeARestoreIsNamedInWords() {
-    #expect(SnapshotsView.title(of: "before-restore") == "Before the last restore")
+    #expect(SnapshotsView.title(of: "before-restore") == "Before a restore")
+    #expect(SnapshotsView.title(of: "before-restore-2") == "Before a restore · 2")
     #expect(SnapshotsView.title(of: "before-postgres-17") == "before-postgres-17")
 }
 
