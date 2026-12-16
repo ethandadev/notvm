@@ -10,6 +10,8 @@ use objc2::runtime::{AnyObject, NSObject};
 use objc2::{class, define_class, msg_send, sel, AllocAnyThread, DefinedClass};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winit::window::Window;
 
 /// How long after the last picture the link is left running.
 const LINGER: Duration = Duration::from_millis(500);
@@ -57,9 +59,10 @@ pub struct Vsync {
 }
 
 impl Vsync {
-    /// Follow the screen that `view`, an `NSView`, is on. Must be called on the main thread.
-    pub fn new(view: *mut AnyObject) -> Option<Vsync> {
-        Vsync::of(view, |view, ticks| {
+    /// Follow the screen that `window` is on. Must be called on the main thread.
+    pub fn new(window: &Window) -> Option<Vsync> {
+        let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else { return None };
+        Vsync::of(handle.ns_view.as_ptr() as *mut AnyObject, |view, ticks| {
             // SAFETY: a live view, and a target that has the method named. Asked first: it came with macOS 14.
             unsafe {
                 let can: bool = msg_send![view, respondsToSelector: sel!(displayLinkWithTarget:selector:)];
@@ -166,9 +169,10 @@ mod tests {
         // SAFETY: the main screen, which answers these; a test thread has a run loop of its own to turn.
         unsafe {
             let screen: *mut AnyObject = msg_send![class!(NSScreen), mainScreen];
-            let mut vsync = Vsync::of(screen, |screen, ticks| {
-                msg_send![screen, displayLinkWithTarget: ticks, selector: sel!(tick:)]
-            })
+            let mut vsync = Vsync::of(
+                screen,
+                |screen, ticks| msg_send![screen, displayLinkWithTarget: ticks, selector: sel!(tick:)],
+            )
             .expect("a link");
             let run_loop: Retained<AnyObject> = msg_send![class!(NSRunLoop), currentRunLoop];
             let until: Retained<AnyObject> = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.3f64];
