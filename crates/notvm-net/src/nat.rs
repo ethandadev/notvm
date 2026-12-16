@@ -423,6 +423,12 @@ impl Nat {
         Ok(())
     }
 
+    /// Whether the guest's frames go to other machines (see [`Nat::join`]), who take only what a wire would carry:
+    /// the adapter has to finish them first.
+    pub fn switched(&self) -> bool {
+        self.0.switch.get().is_some()
+    }
+
     /// Serve `dav` to the guest as a web server on the gateway.
     pub fn share(&self, dav: Dav) {
         let _ = self.0.share.set(dav);
@@ -640,6 +646,10 @@ impl Nat {
     /// which the adapter may need in order to make room for the answers. With more waiting than [`OUTBOUND`], frames
     /// are dropped, as a busy network drops them.
     pub fn from_guest(&self, frame: &[u8]) {
+        // Sending to other machines never waits, and one long frame arrives as more segments than the queue holds.
+        if self.switched() {
+            return self.handle(frame);
+        }
         let queue = self.0.outbound.get_or_init(|| {
             let (queue, frames) = sync_channel::<Vec<u8>>(OUTBOUND);
             let inner = Arc::downgrade(&self.0);

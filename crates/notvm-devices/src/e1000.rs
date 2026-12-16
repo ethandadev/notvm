@@ -2,6 +2,7 @@
 //!
 //! Emulates what the Linux `e1000` driver needs: Microwire EEPROM (bit-banged via EECD), M88 PHY over MDIC,
 //! legacy TX/RX descriptor rings, ICR/IMS interrupts on a legacy INTx line.
+use crate::e1000_offload::{self as offload, Wanted};
 use crate::pci::{PciConfig, PciFunction};
 use notvm_core::mem::GuestRam;
 use notvm_core::state::{Reader, Writer};
@@ -154,6 +155,11 @@ struct State {
     frozen: bool,
     /// The cable is out for a moment, as a laptop's network goes away and comes back when it wakes.
     unplugged: bool,
+    /// Sent frames go to other machines, so the checksums and segmenting the guest leaves to the card are done.
+    offload: bool,
+    /// Where the headers are in the frames being sent, from the last context descriptor. Not saved with the machine:
+    /// Linux gives one with every packet that needs it.
+    context: offload::Context,
 }
 
 impl State {
@@ -278,6 +284,7 @@ impl State {
         let mut cur: Vec<u8> = Vec::new();
         let mut any_rs = false;
         let mut taken = 0usize;
+        let mut wanted = Wanted::default();
         while head != tail {
             // Enough for this turn, and no frame half gathered: TDH stays here for the next turn to go on from.
             if taken >= TX_PASS && cur.is_empty() {
@@ -296,6 +303,16 @@ impl State {
             } else {
                 (false, (dw2 & 0xffff) as usize)
             };
+            let extended = cmd & 0x20 != 0;
+            if is_ctx {
+                self.context = offload::Context::parse(&d);
+            } else {
+                // The options are in a frame's first descriptor; that it is to be segmented, in every one.
+                if extended && cur.is_empty() {
+                    (wanted.ip, wanted.tcp_udp) = (d[13] & 1 != 0, d[13] & 2 != 0);
+                }
+                wanted.segment |= extended && cmd & 0x04 != 0;
+            }
             if !is_ctx && len > 0 {
                 let addr = u64::from_le_bytes(d[0..8].try_into().unwrap());
                 // No frame, segmented or not, comes near this; a ring full of long buffers must not exhaust memory.
@@ -307,7 +324,19 @@ impl State {
                 }
             }
             if cmd & 0x01 != 0 && !is_ctx {
-                frames.push(std::mem::take(&mut cur));
+                let mut frame = std::mem::take(&mut cur);
+                if !self.offload {
+                    frames.push(frame);
+                } else if extended {
+                    frames.extend(offload::finish(frame, &self.context, wanted));
+                } else {
+                    // The older kind of descriptor: one checksum, its places given here.
+                    if cmd & 0x04 != 0 {
+                        offload::insert(&mut frame, d[13].into(), d[10].into(), 0, false);
+                    }
+                    frames.push(frame);
+                }
+                wanted = Wanted::default();
             }
             if cmd & 0x08 != 0 {
                 any_rs = true;
@@ -368,6 +397,8 @@ impl E1000 {
             irq_level: false,
             frozen: false,
             unplugged: false,
+            offload: false,
+            context: Default::default(),
         };
         st.reset();
         let sh = Arc::new(Shared { st: Mutex::new(st), cv: Condvar::new() });
@@ -577,6 +608,7 @@ impl E1000 {
                 }
                 TDT => {
                     st.set_reg(TDT, v);
+                    st.offload = self.nat.switched();
                     frames = st.process_tx();
                     more = st.reg(TDH) != st.reg(TDT);
                 }
@@ -660,6 +692,8 @@ mod tests {
                 irq_level: false,
                 frozen: false,
                 unplugged: false,
+                offload: true,
+                context: Default::default(),
             };
             for _ in 0..50 {
                 for reg in [RCTL, RDBAL, RDBAH, RDLEN, RDH, RDT, TDBAL, TDBAH, TDLEN, TDH, TDT] {
@@ -705,6 +739,8 @@ mod tests {
             irq_level: false,
             frozen: false,
             unplugged: false,
+            offload: false,
+            context: Default::default(),
         };
         st.set_reg(TDBAL, BASE as u32);
         st.set_reg(TDBAH, (BASE >> 32) as u32);
@@ -722,6 +758,53 @@ mod tests {
         }
         assert!(turns > 1000);
         assert_eq!(total, (count as usize - 1) * MAX_TX);
+    }
+
+    /// A context descriptor and a frame of data to be segmented, as Linux puts them in the ring.
+    #[test]
+    fn what_goes_to_another_machine_is_cut_and_summed_by_the_card() {
+        use crate::fuzz::BASE;
+        let mac = [2, 0, 0, 0, 0, 1];
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let mut context = [0u8; 16];
+        context[..6].copy_from_slice(&[14, 24, 33, 0, 34, 50]);
+        context[11] = 0x27; // DEXT, TSE, IPv4, TCP
+        context[13] = 54;
+        context[14..].copy_from_slice(&1460u16.to_le_bytes());
+        ram.write(BASE, &context);
+        let data = BASE + (1 << 16);
+        let length = 54 + 3000;
+        let mut d = [0u8; 16];
+        d[..8].copy_from_slice(&data.to_le_bytes());
+        // EOP, TSE and DEXT; a data descriptor; both checksums asked for.
+        d[8..12].copy_from_slice(&((0x25u32 << 24) | (1 << 20) | length).to_le_bytes());
+        d[13] = 3;
+        ram.write(BASE + 16, &d);
+        let send = |offload: bool| {
+            let mut st = State {
+                ram: ram.clone(),
+                intid: 40,
+                mac,
+                regs: vec![0; 0x20000 / 4],
+                phy: [0; 32],
+                eeprom: Eeprom::new(mac),
+                icr: 0,
+                ims: 0,
+                irq_level: false,
+                frozen: false,
+                unplugged: false,
+                offload,
+                context: Default::default(),
+            };
+            st.set_reg(TDBAL, BASE as u32);
+            st.set_reg(TDBAH, (BASE >> 32) as u32);
+            st.set_reg(TDLEN, 128);
+            st.set_reg(TDT, 2);
+            st.process_tx().iter().map(Vec::len).collect::<Vec<_>>()
+        };
+        // The NAT takes the frame as the guest wrote it.
+        assert_eq!(send(false), [3054]);
+        assert_eq!(send(true), [1514, 1514, 134]);
     }
 
     #[test]
