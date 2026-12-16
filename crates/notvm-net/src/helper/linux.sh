@@ -194,7 +194,8 @@ TEXT
 # Watch for time that the machine did not see go by: the clock chip, which follows the Mac, has moved on further than
 # the time the system has been running. The clock is then set on by that much, unless something else has already done
 # it. Comparing each look with the one before leaves alone a clock that was set by hand or by a time server, and a
-# chip that keeps local time.
+# chip that keeps local time. The first look has nothing before it: a clock behind the chip is then set to it, unless
+# the system says the chip keeps local time.
 keep_clock() {
     chip=${NOTVM_RTC:-/sys/class/rtc/rtc0/since_epoch}
     up=${NOTVM_UPTIME:-/proc/uptime}
@@ -206,7 +207,14 @@ keep_clock() {
         fi
         now_up=${now_up%.*}
         now=$(date +%s)
-        if [ -n "$last_chip" ]; then
+        if [ -z "$last_chip" ]; then
+            if [ $((now_chip - now)) -gt 5 ] && ! grep -q '^LOCAL' "${NOTVM_ADJTIME:-/etc/adjtime}" 2>/dev/null; then
+                if date -s "@$now_chip" >/dev/null; then
+                    echo "notvm: the clock was $((now_chip - now)) seconds behind, and is set"
+                    now=$now_chip
+                fi
+            fi
+        else
             unseen=$((now_chip - last_chip - (now_up - last_up)))
             behind=$((now_chip - last_chip - (now - last)))
             [ "$unseen" -lt "$behind" ] && behind=$unseen

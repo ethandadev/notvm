@@ -252,8 +252,9 @@ fn lpadmin_is_found_outside_the_users_path() {
 
 /// Run the clock watcher against a made-up clock chip, uptime and `date`, through the `looks` it gets: each is the
 /// chip's time, the seconds the system has been up and what `date` says. The times it set, in order.
-fn watch_the_clock(name: &str, looks: &[(i64, i64, i64)]) -> Vec<String> {
+fn watch_the_clock(name: &str, adjtime: &str, looks: &[(i64, i64, i64)]) -> Vec<String> {
     let (dir, path) = scratch(name, LINUX, "helper.sh");
+    fs::write(dir.join("adjtime"), adjtime).unwrap();
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let d = dir.display();
@@ -281,6 +282,7 @@ fn watch_the_clock(name: &str, looks: &[(i64, i64, i64)]) -> Vec<String> {
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("NOTVM_RTC", dir.join("chip"))
         .env("NOTVM_UPTIME", dir.join("up"))
+        .env("NOTVM_ADJTIME", dir.join("adjtime"))
         .env("HOME", dir.join("home"))
         .output()
         .unwrap();
@@ -294,9 +296,16 @@ fn time_the_machine_did_not_see_is_added_to_its_clock() {
     // Ordinary looks, then 600 seconds that only the chip saw, then ordinary ones again.
     let set = watch_the_clock(
         "slept",
+        "",
         &[(1000, 50, 1000), (1005, 55, 1005), (1610, 60, 1010), (1615, 65, 1615), (1620, 70, 1620)],
     );
     assert_eq!(set, ["@1610"]);
+}
+
+#[test]
+fn a_clock_already_behind_when_the_watch_begins_is_set_to_the_chip() {
+    let set = watch_the_clock("behind", "0.0 0 0\n0\nUTC\n", &[(1090, 50, 1000), (1095, 55, 1095)]);
+    assert_eq!(set, ["@1090"]);
 }
 
 #[test]
@@ -306,6 +315,7 @@ fn a_clock_somebody_else_set_is_left_alone() {
     let chip = |t: i64| t + 7200;
     let set = watch_the_clock(
         "set-by-others",
+        "0.0 0 0\n0\nLOCAL\n",
         &[
             (chip(1000), 50, 1000),
             (chip(1005), 55, 945),

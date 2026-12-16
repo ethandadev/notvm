@@ -71,6 +71,22 @@ it, and the "To Mac" folder if nothing of yours is in it. Files in Downloads, an
 If the machine can no longer reach the Mac's server (the script is fetched from it), delete the items by hand; the table
 lists them all.
 
+## The clock (Linux)
+
+A machine's clock stands still while the Mac sleeps and while the machine is suspended. Afterwards it is behind until
+something sets it, and a time service can do that only if it reaches its server. The script can instead set it from the
+machine's clock chip, which follows the Mac. Setting a clock needs the administrator, so this is apart from `install`:
+
+```sh
+curl -s http://10.0.2.2:81/linux.sh | sudo sh -s clock          # turn it on
+curl -s http://10.0.2.2:81/linux.sh | sudo sh -s clock-remove   # take it away
+```
+
+It adds `/usr/local/lib/notvm/clock.sh` (a copy of the script) and `/etc/systemd/system/notvm-clock.service`, and needs
+systemd. Every five seconds the service checks whether the chip has moved on further than the time the system has been
+running, and sets the clock forward by the difference. A clock set by hand or by a time server is left alone; it never
+sets the clock back. There is no such mode for Windows.
+
 ## What it is safe against, and what it is not
 
 - Web pages in the machine cannot use it: it wants a header they may not send without the server's leave, and the
@@ -125,6 +141,10 @@ What to expect:
   reach; without the package the helper is not started again at the next sign-in. With it, it was, after a reboot.
 - After the machine resumes from being suspended, something copied on the Mac can take up to 40 seconds to arrive:
   the helper is still waiting on a request made before.
+
+The `clock` mode, in the same machine with no time server reachable: after a suspend of about a minute the clock was
+61 seconds behind as the machine resumed and correct 12 seconds later, and `clock-remove` took both files away. A real
+sleep of the Mac has not been tried.
 
 ## What has not been tried
 

@@ -13,10 +13,12 @@ can at once. Only your user can open the socket.
 
 A guest's clock stands still while the Mac sleeps. When the Mac wakes after more than 30 seconds asleep, notvm takes
 the Intel network card's cable out for two seconds and puts it back, as a laptop's network does when it wakes, and the
-guest's time service sets the clock again: systemd-timesyncd contacts a time server as soon as the link is back (seen
-with `notvm ctl <disk> replug`; a real sleep has not been tried). `replug` also helps after a VPN on the Mac goes on or
-off, since the guest asks for its address and name servers again. The USB network card (`--nic usb`, for Windows) is
-not replugged, and Windows' own time service checks rarely.
+guest's time service asks its server again: systemd-timesyncd does so as soon as the link is back (seen with
+`notvm ctl <disk> replug`; a real sleep has not been tried). That sets the clock only if the server can be reached. A
+Linux guest can instead set it from the clock chip with the [helper script's `clock` mode](sharing.md#the-clock-linux),
+which needs no server. `replug` also helps after a VPN on the Mac goes on or off, since the guest asks for its address
+and name servers again. The USB network card (`--nic usb`, for Windows) is not replugged, and Windows' own time
+service checks rarely.
 
 Arch Linux ARM from an NVMe disk:
 
@@ -422,6 +424,23 @@ The guest cannot reach anything outside the folder. Symbolic links it makes are 
 careful following them there. Files appear to belong to user 1000. A Mac's disk usually ignores capitals, so two
 names that differ only in case (Linux source trees have some) cannot both exist in the folder.
 
+## Nested virtualization
+
+`--nested` gives a Linux guest the hypervisor's level (EL2), so that it has `/dev/kvm` and can run virtual machines of
+its own. It needs an Apple M3 or newer and macOS 15 or later, and is off by default.
+
+```sh
+./target/release/notvm --nested --kernel Image --initrd initrd.img --cmdline "root=... console=ttyAMA0" --disk disk.img
+```
+
+- It boots a kernel only (`--kernel`, not `--firmware`): at EL2 the UEFI firmware never gets its timer's interrupt from
+  the hypervisor and stops at its boot menu. So the app does not offer it, and neither does the lab script.
+- The machine cannot be suspended, and `--gdb` cannot be used with it.
+- The guest runs KVM in its non-VHE mode, since the processor it sees has no VHE.
+- Tried on an M3 Max with macOS 26 and Debian 13's 6.12 kernel, two processors: KVM started, and a test program ran a
+  guest inside the machine that printed, took 400 timer interrupts (half of them while waiting in WFI) and powered
+  itself off. A whole operating system inside, more processors in the inner guest, and performance have not been tried.
+
 ## Suspend and resume
 
 `notvm ctl <disk> suspend`, or **Suspend** in the app, saves the running machine to `<disk>.suspend` and ends it.
@@ -435,8 +454,10 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
   Eject a real drive in the guest before suspending.
 - Quit programs that use Vulkan first. Suspend says so if one is running.
 - Disposable machines cannot be suspended. Open network connections may not survive.
-- The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again
-  (from the network, usually).
+- The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again,
+  from the network (the Intel card is replugged after a resume, as after the Mac's sleep) or with the
+  [helper script's `clock` mode](sharing.md#the-clock-linux).
+- A machine started with `--nested` cannot be suspended.
 
 ## Snapshots
 
