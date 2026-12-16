@@ -1749,6 +1749,10 @@ fn attach(
     if suspend::file_of(path).exists() {
         return Err(format!("{} is the disk of a suspended machine, which writing to it would spoil", path.display()));
     }
+    // Said before the image is opened: its own lock on the file would read as another program's.
+    if usb.is_attached(wanted.0, wanted.1) {
+        return Err("that file is already attached".into());
+    }
     let drive = notvm_devices::usb_disk::UsbDisk::open(path).map_err(|e| e.to_string())?;
     usb.plug(Arc::new(drive))
 }
@@ -2122,7 +2126,7 @@ mod hotplug_tests {
         assert!(refused(&dir).contains("not a file"));
         assert!(!refused(&dir.join("not-there.img")).is_empty());
         attach(&usb, &stick, &own).unwrap();
-        assert!(refused(&stick).contains("in use") && usb.writable_drives());
+        assert!(refused(&stick).contains("already attached") && usb.writable_drives());
         detach(&usb, &stick).unwrap();
         assert!(detach(&usb, &stick).unwrap_err().contains("not attached"));
         // Let go of at once, and so free to be attached again.

@@ -1100,6 +1100,11 @@ impl XhciInput {
         self.0.lock().unwrap().plug(device)
     }
 
+    /// Whether a drive made from the file with this volume and file number is attached.
+    pub fn is_attached(&self, volume: u64, file: u64) -> bool {
+        self.0.lock().unwrap().port_of(volume, file).is_some()
+    }
+
     /// Pull out the drive made from the file with this volume and file number.
     pub fn unplug(&self, volume: u64, file: u64) -> Result<(), String> {
         self.0.lock().unwrap().unplug(volume, file)
