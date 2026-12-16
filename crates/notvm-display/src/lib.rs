@@ -11,6 +11,7 @@ mod mackeys;
 mod pace;
 mod shortcuts;
 mod text;
+mod vsync;
 
 pub use input::{Input, POINTER_MAX};
 pub use shortcuts::{Chord, Shortcuts};
@@ -26,6 +27,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use vsync::Vsync;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -81,6 +83,8 @@ struct App<I> {
     next_frame: Instant,
     /// Keeps pictures to the screen's refresh.
     pacer: Pacer,
+    /// Says when the screen refreshes; without it the pacer counts from the pictures.
+    vsync: Option<Vsync>,
     /// The size the window was last resized to, and when, until the guest has been told.
     resized: Option<(PhysicalSize<u32>, Instant)>,
     /// The framebuffer's change count when it was last shown.
@@ -299,6 +303,10 @@ impl<I: Input> ApplicationHandler for App<I> {
         let (width, height) = self.fb.read_pixels(&mut self.shown);
         self.picture = (width, height);
         layer.show(&self.shown, width, height);
+        // `NOTVM_VSYNC=0` paces without the display link, to compare.
+        if std::env::var_os("NOTVM_VSYNC").is_none_or(|v| v != "0") {
+            self.vsync = Vsync::new(&window);
+        }
         self.window = Some((window, layer));
         self.pace_to_screen();
         self.update_capture();
@@ -391,14 +399,18 @@ impl<I: Input> ApplicationHandler for App<I> {
         let changes = self.fb.changes();
         // A change that can be noticed is shown at once, unless one was in this refresh of the screen already.
         let due = if changes.is_some() { changes != self.seen } else { now >= self.next_frame };
+        if let Some((at, period)) = self.vsync.as_mut().and_then(|v| v.poll(now)) {
+            self.pacer.tick(at, period);
+        }
         let held = self.pacer.wait(now).filter(|_| due);
+        let mut shown = false;
         if let Some((_, layer)) = self.window.as_mut().filter(|_| due && held.is_none()) {
             self.next_frame = now + FRAME;
             self.seen = changes;
             if let Some(surface) = self.fb.surface() {
                 self.picture = self.fb.picture_size();
                 layer.show_surface(&surface);
-                self.pacer.shown(now);
+                shown = true;
                 self.showing_surface = true;
             } else {
                 let (width, height) = self.fb.read_pixels(&mut self.frame);
@@ -406,9 +418,15 @@ impl<I: Input> ApplicationHandler for App<I> {
                     std::mem::swap(&mut self.frame, &mut self.shown);
                     self.picture = (width, height);
                     layer.show(&self.shown, width, height);
-                    self.pacer.shown(now);
+                    shown = true;
                     self.showing_surface = false;
                 }
+            }
+        }
+        if shown {
+            self.pacer.shown(now);
+            if let Some(vsync) = &mut self.vsync {
+                vsync.shown(now);
             }
         }
         // A change wakes the loop by itself; without that, the picture is read again when the next frame is due.
@@ -507,6 +525,7 @@ pub fn run(
         shown: Vec::new(),
         next_frame: Instant::now(),
         pacer: Pacer::new(FRAME),
+        vsync: None,
         resized: None,
         seen: None,
         showing_surface: false,
