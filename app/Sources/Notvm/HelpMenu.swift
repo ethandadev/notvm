@@ -90,7 +90,7 @@ struct HelpSettings: View {
         Section {
             Toggle("Debug log for every machine", isOn: $debugLog)
         } footer: {
-            Text("The debug log adds what notvm does to each machine's log, from its next start. Nothing is sent anywhere.")
+            Text("The debug log adds what notvm does to each machine’s log, from its next start. Nothing is sent anywhere.")
         }
     }
 }

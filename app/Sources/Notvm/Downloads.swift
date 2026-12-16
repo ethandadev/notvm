@@ -217,7 +217,7 @@ final class Downloads {
             case .refused(let host): String(localized: "\(host) did not answer.")
             case .insecure(let host): String(localized: "\(host) did not answer over a secure connection.")
             case .notListed: String(localized: """
-                The image is no longer where it was. Try the distribution's own page.
+                The image is no longer where it was. Try the distribution’s own page.
                 """)
             case .corrupt: String(localized: "The download was damaged, so it was deleted. Try again.")
             }

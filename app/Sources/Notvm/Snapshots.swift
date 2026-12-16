@@ -41,7 +41,7 @@ struct SnapshotsView: View {
                 .disabled(locked)
             }
             if let total = library.snapshotSizes[machine.id].map({ $0.values.reduce(0, +) }), total > 0 {
-                Text("Together they take up to \(DiskSpace.capacity(total)). On this Mac's file system a snapshot shares what the disk has not changed since, so they take less.")
+                Text("Together they take up to \(DiskSpace.capacity(total)). On this Mac’s file system a snapshot shares what the disk has not changed since, so they take less.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {

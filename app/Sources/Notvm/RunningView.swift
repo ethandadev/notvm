@@ -19,7 +19,7 @@ struct ScreenPreview: View {
         }
         .buttonStyle(PressStyle())
         .allowsHitTesting(clickable)
-        .help(running ? "Show the machine's window" : open != nil ? "Open \(machine.name)" : "The screen as it was last seen")
+        .help(running ? "Show the machine’s window" : open != nil ? "Open \(machine.name)" : "The screen as it was last seen")
         .accessibilityLabel(running ? "Show the window of \(machine.name)"
             : open != nil ? "Open \(machine.name)" : "Last screen of \(machine.name)")
         // Not a button to VoiceOver either when a click would do nothing.

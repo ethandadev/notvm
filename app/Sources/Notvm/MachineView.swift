@@ -218,7 +218,7 @@ struct MachineView: View {
                             }
                         }
                         .task { plugged = await library.usbDevices() }
-                        .help("The machine takes the device over while it runs: a security key, a serial adapter, or a Bluetooth or Wi-Fi stick plugged into the Mac. The Mac's own Wi-Fi and Bluetooth cannot be handed over. macOS keeps some devices for itself.")
+                        .help("The machine takes the device over while it runs: a security key, a serial adapter, or a Bluetooth or Wi-Fi stick plugged into the Mac. The Mac’s own Wi-Fi and Bluetooth cannot be handed over. macOS keeps some devices for itself.")
                     }
                     if machine.system != .macos {
                         Toggle("Throw away changes at power off", isOn: flag(\.disposable))
@@ -259,7 +259,7 @@ struct MachineView: View {
                     LabeledContent {
                         Button("Mac Connections…") { connections?.shown = true }
                     } label: {
-                        Text("Uses this Mac's connection, shown as Ethernet. Wi-Fi and Bluetooth are the Mac's to manage.")
+                        Text("Uses this Mac’s connection, shown as Ethernet. Wi-Fi and Bluetooth are the Mac’s to manage.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Toggle("Offline", isOn: flag(\.offline))
@@ -484,7 +484,7 @@ struct MachineView: View {
                 Toggle("Capture network traffic (.pcap)", isOn: $machine.advanced.capture)
                 Toggle("Boot timings and exit counts", isOn: $machine.advanced.timings)
                 Toggle("Debug log", isOn: flag(\.advanced.debugLog))
-                    .help("Adds what notvm does to this machine's log. Settings can turn it on for every machine.")
+                    .help("Adds what notvm does to this machine’s log. Settings can turn it on for every machine.")
                     .onChange(of: machine.advanced.debugLog) { library.applyDebugLog(machine) }
                 TextField("More options", text: $machine.advanced.options, prompt: Text("--no-audio"))
                 // On a line of its own, from the left: beside its name it was a ragged column against the right edge.
@@ -547,7 +547,7 @@ struct MachineView: View {
             Text("The folder is shared over the network, which this machine has none of.")
                 .font(.caption).foregroundStyle(.secondary)
         } else {
-            let address = machine.shareAddress ?? "http://, then the router's address as the machine shows it"
+            let address = machine.shareAddress ?? "http://, then the router’s address as the machine shows it"
             VStack(alignment: .leading, spacing: 4) {
                 Text("In the machine, open \(address)").textSelection(.enabled)
                 Text("Windows: in File Explorer, “Map network drive”. Linux: “dav://” in place of “http://” in the file manager. macOS: Finder, “Connect to Server”.")

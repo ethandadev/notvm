@@ -853,11 +853,11 @@ extension OnboardingView {
     /// The third step's headline. Whole sentences, so that "a" and "an" are right in every language.
     static func headline(chip: String) -> String {
         switch chip {
-        case "Dell XPS 15": String(localized: "It thinks it's a Dell XPS.")
-        case "HP EliteBook 840": String(localized: "It thinks it's an EliteBook.")
-        case "ASUS Zenbook 14": String(localized: "It thinks it's a Zenbook.")
-        case "Framework Laptop 13": String(localized: "It thinks it's a Framework.")
-        default: String(localized: "It thinks it's a ThinkPad.")
+        case "Dell XPS 15": String(localized: "It thinks it’s a Dell XPS.")
+        case "HP EliteBook 840": String(localized: "It thinks it’s an EliteBook.")
+        case "ASUS Zenbook 14": String(localized: "It thinks it’s a Zenbook.")
+        case "Framework Laptop 13": String(localized: "It thinks it’s a Framework.")
+        default: String(localized: "It thinks it’s a ThinkPad.")
         }
     }
 
@@ -865,7 +865,7 @@ extension OnboardingView {
     static func needs(system: Machine.System, pick: Pick) -> String {
         switch (system, pick) {
         case (.linux, .debian):
-            String(localized: "A small download. Its installer asks a few questions, then it's yours.")
+            String(localized: "A small download. Its installer asks a few questions, then it’s yours.")
         case (.linux, .ubuntu):
             String(localized: "It starts at a command line. Add a desktop later if you want one.")
         case (.linux, .fedora):
