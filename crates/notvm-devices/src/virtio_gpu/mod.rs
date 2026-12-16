@@ -132,6 +132,8 @@ struct Engine {
     failures: u32,
     /// Resource shown on the screen and the part of it that is shown.
     scanout: Option<(u32, Rect)>,
+    /// How the pixels lie, when what is shown is a blob.
+    picture: Option<blob::Picture>,
     cursor_resource: u32,
     /// Frames a second the monitor takes.
     refresh: u32,
@@ -648,6 +650,7 @@ impl VirtioGpu {
             contexts: BTreeMap::new(),
             failures: 0,
             scanout: None,
+            picture: None,
             cursor_resource: 0,
             refresh: 60,
             frames: Vec::new(),
@@ -783,6 +786,7 @@ impl VirtioGpu {
         e.queues = [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES];
         e.resources.clear();
         e.scanout = None;
+        e.picture = None;
         e.screen.end_scanout();
         drop(e);
         let _ = self.kick.send(Work::Reset);

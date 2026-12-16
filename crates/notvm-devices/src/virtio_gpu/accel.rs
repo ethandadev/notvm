@@ -1,6 +1,6 @@
 //! The command set when virglrenderer is available: resources live on the host GPU, and the guest's OpenGL command
 //! streams are replayed there. The 2D commands (console, cursor) go through the same resources.
-use super::blob::{CMD_CREATE_BLOB, CMD_MAP_BLOB, CMD_UNMAP_BLOB, RESP_MAP_INFO};
+use super::blob::{CMD_CREATE_BLOB, CMD_MAP_BLOB, CMD_SET_SCANOUT_BLOB, CMD_UNMAP_BLOB, RESP_MAP_INFO};
 use super::journal::Context;
 use super::*;
 use crate::virgl::{Box3, ResourceArgs, Transfer, Virgl, CAPSET_VENUS};
@@ -222,11 +222,15 @@ impl Engine {
                 }
                 self.screen.set_picture_size(view.w, view.h);
                 self.scanout = Some((id, view));
+                self.picture = None;
                 // The guest flushes what it wants shown; copying it back from the GPU here too would do it twice.
                 Ok(())
             }
             CMD_FLUSH => {
                 let id = le32(req, 40);
+                if self.blobs.contains_key(&id) {
+                    return self.flush_blob(rect(req, 24), id);
+                }
                 if !self.hosted.contains_key(&id) {
                     return Err(ERR_RESOURCE);
                 }
@@ -328,6 +332,7 @@ impl Engine {
             }
             CMD_CREATE_BLOB => self.create_blob(gl, req, context),
             CMD_UNMAP_BLOB => self.unmap_blob(id),
+            CMD_SET_SCANOUT_BLOB => self.set_scanout_blob(req),
             _ => Err(ERR_UNSPEC),
         }
     }
@@ -345,8 +350,9 @@ impl Engine {
     }
 
     /// Stop showing the scanout, including frames of it still on their way.
-    fn blank(&mut self) {
+    pub(super) fn blank(&mut self) {
         self.scanout = None;
+        self.picture = None;
         self.held.retain(|(_, held)| !matches!(held, Held::Frame(_)));
         self.screen.blank_scanout();
     }
@@ -368,7 +374,8 @@ impl Engine {
     /// shown part is not the size of the window's picture, which that path does not do.
     pub(super) fn hand_over(&mut self, gl: &mut Virgl) -> Result<bool, u32> {
         let Some((id, view)) = self.scanout else { return Ok(false) };
-        if (view.w, view.h) != self.screen.picture_size() {
+        // A blob on the screen has no texture; its flushes copy it.
+        if self.blobs.contains_key(&id) || (view.w, view.h) != self.screen.picture_size() {
             return Ok(false);
         }
         // Frames of the size before are no use any more.
