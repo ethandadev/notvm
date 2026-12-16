@@ -88,6 +88,9 @@ impl UsbDisk {
                 path.display()
             )));
         }
+        if crate::encrypted::is_encrypted(path) {
+            return Err(io::Error::other(format!("{} is encrypted, which a USB drive cannot be", path.display())));
+        }
         // A folder reads as a small file, and a pipe would be waited on for ever.
         if !std::fs::metadata(path)?.is_file() {
             return Err(io::Error::other(format!("{} is not a file", path.display())));

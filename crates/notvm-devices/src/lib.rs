@@ -5,6 +5,7 @@ pub mod chipset;
 pub mod crypto;
 pub mod dylib;
 pub mod e1000;
+pub mod encrypted;
 pub mod flash;
 #[cfg(test)]
 mod fuzz;
