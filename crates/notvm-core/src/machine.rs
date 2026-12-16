@@ -53,8 +53,9 @@ type CpuStarter = Option<Sender<Start>>;
 
 /// How the machine begins.
 pub enum Boot {
-    /// Power on: the first processor starts at `entry` with `x0`.
-    Fresh { entry: u64, x0: u64 },
+    /// Power on: the first processor starts at `entry` with `x0`. With `counter_from_zero` the guest's counter starts
+    /// there too, as on a machine just switched on; without, it reads what the host's does.
+    Fresh { entry: u64, x0: u64, counter_from_zero: bool },
     /// Carry on where a suspended machine stopped. The last thing before the guest runs again is to call `ready`,
     /// which gives the saved state up; if it fails, the machine does not start.
     Saved(Processors, Box<dyn FnOnce() -> Result<(), String> + Send>),
@@ -264,7 +265,11 @@ impl Machine {
         }
         drop(running);
         match boot {
-            Boot::Fresh { entry, x0 } => {
+            Boot::Fresh { entry, x0, counter_from_zero } => {
+                if counter_from_zero {
+                    // SAFETY: always succeeds.
+                    self.pause.start_counter(unsafe { mach_absolute_time() });
+                }
                 self.cpu_on(0, entry, x0);
             }
             Boot::Saved(saved, ready) => {
@@ -467,11 +472,13 @@ impl Machine {
                     }
                 }
                 0x18 => {
-                    // Trapped system register access: treat as RAZ/WI.
+                    // Trapped system register access: the physical counter is answered, the rest is RAZ/WI.
                     if esr & 1 == 1 {
                         let rt = ((esr >> 5) & 0x1f) as u32;
                         if rt != 31 {
-                            vcpu.set_reg(HV_REG_X0 + rt, 0).unwrap();
+                            // SAFETY: always succeeds.
+                            let value = sysreg_read(esr, unsafe { mach_absolute_time() }, offset);
+                            vcpu.set_reg(HV_REG_X0 + rt, value).unwrap();
                         }
                     }
                     self.advance_pc(vcpu);
@@ -691,6 +698,24 @@ impl Machine {
     }
 }
 
+/// What a trapped system register read gives, for the syndrome `esr`. The physical counter reads as the virtual one
+/// does (the host's less `offset`), as on a real machine, where firmware leaves no difference between them; zero there
+/// would be a clock that does not run. Every other register reads as zero.
+fn sysreg_read(esr: u64, host_counter: u64, offset: u64) -> u64 {
+    // Op0, Op2, Op1, CRn and CRm, without the register read into and the direction.
+    const fn sysreg(op0: u64, op1: u64, crn: u64, crm: u64, op2: u64) -> u64 {
+        (op0 << 20) | (op2 << 17) | (op1 << 14) | (crn << 10) | (crm << 1)
+    }
+    const WHICH: u64 = sysreg(3, 7, 15, 15, 7);
+    const CNTPCT_EL0: u64 = sysreg(3, 3, 14, 0, 1);
+    /// The same counter, read in order with the instructions around it (FEAT_ECV).
+    const CNTPCTSS_EL0: u64 = sysreg(3, 3, 14, 0, 5);
+    match esr & WHICH {
+        CNTPCT_EL0 | CNTPCTSS_EL0 => host_counter.wrapping_sub(offset),
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -701,6 +726,18 @@ mod tests {
         let debugger = Arc::new(Debugger::new(1, ram, halted));
         machine.attach_debugger(debugger.clone());
         (machine, debugger)
+    }
+
+    #[test]
+    fn a_trapped_physical_counter_reads_as_the_virtual_one() {
+        // The syndromes of `mrs x7, <register>`: class 0x18, the register's encoding, and the read bit.
+        let trap = |op0: u64, op1: u64, crn: u64, crm: u64, op2: u64| {
+            (0x18 << 26) | (op0 << 20) | (op2 << 17) | (op1 << 14) | (crn << 10) | (7 << 5) | (crm << 1) | 1
+        };
+        assert_eq!(sysreg_read(trap(3, 3, 14, 0, 1), 1000, 300), 700); // CNTPCT_EL0
+        assert_eq!(sysreg_read(trap(3, 3, 14, 0, 5), 1000, 300), 700); // CNTPCTSS_EL0
+        assert_eq!(sysreg_read(trap(3, 3, 14, 2, 1), 1000, 300), 0); // CNTP_CTL_EL0, the timer, stays RAZ
+        assert_eq!(sysreg_read(trap(3, 0, 0, 0, 0), 1000, 300), 0);
     }
 
     #[test]

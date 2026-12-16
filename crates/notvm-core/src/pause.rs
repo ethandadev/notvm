@@ -76,6 +76,16 @@ impl Pause {
         since.map(|began| began.wrapping_sub(self.offset()))
     }
 
+    /// Start the guest's counter from zero at `now`, as a machine that was just switched on does. A hold already
+    /// under way counts from `now` too, or the counter would go below zero when it ends.
+    pub fn start_counter(&self, now: u64) {
+        let mut since = self.since.lock().unwrap();
+        if since.is_some() {
+            *since = Some(now);
+        }
+        self.held.store(now, Ordering::Release);
+    }
+
     /// Make the guest's counter read `counter` when the host's reads `now`, as when carrying on from a saved state.
     pub fn set_counter(&self, counter: u64, now: u64) {
         self.held.store(now.wrapping_sub(counter), Ordering::Release);
@@ -116,6 +126,24 @@ mod tests {
         assert_eq!(pause.offset(), 0);
         pause.release_for(400, DEBUGGER);
         assert_eq!((pause.offset(), pause.is_held()), (300, false));
+    }
+
+    #[test]
+    fn a_counter_started_at_zero_stays_right_across_holds() {
+        let pause = Pause::default();
+        pause.start_counter(1000);
+        assert_eq!(1000u64.wrapping_sub(pause.offset()), 0);
+        pause.hold(1100);
+        assert_eq!(pause.counter(), Some(100));
+        pause.release(1500);
+        assert_eq!(1600u64.wrapping_sub(pause.offset()), 200);
+        // Held before the machine started: it starts at zero all the same.
+        let held = Pause::default();
+        held.hold(10);
+        held.start_counter(1000);
+        assert_eq!(held.counter(), Some(0));
+        held.release(1500);
+        assert_eq!(1600u64.wrapping_sub(held.offset()), 100);
     }
 
     #[test]

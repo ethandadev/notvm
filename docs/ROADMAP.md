@@ -101,7 +101,10 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 ## Stealth backlog (see docs/stealth.md)
 - [x] H1 memory map, H2 disk identity, M1 MIDR, M2 RTC/RNG, M3 board identity
 - [x] Stealth with 3D: `--stealth --gpu` keeps the rest hidden; the virtio-gpu ID stays (the Linux driver binds on it)
-- [ ] H3 Intel device IDs on an Apple CPU (needs a consistent hardware story)
+- H3 Intel device IDs on an Apple CPU: looked at and not done. No real machine has this processor with these devices,
+  so there is no identity to copy ([stealth.md](stealth.md#intel-parts-under-an-apple-processor))
 - [x] L2 DMI/ACPI visible to the guest through our firmware
-- [ ] L1 timing
+- [ ] L1 timing: the counter frequency is right, a physical counter read is no longer answered with zero, and a hidden
+  machine's counter starts at zero. Still to do: measure in a guest how late idle processors wake
+  ([stealth.md](stealth.md#timing))
 - [x] Thermal zone, battery, lid and fan ACPI devices

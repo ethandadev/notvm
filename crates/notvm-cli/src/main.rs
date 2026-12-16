@@ -1164,7 +1164,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("notvm: a debugger can connect to {at}{waiting}\r");
     }
     let how = match saved {
-        None => Boot::Fresh { entry: entry.0, x0: entry.1 },
+        // A hidden machine's counter says nothing about how long the Mac has been up.
+        None => Boot::Fresh { entry: entry.0, x0: entry.1, counter_from_zero: args.stealth.is_some() },
         Some(saved) => {
             let path = suspend::file_of(disk.expect("a saved state belongs to a disk"));
             // Devices stay quiet until the interrupt controller has been put back.

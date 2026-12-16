@@ -22,6 +22,7 @@ keeps drawing on the firmware's screen.
 | USB and audio IDs that VirtualBox, VMware and QEMU use | IDs of a current Intel chipset in a Lenovo laptop |
 | A desktop network card from 2002 in a laptop | a TP-Link USB adapter |
 | QEMU's network (10.0.2.15, `52:55:0a:00:02:02`) and the same IPv6 network (`fd00:a::/64`) on every machine | a 192.168 subnet with a TP-Link router's address, and a unique local IPv6 network of the machine's own |
+| A counter that says how long the Mac has been up | starts the guest's counter at zero when the machine is switched on |
 | Every answer from the internet one hop away | a lower TTL and hop limit, and a router as the first hop of a traceroute, over IPv4 and IPv6 |
 
 ### Stealth with 3D
@@ -94,11 +95,10 @@ Windows itself limits files fetched this way to 50 MB unless its `FileSizeLimitI
 ## Known residual tells
 
 - `kvm: HYP mode not available` in dmesg (any kernel entered at EL1 prints it; also true on real firmware that drops to EL1).
-- Timing: every MMIO access is a VM exit, so a precise timing test can see us. The CPU, timer and interrupt controller
-  run in hardware or in the kernel (no exits for ticks).
+- Timing can give the machine away ([below](#timing)).
 - The MIDR part number is an M2 Max value; the host is an M3 Max, so ID-register feature bits and MIDR disagree slightly.
-- Intel parts under an Apple CPU are an unusual pairing. With `--stealth`, the Intel display adapter and host bridge
-  have no driver bound, which a real one would.
+- Intel parts under an Apple CPU are a pairing no real machine has ([below](#intel-parts-under-an-apple-processor)).
+  With `--stealth`, the Intel display adapter and host bridge have no driver bound, which a real one would.
 - The SMBIOS identity is a Lenovo laptop, but the processor reports itself as Apple's. Real machines do not. Calling it a Mac instead would not help:
   no Apple-processor Mac starts through UEFI and ACPI.
 - Direct boot has no DMI or ACPI at all, which a physical PC would have; use the UEFI path.
@@ -107,6 +107,52 @@ Windows itself limits files fetched this way to 50 MB unless its `FileSizeLimitI
 - The USB display adapter takes pictures far faster than a real one could over USB 2.0, and Linux's older `udlfb`
   driver logs that it could not use it (it is told no screen size fits, so that `udl` takes it).
 - Ping times and everything behind them are the Mac's network, but a traceroute shows one router and then silence.
+
+## Intel parts under an Apple processor
+
+With `--stealth` the machine lists a 13th-generation Core's host bridge (8086:a706) and graphics (8086:a7a1, not with
+`--gpu`), and Intel's USB (8086:51ed) and audio (8086:51ca) controllers, all with Lenovo's subsystem IDs. That set
+agrees with itself and with the DMI identity (a ThinkPad X1 Carbon Gen 11 is such a machine). The processor does not
+agree: it says Apple. Looked at, and no identity was found that fixes this:
+
+| Machine to copy | Why it does not work |
+|-----------------|----------------------|
+| A Mac, which has the processor | Its PCIe carries Apple's bridges and add-on chips; its disk and USB are not PCI devices. It starts from neither UEFI alone nor ACPI, so the firmware tables could not be a Mac's |
+| A Snapdragon laptop, which is an Arm laptop with UEFI | The processor would have to claim to be Qualcomm's. The MIDR can be set, but the feature registers would stay Apple's, and systems choose errata workarounds by MIDR. Its USB and audio are parts of the chip that ACPI describes, not PCI devices, so ours would still not match. Distributions know these laptops by name and load drivers for hardware that is not here (Ubuntu hung at boot as a ThinkPad X13s) |
+| An Arm workstation or server | Not a laptop, and the processor is still not the one it has |
+| The same machine with another maker's controllers | Swaps one vendor that is not Apple for another. Some have drivers that expect firmware in the chip (Renesas USB) |
+
+The IDs could be changed without losing drivers: Linux and Windows take USB and audio controllers by their class. The
+gap is that no real machine has this processor together with the devices notvm has, so there is nothing to copy.
+Removing the two Intel functions that have no driver would leave a PC without a host bridge or a display adapter,
+which is stranger. So the IDs stay as they are, and machines see no new hardware.
+
+## Timing
+
+What a guest can time, and what notvm does about it:
+
+- **Counter frequency.** The guest reads the Mac's own counter, 24 MHz on an M3 Max, which is what Apple's M1 to M3
+  give a system running on them directly. It agrees with the processor the guest is told it has, so it is left alone.
+- **The counter's value.** The virtual counter is the Mac's, less the time the machine was held or suspended, so a
+  machine that has just started reads roughly how long the Mac has been up. With `--stealth` it now starts at zero.
+  Without, it is left as it was. This is safe only because every read of the physical counter comes to notvm, which
+  answers it from the same offset: a guest that could read the Mac's counter past the offset would see the two differ,
+  which only a hypervisor causes.
+- **The physical counter.** Hypervisor.framework sends every read of it out to notvm (1,000,000 of 1,000,000 on an M3
+  Max with macOS 26.6). notvm used to answer zero, a clock that never runs; it now gives what the virtual counter
+  reads. Such a read takes about 740 ns, against 0.4 ns for the virtual counter, where a real machine reads both as
+  fast. Nothing can be done about that: the framework has no way to let the read through. Only the kernel can make it
+  on Linux, which keeps programs from the physical counter, and it uses the virtual one.
+- **Exits.** Measured on that Mac with nothing behind them: an HVC and back 720 ns, a read of a device register 800
+  ns. An uncached read of a real PCIe device's register takes around a microsecond, so the bare cost does not stand
+  out. What an emulated device adds on top has not been measured.
+- **Idle processors.** A processor that waits for an interrupt is put to sleep for 50 microseconds, doubling to 1
+  millisecond while it stays idle, and the timer is not looked at meanwhile. By the code, a timer can therefore fire up
+  to a millisecond late, which a latency test (`cyclictest`) would see. Sleeping no longer than to the timer's deadline
+  would mend it, but it has not been measured in a guest, so it is not changed.
+
+`crates/notvm-hv/examples/timing_probe.rs` measures the counter and the exit costs with a machine of one processor and
+one page; how to build and sign it is at the top of the file.
 
 ## Regenerating the DSDT
 
