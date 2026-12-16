@@ -149,8 +149,14 @@ fn main() {
     let vm = Vm::new().expect("hv_vm_create (is it signed with the hypervisor entitlement?)");
     // SAFETY: a fresh private mapping, kept until the process ends.
     let memory = unsafe {
-        let p =
-            libc::mmap(std::ptr::null_mut(), PAGE, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_ANON | libc::MAP_PRIVATE, -1, 0);
+        let p = libc::mmap(
+            std::ptr::null_mut(),
+            PAGE,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_ANON | libc::MAP_PRIVATE,
+            -1,
+            0,
+        );
         assert_ne!(p, libc::MAP_FAILED);
         vm.map(p.cast(), BASE, PAGE, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC).expect("map the page");
         p.cast::<u32>()
