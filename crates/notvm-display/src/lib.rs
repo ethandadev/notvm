@@ -21,7 +21,7 @@ use immersive::{Fit, Immersive};
 use input::{guest_position, Action, Translator};
 use layer::Layer;
 use notvm_core::fb::Framebuffer;
-use pace::Pacer;
+use pace::{Pacer, Quiet};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -89,6 +89,8 @@ struct App<I> {
     resized: Option<(PhysicalSize<u32>, Instant)>,
     /// The framebuffer's change count when it was last shown.
     seen: Option<u64>,
+    /// For a picture that cannot say when it changes.
+    quiet: Quiet,
     /// The window shows a frame of the GPU's rather than `shown`.
     showing_surface: bool,
     /// The size of the picture on show, for placing the pointer on it.
@@ -288,6 +290,15 @@ impl<I: Input> App<I> {
     }
 }
 
+impl<I: Input> App<I> {
+    /// The user did something, which the screen is likely to answer: look at it soon again.
+    fn stir(&mut self) {
+        let now = Instant::now();
+        self.quiet.stir(now);
+        self.next_frame = self.next_frame.min(now + FRAME);
+    }
+}
+
 impl<I: Input> ApplicationHandler for App<I> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -313,6 +324,10 @@ impl<I: Input> ApplicationHandler for App<I> {
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // The window being redrawn is not the user.
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            self.stir();
+        }
         match event {
             WindowEvent::CloseRequested => {
                 self.title = (self.on_close)();
@@ -383,6 +398,7 @@ impl<I: Input> ApplicationHandler for App<I> {
     }
 
     fn device_event(&mut self, _event_loop: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
+        self.stir();
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
             self.input.motion(dx, dy);
         }
@@ -421,6 +437,12 @@ impl<I: Input> ApplicationHandler for App<I> {
                     shown = true;
                     self.showing_surface = false;
                 }
+            }
+            if changes.is_none() {
+                if shown {
+                    self.quiet.stir(now);
+                }
+                self.next_frame = now + self.quiet.wait(now, FRAME);
             }
         }
         if shown {
@@ -528,6 +550,7 @@ pub fn run(
         vsync: None,
         resized: None,
         seen: None,
+        quiet: Quiet::new(now),
         showing_surface: false,
         picture: (0, 0),
     };

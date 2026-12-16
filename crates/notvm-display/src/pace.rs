@@ -71,11 +71,91 @@ impl Pacer {
     }
 }
 
+/// How often to look at a picture that the guest draws by itself, which cannot say when it changes: every look copies
+/// and compares the whole screen, so one that has stood still is looked at less often.
+pub struct Quiet {
+    stirred: Instant,
+}
+
+/// Still this long, the picture is looked at [`SLOWER`], and after [`SETTLED`], [`SLOWEST`].
+const STILL: Duration = Duration::from_millis(100);
+const SETTLED: Duration = Duration::from_secs(3);
+/// Two cursor blinks and more fit in `SETTLED`, so a screen with a blinking cursor stays at this one.
+const SLOWER: Duration = Duration::from_millis(33);
+/// The longest a change can go unseen.
+const SLOWEST: Duration = Duration::from_millis(66);
+
+impl Quiet {
+    pub fn new(now: Instant) -> Quiet {
+        Quiet { stirred: now }
+    }
+
+    /// The picture changed, or the user did something it may answer.
+    pub fn stir(&mut self, now: Instant) {
+        self.stirred = now;
+    }
+
+    /// How long until the next look, where `frame` is the shortest.
+    pub fn wait(&self, now: Instant, frame: Duration) -> Duration {
+        match now.saturating_duration_since(self.stirred) {
+            still if still < STILL => frame,
+            still if still < SETTLED => SLOWER,
+            _ => SLOWEST,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const PERIOD: Duration = Duration::from_millis(16);
+
+    /// The looks of ten seconds, after the first `from` of them.
+    fn looks(mut stir: impl FnMut(Duration) -> bool, from: Duration) -> usize {
+        let start = Instant::now();
+        let mut quiet = Quiet::new(start);
+        let (mut at, mut count) = (Duration::ZERO, 0);
+        while at < from + Duration::from_secs(10) {
+            if stir(at) {
+                quiet.stir(start + at);
+            }
+            count += usize::from(at >= from);
+            at += quiet.wait(start + at, FRAME);
+        }
+        count
+    }
+
+    const FRAME: Duration = Duration::from_micros(8_333);
+
+    #[test]
+    fn a_screen_that_stands_still_is_looked_at_less_and_one_that_moves_is_not() {
+        assert_eq!(looks(|_| true, Duration::ZERO), 1201);
+        // Still: fifteen a second rather than 120.
+        assert_eq!(looks(|_| false, SETTLED * 2), 151);
+    }
+
+    #[test]
+    fn a_blinking_cursor_keeps_the_middle_rate_and_a_key_brings_back_the_fastest() {
+        let mut blinks = 0;
+        let count = looks(
+            |at| {
+                let blink = at.as_millis() / 500 > blinks;
+                blinks = at.as_millis() / 500;
+                blink
+            },
+            SETTLED,
+        );
+        // Between the middle rate's 30 a second and the fastest's 120.
+        assert!((300..600).contains(&count), "{count}");
+
+        let start = Instant::now();
+        let mut quiet = Quiet::new(start);
+        let later = start + SETTLED * 2;
+        assert_eq!(quiet.wait(later, FRAME), SLOWEST);
+        quiet.stir(later);
+        assert_eq!(quiet.wait(later, FRAME), FRAME);
+    }
 
     #[test]
     fn a_picture_after_a_quiet_spell_is_shown_at_once() {

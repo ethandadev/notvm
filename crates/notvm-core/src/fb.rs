@@ -412,6 +412,24 @@ mod tests {
         assert_eq!(out, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2]);
     }
 
+    /// What a window does each time it looks at a screen the guest draws into itself, when nothing has changed:
+    /// `cargo test --release -p notvm-core idle_poll -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn idle_poll_cost() {
+        for (width, height) in [(1280, 800), (1920, 1080), (2560, 1600)] {
+            let fb = Framebuffer::new(width, height);
+            let (mut frame, mut shown) = (Vec::new(), Vec::new());
+            fb.read_pixels(&mut shown);
+            let start = std::time::Instant::now();
+            for _ in 0..600 {
+                fb.read_pixels(&mut frame);
+                assert!(std::hint::black_box(&frame) == std::hint::black_box(&shown));
+            }
+            println!("{width}x{height}: {:.0} us a poll", start.elapsed().as_secs_f64() * 1e6 / 600.0);
+        }
+    }
+
     #[test]
     fn checksums_match_known_values() {
         assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
