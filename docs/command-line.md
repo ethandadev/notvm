@@ -2,6 +2,9 @@
 
 Everything the app does, and more, from a terminal. New here? Start with the [README](../README.md); to build notvm, see [Developing](developing.md).
 
+The command-line program needs an Apple silicon Mac (M1 or newer) on macOS 15 or later. [Developing](developing.md)
+says what it takes to build it.
+
 Press `Ctrl-A x` to quit a running machine. Add `--timings` to print boot phase times and VM exit counts.
 
 The guest's serial console is the terminal notvm runs in. `--serial-socket <path>` also makes it reachable through a
@@ -30,6 +33,9 @@ Or boot it like a physical machine, through UEFI and ACPI (build steps in [docs/
 
 Windows on arm64 has no driver for the Intel network card. Add `--nic usb` to give it a USB network adapter of the
 standard CDC-NCM class instead, which Windows 11 and Linux drive with their own drivers.
+
+Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
+(see [stealth.md](stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
 
 A machine's options can be kept in a file, one `name = value` a line, with the long options' names. Options given
 after the file override it, and relative paths are looked for where notvm is run:
@@ -183,6 +189,14 @@ force_gl_vendor="Apple"
 
 That changes only the names programs show. The driver is still Venus or virgl, and the adapter is still virtio-gpu.
 
+`--dpi <n>` sets the dots per inch the screen says it has (110 if not given). The app gives 220 on a Retina display,
+for which a desktop such as KDE enlarges what it draws, chosen when it first sees the screen.
+
+Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
+Elsewhere the picture is scaled to the window.
+
+## Network
+
 The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 2222 alarm@127.0.0.1`, `scp -P 2222` and
 editors' remote-SSH modes work (`--forward <host port>:<guest port>` does the same for any TCP port). The port only
 listens on your Mac's loopback address. The guest still has the distribution's default passwords: change them.
@@ -201,18 +215,6 @@ names. Over IPv4 the same holds (loopback, `0.x.x.x`, link-local and the Mac's o
 `10.0.2.2` reaches only the folder, helper and printing services it serves, and the Mac's loopback ports named with
 `--host-port <port>` (repeat it for more), so a server on your Mac is at `10.0.2.2:<port>` only when you say so. Since the address is a private one, programs still
 prefer IPv4 for addresses on the internet; `curl -6` and the like use IPv6.
-
-Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
-(see [docs/stealth.md](stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
-Override the identity (DMI, disk model, MAC) with `--profile docs/profile.example`.
-
-Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
-
-`--dpi <n>` sets the dots per inch the screen says it has (110 if not given). The app gives 220 on a Retina display,
-for which a desktop such as KDE enlarges what it draws, chosen when it first sees the screen.
-
-Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
-Elsewhere the picture is scaled to the window.
 
 ## Processors
 
@@ -298,6 +300,18 @@ The GPU is named by the drivers inside a Linux machine, which put their own word
 command to run once in the machine that sets the name those drivers report, to the Mac's chip or any other name you
 pick. It changes the name only, not what the GPU can do, and a tool that lists PCI devices (`lspci`) still shows a
 virtio GPU.
+
+## Other options
+
+| Option | What it does |
+| --- | --- |
+| `--disk <image>` | the machine's disk, raw or `.ndisk` |
+| `--cmdline <str>` | the kernel command line, with `--kernel` |
+| `--mac <aa:bb:cc:dd:ee:ff>` | the network card's address |
+| `--local-clock` | the hardware clock shows the Mac's local time rather than UTC |
+| `--no-serial-console` | the firmware tables name no serial console, so systems put theirs on the screen |
+| `--fullscreen` | open the window full screen |
+| `--screenshot <file.png>` | write a picture of the screen to the file every second, and on exit |
 
 ## Clipboard and files
 
