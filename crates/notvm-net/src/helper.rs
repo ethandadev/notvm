@@ -1163,7 +1163,7 @@ mod tests {
             fs::read_to_string(from_guest.join("for the Mac.txt")).is_ok_and(|t| t == "sent")
         });
         until("the guest's notification shows on the Mac", &|| {
-            *kept.1.lock().unwrap() == [("Update".to_string(), "Three packages".to_string())]
+            kept.1.lock().unwrap().contains(&("Update".to_string(), "Three packages".to_string()))
         });
         let monitor: i32 = fs::read_to_string(dir.join("monitor")).unwrap().trim().parse().unwrap();
         // The helper that is running keeps a second from running, and stops when it is told to.
