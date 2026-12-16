@@ -50,9 +50,31 @@ pub trait HostDevice: Send + Sync {
     fn save(&self) -> Option<Vec<u8>> {
         None
     }
+    /// The image file a drive is made from, by its volume and number, and whether the guest can write to it. Nothing
+    /// for a device that is not a file.
+    fn image(&self) -> Option<(u64, u64, bool)> {
+        None
+    }
+
     /// Carry on from what [`HostDevice::save`] returned.
     fn restore(&self, _state: &[u8]) -> Result<(), String> {
         Err("this USB device cannot be suspended".into())
+    }
+}
+
+/// What stands for a device that was pulled out, for as long as the guest still has a slot for it: every transfer
+/// fails, as it does on a real controller.
+struct Gone;
+
+impl HostDevice for Gone {
+    fn speed(&self) -> Speed {
+        Speed::High
+    }
+    fn control(&self, _: [u8; 8], _: &mut [u8]) -> Outcome {
+        Outcome::Failed
+    }
+    fn transfer(&self, _: u8, _: bool, _: &mut [u8], _: &dyn Fn() -> bool) -> Outcome {
+        Outcome::Failed
     }
 }
 
@@ -185,8 +207,11 @@ impl Inner {
             return None;
         }
         let mut ring = s.eps[dci];
-        let Some(Attached::Host(device)) = &self.devs[s.port] else { return None };
-        let device = device.clone();
+        let device: Arc<dyn HostDevice> = match &self.devs[s.port] {
+            _ if s.gone => Arc::new(Gone),
+            Some(Attached::Host(device)) => device.clone(),
+            _ => return None,
+        };
         if !ring.valid || self.endpoint_state(slot, dci) == 2 {
             return None;
         }

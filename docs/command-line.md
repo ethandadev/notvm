@@ -141,6 +141,7 @@ notvm ctl disk.img screenshot screen.png  # add a width for a smaller one
 notvm ctl disk.img pause                  # and resume
 notvm ctl disk.img suspend                # save it to disk; the next start carries on
 notvm ctl disk.img fork twin.img          # a second machine from this moment (see Snapshots)
+notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
 ```
 
 While paused the guest's clock stands still too, so it sees no gap; its time of day is that much behind until it next
@@ -508,6 +509,20 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
 - Disposable machines cannot be suspended. Open network connections may not survive.
 - The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again
   (from the network, usually).
+
+## USB drives while a machine runs
+
+```sh
+./target/release/notvm ctl disk.img attach ~/Downloads/installer.iso   # as plugging a stick in
+./target/release/notvm ctl disk.img detach ~/Downloads/installer.iso   # as pulling it out
+```
+
+A plain (raw) image becomes a USB stick, an `.iso` a CD drive, as with `--usb-image`. Refused: `.ndisk`, qcow2, VMDK
+and VHD files, a file attached already or in use by another machine, this machine's own disks, the disk of a suspended
+machine, and more drives than there are free USB ports (a few). Eject the drive in the guest before detaching it, as
+with a real one. A drive attached this way is gone after the guest restarts, and is not attached again after a suspend
+unless the next start gives it with `--usb-image`. Needs a machine with USB. Tried against the controller's model only,
+not yet with a guest.
 
 ## Snapshots
 

@@ -81,6 +81,10 @@ pub enum Request {
     Suspend,
     /// Copy the running machine to a second one at this disk path, to carry on from this moment.
     Fork(PathBuf),
+    /// Plug the drive image at this path in as a USB drive.
+    Attach(PathBuf),
+    /// Pull it out again.
+    Detach(PathBuf),
     /// Have the window take over its display, or give it back.
     Immersive(bool),
     /// Change the size of the screen.
@@ -139,7 +143,7 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 22] = [
+pub const VERBS: [&str; 24] = [
     "status",
     "shutdown",
     "stop",
@@ -147,6 +151,8 @@ pub const VERBS: [&str; 22] = [
     "resume",
     "suspend",
     "fork",
+    "attach",
+    "detach",
     "replug",
     "pressure",
     "immersive",
@@ -195,6 +201,8 @@ fn parse(line: &str) -> Option<Request> {
             Request::Forward(host.parse().ok().filter(|&p| p != 0)?, guest.parse().ok()?)
         }
         "fork" => Request::Fork(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
+        "attach" => Request::Attach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
+        "detach" => Request::Detach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "send" => Request::Send(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "move" => match numbers()?[..] {
             [x, y] => Request::Move { x, y },
@@ -343,6 +351,7 @@ pub fn list() -> ! {
 
 const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|suspend
        notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
+       notvm ctl <disk> attach|detach <image>                (a USB drive, while it runs)
        notvm ctl <disk> resize <width>x<height>
        notvm ctl <disk> type <text> | key <ctrl+alt+delete> | move <x> <y>
        notvm ctl <disk> click|doubleclick|rightclick <x> <y>
@@ -363,7 +372,7 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
             let width = rest.first().map_or("0", |w| w.as_str());
             format!("screenshot {width} {}", file.display())
         }
-        [verb, file] if verb == "send" || verb == "fork" => {
+        [verb, file] if ["send", "fork", "attach", "detach"].contains(&verb.as_str()) => {
             format!("{verb} {}", std::path::absolute(file).ok()?.display())
         }
         _ => words.join(" "),
@@ -410,6 +419,9 @@ mod tests {
         assert_eq!(parse("replug"), Some(Request::Replug));
         assert_eq!(parse("fork /tmp/a b.img"), Some(Request::Fork("/tmp/a b.img".into())));
         assert_eq!(parse("fork b.img"), None);
+        assert_eq!(parse("attach /tmp/a b.iso"), Some(Request::Attach("/tmp/a b.iso".into())));
+        assert_eq!(parse("detach /tmp/a.img"), Some(Request::Detach("/tmp/a.img".into())));
+        assert_eq!(parse("attach a.img"), None);
         assert_eq!(parse("log debug"), Some(Request::Log(true)));
         assert_eq!(parse("log normal"), Some(Request::Log(false)));
         assert_eq!(parse("pressure on"), Some(Request::Pressure(true)));

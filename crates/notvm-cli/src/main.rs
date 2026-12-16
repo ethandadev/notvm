@@ -1316,6 +1316,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             suspender,
             window,
             Network { helper: helper.clone(), nat: network.clone(), cable: cable.clone() },
+            args.disk.iter().chain(&args.second_disk).map(std::path::PathBuf::from).collect(),
         );
         if let Err(e) = control::listen(disk.as_ref(), actions, !args.disposable) {
             eprintln!("notvm: no control socket: {e}");
@@ -1504,6 +1505,7 @@ fn actions(
     suspender: Option<Suspender>,
     window: Option<Arc<AtomicU8>>,
     network: Network,
+    own_disks: Vec<std::path::PathBuf>,
 ) -> control::Actions {
     let Network { helper, nat, cable } = network;
     use control::Request;
@@ -1537,8 +1539,13 @@ fn actions(
                 });
             }
             Request::Fork(to) => {
+                if usb().is_ok_and(|usb| usb.writable_drives()) {
+                    return Err("this machine cannot be forked while it runs with a writable USB drive".into());
+                }
                 suspender.as_ref().ok_or("a disposable machine cannot be forked")?.fork(&machine, &to)?;
             }
+            Request::Attach(path) => attach(usb()?, &path, &own_disks)?,
+            Request::Detach(path) => detach(usb()?, &path)?,
             Request::Forward(host, guest) => {
                 let nat = nat.as_ref().ok_or("this machine has no network")?;
                 nat.forward(host, guest).map_err(|e| format!("cannot forward port {host}: {e}"))?;
@@ -1603,6 +1610,32 @@ fn actions(
         Ok(())
     };
     control::Actions { perform: Box::new(perform), paused: Box::new(move || paused.paused()) }
+}
+
+/// Plug the drive image at `path` into the running machine.
+fn attach(
+    usb: &notvm_devices::xhci::XhciInput,
+    path: &std::path::Path,
+    own_disks: &[std::path::PathBuf],
+) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let file = |p: &std::path::Path| std::fs::metadata(p).map(|m| (m.dev(), m.ino()));
+    let wanted = file(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if own_disks.iter().any(|disk| file(disk).is_ok_and(|disk| disk == wanted)) {
+        return Err("that is one of this machine's own disks".into());
+    }
+    if suspend::file_of(path).exists() {
+        return Err(format!("{} is the disk of a suspended machine, which writing to it would spoil", path.display()));
+    }
+    let drive = notvm_devices::usb_disk::UsbDisk::open(path).map_err(|e| e.to_string())?;
+    usb.plug(Arc::new(drive))
+}
+
+/// Pull out the drive made from the image at `path`.
+fn detach(usb: &notvm_devices::xhci::XhciInput, path: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let file = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    usb.unplug(file.dev(), file.ino())
 }
 
 /// Put the pointer on a pixel of the guest's screen, and click there `count` times.
@@ -1922,5 +1955,47 @@ mod tests {
         let line = ["--kernel", "k", "--vm-network", "d"];
         let parsed = parse_args(line.map(String::from).to_vec());
         assert_ne!(parsed.profile.nic_mac, notvm_core::smbios::HardwareProfile::default().nic_mac);
+    }
+}
+
+#[cfg(test)]
+mod hotplug_tests {
+    use super::{attach, detach};
+    use notvm_devices::xhci::Xhci;
+    use std::sync::Arc;
+
+    #[test]
+    fn only_a_free_image_of_the_right_kind_is_attached() {
+        let dir = std::env::temp_dir().join(format!("notvm-attach-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ram = Arc::new(notvm_core::mem::GuestRam::new(0x4000_0000, 1 << 16));
+        let (_xhci, usb) = Xhci::with_irq(ram, Box::new(|_| {}));
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let own = [file("disk.img", &[0; 4096])];
+        let (stick, qcow, asleep) = (
+            file("stick.img", &[0; 4096]),
+            file("foreign.img", b"QFI\xfb\0\0\0\x03"),
+            file("asleep.img", &[0; 4096]),
+        );
+        file("asleep.img.suspend", b"memory");
+        std::os::unix::fs::symlink(&own[0], dir.join("link.img")).unwrap();
+        let refused = |path: &std::path::Path| attach(&usb, path, &own).unwrap_err();
+        assert!(refused(&own[0]).contains("own disks"));
+        assert!(refused(&dir.join("link.img")).contains("own disks"));
+        assert!(refused(&qcow).contains("qcow2"));
+        assert!(refused(&asleep).contains("suspended"));
+        assert!(refused(&dir).contains("not a file"));
+        assert!(!refused(&dir.join("not-there.img")).is_empty());
+        attach(&usb, &stick, &own).unwrap();
+        assert!(refused(&stick).contains("in use") && usb.writable_drives());
+        detach(&usb, &stick).unwrap();
+        assert!(detach(&usb, &stick).unwrap_err().contains("not attached"));
+        // Let go of at once, and so free to be attached again.
+        attach(&usb, &stick, &own).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
