@@ -19,7 +19,7 @@ scripts/lab-vm.sh status
 ```
 
 It uses the machine's own `build/notvm.app` (`NOTVM_BIN` and `NOTVM_FIRMWARE` name others; a `NOTVM_BIN` from a checkout
-gets the Vulkan renderer from `build/virgl` for `--vulkan`) and never opens a
+gets the renderer from `build/virgl` for `--3d` and `--vulkan`) and never opens a
 window. It records the pid of the machine it started and stops only that one, so another machine you run is left alone.
 It listens on `127.0.0.1:2222` (`LAB_SSH_PORT`), the port the run scripts use, and refuses to start if that is taken.
 

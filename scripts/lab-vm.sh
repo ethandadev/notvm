@@ -93,15 +93,18 @@ cmd_start() {
     none) ;;
     gpu) extra+=(--gpu) ;;
     3d) extra+=(--gpu); export NOTVM_3D=1 ;;
-    vulkan)
-      extra+=(--gpu); export NOTVM_3D=1 NOTVM_VULKAN=1
-      # A binary from a checkout (NOTVM_BIN) carries no Vulkan renderer of its own: use the one build-virgl.sh made.
-      if [ -z "${NOTVM_VIRGL_LIBRARY:-}" ] && [ -f "$REPO/build/virgl/lib/libvirglrenderer.1.dylib" ] && [[ $NOTVM != *.app/* ]]; then
-        export NOTVM_VIRGL_LIBRARY=$REPO/build/virgl/lib/libvirglrenderer.1.dylib
-        export RENDER_SERVER_EXEC_PATH=${RENDER_SERVER_EXEC_PATH:-$REPO/build/virgl/libexec/virgl_render_server}
-        export VK_DRIVER_FILES=${VK_DRIVER_FILES:-/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json}
-      fi ;;
+    vulkan) extra+=(--gpu); export NOTVM_3D=1 NOTVM_VULKAN=1 ;;
   esac
+  # A binary from a checkout (NOTVM_BIN) carries no renderer of its own: use the one build-virgl.sh made, which also
+  # has our fixes; Homebrew's lacks them and cannot do Vulkan.
+  if [[ $mode == 3d || $mode == vulkan ]] && [ -z "${NOTVM_VIRGL_LIBRARY:-}" ] && [[ $NOTVM != *.app/* ]] &&
+    [ -f "$REPO/build/virgl/lib/libvirglrenderer.1.dylib" ]; then
+    export NOTVM_VIRGL_LIBRARY=$REPO/build/virgl/lib/libvirglrenderer.1.dylib
+    if [ "$mode" = vulkan ]; then
+      export RENDER_SERVER_EXEC_PATH=${RENDER_SERVER_EXEC_PATH:-$REPO/build/virgl/libexec/virgl_render_server}
+      export VK_DRIVER_FILES=${VK_DRIVER_FILES:-/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json}
+    fi
+  fi
   local t0=$SECONDS
   launch ${extra[@]+"${extra[@]}"}
   if wait_ssh 240; then
