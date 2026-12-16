@@ -42,6 +42,7 @@ pub struct hv_vcpu_exit_t {
 extern "C" {
     pub fn hv_vm_create(config: *mut core::ffi::c_void) -> hv_return_t;
     pub fn hv_vm_destroy() -> hv_return_t;
+    pub fn hv_vm_get_max_vcpu_count(max_vcpu_count: *mut u32) -> hv_return_t;
     pub fn hv_vm_map(uaddr: *mut core::ffi::c_void, ipa: hv_ipa_t, size: usize, flags: u64) -> hv_return_t;
     pub fn hv_vm_unmap(ipa: hv_ipa_t, size: usize) -> hv_return_t;
     pub fn hv_vcpu_create(
