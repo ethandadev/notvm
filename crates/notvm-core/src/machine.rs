@@ -498,14 +498,22 @@ impl Machine {
                     }
                 }
                 0x18 => {
-                    // Trapped system register access: the physical counter is answered, the rest is RAZ/WI.
+                    // Trapped system register access: the physical counter is answered, as are the registers of
+                    // EL2 that the hypervisor leaves to us in a nested machine; the rest is RAZ/WI.
+                    let kept = self.nested.then(|| el2_register(esr)).flatten();
+                    let rt = ((esr >> 5) & 0x1f) as u32;
                     if esr & 1 == 1 {
-                        let rt = ((esr >> 5) & 0x1f) as u32;
                         if rt != 31 {
-                            // SAFETY: always succeeds.
-                            let value = sysreg_read(esr, unsafe { mach_absolute_time() }, offset);
+                            let value = kept.and_then(|r| vcpu.get_sys_reg(r).ok()).unwrap_or_else(|| {
+                                // SAFETY: always succeeds.
+                                sysreg_read(esr, unsafe { mach_absolute_time() }, offset)
+                            });
                             vcpu.set_reg(HV_REG_X0 + rt, value).unwrap();
                         }
+                    } else if let Some(register) = kept {
+                        let value = if rt == 31 { 0 } else { vcpu.get_reg(HV_REG_X0 + rt).unwrap() };
+                        // One the hypervisor does not have either is left alone, as before.
+                        let _ = vcpu.set_sys_reg(register, value);
                     }
                     self.advance_pc(vcpu);
                 }
@@ -730,14 +738,24 @@ fn start_cpsr(nested: bool) -> u64 {
     }
 }
 
-/// The registers that say how a processor in state `cpsr` translates addresses: SCTLR, TCR, TTBR0 and TTBR1. A kernel
-/// at EL2 has its own (laid out as those of EL1, with VHE, which Apple's processors cannot leave off).
+/// The registers that say how a processor in state `cpsr` translates addresses: SCTLR, TCR, TTBR0 and TTBR1. Code at
+/// EL2 has its own. A nested guest is not offered VHE, so there TCR_EL2 has T0SZ and TG0 where TCR_EL1 does, and only
+/// the low half of the addresses is translated.
 fn translation_registers(cpsr: u64) -> [u16; 4] {
     if (cpsr >> 2) & 3 == 2 {
         [HV_SYS_REG_SCTLR_EL2, HV_SYS_REG_TCR_EL2, HV_SYS_REG_TTBR0_EL2, HV_SYS_REG_TTBR1_EL2]
     } else {
         [HV_SYS_REG_SCTLR_EL1, HV_SYS_REG_TCR_EL1, HV_SYS_REG_TTBR0_EL1, HV_SYS_REG_TTBR1_EL1]
     }
+}
+
+/// The hypervisor's name for the register of EL2 that the syndrome `esr` of a trapped access is about, if it is one
+/// (op0 3, op1 4). The hypervisor holds these for a nested machine but hands their accesses to us: Linux sets
+/// CNTHCTL_EL2 at boot to let EL1 use the physical timer, and hangs if that is lost.
+fn el2_register(esr: u64) -> Option<u16> {
+    let (op0, op2, op1) = ((esr >> 20) & 3, (esr >> 17) & 7, (esr >> 14) & 7);
+    let (crn, crm) = ((esr >> 10) & 15, (esr >> 1) & 15);
+    (op0 == 3 && op1 == 4).then_some((op0 << 14 | op1 << 11 | crn << 7 | crm << 3 | op2) as u16)
 }
 
 /// What a trapped system register read gives, for the syndrome `esr`. The physical counter reads as the virtual one
@@ -788,6 +806,13 @@ mod tests {
         assert_eq!(translation_registers(start_cpsr(false))[0], HV_SYS_REG_SCTLR_EL1);
         assert_eq!(translation_registers(start_cpsr(true))[2], HV_SYS_REG_TTBR0_EL2);
         assert_eq!(translation_registers(0)[3], HV_SYS_REG_TTBR1_EL1); // a program, at EL0
+    }
+
+    #[test]
+    fn a_trapped_register_of_el2_is_known_by_the_hypervisors_name() {
+        // The syndrome seen for `msr cnthctl_el2, x0` under Linux, and one for a register of EL1 (LORC_EL1).
+        assert_eq!(el2_register(0x6231_3802), Some(0xe708));
+        assert_eq!(el2_register(0x6236_2be8), None);
     }
 
     #[test]
