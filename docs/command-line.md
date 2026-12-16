@@ -589,6 +589,8 @@ Start the copy with the same options as the original (processors, memory, screen
 - `--new-identity` leaves the memory behind and gives a `--stealth` machine new serial numbers and a new network. The
   disk of a suspended or running machine is then as a power cut would have left it.
 - The TPM is copied, keys and all.
+- A second disk is not copied, and a saved memory does not say whether there was one. Do not give the copy of a
+  suspended machine the original's `--second-disk`: what it remembers of that disk goes stale when the other writes.
 - A running machine with a second disk, `--nvram`, or a writable USB drive cannot be forked. It is paused while its
   memory is written, as for a suspend. A shared folder is the same folder for both.
 - Forking a running machine has been tested with stand-in devices only, not yet with a guest.
