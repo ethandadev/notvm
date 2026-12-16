@@ -11,6 +11,12 @@ The guest's serial console is the terminal notvm runs in. `--serial-socket <path
 Unix socket, for a machine started by the app or in the background: `nc -U <path>` attaches to it, and several programs
 can at once. Only your user can open the socket.
 
+`--serial-device /dev/cu.<name>` also puts the console on a serial device of the Mac's, such as a USB adapter: what the
+guest prints goes out on the line, and what arrives on it is typed into the guest, so whatever is at the other end can
+use the console. `--serial-baud <rate>` sets the speed (115200 by default); it is always 8 data bits, no parity, one
+stop bit, no flow control. Output that a slow line cannot keep up with is dropped, not waited for. This is the console
+(`ttyAMA0`), not a second port. To give a guest a whole USB serial adapter to drive itself, use `--usb`.
+
 A guest's clock stands still while the Mac sleeps. When the Mac wakes after more than 30 seconds asleep, notvm takes
 the Intel network card's cable out for two seconds and puts it back, as a laptop's network does when it wakes, and the
 guest's time service sets the clock again: systemd-timesyncd contacts a time server as soon as the link is back (seen

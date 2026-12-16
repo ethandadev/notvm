@@ -133,6 +133,9 @@ struct Args {
     swap_command: bool,
     /// A Unix socket that the serial console is also reachable through.
     serial_socket: Option<String>,
+    /// A serial device of the Mac's that the console is also on, and its speed.
+    serial_device: Option<String>,
+    serial_baud: Option<u32>,
     /// A second NVMe drive.
     second_disk: Option<String>,
     /// The keyboard layout set inside the guest, for typing text into it.
@@ -217,7 +220,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|import|info|grow ...");
@@ -282,6 +285,18 @@ fn serial_socket(path: &str, uart: Arc<Mutex<Pl011>>) -> Result<(), Box<dyn std:
             });
         }
     });
+    Ok(())
+}
+
+/// Put the serial console on the serial device at `path` as well, at `baud`.
+fn serial_device(path: &str, baud: u32, uart: Arc<Mutex<Pl011>>) -> std::io::Result<()> {
+    let line = notvm_devices::serial_line::open(path.as_ref(), baud)?;
+    let typed = uart.clone();
+    let output = notvm_devices::serial_line::connect(line, move |bytes| {
+        let mut uart = typed.lock().unwrap();
+        bytes.iter().for_each(|&b| uart.push_rx(b));
+    })?;
+    uart.lock().unwrap().share_line(output);
     Ok(())
 }
 
@@ -428,6 +443,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
         shortcuts: notvm_display::Shortcuts::default(),
         swap_command: false,
         serial_socket: None,
+        serial_device: None,
+        serial_baud: None,
         second_disk: None,
         guest_layout: notvm_display::Layout::default(),
         profile: notvm_core::smbios::HardwareProfile::default(),
@@ -528,6 +545,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--fill-notch" => a.fill_notch = true,
             "--command-as-control" => a.swap_command = true,
             "--serial-socket" => a.serial_socket = Some(val()),
+            "--serial-device" => a.serial_device = Some(val()),
+            "--serial-baud" => {
+                a.serial_baud = Some(val().parse().ok().filter(|&b| b != 0).unwrap_or_else(|| refuse(&k)));
+            }
             "--second-disk" => a.second_disk = Some(val()),
             "--shortcuts" => {
                 a.shortcuts = notvm_display::Shortcuts::parse(&val()).unwrap_or_else(|e| {
@@ -609,6 +630,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
             let of = of.map_or_else(|| std::process::id().to_string(), |p| p.to_string_lossy().into_owned());
             a.profile.nic_mac[3..].copy_from_slice(&address_of(&of));
         }
+    }
+    if a.serial_baud.is_some() && a.serial_device.is_none() {
+        eprintln!("notvm: --serial-baud is the speed of --serial-device, which is not given");
+        usage();
     }
     if a.screenshot.is_some() || a.window || a.gpu {
         a.screen.get_or_insert((1920, 1200));
@@ -1188,6 +1213,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(path) = &args.serial_socket {
         serial_socket(path, uart.clone())?;
+    }
+    if let Some(path) = &args.serial_device {
+        serial_device(path, args.serial_baud.unwrap_or(115_200), uart.clone())
+            .map_err(|e| format!("--serial-device {path}: {e}"))?;
     }
 
     let exit_uart = uart.clone();

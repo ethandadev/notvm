@@ -180,11 +180,10 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--verbose"
         | "--stealth" => Takes::Nothing,
         "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--nic" | "--pointer" | "--guest-layout"
-        | "--forward" | "--host-port" | "--usb" | "--screen" | "--dpi" | "--shortcuts" => Takes::Kept,
+        | "--forward" | "--host-port" | "--serial-baud" | "--usb" | "--screen" | "--dpi" | "--shortcuts" => Takes::Kept,
         "--kernel" | "--initrd" | "--disk" | "--second-disk" | "--firmware" | "--nvram" | "--serial-socket"
-        | "--pcap" | "--vm-network" | "--usb-image" | "--screenshot" | "--profile" | "--install" => {
-            Takes::Path { extension: true }
-        }
+        | "--serial-device" | "--pcap" | "--vm-network" | "--usb-image" | "--screenshot" | "--profile"
+        | "--install" => Takes::Path { extension: true },
         // A port, or the path of a socket.
         "--gdb" => Takes::Path { extension: false },
         "--share" | "--share-ro" | "--web-share" | "--web-share-ro" => Takes::Path { extension: false },

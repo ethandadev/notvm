@@ -5,6 +5,7 @@ use notvm_hv::Gic;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 const DR: u64 = 0x00;
@@ -16,6 +17,8 @@ const ICR: u64 = 0x44;
 
 const INT_RX: u32 = 1 << 4;
 const INT_TX: u32 = 1 << 5;
+/// The most kept that the guest has not read: a line may send for ever to a guest that is not listening.
+const UNREAD: usize = 64 << 10;
 
 pub struct Pl011 {
     intid: u32,
@@ -28,6 +31,8 @@ pub struct Pl011 {
     frozen: bool,
     /// Programs attached to the console through a socket, which see what it prints.
     clients: Option<Arc<Mutex<Vec<UnixStream>>>>,
+    /// A serial device of the Mac's, which what it prints goes out on too.
+    line: Option<SyncSender<Vec<u8>>>,
 }
 
 impl Pl011 {
@@ -41,12 +46,18 @@ impl Pl011 {
             out: Vec::with_capacity(4096),
             frozen: false,
             clients: None,
+            line: None,
         }
     }
 
     /// Show what the console prints to these programs too.
     pub fn share(&mut self, clients: Arc<Mutex<Vec<UnixStream>>>) {
         self.clients = Some(clients);
+    }
+
+    /// Send what the console prints out on a serial line too.
+    pub fn share_line(&mut self, line: SyncSender<Vec<u8>>) {
+        self.line = Some(line);
     }
 
     fn ris(&self) -> u32 {
@@ -67,13 +78,17 @@ impl Pl011 {
                 // One that has gone away, or is too slow to keep up, is let go.
                 clients.lock().unwrap().retain_mut(|c| c.write_all(&self.out).is_ok());
             }
+            if let Some(line) = &self.line {
+                // Dropped if the line is too far behind: the guest is not held up for it.
+                let _ = line.try_send(self.out.clone());
+            }
             self.out.clear();
         }
     }
 
     /// Feed a byte from the host terminal into the receive FIFO.
     pub fn push_rx(&mut self, b: u8) {
-        if self.frozen {
+        if self.frozen || self.rx.len() >= UNREAD {
             return;
         }
         self.rx.push_back(b);

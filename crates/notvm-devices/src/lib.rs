@@ -17,6 +17,7 @@ pub mod nvme;
 pub mod pci;
 pub mod pl011;
 pub mod pl031;
+pub mod serial_line;
 pub mod shared_memory;
 pub mod tpm;
 pub mod usb_camera;
