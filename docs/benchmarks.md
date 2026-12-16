@@ -125,6 +125,22 @@ Read the table like this:
 - **glmark2 / vkmark**: the whole default suite, the "glmark2 Score" and "vkmark Score" lines. The display is X11
   (Xorg, `DISPLAY=:0`).
 
+### Luanti, a block world
+
+A Minecraft-like game, added later the same day: Luanti 5.10.0 with Minetest Game 5.8.0 from Debian 13
+([scripts/bench/luanti-run.sh](../scripts/bench/luanti-run.sh): a new world, seed 12345, `v7` map generator, 1280x720,
+view range 100, no vsync, the player held above the ground at noon). The frame rate is the mean of 40 one-second samples
+of Mesa's HUD (`GALLIUM_HUD=fps`), taken after the world has loaded. 2 vCPUs, 4 GiB.
+
+| | `--gpu` (llvmpipe) | `--3d` (virgl) |
+|---|---|---|
+| average FPS | 32.3 (1 run) | **353** (387, 349, 353) |
+| OpenGL in the window title | 4.5 | 2.1 |
+
+Both draw the same picture: of the game's window, 0.01% of pixels differ by more than a little (24 of 255) between a
+screenshot of each. Neither the game's log nor notvm's had a shader or renderer error. Luanti has no Vulkan renderer, so
+under `--vulkan` it would use the same virgl path, and was not run.
+
 ### Host load while the tests ran
 
 Means over each run (the first sample dropped). "VM" is the CPU percentage of the notvm process tree (100% is one Mac
