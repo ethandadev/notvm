@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 pub use notvm_core::boot::{PCIE_ECAM_BASE as ECAM_BASE, PCIE_ECAM_SIZE as ECAM_SIZE};
 pub use notvm_core::boot::{PCIE_IO_BASE as IO_BASE, PCIE_IO_SIZE as IO_SIZE};
+pub use notvm_core::boot::{PCIE_MMIO64_BASE as MMIO64_BASE, PCIE_MMIO64_SIZE as MMIO64_SIZE};
 pub use notvm_core::boot::{PCIE_MMIO_BASE as MMIO_BASE, PCIE_MMIO_SIZE as MMIO_SIZE};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -53,7 +54,8 @@ impl PciConfig {
     }
 
     fn add_bar(&mut self, idx: usize, size: u64, kind: BarKind, flags: u8) {
-        assert!(size.is_power_of_two());
+        // The upper half of a 64-bit BAR is writable in every bit, which is right up to 4 GiB.
+        assert!(size.is_power_of_two() && size <= 1 << 32);
         self.bar_size[idx] = size;
         self.bar_kind[idx] = kind;
         self.data[0x10 + idx * 4] = flags;
@@ -167,7 +169,7 @@ impl PciConfig {
                 // Low dword: address bits above the size are writable, the low flag bits are read-only.
                 let size = self.bar_size[slot];
                 let flag_bits: u32 = if kind == BarKind::Io { 0x3 } else { 0xf };
-                let mask = !(size as u32 - 1) & !flag_bits;
+                let mask = (!(size - 1)) as u32 & !flag_bits;
                 let mask_byte = (mask >> (8 * byte)) as u8;
                 let flags = if byte == 0 { self.data[o] & flag_bits as u8 } else { 0 };
                 self.data[o] = (b & mask_byte) | flags;
@@ -291,19 +293,26 @@ impl Device for Ecam {
 pub struct MmioWindow {
     host: Arc<Mutex<PciHost>>,
     io: bool,
+    /// The address the window starts at (I/O ports are counted from 0).
+    base: u64,
 }
 
 impl MmioWindow {
     pub fn memory(host: Arc<Mutex<PciHost>>) -> MmioWindow {
-        MmioWindow { host, io: false }
+        MmioWindow { host, io: false, base: MMIO_BASE }
+    }
+
+    /// The window above 4 GiB, for large 64-bit BARs.
+    pub fn memory64(host: Arc<Mutex<PciHost>>) -> MmioWindow {
+        MmioWindow { host, io: false, base: MMIO64_BASE }
     }
 
     pub fn io(host: Arc<Mutex<PciHost>>) -> MmioWindow {
-        MmioWindow { host, io: true }
+        MmioWindow { host, io: true, base: 0 }
     }
 
     fn locate(&self, host: &mut PciHost, off: u64) -> Option<(*mut Box<dyn PciFunction>, usize, u64)> {
-        let (addr, cmd_bit) = if self.io { (off, 1u16) } else { (MMIO_BASE + off, 2u16) };
+        let (addr, cmd_bit) = (self.base + off, if self.io { 1u16 } else { 2u16 });
         for (_, f) in host.slots.iter_mut() {
             if f.config().command() & cmd_bit == 0 {
                 continue;
@@ -370,6 +379,18 @@ mod tests {
         c.write(0x18, 4, 0x1000);
         assert_eq!(c.bar_addr(2), 0x1000);
         assert_eq!(c.read(0, 2), 0x144d);
+    }
+
+    #[test]
+    fn a_4_gib_bar_is_sized_and_placed_above_4_gib() {
+        let mut c = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
+        c.add_bar64(2, 1 << 32);
+        c.write(0x18, 4, 0xffff_ffff);
+        c.write(0x1c, 4, 0xffff_ffff);
+        assert_eq!((c.read(0x18, 4), c.read(0x1c, 4)), (0x4, 0xffff_ffff));
+        c.write(0x18, 4, 0);
+        c.write(0x1c, 4, 4);
+        assert_eq!(c.bar_addr(2), 0x4_0000_0000);
     }
 
     #[test]

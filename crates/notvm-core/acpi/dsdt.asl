@@ -143,6 +143,9 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
                     WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode, 0x0000, 0x0000, 0x000F, 0x0000, 0x0010)
                     DWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
                         0x00000000, 0xA0000000, 0xDFFFFFFF, 0x00000000, 0x40000000)
+                    // PCIE_MMIO64_BASE in boot.rs
+                    QWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
+                        0x0000000000000000, 0x0000000400000000, 0x00000005FFFFFFFF, 0x0000000000000000, 0x0000000200000000)
                     QWordIO (ResourceProducer, MinFixed, MaxFixed, PosDecode, EntireRange,
                         0x0000000000000000, 0x0000000000000000, 0x000000000000FFFF, 0x0000000202000000, 0x0000000000010000,,, , TypeTranslation, DenseTranslation)
                 })

@@ -18,8 +18,11 @@ pub(super) const CMD_UNMAP_BLOB: u32 = 0x209;
 pub(super) const RESP_MAP_INFO: u32 = 0x1106;
 
 pub(super) const WINDOW_BAR: usize = 2;
-/// All the blob memory a guest can have mapped at once.
-pub(super) const WINDOW_SIZE: u64 = 0x1000_0000;
+/// All the blob memory a guest can have mapped at once, and all it can have on the host at once, mapped or not: the
+/// memory is the Mac's. Every Vulkan allocation a program can map comes through here (on KosmicKrisp, which has one
+/// kind of memory, that is nearly all of them), so games need GiBs: 0 A.D. ran out of the 256 MiB this once was.
+/// Address space only; nothing is set aside until it is allocated.
+pub(super) const WINDOW_SIZE: u64 = 4 << 30;
 
 /// Blobs a guest can have at once, so that it cannot use up the host's mappings.
 const MAX_BLOBS: usize = 4096;
@@ -37,10 +40,28 @@ const SENT: &[u8; 8] = b"NVMACH01";
 pub(super) fn window_capability() -> Vec<u8> {
     // Type, BAR, region, padding, offset, length, and the high halves of both.
     let mut capability = vec![8, WINDOW_BAR as u8, 1, 0, 0];
-    for word in [0, WINDOW_SIZE as u32, 0, 0] {
+    for word in [0, WINDOW_SIZE as u32, 0, (WINDOW_SIZE >> 32) as u32] {
         capability.extend_from_slice(&word.to_le_bytes());
     }
     capability
+}
+
+/// The size of the window the guest was told of, as its configuration space has it. A machine suspended by a notvm
+/// with another size cannot be resumed with this one: its driver and BAR addresses are for the old size.
+pub(super) fn window_told(cfg: &PciConfig) -> Option<u64> {
+    let mut at = cfg.read(0x34, 1) as usize;
+    // The list is in the order it was made, so a damaged one that loops is cut off.
+    for _ in 0..48 {
+        if at == 0 {
+            break;
+        }
+        // Vendor capability, shared memory type.
+        if cfg.read(at, 1) == 9 && cfg.read(at + 3, 1) == 8 {
+            return Some(cfg.read(at + 12, 4) | cfg.read(at + 20, 4) << 32);
+        }
+        at = cfg.read(at + 1, 1) as usize;
+    }
+    None
 }
 
 enum Memory {
@@ -73,6 +94,8 @@ impl Drop for Memory {
 
 pub(super) struct Blob {
     size: u64,
+    /// Made of host memory rather than the guest's own, so it counts against [`WINDOW_SIZE`].
+    on_host: bool,
     memory: Option<Memory>,
     /// Where in the machine it is mapped.
     at: Option<u64>,
@@ -86,6 +109,15 @@ impl Blob {
             }
         }
     }
+}
+
+/// Whether the guest may have `size` more bytes of host memory in blobs, given those it has.
+fn may_hold<'a>(blobs: impl Iterator<Item = &'a Blob>, size: u64) -> Result<(), u32> {
+    let held: u64 = blobs.filter(|b| b.on_host).map(|b| b.size).sum();
+    if held.saturating_add(size) > WINDOW_SIZE {
+        return Err(ERR_NO_MEMORY);
+    }
+    Ok(())
 }
 
 /// The memory a blob's file stands for.
@@ -123,6 +155,9 @@ impl Engine {
         if size == 0 || size > WINDOW_SIZE || size % PAGE != 0 {
             return Err(ERR_PARAMETER);
         }
+        if memory == ON_HOST {
+            may_hold(self.blobs.values(), size)?;
+        }
         if count > MAX_BACKING_ENTRIES || req.len() < 56 + count as usize * 16 {
             return Err(ERR_PARAMETER);
         }
@@ -152,7 +187,7 @@ impl Engine {
         } else {
             None
         };
-        self.blobs.insert(id, Blob { size, memory: shared, at: None });
+        self.blobs.insert(id, Blob { size, on_host: memory == ON_HOST, memory: shared, at: None });
         Ok(())
     }
 
@@ -189,5 +224,31 @@ impl Engine {
 
     pub(super) fn unmap_all(&mut self) {
         self.blobs.values_mut().for_each(Blob::unmap);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blob(size: u64, on_host: bool) -> Blob {
+        Blob { size, on_host, memory: None, at: None }
+    }
+
+    #[test]
+    fn host_memory_in_blobs_is_bounded() {
+        let held = [blob(WINDOW_SIZE - PAGE, true), blob(WINDOW_SIZE, false)];
+        assert_eq!(may_hold(held.iter(), PAGE), Ok(()));
+        assert_eq!(may_hold(held.iter(), 2 * PAGE), Err(ERR_NO_MEMORY));
+        assert_eq!(may_hold(held.iter(), u64::MAX), Err(ERR_NO_MEMORY));
+    }
+
+    #[test]
+    fn the_capability_says_the_whole_window() {
+        let mut cfg = PciConfig::new(0x1af4, 0x1050, 0x030000, 0x1af4, 16, 1);
+        cfg.add_vendor_capability(&[1, 0, 0]);
+        assert_eq!(window_told(&cfg), None);
+        cfg.add_vendor_capability(&window_capability());
+        assert_eq!(window_told(&cfg), Some(WINDOW_SIZE));
     }
 }

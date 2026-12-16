@@ -44,6 +44,11 @@ pub const PCIE_ECAM_BASE: u64 = 0x2_8000_0000;
 pub const PCIE_ECAM_SIZE: u64 = 0x0100_0000;
 pub const PCIE_MMIO_BASE: u64 = 0xa000_0000;
 pub const PCIE_MMIO_SIZE: u64 = 0x4000_0000;
+/// Where PCI memory too big for the 32-bit window goes (the graphics adapter's Vulkan window), between the ECAM and
+/// RAM. Nothing is mapped there unless a guest asks. The DSDT (`acpi/dsdt.asl`) has the same numbers.
+pub const PCIE_MMIO64_BASE: u64 = 0x4_0000_0000;
+// Room for a 4 GiB BAR, which sits on a 4 GiB boundary, beside the other devices' 64-bit BARs.
+pub const PCIE_MMIO64_SIZE: u64 = 0x2_0000_0000;
 pub const PCIE_IO_BASE: u64 = 0x2_0200_0000;
 pub const PCIE_IO_SIZE: u64 = 0x1_0000;
 pub const PCIE_NVME_DEV: u32 = 1;
@@ -84,6 +89,9 @@ pub struct BootConfig<'a> {
     pub cpus: u32,
     /// PCI slots with an interrupt: (device number, GIC SPI). Empty means no PCIe host in the device tree.
     pub pcie_irqs: Vec<(u32, u32)>,
+    /// Offer the window at [`PCIE_MMIO64_BASE`] too. The firmware then puts every 64-bit BAR there, so it is only
+    /// offered when a device needs the room.
+    pub pcie64: bool,
     pub dist_size: u64,
     pub redist_size: u64,
     /// Firmware table pack (see `tablepack`); advertised in the device tree when present.
@@ -344,25 +352,34 @@ fn build_dtb(ram: &GuestRam, cfg: &BootConfig, initrd: Option<(u64, u64)>) -> Ve
         f.prop_u32("#size-cells", 2);
         f.prop_cells("bus-range", &[0, 0xf]);
         f.prop_cells("reg", &[(PCIE_ECAM_BASE >> 32) as u32, PCIE_ECAM_BASE as u32, 0, PCIE_ECAM_SIZE as u32]);
-        f.prop_cells(
-            "ranges",
-            &[
-                0x0100_0000,
-                0,
-                0,
-                (PCIE_IO_BASE >> 32) as u32,
-                PCIE_IO_BASE as u32,
-                0,
-                PCIE_IO_SIZE as u32, // I/O space
-                0x0200_0000,
-                0,
-                PCIE_MMIO_BASE as u32,
-                0,
-                PCIE_MMIO_BASE as u32,
-                0,
-                PCIE_MMIO_SIZE as u32,
-            ],
-        );
+        let mut ranges = vec![
+            0x0100_0000,
+            0,
+            0,
+            (PCIE_IO_BASE >> 32) as u32,
+            PCIE_IO_BASE as u32,
+            0,
+            PCIE_IO_SIZE as u32, // I/O space
+            0x0200_0000,
+            0,
+            PCIE_MMIO_BASE as u32,
+            0,
+            PCIE_MMIO_BASE as u32,
+            0,
+            PCIE_MMIO_SIZE as u32,
+        ];
+        if cfg.pcie64 {
+            ranges.extend([
+                0x0300_0000, // 64-bit memory
+                (PCIE_MMIO64_BASE >> 32) as u32,
+                PCIE_MMIO64_BASE as u32,
+                (PCIE_MMIO64_BASE >> 32) as u32,
+                PCIE_MMIO64_BASE as u32,
+                (PCIE_MMIO64_SIZE >> 32) as u32,
+                PCIE_MMIO64_SIZE as u32,
+            ]);
+        }
+        f.prop_cells("ranges", &ranges);
         f.prop_u32("#interrupt-cells", 1);
         f.prop_cells("interrupt-map-mask", &[0xf800, 0, 0, 7]);
         // INTA of each slot -> GIC SPI, level high.
@@ -417,6 +434,7 @@ mod tests {
             cmdline: "",
             cpus: 34,
             pcie_irqs: Vec::new(),
+            pcie64: false,
             dist_size: 0x1_0000,
             redist_size: 0x2_0000,
             tables: None,
