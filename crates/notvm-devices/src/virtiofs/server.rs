@@ -18,6 +18,9 @@ pub(super) const ROOT: u64 = 1;
 /// The most files and directories the guest may have open at once. Each file is a descriptor of this process, which
 /// has few of them, and each directory a listing.
 pub(super) const MAX_HANDLES: usize = 4096;
+/// The most files and directories the guest may know at once. It says when it has forgotten one; a guest that does
+/// not would have this process remember every name it was ever told.
+const MAX_NODES: usize = 1 << 21;
 /// The guest user and group that the shared files appear to belong to: the first ordinary one of a Linux system.
 const GUEST_ID: u32 = 1000;
 /// How long the guest may go on believing what it was told, in seconds. The Mac changes files too.
@@ -199,6 +202,7 @@ pub struct Server {
     pub(super) handles: HashMap<u64, Handle>,
     pub(super) next_node: u64,
     pub(super) next_handle: u64,
+    max_nodes: usize,
 }
 
 impl Server {
@@ -213,6 +217,7 @@ impl Server {
             handles: HashMap::new(),
             next_node: ROOT + 1,
             next_handle: 1,
+            max_nodes: MAX_NODES,
         })
     }
 
@@ -261,6 +266,10 @@ impl Server {
         // What would change the folder.
         if self.read_only && matches!(opcode, 4 | 6 | 8..=13 | 16 | 35 | 43 | 45) {
             return Err(Errno(libc::EROFS));
+        }
+        // What makes something new has the guest know one more; refused before it is made.
+        if matches!(opcode, 6 | 8 | 9 | 13 | 35) {
+            self.room_for_node()?;
         }
         match opcode {
             1 => self.lookup(node, name(body)?.0),
@@ -444,6 +453,7 @@ impl Server {
         let id = match self.names.get(&key) {
             Some(&id) => id,
             None => {
+                self.room_for_node()?;
                 let id = self.next_node;
                 self.next_node += 1;
                 let node = Node { parent, name: child.to_vec(), lookups: 0, children: 0, deleted: false, kept: None };
@@ -557,6 +567,14 @@ impl Server {
             Some(Handle::File(file, ..)) => Ok(file),
             _ => Err(EBADF),
         }
+    }
+
+    /// Whether the guest may come to know one more file.
+    fn room_for_node(&self) -> std::result::Result<(), Errno> {
+        if self.nodes.len() >= self.max_nodes {
+            return Err(Errno(libc::ENOMEM));
+        }
+        Ok(())
     }
 
     /// Whether one more handle may be opened.
@@ -1045,6 +1063,29 @@ mod tests {
         // Releasing one makes room.
         assert_eq!(ask(&mut s, 29, ROOT, &Bytes::default().u64(1).0).0, 0);
         assert_eq!(ask(&mut s, 27, ROOT, &[0; 8]).0, 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_guest_may_know_only_so_many_files() {
+        let dir = scratch("many-nodes");
+        for name in ["a", "b", "c"] {
+            std::fs::write(dir.join("share").join(name), name).unwrap();
+        }
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        s.max_nodes = 2;
+        let lookup = |s: &mut Server, name: &str| ask(s, 1, ROOT, &named(Bytes::default(), name));
+        let a = le64(&lookup(&mut s, "a").1, 0);
+        assert_eq!(lookup(&mut s, "b").0, 0);
+        assert_eq!(lookup(&mut s, "c").0, -libc::ENOMEM);
+        assert_eq!(lookup(&mut s, "a").0, 0, "what is known already can be looked up again");
+        assert_eq!(ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), "d")).0, -libc::ENOMEM);
+        assert_eq!(ask(&mut s, 9, ROOT, &named(Bytes::default().u32(0o755).u32(0), "e")).0, -libc::ENOMEM);
+        assert!(!dir.join("share/d").exists() && !dir.join("share/e").exists());
+        assert!(s.handles.is_empty());
+        // Forgetting one makes room.
+        ask_nothing(&mut s, 2, a, &Bytes::default().u64(2).0);
+        assert_eq!(lookup(&mut s, "c").0, 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
