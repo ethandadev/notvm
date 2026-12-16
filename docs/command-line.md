@@ -149,14 +149,13 @@ brew install virglrenderer
 NOTVM_3D=1 NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 ```
 
-The guest gets OpenGL ES 3.0 (compatibility 2.1), not the latest OpenGL, which is 4.6. Measured with glmark2 (OpenGL ES 2, 800×600, Arch with
-KDE Plasma, M3 Max, 4 cores): score 1974 with 3D (`virgl (Apple M3 Max)`) against 683 for the CPU renderer
-(llvmpipe), 2.9 times as much. Most tests run at about 2,000 to 2,500 frames a second whatever they draw. Traced,
-that is about 0.44 ms a frame, of which some 0.38 ms is waiting for the GPU to report it is done; a Mac program with no
-virtual machine waits about 0.32 ms for the same, with OpenGL or with Metal. That floor is macOS's, and a screen at
-120 Hz gives each frame 8 ms, so it matters to benchmarks more than to a desktop. It also hands guest-controlled drawing commands to the Mac's
-graphics stack, so only use it with a guest you trust. (Vulkan runs in a process of its own, in a sandbox; OpenGL
-does not.)
+The guest gets OpenGL ES 3.0 (compatibility 2.1), not the latest OpenGL, which is 4.6. In the measurements in
+[benchmarks.md](benchmarks.md) it is 2.4 times as fast as the CPU renderer (llvmpipe) in glmark2. 3D also hands
+guest-controlled drawing commands to the Mac's graphics stack, so only use it with a guest you trust. (Vulkan runs in a
+process of its own, in a sandbox; OpenGL does not.)
+
+Homebrew's virglrenderer has two faults that make some games draw wrongly. The library `./scripts/build-virgl.sh`
+builds has them fixed, and `./scripts/build-app.sh` puts that one in the app when it has been built. See [benchmarks.md](benchmarks.md#problems-found-while-measuring).
 
 **Vulkan** (experimental, Linux guests) is a second switch on top of 3D: the guest's Vulkan 1.4 runs on the Mac's GPU
 through Mesa's Venus and KosmicKrisp. The app carries everything it needs on the Mac's side; turn on "3D acceleration"
