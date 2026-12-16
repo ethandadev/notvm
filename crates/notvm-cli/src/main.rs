@@ -1448,6 +1448,16 @@ fn actions(
                 let (screen, usb) = (screen()?.clone(), usb()?.clone());
                 answer(in_turn(move || point(&screen, &usb, (x, y), button, count)))?
             }
+            Request::Push { dx, dy } => {
+                let usb = usb()?.clone();
+                answer(in_turn(move || {
+                    if !usb.absolute() {
+                        return Err("only a tablet has a mouse beside it to push with (--pointer tablet)".into());
+                    }
+                    push_steps(dx, dy).for_each(|(x, y)| usb.push(x, y));
+                    Ok(())
+                }))?
+            }
             Request::Screenshot { path, width } => {
                 let png = screen()?.to_png_within(width.unwrap_or(u32::MAX));
                 write_whole(&path, &png).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
@@ -1487,6 +1497,18 @@ fn point(
         usb.pointer(x, y, 0, 0, 0);
     }
     Ok(())
+}
+
+/// A motion cut into the steps a mouse report holds.
+fn push_steps(mut dx: i32, mut dy: i32) -> impl Iterator<Item = (i8, i8)> {
+    std::iter::from_fn(move || {
+        if (dx, dy) == (0, 0) {
+            return None;
+        }
+        let (x, y) = (dx.clamp(-127, 127), dy.clamp(-127, 127));
+        (dx, dy) = (dx - x, dy - y);
+        Some((x as i8, y as i8))
+    })
 }
 
 /// Write a file in one step, so that readers never see half of it.
@@ -1662,6 +1684,14 @@ mod link_tests {
     fn names_are_encoded_for_links() {
         assert_eq!(super::percent_encode("Arch Linux"), "Arch%20Linux");
         assert_eq!(super::percent_encode("é/x"), "%C3%A9%2Fx");
+    }
+
+    #[test]
+    fn a_long_push_is_sent_in_steps_a_mouse_report_holds() {
+        let steps = |dx, dy| super::push_steps(dx, dy).collect::<Vec<_>>();
+        assert_eq!(steps(0, 0), []);
+        assert_eq!(steps(-5, 3), [(-5, 3)]);
+        assert_eq!(steps(300, -130), [(127, -127), (127, -3), (46, 0)]);
     }
 
     #[test]

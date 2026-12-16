@@ -109,12 +109,21 @@ pub enum Request {
         x: u32,
         y: u32,
     },
+    /// Move the plain mouse beside the tablet by this much, as immersive mode does when the pointer is pushed against
+    /// an edge of the screen.
+    Push {
+        dx: i32,
+        dy: i32,
+    },
     /// Write the screen to a PNG file, no wider than the width if there is one.
     Screenshot {
         path: PathBuf,
         width: Option<u32>,
     },
 }
+
+/// The furthest one `push` goes, either way.
+const MOST_PUSH: u32 = 10_000;
 
 /// The longest request, which a long `type` can come near.
 const LONGEST: u64 = 64 << 10;
@@ -128,7 +137,7 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 20] = [
+pub const VERBS: [&str; 21] = [
     "status",
     "shutdown",
     "stop",
@@ -148,6 +157,7 @@ pub const VERBS: [&str; 20] = [
     "forward",
     "send",
     "move",
+    "push",
     "screenshot",
 ];
 
@@ -186,6 +196,11 @@ fn parse(line: &str) -> Option<Request> {
             [x, y] => Request::Move { x, y },
             _ => return None,
         },
+        "push" => {
+            let (dx, dy) = rest.split_once(' ')?;
+            let part = |n: &str| n.parse::<i32>().ok().filter(|n| n.unsigned_abs() <= MOST_PUSH);
+            Request::Push { dx: part(dx)?, dy: part(dy)? }
+        }
         // `screenshot <width, or 0 for the full size> <path>`: the path comes last, as it may hold spaces.
         "screenshot" => {
             let (width, path) = rest.split_once(' ')?;
@@ -326,6 +341,7 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
        notvm ctl <disk> resize <width>x<height>
        notvm ctl <disk> type <text> | key <ctrl+alt+delete> | move <x> <y>
        notvm ctl <disk> click|doubleclick|rightclick <x> <y>
+       notvm ctl <disk> push <dx> <dy>                       (push against a screen edge; tablet only)
        notvm ctl <disk> screenshot <file.png> [<widest>]
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
@@ -391,6 +407,8 @@ mod tests {
         assert_eq!(parse("pressure off"), Some(Request::Pressure(false)));
         assert_eq!(parse("pressure"), None);
         assert_eq!(parse("pressure maybe"), None);
+        assert_eq!(parse("push -20 0"), Some(Request::Push { dx: -20, dy: 0 }));
+        assert_eq!(parse("push 10000 -10000"), Some(Request::Push { dx: 10_000, dy: -10_000 }));
         let words = ["log".to_string(), "debug".to_string()];
         assert_eq!(line_for(&words).as_deref(), Some("log debug"));
         assert_eq!(
@@ -410,6 +428,11 @@ mod tests {
             "forward 70000:1",
             "log",
             "log loud",
+            "push",
+            "push 1",
+            "push 1 2 3",
+            "push 1.5 0",
+            "push 10001 0",
         ] {
             assert_eq!(parse(wrong), None, "{wrong}");
         }
