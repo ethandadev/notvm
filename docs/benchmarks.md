@@ -205,3 +205,43 @@ is 0.28). No percentage of native is given for those.
   A program that wants more than 4 GiB of Vulkan memory still gets the same error, although `vulkaninfo` reports a heap
   of 28 GiB. A machine suspended with Vulkan on by an earlier notvm cannot be resumed by this one.
 - 0 A.D. is set to `vsync:false`; SuperTuxKart runs in a window, with whatever the X server does.
+
+## Heat: what an idle and a busy machine cost the Mac (16 December 2026)
+
+M3 Max, the lab VM with 2 vCPUs, headless, notvm 0.7.0 (`build/notvm.app`). Processor time of the machine's process
+(`ps -o time`), 100% being one core.
+
+| Idle guest | CPU |
+|---|---|
+| console | 0.1-1.1% (0.09, 0.31 and 0.69 s in three minutes) |
+| `--gpu`, desktop (Xorg, LightDM, Openbox) | 0.1-0.3% (0.05, 0.09 and 0.04 s in three half minutes) |
+
+An idle processor costs nothing of note: with its in-kernel interrupt controller Hypervisor.framework answers the
+guest's `WFI` itself (`sample` shows the vCPU threads in `VcpuStateManager::wait_for_interrupt`), so notvm's own short
+sleeps on `WFI` are not reached and there was nothing to save there.
+
+**The window** was not opened for these (no figure above includes it). One part of it was timed by itself: while the
+guest draws into the framebuffer with no virtio-gpu driver (firmware, a console without `--gpu`, Windows), nothing says
+when the picture changes, and the window copied and compared the whole screen 120 times a second. One such look at a
+screen that has not changed (`cargo test --release -p notvm-core idle_poll -- --ignored --nocapture`, three runs):
+
+| Screen | one look | at 120 a second (before) | at 15 a second (after, still for 3 s) |
+|---|---|---|---|
+| 1280x800 | 141-144 us | 1.7% | 0.2% |
+| 1920x1080 | 285-302 us | 3.5% | 0.4% |
+| 2560x1600 | 548-565 us | 6.7% | 0.8% |
+
+The percentages are the time of one look times the rate, not a measurement of a running window, and leave out what the
+window's own wake-ups cost. The rate is 120 a second while the picture moves or the user types or moves the mouse, 30
+after 100 ms of stillness (a blinking cursor stays here) and 15 after 3 s, so a change the guest makes by itself after
+a quiet spell can show up to 66 ms late.
+
+**Under load**, sampled with `sample`, nothing in notvm stood out enough to change:
+
+- Disk, `dd iflag=direct` of the disk: 3.5, 8.2 and 11.3 GB/s in 1 MiB reads (the first from a colder cache), 606,
+  601 and 588 MB/s in 4 KiB reads. During the large reads the busy samples are `pread` and, about a third as many,
+  the copy into guest memory.
+- Network, 1 GB from the guest to the Mac over ssh: 3.2, 3.0 and 3.2 s, 4.9 s of processor time each. Most of the busy
+  samples are the guest running (`hv_trap`); the NAT's own sending and copying are a small fraction. ssh's encryption in
+  the guest bounds this, so it is not a measure of the NAT's limit.
+
