@@ -75,8 +75,7 @@ struct Time {
 
 // SAFETY: the layout and encoding of `CMTime`.
 unsafe impl Encode for Time {
-    const ENCODING: Encoding =
-        Encoding::Struct("?", &[i64::ENCODING, i32::ENCODING, u32::ENCODING, i64::ENCODING]);
+    const ENCODING: Encoding = Encoding::Struct("?", &[i64::ENCODING, i32::ENCODING, u32::ENCODING, i64::ENCODING]);
 }
 
 fn at(elapsed: Duration) -> Time {
@@ -151,8 +150,7 @@ impl Movie {
         let text = CString::new(path.as_os_str().as_bytes()).map_err(|_| "the file's name holds a zero")?;
         // SAFETY: messages of Foundation's and AVFoundation's own classes, with the types they declare.
         unsafe {
-            let string: Option<Retained<AnyObject>> =
-                msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()];
+            let string: Option<Retained<AnyObject>> = msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()];
             let string = string.ok_or("the file's name is not text")?;
             let url: Retained<AnyObject> = msg_send![class!(NSURL), fileURLWithPath: &*string];
             let mut error: *mut AnyObject = std::ptr::null_mut();
@@ -217,8 +215,7 @@ impl Movie {
                 std::ptr::copy_nonoverlapping(line.as_ptr().cast::<u8>(), base.add(row * stride), width * 4);
             }
             CVPixelBufferUnlockBaseAddress(buffer, 0);
-            let added: Bool =
-                msg_send![&*self.adaptor, appendPixelBuffer: buffer, withPresentationTime: at(when)];
+            let added: Bool = msg_send![&*self.adaptor, appendPixelBuffer: buffer, withPresentationTime: at(when)];
             CVPixelBufferRelease(buffer);
             if added.as_bool() {
                 Ok(true)
@@ -409,7 +406,8 @@ mod tests {
 
     /// What `ffprobe` says of the file's video, if it is installed.
     fn probe(path: &Path) -> Option<String> {
-        let ffprobe = ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe"].into_iter().find(|p| Path::new(p).exists());
+        let ffprobe =
+            ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe"].into_iter().find(|p| Path::new(p).exists());
         let out = std::process::Command::new(ffprobe?)
             .args(["-v", "error", "-count_frames", "-show_entries"])
             .args(["stream=codec_name,width,height,nb_read_frames:format=duration", "-of", "default=nw=1"])

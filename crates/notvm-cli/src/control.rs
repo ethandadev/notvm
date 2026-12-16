@@ -460,11 +460,16 @@ mod tests {
         assert_eq!(parse("detach /tmp/a.img"), Some(Request::Detach("/tmp/a.img".into())));
         assert_eq!(parse("attach a.img"), None);
         assert_eq!(parse("record stop"), Some(Request::RecordStop));
-        assert_eq!(parse("record 0 /tmp/a b.mp4"), Some(Request::Record { path: "/tmp/a b.mp4".into(), seconds: None }));
+        assert_eq!(
+            parse("record 0 /tmp/a b.mp4"),
+            Some(Request::Record { path: "/tmp/a b.mp4".into(), seconds: None })
+        );
         let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(line_for(&words(&["record", "/tmp/a.mp4", "5"])).as_deref(), Some("record 5 /tmp/a.mp4"));
         assert_eq!(line_for(&words(&["record", "stop"])).as_deref(), Some("record stop"));
-        for wrong in [&["record"][..], &["record", "a.mp4", "0"], &["record", "a.mp4", "x"], &["record", "a.mp4", "999999"]] {
+        for wrong in
+            [&["record"][..], &["record", "a.mp4", "0"], &["record", "a.mp4", "x"], &["record", "a.mp4", "999999"]]
+        {
             assert_eq!(line_for(&words(wrong)), None, "{wrong:?}");
         }
         assert_eq!(parse("log debug"), Some(Request::Log(true)));

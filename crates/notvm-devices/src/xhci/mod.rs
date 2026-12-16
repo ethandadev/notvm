@@ -401,9 +401,9 @@ impl Inner {
     }
 
     fn port_of(&self, volume: u64, file: u64) -> Option<usize> {
-        self.devs.iter().position(|d| {
-            matches!(d, Some(Attached::Host(h)) if h.image().is_some_and(|i| (i.0, i.1) == (volume, file)))
-        })
+        self.devs.iter().position(
+            |d| matches!(d, Some(Attached::Host(h)) if h.image().is_some_and(|i| (i.0, i.1) == (volume, file))),
+        )
     }
 
     /// Pull out the drive made from this file, while the guest runs.
@@ -761,8 +761,7 @@ impl Inner {
         if slot == 0 {
             self.run_commands();
         } else if slot <= NSLOTS && self.slots[slot].enabled && self.usbcmd & 1 != 0 {
-            let hosted =
-                self.slots[slot].gone || matches!(self.devs[self.slots[slot].port], Some(Attached::Host(_)));
+            let hosted = self.slots[slot].gone || matches!(self.devs[self.slots[slot].port], Some(Attached::Host(_)));
             match dci {
                 1..=31 if hosted => self.wake(slot, dci),
                 1 => self.run_control(slot),
@@ -2071,7 +2070,9 @@ mod tests {
         x.bar_write(0, OP, 4, 1);
         let port_events = || {
             (0..64)
-                .filter(|&i| get(&ram, events + 16 * i + 12) >> 10 & 63 == EV_PORT && get(&ram, events + 16 * i + 12) & 1 == 1)
+                .filter(|&i| {
+                    get(&ram, events + 16 * i + 12) >> 10 & 63 == EV_PORT && get(&ram, events + 16 * i + 12) & 1 == 1
+                })
                 .map(|i| get(&ram, events + 16 * i) >> 24)
                 .collect::<Vec<_>>()
         };

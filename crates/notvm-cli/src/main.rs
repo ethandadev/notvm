@@ -1317,8 +1317,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.guest_layout,
             suspender,
             window,
-            Network { helper: helper.clone(), nat: network.clone(), cable: cable.clone() },
-            args.disk.iter().chain(&args.second_disk).map(std::path::PathBuf::from).collect(),
+            Offers {
+                helper: helper.clone(),
+                nat: network.clone(),
+                cable: cable.clone(),
+                own_disks: args.disk.iter().chain(&args.second_disk).map(Into::into).collect(),
+            },
         );
         if let Err(e) = control::listen(disk.as_ref(), actions, !args.disposable) {
             eprintln!("notvm: no control socket: {e}");
@@ -1491,11 +1495,13 @@ impl Suspender {
     }
 }
 
-/// What the machine's network offers that `notvm ctl` can use.
-struct Network {
+/// What the machine's network and disks offer that `notvm ctl` can use.
+struct Offers {
     helper: Option<Helper>,
     nat: Option<Nat>,
     cable: Option<notvm_devices::e1000::Cable>,
+    /// The machine's NVMe disks, which are not to be attached a second time as USB drives.
+    own_disks: Vec<std::path::PathBuf>,
 }
 
 /// What `notvm ctl` and the app can ask of the running machine.
@@ -1506,10 +1512,9 @@ fn actions(
     layout: notvm_display::Layout,
     suspender: Option<Suspender>,
     window: Option<Arc<AtomicU8>>,
-    network: Network,
-    own_disks: Vec<std::path::PathBuf>,
+    offers: Offers,
 ) -> control::Actions {
-    let Network { helper, nat, cable } = network;
+    let Offers { helper, nat, cable, own_disks } = offers;
     use control::Request;
     let paused = machine.clone();
     let machine = machine.clone();
@@ -1983,11 +1988,8 @@ mod hotplug_tests {
             path
         };
         let own = [file("disk.img", &[0; 4096])];
-        let (stick, qcow, asleep) = (
-            file("stick.img", &[0; 4096]),
-            file("foreign.img", b"QFI\xfb\0\0\0\x03"),
-            file("asleep.img", &[0; 4096]),
-        );
+        let (stick, qcow, asleep) =
+            (file("stick.img", &[0; 4096]), file("foreign.img", b"QFI\xfb\0\0\0\x03"), file("asleep.img", &[0; 4096]));
         file("asleep.img.suspend", b"memory");
         std::os::unix::fs::symlink(&own[0], dir.join("link.img")).unwrap();
         let refused = |path: &std::path::Path| attach(&usb, path, &own).unwrap_err();
