@@ -58,9 +58,11 @@ On copies of the Arch Linux ARM disks, on an M3 Max with macOS 26:
   with 20 processors on a 14-core M3 Max. A loop left running carried on, every processor ran a program afterwards,
   and the kernel logged nothing. A forwarded port did not answer for about 25 seconds after a resume, which is fixed.
 
-The guest's clock does not count the time it was suspended. Nothing tells the guest it was, so it does not read the
-clock chip again, and it stays behind until it sets its time from the network (not yet seen to have happened 4 s after
-a resume).
+The guest's clock does not count the time it was suspended (its counter is not moved on: a jump of hours would trip
+the guest's lockup detectors and watchdogs). Nothing tells the guest it was away, so it does not read the clock chip
+again. The network cable is replugged after a resume for time services that watch it; in the lab machine, which
+reaches no time server, the clock stayed behind until the helper script's [`clock` mode](sharing.md#the-clock-linux)
+was installed, and with it was right within 12 s of resuming.
 
 Not tested yet: a signed-in Windows desktop, playing sound across a suspend, a shared folder or virtual USB drive in a
 running guest, refusing a running Vulkan program, and the app's buttons by hand.

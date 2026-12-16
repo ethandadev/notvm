@@ -112,6 +112,8 @@ struct Args {
     no_usb_display: bool,
     /// The firmware's tables name no serial console, as a laptop's do not, so systems put theirs on the screen.
     no_serial_console: bool,
+    /// Give the guest the hypervisor's level (EL2), so that it can run machines of its own.
+    nested: bool,
     /// The hardware clock shows the Mac's local time rather than UTC.
     local_clock: bool,
     /// Devices of the Mac to give the guest, by vendor and product ID.
@@ -229,7 +231,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -310,8 +312,9 @@ fn serial_device(path: &str, baud: u32, uart: Arc<Mutex<Pl011>>) -> std::io::Res
 }
 
 /// The guest's clock stands still while the Mac sleeps, so afterwards it is behind. When the Mac has slept, pull the
-/// network cable out for a moment and put it back, as a laptop's network goes and comes back when it wakes: the
-/// guest's time service (systemd-timesyncd, chrony, NetworkManager's dispatcher) then sets the clock again.
+/// network cable out for a moment and put it back, as a laptop's network goes and comes back when it wakes: a time
+/// service in the guest that watches the link (systemd-timesyncd) then asks its server again. A guest without one, or
+/// that cannot reach its server, needs the helper script's `clock` service, which goes by the real-time clock.
 fn replug_after_sleep(cable: notvm_devices::e1000::Cable) {
     let clock = |id| {
         let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -332,6 +335,28 @@ fn replug_after_sleep(cable: notvm_devices::e1000::Cable) {
             before = now;
         }
     });
+}
+
+/// Whether `--nested` can be done: the Mac has to offer the hypervisor's level (`supported`); the debugger reads only
+/// the registers of the guest's own level, so it cannot go with it; and nor can the UEFI firmware, which at EL2 never
+/// gets its timer's interrupt from the hypervisor and stops at its boot menu.
+fn check_nested(supported: bool, gdb: bool, firmware: bool) -> Result<(), String> {
+    if !supported {
+        return Err(
+            "--nested: this Mac cannot give a machine nested virtualization, which needs an Apple M3 or newer \
+                    and macOS 15 or later"
+                .into(),
+        );
+    }
+    if gdb {
+        return Err("--nested and --gdb cannot go together: the debugger does not know the hypervisor's level".into());
+    }
+    if firmware {
+        return Err("--nested needs --kernel (and --initrd): the UEFI firmware does not start at EL2 under this \
+                    hypervisor"
+            .into());
+    }
+    Ok(())
 }
 
 /// The serial number of a second drive of the same make: bought together, so the same but for the last digits.
@@ -432,6 +457,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         helper: false,
         printing: false,
         print_on: None,
+        nested: false,
         local_clock: false,
         no_serial_console: false,
         no_usb_display: false,
@@ -518,6 +544,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--share-ro" => a.share = Some((val(), true)),
             "--no-usb-display" => a.no_usb_display = true,
             "--no-serial-console" => a.no_serial_console = true,
+            "--nested" => a.nested = true,
             "--local-clock" => a.local_clock = true,
             "--helper" => a.helper = true,
             "--printing" => a.printing = true,
@@ -790,6 +817,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Before the supervisor, whose own lines it covers too.
     notvm_core::log::set_debug(args.verbose || notvm_core::log::wanted(std::env::var("NOTVM_LOG").ok().as_deref()));
     check_cpus(args.cpus, notvm_hv::max_vcpu_count()?)?;
+    if args.nested {
+        check_nested(notvm_hv::el2_supported()?, args.gdb.is_some(), args.firmware.is_some())?;
+    }
     if args.mem_mb < 128 {
         return Err("--mem is in MiB, and takes 128 or more".into());
     }
@@ -827,7 +857,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // GPU memory is put where the guest asks, on its own 4 KiB pages.
     let fine = std::env::var_os("NOTVM_FINE_PAGES").is_some() || std::env::var_os("NOTVM_VULKAN").is_some();
-    let vm = if fine { Vm::with_fine_pages()? } else { Vm::new()? };
+    let vm = Vm::configured(fine, args.nested)?;
     notvm_core::timing::mark("VM created");
     let messages = (boot::GIC_MSI_BASE, boot::MSI_INTID_BASE, boot::MSI_INTID_COUNT);
     let gic = Gic::new(boot::GIC_DIST_BASE, boot::GIC_REDIST_BASE, messages)?;
@@ -957,6 +987,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         pcie_irqs: pcie_irqs.clone(),
         // The graphics adapter's Vulkan window does not fit under 4 GiB.
         pcie64: std::env::var_os("NOTVM_VULKAN").is_some(),
+        nested: args.nested,
         dist_size: gic.dist_size as u64,
         redist_size: gic.redist_size as u64,
         tables: pack.as_deref(),
@@ -989,6 +1020,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(disk) => suspend::open(disk, &shape)?,
         None => None,
     };
+    if args.nested && saved.is_some() {
+        return Err("the machine was suspended without --nested: resume it without, or add --discard-state to \
+                    start afresh"
+            .into());
+    }
     // Memory that is to be filled from a saved state must not be touched first.
     let entry = match (&saved, &args.firmware) {
         (Some(_), _) => (0, 0),
@@ -1273,7 +1309,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             save_screenshot(&fb, &path);
         });
     }
-    let machine = Arc::new(Machine::new(
+    let machine = Machine::new(
         bus,
         ram.clone(),
         Box::new(move || {
@@ -1290,7 +1326,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = std::fs::write(f, buf);
             }
         }),
-    ));
+    );
+    let machine = Arc::new(if args.nested { machine.nested() } else { machine });
     let _ = RUNNING.set(machine.clone());
     if let Some(nat) = &network {
         let asked = Arc::downgrade(&machine);
@@ -1324,11 +1361,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             // Given up before the guest runs: it must never be used twice.
             let devices = machine.clone();
+            let cable_after_resume = cable.clone();
             Boot::Saved(
                 processors,
                 Box::new(move || {
                     std::fs::remove_file(path).map_err(|e| e.to_string())?;
                     devices.bus.thaw();
+                    // The guest's clock is behind by the time it was saved, and its network is not what it left:
+                    // as after the Mac's sleep, a cable that goes and comes back makes it ask again.
+                    if let Some(cable) = cable_after_resume {
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                            cable.replug();
+                        });
+                    }
                     Ok(())
                 }),
             )
@@ -2035,6 +2081,14 @@ mod tests {
         let line = ["--kernel", "k", "--vm-network", "d"];
         let parsed = parse_args(line.map(String::from).to_vec());
         assert_ne!(parsed.profile.nic_mac, notvm_core::smbios::HardwareProfile::default().nic_mac);
+    }
+
+    #[test]
+    fn nested_virtualization_is_refused_where_it_cannot_be_had() {
+        assert!(check_nested(true, false, false).is_ok());
+        assert!(check_nested(false, false, false).unwrap_err().contains("M3 or newer"));
+        assert!(check_nested(true, true, false).unwrap_err().contains("--gdb"));
+        assert!(check_nested(true, false, true).unwrap_err().contains("--kernel"));
     }
 }
 

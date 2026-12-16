@@ -8,6 +8,7 @@ use crate::pause::{self, Pause};
 use crate::topology;
 use notvm_hv::ffi::*;
 use notvm_hv::ffi::{HV_SYS_REG_SCTLR_EL1, HV_SYS_REG_TCR_EL1, HV_SYS_REG_TTBR0_EL1, HV_SYS_REG_TTBR1_EL1};
+use notvm_hv::ffi::{HV_SYS_REG_SCTLR_EL2, HV_SYS_REG_TCR_EL2, HV_SYS_REG_TTBR0_EL2, HV_SYS_REG_TTBR1_EL2};
 use notvm_hv::state::CpuState;
 use notvm_hv::Vcpu;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -72,6 +73,8 @@ pub struct Machine {
     /// VM exit counters by exception class (index 63 = non-exception exits).
     exits: Vec<AtomicU64>,
     trace_mmio: bool,
+    /// The processors have the hypervisor's exception level (`--nested`), and begin in it.
+    nested: bool,
     watchdog: std::sync::atomic::AtomicBool,
     starters: Mutex<Vec<CpuStarter>>,
     on_exit: Box<dyn Fn() + Send + Sync>,
@@ -102,6 +105,7 @@ impl Machine {
         Machine {
             watchdog: std::sync::atomic::AtomicBool::new(false),
             trace_mmio: std::env::var("NOTVM_TRACE_MMIO").is_ok(),
+            nested: false,
             bus,
             ram,
             exits: (0..64).map(|_| AtomicU64::new(0)).collect(),
@@ -116,6 +120,13 @@ impl Machine {
             debugger: Default::default(),
             debug_hold: Mutex::new(()),
         }
+    }
+
+    /// Start every processor at the hypervisor's level (EL2), as firmware hands over on a real machine, so that the
+    /// guest can run machines of its own. The machine must have been made with it (`Vm::configured`). Before it runs.
+    pub fn nested(mut self) -> Machine {
+        self.nested = true;
+        self
     }
 
     /// Let a debugger stop the processors and look into them. Before the machine runs.
@@ -195,6 +206,10 @@ impl Machine {
     /// `freeze` is called once the processors are held and before the interrupt controller is read: it has to stop
     /// whatever else raises interrupts, or one raised after the reading would be lost.
     pub fn suspend(&self, freeze: &dyn Fn()) -> Result<Processors, String> {
+        if self.nested {
+            // What the hypervisor's level holds, of the guest and of the machines inside it, is not saved.
+            return Err("a machine started with --nested cannot be suspended: shut it down instead".into());
+        }
         // Its breakpoints are in memory, and would be saved with it: none is attached, and none can attach until the
         // suspend is given up.
         if let Some(debugger) = self.debugger.get() {
@@ -215,11 +230,12 @@ impl Machine {
 
     /// The suspend did not happen after all: carry on as before, which for a paused machine is staying paused.
     pub fn abandon_suspend(&self) {
-        self.suspending.store(false, Ordering::Release);
+        // A suspend refused before it began held nothing, so there is nothing to set going again.
+        let held = self.suspending.swap(false, Ordering::AcqRel);
         if let Some(debugger) = self.debugger.get() {
             debugger.let_in();
         }
-        if !self.paused_before.load(Ordering::Acquire) {
+        if held && !self.paused_before.load(Ordering::Acquire) {
             self.resume();
         }
     }
@@ -354,6 +370,10 @@ impl Machine {
         }
         // PSCI starts a core with the MMU and caches off: remember that state for a CPU_ON after CPU_OFF.
         let reset_sctlr = vcpu.get_sys_reg(HV_SYS_REG_SCTLR_EL1).expect("read SCTLR_EL1");
+        let reset_el2 = self.nested.then(|| {
+            [HV_SYS_REG_SCTLR_EL2, HV_SYS_REG_HCR_EL2]
+                .map(|r| (r, vcpu.get_sys_reg(r).expect("read a register of EL2")))
+        });
         let mut start = start;
         while let Ok(how) = start.recv() {
             match how {
@@ -362,7 +382,13 @@ impl Machine {
                     vcpu.set_sys_reg(HV_SYS_REG_CNTV_CTL_EL0, 0).unwrap();
                     vcpu.set_reg(HV_REG_PC, pc).unwrap();
                     vcpu.set_reg(HV_REG_X0, ctx).unwrap();
-                    vcpu.set_reg(HV_REG_CPSR, 0x3c5).unwrap(); // EL1h, DAIF masked
+                    if let Some(reset) = reset_el2 {
+                        for (r, value) in reset {
+                            vcpu.set_sys_reg(r, value).unwrap();
+                        }
+                        vcpu.set_sys_reg(HV_SYS_REG_CNTHP_CTL_EL2, 0).unwrap();
+                    }
+                    vcpu.set_reg(HV_REG_CPSR, start_cpsr(self.nested)).unwrap();
                 }
                 Start::Carry(state) => state.write(&vcpu).expect("put the processor back as it was"),
             }
@@ -472,14 +498,22 @@ impl Machine {
                     }
                 }
                 0x18 => {
-                    // Trapped system register access: the physical counter is answered, the rest is RAZ/WI.
+                    // Trapped system register access: the physical counter is answered, as are the registers of
+                    // EL2 that the hypervisor leaves to us in a nested machine; the rest is RAZ/WI.
+                    let kept = self.nested.then(|| el2_register(esr)).flatten();
+                    let rt = ((esr >> 5) & 0x1f) as u32;
                     if esr & 1 == 1 {
-                        let rt = ((esr >> 5) & 0x1f) as u32;
                         if rt != 31 {
-                            // SAFETY: always succeeds.
-                            let value = sysreg_read(esr, unsafe { mach_absolute_time() }, offset);
+                            let value = kept.and_then(|r| vcpu.get_sys_reg(r).ok()).unwrap_or_else(|| {
+                                // SAFETY: always succeeds.
+                                sysreg_read(esr, unsafe { mach_absolute_time() }, offset)
+                            });
                             vcpu.set_reg(HV_REG_X0 + rt, value).unwrap();
                         }
+                    } else if let Some(register) = kept {
+                        let value = if rt == 31 { 0 } else { vcpu.get_reg(HV_REG_X0 + rt).unwrap() };
+                        // One the hypervisor does not have either is left alone, as before.
+                        let _ = vcpu.set_sys_reg(register, value);
                     }
                     self.advance_pc(vcpu);
                 }
@@ -572,12 +606,8 @@ impl Machine {
     fn mmio_decoded(&self, vcpu: &Vcpu, idx: u32, addr: u64) {
         let pc = vcpu.get_reg(HV_REG_PC).unwrap_or(0);
         let sys = |r| vcpu.get_sys_reg(r).unwrap_or(0);
-        let translation = Translation {
-            sctlr: sys(HV_SYS_REG_SCTLR_EL1),
-            tcr: sys(HV_SYS_REG_TCR_EL1),
-            ttbr0: sys(HV_SYS_REG_TTBR0_EL1),
-            ttbr1: sys(HV_SYS_REG_TTBR1_EL1),
-        };
+        let [sctlr, tcr, ttbr0, ttbr1] = translation_registers(vcpu.get_reg(HV_REG_CPSR).unwrap_or(0));
+        let translation = Translation { sctlr: sys(sctlr), tcr: sys(tcr), ttbr0: sys(ttbr0), ttbr1: sys(ttbr1) };
         let read = |a| self.ram.contains(a, 8).then(|| self.ram.read_u64(a));
         let instruction = translation.physical(pc, read).filter(|&pa| self.ram.contains(pa, 4)).map(|pa| {
             let mut word = [0u8; 4];
@@ -698,6 +728,36 @@ impl Machine {
     }
 }
 
+/// The state a processor begins in: the guest's own level (EL1) or, with nested virtualization, the hypervisor's
+/// (EL2), either way on its own stack pointer and with interrupts masked.
+fn start_cpsr(nested: bool) -> u64 {
+    if nested {
+        0x3c9 // EL2h
+    } else {
+        0x3c5 // EL1h
+    }
+}
+
+/// The registers that say how a processor in state `cpsr` translates addresses: SCTLR, TCR, TTBR0 and TTBR1. Code at
+/// EL2 has its own. A nested guest is not offered VHE, so there TCR_EL2 has T0SZ and TG0 where TCR_EL1 does, and only
+/// the low half of the addresses is translated.
+fn translation_registers(cpsr: u64) -> [u16; 4] {
+    if (cpsr >> 2) & 3 == 2 {
+        [HV_SYS_REG_SCTLR_EL2, HV_SYS_REG_TCR_EL2, HV_SYS_REG_TTBR0_EL2, HV_SYS_REG_TTBR1_EL2]
+    } else {
+        [HV_SYS_REG_SCTLR_EL1, HV_SYS_REG_TCR_EL1, HV_SYS_REG_TTBR0_EL1, HV_SYS_REG_TTBR1_EL1]
+    }
+}
+
+/// The hypervisor's name for the register of EL2 that the syndrome `esr` of a trapped access is about, if it is one
+/// (op0 3, op1 4). The hypervisor holds these for a nested machine but hands their accesses to us: Linux sets
+/// CNTHCTL_EL2 at boot to let EL1 use the physical timer, and hangs if that is lost.
+fn el2_register(esr: u64) -> Option<u16> {
+    let (op0, op2, op1) = ((esr >> 20) & 3, (esr >> 17) & 7, (esr >> 14) & 7);
+    let (crn, crm) = ((esr >> 10) & 15, (esr >> 1) & 15);
+    (op0 == 3 && op1 == 4).then_some((op0 << 14 | op1 << 11 | crn << 7 | crm << 3 | op2) as u16)
+}
+
 /// What a trapped system register read gives, for the syndrome `esr`. The physical counter reads as the virtual one
 /// does (the host's less `offset`), as on a real machine, where firmware leaves no difference between them; zero there
 /// would be a clock that does not run. Every other register reads as zero.
@@ -738,6 +798,34 @@ mod tests {
         assert_eq!(sysreg_read(trap(3, 3, 14, 0, 5), 1000, 300), 700); // CNTPCTSS_EL0
         assert_eq!(sysreg_read(trap(3, 3, 14, 2, 1), 1000, 300), 0); // CNTP_CTL_EL0, the timer, stays RAZ
         assert_eq!(sysreg_read(trap(3, 0, 0, 0, 0), 1000, 300), 0);
+    }
+
+    #[test]
+    fn nested_processors_begin_at_el2_and_are_translated_by_its_registers() {
+        assert_eq!((start_cpsr(false), start_cpsr(true)), (0x3c5, 0x3c9));
+        assert_eq!(translation_registers(start_cpsr(false))[0], HV_SYS_REG_SCTLR_EL1);
+        assert_eq!(translation_registers(start_cpsr(true))[2], HV_SYS_REG_TTBR0_EL2);
+        assert_eq!(translation_registers(0)[3], HV_SYS_REG_TTBR1_EL1); // a program, at EL0
+    }
+
+    #[test]
+    fn a_trapped_register_of_el2_is_known_by_the_hypervisors_name() {
+        // The syndrome seen for `msr cnthctl_el2, x0` under Linux, and one for a register of EL1 (LORC_EL1).
+        assert_eq!(el2_register(0x6231_3802), Some(0xe708));
+        assert_eq!(el2_register(0x6236_2be8), None);
+    }
+
+    #[test]
+    fn a_nested_machine_is_not_suspended() {
+        let (machine, debugger) = machine(false);
+        let machine = machine.nested();
+        assert!(machine.suspend(&|| {}).unwrap_err().contains("--nested"));
+        assert!(!machine.paused());
+        assert!(debugger.attach());
+        // Giving up on it must not set a paused machine going.
+        machine.pause();
+        machine.abandon_suspend();
+        assert!(machine.paused());
     }
 
     #[test]

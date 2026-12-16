@@ -42,6 +42,9 @@ pub struct hv_vcpu_exit_t {
 extern "C" {
     pub fn hv_vm_create(config: *mut core::ffi::c_void) -> hv_return_t;
     pub fn hv_vm_destroy() -> hv_return_t;
+    pub fn hv_vm_config_create() -> *mut core::ffi::c_void;
+    pub fn hv_vm_config_get_el2_supported(supported: *mut bool) -> hv_return_t;
+    pub fn hv_vm_config_set_el2_enabled(config: *mut core::ffi::c_void, enabled: bool) -> hv_return_t;
     pub fn hv_vm_get_max_vcpu_count(max_vcpu_count: *mut u32) -> hv_return_t;
     pub fn hv_vm_map(uaddr: *mut core::ffi::c_void, ipa: hv_ipa_t, size: usize, flags: u64) -> hv_return_t;
     pub fn hv_vm_unmap(ipa: hv_ipa_t, size: usize) -> hv_return_t;
@@ -74,6 +77,13 @@ pub const HV_SYS_REG_SP_EL0: u16 = 0xc208;
 pub const HV_SYS_REG_VBAR_EL1: u16 = 0xc600;
 pub const HV_SYS_REG_MAIR_EL1: u16 = 0xc510;
 pub const HV_SYS_REG_TPIDR_EL1: u16 = 0xc684;
+// Those of the hypervisor's level, only there when the machine has it.
+pub const HV_SYS_REG_SCTLR_EL2: u16 = 0xe080;
+pub const HV_SYS_REG_HCR_EL2: u16 = 0xe088;
+pub const HV_SYS_REG_TTBR0_EL2: u16 = 0xe100;
+pub const HV_SYS_REG_TTBR1_EL2: u16 = 0xe101;
+pub const HV_SYS_REG_TCR_EL2: u16 = 0xe102;
+pub const HV_SYS_REG_CNTHP_CTL_EL2: u16 = 0xe711;
 
 #[link(name = "Hypervisor", kind = "framework")]
 extern "C" {

@@ -16,6 +16,14 @@
 # opened in Preview, or a printer of the Mac's, as the machine's printing was set up), with lpadmin; `uninstall` removes
 # it again. Add --dry-run to see what a mode would do without doing it, --no-start to leave out starting or stopping
 # anything, and --no-printer to leave the printer alone.
+#
+# The clock is apart, since setting it needs the administrator. A machine's clock stands still while the Mac sleeps
+# and while the machine is suspended, and is then behind until something sets it, which needs a time server.
+#
+#   curl -s http://@ADDRESS@/linux.sh | sudo sh -s clock          set it again from the machine's clock chip, always
+#   curl -s http://@ADDRESS@/linux.sh | sudo sh -s clock-remove   undo that
+#
+# `clock` adds /usr/local/lib/notvm/clock.sh and /etc/systemd/system/notvm-clock.service and nothing else.
 base=http://@ADDRESS@
 # lpadmin lives where only an administrator's PATH looks, on Debian among others.
 PATH=$PATH:/usr/sbin:/sbin
@@ -25,11 +33,11 @@ nostart=
 noprinter=
 for word in "$@"; do
     case $word in
-    run | install | uninstall) mode=$word ;;
+    run | install | uninstall | clock | clock-remove | clock-run) mode=$word ;;
     --dry-run) dry=1 ;;
     --no-start) nostart=1 ;;
     --no-printer) noprinter=1 ;;
-    *) echo "notvm: unknown word: $word (install, uninstall, --dry-run, --no-start, --no-printer)" >&2; exit 2 ;;
+    *) echo "notvm: unknown word: $word (install, uninstall, clock, clock-remove, --dry-run, --no-start, --no-printer)" >&2; exit 2 ;;
     esac
 done
 
@@ -164,6 +172,64 @@ user_dir() {
     esac
 }
 
+# The clock service and the copy of this script it runs, in the system's folders. NOTVM_ROOT is for the tests.
+clock_script=${NOTVM_ROOT:-}/usr/local/lib/notvm/clock.sh
+clock_unit=${NOTVM_ROOT:-}/etc/systemd/system/notvm-clock.service
+
+clock_unit_text() {
+    cat <<TEXT
+[Unit]
+Description=notvm: sets the clock after the Mac has slept or the machine was suspended
+
+[Service]
+ExecStart=/bin/sh $clock_script clock-run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+TEXT
+}
+
+# Watch for time that the machine did not see go by: the clock chip, which follows the Mac, has moved on further than
+# the time the system has been running. The clock is then set on by that much, unless something else has already done
+# it. Comparing each look with the one before leaves alone a clock that was set by hand or by a time server, and a
+# chip that keeps local time. The first look has nothing before it: a clock behind the chip is then set to it, unless
+# the system says the chip keeps local time.
+keep_clock() {
+    chip=${NOTVM_RTC:-/sys/class/rtc/rtc0/since_epoch}
+    up=${NOTVM_UPTIME:-/proc/uptime}
+    last_chip=
+    while :; do
+        if ! read -r now_chip <"$chip" || ! read -r now_up _ <"$up"; then
+            echo "notvm: cannot read the clock chip ($chip)" >&2
+            exit 1
+        fi
+        now_up=${now_up%.*}
+        now=$(date +%s)
+        if [ -z "$last_chip" ]; then
+            if [ $((now_chip - now)) -gt 5 ] && ! grep -q '^LOCAL' "${NOTVM_ADJTIME:-/etc/adjtime}" 2>/dev/null; then
+                if date -s "@$now_chip" >/dev/null; then
+                    echo "notvm: the clock was $((now_chip - now)) seconds behind, and is set"
+                    now=$now_chip
+                fi
+            fi
+        else
+            unseen=$((now_chip - last_chip - (now_up - last_up)))
+            behind=$((now_chip - last_chip - (now - last)))
+            [ "$unseen" -lt "$behind" ] && behind=$unseen
+            if [ "$behind" -gt 5 ]; then
+                if date -s "@$((now + behind))" >/dev/null; then
+                    echo "notvm: the clock was $behind seconds behind, and is set"
+                    now=$((now + behind))
+                fi
+            fi
+        fi
+        last_chip=$now_chip last_up=$now_up last=$now
+        sleep 5
+    done
+}
+
 # Stop a helper that is running, whoever started it.
 stop_running() {
     other=$(cat "$lock/pid" 2>/dev/null)
@@ -173,6 +239,59 @@ stop_running() {
 }
 
 case $mode in
+clock | clock-remove)
+    if [ -z "$dry" ] && [ -z "${NOTVM_ROOT:-}" ] && [ "$(id -u)" != 0 ]; then
+        echo "notvm: setting the clock needs the administrator: curl -s $base/linux.sh | sudo sh -s $mode" >&2
+        exit 1
+    fi
+    ;;
+esac
+
+case $mode in
+clock-run)
+    keep_clock
+    ;;
+clock)
+    if ! command -v systemctl >/dev/null; then
+        echo "notvm: the clock service needs systemd, which this system does not have" >&2
+        exit 1
+    fi
+    if [ -n "$dry" ]; then
+        echo "notvm: would fetch a copy of the script to $clock_script"
+    else
+        mkdir -p "$(dirname "$clock_script")" || exit 1
+        case $0 in
+        */* | *.sh) [ -f "$0" ] && cp "$0" "$clock_script.new" ;;
+        *) curl -fsS "$base/linux.sh" -o "$clock_script.new" ;;
+        esac
+        if ! head -n 1 "$clock_script.new" 2>/dev/null | grep -q '^#!/bin/sh'; then
+            rm -f "$clock_script.new"
+            echo "notvm: could not get a copy of the script" >&2
+            exit 1
+        fi
+        mv "$clock_script.new" "$clock_script"
+    fi
+    clock_unit_text | put_file "$clock_unit"
+    if [ -z "$nostart" ]; then
+        act systemctl daemon-reload
+        act systemctl enable notvm-clock.service
+        act systemctl restart notvm-clock.service
+    fi
+    echo "notvm: the clock will be set after the Mac sleeps or a resume. To undo it: sudo sh -s clock-remove"
+    exit 0
+    ;;
+clock-remove)
+    if [ -z "$nostart" ] && command -v systemctl >/dev/null; then
+        act systemctl disable --now notvm-clock.service
+    fi
+    for file in "$clock_unit" "$clock_script"; do
+        if [ -e "$file" ]; then act rm -f "$file"; fi
+    done
+    if [ -z "$nostart" ] && command -v systemctl >/dev/null; then act systemctl daemon-reload; fi
+    drop_empty "$(dirname "$clock_script")"
+    echo "notvm: the clock is left alone from now on."
+    exit 0
+    ;;
 install)
     if [ -n "$dry" ]; then
         echo "notvm: would fetch a copy of the script to $installed"

@@ -145,7 +145,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Two-way clipboard for text and images (with the optional script; pictures on Linux only, with wl-clipboard or xclip)
 - [x] Drag and drop (files and folders onto the window, through the helper script)
 - [ ] Optional guest tools installer
-- [ ] Time sync after the Mac sleeps (partly: Linux with the Intel card; not Windows)
+- [ ] Time sync after the Mac sleeps or a resume (partly: Linux, by a time server or the helper script's `clock` mode;
+  not tried with a real sleep; not Windows)
 - [x] Guest notifications on macOS (Linux, through the helper script; not Windows)
 
 ## Performance
@@ -175,7 +176,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] TPM 2.0 and Secure Boot
 - [ ] Ubuntu, Fedora, Debian, NixOS (partly: the Debian and Ubuntu server images boot)
 - [ ] FreeBSD and OpenBSD
-- [ ] Nested virtualization
+- [ ] Nested virtualization (partly: `--nested` gives a Linux kernel booted with `--kernel` a working KVM on M3 and
+  newer; not through the UEFI firmware, so not in the app, and no Windows)
 
 ## Quality and safety
 

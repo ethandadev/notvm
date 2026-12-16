@@ -158,6 +158,7 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--no-net"
         | "--host-only"
         | "--local-clock"
+        | "--nested"
         | "--no-serial-console"
         | "--no-usb-display"
         | "--background"

@@ -32,6 +32,15 @@ pub fn max_vcpu_count() -> Result<u32, HvError> {
     Ok(count)
 }
 
+/// Whether this Mac can give a machine the hypervisor's exception level (nested virtualization): Apple's M3 and
+/// newer, on macOS 15 or later.
+pub fn el2_supported() -> Result<bool, HvError> {
+    let mut supported = false;
+    // SAFETY: it writes one flag.
+    check(unsafe { hv_vm_config_get_el2_supported(&mut supported) }, "hv_vm_config_get_el2_supported")?;
+    Ok(supported)
+}
+
 /// One VM per process (a Hypervisor.framework limitation).
 pub struct Vm;
 
@@ -41,21 +50,29 @@ impl Vm {
         Ok(Vm)
     }
 
-    /// A machine whose memory is mapped in 4 KiB pieces, not the Mac's 16 KiB, so that graphics memory can be put
-    /// wherever the guest asks. Needs macOS 26; the calls are looked up so that older systems still start notvm.
-    pub fn with_fine_pages() -> Result<Vm, HvError> {
-        type Create = unsafe extern "C" fn() -> *mut c_void;
+    /// A machine made as asked. With `fine` its memory is mapped in 4 KiB pieces, not the Mac's 16 KiB, so that
+    /// graphics memory can be put wherever the guest asks: that needs macOS 26, and the calls are looked up so that
+    /// older systems still start notvm. With `el2` its processors have the hypervisor's exception level, so that the
+    /// guest can run machines of its own (see [`el2_supported`]).
+    pub fn configured(fine: bool, el2: bool) -> Result<Vm, HvError> {
         type SetGranule = unsafe extern "C" fn(*mut c_void, u32) -> hv_return_t;
-        // SAFETY: the names are those of Hypervisor.framework's functions, with their documented signatures.
+        if !fine && !el2 {
+            return Vm::new();
+        }
+        // SAFETY: the object is a new configuration, and the looked up name has its documented signature.
         unsafe {
-            let create = libc::dlsym(libc::RTLD_DEFAULT, c"hv_vm_config_create".as_ptr());
-            let set = libc::dlsym(libc::RTLD_DEFAULT, c"hv_vm_config_set_ipa_granule".as_ptr());
-            if create.is_null() || set.is_null() {
-                return Err(HvError(-1, "4 KiB pages (macOS 26 or later)"));
+            let config = hv_vm_config_create();
+            if fine {
+                let set = libc::dlsym(libc::RTLD_DEFAULT, c"hv_vm_config_set_ipa_granule".as_ptr());
+                if set.is_null() {
+                    return Err(HvError(-1, "4 KiB pages (macOS 26 or later)"));
+                }
+                const GRANULE_4KB: u32 = 0;
+                check(std::mem::transmute::<*mut c_void, SetGranule>(set)(config, GRANULE_4KB), "4 KiB pages")?;
             }
-            let config = std::mem::transmute::<*mut c_void, Create>(create)();
-            const GRANULE_4KB: u32 = 0;
-            check(std::mem::transmute::<*mut c_void, SetGranule>(set)(config, GRANULE_4KB), "4 KiB pages")?;
+            if el2 {
+                check(hv_vm_config_set_el2_enabled(config, true), "hv_vm_config_set_el2_enabled")?;
+            }
             check(hv_vm_create(config), "hv_vm_create")?;
         }
         Ok(Vm)
