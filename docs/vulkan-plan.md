@@ -63,6 +63,13 @@ Reported by others, not checked here:
   GPU, and was slower than virgl (glmark2 `terrain` 16 against 116 frames a second). KosmicKrisp has no geometry
   shaders, which is the likely reason it stops there. Turning Vulkan on does not slow virgl.
 
+## The memory window
+
+Blobs are mapped into the second BAR of the adapter. It was 256 MiB, which games exceed (0 A.D. did); it is 4 GiB,
+above 4 GiB of guest physical address space (`PCIE_MMIO64_BASE` in `boot.rs`, and the DSDT). 4 GiB is also the most
+host memory a guest can hold in blobs. Allocations a program never maps do not pass through notvm and are not bounded
+by it.
+
 ## Frames without a copy in the guest
 
 The guest's driver shares a frame with its compositor only if the renderer offers `VK_EXT_external_memory_dma_buf`.
