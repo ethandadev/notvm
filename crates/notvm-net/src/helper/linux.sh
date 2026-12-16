@@ -17,6 +17,8 @@
 # it again. Add --dry-run to see what a mode would do without doing it, --no-start to leave out starting or stopping
 # anything, and --no-printer to leave the printer alone.
 base=http://@ADDRESS@
+# lpadmin lives where only an administrator's PATH looks, on Debian among others.
+PATH=$PATH:/usr/sbin:/sbin
 mode=run
 dry=
 nostart=
@@ -152,6 +154,16 @@ drop_printer() {
     rm -f "$marker"
 }
 
+# The user's folder of kind $1, or $2 in the home folder. Where no folders have been set up, xdg-user-dir answers
+# with the home folder itself, where dropped files are not wanted.
+user_dir() {
+    found=$(xdg-user-dir "$1" 2>/dev/null)
+    case ${found%/} in
+    '' | "${HOME%/}") printf %s "$HOME/$2" ;;
+    *) printf %s "$found" ;;
+    esac
+}
+
 # Stop a helper that is running, whoever started it.
 stop_running() {
     other=$(cat "$lock/pid" 2>/dev/null)
@@ -217,8 +229,7 @@ uninstall)
         drop_empty "$HOME/.local/share"
         drop_empty "$HOME/.local"
     fi
-    desktop=$(xdg-user-dir DESKTOP 2>/dev/null)
-    outbox="${desktop:-$HOME/Desktop}/To Mac"
+    outbox="$(user_dir DESKTOP Desktop)/To Mac"
     drop_empty "$outbox/Sent"
     drop_empty "$outbox"
     echo "notvm: uninstalled. Files in Downloads and in the To Mac folder, if it has any, are yours and stay."
@@ -271,10 +282,8 @@ else
 fi
 scratch=$(mktemp -d) || exit 1
 trap 'rm -rf "$scratch" "$lock"' EXIT
-downloads=$(xdg-user-dir DOWNLOAD 2>/dev/null)
-desktop=$(xdg-user-dir DESKTOP 2>/dev/null)
-downloads=${downloads:-$HOME/Downloads}
-outbox="${desktop:-$HOME/Desktop}/To Mac"
+downloads=$(user_dir DOWNLOAD Downloads)
+outbox="$(user_dir DESKTOP Desktop)/To Mac"
 mkdir -p "$downloads" "$outbox/Sent"
 ask() { curl -fsS -H 'X-Notvm: 1' "$@" 2>/dev/null; }
 
@@ -352,6 +361,8 @@ follower=$!
 trap 'kill "$follower" 2>/dev/null; rm -rf "$scratch" "$lock"' EXIT
 trap 'exit 0' INT TERM HUP
 since=none
+# What separates the fields of the list of files.
+tab=$(printf '\t')
 while :; do
     last=$(cat "$scratch/last")
     here=$(get)

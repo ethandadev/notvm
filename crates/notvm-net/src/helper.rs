@@ -1075,9 +1075,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let kept = Kept::default();
         kept.set(b"from the Mac");
-        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(kept.clone()), std::env::temp_dir()).unwrap();
-        helper.admit_everyone();
         let (dir, script) = scripts::scratch("run", scripts::LINUX, "helper.sh");
+        let from_guest = dir.join("from guest");
+        fs::create_dir_all(&from_guest).unwrap();
+        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(kept.clone()), from_guest.clone()).unwrap();
+        helper.admit_everyone();
         let (bin, clip) = (dir.join("bin"), dir.join("clipboard"));
         fs::create_dir_all(&bin).unwrap();
         // `curl` that finds the gateway where this server is, and a stand-in for xclip.
@@ -1089,6 +1091,9 @@ mod tests {
                     helper.address().port()
                 ),
             ),
+            // No folders set up: the real one then answers with the home folder. And GNU's `stat`, which a Mac's is not.
+            ("xdg-user-dir", "#!/bin/sh\nprintf '%s\\n' \"$HOME\"\n".to_string()),
+            ("stat", "#!/bin/sh\necho 0\n".to_string()),
             (
                 "xclip",
                 "#!/bin/sh\ncase \" $* \" in\n*\" -i \"*) cat >\"$FAKE_CLIPBOARD\" ;;\n*TARGETS*) exit 1 ;;\n*) cat \"$FAKE_CLIPBOARD\" 2>/dev/null ;;\nesac\n"
@@ -1132,6 +1137,24 @@ mod tests {
         // And a copy in the guest reaches the Mac.
         fs::write(&clip, "typed in the guest").unwrap();
         until("the guest's text reaches the Mac", &|| kept.get() == b"typed in the guest");
+        // A file and a folder given to the guest arrive in its Downloads, names with spaces as they are.
+        fs::create_dir_all(dir.join("a folder")).unwrap();
+        fs::write(dir.join("a folder/inner.txt"), "inner").unwrap();
+        fs::write(dir.join("dropped file.txt"), "dropped").unwrap();
+        helper.give(&dir.join("dropped file.txt")).unwrap();
+        helper.give(&dir.join("a folder")).unwrap();
+        let downloads = dir.join("home/Downloads");
+        until("the dropped file arrives", &|| {
+            fs::read_to_string(downloads.join("dropped file.txt")).is_ok_and(|t| t == "dropped")
+        });
+        until("the dropped folder arrives", &|| {
+            fs::read_to_string(downloads.join("a folder/inner.txt")).is_ok_and(|t| t == "inner")
+        });
+        // And one put in the "To Mac" folder comes to the Mac.
+        fs::write(dir.join("home/Desktop/To Mac/for the Mac.txt"), "sent").unwrap();
+        until("the guest's file reaches the Mac", &|| {
+            fs::read_to_string(from_guest.join("for the Mac.txt")).is_ok_and(|t| t == "sent")
+        });
         // The helper that is running keeps a second from running, and stops when it is told to.
         let second = Command::new("/bin/sh").arg(&script).env("HOME", dir.join("home")).env("TMPDIR", &dir).output();
         assert!(scripts::said(&second.unwrap()).contains("already running"));
