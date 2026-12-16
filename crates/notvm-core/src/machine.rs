@@ -5,6 +5,7 @@ use crate::debug::Debugger;
 use crate::emulate::{self, Translation};
 use crate::mem::GuestRam;
 use crate::pause::{self, Pause};
+use crate::topology;
 use notvm_hv::ffi::*;
 use notvm_hv::ffi::{HV_SYS_REG_SCTLR_EL1, HV_SYS_REG_TCR_EL1, HV_SYS_REG_TTBR0_EL1, HV_SYS_REG_TTBR1_EL1};
 use notvm_hv::state::CpuState;
@@ -325,7 +326,7 @@ impl Machine {
         let mut cores = crate::cores::Follow::new(crate::cores::Role::Processor);
         let vcpu = Vcpu::new().expect("hv_vcpu_create");
         crate::crash::running(vcpu.id());
-        vcpu.set_sys_reg(HV_SYS_REG_MPIDR_EL1, idx as u64).expect("set MPIDR");
+        vcpu.set_sys_reg(HV_SYS_REG_MPIDR_EL1, topology::mpidr(idx)).expect("set MPIDR");
         // Present a real Apple core identity (implementer 0x61, part 0x039 = M2 Max "Avalanche") instead of part 0.
         let _ = vcpu.set_sys_reg(HV_SYS_REG_MIDR_EL1, 0x610f_0390);
         // Announce performance counters (ID_AA64DFR0_EL1.PMUVer = PMUv3), as every real core has them. The
@@ -619,18 +620,28 @@ impl Machine {
         let ret = match func {
             PSCI_VERSION => 0x0001_0000, // 1.0
             PSCI_CPU_ON_32 | PSCI_CPU_ON_64 => {
-                let cpu = (get(1) & 0xff) as usize;
-                let done = self.cpu_on(cpu, get(2), get(3));
-                if done == PSCI_SUCCESS {
-                    crate::debug!("psci", "cpu {cpu} on");
+                let narrow = func == PSCI_CPU_ON_32;
+                let word = |v: u64| if narrow { v & 0xffff_ffff } else { v };
+                match topology::cpu_of_mpidr(word(get(1))) {
+                    Some(cpu) => {
+                        let done = self.cpu_on(cpu as usize, word(get(2)), word(get(3)));
+                        if done == PSCI_SUCCESS {
+                            crate::debug!("psci", "cpu {cpu} on");
+                        }
+                        done
+                    }
+                    None => PSCI_INVALID_PARAMS,
                 }
-                done
             }
             // 0 = on, 1 = off. A core is off exactly while it waits for CPU_ON.
-            PSCI_AFFINITY_INFO_64 => match self.starters.lock().unwrap().get((get(1) & 0xff) as usize) {
-                Some(slot) => u64::from(slot.is_some()),
-                None => PSCI_INVALID_PARAMS,
-            },
+            PSCI_AFFINITY_INFO_64 => {
+                match topology::cpu_of_mpidr(get(1))
+                    .and_then(|cpu| self.starters.lock().unwrap().get(cpu as usize).map(Option::is_some))
+                {
+                    Some(off) => u64::from(off),
+                    None => PSCI_INVALID_PARAMS,
+                }
+            }
             PSCI_MIGRATE_INFO_TYPE => 2, // no migration needed
             PSCI_FEATURES => match get(1) & 0xffff_ffff {
                 PSCI_VERSION | PSCI_CPU_ON_32 | PSCI_CPU_ON_64 | PSCI_SYSTEM_OFF | PSCI_SYSTEM_RESET | PSCI_CPU_OFF
