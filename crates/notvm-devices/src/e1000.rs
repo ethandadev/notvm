@@ -372,7 +372,7 @@ impl E1000 {
         st.reset();
         let sh = Arc::new(Shared { st: Mutex::new(st), cv: Condvar::new() });
         let (tx, rx) = sync_channel::<Vec<u8>>(1024);
-        let nat = Nat::new(tx);
+        let nat = Nat::new(tx, mac);
         let rx_sh = sh.clone();
         std::thread::spawn(move || rx_loop(rx_sh, rx));
         E1000 { cfg, io_addr: 0, sh, nat }
