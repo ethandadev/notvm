@@ -53,6 +53,7 @@ It listens on `127.0.0.1:2222` (`LAB_SSH_PORT`), the port the run scripts use, a
 | `--3d` | `--gpu` with `NOTVM_3D=1`: OpenGL on the Mac's GPU through virglrenderer |
 | `--vulkan` | `--3d` with `NOTVM_VULKAN=1`: Vulkan (Venus) as well, see [vulkan-plan.md](vulkan-plan.md) |
 | `--stealth` | notvm's `--stealth` identity and network |
+| `--helper`, `--printing` | notvm's options of those names, see [sharing.md](sharing.md) |
 | `--cpus N`, `--mem MiB` | the defaults are 4 and 4096 (`LAB_CPUS`, `LAB_MEM`) |
 
 The desktop is at display `:0`, and `DISPLAY=:0` is in the guest's environment, so over ssh
