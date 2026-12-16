@@ -132,6 +132,8 @@ struct Engine {
     failures: u32,
     /// Resource shown on the screen and the part of it that is shown.
     scanout: Option<(u32, Rect)>,
+    /// How the pixels lie, when what is shown is a blob.
+    picture: Option<blob::Picture>,
     cursor_resource: u32,
     /// Frames a second the monitor takes.
     refresh: u32,
@@ -648,6 +650,7 @@ impl VirtioGpu {
             contexts: BTreeMap::new(),
             failures: 0,
             scanout: None,
+            picture: None,
             cursor_resource: 0,
             refresh: 60,
             frames: Vec::new(),
@@ -783,6 +786,7 @@ impl VirtioGpu {
         e.queues = [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES];
         e.resources.clear();
         e.scanout = None;
+        e.picture = None;
         e.screen.end_scanout();
         drop(e);
         let _ = self.kick.send(Work::Reset);
@@ -915,13 +919,7 @@ impl PciFunction for VirtioGpu {
                 let mut c = [0u8; 16];
                 c[..4].copy_from_slice(&self.events.lock().unwrap().0.to_le_bytes()); // events to read
                 c[8..12].copy_from_slice(&1u32.to_le_bytes()); // scanouts
-                let sets = if self.vulkan {
-                    3
-                } else if self.accelerated {
-                    2
-                } else {
-                    0
-                };
+                let sets = if self.accelerated { accel::capsets(self.vulkan).len() as u32 } else { 0 };
                 c[12..16].copy_from_slice(&u32::to_le_bytes(sets)); // capability sets
                 extract(&c, off - DEVICE_CFG, size)
             }
@@ -1084,9 +1082,9 @@ mod tests {
         let mut t = rig_with(true);
         let (context_create, context_destroy) = (0x200u32, 0x201u32);
         let kinds = [context_create, context_destroy, CMD_UNREF, blob::CMD_CREATE_BLOB, blob::CMD_MAP_BLOB];
-        let kinds = [&kinds[..], &[blob::CMD_UNMAP_BLOB]].concat();
+        let kinds = [&kinds[..], &[blob::CMD_UNMAP_BLOB, blob::CMD_SET_SCANOUT_BLOB, CMD_FLUSH]].concat();
         let mut rng = Rng::new(1);
-        let (mut blobs, mut contexts) = (0, 0);
+        let (mut blobs, mut contexts, mut scanouts) = (0, 0, 0);
         for _ in 0..20_000 {
             let kind = kinds[rng.below(kinds.len() as u64) as usize];
             let mut req = vec![0u8; 24];
@@ -1117,6 +1115,18 @@ mod tests {
                     word(often(&mut rng, 4096));
                     word(0);
                 }
+            } else if kind == blob::CMD_SET_SCANOUT_BLOB {
+                let id = rng.below(12);
+                let (width, height) = (1 + rng.below(32), 1 + rng.below(32));
+                for value in [0, 0, width, height, 0, id, width, height, 2, 0, width * 4] {
+                    word(often(&mut rng, value));
+                }
+                (0..7).for_each(|_| word(0));
+            } else if kind == CMD_FLUSH {
+                let id = rng.below(12);
+                for value in [0, 0, 32, 32, id, 0] {
+                    word(often(&mut rng, value));
+                }
             } else {
                 let id = rng.below(12);
                 word(often(&mut rng, id));
@@ -1128,10 +1138,11 @@ mod tests {
             let answer = t.send(&req);
             blobs += u32::from(kind == blob::CMD_CREATE_BLOB && answer == RESP_OK);
             contexts += u32::from(kind == context_create && answer == RESP_OK);
+            scanouts += u32::from(kind == blob::CMD_SET_SCANOUT_BLOB && answer == RESP_OK);
         }
         // Nothing was fuzzed if the renderer refused everything.
         assert!(blobs > 0 && contexts > 0, "{blobs} blobs and {contexts} contexts were made");
-        eprintln!("{blobs} blobs and {contexts} contexts were made");
+        eprintln!("{blobs} blobs and {contexts} contexts were made, and {scanouts} scanouts set");
         assert_eq!(t.command(CMD_GET_DISPLAY_INFO, &[]), RESP_DISPLAY_INFO);
     }
 

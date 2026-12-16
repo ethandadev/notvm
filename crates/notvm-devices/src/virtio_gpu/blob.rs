@@ -16,6 +16,9 @@ pub(super) const CMD_CREATE_BLOB: u32 = 0x10c;
 pub(super) const CMD_MAP_BLOB: u32 = 0x208;
 pub(super) const CMD_UNMAP_BLOB: u32 = 0x209;
 pub(super) const RESP_MAP_INFO: u32 = 0x1106;
+pub(super) const CMD_SET_SCANOUT_BLOB: u32 = 0x10d;
+/// Its header, rectangle, scanout, resource, size, format, padding, and four strides and offsets.
+const SET_SCANOUT_BLOB_SIZE: usize = 96;
 
 pub(super) const WINDOW_BAR: usize = 2;
 /// All the blob memory a guest can have mapped at once, and all it can have on the host at once, mapped or not: the
@@ -99,9 +102,70 @@ pub(super) struct Blob {
     memory: Option<Memory>,
     /// Where in the machine it is mapped.
     at: Option<u64>,
+    /// The guest memory a blob made of it is, as addresses and lengths.
+    backing: Vec<(u64, u32)>,
+}
+
+/// How the pixels of a blob shown on the screen lie in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Picture {
+    offset: u64,
+    stride: u64,
+    width: u32,
+    height: u32,
+    /// Red and blue swapped relative to the window's `0x00RRGGBB`.
+    rgb: bool,
+}
+
+impl Picture {
+    /// The picture a `SET_SCANOUT_BLOB` describes. Only the first plane counts: the formats taken have one.
+    fn of(req: &[u8]) -> Result<Picture, u32> {
+        let (width, height, format) = (le32(req, 48), le32(req, 52), le32(req, 56));
+        let rgb = match format {
+            1..=2 => false,   // B8G8R8A8, B8G8R8X8
+            67 | 134 => true, // R8G8B8A8, R8G8B8X8
+            _ => return Err(ERR_PARAMETER),
+        };
+        let (stride, offset) = (u64::from(le32(req, 64)), u64::from(le32(req, 80)));
+        let sides = 1..=MAX_SIDE;
+        if !sides.contains(&width) || !sides.contains(&height) || stride < u64::from(width) * 4 {
+            return Err(ERR_PARAMETER);
+        }
+        Ok(Picture { offset, stride, width, height, rgb })
+    }
+
+    /// Where in the blob the byte after the last pixel is. Every part is at most 32 bits or `MAX_SIDE`.
+    fn end(&self) -> u64 {
+        self.offset + self.stride * u64::from(self.height - 1) + u64::from(self.width) * 4
+    }
 }
 
 impl Blob {
+    /// How many bytes from the start of the blob can be read here: none of host memory that was not made mappable.
+    fn readable(&self) -> u64 {
+        match &self.memory {
+            Some(_) => self.size,
+            None if !self.on_host => self.size.min(self.backing.iter().map(|&(_, len)| u64::from(len)).sum()),
+            None => 0,
+        }
+    }
+
+    /// Copy `out.len()` bytes starting `at` bytes into the blob. False if they are not all readable.
+    fn read(&self, ram: &GuestRam, at: u64, out: &mut [u8]) -> bool {
+        if at.checked_add(out.len() as u64).is_none_or(|end| end > self.readable()) {
+            return false;
+        }
+        match &self.memory {
+            // SAFETY: the memory is at least `size` long, which the bytes are within. The guest and the renderer may
+            // write it meanwhile, as they may guest RAM; any byte is a valid one.
+            Some(m) => unsafe {
+                std::ptr::copy_nonoverlapping(m.pointer().add(at as usize), out.as_mut_ptr(), out.len())
+            },
+            None => read_backing(ram, &self.backing, at, out),
+        }
+        true
+    }
+
     fn unmap(&mut self) {
         if let Some(at) = self.at.take() {
             if let Err(e) = notvm_hv::unmap_memory(at, self.size as usize) {
@@ -187,7 +251,11 @@ impl Engine {
         } else {
             None
         };
-        self.blobs.insert(id, Blob { size, on_host: memory == ON_HOST, memory: shared, at: None });
+        let backing = match memory {
+            IN_GUEST => (0..count as usize).map(|i| (le64(req, 56 + i * 16), le32(req, 64 + i * 16))).collect(),
+            _ => Vec::new(),
+        };
+        self.blobs.insert(id, Blob { size, on_host: memory == ON_HOST, memory: shared, at: None, backing });
         Ok(())
     }
 
@@ -217,6 +285,69 @@ impl Engine {
         Ok(())
     }
 
+    /// Show a blob on the screen, as `SET_SCANOUT` shows a picture. The guest flushes what it wants seen.
+    pub(super) fn set_scanout_blob(&mut self, req: &[u8]) -> Result<(), u32> {
+        if req.len() < SET_SCANOUT_BLOB_SIZE {
+            return Err(ERR_PARAMETER);
+        }
+        let (area, scanout, id) = (rect(req, 24), le32(req, 40), le32(req, 44));
+        if scanout != 0 {
+            return Err(ERR_PARAMETER);
+        }
+        if id == 0 {
+            self.blank();
+            return Ok(());
+        }
+        let blob = self.blobs.get(&id).ok_or(ERR_RESOURCE)?;
+        let picture = Picture::of(req)?;
+        let view = area.clip(picture.width, picture.height);
+        // A rectangle that had to be cut down was not inside the picture.
+        if view.w == 0 || view.h == 0 || (view.w, view.h) != (area.w, area.h) || picture.end() > blob.readable() {
+            return Err(ERR_PARAMETER);
+        }
+        // A page flip must not blank the screen first.
+        if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
+            self.blank();
+        }
+        // Frames of the GPU's that are still on their way would come after this picture.
+        self.held.retain(|(_, held)| !matches!(held, Held::Frame(_)));
+        self.screen.set_picture_size(view.w, view.h);
+        self.scanout = Some((id, view));
+        self.picture = Some(picture);
+        Ok(())
+    }
+
+    /// Copy the changed part of blob `id` to the screen, if it is the one shown.
+    pub(super) fn flush_blob(&mut self, area: Rect, id: u32) -> Result<(), u32> {
+        let (Some((shown, view)), Some(picture)) = (self.scanout, self.picture) else { return Ok(()) };
+        if shown != id {
+            return Ok(());
+        }
+        let blob = self.blobs.get(&id).ok_or(ERR_RESOURCE)?;
+        // A whole frame of the GPU's on the screen is replaced whole, or the rest of the picture would be black.
+        let area = if self.screen.surface().is_some() { view } else { area.clip(picture.width, picture.height) };
+        let (x0, y0) = (area.x.max(view.x), area.y.max(view.y));
+        let (x1, y1) = ((area.x + area.w).min(view.x + view.w), (area.y + area.h).min(view.y + view.h));
+        if x0 >= x1 || y0 >= y1 {
+            return Ok(());
+        }
+        let mut row = vec![0u8; (x1 - x0) as usize * 4];
+        let mut pixels = Vec::with_capacity((x1 - x0) as usize * (y1 - y0) as usize);
+        for y in y0..y1 {
+            let at = picture.offset + u64::from(y) * picture.stride + u64::from(x0) * 4;
+            if !blob.read(&self.ram, at, &mut row) {
+                return Err(ERR_PARAMETER);
+            }
+            pixels.extend(row.as_chunks::<4>().0.iter().map(|b| {
+                let p = u32::from_le_bytes(*b);
+                let p = if picture.rgb { swap_red_blue(p) } else { p };
+                p & 0x00ff_ffff
+            }));
+        }
+        self.screen.write_scanout(x0 - view.x, y0 - view.y, x1 - x0, &pixels);
+        Ok(())
+    }
+
     /// Forget blob `id`, taking it out of the machine first. False if there is none.
     pub(super) fn drop_blob(&mut self, id: u32) -> bool {
         self.blobs.remove(&id).map(|mut blob| blob.unmap()).is_some()
@@ -232,7 +363,233 @@ mod tests {
     use super::*;
 
     fn blob(size: u64, on_host: bool) -> Blob {
-        Blob { size, on_host, memory: None, at: None }
+        Blob { size, on_host, memory: None, at: None, backing: Vec::new() }
+    }
+
+    const BASE: u64 = 0x1_0000_0000;
+
+    /// An adapter without a renderer, with a screen of 4 by 2.
+    fn adapter() -> (VirtioGpu, Arc<GuestRam>, Arc<Framebuffer>) {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 16));
+        let screen = Arc::new(Framebuffer::new(4, 2));
+        let gpu = VirtioGpu::with_irq(ram.clone(), screen.clone(), Box::new(|_| {}), false);
+        (gpu, ram, screen)
+    }
+
+    /// A `SET_SCANOUT_BLOB`: rectangle, scanout, resource, width, height, format, stride and offset.
+    fn show(area: [u32; 4], id: u32, size: [u32; 2], format: u32, stride: u32, offset: u32) -> Vec<u8> {
+        let mut req = vec![0; 24];
+        req[..4].copy_from_slice(&CMD_SET_SCANOUT_BLOB.to_le_bytes());
+        let words = [&area[..], &[0, id], &size, &[format, 0, stride, 0, 0, 0, offset, 0, 0, 0]].concat();
+        words.iter().for_each(|w| req.extend_from_slice(&w.to_le_bytes()));
+        req
+    }
+
+    /// A blob of the guest's memory at `BASE`, in two pieces that split a pixel.
+    fn in_guest(size: u64) -> Blob {
+        Blob { backing: vec![(BASE, 6), (BASE + 0x100, size as u32 - 6)], ..blob(size, false) }
+    }
+
+    /// Put `bytes` where `in_guest` has its memory.
+    fn fill(ram: &GuestRam, bytes: &[u8]) {
+        ram.write(BASE, &bytes[..6]);
+        ram.write(BASE + 0x100, &bytes[6..]);
+    }
+
+    fn picture(screen: &Framebuffer) -> Vec<u32> {
+        let mut p = Vec::new();
+        screen.read_pixels(&mut p);
+        p
+    }
+
+    /// Eight bytes before the picture, then two rows of four pixels with two pixels of padding each.
+    fn padded(ram: &GuestRam) {
+        let mut bytes = vec![0xeeu8; 4096];
+        for y in 0..2u32 {
+            for x in 0..4u32 {
+                let at = 8 + (y * 24 + x * 4) as usize;
+                bytes[at..at + 4].copy_from_slice(&(0xff00_0000 | (y * 4 + x)).to_le_bytes());
+            }
+        }
+        fill(ram, &bytes);
+    }
+
+    #[test]
+    fn a_blob_is_shown_with_its_stride_and_offset() {
+        let (gpu, ram, screen) = adapter();
+        padded(&ram);
+        let mut e = gpu.engine.lock().unwrap();
+        e.blobs.insert(1, in_guest(4096));
+        e.set_scanout_blob(&show([0, 0, 4, 2], 1, [4, 2], 2, 24, 8)).unwrap();
+        assert_eq!(picture(&screen), [0; 8], "nothing shows before a flush");
+        e.flush_blob(Rect { x: 0, y: 0, w: 4, h: 2 }, 1).unwrap();
+        assert_eq!(picture(&screen), [0, 1, 2, 3, 4, 5, 6, 7]);
+
+        // Only what is flushed changes.
+        ram.write(BASE + 0x100 + 8 - 6 + 24 + 4, &0x55u32.to_le_bytes());
+        ram.write(BASE + 0x100 + 8 - 6 + 24 + 8, &0x66u32.to_le_bytes());
+        e.flush_blob(Rect { x: 1, y: 1, w: 1, h: 1 }, 1).unwrap();
+        assert_eq!(picture(&screen), [0, 1, 2, 3, 4, 0x55, 6, 7]);
+        // A flush of everything and more is cut to the picture, and one of another resource does nothing.
+        e.flush_blob(Rect { x: 0, y: 0, w: u32::MAX, h: u32::MAX }, 9).unwrap();
+        e.flush_blob(Rect { x: 0, y: 0, w: u32::MAX, h: u32::MAX }, 1).unwrap();
+        assert_eq!(picture(&screen), [0, 1, 2, 3, 4, 0x55, 0x66, 7]);
+    }
+
+    #[test]
+    fn part_of_a_blob_can_be_shown_and_red_and_blue_swapped() {
+        let (gpu, ram, screen) = adapter();
+        let mut bytes = vec![0u8; 4096];
+        bytes[..16].copy_from_slice(&[1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255]);
+        fill(&ram, &bytes);
+        let mut e = gpu.engine.lock().unwrap();
+        e.blobs.insert(1, in_guest(4096));
+        // The right half of a picture of 4 by 1, in R8G8B8A8.
+        e.set_scanout_blob(&show([2, 0, 2, 1], 1, [4, 1], 67, 16, 0)).unwrap();
+        e.flush_blob(Rect { x: 0, y: 0, w: 4, h: 1 }, 1).unwrap();
+        assert_eq!(screen.picture_size(), (2, 1));
+        assert_eq!(picture(&screen), [0x070809, 0x0a0b0c]);
+    }
+
+    #[test]
+    fn a_blob_scanout_that_does_not_fit_is_refused() {
+        let (gpu, _, screen) = adapter();
+        let mut e = gpu.engine.lock().unwrap();
+        e.blobs.insert(1, in_guest(4096));
+        let all = [0, 0, 4, 2];
+        let max = u32::MAX;
+        let cases = [
+            (show(all, 7, [4, 2], 2, 16, 0), ERR_RESOURCE),
+            (show(all, 1, [4, 2], 3, 16, 0), ERR_PARAMETER),
+            (show(all, 1, [0, 2], 2, 16, 0), ERR_PARAMETER),
+            (show(all, 1, [4, 0], 2, 16, 0), ERR_PARAMETER),
+            (show(all, 1, [MAX_SIDE + 1, 2], 2, max, 0), ERR_PARAMETER),
+            (show(all, 1, [4, max], 2, 16, 0), ERR_PARAMETER),
+            // A row does not fit in its stride.
+            (show(all, 1, [4, 2], 2, 15, 0), ERR_PARAMETER),
+            // The rectangle is empty or not inside the picture.
+            (show([0, 0, 0, 2], 1, [4, 2], 2, 16, 0), ERR_PARAMETER),
+            (show([1, 0, 4, 2], 1, [4, 2], 2, 16, 0), ERR_PARAMETER),
+            (show([max, max, max, max], 1, [4, 2], 2, 16, 0), ERR_PARAMETER),
+            // The last pixel is past the end of the blob.
+            (show(all, 1, [4, 2], 2, 16, 4096 - 31), ERR_PARAMETER),
+            (show(all, 1, [4, 2], 2, 4096, 0), ERR_PARAMETER),
+            (show(all, 1, [4, 2], 2, max, max), ERR_PARAMETER),
+            (show(all, 1, [4, 2], 2, 16, 0)[..95].to_vec(), ERR_PARAMETER),
+        ];
+        for (i, (req, error)) in cases.iter().enumerate() {
+            assert_eq!(e.set_scanout_blob(req), Err(*error), "case {i}");
+        }
+        let mut second = show(all, 1, [4, 2], 2, 16, 0);
+        second[40] = 1; // there is one scanout
+        assert_eq!(e.set_scanout_blob(&second), Err(ERR_PARAMETER));
+        assert_eq!(e.scanout.map(|s| s.0), None);
+        assert_eq!(screen.changes(), None, "the screen was not touched");
+        // Up to the last byte of the blob is inside it.
+        assert_eq!(e.set_scanout_blob(&show(all, 1, [4, 2], 2, 16, 4096 - 32)), Ok(()));
+    }
+
+    #[test]
+    fn a_blob_after_a_frame_of_the_gpus_is_drawn_whole() {
+        let (gpu, ram, screen) = adapter();
+        padded(&ram);
+        let mut e = gpu.engine.lock().unwrap();
+        e.blobs.insert(1, in_guest(4096));
+        e.set_scanout_blob(&show([0, 0, 4, 2], 1, [4, 2], 2, 24, 8)).unwrap();
+        screen.present(Arc::new(Surface::new(4, 2).unwrap()));
+        // One pixel is flushed, but the rest of the frame before is not there to keep.
+        e.flush_blob(Rect { x: 0, y: 0, w: 1, h: 1 }, 1).unwrap();
+        assert_eq!(picture(&screen), [0, 1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn a_blob_that_cannot_be_read_is_not_shown() {
+        let (gpu, _, _) = adapter();
+        let mut e = gpu.engine.lock().unwrap();
+        // Host memory that was not made mappable, and guest memory shorter than the blob says it is.
+        e.blobs.insert(1, blob(4096, true));
+        e.blobs.insert(2, Blob { backing: vec![(BASE, 16)], ..blob(4096, false) });
+        assert_eq!(e.set_scanout_blob(&show([0, 0, 4, 2], 1, [4, 2], 2, 16, 0)), Err(ERR_PARAMETER));
+        assert_eq!(e.set_scanout_blob(&show([0, 0, 4, 2], 2, [4, 2], 2, 16, 0)), Err(ERR_PARAMETER));
+        assert_eq!(e.set_scanout_blob(&show([0, 0, 4, 1], 2, [4, 1], 2, 16, 0)), Ok(()));
+    }
+
+    #[test]
+    fn host_memory_of_a_blob_is_read_within_its_bounds() {
+        let (gpu, _, screen) = adapter();
+        let file = scratch_file(&[[7u8, 0, 0, 0]; 1024].concat());
+        let mut port = MemoryPort::new().unwrap();
+        let memory = of(&file, 4096, &mut port).unwrap();
+        let mut e = gpu.engine.lock().unwrap();
+        e.blobs.insert(1, Blob { memory: Some(memory), ..blob(4096, true) });
+        e.set_scanout_blob(&show([0, 0, 4, 2], 1, [4, 2], 1, 16, 4096 - 32)).unwrap();
+        e.flush_blob(Rect { x: 0, y: 0, w: 4, h: 2 }, 1).unwrap();
+        assert_eq!(picture(&screen), [7; 8]);
+        let mut out = [0; 8];
+        assert!(!e.blobs[&1].read(&e.ram, 4092, &mut out));
+        assert!(!e.blobs[&1].read(&e.ram, u64::MAX, &mut out));
+    }
+
+    #[test]
+    fn the_screen_goes_black_when_the_blob_on_it_goes() {
+        let (gpu, ram, screen) = adapter();
+        fill(&ram, &[0x11; 4096]);
+        let mut e = gpu.engine.lock().unwrap();
+        e.blobs.insert(1, in_guest(4096));
+        let on = show([0, 0, 4, 2], 1, [4, 2], 2, 16, 0);
+        let all = Rect { x: 0, y: 0, w: 4, h: 2 };
+        e.set_scanout_blob(&on).unwrap();
+        e.flush_blob(all, 1).unwrap();
+        assert_eq!(picture(&screen), [0x11_1111; 8]);
+        e.set_scanout_blob(&show([0; 4], 0, [0, 0], 0, 0, 0)).unwrap();
+        assert_eq!(picture(&screen), [0; 8]);
+        // Nothing is shown until the guest asks again.
+        e.flush_blob(all, 1).unwrap();
+        assert_eq!(picture(&screen), [0; 8]);
+    }
+
+    #[test]
+    fn survives_any_blob_scanout_the_guest_names() {
+        use crate::fuzz::Rng;
+        let (gpu, _, screen) = adapter();
+        let mut e = gpu.engine.lock().unwrap();
+        e.blobs.insert(1, in_guest(8192));
+        e.blobs.insert(2, blob(4096, true));
+        // Pieces of guest memory that are not there.
+        e.blobs.insert(3, Blob { backing: vec![(0, 4096), (u64::MAX, u32::MAX)], ..blob(8192, false) });
+        let (mut rng, mut shown) = (Rng::new(1), 0);
+        for _ in 0..20_000 {
+            let mut small = |below: u64| {
+                if rng.below(16) == 0 {
+                    rng.value() as u32
+                } else {
+                    rng.below(below) as u32
+                }
+            };
+            let (id, size) = (small(5), [small(70).saturating_add(1), small(70).saturating_add(1)]);
+            // Mostly the whole picture, or nothing much would be taken.
+            let area =
+                if small(4) == 0 { [small(70), small(70), small(70), small(70)] } else { [0, 0, size[0], size[1]] };
+            let (format, stride, offset) = (small(3), small(400), small(100));
+            let mut req = show(area, id, size, format, stride, offset);
+            if small(32) == 0 {
+                req.truncate(small(96) as usize);
+            }
+            shown += u32::from(e.set_scanout_blob(&req).is_ok() && id != 0);
+            let area = Rect { x: small(70), y: small(70), w: small(70), h: small(70) };
+            let _ = e.flush_blob(area, small(5));
+        }
+        assert!(shown > 100, "only {shown} pictures were taken, so little was tried");
+        picture(&screen);
+    }
+
+    /// A file holding `contents`, with no name left behind.
+    fn scratch_file(contents: &[u8]) -> File {
+        let path = std::env::temp_dir().join(format!("notvm-blob-test-{}", std::process::id()));
+        std::fs::write(&path, contents).unwrap();
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        file
     }
 
     #[test]

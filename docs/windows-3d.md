@@ -99,6 +99,29 @@ hand-written transport (rings in blobs, reply stream, event bridge, shared textu
 
 ## How notvm differs today
 
+The table is how things stood for the research. Since then, on the host side and **without Windows**:
+
+| Gap | Now |
+| --- | --- |
+| 2 (part) | One list says which capability sets are offered, so capset info, capset get and the count in the device configuration agree. Venus's set is refused when Vulkan is not running. Capset 7 is still not offered. |
+| 3 (part) | A context of a protocol the host does not speak (any capset in `context_init` but virgl's or Venus's) is refused, not made as an OpenGL one. Contexts are still Venus or OpenGL. |
+| 6 | `SET_SCANOUT_BLOB` is handled: one scanout, the four 32-bit RGB formats of 2D, any stride and offset that stay inside the blob. A blob of guest memory, or a mappable one of host memory, is copied to the window by the CPU at each flush. |
+
+Tried: unit tests with good and bad input, the random-command test with and without the renderer, and a Debian 13 guest
+with Vulkan on, where a program put a blob of guest memory on the screen through KMS (padded rows and an offset into the
+blob) and then flushed a change to part of it. Both pictures were right. The Venus programs tried in that guest still
+ran. **Not tried:** Windows, and a blob of host memory shown on the screen by a guest.
+
+Still missing for the Windows driver, besides what the table says:
+
+- **A switch.** Gap 1 is unchanged: blob and context-init come with `NOTVM_VULKAN` only, and they stay that way, because
+  offering them changes what a Linux guest's Mesa does. The app passes neither `NOTVM_3D` nor `NOTVM_VULKAN` to a
+  Windows machine (`Library.swift` `environment(for:)`), so a try means the command line with both set, or an app change.
+- A scanout blob of host memory that the guest did not make mappable is refused: there are no pixels to copy.
+- A cursor image that is a blob is refused; only pictures can be a cursor. Whether the driver does that was not read.
+- The copy costs a whole frame of CPU time per flush of a whole frame. Not measured.
+- `blob_mem` HOST3D_GUEST (gap 8) is not taken. No use of it was found in the driver.
+
 Read from `crates/notvm-devices/src/virtio_gpu/` and `crates/notvm-devices/src/virgl.rs`. Already right: PCI identity and
 class, `F_VERSION_1 | F_EDID | F_VIRGL`, `F_RESOURCE_BLOB | F_CONTEXT_INIT` when Vulkan is on, shared memory region 1
 as BAR 2, standard blob create/map/unmap, ring-fenced held answers for Venus, 2D and virgl commands, EDID, resize events.
@@ -178,7 +201,7 @@ something that can be tested before starting the next.
 | # | Step | Gets | Effort | Risk |
 | ---: | --- | --- | --- | --- |
 | 1 | In the Linux guest, run `vulkaninfo` and compare with DXVK's and vkd3d-proton's requirements (README lists). No code. | Whether Proton is possible at all | 0.5 | low |
-| 2 | Windows, Venus only: offer blob and context-init with 3D on regardless of `NOTVM_VULKAN` for Windows machines, fix capset count, add `SET_SCANOUT_BLOB` (gaps 1, 6, 8), raise the window, try the INF on a **copy** of the installed disk. Vulkan from `vulkan_virtio.dll`, kernel blits through virgl. | Vulkan 1.4 apps in Windows; accelerated desktop compositing perhaps | 5 to 10 | medium: how Venus shows frames on Windows (WSI through the kernel driver's shared surfaces) was not read; the Mesa fork's Venus may be newer than notvm's virglrenderer 1.3.0 |
+| 2 | Windows, Venus only: turn 3D and Vulkan on for the Windows machine (gap 1; capset count and `SET_SCANOUT_BLOB` are done), try the INF on a **copy** of the installed disk. Vulkan from `vulkan_virtio.dll`, kernel blits through virgl. | Vulkan 1.4 apps in Windows; accelerated desktop compositing perhaps | 5 to 10 | medium: how Venus shows frames on Windows (WSI through the kernel driver's shared surfaces) was not read; the Mesa fork's Venus may be newer than notvm's virglrenderer 1.3.0 |
 | 3 | Generalise contexts, fences and suspend bookkeeping over a "context kind" instead of Venus (gaps 3, 4, 11). | The shape step 4 needs; also cleans up Venus | 3 to 5 | low |
 | 4 | Build UTM's virglrenderer with Neptune and `libdxmt-native` for arm64; rebase notvm's patches; capset 7 (gaps 2, 5, 13). Test with the Neptune capset and a DXMT-only context before the guest. | The host half of Direct3D 11 | 10 to 15 | high: a fork of a fork, LLVM 15 build, sandbox patch on a library that opens Metal and shaders |
 | 5 | Present a Metal texture instead of an OpenGL one (gap 7); fences for event rings; tune sizes (9, 10). | Pictures on screen from Direct3D 11 | 8 to 15 | high: this is where a real implementation of the presentation, vsync and resize story lives |

@@ -1,6 +1,6 @@
 //! The command set when virglrenderer is available: resources live on the host GPU, and the guest's OpenGL command
 //! streams are replayed there. The 2D commands (console, cursor) go through the same resources.
-use super::blob::{CMD_CREATE_BLOB, CMD_MAP_BLOB, CMD_UNMAP_BLOB, RESP_MAP_INFO};
+use super::blob::{CMD_CREATE_BLOB, CMD_MAP_BLOB, CMD_SET_SCANOUT_BLOB, CMD_UNMAP_BLOB, RESP_MAP_INFO};
 use super::journal::Context;
 use super::*;
 use crate::virgl::{Box3, ResourceArgs, Transfer, Virgl, CAPSET_VENUS};
@@ -24,6 +24,11 @@ const TEXTURE_2D: u32 = 2;
 const BIND_RENDER_TARGET: u32 = 1 << 1;
 const Y_0_TOP: u32 = 1;
 const CAPSETS: [u32; 3] = [1, 2, CAPSET_VENUS];
+
+/// The capability sets a guest is offered, in the order it asks for them: OpenGL's two, then Vulkan's.
+pub(super) fn capsets(vulkan: bool) -> &'static [u32] {
+    &CAPSETS[..if vulkan { 3 } else { 2 }]
+}
 
 /// A resource on the Mac's GPU: how it was made and where the guest's side of it is, which is all it takes to make
 /// it again after a suspend.
@@ -69,6 +74,17 @@ fn may_host(hosted: &HashMap<u32, HostResource>, a: &ResourceArgs) -> Result<(),
     Ok(())
 }
 
+/// Whether a new context speaks Vulkan (true) or OpenGL (false), from the word `F_CONTEXT_INIT` adds to the command:
+/// its low byte is a capability set, or 0 for OpenGL. A protocol we do not speak is refused rather than taken for
+/// OpenGL, whose commands it would not be.
+fn speaks_vulkan(context_init: u32) -> Result<bool, u32> {
+    match context_init & 0xff {
+        0..=2 => Ok(false),
+        CAPSET_VENUS => Ok(true),
+        _ => Err(ERR_PARAMETER),
+    }
+}
+
 fn box2d(r: Rect) -> Box3 {
     Box3 { x: r.x, y: r.y, z: 0, width: r.w, height: r.h, depth: 1 }
 }
@@ -108,14 +124,13 @@ impl Engine {
     }
 
     fn capset_info(&self, gl: &mut Virgl, index: u32) -> Result<Vec<u8>, u32> {
-        let offered = if gl.has_vulkan() { 3 } else { 2 };
-        let id = *CAPSETS[..offered].get(index as usize).ok_or(ERR_PARAMETER)?;
+        let id = *capsets(gl.has_vulkan()).get(index as usize).ok_or(ERR_PARAMETER)?;
         let (version, data) = gl.caps(id);
         Ok([id, version, data.len() as u32, 0].iter().flat_map(|w| w.to_le_bytes()).collect())
     }
 
     fn capset(&self, gl: &mut Virgl, id: u32) -> Result<Vec<u8>, u32> {
-        if !CAPSETS.contains(&id) {
+        if !capsets(gl.has_vulkan()).contains(&id) {
             return Err(ERR_PARAMETER);
         }
         Ok(gl.caps(id).1)
@@ -207,11 +222,15 @@ impl Engine {
                 }
                 self.screen.set_picture_size(view.w, view.h);
                 self.scanout = Some((id, view));
+                self.picture = None;
                 // The guest flushes what it wants shown; copying it back from the GPU here too would do it twice.
                 Ok(())
             }
             CMD_FLUSH => {
                 let id = le32(req, 40);
+                if self.blobs.contains_key(&id) {
+                    return self.flush_blob(rect(req, 24), id);
+                }
                 if !self.hosted.contains_key(&id) {
                     return Err(ERR_RESOURCE);
                 }
@@ -264,8 +283,7 @@ impl Engine {
             CMD_CTX_CREATE => {
                 let length = (le32(req, 24) as usize).min(64);
                 let name = req.get(32..32 + length).unwrap_or(b"");
-                // With `F_CONTEXT_INIT`, the low byte of this word says what the context speaks.
-                if le32(req, 28) & 0xff == CAPSET_VENUS {
+                if speaks_vulkan(le32(req, 28))? {
                     ok(gl.vulkan_context_create(context, name), ERR_CONTEXT)
                 } else {
                     ok(gl.context_create(context, name), ERR_CONTEXT)?;
@@ -314,6 +332,7 @@ impl Engine {
             }
             CMD_CREATE_BLOB => self.create_blob(gl, req, context),
             CMD_UNMAP_BLOB => self.unmap_blob(id),
+            CMD_SET_SCANOUT_BLOB => self.set_scanout_blob(req),
             _ => Err(ERR_UNSPEC),
         }
     }
@@ -331,14 +350,15 @@ impl Engine {
     }
 
     /// Stop showing the scanout, including frames of it still on their way.
-    fn blank(&mut self) {
+    pub(super) fn blank(&mut self) {
         self.scanout = None;
+        self.picture = None;
         self.held.retain(|(_, held)| !matches!(held, Held::Frame(_)));
         self.screen.blank_scanout();
     }
 
     fn host_create(&mut self, gl: &mut Virgl, args: ResourceArgs) -> Result<(), u32> {
-        if args.handle == 0 || self.hosted.contains_key(&args.handle) {
+        if args.handle == 0 || self.hosted.contains_key(&args.handle) || self.blobs.contains_key(&args.handle) {
             return Err(ERR_RESOURCE);
         }
         may_host(&self.hosted, &args)?;
@@ -354,7 +374,8 @@ impl Engine {
     /// shown part is not the size of the window's picture, which that path does not do.
     pub(super) fn hand_over(&mut self, gl: &mut Virgl) -> Result<bool, u32> {
         let Some((id, view)) = self.scanout else { return Ok(false) };
-        if (view.w, view.h) != self.screen.picture_size() {
+        // A blob on the screen has no texture; its flushes copy it.
+        if self.blobs.contains_key(&id) || (view.w, view.h) != self.screen.picture_size() {
             return Ok(false);
         }
         // Frames of the size before are no use any more.
@@ -466,6 +487,24 @@ mod tests {
         let held =
             sizes.iter().enumerate().map(|(i, a)| (i as u32 + 1, HostResource { args: *a, backing: Vec::new() }));
         held.collect()
+    }
+
+    #[test]
+    fn vulkan_is_offered_only_when_it_runs() {
+        assert_eq!(capsets(false), [1, 2]);
+        assert_eq!(capsets(true), [1, 2, CAPSET_VENUS]);
+    }
+
+    #[test]
+    fn a_context_of_a_protocol_we_do_not_speak_is_refused() {
+        for opengl in [0, 1, 2, 0x100, 0xffff_ff00] {
+            assert_eq!(speaks_vulkan(opengl), Ok(false), "{opengl:#x}");
+        }
+        assert_eq!(speaks_vulkan(CAPSET_VENUS), Ok(true));
+        // gfxstream, cross-domain, Neptune and anything else.
+        for other in [3, 5, 6, 7, 0xff] {
+            assert_eq!(speaks_vulkan(other), Err(ERR_PARAMETER), "{other}");
+        }
     }
 
     #[test]
