@@ -301,7 +301,9 @@ mod tests {
                 seen
             });
             let mut read = 0;
-            while !started.load(Ordering::Acquire) {}
+            while !started.load(Ordering::Acquire) {
+                std::hint::spin_loop();
+            }
             for i in 0..2_000_000 {
                 // The length is not a constant the compiler can see, as with most callers.
                 let n = std::hint::black_box(2);
