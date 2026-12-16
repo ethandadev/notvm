@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn ssdt_declares_one_processor_device_per_cpu() {
-        for cpus in [1, 4, 16, 64] {
+        for cpus in [1, 4, 16, 64, boot::MAX_CPUS] {
             let t = cpu_ssdt(cpus);
             let count = t.windows(8).filter(|w| w == b"ACPI0007").count();
             assert_eq!(count, cpus as usize);

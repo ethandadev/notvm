@@ -214,6 +214,11 @@ for which a desktop such as KDE enlarges what it draws, chosen when it first see
 Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
 Elsewhere the picture is scaled to the window.
 
+## Processors
+
+`--cpus <n>` gives the machine that many, from 1 (the default) to the most the Mac's hypervisor gives one machine
+(64 on an M3 Max), which may be more than the Mac has cores. The app stops at the Mac's cores.
+
 ## Network and CPU limits, cores and battery
 
 `--net-down` and `--net-up` hold the machine's network to a speed in megabits a second, and `--no-net` unplugs it.

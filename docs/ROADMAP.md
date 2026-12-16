@@ -17,7 +17,9 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] GPT Arch disk booted by systemd-boot
 - [x] CPU offline/online and guest reboot behave like hardware
 - [x] Persistent UEFI variable store (pflash)
-- [ ] More than 16 vCPUs (needs MPIDR affinity levels)
+- [x] More than 16 vCPUs: MPIDR affinity level 0 counts to 16 and level 1 counts the groups; `--cpus` goes to what
+  the hypervisor gives one machine (64 on an M3 Max). Linux booted with 20 and 64 (device tree) and 34 (UEFI, ACPI), with
+  processors in the second group taken offline and back. Not tried: Windows, or suspend and resume, past 16
 
 ## Stage C: KDE Plasma and fast GPU
 - [x] virtio-gpu 2D (`--gpu`): KDE Plasma 6.8 (Wayland) logs in and runs, rendered by the guest's CPU
@@ -60,7 +62,11 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] MSI-X for the NVMe disk (Setup crashed on the shared-line interrupt)
 - [x] First-run setup, to the sign-in screen
 - [x] ACPI battery, thermal zone and lid
-- [ ] ACPI IORT
+- ACPI IORT: not needed, so there is none. The table relates PCIe devices to an SMMU and to a GICv3 ITS: which
+  stream ID and which ITS device ID a device's requests carry. This machine has neither. Messages go to a GICv2m frame
+  (Hypervisor.framework's GIC offers no ITS), which the MADT describes by itself and which tells no devices apart, and
+  DMA is not translated (its coherency is `_CCA` on the PCIe host in the DSDT). A table with only a root complex and no
+  ID mappings would tell the guest nothing. It would be needed if an SMMU or an ITS were ever added
 - [x] Install and network with the drivers Windows comes with (`--nic usb`)
 - [x] Sound
 - [ ] 3D graphics. Microsoft and virtio-win ship no arm64 driver for virtio-gpu. notvm now has blob resources and Venus
