@@ -11,6 +11,7 @@ mod mackeys;
 mod pace;
 mod shortcuts;
 mod text;
+mod vsync;
 
 pub use input::{Input, POINTER_MAX};
 pub use shortcuts::{Chord, Shortcuts};
