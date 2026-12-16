@@ -5,6 +5,7 @@ pub mod chipset;
 pub mod crypto;
 pub mod dylib;
 pub mod e1000;
+mod e1000_offload;
 pub mod encrypted;
 pub mod flash;
 #[cfg(test)]

@@ -15,7 +15,8 @@ can at once. Only your user can open the socket.
 guest prints goes out on the line, and what arrives on it is typed into the guest, so whatever is at the other end can
 use the console. `--serial-baud <rate>` sets the speed (115200 by default); it is always 8 data bits, no parity, one
 stop bit, no flow control. Output that a slow line cannot keep up with is dropped, not waited for. This is the console
-(`ttyAMA0`), not a second port. To give a guest a whole USB serial adapter to drive itself, use `--usb`.
+(`ttyAMA0`), not a second port. To give a guest a whole USB serial adapter to drive itself, use `--usb`. Tried with a
+Debian 13 guest and a pseudo-terminal of the Mac's, not with a real adapter.
 
 A guest's clock stands still while the Mac sleeps. When the Mac wakes after more than 30 seconds asleep, notvm takes
 the Intel network card's cable out for two seconds and puts it back, as a laptop's network does when it wakes, and the
@@ -239,7 +240,8 @@ question is a way out. The guest is given an address but no default route and no
 
 It covers notvm's own network adapter only: a USB network or Wi-Fi stick handed to the guest with `--usb` is the
 guest's own. A program on the Mac that you let the guest reach can pass things on; that is up to that program. macOS
-machines do not have this.
+machines do not have this. Tried with a Debian 13 guest, which could not get out even after it was given a default
+route by hand.
 
 ### Between machines
 
@@ -257,6 +259,7 @@ There is no switch program to run: each machine has a socket in the directory an
 made if it is not there, and must be yours and closed to everyone else. Frames are at most 1518 bytes (no jumbo
 frames), and are dropped when a machine does not keep up. Each machine gets a network address made from its disk's path
 unless `--mac`, `--profile` or `--stealth` gives it one.
+Tried between two Debian 13 guests: ping, TCP and UDP, over IPv4 and IPv6 link-local addresses.
 
 ## Processors
 
@@ -352,8 +355,9 @@ For what is not read, `qemu-img convert` (not part of notvm) makes a plain qcow2
 chosen by the small `.vmdk` that lists the parts, which have to be `.vmdk` files in the same folder. The copy stops if
 it would leave less than 1 GiB free.
 
-These readers were written from the formats' descriptions and tested on images built by hand, not on files made by
-QEMU, VMware or VirtualBox. Check that an imported system starts before you delete the original. A system installed for
+These readers were written from the formats' descriptions and tested on images built by hand. Of files made by other
+programs, only Debian's compressed qcow2 cloud image has been imported (and booted to its login prompt); none from
+VMware or VirtualBox. Check that an imported system starts before you delete the original. A system installed for
 an Intel or AMD computer does not start on an Apple silicon Mac, whatever its format; one set up for another
 hypervisor's devices may need drivers.
 
@@ -559,7 +563,8 @@ but the machine needs a screen (`--window`, `--screen` or `--gpu`). The pointer 
 with a hardware cursor. The video keeps the size the screen had at the start (at most 4096x2304); a screen that changes
 size is scaled into it. An existing file is never written over. While it records, the video is in
 `<file>.<number>.part.mp4`; it gets its name when it is stopped, its time is up or the machine ends. If notvm is
-killed, that part file is left and cannot be played. Tried with made-up pictures, not yet on a running guest.
+killed, that part file is left and cannot be played. Tried on a Debian 13 guest with a 2D `--gpu` screen, the guest
+changing its resolution and shutting down while it recorded; not with 3D.
 
 ## Game controllers
 
@@ -581,8 +586,9 @@ right and up positive; triggers `lt= rt=` from 0 to 100. A, B, X and Y go by whe
 
 It is a plain HID gamepad. Linux and Windows drive it without installing anything, but **games that only speak XInput
 (many on Windows) do not see it**, and there is no rumble. A guest can tell it is virtual, so it cannot go with
-`--stealth`. Tested against the controller's model and a software-made controller; not yet in a guest or with a real
-pad. The app has no switch for it yet.
+`--stealth`. A Debian 13 guest reads every button, the direction pad, sticks and triggers that `ctl gamepad` sets
+(`/dev/input`); not tried with a game, in Windows or with a real pad. The Mac's side of a controller has only been
+read from one made in software. The app has no switch for it yet.
 
 ## USB drives while a machine runs
 
@@ -595,8 +601,8 @@ A plain (raw) image becomes a USB stick, an `.iso` a CD drive, as with `--usb-im
 and VHD files, a file attached already or in use by another machine, this machine's own disks, the disk of a suspended
 machine, and more drives than there are free USB ports (a few). Eject the drive in the guest before detaching it, as
 with a real one. A drive attached this way is gone after the guest restarts, and is not attached again after a suspend
-unless the next start gives it with `--usb-image`. Needs a machine with USB. Tried against the controller's model only,
-not yet with a guest.
+unless the next start gives it with `--usb-image`. Needs a machine with USB. Tried with a Debian 13 guest (a stick it
+formatted and wrote, and a CD); not with Windows.
 
 ## Snapshots
 
@@ -613,6 +619,8 @@ drift apart.
 The UEFI variables (`<disk>.nvram`), the TPM state (`<disk>.tpm`) and a hidden machine's identity are saved and
 restored with the disk, so an encrypted Windows disk still unlocks. Not included: a `--second-disk`, and variables
 kept somewhere else with `--nvram`. A snapshot is of a machine that is shut down; to put a running one away, suspend it.
+`save` also takes the disk of a suspended machine, without its memory: going back to that snapshot is as after a power
+cut.
 
 **Nothing is thrown away unasked.** `restore` first keeps what was there as the snapshot `before-restore` (then
 `before-restore-2`, and so on); `--discard-current` skips that. A suspended machine is not restored over, as its memory
@@ -651,7 +659,8 @@ Start the copy with the same options as the original (processors, memory, screen
   suspended machine the original's `--second-disk`: what it remembers of that disk goes stale when the other writes.
 - A running machine with a second disk, `--nvram`, or a writable USB drive cannot be forked. It is paused while its
   memory is written, as for a suspend. A shared folder is the same folder for both.
-- Forking a running machine has been tested with stand-in devices only, not yet with a guest.
+- Forking a running machine has been tried with a Debian 13 guest without a screen: both carried on. Not with a screen,
+  a shared folder or Windows.
 
 To try something and throw it away, add `--disposable`: the VM runs on a copy of the disk that is gone when it
 exits. Reboots inside the guest keep the changes.
