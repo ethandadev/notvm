@@ -1110,7 +1110,18 @@ mod tests {
             fs::write(bin.join(name), text).unwrap();
             fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let mut child = Command::new("/bin/sh")
+        /// Stops the helper however the test ends: one that failed would otherwise leave it running.
+        struct Stopped(std::process::Child);
+        impl Drop for Stopped {
+            fn drop(&mut self) {
+                if matches!(self.0.try_wait(), Ok(None)) {
+                    // SAFETY: a signal to the child, which is ours and has not been waited for.
+                    unsafe { libc::kill(self.0.id() as i32, libc::SIGTERM) };
+                    let _ = self.0.wait();
+                }
+            }
+        }
+        let child = Command::new("/bin/sh")
             .arg(&script)
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("HOME", dir.join("home"))
@@ -1125,6 +1136,7 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        let mut child = Stopped(child);
         let until = |what: &str, done: &dyn Fn() -> bool| {
             for _ in 0..200 {
                 if done() {
@@ -1170,8 +1182,8 @@ mod tests {
         let second = Command::new("/bin/sh").arg(&script).env("HOME", dir.join("home")).env("TMPDIR", &dir).output();
         assert!(scripts::said(&second.unwrap()).contains("already running"));
         // SAFETY: a signal to the child, which is ours.
-        unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
-        let ended = child.wait().unwrap();
+        unsafe { libc::kill(child.0.id() as i32, libc::SIGTERM) };
+        let ended = child.0.wait().unwrap();
         assert!(ended.success(), "{ended:?}");
         assert!(!dir.join(format!("notvm-helper-{}", unsafe { libc::getuid() })).exists(), "the lock is released");
         // SAFETY: signal 0 only asks whether the process is there.
