@@ -16,7 +16,7 @@ const SUBCOMMANDS: [(&str, &str); 8] = [
     ("version", "print the version"),
 ];
 
-const SNAPSHOT_VERBS: [&str; 5] = ["save", "restore", "delete", "duplicate", "list"];
+const SNAPSHOT_VERBS: [&str; 6] = ["save", "restore", "delete", "duplicate", "list", "tree"];
 const IMG_VERBS: [&str; 5] = ["create", "convert", "import", "info", "grow"];
 const SHELLS: [&str; 3] = ["zsh", "bash", "fish"];
 /// The arguments of the verbs that take one of a few words.
