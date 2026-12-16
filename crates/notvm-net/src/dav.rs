@@ -398,7 +398,8 @@ impl Share {
                 if text.is_empty() {
                     break;
                 }
-                room = room.saturating_sub(text.len() as u64 + 2);
+                // Every line counts, however short, so that they end.
+                room = room.checked_sub(text.len() as u64 + 2).ok_or(io::ErrorKind::InvalidData)?;
                 let (name, value) = text.split_once(':').ok_or(io::ErrorKind::InvalidData)?;
                 headers.push((name.trim().to_string(), value.trim().to_string()));
             }
@@ -579,6 +580,23 @@ mod tests {
 
     fn request(method: &str, target: &str, headers: &str, body: &str) -> String {
         format!("{method} {target} HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n{body}", body.len())
+    }
+
+    /// Headers of nothing at all, which once were kept for as long as they came.
+    #[test]
+    fn a_head_without_end_is_cut_off() {
+        let dir = folder("head");
+        let dav = Dav::start(&dir.join("share"), false).unwrap();
+        let headers = ":\n".repeat(MAX_HEAD as usize);
+        let mut stream = TcpStream::connect(dav.address()).unwrap();
+        dav.admit(stream.local_addr().unwrap().port());
+        // The server may close before all of it is sent.
+        let _ = stream.write_all(format!("OPTIONS / HTTP/1.1\r\n{headers}\r\n").as_bytes());
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        assert_eq!(answer, "");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
