@@ -53,8 +53,9 @@ type CpuStarter = Option<Sender<Start>>;
 
 /// How the machine begins.
 pub enum Boot {
-    /// Power on: the first processor starts at `entry` with `x0`.
-    Fresh { entry: u64, x0: u64 },
+    /// Power on: the first processor starts at `entry` with `x0`. With `counter_from_zero` the guest's counter starts
+    /// there too, as on a machine just switched on; without, it reads what the host's does.
+    Fresh { entry: u64, x0: u64, counter_from_zero: bool },
     /// Carry on where a suspended machine stopped. The last thing before the guest runs again is to call `ready`,
     /// which gives the saved state up; if it fails, the machine does not start.
     Saved(Processors, Box<dyn FnOnce() -> Result<(), String> + Send>),
@@ -264,7 +265,11 @@ impl Machine {
         }
         drop(running);
         match boot {
-            Boot::Fresh { entry, x0 } => {
+            Boot::Fresh { entry, x0, counter_from_zero } => {
+                if counter_from_zero {
+                    // SAFETY: always succeeds.
+                    self.pause.start_counter(unsafe { mach_absolute_time() });
+                }
                 self.cpu_on(0, entry, x0);
             }
             Boot::Saved(saved, ready) => {

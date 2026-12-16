@@ -22,6 +22,7 @@ keeps drawing on the firmware's screen.
 | USB and audio IDs that VirtualBox, VMware and QEMU use | IDs of a current Intel chipset in a Lenovo laptop |
 | A desktop network card from 2002 in a laptop | a TP-Link USB adapter |
 | QEMU's network (10.0.2.15, `52:55:0a:00:02:02`) and the same IPv6 network (`fd00:a::/64`) on every machine | a 192.168 subnet with a TP-Link router's address, and a unique local IPv6 network of the machine's own |
+| A counter that says how long the Mac has been up | starts the guest's counter at zero when the machine is switched on |
 | Every answer from the internet one hop away | a lower TTL and hop limit, and a router as the first hop of a traceroute, over IPv4 and IPv6 |
 
 ### Stealth with 3D
@@ -132,17 +133,19 @@ What a guest can time, and what notvm does about it:
 
 - **Counter frequency.** The guest reads the Mac's own counter, 24 MHz on an M3 Max, which is what Apple's M1 to M3
   give a system running on them directly. It agrees with the processor the guest is told it has, so it is left alone.
-- **The counter's value.** The virtual counter is the Mac's, less only the time the machine was held or suspended. A
-  guest that has just started therefore reads roughly how long the Mac has been up, where a machine that was just
-  switched on usually reads little. Not changed: starting it at zero is right only if reads of the physical counter
-  leave the guest, where they can be answered the same way. If they do not, the two counters would differ by the Mac's
-  uptime, which only a hypervisor causes and is a surer sign than a large number. `timing_probe` (below) says which.
-- **The physical counter.** A read that reached notvm used to get zero, like any register it does not have. It now
-  gets what the virtual counter reads. Whether Hypervisor.framework sends such reads out on this macOS is what the
-  probe measures.
-- **Device registers.** Every access to an emulated device is an exit to notvm, and so is each PCIe configuration read.
-  A real device's registers are not fast either (an uncached read over PCIe takes around a microsecond), so the cost
-  alone may not stand out. The exit cost on this Mac has not been measured yet.
+- **The counter's value.** The virtual counter is the Mac's, less the time the machine was held or suspended, so a
+  machine that has just started reads roughly how long the Mac has been up. With `--stealth` it now starts at zero.
+  Without, it is left as it was. This is safe only because every read of the physical counter comes to notvm, which
+  answers it from the same offset: a guest that could read the Mac's counter past the offset would see the two differ,
+  which only a hypervisor causes.
+- **The physical counter.** Hypervisor.framework sends every read of it out to notvm (1,000,000 of 1,000,000 on an M3
+  Max with macOS 26.6). notvm used to answer zero, a clock that never runs; it now gives what the virtual counter
+  reads. Such a read takes about 740 ns, against 0.4 ns for the virtual counter, where a real machine reads both as
+  fast. Nothing can be done about that: the framework has no way to let the read through. Only the kernel can make it
+  on Linux, which keeps programs from the physical counter, and it uses the virtual one.
+- **Exits.** Measured on that Mac with nothing behind them: an HVC and back 720 ns, a read of a device register 800
+  ns. An uncached read of a real PCIe device's register takes around a microsecond, so the bare cost does not stand
+  out. What an emulated device adds on top has not been measured.
 - **Idle processors.** A processor that waits for an interrupt is put to sleep for 50 microseconds, doubling to 1
   millisecond while it stays idle, and the timer is not looked at meanwhile. By the code, a timer can therefore fire up
   to a millisecond late, which a latency test (`cyclictest`) would see. Sleeping no longer than to the timer's deadline
