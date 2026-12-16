@@ -21,6 +21,9 @@ pub(super) const MAX_HANDLES: usize = 4096;
 /// The most files and directories the guest may know at once. It says when it has forgotten one; a guest that does
 /// not would have this process remember every name it was ever told.
 const MAX_NODES: usize = 1 << 21;
+/// The most deleted files held open for the guest, beside its handles. Each is a descriptor of this process, and stays
+/// for as long as the guest knows the file, which may be long after it has closed it.
+const MAX_KEPT: usize = MAX_HANDLES;
 /// The guest user and group that the shared files appear to belong to: the first ordinary one of a Linux system.
 const GUEST_ID: u32 = 1000;
 /// How long the guest may go on believing what it was told, in seconds. The Mac changes files too.
@@ -203,6 +206,7 @@ pub struct Server {
     pub(super) next_node: u64,
     pub(super) next_handle: u64,
     max_nodes: usize,
+    max_kept: usize,
 }
 
 impl Server {
@@ -218,6 +222,7 @@ impl Server {
             next_node: ROOT + 1,
             next_handle: 1,
             max_nodes: MAX_NODES,
+            max_kept: MAX_KEPT,
         })
     }
 
@@ -504,10 +509,14 @@ impl Server {
 
     /// Node `id` no longer has a name on the host.
     fn orphan(&mut self, id: u64) {
-        let kept = self.handles.values().find_map(|h| match h {
-            Handle::File(file, node, _) if *node == id => file.try_clone().ok(),
+        let open = self.handles.values().find_map(|h| match h {
+            Handle::File(file, node, _) if *node == id => Some(file),
             _ => None,
         });
+        // Past the most, the handle still works; only the file cannot be opened anew.
+        let kept = open
+            .filter(|_| self.nodes.values().filter(|n| n.kept.is_some()).count() < self.max_kept)
+            .and_then(|file| file.try_clone().ok());
         if let Some(node) = self.nodes.get_mut(&id) {
             node.deleted = true;
             node.kept = kept;
@@ -912,6 +921,22 @@ mod tests {
         assert_eq!(error, 0);
         let read = Bytes::default().u64(le64(&opened, 0)).u64(0).u32(100).u32(0).u64(0).u64(0).0;
         assert_eq!(ask(&mut s, 15, file, &read).1, b"");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Created, deleted and closed, but never forgotten: each would hold a descriptor of this process for good.
+    #[test]
+    fn deleted_files_do_not_use_up_the_descriptors() {
+        let dir = scratch("kept");
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        s.max_kept = 3;
+        for _ in 0..10 {
+            let (_, made) = ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), "t"));
+            let handle = le64(&made, 128);
+            assert_eq!(ask(&mut s, 10, ROOT, &named(Bytes::default(), "t")).0, 0);
+            assert_eq!(ask(&mut s, 18, ROOT, &Bytes::default().u64(handle).0).0, 0);
+        }
+        assert_eq!(s.nodes.values().filter(|n| n.kept.is_some()).count(), 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
