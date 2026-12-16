@@ -44,10 +44,14 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] Linear framebuffer: UEFI graphics output, `efifb`/`simplefb` in Linux, PNG screenshots
 - [x] Native window with keyboard and captured-mouse input (a Core Animation layer showing an IOSurface)
 - [x] Guest resolution that follows the window (Linux with `--gpu`)
-- [ ] Metal presentation: draw the window with Metal and a display link, so frames are paced to the screen's refresh
-  and shown without the window server's extra copy
-- [ ] Vsync-paced present: the adapter claims 120 Hz with 3D and 60 Hz without; frames are not yet timed to the
-  display's real vblank. The window shows at most one picture for each refresh of the screen
+- [x] The window's pictures are paced by a display link: at most one from each of the screen's refreshes to the next,
+  and one held back is shown as the next begins (`NOTVM_VSYNC=0` paces without it). Tried without a window; not yet
+  watched or measured on screen
+- [ ] The guest timed to the display's vblank: the adapter claims 120 Hz with 3D and 60 Hz without, whatever the screen
+- Metal presentation: looked at and not done. The layer already hands the picture's IOSurface to the window server as
+  it is. A `CAMetalLayer` shows only drawables of its own, each an IOSurface that the window server takes the same way,
+  so filling one would add a GPU copy to remove none. This is reasoning from how Core Animation works, not a
+  measurement; worth another look if a measurement shows the layer path slower, such as in full screen
 - [x] Two-way clipboard (with an optional script in the guest)
 - [ ] Vulkan frames shared with the compositor without the guest's copy (the renderer offers no dma-buf, see vulkan-plan.md)
 
