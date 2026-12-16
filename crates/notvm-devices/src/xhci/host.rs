@@ -315,7 +315,8 @@ impl Inner {
                 TRB_EVDATA => {
                     if on_completion {
                         let code = if short { CC_SHORT } else { CC_SUCCESS };
-                        self.xfer_event(t.pointer(), code, since, dci, slot, true);
+                        // The length field has 24 bits, one too few for the largest transfer.
+                        self.xfer_event(t.pointer(), code, since.min(0xff_ffff), dci, slot, true);
                     }
                     since = 0;
                 }
@@ -394,5 +395,58 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(100));
         s.wake(1, 2);
         assert!(matches!(s.workers[&(1, 2)].doorbell.try_send(()), Err(TrySendError::Full(()))));
+    }
+
+    struct Idle;
+
+    impl HostDevice for Idle {
+        fn speed(&self) -> Speed {
+            Speed::High
+        }
+        fn control(&self, _: [u8; 8], _: &mut [u8]) -> Outcome {
+            Outcome::Stall
+        }
+        fn transfer(&self, _: u8, _: bool, _: &mut [u8], _: &dyn Fn() -> bool) -> Outcome {
+            Outcome::Stall
+        }
+    }
+
+    /// The most a transfer may move does not fit the event's length field: it must not spill into the completion code.
+    #[test]
+    fn the_largest_transfer_keeps_its_completion_code() {
+        let base = 0x4000_0000;
+        let ram = Arc::new(GuestRam::new(base, 1 << 20));
+        let (mut x, _input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        let [erst, events, data] = [base + 0x1000, base + 0x2000, base + 0x4000];
+        ram.write(erst, &events.to_le_bytes());
+        ram.write(erst + 8, &16u32.to_le_bytes());
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, events);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP, 4, 1);
+        let trb = |kind: u32, len: u32, flags: u32| Trb { addr: data, d: [data as u32, 0, len, kind << 10 | flags] };
+        let mut all = vec![trb(TRB_NORMAL, 0x1ffff, CHAIN); 128];
+        all.push(trb(TRB_NORMAL, 128, CHAIN));
+        all.push(trb(TRB_EVDATA, 0, INTERRUPT_ON_COMPLETION));
+        let job = Job {
+            device: Arc::new(Idle),
+            setup: None,
+            data: all[..129].to_vec(),
+            status: None,
+            all,
+            after: Ring::default(),
+            buffer: vec![0; MAX_TRANSFER],
+            endpoint: 0x81,
+            interrupt: false,
+        };
+        x.inner.lock().unwrap().finish(1, 3, job, Outcome::Done(MAX_TRANSFER));
+        let word = |a| {
+            let mut b = [0; 4];
+            ram.read(a, &mut b);
+            u32::from_le_bytes(b)
+        };
+        // Past the events of the ports.
+        let event = (0..16).map(|i| events + 16 * i).find(|&a| word(a + 12) >> 10 & 63 == EV_TRANSFER);
+        assert_eq!(word(event.expect("an event") + 8), CC_SUCCESS << 24 | 0xff_ffff);
     }
 }
