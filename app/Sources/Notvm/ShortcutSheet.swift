@@ -24,7 +24,7 @@ enum Cheatsheet {
     /// docs/command-line.md, which a test keeps the same.
     static var inTheWindow: [Row] {
         [
-            Row(keys: ["Command", "V"], what: String(localized: "Types the Mac's clipboard into the machine")),
+            Row(keys: ["Command", "V"], what: String(localized: "Types the Mac’s clipboard into the machine")),
             Row(keys: ["Control", "Command", "F"], what: String(localized: "Full screen, and back")),
             Row(keys: ["Control", "Command", "C"], what: String(localized: "Copies a picture of the screen to the clipboard")),
             Row(keys: ["Control", "Command", "Delete"], what: String(localized: "Sends Control-Alt-Delete")),
@@ -54,9 +54,9 @@ enum Cheatsheet {
             Row(keys: ["Command", "."], what: String(localized: "Shut the machine down")),
             Row(keys: ["Command", "P"], what: String(localized: "Pause or resume the machine")),
             Row(keys: ["Option", "Command", "S"], what: String(localized: "Suspend the machine")),
-            Row(keys: ["Shift", "Command", "W"], what: String(localized: "Show the machine's window")),
+            Row(keys: ["Shift", "Command", "W"], what: String(localized: "Show the machine’s window")),
             Row(keys: ["Shift", "Command", "V"], what: String(localized: "Type the clipboard into the machine")),
-            Row(keys: ["Command", "1…6"], what: String(localized: "The parts of a machine's page")),
+            Row(keys: ["Command", "1…6"], what: String(localized: "The parts of a machine’s page")),
         ]
     }
 
@@ -66,7 +66,7 @@ enum Cheatsheet {
             window.append(Row(keys: ["Command", "C"], what: String(localized: "Copy, in the machine (Command acts as Control)")))
         }
         return [
-            Group(title: String(localized: "In a machine's window"), rows: window),
+            Group(title: String(localized: "In a machine’s window"), rows: window),
             Group(title: String(localized: "In immersive mode"), rows: immersive(choices)),
             Group(title: String(localized: "In the app"), rows: inTheApp),
         ]

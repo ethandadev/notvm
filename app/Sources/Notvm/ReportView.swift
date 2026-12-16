@@ -186,7 +186,7 @@ struct ReportView: View {
         Section {
             if machine != nil {
                 Toggle("Machine settings", isOn: part(.settings))
-                Toggle("The machine's log", isOn: part(.log))
+                Toggle("The machine’s log", isOn: part(.log))
                 // Part of the log, and so not in a report without it.
                 Toggle("Serial console (what the system inside printed)", isOn: Binding {
                     include.contains(.log) && include.contains(.serial)
@@ -194,17 +194,17 @@ struct ReportView: View {
                     .disabled(!include.contains(.log))
                     .padding(.leading, 16)
             }
-            Toggle("notvm's crash reports", isOn: part(.crashes))
+            Toggle("notvm’s crash reports", isOn: part(.crashes))
             Toggle("macOS crash reports for notvm", isOn: part(.systemCrashes))
             Toggle("macOS log lines about notvm (last hour)", isOn: part(.systemLog))
             if machine != nil {
-                Toggle("A picture of the machine's screen", isOn: $screenshot)
+                Toggle("A picture of the machine’s screen", isOn: $screenshot)
             }
         } header: {
             Text("In the report")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Versions and facts about this Mac are always included. Your home folder, names, this Mac's serial number, real network addresses, Wi-Fi names and email addresses are taken out. Nothing is sent.")
+                Text("Versions and facts about this Mac are always included. Your home folder, names, this Mac’s serial number, real network addresses, Wi-Fi names and email addresses are taken out. Nothing is sent.")
                 Text("No filter is perfect, and what the system inside printed can name anything. Look through the report before you share it.")
                 if screenshot, machine != nil {
                     Text("Nothing is taken out of the picture of the screen.")
@@ -212,7 +212,7 @@ struct ReportView: View {
                 // Only for one there is still a page of, with a debug log to turn on.
                 if let machine, request.kept == nil, machine.system != .macos,
                    machine.advanced.debugLog != true, !debugLog {
-                    Text("If it keeps happening, turn on Debug log on the machine's Advanced tab and make it happen again first.")
+                    Text("If it keeps happening, turn on Debug log on the machine’s Advanced tab and make it happen again first.")
                 }
             }
         }
@@ -247,7 +247,7 @@ struct ReportView: View {
                     ProgressView().controlSize(.small)
                     Group {
                         if made == nil {
-                            Text("Making the report. Reading the Mac's log can take half a minute.")
+                            Text("Making the report. Reading the Mac’s log can take half a minute.")
                         } else {
                             Text("Zipping the report.")
                         }

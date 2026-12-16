@@ -66,7 +66,7 @@ struct DiskUsageSection: View {
                 Text("up to \(DiskSpace.format(usage.actualTotal))").monospacedDigit().fontWeight(.semibold)
             }
             if !usage.automatic.isEmpty {
-                Button("Delete the app's own snapshots (\(usage.automatic.count))…", role: .destructive) { deleting = true }
+                Button("Delete the app’s own snapshots (\(usage.automatic.count))…", role: .destructive) { deleting = true }
                     .disabled(locked)
                 if library.running.contains(machine.id) {
                     Text("Shut down the machine to delete snapshots.").font(.caption).foregroundStyle(.secondary)

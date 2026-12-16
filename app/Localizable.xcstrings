@@ -213,13 +213,13 @@
     "A machine is running. Shut it down to install, or do it later." : {
 
     },
-    "A notification while you're using another app." : {
+    "A notification while you’re using another app." : {
 
     },
     "A notification: %@. The machine has stopped." : {
 
     },
-    "A picture of the machine's screen" : {
+    "A picture of the machine’s screen" : {
 
     },
     "A port of this Mac, reachable from this Mac only, then leads to port 22 of the machine. The machine needs an SSH server running." : {
@@ -231,7 +231,7 @@
     "A small download that fetches the rest as it installs. It starts at a command line." : {
 
     },
-    "A small download. Its installer asks a few questions, then it's yours." : {
+    "A small download. Its installer asks a few questions, then it’s yours." : {
 
     },
     "A snapshot of a suspended machine holds its disk only, as after cutting the power." : {
@@ -249,7 +249,7 @@
     "A throwaway machine starts with an empty disk and this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Your file is not changed." : {
 
     },
-    "A web page or another app asked notvm to %@. If you did not ask for that, choose Don't Allow. To stop being asked, turn on “Allow links to control machines” in Settings." : {
+    "A web page or another app asked notvm to %@. If you did not ask for that, choose Don’t Allow. To stop being asked, turn on “Allow links to control machines” in Settings." : {
 
     },
     "A window on your Mac" : {
@@ -261,7 +261,7 @@
     "Add a machine" : {
 
     },
-    "Adds what notvm does to this machine's log. Settings can turn it on for every machine." : {
+    "Adds what notvm does to this machine’s log. Settings can turn it on for every machine." : {
 
     },
     "Advanced" : {
@@ -381,7 +381,7 @@
     "Cannot write %@." : {
 
     },
-    "Cannot write the machine's hardware names: %@" : {
+    "Cannot write the machine’s hardware names: %@" : {
 
     },
     "Capture network traffic (.pcap)" : {
@@ -552,12 +552,12 @@
     "Could not reach GitHub. %@" : {
 
     },
-    "Could not read the list of machines at %@: %@ Changes will not be saved until notvm can read it. Check the file's permissions, then open notvm again." : {
+    "Could not read the list of machines at %@: %@ Changes will not be saved until notvm can read it. Check the file’s permissions, then open notvm again." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Could not read the list of machines at %1$@: %2$@ Changes will not be saved until notvm can read it. Check the file's permissions, then open notvm again."
+            "value" : "Could not read the list of machines at %1$@: %2$@ Changes will not be saved until notvm can read it. Check the file’s permissions, then open notvm again."
           }
         }
       }
@@ -598,7 +598,7 @@
     "Delete snapshot %@" : {
 
     },
-    "Delete the app's own snapshots (%lld)…" : {
+    "Delete the app’s own snapshots (%lld)…" : {
 
     },
     "Delete the snapshot “%@”?" : {
@@ -667,10 +667,10 @@
     "Documentation" : {
 
     },
-    "Don't Allow" : {
+    "Done" : {
 
     },
-    "Done" : {
+    "Don’t Allow" : {
 
     },
     "Don’t Check" : {
@@ -694,7 +694,7 @@
     "Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once." : {
 
     },
-    "Downloaded from each installer's own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions." : {
+    "Downloaded from each installer’s own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions." : {
 
     },
     "Downloading %@" : {
@@ -925,13 +925,13 @@
     "Home" : {
 
     },
-    "If it keeps happening, turn on Debug log on the machine's Advanced tab and make it happen again first." : {
+    "If it keeps happening, turn on Debug log on the machine’s Advanced tab and make it happen again first." : {
 
     },
     "Immersive mode" : {
 
     },
-    "In a machine's window" : {
+    "In a machine’s window" : {
 
     },
     "In immersive mode" : {
@@ -998,22 +998,22 @@
     "It starts at a command line. Add a desktop later if you want one." : {
 
     },
-    "It thinks it's" : {
+    "It thinks it’s" : {
 
     },
-    "It thinks it's a Dell XPS." : {
+    "It thinks it’s a Dell XPS." : {
 
     },
-    "It thinks it's a Framework." : {
+    "It thinks it’s a Framework." : {
 
     },
-    "It thinks it's a ThinkPad." : {
+    "It thinks it’s a ThinkPad." : {
 
     },
-    "It thinks it's a Zenbook." : {
+    "It thinks it’s a Zenbook." : {
 
     },
-    "It thinks it's an EliteBook." : {
+    "It thinks it’s an EliteBook." : {
 
     },
     "It was thrown away." : {
@@ -1028,7 +1028,7 @@
     "Its disk file is missing: %@. Move the file back, or remove this machine." : {
 
     },
-    "Its system's" : {
+    "Its system’s" : {
 
     },
     "Join" : {
@@ -1073,7 +1073,7 @@
     "Leave Running" : {
 
     },
-    "Leaves out the devices that say they are virtual: 3D graphics, memory give-back and direct folder mounting. The screen becomes a USB display adapter, and the shared folder stays reachable over the network." : {
+    "Leaves out the devices that say they are virtual: memory give-back and direct folder mounting. The screen becomes a USB display adapter, and the shared folder stays reachable over the network. With 3D acceleration on, the machine keeps its virtio graphics adapter instead: it is the one thing a guest can still see is virtual." : {
 
     },
     "Left Arrow" : {
@@ -1205,7 +1205,7 @@
     "Making sure it is signed by notvm’s developer and notarized by Apple." : {
 
     },
-    "Making the report. Reading the Mac's log can take half a minute." : {
+    "Making the report. Reading the Mac’s log can take half a minute." : {
 
     },
     "Memory" : {
@@ -1346,7 +1346,7 @@
     "Open Bluetooth Settings" : {
 
     },
-    "Open Microsoft's Page" : {
+    "Open Microsoft’s Page" : {
 
     },
     "Open Release Page" : {
@@ -1626,7 +1626,7 @@
     "Security chip (TPM 2.0)" : {
 
     },
-    "See what's running, and open it, from anywhere." : {
+    "See what’s running, and open it, from anywhere." : {
 
     },
     "Send Control-Alt-Delete" : {
@@ -1686,7 +1686,7 @@
     "Show Me" : {
 
     },
-    "Show What's Underneath" : {
+    "Show What’s Underneath" : {
 
     },
     "Show Window" : {
@@ -1707,13 +1707,13 @@
     "Show the Welcome Again" : {
 
     },
-    "Show the machine's window" : {
+    "Show the machine’s window" : {
 
     },
     "Show the window of %@" : {
 
     },
-    "Show what's underneath" : {
+    "Show what’s underneath" : {
 
     },
     "Shut Down" : {
@@ -1761,7 +1761,7 @@
     "Snapshots (%lld)" : {
 
     },
-    "So a long install isn't cut short." : {
+    "So a long install isn’t cut short." : {
 
     },
     "Software Update" : {
@@ -1837,7 +1837,7 @@
     "Suspend %@" : {
 
     },
-    "Suspend a machine and everything open in it is kept. Resume it and it's all still there. Try it." : {
+    "Suspend a machine and everything open in it is kept. Resume it and it’s all still there. Try it." : {
 
     },
     "Suspend the machine" : {
@@ -1856,7 +1856,7 @@
         }
       }
     },
-    "Suspended. It isn't using your Mac's memory." : {
+    "Suspended. It isn’t using your Mac’s memory." : {
 
     },
     "Suspended. Resume carries on where it was." : {
@@ -1917,7 +1917,7 @@
     "The Console tab on its page says why." : {
 
     },
-    "The Mac's Wi-Fi and Bluetooth, which running machines use" : {
+    "The Mac’s Wi-Fi and Bluetooth, which running machines use" : {
 
     },
     "The clipboard and files are shared over the network, which this machine has none of." : {
@@ -1926,7 +1926,7 @@
     "The clipboard holds too much to type." : {
 
     },
-    "The debug log adds what notvm does to each machine's log, from its next start. Nothing is sent anywhere." : {
+    "The debug log adds what notvm does to each machine’s log, from its next start. Nothing is sent anywhere." : {
 
     },
     "The disk image could not be opened. %@" : {
@@ -1974,10 +1974,10 @@
     "The folder is shared over the network, which this machine has none of." : {
 
     },
-    "The image is no longer where it was. Try the distribution's own page." : {
+    "The image is no longer where it was. Try the distribution’s own page." : {
 
     },
-    "The installer opens in the machine's window, where you answer its questions." : {
+    "The installer opens in the machine’s window, where you answer its questions." : {
 
     },
     "The list of machines at %@ is damaged and could not be moved aside: %@ Changes will not be saved." : {
@@ -2005,10 +2005,10 @@
     "The machine may change the folder" : {
 
     },
-    "The machine takes the device over while it runs: a security key, a serial adapter, or a Bluetooth or Wi-Fi stick plugged into the Mac. The Mac's own Wi-Fi and Bluetooth cannot be handed over. macOS keeps some devices for itself." : {
+    "The machine takes the device over while it runs: a security key, a serial adapter, or a Bluetooth or Wi-Fi stick plugged into the Mac. The Mac’s own Wi-Fi and Bluetooth cannot be handed over. macOS keeps some devices for itself." : {
 
     },
-    "The machine's log" : {
+    "The machine’s log" : {
 
     },
     "The most it takes. It shares what the disk has not changed since." : {
@@ -2023,7 +2023,7 @@
     "The one the window is on" : {
 
     },
-    "The parts of a machine's page" : {
+    "The parts of a machine’s page" : {
 
     },
     "The report could not be made." : {
@@ -2047,7 +2047,7 @@
     "There is no release of notvm to compare with." : {
 
     },
-    "There isn't one" : {
+    "There isn’t one" : {
 
     },
     "ThinkPad" : {
@@ -2071,7 +2071,7 @@
     "This is for the Linux and Windows machines you make. A macOS machine stays a Mac." : {
 
     },
-    "This is your Mac's Wi-Fi. Running machines use the Mac's connection and show it as wired Ethernet." : {
+    "This is your Mac’s Wi-Fi. Running machines use the Mac’s connection and show it as wired Ethernet." : {
 
     },
     "This throwaway machine, its disk and everything done in it will be deleted." : {
@@ -2095,13 +2095,13 @@
     "Title" : {
 
     },
-    "To start afresh, use Discard Saved State on the machine's page" : {
+    "To start afresh, use Discard Saved State on the machine’s page" : {
 
     },
     "Together on this Mac" : {
 
     },
-    "Together they take up to %@. On this Mac's file system a snapshot shares what the disk has not changed since, so they take less." : {
+    "Together they take up to %@. On this Mac’s file system a snapshot shares what the disk has not changed since, so they take less." : {
 
     },
     "Try Again" : {
@@ -2131,7 +2131,7 @@
     "Type the clipboard into the machine" : {
 
     },
-    "Types the Mac's clipboard into the machine" : {
+    "Types the Mac’s clipboard into the machine" : {
 
     },
     "USB device" : {
@@ -2158,7 +2158,7 @@
     "Upload limit" : {
 
     },
-    "Use It as a Machine's Disk" : {
+    "Use It as a Machine’s Disk" : {
 
     },
     "Use an Existing Disk…" : {
@@ -2173,10 +2173,10 @@
     "Use the space beside the notch" : {
 
     },
-    "Uses this Mac's connection, shown as Ethernet. Wi-Fi and Bluetooth are the Mac's to manage." : {
+    "Uses this Mac’s connection, shown as Ethernet. Wi-Fi and Bluetooth are the Mac’s to manage." : {
 
     },
-    "Versions and facts about this Mac are always included. Your home folder, names, this Mac's serial number, real network addresses, Wi-Fi names and email addresses are taken out. Nothing is sent." : {
+    "Versions and facts about this Mac are always included. Your home folder, names, this Mac’s serial number, real network addresses, Wi-Fi names and email addresses are taken out. Nothing is sent." : {
 
     },
     "Vulkan (experimental, Linux)" : {
@@ -2342,7 +2342,7 @@
     "notvm version" : {
 
     },
-    "notvm's crash reports" : {
+    "notvm’s crash reports" : {
 
     },
     "pause the machine “%@”" : {

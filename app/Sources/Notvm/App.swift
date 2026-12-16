@@ -279,7 +279,7 @@ struct ContentView: View {
         }
         ToolbarItem(placement: .navigation) {
             Button("Mac Connections", systemImage: "wifi") { connections.shown.toggle() }
-                .help("The Mac's Wi-Fi and Bluetooth, which running machines use")
+                .help("The Mac’s Wi-Fi and Bluetooth, which running machines use")
                 .popover(isPresented: Bindable(connections).shown, arrowEdge: .bottom) { ConnectionsView() }
         }
     }
@@ -373,7 +373,7 @@ struct ContentView: View {
             if image.pathExtension.lowercased() == "iso" {
                 Button("Make a Machine to Keep") { library.keep(installer: image) }
             } else {
-                Button("Use It as a Machine's Disk") {
+                Button("Use It as a Machine’s Disk") {
                     if let id = library.add(disk: image) { library.page = .machine(id) }
                 }
             }

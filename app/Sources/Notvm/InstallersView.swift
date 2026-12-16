@@ -14,7 +14,7 @@ struct InstallersView: View {
                 Text("Linux")
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Downloaded from each installer's own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions.")
+                    Text("Downloaded from each installer’s own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions.")
                     ForEach(Installer.all.compactMap(\.note), id: \.self) { Text($0) }
                 }
             }
@@ -27,7 +27,7 @@ struct InstallersView: View {
             }
             Section {
                 LabeledContent {
-                    Link("Open Microsoft's Page", destination: Installer.windowsPage)
+                    Link("Open Microsoft’s Page", destination: Installer.windowsPage)
                 } label: {
                     VStack(alignment: .leading) {
                         Text("Windows 11 (ARM64)")

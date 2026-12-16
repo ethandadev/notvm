@@ -1,6 +1,7 @@
-# Roadmap
+# Status
 
-Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered by a test or a verified manual run.
+What has been built, stage by stage. `[x]` is done and covered by a test or a verified manual run. What is wanted
+next, and in what order, is in the [roadmap](../ROADMAP.md).
 
 ## Stage A: Linux boots
 - [x] Hypervisor.framework FFI, vCPU threads, in-kernel GICv3, PSCI
@@ -61,7 +62,8 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
   so filling one would add a GPU copy to remove none. This is reasoning from how Core Animation works, not a
   measurement; worth another look if a measurement shows the layer path slower, such as in full screen
 - [x] Two-way clipboard (with an optional script in the guest)
-- [ ] Vulkan frames shared with the compositor without the guest's copy (the renderer offers no dma-buf, see vulkan-plan.md)
+- [x] Vulkan frames reach the compositor without the guest's copy; the Mac still uploads each frame once
+  ([vulkan-plan.md](vulkan-plan.md#frames-without-a-copy-in-the-guest))
 
 ## Stage D: Windows 11 ARM
 - [x] TPM 2.0 (CRB), Secure Boot variables

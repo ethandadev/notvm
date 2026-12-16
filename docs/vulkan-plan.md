@@ -1,7 +1,8 @@
 # Vulkan in the guest: plan
 
-Status: **works, experimental, off by default**. Steps 1 to 4 and 6 pass, 6 without a test on a second Mac; 5 passes in part
-(see Results).
+Status: **works, experimental, off by default**. Steps 1 to 6 pass, 6 without a test on a second Mac. The first
+sections record what was found on the way; how frames reach the compositor changed after step 5 (see
+[Frames without a copy in the guest](#frames-without-a-copy-in-the-guest)).
 
 ## Goal
 
@@ -33,7 +34,7 @@ Reported by others, not checked here:
 ## Results
 
 - **Step 1.** virglrenderer 1.3.0 builds with Venus after five small patches (`patches/virglrenderer/`,
-  `scripts/build-virgl.sh`). It offers a 160-byte Venus capability set and creates a context.
+  `scripts/build-virgl.sh`; more have been added since). It offers a 160-byte Venus capability set and creates a context.
 - **Step 2.** With `HV_IPA_GRANULE_4KB` a guest reads and writes shared memory mapped at a 4 KiB boundary; the
   default 16 KiB granule refuses that mapping. On KosmicKrisp, `VK_EXT_external_memory_host` imports shared memory
   (16 KiB aligned) and what the GPU writes there is visible through a second mapping.
@@ -48,8 +49,8 @@ Reported by others, not checked here:
   `Virtio-GPU Venus (Apple M3 Max)`, Vulkan 1.4. `vkmark` runs (headless `vertex` 1,694 frames a second; in a window on
   Plasma, 1,353 to 1,369). One bug on the way: once the guest creates contexts with a type, an OpenGL error left over
   from reading the capability sets was blamed on KWin's first commands. It is cleared before a context is created.
-- **Step 5.** `vkcube` ran 300 frames and is drawn, animating, in a window on the Plasma desktop. **The frames are
-  copied by the CPU:** the guest hands them to the compositor as `wl_shm` buffers. On one scene (`vkmark` `vertex`)
+- **Step 5.** `vkcube` ran 300 frames and is drawn, animating, in a window on the Plasma desktop. **At this step the
+  frames were copied by the CPU:** the guest handed them to the compositor as `wl_shm` buffers. On one scene (`vkmark` `vertex`)
   a window against no window is 1,396 against 1,701 frames a second at 800×600, and 799 against 1,560 at 1920×1200,
   about 0.6 ms a frame there.
 - **Step 6.** A test (ignored by default, as it needs the renderer) sends 20,000 random blob and context commands. The
@@ -87,7 +88,7 @@ which KosmicKrisp has no way to take.
 | B. virglrs as a Rust crate | one language, no C build | young, one project; changes the working OpenGL path too |
 | C. Stay on Homebrew's build | nothing to build | does not work |
 
-**Recommended: A**, with KosmicKrisp (it needs macOS 26, which the app already requires).
+**Chosen: A**, with KosmicKrisp (it needs macOS 26, which the app already requires).
 
 ## Steps
 
@@ -108,9 +109,8 @@ Each step ends in something that can be checked. Steps 1 and 2 decide whether to
 
 ## Risks
 
-- **Security.** The guest's commands reach a much larger body of host code than today. It stays opt-in, and the render
-  server should be sandboxed before it is ever on by default.
+- **Security.** The guest's commands reach a much larger body of host code than without 3D. It stays opt-in. The render
+  server runs in a sandbox; OpenGL does not.
 - **Patches.** Carrying macOS patches means redoing them at each virglrenderer release.
-- **Unknown speed.** Nothing here has been measured with Venus. Compare `vkmark` and glmark2 through Zink against
-  today's 1974 before calling it faster.
+- **Speed.** Measured figures are in [benchmarks.md](benchmarks.md).
 - The guest needs Mesa's Venus driver installed (on Arch, `vulkan-virtio`); kernel 5.16 or newer.

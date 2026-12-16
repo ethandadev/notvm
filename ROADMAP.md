@@ -1,7 +1,7 @@
 # Roadmap
 
 What is wanted, beyond what the [README](README.md) says works today. Ticked items are done; "partly" means usable but
-not finished.
+not finished. What has been built, stage by stage, is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## To do first: graphics that are good, not experimental
 
@@ -24,7 +24,7 @@ Fixes first, in this order:
 
 1. Clipboard both ways: done for plain text, with an optional script; tried on KDE Plasma (Wayland), still to be
    tried on other Linux desktops and on Windows.
-2. A screen that follows the window, sharp on Retina: done for Linux with 3D on. The app tells the machine the
+2. A screen that follows the window, sharp on Retina: done for Linux with `--gpu`. The app tells the machine the
    Mac display's density, and KDE then enlarges what it draws by itself. Windows does not resize yet.
 3. Trackpad and keyboard: smooth scrolling, pinch to zoom, non-US layouts: done for the layouts in
    [docs/command-line.md](docs/command-line.md#keyboard-layouts); still to be tried in real guests.
@@ -67,8 +67,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 - [ ] 3D acceleration: guest OpenGL and Vulkan drawn by the Mac's GPU (partly: Linux only, OpenGL ES 3.0 and Vulkan 1.4)
 - [ ] Metal renderer for the VM window
-- [ ] Dynamic resolution: the guest screen resizes with the window
-- [ ] Retina support: sharp text with proper scaling
+- [ ] Dynamic resolution: the guest screen resizes with the window (partly: Linux with `--gpu`)
+- [ ] Retina support: sharp text with proper scaling (partly: Linux; the guest is told the display's density)
 - [x] Fullscreen
 - [ ] Multiple monitors
 - [ ] High refresh rate: 120 Hz on ProMotion screens (partly: 3D mode only)

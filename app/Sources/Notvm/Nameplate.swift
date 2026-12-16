@@ -145,7 +145,7 @@ struct NameplateCard: View {
     ]
     static let truths = [
         String(localized: "Apple, actually"), String(localized: "A window on your Mac"),
-        String(localized: "There isn't one"), String(localized: "Firmware that comes with notvm"),
+        String(localized: "There isn’t one"), String(localized: "Firmware that comes with notvm"),
         String(localized: "A file on your Mac"), String(localized: "Made up"),
     ]
 
@@ -205,7 +205,7 @@ struct NameplateCard: View {
         .onAppear(perform: sweepOnce)
         .onDisappear { sweep?.cancel() }
         .accessibilityElement(children: .contain)
-        .accessibilityAction(named: Text("Show what's underneath")) { revealed.toggle() }
+        .accessibilityAction(named: Text("Show what’s underneath")) { revealed.toggle() }
     }
 
     private static let rowSpace = "nameplate"

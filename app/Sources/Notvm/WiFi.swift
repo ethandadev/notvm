@@ -171,7 +171,7 @@ struct WiFiView: View {
                     .disabled(!wifi.available)
                 LabeledContent("Connected to", value: wifi.current ?? "—")
             } footer: {
-                Text("This is your Mac's Wi-Fi. Running machines use the Mac's connection and show it as wired Ethernet.")
+                Text("This is your Mac’s Wi-Fi. Running machines use the Mac’s connection and show it as wired Ethernet.")
                     .foregroundStyle(.secondary)
             }
             if !wifi.namesAllowed {

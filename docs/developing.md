@@ -4,7 +4,7 @@ Building notvm from source. To just use it, [download the app](https://github.co
 
 ## You need
 
-An Apple Silicon Mac (M1 or newer), macOS 15 or later (26 or later for the app), Rust 1.80 or later and Xcode.
+An Apple silicon Mac (M1 or newer), macOS 15 or later (26 or later for the app), Rust 1.80 or later and Xcode.
 
 ## The command-line program
 
@@ -68,7 +68,10 @@ NOTVM_UPDATE_DMG=~/Downloads/notvm-0.5.0.dmg swift test --package-path app
 crates/notvm-hv       Hypervisor.framework bindings
 crates/notvm-core     memory, bus, boot, vCPU runner
 crates/notvm-devices  device models
+crates/notvm-net      the NAT and the services behind it
+crates/notvm-display  the native window
 crates/notvm-cli      the notvm binary
+app/                  the SwiftUI app
 firmware/             EDK2 platform and drivers
 scripts/  tests/  docs/
 ```

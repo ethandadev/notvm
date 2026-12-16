@@ -64,8 +64,8 @@ The desktop is at display `:0`, and `DISPLAY=:0` is in the guest's environment, 
   profile says nothing.
 - To see what a program does without the desktop, ssh in and run it; to see the desktop, `shot` it and open the PNG.
 - `reset` deletes the disk and its UEFI and TPM state, and clones them again from the pristine copy.
-- `--stealth` boots without a display adapter (notvm refuses to combine them), so there is no desktop and `shot` says
-  the machine has no screen; ssh works.
+- `--stealth` boots without a display adapter (the script refuses it with `--gpu`, `--3d` or `--vulkan`, though notvm
+  itself takes `--stealth --gpu`), so there is no desktop and `shot` says the machine has no screen; ssh works.
 - The screenshot of the desktop used to come out black with `--3d` and `--vulkan`: Apple's OpenGL left an error pending
   that virglrenderer blamed on the guest's first drawing command, and it then refused every command of Xorg's context
   (look for `context error reported ... "Xorg"` in `lab.log`). notvm now clears such errors before it hands the

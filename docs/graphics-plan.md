@@ -1,7 +1,8 @@
 # Graphics: the plan
 
 The goal is in the [roadmap](../ROADMAP.md#to-do-first-graphics-that-are-good-not-experimental). This is the order to
-get there in, from what was found in December 2026. Step 1 is done; the rest is not started.
+get there in, from what was found in December 2026. Step 1 is done, step 2 is under way, and the Windows steps have
+not started. What reading UTM's driver showed about steps 3 to 8 is in [windows-3d.md](windows-3d.md).
 
 ## What exists already
 
@@ -14,7 +15,9 @@ get there in, from what was found in December 2026. Step 1 is done; the rest is 
 - **Parallels** says it does Direct3D 11.1 and OpenGL 4.3, and no Direct3D 12.
 - notvm's virtio-gpu already speaks Venus to Linux.
 
-## Where Linux stands (13 December 2026)
+## Where Linux stood (13 December 2026)
+
+Later figures, from another image, are in [benchmarks.md](benchmarks.md).
 
 Arch Linux ARM, Mesa 26.3, M3 Max, 1280×720 off screen, desktop stopped:
 
@@ -53,5 +56,5 @@ from the Mac's side was virglrenderer's usual warning about robustness.
 7. **Signing.** Windows loads a third-party display driver without test mode only if Microsoft has signed it. UTM's
    v0.6 package is signed so, and needs no test mode. A driver changed or built here would need test mode, or an EV
    code-signing certificate (some hundreds of dollars a year) and a Hardware Dev Center account, meant for companies.
-8. **Hiding.** A fast GPU here is a virtual device that says so. Keep it off for hidden machines unless a disguise is
-   found that costs little speed.
+8. **Hiding.** A fast GPU here is a virtual device that says so. A hidden machine gets it only when asked for
+   ([stealth.md](stealth.md#stealth-with-3d)); no disguise that costs little speed has been found.

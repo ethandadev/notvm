@@ -2,6 +2,9 @@
 
 Everything the app does, and more, from a terminal. New here? Start with the [README](../README.md); to build notvm, see [Developing](developing.md).
 
+The command-line program needs an Apple silicon Mac (M1 or newer) on macOS 15 or later. [Developing](developing.md)
+says what it takes to build it.
+
 Press `Ctrl-A x` to quit a running machine. Add `--timings` to print boot phase times and VM exit counts.
 
 The guest's serial console is the terminal notvm runs in. `--serial-socket <path>` also makes it reachable through a
@@ -30,6 +33,9 @@ Or boot it like a physical machine, through UEFI and ACPI (build steps in [docs/
 
 Windows on arm64 has no driver for the Intel network card. Add `--nic usb` to give it a USB network adapter of the
 standard CDC-NCM class instead, which Windows 11 and Linux drive with their own drivers.
+
+Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
+(see [stealth.md](stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
 
 A machine's options can be kept in a file, one `name = value` a line, with the long options' names. Options given
 after the file override it, and relative paths are looked for where notvm is run:
@@ -143,14 +149,13 @@ brew install virglrenderer
 NOTVM_3D=1 NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 ```
 
-The guest gets OpenGL ES 3.0 (compatibility 2.1), not the latest OpenGL, which is 4.6. Measured with glmark2 (OpenGL ES 2, 800×600, Arch with
-KDE Plasma, M3 Max, 4 cores): score 1974 with 3D (`virgl (Apple M3 Max)`) against 683 for the CPU renderer
-(llvmpipe), 2.9 times as much. Most tests run at about 2,000 to 2,500 frames a second whatever they draw. Traced,
-that is about 0.44 ms a frame, of which some 0.38 ms is waiting for the GPU to report it is done; a Mac program with no
-virtual machine waits about 0.32 ms for the same, with OpenGL or with Metal. That floor is macOS's, and a screen at
-120 Hz gives each frame 8 ms, so it matters to benchmarks more than to a desktop. It also hands guest-controlled drawing commands to the Mac's
-graphics stack, so only use it with a guest you trust. (Vulkan runs in a process of its own, in a sandbox; OpenGL
-does not.)
+The guest gets OpenGL ES 3.0 (compatibility 2.1), not the latest OpenGL, which is 4.6. In the measurements in
+[benchmarks.md](benchmarks.md) it is 2.4 times as fast as the CPU renderer (llvmpipe) in glmark2. 3D also hands
+guest-controlled drawing commands to the Mac's graphics stack, so only use it with a guest you trust. (Vulkan runs in a
+process of its own, in a sandbox; OpenGL does not.)
+
+Homebrew's virglrenderer has two faults that make some games draw wrongly. The library `./scripts/build-virgl.sh`
+builds has them fixed, and `./scripts/build-app.sh` puts that one in the app when it has been built. See [benchmarks.md](benchmarks.md#problems-found-while-measuring).
 
 **Vulkan** (experimental, Linux guests) is a second switch on top of 3D: the guest's Vulkan 1.4 runs on the Mac's GPU
 through Mesa's Venus and KosmicKrisp. The app carries everything it needs on the Mac's side; turn on "3D acceleration"
@@ -183,6 +188,14 @@ force_gl_vendor="Apple"
 
 That changes only the names programs show. The driver is still Venus or virgl, and the adapter is still virtio-gpu.
 
+`--dpi <n>` sets the dots per inch the screen says it has (110 if not given). The app gives 220 on a Retina display,
+for which a desktop such as KDE enlarges what it draws, chosen when it first sees the screen.
+
+Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
+Elsewhere the picture is scaled to the window.
+
+## Network
+
 The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 2222 alarm@127.0.0.1`, `scp -P 2222` and
 editors' remote-SSH modes work (`--forward <host port>:<guest port>` does the same for any TCP port). The port only
 listens on your Mac's loopback address. The guest still has the distribution's default passwords: change them.
@@ -201,18 +214,6 @@ names. Over IPv4 the same holds (loopback, `0.x.x.x`, link-local and the Mac's o
 `10.0.2.2` reaches only the folder, helper and printing services it serves, and the Mac's loopback ports named with
 `--host-port <port>` (repeat it for more), so a server on your Mac is at `10.0.2.2:<port>` only when you say so. Since the address is a private one, programs still
 prefer IPv4 for addresses on the internet; `curl -6` and the like use IPv6.
-
-Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
-(see [docs/stealth.md](stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
-Override the identity (DMI, disk model, MAC) with `--profile docs/profile.example`.
-
-Requires an Apple Silicon Mac (M1 or newer) on macOS 15+, Rust 1.80+ and Xcode command line tools.
-
-`--dpi <n>` sets the dots per inch the screen says it has (110 if not given). The app gives 220 on a Retina display,
-for which a desktop such as KDE enlarges what it draws, chosen when it first sees the screen.
-
-Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
-Elsewhere the picture is scaled to the window.
 
 ## Processors
 
@@ -298,6 +299,18 @@ The GPU is named by the drivers inside a Linux machine, which put their own word
 command to run once in the machine that sets the name those drivers report, to the Mac's chip or any other name you
 pick. It changes the name only, not what the GPU can do, and a tool that lists PCI devices (`lspci`) still shows a
 virtio GPU.
+
+## Other options
+
+| Option | What it does |
+| --- | --- |
+| `--disk <image>` | the machine's disk, raw or `.ndisk` |
+| `--cmdline <str>` | the kernel command line, with `--kernel` |
+| `--mac <aa:bb:cc:dd:ee:ff>` | the network card's address |
+| `--local-clock` | the hardware clock shows the Mac's local time rather than UTC |
+| `--no-serial-console` | the firmware tables name no serial console, so systems put theirs on the screen |
+| `--fullscreen` | open the window full screen |
+| `--screenshot <file.png>` | write a picture of the screen to the file every second, and on exit |
 
 ## Clipboard and files
 
@@ -534,7 +547,7 @@ Report a Bug.
 `--verbose`, or `NOTVM_LOG=debug`, adds lines starting `[notvm] debug`: how the machine was started, processor power
 calls, pauses and suspends, control requests and network failures. It turns on the `--timings` lines too. The debug
 lines name no files or addresses and hold nothing typed or copied. In the app, turn on Debug log in a
-machine's Advanced page, or for every machine in Settings. A running machine switches with `notvm ctl <disk> log debug`
+machine's Advanced tab, or for every machine in Settings. A running machine switches with `notvm ctl <disk> log debug`
 and `log normal`, and stays so when the system inside restarts. The app keeps each machine's log and the one before
 it in `~/Library/Logs/notvm/machines`. Help ▸ Show Logs Folder opens `~/Library/Logs/notvm`; machine logs are in its
 `machines` folder, named by each machine's id.

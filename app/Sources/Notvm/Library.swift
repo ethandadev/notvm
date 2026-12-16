@@ -207,7 +207,7 @@ final class Library {
             listIsKept = true
             problem = String(localized: """
                 Could not read the list of machines at \(store.path): \(error.localizedDescription) \
-                Changes will not be saved until notvm can read it. Check the file's permissions, then \
+                Changes will not be saved until notvm can read it. Check the file’s permissions, then \
                 open notvm again.
                 """)
         }
@@ -988,10 +988,10 @@ final class Library {
         let alert = NSAlert()
         alert.messageText = String(localized: "Allow this link to control a machine?")
         alert.informativeText = String(localized: """
-            A web page or another app asked notvm to \(link.sentence). If you did not ask for that, choose Don't Allow. \
+            A web page or another app asked notvm to \(link.sentence). If you did not ask for that, choose Don’t Allow. \
             To stop being asked, turn on “Allow links to control machines” in Settings.
             """)
-        alert.addButton(withTitle: String(localized: "Don't Allow"))
+        alert.addButton(withTitle: String(localized: "Don’t Allow"))
         alert.addButton(withTitle: String(localized: "Allow"))
         return alert.runModal() == .alertSecondButtonReturn
     }
@@ -1103,7 +1103,7 @@ final class Library {
         do {
             try writeIdentity(of: machine)
         } catch {
-            problem = String(localized: "Cannot write the machine's hardware names: \(error.localizedDescription)")
+            problem = String(localized: "Cannot write the machine’s hardware names: \(error.localizedDescription)")
             return
         }
         NSPasteboard.general.clearContents()
@@ -1174,7 +1174,7 @@ final class Library {
         do {
             try writeIdentity(of: machine)
         } catch {
-            alert(cannot, String(localized: "Cannot write the machine's hardware names: \(error.localizedDescription)"))
+            alert(cannot, String(localized: "Cannot write the machine’s hardware names: \(error.localizedDescription)"))
             return
         }
         process.arguments = arguments(machine)
@@ -1280,7 +1280,7 @@ final class Library {
         }
         return sentence(line.dropFirst("notvm: ".count)
             .replacingOccurrences(of: "--discard-state starts the machine afresh",
-                                  with: String(localized: "To start afresh, use Discard Saved State on the machine's page")))
+                                  with: String(localized: "To start afresh, use Discard Saved State on the machine’s page")))
     }
 
     /// Press the power button: the system in the machine shuts itself down.

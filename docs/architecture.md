@@ -5,9 +5,12 @@ crates/
   notvm-hv       Hypervisor.framework FFI + safe wrappers (Vm, Vcpu, Gic)
   notvm-core     guest RAM, MMIO bus, device tree, Linux boot loader, vCPU threads, PSCI/SMCCC (over SMC),
                  ACPI + SMBIOS table generators, hardware profile
-  notvm-devices  device models (PL011 UART, PL031 RTC, PCIe host, NVMe with MSI-X, e1000 NIC or USB CDC-NCM adapter on a NAT, xHCI USB; GPU next)
+  notvm-devices  device models (PL011 UART, PL031 RTC, PCIe host, NVMe with MSI-X, e1000 NIC or USB CDC-NCM adapter,
+                 xHCI USB, virtio-gpu, sound, TPM, shared folder, balloon)
+  notvm-net      the NAT, and the services it offers the guest (clipboard and file helper, printing, web share)
   notvm-display  the native window that shows the guest framebuffer
   notvm-cli      the `notvm` binary (and the supervisor that restarts it on guest reboot)
+app/             the SwiftUI app for macOS, which runs `notvm`
 firmware/        EDK2 platform, libraries and the table-installing driver
 scripts/         fetch, build and run helpers (guest artifacts are never committed)
 tests/           end-to-end smoke tests
@@ -25,7 +28,10 @@ With `--firmware`, the UEFI image is loaded instead of a kernel, along with the 
 `--screen` maps a framebuffer at `0x7_0000_0000` (`fb.rs`), outside RAM like a graphics adapter's memory. The device
 tree describes it, which is enough for Linux (`simplefb`) and for our firmware's `NotvmDisplayDxe` (UEFI graphics
 output, which Linux then drives with `efifb`). `notvm-display` copies it to a window and turns key and pointer events
-into USB HID reports for the xHCI keyboard and mouse. There is no GPU yet: the guest draws in software.
+into USB HID reports for the xHCI keyboard and mouse.
+
+With `--gpu` there is a virtio-gpu adapter as well. It is 2D by default, so the guest draws in software. Experimental
+3D for Linux sends OpenGL to virglrenderer and Vulkan to its render server ([vulkan-plan.md](vulkan-plan.md)).
 
 ## Process model and reboot
 

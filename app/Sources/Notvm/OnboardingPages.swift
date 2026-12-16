@@ -9,7 +9,7 @@ struct HelloPage: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            RisingHeadline(lines: [String(localized: "It thinks it's"), String(localized: "a laptop.")], size: 48,
+            RisingHeadline(lines: [String(localized: "It thinks it’s"), String(localized: "a laptop.")], size: 48,
                            tracking: -2, delay: 0.1)
                 .foregroundStyle(Ink.primary(scheme))
                 .welcomeHeadline(.hello)
@@ -129,7 +129,7 @@ struct DisguisePage: View {
             Button {
                 withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : nil) { revealed.toggle() }
             } label: {
-                Text(revealed ? "Put the Disguise Back On" : "Show What's Underneath")
+                Text(revealed ? "Put the Disguise Back On" : "Show What’s Underneath")
                     .font(.system(size: 13, weight: .medium))
                     .contentTransition(.opacity)
             }
@@ -161,7 +161,7 @@ struct SuspendPage: View {
     static func status(_ nap: OnboardingView.Nap) -> String {
         switch nap {
         case .first: String(localized: "Running.")
-        case .suspended: String(localized: "Suspended. It isn't using your Mac's memory.")
+        case .suspended: String(localized: "Suspended. It isn’t using your Mac’s memory.")
         case .resumed: String(localized: "Running again, right where you left off.")
         }
     }
@@ -172,7 +172,7 @@ struct SuspendPage: View {
                 RisingHeadline(lines: [String(localized: "Pick up where you left off.")], size: 30, tracking: -0.9)
                     .foregroundStyle(Ink.primary(scheme))
                     .welcomeHeadline(.suspend)
-                Text("Suspend a machine and everything open in it is kept. Resume it and it's all still there. Try it.")
+                Text("Suspend a machine and everything open in it is kept. Resume it and it’s all still there. Try it.")
                     .font(.system(size: 13))
                     .foregroundStyle(Ink.muted(scheme))
                     .multilineTextAlignment(.center)
@@ -260,17 +260,17 @@ struct HabitsPage: View {
             GlassEffectContainer {
                 VStack(spacing: 0) {
                     HabitRow(symbol: "menubar.rectangle", title: String(localized: "Show machines in the menu bar"),
-                             detail: String(localized: "See what's running, and open it, from anywhere."), isOn: $menuBar)
+                             detail: String(localized: "See what’s running, and open it, from anywhere."), isOn: $menuBar)
                         .arrives(1)
                     divider
                     HabitRow(symbol: keepAwake ? "sun.max.fill" : "moon.zzz.fill",
                              title: String(localized: "Keep the Mac awake while a machine runs"),
-                             detail: String(localized: "So a long install isn't cut short."), isOn: $keepAwake, tint: .orange)
+                             detail: String(localized: "So a long install isn’t cut short."), isOn: $keepAwake, tint: .orange)
                         .arrives(2)
                     divider
                     HabitRow(symbol: notify ? "bell.badge.fill" : "bell.slash.fill",
                              title: String(localized: "Tell me when a machine stops"),
-                             detail: String(localized: "A notification while you're using another app."),
+                             detail: String(localized: "A notification while you’re using another app."),
                              isOn: $notify, tint: .red)
                         .arrives(3)
                 }
