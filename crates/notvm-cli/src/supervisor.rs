@@ -100,7 +100,11 @@ pub fn enter(disk: Option<&Path>, disposable: bool) {
             child.status()
         });
         match status {
-            Ok(s) => s.code().unwrap_or(1),
+            // A crash would otherwise end notvm without a word.
+            Ok(s) => s.code().unwrap_or_else(|| {
+                eprintln!("notvm: the machine's process crashed ({s})");
+                1
+            }),
             Err(e) => {
                 eprintln!("notvm: cannot start the VMM process: {e}");
                 1
