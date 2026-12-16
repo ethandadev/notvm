@@ -239,7 +239,8 @@ extern "C" fn release_pages(memory: *mut c_void) {
 
 /// Directives virglrenderer emits for features that are part of core OpenGL 4.1, which Apple's compiler rejects
 /// because it does not also list them as extensions.
-const CORE_EXTENSIONS: [&str; 1] = ["#extension GL_ARB_fragment_coord_conventions"];
+const CORE_EXTENSIONS: [&str; 2] =
+    ["#extension GL_ARB_fragment_coord_conventions", "#extension GL_ARB_uniform_buffer_object"];
 
 /// Adjust a virglrenderer shader to what Apple's compiler accepts.
 fn for_apple(source: &str) -> String {
@@ -1001,5 +1002,8 @@ mod tests {
         let shader = "#version 130\n#extension GL_ARB_fragment_coord_conventions : require\n#extension GL_ARB_other : require\nvoid main(){}\n";
         assert_eq!(for_apple(shader), "#version 140\n#extension GL_ARB_other : require\nvoid main(){}\n");
         assert_eq!(for_apple("#version 410\n"), "#version 410\n");
+        // Uniform blocks are core from GLSL 1.40, which is where a 1.30 shader is moved to.
+        let blocks = "#version 130\n#extension GL_ARB_uniform_buffer_object : require\nvoid main(){}\n";
+        assert_eq!(for_apple(blocks), "#version 140\nvoid main(){}\n");
     }
 }
