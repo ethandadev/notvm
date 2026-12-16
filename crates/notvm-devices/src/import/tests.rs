@@ -135,7 +135,7 @@ fn qcow(version: u32) -> (Vec<u8>, Vec<u8>) {
         put(&mut q, 96, &4u32.to_be_bytes());
         put(&mut q, 100, &104u32.to_be_bytes());
     }
-    put(&mut q, Q, &(2 * Q as u64 | 1 << 63).to_be_bytes());
+    put(&mut q, Q, &((2 * Q as u64) | (1 << 63)).to_be_bytes());
     let entry = |q: &mut Vec<u8>, n: usize, e: u64| put(q, 2 * Q + n * 8, &e.to_be_bytes());
     let mut disk = vec![0; Q_SIZE];
     for (cluster, host, byte) in [(0, 3, 0xa1u8), (5, 4, 0xa5)] {
