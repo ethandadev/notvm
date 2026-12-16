@@ -216,6 +216,20 @@ names. Over IPv4 the same holds (loopback, `0.x.x.x`, link-local and the Mac's o
 `--host-port <port>` (repeat it for more), so a server on your Mac is at `10.0.2.2:<port>` only when you say so. Since the address is a private one, programs still
 prefer IPv4 for addresses on the internet; `curl -6` and the like use IPv6.
 
+### Host-only
+
+`--host-only` makes a network with nothing beyond your Mac. No TCP, UDP or ping goes anywhere out in the world or on
+your local network, over IPv4 or IPv6, and no names are looked up: the Mac's resolver is not asked, since a name
+question is a way out. The guest is given an address but no default route and no name server. What it still has:
+
+- the Mac's loopback ports you name with `--host-port`, at `10.0.2.2` (none otherwise, as on the usual network);
+- the shared folder, helper and printing, if asked for;
+- ports forwarded into it with `--forward`.
+
+It covers notvm's own network adapter only: a USB network or Wi-Fi stick handed to the guest with `--usb` is the
+guest's own. A program on the Mac that you let the guest reach can pass things on; that is up to that program. macOS
+machines do not have this.
+
 ## Processors
 
 `--cpus <n>` gives the machine that many, from 1 (the default) to the most the Mac's hypervisor gives one machine

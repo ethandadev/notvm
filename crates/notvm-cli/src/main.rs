@@ -69,6 +69,8 @@ struct Args {
     forwards: Vec<(u16, u16)>,
     /// Ports of the Mac's own loopback the guest may reach at the gateway.
     host_ports: Vec<u16>,
+    /// The network has nothing beyond the Mac.
+    host_only: bool,
     usb: bool,
     /// The pointer is a tablet, which follows the Mac's, rather than a mouse that has to be captured.
     tablet: bool,
@@ -213,7 +215,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|import|info|grow ...");
@@ -377,6 +379,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         net: true,
         forwards: Vec::new(),
         host_ports: Vec::new(),
+        host_only: false,
         usb: true,
         tablet: true,
         usb_nic: false,
@@ -460,6 +463,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             },
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| refuse(&k))),
             "--host-port" => a.host_ports.push(val().parse().ok().filter(|&p| p != 0).unwrap_or_else(|| refuse(&k))),
+            "--host-only" => a.host_only = true,
             "--gpu" => a.gpu = true,
             "--balloon" => a.balloon = true,
             "--no-usb" => a.usb = false,
@@ -563,6 +567,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
     }
     if a.usb_nic && !a.usb {
         eprintln!("notvm: --nic usb needs the USB controller, which --no-usb takes away");
+        usage();
+    }
+    if a.host_only && !a.net {
+        eprintln!("notvm: --host-only is a kind of network, which --no-net leaves out");
         usage();
     }
     if a.screenshot.is_some() || a.window || a.gpu {
@@ -966,6 +974,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         replug_after_sleep(nic.cable());
         forward(nic.nat(), &args.forwards);
         nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
+        if args.host_only {
+            nic.nat().host_only();
+        }
         nic.nat().limit(args.net_down, args.net_up);
         if let Some(dav) = &web_share {
             nic.nat().share(dav.clone());
@@ -997,6 +1008,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             network = Some(nic.nat().clone());
             forward(nic.nat(), &args.forwards);
             nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
+            if args.host_only {
+                nic.nat().host_only();
+            }
             nic.nat().limit(args.net_down, args.net_up);
             if let Some(dav) = &web_share {
                 nic.nat().share(dav.clone());

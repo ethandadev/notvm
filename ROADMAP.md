@@ -109,7 +109,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 ## Networking
 
 - [ ] Bridged mode
-- [ ] Host-only network
+- [x] Host-only network (`--host-only`: nothing beyond the Mac over IPv4, IPv6 or DNS; no switch in the app yet; tested
+  against frames made by hand, not yet with a guest)
 - [ ] VM-to-VM network
 - [x] IPv6 in the NAT (a private `fd00:a::/64` prefix; out through the Mac only if the Mac has IPv6, and programs still
   prefer IPv4 for addresses on the internet; the Mac itself is out of reach over IPv6)
