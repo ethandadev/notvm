@@ -67,7 +67,7 @@ _notvm() {{
         compadd {on_off}
       elif [[ $words[4] == log ]]; then
         compadd {log_levels}
-      elif [[ $words[4] == (screenshot|send|fork|attach|detach) ]]; then
+      elif [[ $words[4] == (screenshot|send|fork|attach|detach|record) ]]; then
         _files
       fi ;;
     snapshot)

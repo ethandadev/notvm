@@ -142,6 +142,7 @@ notvm ctl disk.img pause                  # and resume
 notvm ctl disk.img suspend                # save it to disk; the next start carries on
 notvm ctl disk.img fork twin.img          # a second machine from this moment (see Snapshots)
 notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
+notvm ctl disk.img record demo.mp4        # film the screen, and record stop
 ```
 
 While paused the guest's clock stands still too, so it sees no gap; its time of day is that much behind until it next
@@ -509,6 +510,21 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
 - Disposable machines cannot be suspended. Open network connections may not survive.
 - The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again
   (from the network, usually).
+
+## Recording the screen
+
+```sh
+./target/release/notvm ctl disk.img record demo.mp4       # until "record stop"
+./target/release/notvm ctl disk.img record demo.mp4 30    # for 30 seconds
+./target/release/notvm ctl disk.img record stop
+```
+
+An H.264 MP4 at up to 30 pictures a second, without sound. It reads the machine's own screen, so it needs no window,
+but the machine needs a screen (`--window`, `--screen` or `--gpu`). The pointer is in it only when the guest draws one
+with a hardware cursor. The video keeps the size the screen had at the start (at most 4096x2304); a screen that changes
+size is scaled into it. An existing file is never written over. While it records, the video is in
+`<file>.<number>.part.mp4`; it gets its name when it is stopped, its time is up or the machine ends. If notvm is
+killed, that part file is left and cannot be played. Tried with made-up pictures, not yet on a running guest.
 
 ## USB drives while a machine runs
 

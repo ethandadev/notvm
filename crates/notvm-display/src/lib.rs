@@ -9,6 +9,7 @@ mod input;
 mod layer;
 mod mackeys;
 mod pace;
+pub mod record;
 mod shortcuts;
 mod text;
 mod vsync;

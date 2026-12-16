@@ -222,14 +222,14 @@ fn log_start(args: &Args) {
 fn print_usage() {
     eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
-    eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
+    eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow ...");
     eprintln!("       notvm ps");
     eprintln!("       notvm completions zsh|bash|fish");
     eprintln!("       notvm report [<machine or disk>] [options]");
     eprintln!("       notvm --version");
     eprintln!(
-        "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|replug|pressure|log|type|key|move|click|screenshot …"
+        "       notvm ctl <disk> status|shutdown|stop|pause|resume|fork|attach|detach|record|resize|forward|replug|pressure|log|type|key|move|click|screenshot …"
     );
 }
 
@@ -710,7 +710,9 @@ fn nvram_flash(args: &Args) -> Result<Flash, Box<dyn std::error::Error>> {
     Ok(Flash::new(mem, file, Box::new(map))?)
 }
 
+/// Called on every way out of the process, so it also finishes a recording, which could not be played otherwise.
 fn restore_terminal() {
+    notvm_display::record::finish();
     if let Some(t) = SAVED_TERMIOS.lock().unwrap().as_ref() {
         unsafe { libc::tcsetattr(0, libc::TCSANOW, t) };
     }
@@ -1544,6 +1546,11 @@ fn actions(
                 }
                 suspender.as_ref().ok_or("a disposable machine cannot be forked")?.fork(&machine, &to)?;
             }
+            Request::Record { path, seconds } => {
+                let length = seconds.map(|s| std::time::Duration::from_secs(s.into()));
+                notvm_display::record::begin(screen()?.clone(), &path, length)?;
+            }
+            Request::RecordStop => notvm_display::record::end()?,
             Request::Attach(path) => attach(usb()?, &path, &own_disks)?,
             Request::Detach(path) => detach(usb()?, &path)?,
             Request::Forward(host, guest) => {
