@@ -112,7 +112,7 @@ struct Inner {
     printing: OnceLock<Printing>,
     lan: OnceLock<Lan>,
     /// Acknowledgements held back to keep uploads to their speed: when each is due, whose, and up to where.
-    later: OnceLock<Sender<(Instant, TcpKey, u32)>>,
+    later: OnceLock<SyncSender<(Instant, TcpKey, u32)>>,
     /// Frames from the guest, waiting for the thread that handles them.
     outbound: OnceLock<SyncSender<Vec<u8>>>,
     /// Set once router advertisements are sent every so often.
@@ -225,6 +225,9 @@ const MAX_IN_FLIGHT: u32 = 512 << 10;
 /// The most of one connection's upload held while the host has yet to take it. More than the guest's window.
 const UPLOAD_HELD: usize = 2 << 20;
 
+/// The most acknowledgements held back at once. A connection with one more to hold writes no further until there is
+/// room: a guest that sends on without waiting for them is otherwise remembered for every segment.
+const LATER: usize = 1024;
 /// What a piece of an upload counts for against [`UPLOAD_HELD`] at the least. Each costs more than its bytes to keep,
 /// and a guest may send them one byte at a time.
 const UPLOAD_LEAST: usize = 512;
@@ -405,7 +408,7 @@ impl Nat {
         }
         if let Some(speed) = up {
             let _ = self.0.up.set(Limit::new(speed));
-            let (later, held) = channel::<(Instant, TcpKey, u32)>();
+            let (later, held) = sync_channel::<(Instant, TcpKey, u32)>(LATER);
             if self.0.later.set(later).is_ok() {
                 let inner = Arc::downgrade(&self.0);
                 // They fall due in the order they are held, the line carrying one thing after another.
@@ -1930,6 +1933,25 @@ mod tests {
         *flow.upload.lock().unwrap() = Some(queue);
         nat.0.tcp.lock().unwrap().insert((40000, GW_IP.into(), 80, GUEST_IP.into()), flow);
         uploads
+    }
+
+    /// A guest that sends far over its upload speed, not waiting to be acknowledged.
+    #[test]
+    fn acknowledgements_held_back_do_not_pile_up() {
+        let (nat, rx) = setup();
+        nat.limit(None, Some(1));
+        std::thread::spawn(move || for _ in rx {});
+        let (queue, uploads) = std::sync::mpsc::channel();
+        for n in 0..LATER as u32 * 4 {
+            queue.send(Upload { data: vec![0; MSS], fin: false, ack: (1, n), need_ack: true }).unwrap();
+        }
+        drop(queue);
+        let me = nat.clone();
+        let key: TcpKey = (40000, GW_IP.into(), 80, GUEST_IP.into());
+        // Left waiting when the test ends: at this speed it would take most of a minute.
+        let writer = std::thread::spawn(move || me.tcp_writer(key, None, uploads, &AtomicUsize::new(usize::MAX)));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!writer.is_finished(), "all of it was taken in at once");
     }
 
     /// While the host takes nothing, what the guest sends a byte at a time is held to a number of pieces too.
