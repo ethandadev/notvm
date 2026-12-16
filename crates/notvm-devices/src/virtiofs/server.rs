@@ -18,6 +18,15 @@ pub(super) const ROOT: u64 = 1;
 /// The most files and directories the guest may have open at once. Each file is a descriptor of this process, which
 /// has few of them, and each directory a listing.
 pub(super) const MAX_HANDLES: usize = 4096;
+/// The most files and directories the guest may know at once. It says when it has forgotten one; a guest that does
+/// not would have this process remember every name it was ever told.
+const MAX_NODES: usize = 1 << 21;
+/// The most deleted files held open for the guest, beside its handles. Each is a descriptor of this process, and stays
+/// for as long as the guest knows the file, which may be long after it has closed it.
+const MAX_KEPT: usize = MAX_HANDLES;
+/// The most directory entries held for the guest between all the directories it has open. One directory alone may
+/// hold more.
+const MAX_LISTED: usize = 1 << 20;
 /// The guest user and group that the shared files appear to belong to: the first ordinary one of a Linux system.
 const GUEST_ID: u32 = 1000;
 /// How long the guest may go on believing what it was told, in seconds. The Mac changes files too.
@@ -199,6 +208,9 @@ pub struct Server {
     pub(super) handles: HashMap<u64, Handle>,
     pub(super) next_node: u64,
     pub(super) next_handle: u64,
+    max_nodes: usize,
+    max_kept: usize,
+    max_listed: usize,
 }
 
 impl Server {
@@ -213,6 +225,9 @@ impl Server {
             handles: HashMap::new(),
             next_node: ROOT + 1,
             next_handle: 1,
+            max_nodes: MAX_NODES,
+            max_kept: MAX_KEPT,
+            max_listed: MAX_LISTED,
         })
     }
 
@@ -261,6 +276,10 @@ impl Server {
         // What would change the folder.
         if self.read_only && matches!(opcode, 4 | 6 | 8..=13 | 16 | 35 | 43 | 45) {
             return Err(Errno(libc::EROFS));
+        }
+        // What makes something new has the guest know one more; refused before it is made.
+        if matches!(opcode, 6 | 8 | 9 | 13 | 35) {
+            self.room_for_node()?;
         }
         match opcode {
             1 => self.lookup(node, name(body)?.0),
@@ -366,6 +385,7 @@ impl Server {
             27 => {
                 self.room_for_handle()?;
                 let entries = self.entries(node)?;
+                self.room_for_listing(None, entries.len())?;
                 Ok(self.opened(Handle::Dir(entries)))
             }
             28 => self.readdir(node, le64(body, 0), le64(body, 8), (le32(body, 16) as usize).min(room)),
@@ -444,6 +464,7 @@ impl Server {
         let id = match self.names.get(&key) {
             Some(&id) => id,
             None => {
+                self.room_for_node()?;
                 let id = self.next_node;
                 self.next_node += 1;
                 let node = Node { parent, name: child.to_vec(), lookups: 0, children: 0, deleted: false, kept: None };
@@ -494,10 +515,14 @@ impl Server {
 
     /// Node `id` no longer has a name on the host.
     fn orphan(&mut self, id: u64) {
-        let kept = self.handles.values().find_map(|h| match h {
-            Handle::File(file, node, _) if *node == id => file.try_clone().ok(),
+        let open = self.handles.values().find_map(|h| match h {
+            Handle::File(file, node, _) if *node == id => Some(file),
             _ => None,
         });
+        // Past the most, the handle still works; only the file cannot be opened anew.
+        let kept = open
+            .filter(|_| self.nodes.values().filter(|n| n.kept.is_some()).count() < self.max_kept)
+            .and_then(|file| file.try_clone().ok());
         if let Some(node) = self.nodes.get_mut(&id) {
             node.deleted = true;
             node.kept = kept;
@@ -557,6 +582,28 @@ impl Server {
             Some(Handle::File(file, ..)) => Ok(file),
             _ => Err(EBADF),
         }
+    }
+
+    /// Whether the guest may come to know one more file.
+    fn room_for_node(&self) -> std::result::Result<(), Errno> {
+        if self.nodes.len() >= self.max_nodes {
+            return Err(Errno(libc::ENOMEM));
+        }
+        Ok(())
+    }
+
+    /// Whether a listing of `length` entries may be held, in place of the one of the handle `replacing`.
+    fn room_for_listing(&self, replacing: Option<u64>, length: usize) -> std::result::Result<(), Errno> {
+        let held: usize = self
+            .handles
+            .iter()
+            .filter(|(&id, _)| Some(id) != replacing)
+            .map(|(_, h)| if let Handle::Dir(entries) = h { entries.len() } else { 0 })
+            .sum();
+        if held > 0 && held + length > self.max_listed {
+            return Err(Errno(libc::ENFILE));
+        }
+        Ok(())
     }
 
     /// Whether one more handle may be opened.
@@ -740,6 +787,7 @@ impl Server {
         // not taken from it.
         if offset == 0 && matches!(self.handles.get(&handle), Some(Handle::Dir(_))) {
             let fresh = self.entries(node)?;
+            self.room_for_listing(Some(handle), fresh.len())?;
             self.handles.insert(handle, Handle::Dir(fresh));
         }
         let Some(Handle::Dir(entries)) = self.handles.get(&handle) else { return Err(EBADF) };
@@ -897,6 +945,22 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Created, deleted and closed, but never forgotten: each would hold a descriptor of this process for good.
+    #[test]
+    fn deleted_files_do_not_use_up_the_descriptors() {
+        let dir = scratch("kept");
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        s.max_kept = 3;
+        for _ in 0..10 {
+            let (_, made) = ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), "t"));
+            let handle = le64(&made, 128);
+            assert_eq!(ask(&mut s, 10, ROOT, &named(Bytes::default(), "t")).0, 0);
+            assert_eq!(ask(&mut s, 18, ROOT, &Bytes::default().u64(handle).0).0, 0);
+        }
+        assert_eq!(s.nodes.values().filter(|n| n.kept.is_some()).count(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn open_files_are_open_again_after_a_suspend() {
         use crate::virtio::Persist;
@@ -1045,6 +1109,55 @@ mod tests {
         // Releasing one makes room.
         assert_eq!(ask(&mut s, 29, ROOT, &Bytes::default().u64(1).0).0, 0);
         assert_eq!(ask(&mut s, 27, ROOT, &[0; 8]).0, 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_guest_may_know_only_so_many_files() {
+        let dir = scratch("many-nodes");
+        for name in ["a", "b", "c"] {
+            std::fs::write(dir.join("share").join(name), name).unwrap();
+        }
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        s.max_nodes = 2;
+        let lookup = |s: &mut Server, name: &str| ask(s, 1, ROOT, &named(Bytes::default(), name));
+        let a = le64(&lookup(&mut s, "a").1, 0);
+        assert_eq!(lookup(&mut s, "b").0, 0);
+        assert_eq!(lookup(&mut s, "c").0, -libc::ENOMEM);
+        assert_eq!(lookup(&mut s, "a").0, 0, "what is known already can be looked up again");
+        assert_eq!(ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), "d")).0, -libc::ENOMEM);
+        assert_eq!(ask(&mut s, 9, ROOT, &named(Bytes::default().u32(0o755).u32(0), "e")).0, -libc::ENOMEM);
+        assert!(!dir.join("share/d").exists() && !dir.join("share/e").exists());
+        assert!(s.handles.is_empty());
+        // Forgetting one makes room.
+        ask_nothing(&mut s, 2, a, &Bytes::default().u64(2).0);
+        assert_eq!(lookup(&mut s, "c").0, 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn open_directories_hold_only_so_many_entries_between_them() {
+        let dir = scratch("listed");
+        for n in 0..8 {
+            std::fs::write(dir.join("share").join(n.to_string()), "").unwrap();
+        }
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        // Ten entries a listing, with `.` and `..`.
+        s.max_listed = 25;
+        let open = |s: &mut Server| ask(s, 27, ROOT, &[0; 8]);
+        let first = le64(&open(&mut s).1, 0);
+        assert_eq!(open(&mut s).0, 0);
+        assert_eq!(open(&mut s).0, -libc::ENFILE);
+        // Reading one again takes no more room than it had.
+        let read = Bytes::default().u64(first).u64(0).u32(4096).u32(0).0;
+        assert_eq!(ask(&mut s, 28, ROOT, &read).0, 0);
+        assert_eq!(ask(&mut s, 29, ROOT, &Bytes::default().u64(first).0).0, 0);
+        assert_eq!(open(&mut s).0, 0);
+        // A directory larger than all of it can still be listed, alone.
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        s.max_listed = 5;
+        assert_eq!(open(&mut s).0, 0);
+        assert_eq!(open(&mut s).0, -libc::ENFILE);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -197,6 +197,12 @@ fn close(output: &mut Option<(Queue, Format)>) {
     close_queue(output.take().map(|(queue, _)| queue));
 }
 
+/// The last of `command` and those waiting behind it: only that one still says what the guest wants. Opening a queue
+/// takes long, and the guest may start and stop a stream many times meanwhile, so none of those may stay waiting.
+fn latest(command: Command, waiting: &Receiver<Command>) -> Command {
+    waiting.try_iter().last().unwrap_or(command)
+}
+
 /// Open and close the output as streams come and go.
 fn run_output(ring: Arc<Ring>, commands: Receiver<Command>) {
     // The first time takes longer than any after it, so get it over with before the guest has anything to play.
@@ -208,7 +214,7 @@ fn run_output(ring: Arc<Ring>, commands: Receiver<Command>) {
             Some(_) => commands.recv_timeout(Duration::from_millis(100)),
             None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
-        match command {
+        match command.map(|command| latest(command, &commands)) {
             Ok(Command::Start(format)) => {
                 stopped = None;
                 if output.is_none_or(|(_, open_as)| open_as != format) {
@@ -315,8 +321,10 @@ pub fn spawn_capture(state: Arc<Mutex<State>>, commands: Receiver<Command>) {
                 Some(_) => commands.recv_timeout(Duration::from_millis(5)),
                 None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
-            match command {
+            match command.map(|command| latest(command, &commands)) {
                 Ok(Command::Start(format)) => {
+                    // A stop in between may have been passed over.
+                    close_queue(input.take());
                     ring.lock().unwrap().clear();
                     if !test {
                         input = listen(&ring, format);
@@ -364,5 +372,23 @@ fn close_queue(queue: Option<Queue>) {
     if let Some(queue) = queue {
         // SAFETY: made by `open` or `listen`, and disposed of once. Returns when the callback has stopped.
         unsafe { AudioQueueDispose(queue, 1) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starts_and_stops_do_not_wait_in_line() {
+        let (send, waiting) = channel();
+        let format = Format { rate: 44100, channels: 2 };
+        for _ in 0..1000 {
+            send.send(Command::Stop).unwrap();
+            send.send(Command::Start(format)).unwrap();
+        }
+        assert!(matches!(latest(Command::Stop, &waiting), Command::Start(f) if f == format));
+        assert!(waiting.try_recv().is_err());
+        assert!(matches!(latest(Command::Stop, &waiting), Command::Stop));
     }
 }

@@ -3,7 +3,8 @@
 use crate::pci::{PciConfig, PciFunction};
 use notvm_core::mem::GuestRam;
 use notvm_core::state::{Reader, Writer};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::collections::VecDeque;
+use std::sync::mpsc::{sync_channel, Receiver, RecvError, SyncSender};
 use std::sync::{Arc, Mutex};
 
 // BAR0 layout.
@@ -144,10 +145,54 @@ impl Shared {
 }
 
 /// What a device's thread is told.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Work {
     /// The guest has put something on this queue.
     Queue(usize),
     Reset,
+}
+
+/// The news a device's thread has yet to hear. The guest may ring without end while the thread is busy, so each
+/// thing waits once: there are never more than the queues and a reset.
+type Pending = Arc<Mutex<VecDeque<Work>>>;
+
+struct Kick {
+    pending: Pending,
+    wake: SyncSender<()>,
+}
+
+impl Kick {
+    fn send(&self, work: Work) {
+        let mut pending = self.pending.lock().unwrap();
+        match work {
+            // The queues are empty after it: rings from before have nothing to say.
+            Work::Reset => pending.clear(),
+            Work::Queue(_) if pending.contains(&work) => return,
+            Work::Queue(_) => {}
+        }
+        pending.push_back(work);
+        drop(pending);
+        // Full is as good as woken.
+        let _ = self.wake.try_send(());
+    }
+}
+
+/// What a device's thread waits on.
+pub struct Doorbell {
+    pending: Pending,
+    rung: Receiver<()>,
+}
+
+impl Doorbell {
+    /// The next thing to do, waiting for one. An error once the device is gone.
+    pub fn recv(&self) -> Result<Work, RecvError> {
+        loop {
+            if let Some(work) = self.pending.lock().unwrap().pop_front() {
+                return Ok(work);
+            }
+            self.rung.recv()?;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -186,7 +231,7 @@ pub struct VirtioPci {
     config: Vec<u8>,
     queues: usize,
     shared: Arc<Mutex<Shared>>,
-    kick: Sender<Work>,
+    kick: Kick,
     extra: Option<Arc<Mutex<dyn Persist>>>,
 }
 
@@ -197,7 +242,7 @@ impl VirtioPci {
         device: Device,
         ram: Arc<GuestRam>,
         line: Box<dyn Fn(bool) + Send>,
-    ) -> (VirtioPci, Arc<Mutex<Shared>>, Receiver<Work>) {
+    ) -> (VirtioPci, Arc<Mutex<Shared>>, Doorbell) {
         let mut cfg = PciConfig::new(0x1af4, device.pci_device, device.class, 0x17aa, 0x2315, 1);
         cfg.add_bar64(0, BAR_SIZE);
         // Vendor capabilities locate the virtio register blocks: (type, offset, length).
@@ -222,7 +267,10 @@ impl VirtioPci {
             frozen: false,
             generation: 0,
         }));
-        let (kick, doorbell) = channel();
+        let (wake, rung) = sync_channel(1);
+        let pending = Pending::default();
+        let doorbell = Doorbell { pending: pending.clone(), rung };
+        let kick = Kick { pending, wake };
         let pci = VirtioPci {
             cfg,
             regs: Regs::default(),
@@ -239,7 +287,7 @@ impl VirtioPci {
     /// Have the thread look at every queue.
     fn kick_all(&self) {
         (0..self.queues).for_each(|q| {
-            let _ = self.kick.send(Work::Queue(q));
+            self.kick.send(Work::Queue(q));
         });
     }
 
@@ -251,7 +299,7 @@ impl VirtioPci {
         (shared.line)(false);
         drop(shared);
         self.regs = Regs::default();
-        let _ = self.kick.send(Work::Reset);
+        self.kick.send(Work::Reset);
     }
 
     /// The common configuration block as bytes, so any access width reads correctly.
@@ -388,7 +436,7 @@ impl PciFunction for VirtioPci {
             NOTIFY..BAR_SIZE => {
                 let q = ((off - NOTIFY) / NOTIFY_MULTIPLIER as u64) as usize;
                 if q < self.queues {
-                    let _ = self.kick.send(Work::Queue(q));
+                    self.kick.send(Work::Queue(q));
                 }
             }
             _ => {}
@@ -467,6 +515,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rings_do_not_pile_up_while_a_thread_is_busy() {
+        let device = Device {
+            pci_device: 0x1045,
+            class: 0,
+            features: 0,
+            queues: 2,
+            max_request: 64,
+            config: Vec::new(),
+            extra: None,
+        };
+        let (mut pci, _shared, doorbell) = VirtioPci::new(device, Rng::new(1).ram(), Box::new(|_| {}));
+        for i in 0..1000 {
+            pci.bar_write(0, NOTIFY + (i % 3) * NOTIFY_MULTIPLIER as u64, 2, 0);
+        }
+        assert_eq!(*doorbell.pending.lock().unwrap(), [Work::Queue(0), Work::Queue(1)]);
+        for _ in 0..1000 {
+            pci.reset();
+            pci.bar_write(0, NOTIFY, 2, 0);
+        }
+        drop(pci);
+        assert_eq!(doorbell.recv(), Ok(Work::Reset));
+        assert_eq!(doorbell.recv(), Ok(Work::Queue(0)));
+        assert!(doorbell.recv().is_err());
     }
 
     #[test]

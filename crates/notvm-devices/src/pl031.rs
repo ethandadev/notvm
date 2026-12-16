@@ -147,4 +147,19 @@ mod tests {
         assert_eq!(r.read(0xfe0, 4), 0x31);
         assert_eq!(r.read(0xffc, 4), 0xb1);
     }
+
+    #[test]
+    fn survives_any_register() {
+        let mut rng = crate::fuzz::Rng::new(31);
+        for mut clock in [Pl031::new(), Pl031::showing_local_time()] {
+            for _ in 0..10_000 {
+                let (offset, size) = (rng.below(0x1100), 1 << rng.below(4));
+                if rng.below(2) == 0 {
+                    clock.write(offset, size, rng.value());
+                } else {
+                    clock.read(offset, size);
+                }
+            }
+        }
+    }
 }

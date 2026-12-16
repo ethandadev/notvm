@@ -3,7 +3,7 @@
 //! each endpoint in use has its own thread, and the controller's lock is not held while it waits.
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::Weak;
 
 /// The most one transfer descriptor may move.
@@ -58,7 +58,9 @@ pub trait HostDevice: Send + Sync {
 
 /// The thread of one endpoint.
 pub(super) struct Worker {
-    doorbell: Sender<()>,
+    /// Holds one ring: the thread takes every job there is when it hears one, and the guest may ring without end
+    /// while it waits on the device.
+    doorbell: SyncSender<()>,
     /// Moves when the endpoint is stopped or reset: what the thread is doing then no longer counts.
     epoch: Arc<AtomicU64>,
 }
@@ -114,13 +116,14 @@ impl Inner {
     pub(super) fn wake(&mut self, slot: usize, dci: usize) {
         let me = self.me.clone();
         let worker = self.workers.entry((slot, dci)).or_insert_with(|| {
-            let (doorbell, rung) = channel();
+            let (doorbell, rung) = sync_channel(1);
             let epoch = Arc::new(AtomicU64::new(0));
             let mine = epoch.clone();
             std::thread::spawn(move || run(me, rung, mine, slot, dci));
             Worker { doorbell, epoch }
         });
-        let _ = worker.doorbell.send(());
+        // Full is as good as rung.
+        let _ = worker.doorbell.try_send(());
     }
 
     /// Ring every endpoint of a host device: after a suspend nothing remembers that the guest is waiting on one, and
@@ -312,7 +315,8 @@ impl Inner {
                 TRB_EVDATA => {
                     if on_completion {
                         let code = if short { CC_SHORT } else { CC_SUCCESS };
-                        self.xfer_event(t.pointer(), code, since, dci, slot, true);
+                        // The length field has 24 bits, one too few for the largest transfer.
+                        self.xfer_event(t.pointer(), code, since.min(0xff_ffff), dci, slot, true);
                     }
                     since = 0;
                 }
@@ -372,5 +376,77 @@ fn run(inner: Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, slo
             };
             s.finish(slot, dci, job, outcome);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::TrySendError;
+
+    /// The thread of an endpoint may wait on its device for ever: rings meanwhile must not pile up.
+    #[test]
+    fn rings_do_not_pile_up_while_a_thread_is_busy() {
+        let inner = Arc::new(Mutex::new(Inner::new(Arc::new(GuestRam::new(0x4000_0000, 1 << 16)), Box::new(|_| {}))));
+        let mut s = inner.lock().unwrap();
+        s.me = Arc::downgrade(&inner);
+        // The controller is locked, so the thread gets no further than its first ring.
+        (0..1000).for_each(|_| s.wake(1, 2));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        s.wake(1, 2);
+        assert!(matches!(s.workers[&(1, 2)].doorbell.try_send(()), Err(TrySendError::Full(()))));
+    }
+
+    struct Idle;
+
+    impl HostDevice for Idle {
+        fn speed(&self) -> Speed {
+            Speed::High
+        }
+        fn control(&self, _: [u8; 8], _: &mut [u8]) -> Outcome {
+            Outcome::Stall
+        }
+        fn transfer(&self, _: u8, _: bool, _: &mut [u8], _: &dyn Fn() -> bool) -> Outcome {
+            Outcome::Stall
+        }
+    }
+
+    /// The most a transfer may move does not fit the event's length field: it must not spill into the completion code.
+    #[test]
+    fn the_largest_transfer_keeps_its_completion_code() {
+        let base = 0x4000_0000;
+        let ram = Arc::new(GuestRam::new(base, 1 << 20));
+        let (mut x, _input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        let [erst, events, data] = [base + 0x1000, base + 0x2000, base + 0x4000];
+        ram.write(erst, &events.to_le_bytes());
+        ram.write(erst + 8, &16u32.to_le_bytes());
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, events);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP, 4, 1);
+        let trb = |kind: u32, len: u32, flags: u32| Trb { addr: data, d: [data as u32, 0, len, kind << 10 | flags] };
+        let mut all = vec![trb(TRB_NORMAL, 0x1ffff, CHAIN); 128];
+        all.push(trb(TRB_NORMAL, 128, CHAIN));
+        all.push(trb(TRB_EVDATA, 0, INTERRUPT_ON_COMPLETION));
+        let job = Job {
+            device: Arc::new(Idle),
+            setup: None,
+            data: all[..129].to_vec(),
+            status: None,
+            all,
+            after: Ring::default(),
+            buffer: vec![0; MAX_TRANSFER],
+            endpoint: 0x81,
+            interrupt: false,
+        };
+        x.inner.lock().unwrap().finish(1, 3, job, Outcome::Done(MAX_TRANSFER));
+        let word = |a| {
+            let mut b = [0; 4];
+            ram.read(a, &mut b);
+            u32::from_le_bytes(b)
+        };
+        // Past the events of the ports.
+        let event = (0..16).map(|i| events + 16 * i).find(|&a| word(a + 12) >> 10 & 63 == EV_TRANSFER);
+        assert_eq!(word(event.expect("an event") + 8), CC_SUCCESS << 24 | 0xff_ffff);
     }
 }
