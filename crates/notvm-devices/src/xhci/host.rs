@@ -3,7 +3,7 @@
 //! each endpoint in use has its own thread, and the controller's lock is not held while it waits.
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::Weak;
 
 /// The most one transfer descriptor may move.
@@ -58,7 +58,9 @@ pub trait HostDevice: Send + Sync {
 
 /// The thread of one endpoint.
 pub(super) struct Worker {
-    doorbell: Sender<()>,
+    /// Holds one ring: the thread takes every job there is when it hears one, and the guest may ring without end
+    /// while it waits on the device.
+    doorbell: SyncSender<()>,
     /// Moves when the endpoint is stopped or reset: what the thread is doing then no longer counts.
     epoch: Arc<AtomicU64>,
 }
@@ -114,13 +116,14 @@ impl Inner {
     pub(super) fn wake(&mut self, slot: usize, dci: usize) {
         let me = self.me.clone();
         let worker = self.workers.entry((slot, dci)).or_insert_with(|| {
-            let (doorbell, rung) = channel();
+            let (doorbell, rung) = sync_channel(1);
             let epoch = Arc::new(AtomicU64::new(0));
             let mine = epoch.clone();
             std::thread::spawn(move || run(me, rung, mine, slot, dci));
             Worker { doorbell, epoch }
         });
-        let _ = worker.doorbell.send(());
+        // Full is as good as rung.
+        let _ = worker.doorbell.try_send(());
     }
 
     /// Ring every endpoint of a host device: after a suspend nothing remembers that the guest is waiting on one, and
@@ -372,5 +375,24 @@ fn run(inner: Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, slo
             };
             s.finish(slot, dci, job, outcome);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::TrySendError;
+
+    /// The thread of an endpoint may wait on its device for ever: rings meanwhile must not pile up.
+    #[test]
+    fn rings_do_not_pile_up_while_a_thread_is_busy() {
+        let inner = Arc::new(Mutex::new(Inner::new(Arc::new(GuestRam::new(0x4000_0000, 1 << 16)), Box::new(|_| {}))));
+        let mut s = inner.lock().unwrap();
+        s.me = Arc::downgrade(&inner);
+        // The controller is locked, so the thread gets no further than its first ring.
+        (0..1000).for_each(|_| s.wake(1, 2));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        s.wake(1, 2);
+        assert!(matches!(s.workers[&(1, 2)].doorbell.try_send(()), Err(TrySendError::Full(()))));
     }
 }
