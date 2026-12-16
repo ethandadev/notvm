@@ -27,8 +27,11 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
   (`NOTVM_VULKAN=1`, "Vulkan" in the app). Experimental; not yet tried on a Mac that never had Homebrew ([vulkan-plan.md](vulkan-plan.md))
 - [x] Measured with real programs in the lab VM (December 16, [benchmarks.md](benchmarks.md)): glmark2 505 (llvmpipe) against
   1194 (virgl); vkmark 493 (lavapipe) against 947 (Venus); SuperTuxKart 89 against 119 FPS; 0 A.D. 7 against 52 FPS
-- [ ] `--3d`: the third SuperTuxKart launch in one boot hangs the GPU for every OpenGL client until a reboot
-  ([benchmarks.md](benchmarks.md)); 0 A.D.'s Vulkan backend fails on Venus with `VK_ERROR_OUT_OF_DEVICE_MEMORY`
+- [x] `--3d`: the hang on a later SuperTuxKart launch (two-byte ring indices copied a byte at a time) and the draws lost to a
+  uniform buffer directive Apple's compiler rejects are fixed ([benchmarks.md](benchmarks.md)). The hang was intermittent:
+  eight launches in one boot ran clean after the fix
+- [ ] `--3d`: SuperTuxKart still logs skipped texture copies, a virglrenderer limit without `GL_ARB_copy_image`
+- [ ] 0 A.D.'s Vulkan backend fails on Venus with `VK_ERROR_OUT_OF_DEVICE_MEMORY`
 - [ ] Direct3D on a Linux guest: DXVK 3.2.1 rejects Venus's device (no `geometryShader`, no `fillModeNonSolid`, which the Mac's
   own KosmicKrisp lacks too), VKD3D-Proton 3.2 needs `VK_EXT_transform_feedback`. A DXVK patched to drop the two checks
   rendered a D3D9 and a D3D11 sample on Venus ([directx-on-linux.md](directx-on-linux.md))
