@@ -24,6 +24,9 @@ pub const fn low_ram_size(total: usize) -> usize {
 pub const GIC_DIST_BASE: u64 = 0x2_0000_0000;
 pub const GIC_REDIST_BASE: u64 = 0x2_0010_0000;
 pub const UART_BASE: u64 = 0x2_0100_0000;
+/// Each processor's redistributor is 128 KiB, one after another from [`GIC_REDIST_BASE`]; more than this many would
+/// run into the UART.
+pub const MAX_CPUS: u32 = ((UART_BASE - GIC_REDIST_BASE) / 0x2_0000) as u32;
 /// The GIC's message frame (GICv2m registers): a device writes an interrupt number here to raise it (MSI).
 pub const GIC_MSI_BASE: u64 = 0x2_0400_0000;
 /// The interrupts set aside for messages, clear of the wired ones below.
