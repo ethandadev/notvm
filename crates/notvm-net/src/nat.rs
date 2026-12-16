@@ -225,6 +225,18 @@ const MAX_IN_FLIGHT: u32 = 512 << 10;
 /// The most of one connection's upload held while the host has yet to take it. More than the guest's window.
 const UPLOAD_HELD: usize = 2 << 20;
 
+/// What a piece of an upload counts for against [`UPLOAD_HELD`] at the least. Each costs more than its bytes to keep,
+/// and a guest may send them one byte at a time.
+const UPLOAD_LEAST: usize = 512;
+
+fn upload_cost(length: usize) -> usize {
+    if length == 0 {
+        0
+    } else {
+        length.max(UPLOAD_LEAST)
+    }
+}
+
 /// The window scale a SYN offers, from its options.
 fn offered_scale(mut options: &[u8]) -> Option<u8> {
     while let [kind, rest @ ..] = options {
@@ -1047,7 +1059,7 @@ impl Nat {
         }
         let mut need_ack = !payload.is_empty();
         let held = flow.queued.load(Ordering::Acquire);
-        if in_order && held > 0 && held + data.len() > UPLOAD_HELD {
+        if in_order && held > 0 && held + upload_cost(data.len()) > UPLOAD_HELD {
             // No room: it is as if this had not arrived, and the guest will send it again. An acknowledgement of what
             // came before, repeated for every segment, would make it send all the faster.
             (data, in_order, need_ack) = (&[], false, false);
@@ -1093,7 +1105,7 @@ impl Nat {
             }
             *slot = Some(queue);
         }
-        flow.queued.fetch_add(upload.data.len(), Ordering::AcqRel);
+        flow.queued.fetch_add(upload_cost(upload.data.len()), Ordering::AcqRel);
         if let Some(queue) = slot.as_ref() {
             let _ = queue.send(upload);
         }
@@ -1117,7 +1129,7 @@ impl Nat {
                 // The bytes are lost: the guest has to hear that the connection is broken, not that all is well.
                 return self.abort(&key, seq, g_next);
             }
-            queued.fetch_sub(data.len(), Ordering::AcqRel);
+            queued.fetch_sub(upload_cost(data.len()), Ordering::AcqRel);
             if fin {
                 if let Some(w) = &stream {
                     let _ = w.shutdown(Shutdown::Write);
@@ -1897,6 +1909,40 @@ mod tests {
             let options = rng.some(48);
             assert!(offered_scale(&options).is_none_or(|shift| shift <= 14));
         }
+    }
+
+    /// A connection to the gateway as if it were open, with what the guest sends left for the test to take.
+    fn connection(nat: &Nat) -> Receiver<Upload> {
+        let st = TcpState {
+            g_next: 1,
+            our_seq: 1,
+            acked: 1,
+            win: 65535,
+            shift: 0,
+            connected: true,
+            inbound: false,
+            fin_sent: false,
+            fin_rcvd: false,
+            closed: false,
+        };
+        let flow = Flow::new(st, None);
+        let (queue, uploads) = std::sync::mpsc::channel();
+        *flow.upload.lock().unwrap() = Some(queue);
+        nat.0.tcp.lock().unwrap().insert((40000, GW_IP.into(), 80, GUEST_IP.into()), flow);
+        uploads
+    }
+
+    /// While the host takes nothing, what the guest sends a byte at a time is held to a number of pieces too.
+    #[test]
+    fn tiny_segments_do_not_pile_up() {
+        // Room for an acknowledgement of each segment past the limit, which arrives out of order.
+        let (tx, _rx) = sync_channel(10_000);
+        let nat = Nat::new(tx);
+        let uploads = connection(&nat);
+        for seq in 1..=10_000 {
+            nat.handle(&tcp_from_guest(GW_IP, 80, seq, 1, TCP_ACK, b"x"));
+        }
+        assert_eq!(uploads.try_iter().count(), UPLOAD_HELD / UPLOAD_LEAST);
     }
 
     #[test]
