@@ -54,6 +54,14 @@ On copies of the Arch Linux ARM disks, on an M3 Max with macOS 26:
   the program still drawing, menus and typing working.
 - The same with the Vulkan switch on and no Vulkan program running.
 
+- The Debian lab machine (December 16): with a desktop and with `--stealth`, two suspends in a row each, and once
+  with 20 processors on a 14-core M3 Max. A loop left running carried on, every processor ran a program afterwards,
+  and the kernel logged nothing. A forwarded port did not answer for about 25 seconds after a resume, which is fixed.
+
+The guest's clock does not count the time it was suspended. Nothing tells the guest it was, so it does not read the
+clock chip again, and it stays behind until it sets its time from the network (not yet seen to have happened 4 s after
+a resume).
+
 Not tested yet: a signed-in Windows desktop, playing sound across a suspend, a shared folder or virtual USB drive in a
 running guest, refusing a running Vulkan program, and the app's buttons by hand.
 

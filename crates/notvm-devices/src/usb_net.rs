@@ -126,7 +126,7 @@ impl UsbNet {
         let down = Down { frames, held: None };
         let control = Control { ntb_in: NTB_MAX, notices: VecDeque::new() };
         let (down, control, sequence) = (Mutex::new(down), Mutex::new(control), AtomicU16::new(0));
-        UsbNet { nat: Nat::new(tx), mac, down, control, sequence }
+        UsbNet { nat: Nat::new(tx, mac), mac, down, control, sequence }
     }
 
     /// The network behind the adapter, to forward ports or record traffic.

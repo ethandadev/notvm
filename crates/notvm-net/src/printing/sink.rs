@@ -211,7 +211,9 @@ impl Choice {
                 None
             }
         };
-        Choice::new(mac, Box::new(Saver::new(Saver::folder_for(machine), true)), default_on)
+        // `NOTVM_PREVIEW=0` saves without opening anything, for trying this out with no window on the screen.
+        let open = std::env::var_os("NOTVM_PREVIEW").is_none_or(|v| v != "0");
+        Choice::new(mac, Box::new(Saver::new(Saver::folder_for(machine), open)), default_on)
     }
 }
 

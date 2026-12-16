@@ -72,12 +72,22 @@ mod pictures {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     use std::ffi::CString;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     #[link(name = "AppKit", kind = "framework")]
     unsafe extern "C" {}
 
     /// NSBitmapImageFileTypePNG.
     const PNG: usize = 4;
+
+    /// AppKit's pasteboard is not to be used from two threads at once: it takes the process down. Every request from
+    /// the guest has a thread of its own, so each function here that reaches it holds this while it does.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    fn alone() -> MutexGuard<'static, ()> {
+        // It guards nothing of ours that a panic could leave half done.
+        ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     fn string(text: &str) -> *mut AnyObject {
         let text = CString::new(text).unwrap_or_default();
@@ -109,6 +119,7 @@ mod pictures {
     }
 
     pub fn change() -> i64 {
+        let _alone = alone();
         // SAFETY: a property of the pasteboard.
         autoreleasepool(|_| unsafe { msg_send![board(), changeCount] })
     }
@@ -140,13 +151,20 @@ mod pictures {
     }
 
     /// Whether what is on the pasteboard is marked as not to be kept or shown around.
-    pub fn concealed() -> bool {
+    #[cfg(test)]
+    pub(super) fn concealed() -> bool {
+        let _alone = alone();
+        marked_secret()
+    }
+
+    fn marked_secret() -> bool {
         super::is_concealed(&types())
     }
 
     /// The text on the pasteboard, unless something marked it as secret.
     pub fn text() -> Option<Vec<u8>> {
-        if concealed() {
+        let _alone = alone();
+        if marked_secret() {
             return None;
         }
         autoreleasepool(|_| {
@@ -169,6 +187,7 @@ mod pictures {
     /// Add `bytes` of type `kind` to what is on the pasteboard.
     #[cfg(test)]
     pub(super) fn add(kind: &str, bytes: &[u8]) {
+        let _alone = alone();
         autoreleasepool(|_| {
             // SAFETY: as in `set`.
             unsafe {
@@ -179,7 +198,8 @@ mod pictures {
     }
 
     pub fn image() -> Option<Vec<u8>> {
-        if concealed() {
+        let _alone = alone();
+        if marked_secret() {
             return None;
         }
         autoreleasepool(|_| {
@@ -211,6 +231,7 @@ mod pictures {
 
     /// Copy `bytes` as the one thing on the pasteboard, of type `kind`, and say what the count is now.
     pub(super) fn set(kind: &str, png: &[u8]) -> i64 {
+        let _alone = alone();
         autoreleasepool(|_| {
             let board = board();
             // SAFETY: the bytes live through the call, which copies them; then pasteboard calls.
@@ -931,6 +952,29 @@ mod tests {
         assert_eq!(Pasteboard.get(), b"plain again");
     }
 
+    /// Every request has its own thread, and a guest's script makes several at once: they must not reach AppKit at
+    /// the same moment, which takes the process down. Run with `--ignored`, as the other pasteboard tests are.
+    #[test]
+    #[ignore]
+    fn the_macs_pasteboard_bears_many_threads_at_once() {
+        // SAFETY: no other test reads this variable, and this one runs on its own.
+        unsafe { std::env::set_var("NOTVM_PBOARD", format!("notvm-test-threads-{}", std::process::id())) };
+        std::thread::scope(|threads| {
+            for number in 0..8 {
+                threads.spawn(move || {
+                    for round in 0..500 {
+                        match (number + round) % 4 {
+                            0 => Pasteboard.set(b"text"),
+                            1 => drop(Pasteboard.get()),
+                            2 => drop(Pasteboard.image()),
+                            _ => drop(Pasteboard.change()),
+                        }
+                    }
+                });
+            }
+        });
+    }
+
     #[test]
     fn a_change_of_the_clipboard_is_waited_for_and_told_at_once() {
         let kept = Kept::default();
@@ -1075,9 +1119,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let kept = Kept::default();
         kept.set(b"from the Mac");
-        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(kept.clone()), std::env::temp_dir()).unwrap();
-        helper.admit_everyone();
         let (dir, script) = scripts::scratch("run", scripts::LINUX, "helper.sh");
+        let from_guest = dir.join("from guest");
+        fs::create_dir_all(&from_guest).unwrap();
+        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(kept.clone()), from_guest.clone()).unwrap();
+        helper.admit_everyone();
         let (bin, clip) = (dir.join("bin"), dir.join("clipboard"));
         fs::create_dir_all(&bin).unwrap();
         // `curl` that finds the gateway where this server is, and a stand-in for xclip.
@@ -1089,6 +1135,15 @@ mod tests {
                     helper.address().port()
                 ),
             ),
+            // No folders set up: the real one then answers with the home folder. And GNU's `stat`, which a Mac's is not.
+            ("xdg-user-dir", "#!/bin/sh\nprintf '%s\\n' \"$HOME\"\n".to_string()),
+            ("stat", "#!/bin/sh\necho 0\n".to_string()),
+            // A desktop that shows one notification and then stays quiet.
+            (
+                "dbus-monitor",
+                "#!/bin/sh\necho $$ >\"$FAKE_MONITOR\"\necho 'method call member=Notify'\nfor word in app icon Update 'Three packages'; do printf '   string \"%s\"\\n' \"$word\"; done\nexec sleep 60\n"
+                    .to_string(),
+            ),
             (
                 "xclip",
                 "#!/bin/sh\ncase \" $* \" in\n*\" -i \"*) cat >\"$FAKE_CLIPBOARD\" ;;\n*TARGETS*) exit 1 ;;\n*) cat \"$FAKE_CLIPBOARD\" 2>/dev/null ;;\nesac\n"
@@ -1099,7 +1154,18 @@ mod tests {
             fs::write(bin.join(name), text).unwrap();
             fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let mut child = Command::new("/bin/sh")
+        /// Stops the helper however the test ends: one that failed would otherwise leave it running.
+        struct Stopped(std::process::Child);
+        impl Drop for Stopped {
+            fn drop(&mut self) {
+                if matches!(self.0.try_wait(), Ok(None)) {
+                    // SAFETY: a signal to the child, which is ours and has not been waited for.
+                    unsafe { libc::kill(self.0.id() as i32, libc::SIGTERM) };
+                    let _ = self.0.wait();
+                }
+            }
+        }
+        let child = Command::new("/bin/sh")
             .arg(&script)
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("HOME", dir.join("home"))
@@ -1108,11 +1174,13 @@ mod tests {
             .env("FAKE_CLIPBOARD", &clip)
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("XDG_RUNTIME_DIR")
-            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+            .env("FAKE_MONITOR", dir.join("monitor"))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        let mut child = Stopped(child);
         let until = |what: &str, done: &dyn Fn() -> bool| {
             for _ in 0..200 {
                 if done() {
@@ -1132,14 +1200,38 @@ mod tests {
         // And a copy in the guest reaches the Mac.
         fs::write(&clip, "typed in the guest").unwrap();
         until("the guest's text reaches the Mac", &|| kept.get() == b"typed in the guest");
+        // A file and a folder given to the guest arrive in its Downloads, names with spaces as they are.
+        fs::create_dir_all(dir.join("a folder")).unwrap();
+        fs::write(dir.join("a folder/inner.txt"), "inner").unwrap();
+        fs::write(dir.join("dropped file.txt"), "dropped").unwrap();
+        helper.give(&dir.join("dropped file.txt")).unwrap();
+        helper.give(&dir.join("a folder")).unwrap();
+        let downloads = dir.join("home/Downloads");
+        until("the dropped file arrives", &|| {
+            fs::read_to_string(downloads.join("dropped file.txt")).is_ok_and(|t| t == "dropped")
+        });
+        until("the dropped folder arrives", &|| {
+            fs::read_to_string(downloads.join("a folder/inner.txt")).is_ok_and(|t| t == "inner")
+        });
+        // And one put in the "To Mac" folder comes to the Mac.
+        fs::write(dir.join("home/Desktop/To Mac/for the Mac.txt"), "sent").unwrap();
+        until("the guest's file reaches the Mac", &|| {
+            fs::read_to_string(from_guest.join("for the Mac.txt")).is_ok_and(|t| t == "sent")
+        });
+        until("the guest's notification shows on the Mac", &|| {
+            kept.1.lock().unwrap().contains(&("Update".to_string(), "Three packages".to_string()))
+        });
+        let monitor: i32 = fs::read_to_string(dir.join("monitor")).unwrap().trim().parse().unwrap();
         // The helper that is running keeps a second from running, and stops when it is told to.
         let second = Command::new("/bin/sh").arg(&script).env("HOME", dir.join("home")).env("TMPDIR", &dir).output();
         assert!(scripts::said(&second.unwrap()).contains("already running"));
         // SAFETY: a signal to the child, which is ours.
-        unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
-        let ended = child.wait().unwrap();
+        unsafe { libc::kill(child.0.id() as i32, libc::SIGTERM) };
+        let ended = child.0.wait().unwrap();
         assert!(ended.success(), "{ended:?}");
         assert!(!dir.join(format!("notvm-helper-{}", unsafe { libc::getuid() })).exists(), "the lock is released");
+        // SAFETY: signal 0 only asks whether the process is there.
+        until("what watched the notifications stops too", &|| unsafe { libc::kill(monitor, 0) } != 0);
         fs::remove_dir_all(&dir).unwrap();
     }
 

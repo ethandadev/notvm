@@ -227,7 +227,7 @@ fn the_guest_reaches_it_on_the_gateway() {
     use crate::pkt::*;
     let (printing, _) = server(false);
     let (tx, frames) = std::sync::mpsc::sync_channel(256);
-    let nat = Nat::new(tx);
+    let nat = Nat::new(tx, [2; 6]);
     nat.printing(printing);
     let segment = |seq: u32, ack: u32, flags: u8, data: &[u8]| {
         let tcp = tcp_segment(GUEST_IP, GW_IP, 40000, PORT, seq, ack, flags, 65535, &[], data);

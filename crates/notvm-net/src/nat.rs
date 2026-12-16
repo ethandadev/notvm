@@ -338,9 +338,14 @@ impl Lan {
 }
 
 impl Nat {
-    /// `tx` receives Ethernet frames destined for the guest.
-    pub fn new(tx: SyncSender<Vec<u8>>) -> Nat {
-        Nat::with_caps(tx, CAPS)
+    /// `tx` receives Ethernet frames destined for the guest, whose adapter has the address `guest_mac`.
+    ///
+    /// The address is learned again from every frame the guest sends, but a resumed guest may send none for a long
+    /// while, and a connection forwarded to it meanwhile must be addressed to it: TCP ignores what is broadcast.
+    pub fn new(tx: SyncSender<Vec<u8>>, guest_mac: [u8; 6]) -> Nat {
+        let nat = Nat::with_caps(tx, CAPS);
+        *nat.0.guest_mac.lock().unwrap() = guest_mac;
+        nat
     }
 
     fn with_caps(tx: SyncSender<Vec<u8>>, caps: Caps) -> Nat {
@@ -1589,7 +1594,7 @@ mod tests {
     /// As it is made: the gateway is not the Mac's loopback.
     fn setup_closed() -> (Nat, Receiver<Vec<u8>>) {
         let (tx, rx) = sync_channel(256);
-        (Nat::new(tx), rx)
+        (Nat::new(tx, GMAC), rx)
     }
 
     fn guest_ip_frame(dst: Ipv4Addr, proto: u8, l4: &[u8]) -> Vec<u8> {
@@ -1698,6 +1703,15 @@ mod tests {
     fn reply_from_guest(host_port: u16, seq: u32, ack: u32, flags: u8, win: u16, payload: &[u8]) -> Vec<u8> {
         let seg = tcp_segment(GUEST_IP, GW_IP, 22, host_port, seq, ack, flags, win, &[], payload);
         guest_ip_frame(GW_IP, PROTO_TCP, &seg)
+    }
+
+    #[test]
+    fn a_guest_that_has_said_nothing_is_still_spoken_to_by_name() {
+        let (nat, rx) = setup();
+        let port = nat.forward(0, 22).unwrap();
+        let _client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let frame = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(frame[..6], GMAC, "the SYN goes to the adapter, not to everyone");
     }
 
     #[test]
@@ -2004,7 +2018,7 @@ mod tests {
     fn tiny_segments_do_not_pile_up() {
         // Room for an acknowledgement of each segment past the limit, which arrives out of order.
         let (tx, _rx) = sync_channel(10_000);
-        let nat = Nat::new(tx);
+        let nat = Nat::new(tx, GMAC);
         let uploads = connection(&nat);
         for seq in 1..=10_000 {
             nat.handle(&tcp_from_guest(GW_IP, 80, seq, 1, TCP_ACK, b"x"));
@@ -2144,7 +2158,7 @@ mod tests {
     #[test]
     fn taking_a_frame_from_the_guest_never_waits_for_the_guest() {
         let (tx, rx) = sync_channel(1);
-        let nat = Nat::new(tx);
+        let nat = Nat::new(tx, GMAC);
         let mut arp = [0u8; 42];
         arp[12..14].copy_from_slice(&ETH_ARP.to_be_bytes());
         arp[20..22].copy_from_slice(&1u16.to_be_bytes());

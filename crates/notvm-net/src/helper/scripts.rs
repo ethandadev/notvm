@@ -234,6 +234,22 @@ fn no_printer_is_added_where_the_mac_offers_none_and_none_of_the_users_is_remove
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// Debian keeps lpadmin in /usr/sbin, which the desktop's PATH leaves out. A Mac keeps it there too: with a printer
+/// of that name said to be here, the script gets as far as leaving it alone only if it found lpadmin, and calls none.
+#[test]
+fn lpadmin_is_found_outside_the_users_path() {
+    if !Path::new("/usr/sbin/lpadmin").exists() {
+        return;
+    }
+    let (dir, path) = scratch("sbin", LINUX, "helper.sh");
+    let bin = fake_tools(&dir, true);
+    fs::remove_file(bin.join("lpadmin")).unwrap();
+    fs::write(bin.join("lpstat"), "#!/bin/sh\nexit 0\n").unwrap();
+    let out = sh_with(&dir, &path, &bin, &["install", "--no-start"]);
+    assert!(said(&out).contains("already here"), "{}", said(&out));
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn the_windows_script_says_what_it_adds_and_where() {
     let text = WINDOWS;

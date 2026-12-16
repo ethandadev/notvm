@@ -137,7 +137,9 @@ What a guest can time, and what notvm does about it:
   machine that has just started reads roughly how long the Mac has been up. With `--stealth` it now starts at zero.
   Without, it is left as it was. This is safe only because every read of the physical counter comes to notvm, which
   answers it from the same offset: a guest that could read the Mac's counter past the offset would see the two differ,
-  which only a hypervisor causes.
+  which only a hypervisor causes. Linux booted and suspended with and without it shows no clock or timer complaint;
+  4 s of uptime into a `--stealth` boot the counter read about 10 s (the firmware's time is in it), against more
+  than a day without.
 - **The physical counter.** Hypervisor.framework sends every read of it out to notvm (1,000,000 of 1,000,000 on an M3
   Max with macOS 26.6). notvm used to answer zero, a clock that never runs; it now gives what the virtual counter
   reads. Such a read takes about 740 ns, against 0.4 ns for the virtual counter, where a real machine reads both as
