@@ -68,8 +68,7 @@ fn value(input: Option<Retained<AnyObject>>) -> f32 {
 /// What the first controller with two sticks holds, if one is connected.
 fn read() -> Option<Raw> {
     autoreleasepool(|_| {
-        // SAFETY: the classes and properties are GameController's, asked for as declared there; each object is
-        // checked for before it is used.
+        // SAFETY: the class and properties are GameController's, asked for as declared there.
         unsafe {
             let all: Retained<AnyObject> = msg_send![class!(GCController), controllers];
             let count: usize = msg_send![&*all, count];
@@ -77,46 +76,54 @@ fn read() -> Option<Raw> {
                 let controller: Retained<AnyObject> = msg_send![&*all, objectAtIndex: i];
                 get!(controller, extendedGamepad)
             })?;
-            let mut raw = Raw::default();
-            for (button, bit) in [
-                (get!(gamepad, buttonA), pad::A),
-                (get!(gamepad, buttonB), pad::B),
-                (get!(gamepad, buttonX), pad::X),
-                (get!(gamepad, buttonY), pad::Y),
-                (get!(gamepad, leftShoulder), pad::LB),
-                (get!(gamepad, rightShoulder), pad::RB),
-                (get!(gamepad, buttonOptions), pad::BACK),
-                (get!(gamepad, buttonMenu), pad::START),
-                (get!(gamepad, buttonHome), pad::GUIDE),
-                (get!(gamepad, leftThumbstickButton), pad::L3),
-                (get!(gamepad, rightThumbstickButton), pad::R3),
-            ] {
-                if pressed(button) {
-                    raw.buttons |= bit;
-                }
-            }
-            if let Some(dpad) = get!(gamepad, dpad) {
-                for (button, bit) in [
-                    (get!(dpad, up), pad::UP),
-                    (get!(dpad, right), pad::RIGHT),
-                    (get!(dpad, down), pad::DOWN),
-                    (get!(dpad, left), pad::LEFT),
-                ] {
-                    if pressed(button) {
-                        raw.dpad |= bit;
-                    }
-                }
-            }
-            let stick = |stick: Option<Retained<AnyObject>>| match stick {
-                Some(s) => (value(get!(s, xAxis)), value(get!(s, yAxis))),
-                None => (0.0, 0.0),
-            };
-            raw.left = stick(get!(gamepad, leftThumbstick));
-            raw.right = stick(get!(gamepad, rightThumbstick));
-            raw.triggers = (value(get!(gamepad, leftTrigger)), value(get!(gamepad, rightTrigger)));
-            Some(raw)
+            Some(elements(&gamepad))
         }
     })
+}
+
+/// What a `GCExtendedGamepad` says is held.
+///
+/// # Safety
+/// `gamepad` must be one.
+unsafe fn elements(gamepad: &AnyObject) -> Raw {
+    let mut raw = Raw::default();
+    for (button, bit) in [
+        (get!(gamepad, buttonA), pad::A),
+        (get!(gamepad, buttonB), pad::B),
+        (get!(gamepad, buttonX), pad::X),
+        (get!(gamepad, buttonY), pad::Y),
+        (get!(gamepad, leftShoulder), pad::LB),
+        (get!(gamepad, rightShoulder), pad::RB),
+        (get!(gamepad, buttonOptions), pad::BACK),
+        (get!(gamepad, buttonMenu), pad::START),
+        (get!(gamepad, buttonHome), pad::GUIDE),
+        (get!(gamepad, leftThumbstickButton), pad::L3),
+        (get!(gamepad, rightThumbstickButton), pad::R3),
+    ] {
+        if pressed(button) {
+            raw.buttons |= bit;
+        }
+    }
+    if let Some(dpad) = get!(gamepad, dpad) {
+        for (button, bit) in [
+            (get!(dpad, up), pad::UP),
+            (get!(dpad, right), pad::RIGHT),
+            (get!(dpad, down), pad::DOWN),
+            (get!(dpad, left), pad::LEFT),
+        ] {
+            if pressed(button) {
+                raw.dpad |= bit;
+            }
+        }
+    }
+    let stick = |stick: Option<Retained<AnyObject>>| match stick {
+        Some(s) => (value(get!(s, xAxis)), value(get!(s, yAxis))),
+        None => (0.0, 0.0),
+    };
+    raw.left = stick(get!(gamepad, leftThumbstick));
+    raw.right = stick(get!(gamepad, rightThumbstick));
+    raw.triggers = (value(get!(gamepad, leftTrigger)), value(get!(gamepad, rightTrigger)));
+    raw
 }
 
 /// Give `send` what the Mac's controller holds, whenever that changes, until the process ends. While `focused` is off,
@@ -144,6 +151,32 @@ pub fn watch(focused: Arc<AtomicBool>, send: impl Fn(PadState) + Send + 'static)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Against the framework's own classes: a controller made in software, which needs no hardware.
+    #[test]
+    fn a_controller_is_read_as_the_framework_has_it() {
+        autoreleasepool(|_| {
+            // SAFETY: GameController's methods, with the types it declares for them.
+            unsafe {
+                let made: Retained<AnyObject> = msg_send![class!(GCController), controllerWithExtendedGamepad];
+                let gamepad = get!(made, extendedGamepad).expect("an extended gamepad");
+                assert_eq!(state(elements(&gamepad)), PadState::default());
+                for name in [get!(gamepad, buttonA), get!(gamepad, rightShoulder), get!(gamepad, leftTrigger)] {
+                    let _: () = msg_send![&*name.expect("a button"), setValue: 1.0f32];
+                }
+                let stick = get!(gamepad, leftThumbstick).expect("a stick");
+                let _: () = msg_send![&*stick, setValueForXAxis: 1.0f32, yAxis: 0.0f32];
+                let dpad = get!(gamepad, dpad).expect("a direction pad");
+                let _: () = msg_send![&*dpad, setValueForXAxis: 0.0f32, yAxis: 1.0f32];
+                let held = state(elements(&gamepad));
+                assert_eq!(held.buttons, pad::A | pad::RB | pad::LT);
+                assert_eq!(held.dpad, pad::UP);
+                assert_eq!((held.left, held.triggers), ((32767, 0), (255, 0)));
+            }
+        });
+        // Whatever is plugged in, or nothing.
+        let _ = read();
+    }
 
     #[test]
     fn a_controllers_values_become_a_report() {
