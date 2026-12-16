@@ -24,6 +24,9 @@ const MAX_NODES: usize = 1 << 21;
 /// The most deleted files held open for the guest, beside its handles. Each is a descriptor of this process, and stays
 /// for as long as the guest knows the file, which may be long after it has closed it.
 const MAX_KEPT: usize = MAX_HANDLES;
+/// The most directory entries held for the guest between all the directories it has open. One directory alone may
+/// hold more.
+const MAX_LISTED: usize = 1 << 20;
 /// The guest user and group that the shared files appear to belong to: the first ordinary one of a Linux system.
 const GUEST_ID: u32 = 1000;
 /// How long the guest may go on believing what it was told, in seconds. The Mac changes files too.
@@ -207,6 +210,7 @@ pub struct Server {
     pub(super) next_handle: u64,
     max_nodes: usize,
     max_kept: usize,
+    max_listed: usize,
 }
 
 impl Server {
@@ -223,6 +227,7 @@ impl Server {
             next_handle: 1,
             max_nodes: MAX_NODES,
             max_kept: MAX_KEPT,
+            max_listed: MAX_LISTED,
         })
     }
 
@@ -380,6 +385,7 @@ impl Server {
             27 => {
                 self.room_for_handle()?;
                 let entries = self.entries(node)?;
+                self.room_for_listing(None, entries.len())?;
                 Ok(self.opened(Handle::Dir(entries)))
             }
             28 => self.readdir(node, le64(body, 0), le64(body, 8), (le32(body, 16) as usize).min(room)),
@@ -586,6 +592,20 @@ impl Server {
         Ok(())
     }
 
+    /// Whether a listing of `length` entries may be held, in place of the one of the handle `replacing`.
+    fn room_for_listing(&self, replacing: Option<u64>, length: usize) -> std::result::Result<(), Errno> {
+        let held: usize = self
+            .handles
+            .iter()
+            .filter(|(&id, _)| Some(id) != replacing)
+            .map(|(_, h)| if let Handle::Dir(entries) = h { entries.len() } else { 0 })
+            .sum();
+        if held > 0 && held + length > self.max_listed {
+            return Err(Errno(libc::ENFILE));
+        }
+        Ok(())
+    }
+
     /// Whether one more handle may be opened.
     fn room_for_handle(&self) -> std::result::Result<(), Errno> {
         if self.handles.len() >= MAX_HANDLES {
@@ -767,6 +787,7 @@ impl Server {
         // not taken from it.
         if offset == 0 && matches!(self.handles.get(&handle), Some(Handle::Dir(_))) {
             let fresh = self.entries(node)?;
+            self.room_for_listing(Some(handle), fresh.len())?;
             self.handles.insert(handle, Handle::Dir(fresh));
         }
         let Some(Handle::Dir(entries)) = self.handles.get(&handle) else { return Err(EBADF) };
@@ -1111,6 +1132,32 @@ mod tests {
         // Forgetting one makes room.
         ask_nothing(&mut s, 2, a, &Bytes::default().u64(2).0);
         assert_eq!(lookup(&mut s, "c").0, 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn open_directories_hold_only_so_many_entries_between_them() {
+        let dir = scratch("listed");
+        for n in 0..8 {
+            std::fs::write(dir.join("share").join(n.to_string()), "").unwrap();
+        }
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        // Ten entries a listing, with `.` and `..`.
+        s.max_listed = 25;
+        let open = |s: &mut Server| ask(s, 27, ROOT, &[0; 8]);
+        let first = le64(&open(&mut s).1, 0);
+        assert_eq!(open(&mut s).0, 0);
+        assert_eq!(open(&mut s).0, -libc::ENFILE);
+        // Reading one again takes no more room than it had.
+        let read = Bytes::default().u64(first).u64(0).u32(4096).u32(0).0;
+        assert_eq!(ask(&mut s, 28, ROOT, &read).0, 0);
+        assert_eq!(ask(&mut s, 29, ROOT, &Bytes::default().u64(first).0).0, 0);
+        assert_eq!(open(&mut s).0, 0);
+        // A directory larger than all of it can still be listed, alone.
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        s.max_listed = 5;
+        assert_eq!(open(&mut s).0, 0);
+        assert_eq!(open(&mut s).0, -libc::ENFILE);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
