@@ -547,7 +547,7 @@ Report a Bug.
 `--verbose`, or `NOTVM_LOG=debug`, adds lines starting `[notvm] debug`: how the machine was started, processor power
 calls, pauses and suspends, control requests and network failures. It turns on the `--timings` lines too. The debug
 lines name no files or addresses and hold nothing typed or copied. In the app, turn on Debug log in a
-machine's Advanced page, or for every machine in Settings. A running machine switches with `notvm ctl <disk> log debug`
+machine's Advanced tab, or for every machine in Settings. A running machine switches with `notvm ctl <disk> log debug`
 and `log normal`, and stays so when the system inside restarts. The app keeps each machine's log and the one before
 it in `~/Library/Logs/notvm/machines`. Help ▸ Show Logs Folder opens `~/Library/Logs/notvm`; machine logs are in its
 `machines` folder, named by each machine's id.

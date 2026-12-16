@@ -64,7 +64,7 @@ You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 
 
 ## Updating
 
-**Check for Updates…**, in the notvm menu, asks for the newest release and offers to install it. notvm can also look once a day by itself: it asks you about that once, after the welcome, and **Settings → General** changes your answer. A check is one anonymous request to GitHub for the newest release, with nothing else sent.
+**Check for Updates…**, in the notvm menu, asks for the newest release and offers to install it. notvm can also look once a day by itself: it asks you about that once, after the welcome, and **Settings ▸ General** changes your answer. A check is one anonymous request to GitHub for the newest release, with nothing else sent.
 
 An update is installed only if it is signed by the same developer as your copy, notarized by Apple and newer, and not while a machine is running. A copy that cannot be replaced, such as one you built yourself or one in a folder that needs an administrator's password, is offered the download page instead. If you installed notvm with Homebrew, updating from the app is fine.
 

@@ -27,11 +27,11 @@ Option and Command.
 
 The guest is given the display's own pixels, up to 6144 × 3456, and is told again when the display or its scaling
 changes. On a notched display the strip beside the camera stays black. To give it to the guest as well, turn on "Use
-the space beside the notch" on the machine's Display page (`--fill-notch`); what the guest draws behind the notch itself cannot be
+the space beside the notch" on the machine's Display tab (`--fill-notch`); what the guest draws behind the notch itself cannot be
 seen. A Retina display's pixels are fine, so set the
 system inside to 200% once; it remembers.
 
-Choose the display on the machine's Display page (`--immersive-display "Studio Display"`); otherwise it is the one the window is on. If
+Choose the display on the machine's Display tab (`--immersive-display "Studio Display"`); otherwise it is the one the window is on. If
 that display is unplugged, the window's current one is used.
 
 ## Permission
@@ -61,7 +61,7 @@ Shared folders (`--share`) and sound, which follows the Mac's output device, wor
    (`libinput debug-events` or `wev` shows them in Linux). Press ⌃⌥P twice, then ⌃⌥Q.
 3. **Pointer.** Push the pointer into every corner and toward any other display: it stays, and no hot corner fires.
 4. **Gestures.** Scroll up, down and sideways with two fingers.
-5. **Displays.** With a second display, choose it on the machine's Display page and start the machine: it fills that one. Unplug it
+5. **Displays.** With a second display, choose it on the machine's Display tab and start the machine: it fills that one. Unplug it
    while immersive: the window moves to the other display and the guest resizes.
 6. **Sleep.** While immersive, close the lid or choose Sleep, then wake: no key is stuck, and the mode is as it was.
 7. **Losing focus.** Press ⌘⌥⎋ and cancel: the keyboard works normally in that dialog and returns to the machine

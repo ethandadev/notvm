@@ -12,7 +12,7 @@
 ## What often helps
 
 - The machine's log: the Console tab on its page, or Show Log on its Advanced tab.
-- Turn on Debug log (the machine's Advanced page, or Settings) and make the problem happen again. From the command
+- Turn on Debug log (the machine's Advanced tab, or Settings) and make the problem happen again. From the command
   line, see [debug logging](docs/command-line.md#debug-logging).
 - For a Linux kernel that hangs: [debugging the guest's kernel](docs/command-line.md#debugging-the-guests-kernel).
 
