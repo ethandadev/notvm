@@ -311,22 +311,27 @@ unused() {
 
 # Notifications shown here are also shown on the Mac. dbus-monitor prints each call's arguments one a line, the
 # top-level ones indented by three spaces: the program's name, its number, its icon, the title, then the text.
-if command -v dbus-monitor >/dev/null && [ -n "$DBUS_SESSION_BUS_ADDRESS" ]; then
-    dbus-monitor --session "type='method_call',interface='org.freedesktop.Notifications',member='Notify'" 2>/dev/null |
-        while IFS= read -r line; do
-            case $line in
-            *member=Notify*) count=0 title= ;;
-            '   string "'*)
-                count=$((count + 1))
-                value=${line#   string \"}
-                value=${value%\"}
-                case $count in
-                3) title=$value ;;
-                4) printf '%s\n%s' "$title" "$value" | ask --data-binary @- "$base/notify" >/dev/null ;;
-                esac
-                ;;
+# They go through a named pipe, not a `|`, so that both ends can be stopped with the helper.
+monitor= reader=
+if command -v dbus-monitor >/dev/null && [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && mkfifo "$scratch/notices"; then
+    dbus-monitor --session "type='method_call',interface='org.freedesktop.Notifications',member='Notify'" \
+        >"$scratch/notices" 2>/dev/null &
+    monitor=$!
+    while IFS= read -r line; do
+        case $line in
+        *member=Notify*) count=0 title= ;;
+        '   string "'*)
+            count=$((count + 1))
+            value=${line#   string \"}
+            value=${value%\"}
+            case $count in
+            3) title=$value ;;
+            4) printf '%s\n%s' "$title" "$value" | ask --data-binary @- "$base/notify" >/dev/null ;;
             esac
-        done &
+            ;;
+        esac
+    done <"$scratch/notices" &
+    reader=$!
 fi
 
 echo "notvm: sharing with your Mac. Put files for the Mac in: $outbox"
@@ -358,7 +363,7 @@ follow() {
 }
 follow &
 follower=$!
-trap 'kill "$follower" 2>/dev/null; rm -rf "$scratch" "$lock"' EXIT
+trap 'kill "$follower" $monitor $reader 2>/dev/null; rm -rf "$scratch" "$lock"' EXIT
 trap 'exit 0' INT TERM HUP
 since=none
 # What separates the fields of the list of files.

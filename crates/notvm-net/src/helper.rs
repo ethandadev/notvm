@@ -1094,6 +1094,12 @@ mod tests {
             // No folders set up: the real one then answers with the home folder. And GNU's `stat`, which a Mac's is not.
             ("xdg-user-dir", "#!/bin/sh\nprintf '%s\\n' \"$HOME\"\n".to_string()),
             ("stat", "#!/bin/sh\necho 0\n".to_string()),
+            // A desktop that shows one notification and then stays quiet.
+            (
+                "dbus-monitor",
+                "#!/bin/sh\necho $$ >\"$FAKE_MONITOR\"\necho 'method call member=Notify'\nfor word in app icon Update 'Three packages'; do printf '   string \"%s\"\\n' \"$word\"; done\nexec sleep 60\n"
+                    .to_string(),
+            ),
             (
                 "xclip",
                 "#!/bin/sh\ncase \" $* \" in\n*\" -i \"*) cat >\"$FAKE_CLIPBOARD\" ;;\n*TARGETS*) exit 1 ;;\n*) cat \"$FAKE_CLIPBOARD\" 2>/dev/null ;;\nesac\n"
@@ -1113,7 +1119,8 @@ mod tests {
             .env("FAKE_CLIPBOARD", &clip)
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("XDG_RUNTIME_DIR")
-            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+            .env("FAKE_MONITOR", dir.join("monitor"))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -1155,6 +1162,10 @@ mod tests {
         until("the guest's file reaches the Mac", &|| {
             fs::read_to_string(from_guest.join("for the Mac.txt")).is_ok_and(|t| t == "sent")
         });
+        until("the guest's notification shows on the Mac", &|| {
+            *kept.1.lock().unwrap() == [("Update".to_string(), "Three packages".to_string())]
+        });
+        let monitor: i32 = fs::read_to_string(dir.join("monitor")).unwrap().trim().parse().unwrap();
         // The helper that is running keeps a second from running, and stops when it is told to.
         let second = Command::new("/bin/sh").arg(&script).env("HOME", dir.join("home")).env("TMPDIR", &dir).output();
         assert!(scripts::said(&second.unwrap()).contains("already running"));
@@ -1163,6 +1174,8 @@ mod tests {
         let ended = child.wait().unwrap();
         assert!(ended.success(), "{ended:?}");
         assert!(!dir.join(format!("notvm-helper-{}", unsafe { libc::getuid() })).exists(), "the lock is released");
+        // SAFETY: signal 0 only asks whether the process is there.
+        until("what watched the notifications stops too", &|| unsafe { libc::kill(monitor, 0) } != 0);
         fs::remove_dir_all(&dir).unwrap();
     }
 
