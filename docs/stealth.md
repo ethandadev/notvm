@@ -94,11 +94,10 @@ Windows itself limits files fetched this way to 50 MB unless its `FileSizeLimitI
 ## Known residual tells
 
 - `kvm: HYP mode not available` in dmesg (any kernel entered at EL1 prints it; also true on real firmware that drops to EL1).
-- Timing: every MMIO access is a VM exit, so a precise timing test can see us. The CPU, timer and interrupt controller
-  run in hardware or in the kernel (no exits for ticks).
+- Timing can give the machine away ([below](#timing)).
 - The MIDR part number is an M2 Max value; the host is an M3 Max, so ID-register feature bits and MIDR disagree slightly.
-- Intel parts under an Apple CPU are an unusual pairing. With `--stealth`, the Intel display adapter and host bridge
-  have no driver bound, which a real one would.
+- Intel parts under an Apple CPU are a pairing no real machine has ([below](#intel-parts-under-an-apple-processor)).
+  With `--stealth`, the Intel display adapter and host bridge have no driver bound, which a real one would.
 - The SMBIOS identity is a Lenovo laptop, but the processor reports itself as Apple's. Real machines do not. Calling it a Mac instead would not help:
   no Apple-processor Mac starts through UEFI and ACPI.
 - Direct boot has no DMI or ACPI at all, which a physical PC would have; use the UEFI path.
@@ -107,6 +106,50 @@ Windows itself limits files fetched this way to 50 MB unless its `FileSizeLimitI
 - The USB display adapter takes pictures far faster than a real one could over USB 2.0, and Linux's older `udlfb`
   driver logs that it could not use it (it is told no screen size fits, so that `udl` takes it).
 - Ping times and everything behind them are the Mac's network, but a traceroute shows one router and then silence.
+
+## Intel parts under an Apple processor
+
+With `--stealth` the machine lists a 13th-generation Core's host bridge (8086:a706) and graphics (8086:a7a1, not with
+`--gpu`), and Intel's USB (8086:51ed) and audio (8086:51ca) controllers, all with Lenovo's subsystem IDs. That set
+agrees with itself and with the DMI identity (a ThinkPad X1 Carbon Gen 11 is such a machine). The processor does not
+agree: it says Apple. Looked at, and no identity was found that fixes this:
+
+| Machine to copy | Why it does not work |
+|-----------------|----------------------|
+| A Mac, which has the processor | Its PCIe carries Apple's bridges and add-on chips; its disk and USB are not PCI devices. It starts from neither UEFI alone nor ACPI, so the firmware tables could not be a Mac's |
+| A Snapdragon laptop, which is an Arm laptop with UEFI | The processor would have to claim to be Qualcomm's. The MIDR can be set, but the feature registers would stay Apple's, and systems choose errata workarounds by MIDR. Its USB and audio are parts of the chip that ACPI describes, not PCI devices, so ours would still not match. Distributions know these laptops by name and load drivers for hardware that is not here (Ubuntu hung at boot as a ThinkPad X13s) |
+| An Arm workstation or server | Not a laptop, and the processor is still not the one it has |
+| The same machine with another maker's controllers | Swaps one vendor that is not Apple for another. Some have drivers that expect firmware in the chip (Renesas USB) |
+
+The IDs could be changed without losing drivers: Linux and Windows take USB and audio controllers by their class. The
+gap is that no real machine has this processor together with the devices notvm has, so there is nothing to copy.
+Removing the two Intel functions that have no driver would leave a PC without a host bridge or a display adapter,
+which is stranger. So the IDs stay as they are, and machines see no new hardware.
+
+## Timing
+
+What a guest can time, and what notvm does about it:
+
+- **Counter frequency.** The guest reads the Mac's own counter, 24 MHz on an M3 Max, which is what Apple's M1 to M3
+  give a system running on them directly. It agrees with the processor the guest is told it has, so it is left alone.
+- **The counter's value.** The virtual counter is the Mac's, less only the time the machine was held or suspended. A
+  guest that has just started therefore reads roughly how long the Mac has been up, where a machine that was just
+  switched on usually reads little. Not changed: starting it at zero is right only if reads of the physical counter
+  leave the guest, where they can be answered the same way. If they do not, the two counters would differ by the Mac's
+  uptime, which only a hypervisor causes and is a surer sign than a large number. `timing_probe` (below) says which.
+- **The physical counter.** A read that reached notvm used to get zero, like any register it does not have. It now
+  gets what the virtual counter reads. Whether Hypervisor.framework sends such reads out on this macOS is what the
+  probe measures.
+- **Device registers.** Every access to an emulated device is an exit to notvm, and so is each PCIe configuration read.
+  A real device's registers are not fast either (an uncached read over PCIe takes around a microsecond), so the cost
+  alone may not stand out. The exit cost on this Mac has not been measured yet.
+- **Idle processors.** A processor that waits for an interrupt is put to sleep for 50 microseconds, doubling to 1
+  millisecond while it stays idle, and the timer is not looked at meanwhile. By the code, a timer can therefore fire up
+  to a millisecond late, which a latency test (`cyclictest`) would see. Sleeping no longer than to the timer's deadline
+  would mend it, but it has not been measured in a guest, so it is not changed.
+
+`crates/notvm-hv/examples/timing_probe.rs` measures the counter and the exit costs with a machine of one processor and
+one page; how to build and sign it is at the top of the file.
 
 ## Regenerating the DSDT
 
