@@ -69,6 +69,10 @@ struct Args {
     forwards: Vec<(u16, u16)>,
     /// Ports of the Mac's own loopback the guest may reach at the gateway.
     host_ports: Vec<u16>,
+    /// The network has nothing beyond the Mac.
+    host_only: bool,
+    /// The directory of a network between machines, which takes the place of the usual network.
+    vm_network: Option<String>,
     usb: bool,
     /// The pointer is a tablet, which follows the Mac's, rather than a mouse that has to be captured.
     tablet: bool,
@@ -129,6 +133,9 @@ struct Args {
     swap_command: bool,
     /// A Unix socket that the serial console is also reachable through.
     serial_socket: Option<String>,
+    /// A serial device of the Mac's that the console is also on, and its speed.
+    serial_device: Option<String>,
+    serial_baud: Option<u32>,
     /// A second NVMe drive.
     second_disk: Option<String>,
     /// The keyboard layout set inside the guest, for typing text into it.
@@ -213,7 +220,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|import|info|grow ...");
@@ -281,6 +288,18 @@ fn serial_socket(path: &str, uart: Arc<Mutex<Pl011>>) -> Result<(), Box<dyn std:
     Ok(())
 }
 
+/// Put the serial console on the serial device at `path` as well, at `baud`.
+fn serial_device(path: &str, baud: u32, uart: Arc<Mutex<Pl011>>) -> std::io::Result<()> {
+    let line = notvm_devices::serial_line::open(path.as_ref(), baud)?;
+    let typed = uart.clone();
+    let output = notvm_devices::serial_line::connect(line, move |bytes| {
+        let mut uart = typed.lock().unwrap();
+        bytes.iter().for_each(|&b| uart.push_rx(b));
+    })?;
+    uart.lock().unwrap().share_line(output);
+    Ok(())
+}
+
 /// The guest's clock stands still while the Mac sleeps, so afterwards it is behind. When the Mac has slept, pull the
 /// network cable out for a moment and put it back, as a laptop's network goes and comes back when it wakes: the
 /// guest's time service (systemd-timesyncd, chrony, NetworkManager's dispatcher) then sets the clock again.
@@ -329,6 +348,23 @@ fn percent_encode(text: &str) -> String {
         .collect()
 }
 
+/// Before anything is opened for writing: no other program's disk image is to be attached as a raw disk.
+fn check_disks(args: &Args) -> std::io::Result<()> {
+    // A `.ndisk` is read by its own header, which turns down anything else.
+    let disks = args.disk.iter().chain(&args.second_disk).map(std::path::Path::new);
+    for disk in disks.filter(|disk| !notvm_devices::image::is_cow(disk)) {
+        notvm_devices::import::refuse_packed(disk)?;
+    }
+    Ok(())
+}
+
+/// The last half of a network address made from `of` (FNV-1a).
+fn address_of(of: &str) -> [u8; 3] {
+    let hash = of.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    let [.., a, b, c] = hash.to_be_bytes();
+    [a, b, c]
+}
+
 /// Open the forwarded ports into the guest.
 fn forward(nat: &Nat, forwards: &[(u16, u16)]) {
     for &(from, to) in forwards {
@@ -367,6 +403,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
         net: true,
         forwards: Vec::new(),
         host_ports: Vec::new(),
+        host_only: false,
+        vm_network: None,
         usb: true,
         tablet: true,
         usb_nic: false,
@@ -405,6 +443,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
         shortcuts: notvm_display::Shortcuts::default(),
         swap_command: false,
         serial_socket: None,
+        serial_device: None,
+        serial_baud: None,
         second_disk: None,
         guest_layout: notvm_display::Layout::default(),
         profile: notvm_core::smbios::HardwareProfile::default(),
@@ -450,6 +490,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
             },
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| refuse(&k))),
             "--host-port" => a.host_ports.push(val().parse().ok().filter(|&p| p != 0).unwrap_or_else(|| refuse(&k))),
+            "--host-only" => a.host_only = true,
+            "--vm-network" => a.vm_network = Some(val()),
             "--gpu" => a.gpu = true,
             "--balloon" => a.balloon = true,
             "--no-usb" => a.usb = false,
@@ -502,6 +544,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--fill-notch" => a.fill_notch = true,
             "--command-as-control" => a.swap_command = true,
             "--serial-socket" => a.serial_socket = Some(val()),
+            "--serial-device" => a.serial_device = Some(val()),
+            "--serial-baud" => {
+                a.serial_baud = Some(val().parse().ok().filter(|&b| b != 0).unwrap_or_else(|| refuse(&k)));
+            }
             "--second-disk" => a.second_disk = Some(val()),
             "--shortcuts" => {
                 a.shortcuts = notvm_display::Shortcuts::parse(&val()).unwrap_or_else(|e| {
@@ -553,6 +599,39 @@ fn parse_args(arguments: Vec<String>) -> Args {
     }
     if a.usb_nic && !a.usb {
         eprintln!("notvm: --nic usb needs the USB controller, which --no-usb takes away");
+        usage();
+    }
+    if a.host_only && !a.net {
+        eprintln!("notvm: --host-only is a kind of network, which --no-net leaves out");
+        usage();
+    }
+    if a.vm_network.is_some() {
+        // All of these are the usual network's, which this one is in place of.
+        let usual = [
+            (!a.net, "--no-net"),
+            (a.host_only, "--host-only"),
+            (!a.forwards.is_empty(), "--forward"),
+            (!a.host_ports.is_empty(), "--host-port"),
+            (a.web_share.is_some(), "--web-share"),
+            (a.helper, "--helper"),
+            (a.printing, "--printing"),
+            (a.net_down.is_some(), "--net-down"),
+            (a.net_up.is_some(), "--net-up"),
+        ];
+        if let Some((_, option)) = usual.iter().find(|(given, _)| *given) {
+            eprintln!("notvm: --vm-network cannot go with {option}");
+            std::process::exit(2);
+        }
+        // Every machine is made with the same address, and two on one network cannot be told apart. One made from
+        // the disk stays the same from start to start.
+        if a.profile.nic_mac == notvm_core::smbios::HardwareProfile::default().nic_mac {
+            let of = a.disk.as_ref().and_then(|d| std::fs::canonicalize(d).ok());
+            let of = of.map_or_else(|| std::process::id().to_string(), |p| p.to_string_lossy().into_owned());
+            a.profile.nic_mac[3..].copy_from_slice(&address_of(&of));
+        }
+    }
+    if a.serial_baud.is_some() && a.serial_device.is_none() {
+        eprintln!("notvm: --serial-baud is the speed of --serial-device, which is not given");
         usage();
     }
     if a.screenshot.is_some() || a.window || a.gpu {
@@ -697,6 +776,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             readable(what, path)?;
         }
     }
+    check_disks(&args)?;
     // Returns only in the process that runs the VM.
     supervisor::enter(args.disk.as_deref().map(std::path::Path::new), args.disposable);
     // Only the arguments, as given: nothing of the environment.
@@ -955,6 +1035,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         replug_after_sleep(nic.cable());
         forward(nic.nat(), &args.forwards);
         nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
+        if args.host_only {
+            nic.nat().host_only();
+        }
         nic.nat().limit(args.net_down, args.net_up);
         if let Some(dav) = &web_share {
             nic.nat().share(dav.clone());
@@ -967,6 +1050,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         if let Some(path) = &args.pcap {
             capture(nic.nat(), path)?;
+        }
+        if let Some(directory) = &args.vm_network {
+            nic.nat().join(directory.as_ref()).map_err(|e| format!("--vm-network {directory}: {e}"))?;
         }
         host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
     }
@@ -986,6 +1072,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             network = Some(nic.nat().clone());
             forward(nic.nat(), &args.forwards);
             nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
+            if args.host_only {
+                nic.nat().host_only();
+            }
             nic.nat().limit(args.net_down, args.net_up);
             if let Some(dav) = &web_share {
                 nic.nat().share(dav.clone());
@@ -998,6 +1087,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some(path) = &args.pcap {
                 capture(nic.nat(), path)?;
+            }
+            if let Some(directory) = &args.vm_network {
+                nic.nat().join(directory.as_ref()).map_err(|e| format!("--vm-network {directory}: {e}"))?;
             }
             if !xhci.attach(Arc::new(nic)) {
                 return Err("no free USB port for the network adapter".into());
@@ -1120,6 +1212,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(path) = &args.serial_socket {
         serial_socket(path, uart.clone())?;
+    }
+    if let Some(path) = &args.serial_device {
+        serial_device(path, args.serial_baud.unwrap_or(115_200), uart.clone())
+            .map_err(|e| format!("--serial-device {path}: {e}"))?;
     }
 
     let exit_uart = uart.clone();
@@ -1761,5 +1857,29 @@ mod tests {
         assert_eq!(check_cpus(0, 64).unwrap_err(), "--cpus takes 1 to 64 on this Mac, not 0");
         // More than there is room for between the redistributors and the UART.
         assert!(check_cpus(121, 512).is_err());
+    }
+
+    #[test]
+    fn a_qcow2_or_vmdk_file_is_refused_as_a_disk_and_left_alone() {
+        let path = std::env::temp_dir().join(format!("notvm-cli-{}.img", std::process::id()));
+        std::fs::write(&path, b"QFI\xfb\0\0\0\x03").unwrap();
+        for option in ["--disk", "--second-disk"] {
+            let line = ["--kernel", "k", option, path.to_str().unwrap()];
+            let args = parse_args(line.map(String::from).to_vec());
+            let said = check_disks(&args).unwrap_err().to_string();
+            assert!(said.contains("qcow2") && said.contains("notvm img import"), "{option}: {said}");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"QFI\xfb\0\0\0\x03");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn each_machine_on_a_network_between_machines_has_an_address_of_its_own() {
+        let mac = |pid_or_disk: &str| address_of(pid_or_disk);
+        assert_eq!(mac("/a.img"), mac("/a.img"));
+        assert_ne!(mac("/a.img"), mac("/b.img"));
+        let line = ["--kernel", "k", "--vm-network", "d"];
+        let parsed = parse_args(line.map(String::from).to_vec());
+        assert_ne!(parsed.profile.nic_mac, notvm_core::smbios::HardwareProfile::default().nic_mac);
     }
 }

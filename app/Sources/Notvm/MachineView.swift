@@ -97,7 +97,7 @@ struct MachineView: View {
             switch choice {
             case .share: machine.share = url.path
             case .profile: machine.advanced.profile = url.path
-            case .secondDisk: machine.secondDisk = url.path
+            case .secondDisk: library.secondDisk(url, for: &machine)
             default: machine.installer = url.path
             }
         }

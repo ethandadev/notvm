@@ -11,6 +11,12 @@ The guest's serial console is the terminal notvm runs in. `--serial-socket <path
 Unix socket, for a machine started by the app or in the background: `nc -U <path>` attaches to it, and several programs
 can at once. Only your user can open the socket.
 
+`--serial-device /dev/cu.<name>` also puts the console on a serial device of the Mac's, such as a USB adapter: what the
+guest prints goes out on the line, and what arrives on it is typed into the guest, so whatever is at the other end can
+use the console. `--serial-baud <rate>` sets the speed (115200 by default); it is always 8 data bits, no parity, one
+stop bit, no flow control. Output that a slow line cannot keep up with is dropped, not waited for. This is the console
+(`ttyAMA0`), not a second port. To give a guest a whole USB serial adapter to drive itself, use `--usb`.
+
 A guest's clock stands still while the Mac sleeps. When the Mac wakes after more than 30 seconds asleep, notvm takes
 the Intel network card's cable out for two seconds and puts it back, as a laptop's network does when it wakes, and the
 guest's time service sets the clock again: systemd-timesyncd contacts a time server as soon as the link is back (seen
@@ -216,6 +222,37 @@ names. Over IPv4 the same holds (loopback, `0.x.x.x`, link-local and the Mac's o
 `--host-port <port>` (repeat it for more), so a server on your Mac is at `10.0.2.2:<port>` only when you say so. Since the address is a private one, programs still
 prefer IPv4 for addresses on the internet; `curl -6` and the like use IPv6.
 
+### Host-only
+
+`--host-only` makes a network with nothing beyond your Mac. No TCP, UDP or ping goes anywhere out in the world or on
+your local network, over IPv4 or IPv6, and no names are looked up: the Mac's resolver is not asked, since a name
+question is a way out. The guest is given an address but no default route and no name server. What it still has:
+
+- the Mac's loopback ports you name with `--host-port`, at `10.0.2.2` (none otherwise, as on the usual network);
+- the shared folder, helper and printing, if asked for;
+- ports forwarded into it with `--forward`.
+
+It covers notvm's own network adapter only: a USB network or Wi-Fi stick handed to the guest with `--usb` is the
+guest's own. A program on the Mac that you let the guest reach can pass things on; that is up to that program. macOS
+machines do not have this.
+
+### Between machines
+
+`--vm-network <directory>` puts a machine's adapter on a network with the other machines started with the same
+directory, in place of the usual network: no internet, no Mac, no port forwards. It cannot go with the options of the
+usual network. Nothing hands out addresses, so give the guests static ones (`ip addr add 192.168.50.1/24 dev <if>`,
+`.2` on the other), or use the link-local ones systems make for themselves.
+
+```sh
+notvm … --disk one.img --vm-network ~/.notvm-lan
+notvm … --disk two.img --vm-network ~/.notvm-lan
+```
+
+There is no switch program to run: each machine has a socket in the directory and sends to the others. The directory is
+made if it is not there, and must be yours and closed to everyone else. Frames are at most 1518 bytes (no jumbo
+frames), and are dropped when a machine does not keep up. Each machine gets a network address made from its disk's path
+unless `--mac`, `--profile` or `--stealth` gives it one.
+
 ## Processors
 
 `--cpus <n>` gives the machine that many, from 1 (the default) to the most the Mac's hypervisor gives one machine
@@ -281,6 +318,11 @@ and nothing runs on it. It goes by what the file holds, so a qcow2 cloud image c
 (`img convert` goes by the name alone, and does the same for names that end in `.qcow2` or `.vmdk`.) In the app, give
 the file to Use an Existing Disk, drop it on the window, or choose it as the image of a new machine: the app copies it
 to a disk of its own first.
+
+Such an image is never attached as it is: `--disk`, `--second-disk`, `--usb-image` (and the app's second disk) turn down
+a file that holds a qcow2, VMDK, VHD or VHDX image, whatever it is called, because a machine writing to it as a raw
+disk would destroy it. So does `img grow`. This goes by the first bytes of the file, so a disk that a guest itself
+formatted as one of these is turned down too.
 
 | Read | Not read |
 | --- | --- |

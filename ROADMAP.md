@@ -92,7 +92,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] USB passthrough: drives, security keys and boards (partly: `--usb`, untried with real hardware)
 - [ ] Bluetooth through a USB Bluetooth adapter (untried; the Mac's built-in Bluetooth and Wi-Fi cannot be handed over)
 - [x] Virtual USB drive from a disk image
-- [ ] Serial ports connected to a socket or a real adapter (partly: the console on a Unix socket, `--serial-socket`)
+- [x] Serial ports connected to a socket or a real adapter (the console only, on a Unix socket with `--serial-socket` or
+  a serial device of the Mac's with `--serial-device`; no second port; the device tried with a pseudo-terminal, not
+  with a real adapter)
 
 ## Storage
 
@@ -109,8 +111,10 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 ## Networking
 
 - [ ] Bridged mode
-- [ ] Host-only network
-- [ ] VM-to-VM network
+- [x] Host-only network (`--host-only`: nothing beyond the Mac over IPv4, IPv6 or DNS; no switch in the app yet; tested
+  against frames made by hand, not yet with a guest)
+- [x] VM-to-VM network (`--vm-network <directory>`: a private network in place of the usual one, static or link-local
+  addresses; not in the app; tested between two adapters' backends on the host, not yet between two guests)
 - [x] IPv6 in the NAT (a private `fd00:a::/64` prefix; out through the Mac only if the Mac has IPv6, and programs still
   prefer IPv4 for addresses on the internet; the Mac itself is out of reach over IPv6)
 - [x] Port forwarding editor while running (new ports open at once; removed ones at the next start)

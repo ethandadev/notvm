@@ -23,7 +23,8 @@ fn hold(disk: &Path) -> io::Result<File> {
 /// Only raw and `.ndisk` disks are worked on where they are.
 fn our_own(disk: &Path) -> io::Result<()> {
     if !import::named(disk) {
-        return Ok(());
+        // Called a raw disk, but it may hold another program's image.
+        return if image::is_cow(disk) { Ok(()) } else { import::refuse_packed(disk) };
     }
     Err(io::Error::other(format!(
         "{} is not a raw or .ndisk disk; make one of it first with `notvm img import`",
