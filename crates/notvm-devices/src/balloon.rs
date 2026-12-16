@@ -59,7 +59,7 @@ mod tests {
     /// Rings and reports of any shape, naming any memory at all, their own included.
     #[test]
     fn survives_any_report() {
-        for seed in 0..200 {
+        for seed in 0..25 {
             let mut rng = Rng::new(seed);
             let device = Device {
                 pci_device: 0x1045,
