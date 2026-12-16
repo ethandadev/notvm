@@ -282,6 +282,11 @@ and nothing runs on it. It goes by what the file holds, so a qcow2 cloud image c
 the file to Use an Existing Disk, drop it on the window, or choose it as the image of a new machine: the app copies it
 to a disk of its own first.
 
+Such an image is never attached as it is: `--disk`, `--second-disk`, `--usb-image` (and the app's second disk) turn down
+a file that holds a qcow2, VMDK, VHD or VHDX image, whatever it is called, because a machine writing to it as a raw
+disk would destroy it. So does `img grow`. This goes by the first bytes of the file, so a disk that a guest itself
+formatted as one of these is turned down too.
+
 | Read | Not read |
 | --- | --- |
 | qcow2 versions 2 and 3, zlib-compressed or not; with internal snapshots, the current state only | a backing file, zstd compression, subclusters (`extended_l2`), an external data file, encryption, qcow version 1 |

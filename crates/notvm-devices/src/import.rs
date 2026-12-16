@@ -58,6 +58,37 @@ pub fn looks_like(path: &Path) -> Option<Format> {
     }
 }
 
+/// Turn down a file that is to be attached as a raw disk but holds another program's kind of image: a machine writing
+/// to it as raw would destroy it. Told by what the file holds, whatever it is called. Anything that is not a readable
+/// file is left for whatever opens it to complain about.
+pub fn refuse_packed(path: &Path) -> io::Result<()> {
+    use std::io::Read;
+    let file = File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path);
+    let Ok(file) = file else { return Ok(()) };
+    if !file.metadata()?.is_file() {
+        return Ok(());
+    }
+    let mut head = Vec::new();
+    file.take(32).read_to_end(&mut head)?;
+    let import = "copy the disk out of it into one of notvm's with `notvm img import <image> <new disk.img>`";
+    let raw = "make a raw copy first with `qemu-img convert -O raw`";
+    let (what, instead) = if head.starts_with(b"QFI\xfb") {
+        ("a qcow2 image", import)
+    } else if head.starts_with(b"KDMV") || head.starts_with(b"# Disk DescriptorFile") {
+        ("a VMDK image", import)
+    } else if head.starts_with(b"COWD") {
+        ("an ESXi snapshot disk", raw)
+    } else if head.starts_with(b"conectix") || head.starts_with(b"vhdxfile") {
+        ("a VHD or VHDX image", raw)
+    } else {
+        return Ok(());
+    };
+    Err(unsupported(format!(
+        "{} is {what}, which cannot be used as a disk as it is (writing to it as a raw one would destroy it); {instead}",
+        path.display()
+    )))
+}
+
 fn bad(what: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidData, what.into())
 }
@@ -800,3 +831,37 @@ impl Source for Foreign {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn another_programs_image_is_not_taken_as_a_raw_disk_whatever_it_is_called() {
+        let dir = std::env::temp_dir().join(format!("notvm-refuse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, head) in [
+            ("a.img", &b"QFI\xfb\0\0\0\x03"[..]),
+            ("b.raw", b"KDMV\x01\0\0\0"),
+            ("c.img", b"# Disk DescriptorFile\nversion=1\n"),
+            ("d", b"COWD"),
+            ("e.img", b"conectix"),
+            ("f.img", b"vhdxfile"),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, head).unwrap();
+            let said = refuse_packed(&path).expect_err(name).to_string();
+            assert!(said.contains("cannot be used as a disk"), "{said}");
+            assert!(said.contains("notvm img import") || said.contains("qemu-img convert"), "{said}");
+            assert_eq!(std::fs::read(&path).unwrap(), head, "{name} was changed");
+        }
+        for (name, head) in [("empty.img", &b""[..]), ("short.img", b"QF"), ("zeros.img", &[0; 4096])] {
+            std::fs::write(dir.join(name), head).unwrap();
+            refuse_packed(&dir.join(name)).unwrap();
+        }
+        // Left to whatever opens them: nothing there, and not a file.
+        refuse_packed(&dir.join("nothing")).unwrap();
+        refuse_packed(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

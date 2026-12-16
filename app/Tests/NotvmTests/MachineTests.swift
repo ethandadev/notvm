@@ -431,6 +431,29 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!Library.isForeign(try file("old.vhd", Data("conectix".utf8))))
 }
 
+@Test @MainActor func anotherProgramsDiskIsNotMadeASecondDisk() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    var machine = Machine(name: "m", system: .linux, disk: "")
+    let descriptor = Data("# Disk DescriptorFile\nversion=1\n".utf8)
+    for (name, bytes) in [("a.img", Data([0x51, 0x46, 0x49, 0xfb])), ("b.vmdk", Data("KDMV".utf8)),
+                          ("c.img", descriptor), ("d.qcow2", Data(count: 4))] {
+        let file = dir.appendingPathComponent(name)
+        try bytes.write(to: file)
+        library.problem = nil
+        library.secondDisk(file, for: &machine)
+        #expect(machine.secondDisk == nil, "\(name)")
+        #expect(library.problem?.contains("notvm img import") == true)
+    }
+    let raw = dir.appendingPathComponent("data.img")
+    try Data(count: 512).write(to: raw)
+    library.secondDisk(raw, for: &machine)
+    #expect(machine.secondDisk == raw.path)
+}
+
 @Test @MainActor func theReasonForAStopIsTakenFromTheConsole() {
     let console = "boot\r\nnotvm: cannot resume from x: the disk has changed since. --discard-state starts the machine afresh\r\nbye\n"
     let why = Library.reason(in: console)

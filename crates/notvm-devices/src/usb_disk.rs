@@ -88,6 +88,7 @@ impl UsbDisk {
                 path.display()
             )));
         }
+        crate::import::refuse_packed(path)?;
         let cdrom = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"));
         let writable = if cdrom { None } else { File::options().read(true).write(true).open(path).ok() };
         let read_only = writable.is_none();
@@ -534,6 +535,19 @@ mod tests {
         assert_eq!(disk.transfer(EP_IN, false, &mut csw, &never), Outcome::Done(CSW_LEN));
         assert_eq!(&csw[..8], b"USBS\x07\0\0\0");
         (data, csw[12])
+    }
+
+    #[test]
+    fn a_qcow2_or_vmdk_file_is_not_given_as_a_drive_to_write_to() {
+        for (name, magic) in [("q.img", &b"QFI\xfb"[..]), ("v.vmdk", b"KDMV")] {
+            let path = image(name, 4096);
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[..4].copy_from_slice(magic);
+            std::fs::write(&path, &bytes).unwrap();
+            let said = UsbDisk::open(&path).err().expect(name).to_string();
+            assert!(said.contains("notvm img import"), "{said}");
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     fn image(name: &str, bytes: usize) -> std::path::PathBuf {

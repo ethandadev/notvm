@@ -359,12 +359,25 @@ final class Library {
         return machine.id
     }
 
+    /// Give `machine` the disk the user chose as its second one, or say why not: the machine writes to it as a raw
+    /// disk, which would destroy another program's image.
+    func secondDisk(_ file: URL, for machine: inout Machine) {
+        guard !Self.isForeign(file), !Self.isPacked(file) else {
+            problem = String(localized: """
+                \(file.lastPathComponent) cannot be a second disk as it is. Copy the disk out of a qcow2 or VMDK \
+                image first, with “notvm img import”.
+                """)
+            return
+        }
+        machine.secondDisk = file.path
+    }
+
     /// Whether the file is another program's kind of disk, whatever it is called: qcow2, VMDK, VHD or VHDX.
     private static func isPacked(_ disk: URL) -> Bool {
         guard let file = try? FileHandle(forReadingFrom: disk) else { return false }
         defer { try? file.close() }
-        let head = (try? file.read(upToCount: 8)) ?? Data()
-        return ["QFI\u{FB}", "KDMV", "conectix", "vhdxfile"].contains { magic in
+        let head = (try? file.read(upToCount: 32)) ?? Data()
+        return ["QFI\u{FB}", "KDMV", "# Disk DescriptorFile", "COWD", "conectix", "vhdxfile"].contains { magic in
             head.starts(with: magic.unicodeScalars.map { UInt8($0.value) })
         }
     }

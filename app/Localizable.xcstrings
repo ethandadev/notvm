@@ -10,6 +10,9 @@
     "%@ (this display)" : {
 
     },
+    "%@ cannot be a second disk as it is. Copy the disk out of a qcow2 or VMDK image first, with “notvm img import”." : {
+
+    },
     "%@ did not answer over a secure connection." : {
 
     },

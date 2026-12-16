@@ -329,6 +329,16 @@ fn percent_encode(text: &str) -> String {
         .collect()
 }
 
+/// Before anything is opened for writing: no other program's disk image is to be attached as a raw disk.
+fn check_disks(args: &Args) -> std::io::Result<()> {
+    // A `.ndisk` is read by its own header, which turns down anything else.
+    let disks = args.disk.iter().chain(&args.second_disk).map(std::path::Path::new);
+    for disk in disks.filter(|disk| !notvm_devices::image::is_cow(disk)) {
+        notvm_devices::import::refuse_packed(disk)?;
+    }
+    Ok(())
+}
+
 /// Open the forwarded ports into the guest.
 fn forward(nat: &Nat, forwards: &[(u16, u16)]) {
     for &(from, to) in forwards {
@@ -697,6 +707,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             readable(what, path)?;
         }
     }
+    check_disks(&args)?;
     // Returns only in the process that runs the VM.
     supervisor::enter(args.disk.as_deref().map(std::path::Path::new), args.disposable);
     // Only the arguments, as given: nothing of the environment.
@@ -1761,5 +1772,19 @@ mod tests {
         assert_eq!(check_cpus(0, 64).unwrap_err(), "--cpus takes 1 to 64 on this Mac, not 0");
         // More than there is room for between the redistributors and the UART.
         assert!(check_cpus(121, 512).is_err());
+    }
+
+    #[test]
+    fn a_qcow2_or_vmdk_file_is_refused_as_a_disk_and_left_alone() {
+        let path = std::env::temp_dir().join(format!("notvm-cli-{}.img", std::process::id()));
+        std::fs::write(&path, b"QFI\xfb\0\0\0\x03").unwrap();
+        for option in ["--disk", "--second-disk"] {
+            let line = ["--kernel", "k", option, path.to_str().unwrap()];
+            let args = parse_args(line.map(String::from).to_vec());
+            let said = check_disks(&args).unwrap_err().to_string();
+            assert!(said.contains("qcow2") && said.contains("notvm img import"), "{option}: {said}");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"QFI\xfb\0\0\0\x03");
+        std::fs::remove_file(path).unwrap();
     }
 }
