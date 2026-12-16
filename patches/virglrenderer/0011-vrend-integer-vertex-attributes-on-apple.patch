@@ -1,0 +1,73 @@
+vrend: integer vertex attributes on Apple
+
+Elsewhere the shader declares every attribute as a float and the driver passes an
+integer attribute's bits through; Apple's does not, so skinned meshes (the kart
+bodies in SuperTuxKart) were not drawn.  Declare them as integers there, and note
+which ones are integers without ARB_vertex_attrib_binding too.
+
+diff --git a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
+index 6f00a37..216147c 100644
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -3419,6 +3419,14 @@ int vrend_create_vertex_elements_state(struct vrend_context *ctx,
+ 
+       if (desc->nr_channels == 4 && desc->swizzle[0] == PIPE_SWIZZLE_Z)
+          v->zyxw_bitmask |= 1 << i;
++
++      /* The vertex shader declares these as integers. Noted here, not where the
++       * attributes are bound, which without ARB_vertex_attrib_binding (macOS) is
++       * a path that never did. */
++      if (util_format_is_pure_integer(elements[i].src_format))
++         UPDATE_INT_SIGN_MASK(elements[i].src_format, i,
++                              v->signed_int_bitmask,
++                              v->unsigned_int_bitmask);
+    }
+ 
+    ret_handle = vrend_renderer_object_insert(ctx, v, handle,
+@@ -3462,12 +3470,8 @@ void vrend_bind_vertex_elements_state(struct vrend_context *ctx,
+          struct vrend_vertex_element *ve = &v->elements[i];
+          GLint size = !vrend_state.use_gles && (v->zyxw_bitmask & (1 << i)) ? GL_BGRA : ve->nr_chan;
+ 
+-         if (util_format_is_pure_integer(ve->base.src_format)) {
+-            UPDATE_INT_SIGN_MASK(ve->base.src_format, i,
+-                                 v->signed_int_bitmask,
+-                                 v->unsigned_int_bitmask);
++         if (util_format_is_pure_integer(ve->base.src_format))
+             glVertexAttribIFormat(i, size, ve->type, ve->base.src_offset);
+-         }
+          else
+             glVertexAttribFormat(i, size, ve->type, ve->norm, ve->base.src_offset);
+          glVertexAttribBinding(i, ve->base.vertex_buffer_index);
+@@ -5131,7 +5135,20 @@ static void vrend_draw_bind_vertex_legacy(struct vrend_context *ctx,
+          /* for 0 stride we are kinda screwed */
+          data = glMapBufferRange(GL_ARRAY_BUFFER, vbo->base.buffer_offset, ve->nr_chan * sizeof(GLfloat), GL_MAP_READ_BIT);
+ 
+-         switch (ve->nr_chan) {
++         const bool integers = vrend_state.use_integer &&
++                               util_format_is_pure_integer(ve->base.src_format) &&
++                               (ve->type == GL_INT || ve->type == GL_UNSIGNED_INT);
++         if (integers) {
++            /* the shader declares an integer input; hand over the same bits */
++            GLint value[4] = { 0, 0, 0, 1 };
++            memcpy(value, data, MIN2(ve->nr_chan, 4) * sizeof(GLint));
++            if (ve->type == GL_INT)
++               glVertexAttribI4iv(loc, value);
++            else
++               glVertexAttribI4uiv(loc, (const GLuint *)value);
++         }
++
++         switch (integers ? 0 : ve->nr_chan) {
+          case 1:
+             glVertexAttrib1fv(loc, data);
+             break;
+@@ -7599,6 +7616,10 @@ static bool use_integer(void) {
+        return false;
+    if (strcmp(a, "ARM") == 0)
+       return true;
++   /* Apple does not hand the bits of an integer attribute to a float input, as
++    * other drivers do; bone numbers, for one, arrive as nonsense. */
++   if (strcmp(a, "Apple") == 0)
++      return true;
+    return false;
+ }
+ 
