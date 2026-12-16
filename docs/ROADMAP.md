@@ -47,7 +47,7 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [ ] Metal presentation: draw the window with Metal and a display link, so frames are paced to the screen's refresh
   and shown without the window server's extra copy
 - [ ] Vsync-paced present: the adapter claims 120 Hz with 3D and 60 Hz without; frames are not yet timed to the
-  display's real vblank. Presenting faster than the screen shows is not yet skipped
+  display's real vblank. The window shows at most one picture for each refresh of the screen
 - [x] Two-way clipboard (with an optional script in the guest)
 - [ ] Vulkan frames shared with the compositor without the guest's copy (the renderer offers no dma-buf, see vulkan-plan.md)
 
