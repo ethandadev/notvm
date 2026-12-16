@@ -411,6 +411,26 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(library.machines.filter { $0.disk == disk.path }.count == 1)
 }
 
+@Test func otherProgramsDisksAreToldFromRawOnes() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    func file(_ name: String, _ bytes: Data) throws -> URL {
+        let url = dir.appendingPathComponent(name)
+        try bytes.write(to: url)
+        return url
+    }
+    let qcow = Data([0x51, 0x46, 0x49, 0xfb, 0, 0, 0, 3])
+    // By name, or by what a file called a raw disk holds.
+    #expect(Library.isForeign(dir.appendingPathComponent("a.QCOW2")))
+    #expect(Library.isForeign(dir.appendingPathComponent("a.vmdk")))
+    #expect(Library.isForeign(try file("cloud.img", qcow)))
+    #expect(Library.isForeign(try file("cloud.raw", Data("KDMV".utf8))))
+    #expect(!Library.isForeign(try file("disk.img", Data(count: 512))))
+    #expect(!Library.isForeign(try file("work.ndisk", qcow)))
+    #expect(!Library.isForeign(try file("old.vhd", Data("conectix".utf8))))
+}
+
 @Test @MainActor func theReasonForAStopIsTakenFromTheConsole() {
     let console = "boot\r\nnotvm: cannot resume from x: the disk has changed since. --discard-state starts the machine afresh\r\nbye\n"
     let why = Library.reason(in: console)

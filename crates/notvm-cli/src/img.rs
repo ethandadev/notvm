@@ -1,13 +1,15 @@
-//! `notvm img`: make, convert and describe disk images.
+//! `notvm img`: make, convert, import and describe disk images.
 use crate::snapshot;
 use notvm_core::smbios::HardwareProfile;
 use notvm_devices::image;
+use notvm_devices::import::{self, Foreign, Format};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: notvm img create <new.ndisk> [--size <GB>] [--backing <disk>]
-       notvm img convert <disk> <new disk>    (raw or .ndisk, by their names)
+       notvm img convert <disk> <new disk>    (raw or .ndisk, by their names; reads .qcow2 and .vmdk too)
+       notvm img import <image> <new disk>    (qcow2, VMDK or raw, whatever the file is called)
        notvm img info <disk>
        notvm img grow <disk> <GB>             (while no machine uses it; then grow the partition in the guest)";
 
@@ -16,6 +18,17 @@ fn hold(disk: &Path) -> io::Result<File> {
     let file = File::open(disk).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", disk.display())))?;
     file.try_lock_shared().map_err(|_| io::Error::other(format!("{} is in use by a machine", disk.display())))?;
     Ok(file)
+}
+
+/// Only raw and `.ndisk` disks are worked on where they are.
+fn our_own(disk: &Path) -> io::Result<()> {
+    if !import::named(disk) {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "{} is not a raw or .ndisk disk; make one of it first with `notvm img import`",
+        disk.display()
+    )))
 }
 
 /// How a new image at `top` is to name the image underneath: by name alone when the two are side by side, so that
@@ -38,6 +51,7 @@ fn create(new: &Path, size: Option<u64>, backing: Option<&Path>) -> io::Result<(
     match backing {
         None => image::create(new, size.unwrap_or(usual), None),
         Some(under) => {
+            our_own(under)?;
             let _held = hold(under)?;
             let size = size.unwrap_or(usual).max(image::info(under)?.size);
             snapshot::unused_state(new)?;
@@ -49,14 +63,58 @@ fn create(new: &Path, size: Option<u64>, backing: Option<&Path>) -> io::Result<(
 }
 
 fn convert(from: &Path, to: &Path) -> io::Result<()> {
+    if import::named(from) {
+        return import(from, to);
+    }
+    our_own(to)?;
+    if !image::is_cow(from) {
+        if let Some(format) = import::looks_like(from) {
+            eprintln!(
+                "notvm: note: {} looks like a {} image, and is copied byte for byte; `notvm img import` reads the \
+                 disk in it",
+                from.display(),
+                format.name()
+            );
+        }
+    }
     let _held = hold(from)?;
     snapshot::unused_state(to)?;
     image::convert(from, to, HardwareProfile::default().disk_bytes)?;
     snapshot::carry_state(from, to)
 }
 
+/// `e`, saying which file it is about if it does not already.
+fn about(path: &Path, e: io::Error) -> io::Error {
+    let (said, path) = (e.to_string(), path.display().to_string());
+    if said.contains(&path) {
+        return e;
+    }
+    io::Error::new(e.kind(), format!("{path}: {said}"))
+}
+
+/// Copy the disk in another program's image (or a raw one) into a new raw or `.ndisk` disk.
+fn import(from: &Path, to: &Path) -> io::Result<()> {
+    // Holds the image, and the parts of it, until the copy is done.
+    let source = Foreign::open(from).map_err(|e| about(from, e))?;
+    snapshot::unused_state(to)?;
+    source.copy_to(to, HardwareProfile::default().disk_bytes).map_err(|e| about(from, e))?;
+    match source.format() {
+        // A raw disk may be one of notvm's machines', with its UEFI variables and TPM beside it. Nothing beside
+        // another program's image is one of those.
+        Format::Raw => snapshot::carry_state(from, to),
+        Format::Qcow2 | Format::Vmdk => Ok(()),
+    }
+}
+
 fn describe(disk: &Path) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
+    if import::named(disk) {
+        let source = Foreign::open(disk).map_err(|e| about(disk, e))?;
+        println!("format:   {}", source.format().name());
+        println!("size:     {:.1} GB", source.size() as f64 / 1e9);
+        println!("takes up: {:.1} GB", std::fs::metadata(disk)?.blocks() as f64 * 512.0 / 1e9);
+        return Ok(());
+    }
     let info = image::info(disk)?;
     println!("format:   {}", if image::is_cow(disk) { "notvm copy-on-write" } else { "raw" });
     println!("size:     {:.1} GB", info.size as f64 / 1e9);
@@ -74,6 +132,7 @@ fn grow(disk: &Path, gigabytes: &str) -> io::Result<()> {
         .ok()
         .and_then(|g| g.checked_mul(1_000_000_000))
         .ok_or_else(|| io::Error::other(format!("{gigabytes}: not a number of gigabytes")))?;
+    our_own(disk)?;
     let file = File::options()
         .read(true)
         .write(true)
@@ -121,6 +180,7 @@ pub fn command(args: &[String]) -> ! {
             create(Path::new(new), size, backing.map(Path::new))
         }
         ["convert", from, to] => convert(Path::new(from), Path::new(to)),
+        ["import", from, to] => import(Path::new(from), Path::new(to)),
         ["info", disk] => describe(Path::new(disk)),
         ["grow", disk, gigabytes] => grow(Path::new(disk), gigabytes),
         _ => usage(),
@@ -153,6 +213,27 @@ mod tests {
             assert!(!dir.join(name).exists());
             assert_eq!(fs::read_to_string(dir.join(format!("{name}.tpm"))).unwrap(), "someone's keys");
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn another_programs_disk_is_not_worked_on_as_a_raw_one() {
+        let dir = std::env::temp_dir().join(format!("notvm-img-foreign-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // Not an image at all, whatever it is called.
+        let other = dir.join("other.qcow2");
+        fs::write(&other, vec![0u8; 4096]).unwrap();
+        assert!(grow(&other, "1").is_err());
+        assert!(create(&dir.join("over.ndisk"), None, Some(&other)).is_err());
+        assert!(convert(&other, &dir.join("new.img")).is_err());
+        let raw = dir.join("raw.img");
+        fs::write(&raw, vec![1u8; 4096]).unwrap();
+        assert!(convert(&raw, &dir.join("new.vmdk")).is_err());
+        assert!(import(&raw, &dir.join("new.vmdk")).is_err());
+        assert_eq!(fs::metadata(&other).unwrap().len(), 4096);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        import(&raw, &dir.join("new.img")).unwrap();
+        assert_eq!(fs::read(dir.join("new.img")).unwrap(), vec![1u8; 4096]);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

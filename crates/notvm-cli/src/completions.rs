@@ -10,14 +10,14 @@ const SUBCOMMANDS: [(&str, &str); 8] = [
     ("ctl", "ask a running machine to do something"),
     ("ps", "list the machines that are running"),
     ("snapshot", "save and go back to copies of a disk"),
-    ("img", "make, convert, look at and grow disk images"),
+    ("img", "make, convert, import, look at and grow disk images"),
     ("report", "write a report to attach to a bug"),
     ("completions", "print the completions for a shell"),
     ("version", "print the version"),
 ];
 
 const SNAPSHOT_VERBS: [&str; 5] = ["save", "restore", "delete", "duplicate", "list"];
-const IMG_VERBS: [&str; 4] = ["create", "convert", "info", "grow"];
+const IMG_VERBS: [&str; 5] = ["create", "convert", "import", "info", "grow"];
 const SHELLS: [&str; 3] = ["zsh", "bash", "fish"];
 /// The arguments of the verbs that take one of a few words.
 const ON_OFF: [&str; 2] = ["on", "off"];

@@ -35,12 +35,14 @@ struct NewMachineView: View {
                 if let fetched {
                     download(fetched)
                 } else {
-                    LabeledContent("Installer image") {
+                    LabeledContent(existingDisk == nil ? "Installer image" : "Existing disk") {
                         Text(installer?.lastPathComponent ?? "None").lineLimit(1).truncationMode(.middle)
                         Button("Choose…") { choosing = true }
                     }
                     Group {
-                        if system == .macos {
+                        if existingDisk != nil {
+                            Text("This is a disk from another program. The machine gets a copy of it as its disk, at least as large as chosen above, and your file is not changed.")
+                        } else if system == .macos {
                             Text("Choose a macOS restore file (.ipsw), or pick macOS under Install to download it. The disk takes up space on the Mac only as the machine fills it.")
                         } else {
                             Text("Choose an installer file (.iso) made for ARM computers. For Windows, download it from Microsoft first. The disk takes up space on the Mac only as the machine fills it.")
@@ -76,6 +78,11 @@ struct NewMachineView: View {
                         library.downloads.download(fetched, into: library, name: name, gigabytes: gigabytes)
                         // Where its progress shows, and where it can be stopped.
                         library.page = .installers
+                    } else if let existingDisk {
+                        Task {
+                            if let id = await library.importDisk(
+                                existingDisk, name: name, system: system, gigabytes: gigabytes) { made(id) }
+                        }
                     } else if let id = library.create(
                         name: name, system: system, gigabytes: gigabytes, installer: installer) {
                         made(id)
@@ -92,6 +99,11 @@ struct NewMachineView: View {
                 system = Machine.System.guess(from: url.lastPathComponent)
             }
         }
+    }
+
+    /// The chosen image, if it is another program's disk rather than an installer.
+    private var existingDisk: URL? {
+        installer.flatMap { Library.isForeign($0) ? $0 : nil }
     }
 
     /// A macOS machine of one's own image is made from a restore file, and cannot start without one.

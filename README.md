@@ -47,6 +47,8 @@ Inside, the machine reports itself as a ThinkPad X1 Carbon (or a Dell, HP, ASUS,
 
 To try an installer image you already have, drop it on the window: notvm offers a throwaway machine that is deleted, disk and all, when it powers off.
 
+A disk from another program (most qcow2 and VMDK files, or a raw image) can be dropped on the window too: notvm copies it into a disk of its own. See [what is read and what is not](docs/command-line.md#disks-from-other-programs); it has been tried on hand-built images only.
+
 You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 ARM installer and licence.
 
 **macOS machines** (new, and not yet proven): **Get an Installer** also fetches the newest macOS from Apple, about 17 GB. These run on Apple's Virtualization framework rather than notvm's own engine, so they have the shared folder, sound, microphone and network, but not notvm's snapshots, suspend, hardware names or USB passthrough. This path has not yet installed a macOS in testing.

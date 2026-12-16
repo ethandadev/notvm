@@ -279,8 +279,8 @@ final class Library {
         // A machine writes over its disk, so only what is plainly a raw disk image is taken for one.
         guard Self.diskEndings.contains(disk.pathExtension.lowercased()), !Self.isPacked(disk) else {
             problem = String(localized: """
-                \(disk.lastPathComponent) is not a raw disk image. notvm uses .img, .raw and .ndisk \
-                files; other kinds, such as qcow2 or VMDK, have to be converted first.
+                \(disk.lastPathComponent) is not a disk notvm can use. It takes .img, .raw and .ndisk files, and \
+                copies qcow2 and VMDK disks into one of its own.
                 """)
             return nil
         }
@@ -293,6 +293,71 @@ final class Library {
     }
 
     private static let diskEndings = ["img", "raw", "ndisk"]
+
+    /// Whether the file is a qcow2 or VMDK disk, which a machine gets a copy of: by its name, or by what it holds
+    /// when it is called a raw one (cloud images that are qcow2 are often .img).
+    nonisolated static func isForeign(_ disk: URL) -> Bool {
+        let ending = disk.pathExtension.lowercased()
+        if ["qcow2", "qcow", "vmdk"].contains(ending) { return true }
+        guard ["img", "raw"].contains(ending), let file = try? FileHandle(forReadingFrom: disk) else { return false }
+        defer { try? file.close() }
+        let head = (try? file.read(upToCount: 4)) ?? Data()
+        return head == Data([0x51, 0x46, 0x49, 0xfb]) || head == Data("KDMV".utf8)
+    }
+
+    /// A machine for a disk the user chose: the file itself if it is a raw one or notvm's own, and a copy if it is
+    /// another program's, which shows once it is made. False if it is neither.
+    @discardableResult
+    func use(disk: URL) -> Bool {
+        if !machines.contains(where: { $0.disk == disk.path }), Self.isForeign(disk) {
+            Task { if let id = await importDisk(disk) { page = .machine(id) } }
+            return true
+        }
+        guard let id = add(disk: disk) else { return false }
+        page = .machine(id)
+        return true
+    }
+
+    /// A machine whose disk is a copy of the one in `image`, made by `notvm img import`, which leaves the file as it
+    /// was. The disk is made bigger if `gigabytes` asks for more than the image holds.
+    func importDisk(
+        _ image: URL, name: String? = nil, system: Machine.System? = nil, gigabytes: Int? = nil,
+        model: String? = Settings.newModel
+    ) async -> UUID? {
+        let name = name ?? image.deletingPathExtension().lastPathComponent
+        var machine = Machine(name: name, system: system ?? .guess(from: image.lastPathComponent), disk: "")
+        // macOS machines are made by another engine, from a restore file.
+        if machine.system == .macos { machine.system = .linux }
+        (machine.cpus, machine.memoryGB) = (Settings.newCPUs, Settings.newMemory)
+        if let model { machine.identity = Identity(model: model) }
+        let disk = disks.appendingPathComponent("\(machine.id.uuidString).img")
+        let message = String(localized: "Copying \(image.lastPathComponent)…")
+        working.append(message)
+        defer { finished(message) }
+        do {
+            try FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
+        } catch {
+            problem = String(localized: "Could not make the disk: \(error.localizedDescription)")
+            return nil
+        }
+        guard await tool(["img", "import", image.path, disk.path]) != nil else { return nil }
+        if let gigabytes {
+            do {
+                let file = try FileHandle(forWritingTo: disk)
+                defer { try? file.close() }
+                if try file.seekToEnd() < UInt64(gigabytes) << 30 {
+                    try file.truncate(atOffset: UInt64(gigabytes) << 30)
+                }
+            } catch {
+                // The disk is whole, only not as large as was asked.
+                problem = String(localized: "Could not make the disk bigger: \(error.localizedDescription)")
+            }
+        }
+        machine.disk = disk.path
+        machines.append(machine)
+        save()
+        return machine.id
+    }
 
     /// Whether the file is another program's kind of disk, whatever it is called: qcow2, VMDK, VHD or VHDX.
     private static func isPacked(_ disk: URL) -> Bool {
@@ -693,7 +758,7 @@ final class Library {
         let files = urls.filter { !$0.hasDirectoryPath }
         // An .img may be either; one already listed as a machine's disk is plainly that.
         if files.count == 1, let file = files.first, ["iso", "img"].contains(file.pathExtension.lowercased()),
-           !machines.contains(where: { $0.disk == file.path }) {
+           !Self.isForeign(file), !machines.contains(where: { $0.disk == file.path }) {
             trying = file
             return true
         }
@@ -704,8 +769,7 @@ final class Library {
                 taken = true
             } else if ["iso", "ipsw"].contains(url.pathExtension.lowercased()) {
                 if keep(installer: url) != nil { taken = true }
-            } else if let id = add(disk: url) {
-                page = .machine(id)
+            } else if use(disk: url) {
                 taken = true
             }
         }
