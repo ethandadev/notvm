@@ -269,6 +269,34 @@ and it is always written to, so it cannot go with `--disposable`.
 same). Then let the system inside use the room, for example with `growpart` and `resize2fs` on Linux, or Disk
 Management on Windows.
 
+### Disks from other programs
+
+```sh
+./target/release/notvm img import ubuntu.qcow2 ubuntu.img      # or a new .ndisk
+./target/release/notvm img import appliance.vmdk appliance.ndisk
+```
+
+`img import` copies the disk in another program's image into a new raw or `.ndisk` disk; the original is not changed
+and nothing runs on it. It goes by what the file holds, so a qcow2 cloud image called `.img` is read as one.
+(`img convert` goes by the name alone, and does the same for names that end in `.qcow2` or `.vmdk`.) In the app, give
+the file to Add an Existing Disk, drop it on the window, or choose it as the image of a new machine: the app copies it
+to a disk of its own first.
+
+| Read | Not read |
+| --- | --- |
+| qcow2 versions 2 and 3, zlib-compressed or not; with internal snapshots, the current state only | a backing file, zstd compression, subclusters (`extended_l2`), an external data file, encryption, qcow version 1 |
+| VMDK: monolithicSparse, streamOptimized (the one inside an `.ova`, once unpacked with `tar -x`), flat, and split into parts | snapshot deltas, ESXi's COWD and SE sparse, raw device mappings, encryption |
+| raw (`.img`, `.raw`) | VHD, VHDX, VDI |
+
+For what is not read, `qemu-img convert` (not part of notvm) makes a plain qcow2 or raw file that is. A split VMDK is
+chosen by the small `.vmdk` that lists the parts, which have to be `.vmdk` files in the same folder. The copy stops if
+it would leave less than 1 GiB free.
+
+These readers were written from the formats' descriptions and tested on images built by hand, not on files made by
+QEMU, VMware or VirtualBox. Check that an imported system starts before you delete the original. A system installed for
+an Intel or AMD computer does not start on an Apple silicon Mac, whatever its format; one set up for another
+hypervisor's devices may need drivers.
+
 ## Memory
 
 With `--balloon`, memory that Linux frees goes back to the Mac a couple of seconds later (in a test, a machine that
