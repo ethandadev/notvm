@@ -32,7 +32,8 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] `--3d`: the hang on a later SuperTuxKart launch (two-byte ring indices copied a byte at a time) and the draws lost to a
   uniform buffer directive Apple's compiler rejects are fixed ([benchmarks.md](benchmarks.md)). The hang was intermittent:
   eight launches in one boot ran clean after the fix
-- [ ] `--3d`: SuperTuxKart still logs skipped texture copies, a virglrenderer limit without `GL_ARB_copy_image`
+- [x] `--3d`: SuperTuxKart's dark ground and missing kart bodies: two virglrenderer faults on Apple's OpenGL, fixed in
+  our build of the library (patches 0010, 0011; [benchmarks.md](benchmarks.md)). Homebrew's build still has them
 - [ ] 0 A.D.'s Vulkan backend fails on Venus with `VK_ERROR_OUT_OF_DEVICE_MEMORY`
 - [ ] Direct3D on a Linux guest: DXVK 3.2.1 rejects Venus's device (no `geometryShader`, no `fillModeNonSolid`, which the Mac's
   own KosmicKrisp lacks too), VKD3D-Proton 3.2 needs `VK_EXT_transform_feedback`. A DXVK patched to drop the two checks
