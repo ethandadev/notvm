@@ -14,6 +14,12 @@ notvm img info work.nenc
 notvm --firmware <edk2.fd> --disk work.nenc --window  # asks for the password in the terminal
 ```
 
+The disk in an imported copy is 500 GB to the guest, as a raw disk is when no `--profile` says otherwise; the size is
+kept in the file, and `disk_bytes` of a profile does not change it.
+
+Tried with a Debian 13 guest on an imported disk: it boots, keeps what it writes across restarts, trims, and boots
+with the new password after `img passwd`.
+
 A disk is encrypted because its name ends in `.nenc`, as a `.ndisk` is copy-on-write because of its name. Nothing is
 ever encrypted in place, and no source is removed: after `import`, the plaintext disk is still there, and deleting it is
 yours to decide. Deleting does not reliably erase what an SSD held, and APFS snapshots and Time Machine may keep it.
