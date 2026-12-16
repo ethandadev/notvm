@@ -79,6 +79,8 @@ pub enum Request {
     Resume,
     /// Save the machine to the disk and end it, to be carried on from at the next start.
     Suspend,
+    /// Copy the running machine to a second one at this disk path, to carry on from this moment.
+    Fork(PathBuf),
     /// Have the window take over its display, or give it back.
     Immersive(bool),
     /// Change the size of the screen.
@@ -137,13 +139,14 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 21] = [
+pub const VERBS: [&str; 22] = [
     "status",
     "shutdown",
     "stop",
     "pause",
     "resume",
     "suspend",
+    "fork",
     "replug",
     "pressure",
     "immersive",
@@ -191,6 +194,7 @@ fn parse(line: &str) -> Option<Request> {
             let (host, guest) = rest.split_once(':')?;
             Request::Forward(host.parse().ok().filter(|&p| p != 0)?, guest.parse().ok()?)
         }
+        "fork" => Request::Fork(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "send" => Request::Send(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "move" => match numbers()?[..] {
             [x, y] => Request::Move { x, y },
@@ -305,8 +309,8 @@ fn size(text: &str) -> Option<(u32, u32)> {
 
 pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
     let mut stream = UnixStream::connect(socket)?;
-    // Suspending writes the whole of the machine's memory before it answers.
-    let patience = if request == "suspend" { 600 } else { 10 };
+    // Suspending and forking write the whole of the machine's memory before they answer.
+    let patience = if request == "suspend" || request.starts_with("fork ") { 600 } else { 10 };
     stream.set_read_timeout(Some(Duration::from_secs(patience)))?;
     writeln!(stream, "{request}")?;
     let mut answer = String::new();
@@ -338,6 +342,7 @@ pub fn list() -> ! {
 }
 
 const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|suspend
+       notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
        notvm ctl <disk> resize <width>x<height>
        notvm ctl <disk> type <text> | key <ctrl+alt+delete> | move <x> <y>
        notvm ctl <disk> click|doubleclick|rightclick <x> <y>
@@ -358,7 +363,9 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
             let width = rest.first().map_or("0", |w| w.as_str());
             format!("screenshot {width} {}", file.display())
         }
-        [verb, file] if verb == "send" => format!("send {}", std::path::absolute(file).ok()?.display()),
+        [verb, file] if verb == "send" || verb == "fork" => {
+            format!("{verb} {}", std::path::absolute(file).ok()?.display())
+        }
         _ => words.join(" "),
     };
     let known = line == "status" || parse(&line).is_some();
@@ -401,6 +408,8 @@ mod tests {
         assert_eq!(parse("resize 800x600"), Some(Request::Resize(800, 600)));
         assert_eq!(parse("forward 8080:80"), Some(Request::Forward(8080, 80)));
         assert_eq!(parse("replug"), Some(Request::Replug));
+        assert_eq!(parse("fork /tmp/a b.img"), Some(Request::Fork("/tmp/a b.img".into())));
+        assert_eq!(parse("fork b.img"), None);
         assert_eq!(parse("log debug"), Some(Request::Log(true)));
         assert_eq!(parse("log normal"), Some(Request::Log(false)));
         assert_eq!(parse("pressure on"), Some(Request::Pressure(true)));

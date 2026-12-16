@@ -241,21 +241,97 @@ pub fn unused_state(to: &Path) -> io::Result<()> {
     }
 }
 
-/// A second machine like this one: its disk, UEFI variables and TPM, at `to`.
-pub fn duplicate(disk: &Path, to: &Path) -> io::Result<()> {
-    let _lock = open_locked(disk)?;
-    if to.exists() {
+/// Refuse `to` as the place of a second machine made from the one at `disk`.
+fn free_for_a_copy(disk: &Path, to: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(to).is_ok() {
         return Err(io::Error::other(format!("{} already exists", to.display())));
     }
     if image::is_cow(disk) != image::is_cow(to) {
         return Err(io::Error::other("a copy keeps the disk's kind: .ndisk for .ndisk, another name for a raw disk"));
     }
-    unused_state(to)?;
-    carry_state(disk, to)?;
+    let memory = crate::suspend::file_of(to);
+    if memory.exists() {
+        return Err(io::Error::other(format!("{} already exists; move it away first", memory.display())));
+    }
+    unused_state(to)
+}
+
+/// The files of a copy that is being made, removed again if it is not finished. Only for a place that
+/// `free_for_a_copy` passed, so that nothing of anyone's is there.
+struct Unfinished<'a>(Option<&'a Path>);
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        if let Some(to) = self.0 {
+            STATE.iter().for_each(|kind| drop(fs::remove_file(beside(to, kind))));
+            let _ = fs::remove_file(crate::suspend::file_of(to));
+            let _ = fs::remove_file(to);
+        }
+    }
+}
+
+/// Copy the disk, keeping the time it was last written: a saved state is for a disk of that length and time.
+fn copy_disk(disk: &Path, to: &Path) -> io::Result<()> {
+    let written = fs::metadata(disk)?.modified()?;
     whole(to, |part| {
         fs::copy(disk, part)?;
-        image::follow_copy(disk, part)
+        image::follow_copy(disk, part)?;
+        File::options().write(true).open(part)?.set_modified(written)
     })
+}
+
+/// A second machine like this one: its disk, UEFI variables and TPM, at `to`.
+pub fn duplicate(disk: &Path, to: &Path) -> io::Result<()> {
+    let _lock = open_locked(disk)?;
+    free_for_a_copy(disk, to)?;
+    let mut unfinished = Unfinished(Some(to));
+    carry_state(disk, to)?;
+    copy_disk(disk, to)?;
+    unfinished.0 = None;
+    Ok(())
+}
+
+/// Make `to` a copy of a machine that is not running. A suspended one's memory goes with it, so both carry on from the
+/// same moment; `fresh` leaves the memory behind and gives the copy another identity instead. Says whether the copy is
+/// suspended.
+///
+/// A copy with the memory keeps the identity and network address: the system in that memory already knows them.
+pub fn fork(disk: &Path, to: &Path, fresh: bool) -> io::Result<bool> {
+    let _lock = open_locked(disk)?;
+    free_for_a_copy(disk, to)?;
+    let memory = crate::suspend::file_of(disk);
+    let resumes = !fresh && memory.exists();
+    let mut unfinished = Unfinished(Some(to));
+    carry_state(disk, to)?;
+    if fresh {
+        crate::stealth::renew(to)?;
+    }
+    if resumes {
+        // The copy of a file that only its owner may read is the same.
+        copy_whole(&memory, &crate::suspend::file_of(to))?;
+    }
+    copy_disk(disk, to)?;
+    unfinished.0 = None;
+    Ok(resumes)
+}
+
+/// Make `to` a copy of the running machine on `disk`, to carry on from this moment. `write` saves the machine as the
+/// state of `to`, and calls what it is given once the disk is up to date; nothing may write to the disk or the files
+/// beside it until it returns. On failure nothing is left at `to`.
+pub fn fork_running(
+    disk: &Path,
+    to: &Path,
+    write: impl FnOnce(&dyn Fn() -> Result<(), String>) -> Result<(), String>,
+) -> Result<(), String> {
+    free_for_a_copy(disk, to).map_err(|e| e.to_string())?;
+    let mut unfinished = Unfinished(Some(to));
+    write(&|| {
+        carry_state(disk, to)
+            .and_then(|()| copy_disk(disk, to))
+            .map_err(|e| format!("cannot copy to {}: {e}", to.display()))
+    })?;
+    unfinished.0 = None;
+    Ok(())
 }
 
 /// Delete one snapshot. Those taken from it become children of the one it was taken from.
@@ -297,7 +373,8 @@ pub fn list(disk: &Path) -> io::Result<Vec<String>> {
 const USAGE: &str = "usage: notvm snapshot <disk> save|delete <name>
        notvm snapshot <disk> restore <name> [--discard-current] [--discard-state]
        notvm snapshot <disk> list|tree
-       notvm snapshot <disk> duplicate <new disk>";
+       notvm snapshot <disk> duplicate <new disk>
+       notvm snapshot <disk> fork <new disk> [--new-identity]   (takes a suspended machine's memory along)";
 
 /// `notvm snapshot <disk> ...`
 pub fn command(args: &[String]) -> ! {
@@ -325,6 +402,15 @@ pub fn command(args: &[String]) -> ! {
         }
         [disk, "delete", name] => delete(Path::new(disk), name),
         [disk, "duplicate", to] => duplicate(Path::new(disk), Path::new(to)),
+        [disk, "fork", to, ref flags @ ..] if flags.is_empty() || *flags == ["--new-identity"] => {
+            fork(Path::new(disk), Path::new(to), !flags.is_empty()).map(|resumes| {
+                if resumes {
+                    println!("the copy carries on from where the machine was suspended, with the same identity");
+                } else if crate::suspend::file_of(Path::new(disk)).exists() {
+                    println!("the copy starts afresh, from a disk as a power cut would have left it");
+                }
+            })
+        }
         [disk, "list"] => list(Path::new(disk)).map(|names| names.iter().for_each(|n| println!("{n}"))),
         [disk, "tree"] => tree(Path::new(disk)).map(|lines| lines.iter().for_each(|l| println!("{l}"))),
         _ => usage(),
@@ -446,6 +532,113 @@ mod tests {
         fs::write(kept(&disk, "c", "parent"), "e").unwrap();
         fs::write(kept(&disk, "e", "parent"), "c").unwrap();
         assert_eq!(tree(&disk).unwrap().iter().filter(|l| !l.contains('(')).count(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn shape() -> crate::suspend::Shape {
+        crate::suspend::Shape {
+            cpus: 1,
+            memory_mb: 1,
+            screen: (0, 0),
+            firmware: true,
+            tpm: true,
+            accelerated: false,
+            vulkan: false,
+            low_mb: 0,
+        }
+    }
+
+    fn processors() -> notvm_core::cpus::Processors {
+        notvm_core::cpus::Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 }
+    }
+
+    #[test]
+    fn a_suspended_machine_forks_into_one_that_resumes_too() {
+        use notvm_core::bus::Bus;
+        use std::os::unix::fs::MetadataExt;
+        let dir = scratch("fork");
+        let (disk, twin, fresh) = (dir.join("disk.img"), dir.join("twin.img"), dir.join("fresh.img"));
+        fs::write(&disk, "a disk").unwrap();
+        fs::write(beside(&disk, "tpm"), "keys").unwrap();
+        fs::write(beside(&disk, "nvram"), "variables").unwrap();
+        fs::write(beside(&disk, "identity"), "0000000000000001\n").unwrap();
+        crate::suspend::write(&disk, &shape(), &processors(), &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
+        // A copy made later than the disk was written: the time goes with it, or the state would not be accepted.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(fork(&disk, &twin, false).unwrap());
+        assert!(crate::suspend::open(&twin, &shape()).unwrap().is_some());
+        assert!(crate::suspend::open(&disk, &shape()).unwrap().is_some());
+        assert_eq!(fs::metadata(crate::suspend::file_of(&twin)).unwrap().mode() & 0o777, 0o600);
+        for kind in STATE {
+            assert_eq!(fs::read(beside(&twin, kind)).unwrap(), fs::read(beside(&disk, kind)).unwrap());
+        }
+        // Afresh: no memory, and an identity of its own.
+        assert!(!fork(&disk, &fresh, true).unwrap());
+        assert!(!crate::suspend::file_of(&fresh).exists());
+        assert_ne!(fs::read(beside(&fresh, "identity")).unwrap(), fs::read(beside(&disk, "identity")).unwrap());
+        assert_eq!(fs::read(beside(&fresh, "tpm")).unwrap(), b"keys");
+        // Nothing is written over, and what is there of another machine stays.
+        assert!(fork(&disk, &twin, false).is_err());
+        let left = dir.join("left.img");
+        fs::write(crate::suspend::file_of(&left), "someone's memory").unwrap();
+        assert!(fork(&disk, &left, false).is_err() && duplicate(&disk, &left).is_err());
+        assert_eq!(fs::read(crate::suspend::file_of(&left)).unwrap(), b"someone's memory");
+        // A machine that is running cannot be forked from outside.
+        let running = open_locked(&disk).unwrap();
+        assert!(fork(&disk, &dir.join("other.img"), false).is_err());
+        drop(running);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_running_machine_is_copied_after_its_devices_have_written_out() {
+        use notvm_core::bus::{Bus, Device};
+        use notvm_core::state::Writer;
+        use std::sync::{Arc, Mutex};
+        /// A disk controller with something still to write when the machine is saved.
+        struct Cache(PathBuf, bool);
+        impl Device for Cache {
+            fn read(&mut self, _: u64, _: usize) -> u64 {
+                0
+            }
+            fn write(&mut self, _: u64, _: usize, _: u64) {}
+            fn save(&mut self, _: &mut Writer) -> Result<(), String> {
+                if self.1 {
+                    return Err("this device cannot be saved".into());
+                }
+                fs::write(&self.0, "a disk with everything on it").map_err(|e| e.to_string())
+            }
+        }
+        let dir = scratch("fork-running");
+        let (disk, twin) = (dir.join("disk.img"), dir.join("twin.img"));
+        fs::write(&disk, "a disk").unwrap();
+        fs::write(beside(&disk, "tpm"), "keys").unwrap();
+        let held = open_locked(&disk).unwrap();
+        let bus = |fails| {
+            let mut bus = Bus::default();
+            bus.add(0x1000, 0x1000, Arc::new(Mutex::new(Cache(disk.clone(), fails))));
+            bus
+        };
+        let memory = vec![7; 1 << 20];
+        let write = |bus: &Bus, prepare: &dyn Fn() -> Result<(), String>| {
+            crate::suspend::write_after(&twin, &shape(), &processors(), bus, &[&memory], prepare)
+        };
+        fork_running(&disk, &twin, |prepare| write(&bus(false), prepare)).unwrap();
+        assert_eq!(fs::read(&twin).unwrap(), b"a disk with everything on it");
+        assert_eq!(fs::read(beside(&twin, "tpm")).unwrap(), b"keys");
+        assert!(crate::suspend::open(&twin, &shape()).unwrap().is_some());
+        // The original has no saved state: it is still running.
+        assert!(!crate::suspend::file_of(&disk).exists());
+        fs::remove_file(&twin).unwrap();
+        for kind in STATE {
+            let _ = fs::remove_file(beside(&twin, kind));
+        }
+        fs::remove_file(crate::suspend::file_of(&twin)).unwrap();
+        // A failure part way, before or after the copying, leaves nothing.
+        assert!(fork_running(&disk, &twin, |prepare| write(&bus(true), prepare)).is_err());
+        assert!(fork_running(&disk, &twin, |prepare| prepare().and(Err("out of room".into()))).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "only the original disk and its TPM");
+        drop(held);
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -125,8 +125,10 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 ## State and lifecycle
 
 - [x] Suspend and resume (not for throwaway machines)
-- [ ] Snapshots and a snapshot tree (partly: `notvm snapshot` saves the disk of a VM that is off)
-- [ ] Instant fork of a running VM
+- [x] Snapshots and a snapshot tree (of a machine that is off, from the command line; the app lists them without the
+  tree; a second disk is not included)
+- [ ] Instant fork of a running VM (partly: `notvm snapshot <disk> fork` for a suspended one and `notvm ctl <disk> fork`
+  for a running one; tested with files and stand-in devices, not yet with a guest; not in the app)
 - [x] Disposable mode
 - [x] Autostart at login ("Open notvm when you log in", with a machine's "Start when notvm opens")
 - [x] Headless mode (the command line without `--window`, driven by `notvm ctl`)

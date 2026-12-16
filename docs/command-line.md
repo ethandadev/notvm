@@ -140,6 +140,7 @@ notvm ctl disk.img push -20 -20           # push against a screen edge (move the
 notvm ctl disk.img screenshot screen.png  # add a width for a smaller one
 notvm ctl disk.img pause                  # and resume
 notvm ctl disk.img suspend                # save it to disk; the next start carries on
+notvm ctl disk.img fork twin.img          # a second machine from this moment (see Snapshots)
 ```
 
 While paused the guest's clock stands still too, so it sees no gap; its time of day is that much behind until it next
@@ -515,15 +516,51 @@ drift apart.
 
 ```sh
 ./target/release/notvm snapshot artifacts/arch-uefi.img save before-update
-./target/release/notvm snapshot artifacts/arch-uefi.img list
+./target/release/notvm snapshot artifacts/arch-uefi.img list              # or tree
 ./target/release/notvm snapshot artifacts/arch-uefi.img restore before-update
+./target/release/notvm snapshot artifacts/arch-uefi.img delete before-update
 ```
 
-`restore` keeps what the disk was as the snapshot `before-restore`. The UEFI variables (`<disk>.nvram`) and the TPM
-state (`<disk>.tpm`) are saved and restored with the disk, so an encrypted Windows disk still unlocks. A snapshot is of
-a machine that is shut down; to put a running one away, suspend it.
+The UEFI variables (`<disk>.nvram`), the TPM state (`<disk>.tpm`) and a hidden machine's identity are saved and
+restored with the disk, so an encrypted Windows disk still unlocks. Not included: a `--second-disk`, and variables
+kept somewhere else with `--nvram`. A snapshot is of a machine that is shut down; to put a running one away, suspend it.
 
-`notvm snapshot <disk> duplicate <new disk>` makes a second machine like the first, just as quickly.
+**Nothing is thrown away unasked.** `restore` first keeps what was there as the snapshot `before-restore` (then
+`before-restore-2`, and so on); `--discard-current` skips that. A suspended machine is not restored over, as its memory
+belongs to the disk as it is: start it and shut it down, or add `--discard-state`.
+
+**The tree.** Each snapshot remembers the one the disk came from when it was taken. `tree` shows them, and where the
+disk is now. Deleting one from the middle hands its children to its parent.
+
+```
+fresh-install
+  before-update
+    (the disk now)
+  before-restore
+```
+
+### Copies and forks
+
+`notvm snapshot <disk> duplicate <new disk>` makes a second machine like a shut-down one, just as quickly.
+
+`fork` does the same for a suspended machine and takes its memory along, so both carry on from the same moment:
+
+```sh
+./target/release/notvm snapshot disk.img fork twin.img                   # of a suspended or shut-down machine
+./target/release/notvm ctl disk.img fork twin.img                        # of a running one, which carries on
+./target/release/notvm snapshot disk.img fork twin.img --new-identity    # without the memory: boots afresh
+```
+
+Start the copy with the same options as the original (processors, memory, screen, devices), or it cannot resume.
+
+- A copy that carries the memory has the **same identity and network address**: the system in that memory already knows
+  them. Each machine has its own network by default, so this does not matter; two on one `--vm-network` would clash.
+- `--new-identity` leaves the memory behind and gives a `--stealth` machine new serial numbers and a new network. The
+  disk of a suspended or running machine is then as a power cut would have left it.
+- The TPM is copied, keys and all.
+- A running machine with a second disk, `--nvram`, or a writable USB drive cannot be forked. It is paused while its
+  memory is written, as for a suspend. A shared folder is the same folder for both.
+- Forking a running machine has been tested with stand-in devices only, not yet with a guest.
 
 To try something and throw it away, add `--disposable`: the VM runs on a copy of the disk that is gone when it
 exits. Reboots inside the guest keep the changes.

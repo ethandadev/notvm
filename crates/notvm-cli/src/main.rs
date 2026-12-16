@@ -1289,7 +1289,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             )
         }
     };
-    // What `notvm ctl … suspend` needs.
+    // What `notvm ctl … suspend` and `fork` need.
     let remote = Arc::new(AtomicU8::new(0));
     let suspender = disk.map(|disk| Suspender {
         disk: disk.to_path_buf(),
@@ -1297,6 +1297,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         ram: ram.clone(),
         screen: screen.clone(),
         busy: AtomicBool::new(false),
+        unforkable: if args.second_disk.is_some() {
+            Some("the second disk would be shared by both machines")
+        } else if args.nvram.is_some() {
+            Some("the UEFI variables are not beside the disk (--nvram)")
+        } else {
+            None
+        },
     });
     // Requests from `notvm ctl` and the app.
     if let Some(disk) = &args.disk {
@@ -1401,6 +1408,8 @@ struct Suspender {
     screen: Option<Arc<Framebuffer>>,
     /// Set while the machine is being written down, and from then on if it was.
     busy: AtomicBool,
+    /// Why this machine cannot be copied while it runs, if it cannot.
+    unforkable: Option<&'static str>,
 }
 
 impl Suspender {
@@ -1413,7 +1422,9 @@ impl Suspender {
         }
         notvm_core::debug!("suspend", "saving");
         let began = std::time::Instant::now();
-        let done = self.write_down(machine);
+        let done = self.write_down(machine, |processors, memories| {
+            suspend::write(&self.disk, &self.shape, processors, &machine.bus, memories)
+        });
         match &done {
             Ok(()) => notvm_core::debug!("suspend", "saved in {} ms", began.elapsed().as_millis()),
             // What went wrong may name the file beside the disk.
@@ -1427,7 +1438,34 @@ impl Suspender {
         done
     }
 
-    fn write_down(&self, machine: &Machine) -> Result<(), String> {
+    /// Hold the machine, save it as the state of a new one at `to` with a copy of its disk, and let it carry on.
+    fn fork(&self, machine: &Machine, to: &std::path::Path) -> Result<(), String> {
+        if let Some(why) = self.unforkable {
+            return Err(format!("this machine cannot be forked while it runs: {why}"));
+        }
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return Err("the machine is already being suspended".into());
+        }
+        let done = self.write_down(machine, |processors, memories| {
+            snapshot::fork_running(&self.disk, to, |prepare| {
+                suspend::write_after(to, &self.shape, processors, &machine.bus, memories, prepare)
+            })
+        });
+        // Written or not, this machine carries on: what it does next is not in the copy.
+        if done.is_ok() {
+            machine.bus.thaw();
+            machine.abandon_suspend();
+        }
+        self.busy.store(false, Ordering::SeqCst);
+        done
+    }
+
+    /// Hold the machine and have `write` save it. It stays held if that works, and carries on if it does not.
+    fn write_down(
+        &self,
+        machine: &Machine,
+        write: impl FnOnce(&notvm_core::cpus::Processors, &[&[u8]]) -> Result<(), String>,
+    ) -> Result<(), String> {
         let processors = match machine.suspend(&|| machine.bus.freeze()) {
             Ok(p) => p,
             Err(e) => {
@@ -1440,7 +1478,7 @@ impl Suspender {
         let written = unsafe {
             let mut memories: Vec<&[u8]> = vec![self.ram.bytes()];
             memories.extend(self.screen.as_ref().map(|fb| &*fb.mem.bytes()));
-            suspend::write(&self.disk, &self.shape, &processors, &machine.bus, &memories)
+            write(&processors, &memories)
         };
         if written.is_err() {
             machine.bus.thaw();
@@ -1497,6 +1535,9 @@ fn actions(
                     restore_terminal();
                     std::process::exit(0);
                 });
+            }
+            Request::Fork(to) => {
+                suspender.as_ref().ok_or("a disposable machine cannot be forked")?.fork(&machine, &to)?;
             }
             Request::Forward(host, guest) => {
                 let nat = nat.as_ref().ok_or("this machine has no network")?;
