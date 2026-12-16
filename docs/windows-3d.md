@@ -1,6 +1,6 @@
 # Windows 3D and DirectX: what it takes
 
-Research of 15 December 2026, for steps 3 to 8 of [graphics-plan.md](graphics-plan.md). Nothing here was run: no
+Research of 15 December 2026, for steps 3 to 8 of [graphics-plan.md](graphics-plan.md). Later changes to notvm are noted where they matter. Nothing here was run: no
 virtual machine was booted, and nothing from UTM was executed. The driver package was unpacked and read (`unzip -l`,
 `strings`, `openssl pkcs7`, `file`), and the sources of UTM's repositories were read through `gh`. Where a claim is
 inferred rather than read, it says so.
@@ -16,14 +16,13 @@ inferred rather than read, it says so.
   host must have a real D3D implementation to hand it to. On Apple silicon UTM uses **DXMT** (Direct3D 11 and 10 only,
   LGPL-2.1) or Apple's **D3DMetal** (Direct3D 12, x86-64 only, so under Rosetta, and not redistributable).
 - Realistic: Vulkan in Windows (days to weeks), Direct3D 11 (weeks), Direct3D 12 (months, and it depends on Apple's
-  framework, which cannot be shipped). Hidden machines (`--stealth`) cannot have any of it.
+  framework, which cannot be shipped). None of it can be hidden on a `--stealth` machine.
 
 ## What was downloaded
 
 `viogpu3d-arm64x-signed.zip` from `github.com/utmapp/viogpu-wddm`, release `v0.6` (published 17 November 2026): 2,784,710
-bytes, sha256 `723131a1d0a8b7f01037b7efe3b6ac7b90f034734460885fba0edd7d8c75425f` (matches the digest GitHub lists). Kept in
-`/private/tmp/claude-501/s/808095257277/scratchpad/win3d/dl`, with the shallow clone of the repository (commit
-`d25bb08c4a`, the one the INF names) in `.../win3d/src/viogpu-wddm`. Both are untrusted and were never run.
+bytes, sha256 `723131a1d0a8b7f01037b7efe3b6ac7b90f034734460885fba0edd7d8c75425f` (matches the digest GitHub lists).
+The repository was cloned at commit `d25bb08c4a`, the one the INF names. Neither was run.
 
 | File (in `drivers/viogpu3d/`) | Bytes | What it is (from `file`) | sha256 |
 | --- | ---: | --- | --- |
@@ -77,7 +76,7 @@ locally. The Venus capset layout is upstream's (`common/venus_hw.h`).
 shared-memory capability (type 8). The driver reports the whole region to Windows as a second memory segment, with
 `CommitLimit` equal to its length, and carves it up itself (`ShmemAlloc`, `viogpu_adapter.cpp` around line 913). The
 Neptune D3D12 heaps and "mappable" blobs live in it. This is what notvm's `blob.rs` `window_capability()` already
-advertises, at 256 MiB.
+advertises (256 MiB when this was written, 4 GiB now).
 
 **Commands.** All standard virtio-gpu: 2D create/unref/set_scanout/flush/transfer/attach/detach/get_edid, capset info and
 get, `CTX_CREATE` (with `context_init` holding the capset ID, 64 rings), destroy, attach, detach, `RESOURCE_CREATE_3D`,
@@ -114,7 +113,7 @@ as BAR 2, standard blob create/map/unmap, ring-fenced held answers for Venus, 2D
 | 6 | `SET_SCANOUT_BLOB` (0x10d) is not handled and falls to `ERR_UNSPEC`. The driver uses it for every blob allocation it shows. | `accel.rs` `command_3d()` default arm; `mod.rs` `set_scanout()` only knows 2D resources |
 | 7 | The presenter draws from an OpenGL texture (`resource_get_info().tex_id`, CGL). A Neptune picture is a Metal or D3D texture and has no OpenGL one. QEMU gets it through `virgl_renderer_create_handle_for_scanout` as a Metal texture. notvm would need a Metal path to its window. | `virgl.rs` `present()` (about line 766) |
 | 8 | `create_blob` refuses unless `gl.has_vulkan()`, and only takes blob_mem GUEST and HOST3D, not HOST3D_GUEST. | `blob.rs` `create_blob()` (about line 112) |
-| 9 | The shared-memory window is 256 MiB (`WINDOW_SIZE`), and Windows treats it as a fixed memory segment that D3D12 heaps and upload rings come out of. Probably too small for games; the BAR can be larger. Not measured. | `blob.rs` `WINDOW_SIZE`, `window_capability()` |
+| 9 | Windows treats the shared-memory window as a fixed memory segment that D3D12 heaps and upload rings come out of. It was 256 MiB (probably too small for games) and is now 4 GiB (`WINDOW_SIZE`). Whether Windows copes with it is not measured. | `blob.rs` `WINDOW_SIZE`, `window_capability()` |
 | 10 | Limits sized for Linux: 4096 resources and 2 GiB on the GPU, 512 MiB each, 4096 blobs, requests of about 1 MiB. Windows with a game may hit them. Not measured. | `accel.rs` `MAX_HOSTED*`; `blob.rs` `MAX_BLOBS`; `mod.rs` `MAX_REQUEST` |
 | 11 | Suspend: `journal.rs` records OpenGL contexts to rebuild them. A Neptune context holds a live D3D device on the host and cannot be replayed from commands, so a machine with one open could not be suspended, as with Venus today (`vulkan_in_use()`). | `journal.rs`; `virgl.rs` |
 | 12 | No MSI-X and one interrupt line. Works (the INF disables MSI) but every completion on every ring shares one level interrupt. Latency, not correctness. | `mod.rs` `common()` (`0xffff`) |
@@ -138,8 +137,8 @@ Consequences:
 - Stealth is a separate problem and it stays unsolved. The guest sees PCI vendor 1af4, the device name "Red Hat VirtIO
   GPU 3D controller", chip type string "QEMU VIRTIO GPU", the "VioGpu Resolution Service", registry values under the
   display class, and a Direct3D adapter whose vendor ID is 0x1AF4. No setting hides that, and the driver is signed so it
-  cannot be patched. [stealth.md](stealth.md) already refuses `--gpu` with `--stealth`; Windows 3D has to follow the same
-  rule. What is gained by the signing is only the absence of test mode, one tell fewer.
+  cannot be patched. `--stealth` adds the adapter only when `--gpu` asks for it
+  ([stealth.md](stealth.md#stealth-with-3d)), and then this is what the guest sees. What is gained by the signing is only the absence of test mode, one tell fewer.
 
 ## The host's Direct3D layer
 
@@ -181,7 +180,7 @@ something that can be tested before starting the next.
 | 1 | In the Linux guest, run `vulkaninfo` and compare with DXVK's and vkd3d-proton's requirements (README lists). No code. | Whether Proton is possible at all | 0.5 | low |
 | 2 | Windows, Venus only: offer blob and context-init with 3D on regardless of `NOTVM_VULKAN` for Windows machines, fix capset count, add `SET_SCANOUT_BLOB` (gaps 1, 6, 8), raise the window, try the INF on a **copy** of the installed disk. Vulkan from `vulkan_virtio.dll`, kernel blits through virgl. | Vulkan 1.4 apps in Windows; accelerated desktop compositing perhaps | 5 to 10 | medium: how Venus shows frames on Windows (WSI through the kernel driver's shared surfaces) was not read; the Mesa fork's Venus may be newer than notvm's virglrenderer 1.3.0 |
 | 3 | Generalise contexts, fences and suspend bookkeeping over a "context kind" instead of Venus (gaps 3, 4, 11). | The shape step 4 needs; also cleans up Venus | 3 to 5 | low |
-| 4 | Build UTM's virglrenderer with Neptune and `libdxmt-native` for arm64; rebase notvm's nine patches; capset 7 (gaps 2, 5, 13). Test with the Neptune capset and a DXMT-only context before the guest. | The host half of Direct3D 11 | 10 to 15 | high: a fork of a fork, LLVM 15 build, sandbox patch on a library that opens Metal and shaders |
+| 4 | Build UTM's virglrenderer with Neptune and `libdxmt-native` for arm64; rebase notvm's patches; capset 7 (gaps 2, 5, 13). Test with the Neptune capset and a DXMT-only context before the guest. | The host half of Direct3D 11 | 10 to 15 | high: a fork of a fork, LLVM 15 build, sandbox patch on a library that opens Metal and shaders |
 | 5 | Present a Metal texture instead of an OpenGL one (gap 7); fences for event rings; tune sizes (9, 10). | Pictures on screen from Direct3D 11 | 8 to 15 | high: this is where a real implementation of the presentation, vsync and resize story lives |
 | 6 | Windows soak: games, resize, suspend (refuse suspend with a Neptune context), hours of use, as step 1 of the graphics plan does for Linux. | "Little to no bugs" for Direct3D 11 | 15 and up | high |
 | 7 | Direct3D 12 via D3DMetal in an x86-64 render worker under Rosetta, the user installing Apple's framework. | Direct3D 12 | 30 and up | very high; depends on Apple's licence and on Neptune's D3D12 being finished (UTM labels D3D12 "when available") |
@@ -200,7 +199,7 @@ if the driver does not start or Windows never shows a frame, before any work on 
 - **Not realistic to promise:** Direct3D 12. UTM's own D3D12 depends on Apple's framework, which cannot be shipped, runs
   only under Rosetta, and is called unfinished in their documentation. It would be one better than Parallels, as the
   plan says, but it is the part most likely not to happen.
-- **Not available with hiding:** none of this works under `--stealth`, with or without test mode. The adapter is a
-  virtio device by design and its driver names itself.
+- **Not available with hiding:** none of this can be hidden under `--stealth`, with or without test mode. The adapter
+  is a virtio device by design and its driver names itself.
 - **Not tested at all:** the driver has not been installed, nothing was booted, and nothing says how fast any of it is.
   UTM calls its own result experimental.
