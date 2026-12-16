@@ -74,6 +74,17 @@ fn may_host(hosted: &HashMap<u32, HostResource>, a: &ResourceArgs) -> Result<(),
     Ok(())
 }
 
+/// Whether a new context speaks Vulkan (true) or OpenGL (false), from the word `F_CONTEXT_INIT` adds to the command:
+/// its low byte is a capability set, or 0 for OpenGL. A protocol we do not speak is refused rather than taken for
+/// OpenGL, whose commands it would not be.
+fn speaks_vulkan(context_init: u32) -> Result<bool, u32> {
+    match context_init & 0xff {
+        0..=2 => Ok(false),
+        CAPSET_VENUS => Ok(true),
+        _ => Err(ERR_PARAMETER),
+    }
+}
+
 fn box2d(r: Rect) -> Box3 {
     Box3 { x: r.x, y: r.y, z: 0, width: r.w, height: r.h, depth: 1 }
 }
@@ -268,8 +279,7 @@ impl Engine {
             CMD_CTX_CREATE => {
                 let length = (le32(req, 24) as usize).min(64);
                 let name = req.get(32..32 + length).unwrap_or(b"");
-                // With `F_CONTEXT_INIT`, the low byte of this word says what the context speaks.
-                if le32(req, 28) & 0xff == CAPSET_VENUS {
+                if speaks_vulkan(le32(req, 28))? {
                     ok(gl.vulkan_context_create(context, name), ERR_CONTEXT)
                 } else {
                     ok(gl.context_create(context, name), ERR_CONTEXT)?;
@@ -476,6 +486,18 @@ mod tests {
     fn vulkan_is_offered_only_when_it_runs() {
         assert_eq!(capsets(false), [1, 2]);
         assert_eq!(capsets(true), [1, 2, CAPSET_VENUS]);
+    }
+
+    #[test]
+    fn a_context_of_a_protocol_we_do_not_speak_is_refused() {
+        for opengl in [0, 1, 2, 0x100, 0xffff_ff00] {
+            assert_eq!(speaks_vulkan(opengl), Ok(false), "{opengl:#x}");
+        }
+        assert_eq!(speaks_vulkan(CAPSET_VENUS), Ok(true));
+        // gfxstream, cross-domain, Neptune and anything else.
+        for other in [3, 5, 6, 7, 0xff] {
+            assert_eq!(speaks_vulkan(other), Err(ERR_PARAMETER), "{other}");
+        }
     }
 
     #[test]
