@@ -230,6 +230,23 @@ It covers notvm's own network adapter only: a USB network or Wi-Fi stick handed 
 guest's own. A program on the Mac that you let the guest reach can pass things on; that is up to that program. macOS
 machines do not have this.
 
+### Between machines
+
+`--vm-network <directory>` puts a machine's adapter on a network with the other machines started with the same
+directory, in place of the usual network: no internet, no Mac, no port forwards. It cannot go with the options of the
+usual network. Nothing hands out addresses, so give the guests static ones (`ip addr add 192.168.50.1/24 dev <if>`,
+`.2` on the other), or use the link-local ones systems make for themselves.
+
+```sh
+notvm … --disk one.img --vm-network ~/.notvm-lan
+notvm … --disk two.img --vm-network ~/.notvm-lan
+```
+
+There is no switch program to run: each machine has a socket in the directory and sends to the others. The directory is
+made if it is not there, and must be yours and closed to everyone else. Frames are at most 1518 bytes (no jumbo
+frames), and are dropped when a machine does not keep up. Each machine gets a network address made from its disk's path
+unless `--mac`, `--profile` or `--stealth` gives it one.
+
 ## Processors
 
 `--cpus <n>` gives the machine that many, from 1 (the default) to the most the Mac's hypervisor gives one machine

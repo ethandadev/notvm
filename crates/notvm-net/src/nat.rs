@@ -18,6 +18,7 @@ use crate::limit::Limit;
 use crate::pcap::Pcap;
 use crate::pkt::*;
 use crate::printing::{self, Printing};
+use crate::vswitch::VSwitch;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -127,6 +128,8 @@ struct Inner {
     host: OnceLock<HostAccess>,
     /// Set for a network with nothing beyond the gateway.
     host_only: OnceLock<()>,
+    /// The network of machines the guest is on, in place of all the above.
+    switch: OnceLock<VSwitch>,
     /// How many pings are being waited for.
     pings: AtomicUsize,
     /// The most flows of each kind at once.
@@ -373,6 +376,7 @@ impl Nat {
             advertising: OnceLock::new(),
             host: OnceLock::new(),
             host_only: OnceLock::new(),
+            switch: OnceLock::new(),
             pings: AtomicUsize::new(0),
             caps,
             #[cfg(test)]
@@ -398,6 +402,25 @@ impl Nat {
 
     fn closed_off(&self) -> bool {
         self.0.host_only.get().is_some()
+    }
+
+    /// Put the guest on the network of machines at `directory` instead: its frames go to the other machines there and
+    /// theirs come to it. No gateway answers, so it reaches neither the Mac nor the internet. Before its first frame.
+    pub fn join(&self, directory: &std::path::Path) -> std::io::Result<()> {
+        let inner = Arc::downgrade(&self.0);
+        let switch = VSwitch::join(directory, move |frame| {
+            let Some(inner) = inner.upgrade() else { return false };
+            let nat = Nat(inner);
+            // As an adapter does, take what is for it and what is for everyone.
+            let own = *nat.0.guest_mac.lock().unwrap();
+            if frame[0] & 1 == 0 && frame[..6] != own {
+                return true;
+            }
+            nat.record(frame);
+            nat.0.tx.send(frame.to_vec()).is_ok()
+        })?;
+        let _ = self.0.switch.set(switch);
+        Ok(())
     }
 
     /// Serve `dav` to the guest as a web server on the gateway.
@@ -486,6 +509,9 @@ impl Nat {
     /// Forward connections to `host_port` on the host's loopback to `guest_port` in the guest. Returns the host
     /// port in use (useful when `host_port` is 0).
     pub fn forward(&self, host_port: u16, guest_port: u16) -> std::io::Result<u16> {
+        if self.0.switch.get().is_some() {
+            return Err(std::io::Error::other("a network between machines has no way in from the Mac"));
+        }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, host_port))?;
         let port = listener.local_addr()?.port();
         let me = self.clone();
@@ -643,6 +669,9 @@ impl Nat {
         let mut src_mac = [0u8; 6];
         src_mac.copy_from_slice(&frame[6..12]);
         *self.0.guest_mac.lock().unwrap() = src_mac;
+        if let Some(switch) = self.0.switch.get() {
+            return switch.send(frame);
+        }
         match u16::from_be_bytes([frame[12], frame[13]]) {
             ETH_ARP => self.arp(frame),
             ETH_IPV4 if self.expires(frame) => {}
@@ -2457,6 +2486,30 @@ mod tests {
         let _client = std::net::TcpStream::connect(("127.0.0.1", forwarded)).unwrap();
         let (flags, ..) = next_tcp(&rx);
         assert_eq!(flags, TCP_SYN);
+    }
+
+    #[test]
+    fn machines_on_their_own_network_hear_each_other_and_no_gateway() {
+        let dir = std::env::temp_dir().join(format!("nvs-{}-nat", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (a, at_a) = setup();
+        let (b, at_b) = setup();
+        a.join(&dir).unwrap();
+        b.join(&dir).unwrap();
+        assert!(a.forward(0, 22).is_err());
+        let mut arp = [[0xff; 6], GMAC].concat();
+        arp.extend_from_slice(&[0x08, 0x06, 0, 1, 8, 0, 6, 4, 0, 1]);
+        arp.extend_from_slice(&GMAC);
+        arp.extend_from_slice(&GUEST_IP.octets());
+        arp.extend_from_slice(&[0; 6]);
+        arp.extend_from_slice(&GW_IP.octets());
+        a.handle(&arp);
+        assert_eq!(at_b.recv_timeout(Duration::from_secs(5)).unwrap(), arp);
+        assert!(at_a.recv_timeout(Duration::from_millis(200)).is_err(), "something answered");
+        // A frame for someone else's address is not handed to the guest.
+        b.handle(&[&[2, 9, 9, 9, 9, 9][..], &[2, 0, 0, 0, 0, 2], &[0x08, 0, 1, 2]].concat());
+        assert!(at_a.recv_timeout(Duration::from_millis(200)).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn guest_ip6_frame(src: Ipv6Addr, dst: Ipv6Addr, next: u8, hop_limit: u8, l4: &[u8]) -> Vec<u8> {

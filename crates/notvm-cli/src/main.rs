@@ -71,6 +71,8 @@ struct Args {
     host_ports: Vec<u16>,
     /// The network has nothing beyond the Mac.
     host_only: bool,
+    /// The directory of a network between machines, which takes the place of the usual network.
+    vm_network: Option<String>,
     usb: bool,
     /// The pointer is a tablet, which follows the Mac's, rather than a mouse that has to be captured.
     tablet: bool,
@@ -215,7 +217,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
     eprintln!("       notvm img create|convert|import|info|grow ...");
@@ -341,6 +343,13 @@ fn check_disks(args: &Args) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The last half of a network address made from `of` (FNV-1a).
+fn address_of(of: &str) -> [u8; 3] {
+    let hash = of.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    let [.., a, b, c] = hash.to_be_bytes();
+    [a, b, c]
+}
+
 /// Open the forwarded ports into the guest.
 fn forward(nat: &Nat, forwards: &[(u16, u16)]) {
     for &(from, to) in forwards {
@@ -380,6 +389,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         forwards: Vec::new(),
         host_ports: Vec::new(),
         host_only: false,
+        vm_network: None,
         usb: true,
         tablet: true,
         usb_nic: false,
@@ -435,6 +445,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         a.profile.personalize(seed);
         a.stealth = Some(seed);
     }
+    let own_mac = arguments.iter().any(|a| a == "--mac" || a == "--profile");
     let mut it = arguments.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().unwrap_or_else(|| refuse(&k));
@@ -464,6 +475,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| refuse(&k))),
             "--host-port" => a.host_ports.push(val().parse().ok().filter(|&p| p != 0).unwrap_or_else(|| refuse(&k))),
             "--host-only" => a.host_only = true,
+            "--vm-network" => a.vm_network = Some(val()),
             "--gpu" => a.gpu = true,
             "--balloon" => a.balloon = true,
             "--no-usb" => a.usb = false,
@@ -572,6 +584,31 @@ fn parse_args(arguments: Vec<String>) -> Args {
     if a.host_only && !a.net {
         eprintln!("notvm: --host-only is a kind of network, which --no-net leaves out");
         usage();
+    }
+    if a.vm_network.is_some() {
+        // All of these are the usual network's, which this one is in place of.
+        let usual = [
+            (!a.net, "--no-net"),
+            (a.host_only, "--host-only"),
+            (!a.forwards.is_empty(), "--forward"),
+            (!a.host_ports.is_empty(), "--host-port"),
+            (a.web_share.is_some(), "--web-share"),
+            (a.helper, "--helper"),
+            (a.printing, "--printing"),
+            (a.net_down.is_some(), "--net-down"),
+            (a.net_up.is_some(), "--net-up"),
+        ];
+        if let Some((_, option)) = usual.iter().find(|(given, _)| *given) {
+            eprintln!("notvm: --vm-network cannot go with {option}");
+            std::process::exit(2);
+        }
+        // Every machine is made with the same address, and two on one network cannot be told apart. One made from
+        // the disk stays the same from start to start.
+        if !own_mac && a.stealth.is_none() {
+            let of = a.disk.as_ref().and_then(|d| std::fs::canonicalize(d).ok());
+            let of = of.map_or_else(|| std::process::id().to_string(), |p| p.to_string_lossy().into_owned());
+            a.profile.nic_mac[3..].copy_from_slice(&address_of(&of));
+        }
     }
     if a.screenshot.is_some() || a.window || a.gpu {
         a.screen.get_or_insert((1920, 1200));
@@ -990,6 +1027,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(path) = &args.pcap {
             capture(nic.nat(), path)?;
         }
+        if let Some(directory) = &args.vm_network {
+            nic.nat().join(directory.as_ref()).map_err(|e| format!("--vm-network {directory}: {e}"))?;
+        }
         host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
     }
     if let Some(fb) = screen.as_ref().filter(|_| args.gpu) {
@@ -1023,6 +1063,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some(path) = &args.pcap {
                 capture(nic.nat(), path)?;
+            }
+            if let Some(directory) = &args.vm_network {
+                nic.nat().join(directory.as_ref()).map_err(|e| format!("--vm-network {directory}: {e}"))?;
             }
             if !xhci.attach(Arc::new(nic)) {
                 return Err("no free USB port for the network adapter".into());
@@ -1800,5 +1843,15 @@ mod tests {
         }
         assert_eq!(std::fs::read(&path).unwrap(), b"QFI\xfb\0\0\0\x03");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn each_machine_on_a_network_between_machines_has_an_address_of_its_own() {
+        let mac = |pid_or_disk: &str| address_of(pid_or_disk);
+        assert_eq!(mac("/a.img"), mac("/a.img"));
+        assert_ne!(mac("/a.img"), mac("/b.img"));
+        let line = ["--kernel", "k", "--vm-network", "d"];
+        let parsed = parse_args(line.map(String::from).to_vec());
+        assert_ne!(parsed.profile.nic_mac, notvm_core::smbios::HardwareProfile::default().nic_mac);
     }
 }
