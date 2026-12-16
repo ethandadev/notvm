@@ -83,13 +83,21 @@ fn convert(from: &Path, to: &Path) -> io::Result<()> {
     snapshot::carry_state(from, to)
 }
 
+/// `e`, saying which file it is about if it does not already.
+fn about(path: &Path, e: io::Error) -> io::Error {
+    let (said, path) = (e.to_string(), path.display().to_string());
+    if said.contains(&path) {
+        return e;
+    }
+    io::Error::new(e.kind(), format!("{path}: {said}"))
+}
+
 /// Copy the disk in another program's image (or a raw one) into a new raw or `.ndisk` disk.
 fn import(from: &Path, to: &Path) -> io::Result<()> {
-    let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", from.display()));
     // Holds the image, and the parts of it, until the copy is done.
-    let source = Foreign::open(from).map_err(named)?;
+    let source = Foreign::open(from).map_err(|e| about(from, e))?;
     snapshot::unused_state(to)?;
-    source.copy_to(to, HardwareProfile::default().disk_bytes).map_err(named)?;
+    source.copy_to(to, HardwareProfile::default().disk_bytes).map_err(|e| about(from, e))?;
     match source.format() {
         // A raw disk may be one of notvm's machines', with its UEFI variables and TPM beside it. Nothing beside
         // another program's image is one of those.
@@ -101,7 +109,7 @@ fn import(from: &Path, to: &Path) -> io::Result<()> {
 fn describe(disk: &Path) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     if import::named(disk) {
-        let source = Foreign::open(disk)?;
+        let source = Foreign::open(disk).map_err(|e| about(disk, e))?;
         println!("format:   {}", source.format().name());
         println!("size:     {:.1} GB", source.size() as f64 / 1e9);
         println!("takes up: {:.1} GB", std::fs::metadata(disk)?.blocks() as f64 * 512.0 / 1e9);

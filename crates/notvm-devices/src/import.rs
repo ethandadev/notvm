@@ -48,7 +48,7 @@ pub fn named(path: &Path) -> bool {
 
 /// What the first bytes of the file at `path` say it is, if it is a qcow2 or sparse VMDK whatever it is called.
 pub fn looks_like(path: &Path) -> Option<Format> {
-    let file = plain(path, false).ok()?;
+    let file = plain(path, true).ok()?;
     let mut magic = [0; 4];
     file.read_exact_at(&mut magic, 0).ok()?;
     match &magic {
