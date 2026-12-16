@@ -106,9 +106,9 @@ Read the table like this:
   [graphics-plan.md](graphics-plan.md) was another image and another vkmark build.)
 - SuperTuxKart in `--3d` and `--vulkan` stops at about 119 FPS. The Mac's own build of SuperTuxKart (below) stops at
   about 118 FPS too, so the cap is the 120 Hz screen or the game's own limit, not the guest; the figure says "as fast as the
-  cap", not how much headroom there is. It is also not a clean comparison: virglrenderer logs `Shader failed to compile
-  ... GL_ARB_uniform_buffer_object is not supported ... Dropping rendering due to missing shaders: supertuxkart` on every
-  run in `--3d` and `--vulkan`, so some of the draw calls are dropped.
+  cap", not how much headroom there is. The table's run also had some draws dropped: virglrenderer logged
+  `GL_ARB_uniform_buffer_object is not supported ... Dropping rendering due to missing shaders` on every run. That is
+  fixed (see below); one run afterwards gave 118.4 FPS.
 
 ### Commands
 
@@ -154,11 +154,18 @@ is 0.28). No percentage of native is given for those.
 
 ### Problems found while measuring
 
-- **`--3d` GPU wedge.** Launching SuperTuxKart a third time in the same `--3d` boot hung it, and from then on every OpenGL
-  client in the guest (0 A.D., glxinfo, glmark2) hung at start-up. The guest kernel logged a `virtio_gpu_queue_fenced_ctrl_buffer`
-  warning (`virtgpu_vq.c:373`) when SuperTuxKart was killed, and the VMM was idle: the fence never came back. Not
-  understood; not fixed here. Every `--3d` and `--vulkan` figure above was therefore taken with one boot per run, where all
-  runs finished. (Logs: the scratch directory used for this run; not committed.)
+- **`--3d` GPU wedge (fixed).** After a few launches of SuperTuxKart in one boot the game hung, and from then on every
+  OpenGL client did. The guest kernel had logged `virtio_gpu virtio0: control:id 235 is not a head!`: it had broken
+  its own control queue, and the `virtgpu_vq.c:373` warnings were what followed. `GuestRam::read` and `write` ended in
+  `memcpy`, and Apple's moves two bytes one at a time, so the queue's 16-bit indices could be seen half written (a
+  standalone test tore millions of 30 million stores, and about a thousand loads). They are now one access. The device
+  also read the available ring's entry without the barrier after its index. Afterwards, 8 launches in one boot (2
+  vCPUs) ran without a hang or a kernel error. The figures above were taken before the fix, one boot per run.
+- **Uniform buffers in virgl (fixed).** Apple's compiler rejects `#extension GL_ARB_uniform_buffer_object`, though
+  uniform blocks are core in the GLSL it compiles; the directive is now removed from virglrenderer's shaders.
+- **Some texture copies are dropped (open).** With those shaders running, SuperTuxKart reaches a path where Homebrew's
+  virglrenderer 1.3.0 logs `Offset out of bound: 0` and skips the copy: without `GL_ARB_copy_image`, which Apple does
+  not have, `vrend_resource_copy_fallback`'s size check can never pass for a 2D texture. The fix belongs in the library.
 - **0 A.D.'s Vulkan backend on Venus fails.** `-conf=rendererbackend:vulkan` stops at `Failed to create VkBuffer: -2
   (VK_ERROR_OUT_OF_DEVICE_MEMORY)`. So the 0 A.D. figure in the Venus column is the OpenGL backend, and no game was run
   through Venus's Vulkan other than vkmark.

@@ -81,10 +81,20 @@ impl GuestRam {
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.size) }
     }
 
-    /// Copy `data` into guest physical address `ipa`.
+    /// Copy `data` into guest physical address `ipa`. An aligned field of 2, 4 or 8 bytes is stored in one access:
+    /// the guest never sees part of it.
     pub fn write(&self, ipa: u64, data: &[u8]) {
         let off = self.offset(ipa, data.len()).expect("write outside guest RAM");
-        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.ptr.add(off), data.len()) };
+        // SAFETY: `offset` checked the range, and `data` is ours.
+        unsafe {
+            let (from, to) = (data.as_ptr(), self.ptr.add(off));
+            match data.len() {
+                2 if to.addr() % 2 == 0 => to.cast::<u16>().write_volatile(from.cast::<u16>().read_unaligned()),
+                4 if to.addr() % 4 == 0 => to.cast::<u32>().write_volatile(from.cast::<u32>().read_unaligned()),
+                8 if to.addr() % 8 == 0 => to.cast::<u64>().write_volatile(from.cast::<u64>().read_unaligned()),
+                len => std::ptr::copy_nonoverlapping(from, to, len),
+            }
+        }
     }
 
     /// Write what tells the guest that something is ready for it: a status bit, a ring's index. Everything written
@@ -95,10 +105,20 @@ impl GuestRam {
         self.write(ipa, data);
     }
 
-    /// Copy guest memory at `ipa` into `out`.
+    /// Copy guest memory at `ipa` into `out`. As with `write`, an aligned field of 2, 4 or 8 bytes is loaded in one
+    /// access; memcpy promises no such thing (Apple's moves two bytes one at a time).
     pub fn read(&self, ipa: u64, out: &mut [u8]) {
         let off = self.offset(ipa, out.len()).expect("read outside guest RAM");
-        unsafe { std::ptr::copy_nonoverlapping(self.ptr.add(off), out.as_mut_ptr(), out.len()) };
+        // SAFETY: as in `write`.
+        unsafe {
+            let (from, to) = (self.ptr.add(off), out.as_mut_ptr());
+            match out.len() {
+                2 if from.addr() % 2 == 0 => to.cast::<u16>().write_unaligned(from.cast::<u16>().read_volatile()),
+                4 if from.addr() % 4 == 0 => to.cast::<u32>().write_unaligned(from.cast::<u32>().read_volatile()),
+                8 if from.addr() % 8 == 0 => to.cast::<u64>().write_unaligned(from.cast::<u64>().read_volatile()),
+                len => std::ptr::copy_nonoverlapping(from, to, len),
+            }
+        }
     }
 
     /// Where the guest sees memory: the main bank, then the low one, which may be empty. In this order they make up
@@ -253,6 +273,49 @@ mod tests {
         assert_eq!(ram.read_u64(0x4000_1000), 0x0807_0605_0403_0201);
         assert!(ram.contains(0x4000_0000, 1 << 20));
         assert!(!ram.contains(0x4000_0000, (1 << 20) + 1));
+    }
+
+    /// A ring's index is written here while the guest reads it, and the other way round: neither may see half of
+    /// one value and half of another. The guest is the thread using whole 16-bit accesses.
+    #[test]
+    fn two_bytes_the_guest_shares_are_never_torn() {
+        use std::sync::atomic::{AtomicU16, Ordering::Relaxed};
+        const AT: u64 = 0x4000_0002;
+        const VALUES: [u16; 2] = [0x00ff, 0x0100];
+        let ram = GuestRam::new(0x4000_0000, 1 << 16);
+        ram.write(AT, &VALUES[0].to_le_bytes());
+        // SAFETY: two aligned bytes inside the mapping, which outlives the threads.
+        let guest = unsafe { AtomicU16::from_ptr(ram.host_at(AT, 2).unwrap().cast()) };
+        let (started, done) = (AtomicBool::new(false), AtomicBool::new(false));
+        let torn = |v: u16| usize::from(!VALUES.contains(&v));
+        let (seen, read) = std::thread::scope(|scope| {
+            let guest_side = scope.spawn(|| {
+                let (mut seen, mut n) = (0, 0usize);
+                started.store(true, Ordering::Release);
+                while !done.load(Relaxed) {
+                    seen += torn(guest.load(Relaxed));
+                    guest.store(VALUES[n & 1], Relaxed);
+                    seen += torn(guest.load(Relaxed));
+                    n += 1;
+                }
+                seen
+            });
+            let mut read = 0;
+            while !started.load(Ordering::Acquire) {
+                std::hint::spin_loop();
+            }
+            for i in 0..2_000_000 {
+                // The length is not a constant the compiler can see, as with most callers.
+                let n = std::hint::black_box(2);
+                ram.write(AT, &VALUES[i & 1].to_le_bytes()[..n]);
+                let mut b = [0; 2];
+                ram.read(AT, &mut b[..n]);
+                read += torn(u16::from_le_bytes(b));
+            }
+            done.store(true, Relaxed);
+            (guest_side.join().unwrap(), read)
+        });
+        assert_eq!((seen, read), (0, 0), "torn values seen by the guest and by us");
     }
 
     #[test]

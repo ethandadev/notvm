@@ -232,6 +232,8 @@ impl Engine {
             if self.u16_at(queue.avail + 2) == queue.next_avail {
                 return any;
             }
+            // Not before the index has been read may the entry it announces be: the guest wrote that one first.
+            std::sync::atomic::fence(Ordering::Acquire);
             let head = self.u16_at(queue.avail + 4 + (queue.next_avail % queue.size) as u64 * 2);
             let (request, response) = self.chain(&queue, head);
             let reply = match gl.as_deref_mut() {
@@ -265,8 +267,7 @@ impl Engine {
             self.ram.write(slot, &(head as u32).to_le_bytes());
             self.ram.write(slot.wrapping_add(4), &written.to_le_bytes());
             // The entry must be visible before the index that publishes it.
-            std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-            self.ram.write(queue.used.wrapping_add(2), &queue.next_used.wrapping_add(1).to_le_bytes());
+            self.ram.publish(queue.used.wrapping_add(2), &queue.next_used.wrapping_add(1).to_le_bytes());
         }
         self.queues[q].next_used = queue.next_used.wrapping_add(1);
     }
