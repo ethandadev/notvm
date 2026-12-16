@@ -1,0 +1,165 @@
+vrend: copy between textures without GL_ARB_copy_image
+
+macOS has no GL_ARB_copy_image, so a copy of a format that cannot be rendered to
+(S3TC above all) goes through vrend_resource_copy_fallback.  Its size check could
+never pass for a 2D texture ("Offset out of bound: 0"), and past it the source
+box's position was ignored.  A guest copies the first level of a texture this way
+when it gives it more levels, so the level was left empty: whatever was near the
+camera in SuperTuxKart was dark.
+
+diff --git a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
+index c064500..6f00a37 100644
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -10445,6 +10445,138 @@ static void vrend_resource_buffer_copy(UNUSED struct vrend_context *ctx,
+    glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+ }
+ 
++/* The copy without GL_ARB_copy_image on desktop GL (macOS): read the whole source
++ * level, cut the box out of it, in blocks, and upload that. */
++static void vrend_resource_copy_teximage(struct vrend_resource *src_res,
++                                         struct vrend_resource *dst_res,
++                                         uint32_t dst_level,
++                                         uint32_t dstx, uint32_t dsty,
++                                         uint32_t dstz, uint32_t src_level,
++                                         const struct pipe_box *box)
++{
++   const enum pipe_format format = src_res->base.format;
++   const bool compressed = util_format_is_compressed(format);
++   const uint32_t bw = util_format_get_blockwidth(format);
++   const uint32_t bh = util_format_get_blockheight(format);
++   const uint32_t bs = util_format_get_blocksize(format);
++   const uint32_t width = u_minify(src_res->base.width0, src_level);
++   const uint32_t height = u_minify(src_res->base.height0, src_level);
++   const uint32_t layers = vrend_get_texture_depth(src_res, src_level);
++   const size_t row = (size_t)util_format_get_nblocksx(format, width) * bs;
++   const size_t slice = row * util_format_get_nblocksy(format, height);
++   GLenum glformat = tex_conv_table[format].glformat;
++   const GLenum gltype = tex_conv_table[format].gltype;
++   GLenum binding;
++   GLint bound = 0;
++
++   /* a box of a compressed format starts on a block */
++   if (box->width <= 0 || box->height <= 0 || box->depth <= 0 ||
++       (uint32_t)box->x % bw || (uint32_t)box->y % bh ||
++       (uint32_t)(box->z + box->depth) > layers) {
++      virgl_error("Copy fallback: unusable box\n");
++      return;
++   }
++
++   switch (src_res->target) {
++   case GL_TEXTURE_1D: binding = GL_TEXTURE_BINDING_1D; break;
++   case GL_TEXTURE_2D: binding = GL_TEXTURE_BINDING_2D; break;
++   case GL_TEXTURE_RECTANGLE: binding = GL_TEXTURE_BINDING_RECTANGLE; break;
++   case GL_TEXTURE_3D: binding = GL_TEXTURE_BINDING_3D; break;
++   case GL_TEXTURE_1D_ARRAY: binding = GL_TEXTURE_BINDING_1D_ARRAY; break;
++   case GL_TEXTURE_2D_ARRAY: binding = GL_TEXTURE_BINDING_2D_ARRAY; break;
++   case GL_TEXTURE_CUBE_MAP: binding = GL_TEXTURE_BINDING_CUBE_MAP; break;
++   case GL_TEXTURE_CUBE_MAP_ARRAY: binding = GL_TEXTURE_BINDING_CUBE_MAP_ARRAY; break;
++   default:
++      virgl_error("Copy fallback: unsupported target 0x%x\n", src_res->target);
++      return;
++   }
++   if (dst_res->target != src_res->target) {
++      virgl_error("Copy fallback: mismatched targets\n");
++      return;
++   }
++
++   const size_t box_row = (size_t)util_format_get_nblocksx(format, box->width) * bs;
++   const size_t box_rows = util_format_get_nblocksy(format, box->height);
++   char *level = malloc(slice * layers);
++   char *cut = malloc(box_row * box_rows * box->depth);
++   if (!level || !cut) {
++      free(level);
++      free(cut);
++      return;
++   }
++
++   if (compressed)
++      glformat = tex_conv_table[format].internalformat;
++
++   glGetIntegerv(binding, &bound);
++   glPixelStorei(GL_PACK_ALIGNMENT, 1);
++   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
++
++   glBindTexture(src_res->target, src_res->gl_id);
++   const bool cube = src_res->target == GL_TEXTURE_CUBE_MAP;
++   for (uint32_t i = 0; i < (cube ? layers : 1); i++) {
++      const GLenum target = cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + i : (GLenum)src_res->target;
++      if (compressed)
++         glGetCompressedTexImage(target, src_level, level + i * slice);
++      else
++         glGetTexImage(target, src_level, glformat, gltype, level + i * slice);
++   }
++
++   char *out = cut;
++   for (int z = 0; z < box->depth; z++) {
++      const char *from = level + (box->z + z) * slice + box->y / bh * row + box->x / bw * bs;
++      for (size_t y = 0; y < box_rows; y++, out += box_row)
++         memcpy(out, from + y * row, box_row);
++   }
++
++   glBindTexture(dst_res->target, dst_res->gl_id);
++   const GLsizei image = box_row * box_rows;
++   switch (dst_res->target) {
++   case GL_TEXTURE_1D:
++      if (compressed)
++         glCompressedTexSubImage1D(dst_res->target, dst_level, dstx, box->width, glformat, image, cut);
++      else
++         glTexSubImage1D(dst_res->target, dst_level, dstx, box->width, glformat, gltype, cut);
++      break;
++   case GL_TEXTURE_1D_ARRAY:
++      /* GL counts the layers of a 1D array as rows */
++      if (compressed)
++         glCompressedTexSubImage2D(dst_res->target, dst_level, dstx, dstz, box->width, box->depth,
++                                   glformat, image * box->depth, cut);
++      else
++         glTexSubImage2D(dst_res->target, dst_level, dstx, dstz, box->width, box->depth,
++                         glformat, gltype, cut);
++      break;
++   case GL_TEXTURE_3D:
++   case GL_TEXTURE_2D_ARRAY:
++   case GL_TEXTURE_CUBE_MAP_ARRAY:
++      if (compressed)
++         glCompressedTexSubImage3D(dst_res->target, dst_level, dstx, dsty, dstz, box->width,
++                                   box->height, box->depth, glformat, image * box->depth, cut);
++      else
++         glTexSubImage3D(dst_res->target, dst_level, dstx, dsty, dstz, box->width, box->height,
++                         box->depth, glformat, gltype, cut);
++      break;
++   default:
++      for (int z = 0; z < box->depth; z++) {
++         const GLenum target = cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + dstz + z : (GLenum)dst_res->target;
++         if (compressed)
++            glCompressedTexSubImage2D(target, dst_level, dstx, dsty, box->width, box->height,
++                                      glformat, image, cut + (size_t)z * image);
++         else
++            glTexSubImage2D(target, dst_level, dstx, dsty, box->width, box->height,
++                            glformat, gltype, cut + (size_t)z * image);
++      }
++      break;
++   }
++
++   glPixelStorei(GL_PACK_ALIGNMENT, 4);
++   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++   glBindTexture(dst_res->target, bound);
++   free(cut);
++   free(level);
++}
++
+ static void vrend_resource_copy_fallback(struct vrend_resource *src_res,
+                                          struct vrend_resource *dst_res,
+                                          uint32_t dst_level,
+@@ -10470,6 +10602,12 @@ static void vrend_resource_copy_fallback(struct vrend_resource *src_res,
+       return;
+    }
+ 
++   if (!vrend_state.use_gles) {
++      vrend_resource_copy_teximage(src_res, dst_res, dst_level, dstx, dsty,
++                                   dstz, src_level, src_box);
++      return;
++   }
++
+    box = *src_box;
+    box.depth = vrend_get_texture_depth(src_res, src_level);
+    dst_stride = util_format_get_stride(dst_res->base.format, dst_res->base.width0);
