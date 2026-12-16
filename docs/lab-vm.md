@@ -63,6 +63,10 @@ The desktop is at display `:0`, and `DISPLAY=:0` is in the guest's environment, 
 
 - The guest's disk is the size in `~/notvm-lab/lab.profile` (`disk_bytes`): notvm gives a machine 500 GB when its
   profile says nothing.
+- KDE Plasma is not installed. `plasma-desktop plasma-workspace kwin-x11 kwin-wayland xwayland dbus-user-session` adds
+  it (about 1 GB); name `plasmax11` or `plasma` as `autologin-session` in `/etc/lightdm/lightdm.conf.d/50-lab.conf`.
+  For the Wayland session, also take `DISPLAY=:0` out of `/etc/environment`, or KWin starts as a window on an X server
+  that is not there.
 - To see what a program does without the desktop, ssh in and run it; to see the desktop, `shot` it and open the PNG.
 - `reset` deletes the disk and its UEFI and TPM state, and clones them again from the pristine copy.
 - `--stealth` boots without a display adapter (the script refuses it with `--gpu`, `--3d` or `--vulkan`, though notvm

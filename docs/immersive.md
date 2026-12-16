@@ -34,6 +34,29 @@ system inside to 200% once; it remembers.
 Choose the display on the machine's Display tab (`--immersive-display "Studio Display"`); otherwise it is the one the window is on. If
 that display is unplugged, the window's current one is used.
 
+## Screen edges and hot corners
+
+The machine has a tablet, which says where the pointer is, and an ordinary mouse beside it. In immersive mode, motion
+that goes on into an edge the pointer is already on is sent through the mouse. KDE needs it: it moves its pointer a
+pixel back from the edge and waits to be pushed again, and a tablet held still says nothing new.
+
+Tried on KDE Plasma 6.3.6 (Debian 13, `--3d`, 1920×1200) without a window, moving the pointer with
+[`notvm ctl`](command-line.md): `move` for the tablet, `push` for the mouse beside it.
+
+| At the top left corner (Overview) | X11 | Wayland |
+| --- | --- | --- |
+| Tablet only, moved there and left | no | no |
+| Tablet only, moved about within a few pixels of the corner | not tried | yes |
+| One push, or three within a few hundredths of a second | no | no |
+| Two pushes 200 ms apart, or pushing for about half a second | yes | yes |
+
+With Overview moved to the left edge, pushing there opened it on X11 where the tablet alone did not. On Wayland the
+change of edge did not seem to take effect, so an edge other than the corner is untried there.
+
+`push` hands its motion straight to the same virtual mouse as immersive mode, but it does not go through the window.
+**Still to be tried on a real display:** that macOS goes on reporting motion while the pointer is held at an edge, that
+the pointer no longer freezes there, and that the corners work with a trackpad.
+
 ## Permission
 
 Sending macOS's own shortcuts (⌘Tab, ⌘Space, ⌘Q, ⌃arrows) to the machine takes **Accessibility** permission, in
@@ -59,7 +82,9 @@ Shared folders (`--share`) and sound, which follows the Mac's output device, wor
    Dock and the menu bar are as before, and the guest has its old resolution.
 2. **Shortcuts.** In immersive mode press ⌘Tab, ⌘Space, ⌘Q, ⌘W and ⌃←. The Mac does nothing; the guest sees them
    (`libinput debug-events` or `wev` shows them in Linux). Press ⌃⌥P twice, then ⌃⌥Q.
-3. **Pointer.** Push the pointer into every corner and toward any other display: it stays, and no hot corner fires.
+3. **Pointer.** Push the pointer into every corner and toward any other display: it stays, and no hot corner of the
+   Mac's fires. It does not freeze at an edge: it slides along it and leaves it at once. In KDE Plasma, pushing into the
+   top left corner opens Overview.
 4. **Gestures.** Scroll up, down and sideways with two fingers.
 5. **Displays.** With a second display, choose it on the machine's Display tab and start the machine: it fills that one. Unplug it
    while immersive: the window moves to the other display and the guest resizes.
