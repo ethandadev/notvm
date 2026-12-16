@@ -125,6 +125,22 @@ Read the table like this:
 - **glmark2 / vkmark**: the whole default suite, the "glmark2 Score" and "vkmark Score" lines. The display is X11
   (Xorg, `DISPLAY=:0`).
 
+### Luanti, a block world
+
+A Minecraft-like game, added later the same day: Luanti 5.10.0 with Minetest Game 5.8.0 from Debian 13
+([scripts/bench/luanti-run.sh](../scripts/bench/luanti-run.sh): a new world, seed 12345, `v7` map generator, 1280x720,
+view range 100, no vsync, the player held above the ground at noon). The frame rate is the mean of 40 one-second samples
+of Mesa's HUD (`GALLIUM_HUD=fps`), taken after the world has loaded. 2 vCPUs, 4 GiB.
+
+| | `--gpu` (llvmpipe) | `--3d` (virgl) |
+|---|---|---|
+| average FPS | 32.3 (1 run) | **353** (387, 349, 353) |
+| OpenGL in the window title | 4.5 | 2.1 |
+
+Both draw the same picture: of the game's window, 0.01% of pixels differ by more than a little (24 of 255) between a
+screenshot of each. Neither the game's log nor notvm's had a shader or renderer error. Luanti has no Vulkan renderer, so
+under `--vulkan` it would use the same virgl path, and was not run.
+
 ### Host load while the tests ran
 
 Means over each run (the first sample dropped). "VM" is the CPU percentage of the notvm process tree (100% is one Mac
@@ -176,7 +192,16 @@ is 0.28). No percentage of native is given for those.
   app built without that script, or a checkout run without `NOTVM_VIRGL_LIBRARY`, shows them. An app built earlier
   needs `build-virgl.sh` and `build-app.sh` run again. The `--3d` figures above were taken with both faults present,
   with less to draw than there should have been; one profile run afterwards averaged 117 FPS (the cap).
-- **0 A.D.'s Vulkan backend on Venus fails.** `-conf=rendererbackend:vulkan` stops at `Failed to create VkBuffer: -2
-  (VK_ERROR_OUT_OF_DEVICE_MEMORY)`. So the 0 A.D. figure in the Venus column is the OpenGL backend, and no game was run
-  through Venus's Vulkan other than vkmark.
+- **0 A.D.'s Vulkan backend on Venus failed (fixed, 16 December).** `-conf=rendererbackend:vulkan` stopped at `Failed to
+  create VkBuffer: -2 (VK_ERROR_OUT_OF_DEVICE_MEMORY)`. The host was not out of memory: the guest was out of room in the
+  adapter's 256 MiB blob window. KosmicKrisp has one memory type and it is host-visible, so the guest's driver gives
+  allocations a place in that window, and 0 A.D.'s allocator takes blocks of up to 256 MiB. (A trace of the adapter
+  showed blobs of 256, 128 and 100 MiB; the guest kernel then dropped the ones it had no room to map, and the driver's
+  retries failed with `mem has been exported`.) The window is now 4 GiB, in a 64-bit PCIe aperture that exists only with
+  Vulkan on, and 4 GiB also bounds the host memory a guest can hold in blobs. Three runs with the Vulkan backend (2
+  vCPUs, 4 GiB, otherwise as above): **57.4 FPS** (57.3, 57.4, 57.8), drawing correctly, with the VM using 40% of a
+  core and the render server 11%. One run of the OpenGL backend in the same boot gave 57.4 FPS with 87%. Both are close
+  to 60, where the game itself seems to stop. The 0 A.D. row of the table is from before (4 vCPUs, OpenGL backend).
+  A program that wants more than 4 GiB of Vulkan memory still gets the same error, although `vulkaninfo` reports a heap
+  of 28 GiB. A machine suspended with Vulkan on by an earlier notvm cannot be resumed by this one.
 - 0 A.D. is set to `vsync:false`; SuperTuxKart runs in a window, with whatever the X server does.

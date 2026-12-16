@@ -891,6 +891,9 @@ impl PciFunction for VirtioGpu {
     }
 
     fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        if self.vulkan && blob::window_told(&self.cfg) != Some(blob::WINDOW_SIZE) {
+            return Err("the machine was suspended with another size of Vulkan memory window".into());
+        }
         self.restore_state(r)
     }
 

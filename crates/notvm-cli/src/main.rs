@@ -23,7 +23,9 @@ use notvm_devices::hda::Hda;
 use notvm_devices::image::Image;
 use notvm_devices::nvme::Nvme;
 use notvm_devices::pci::PciFunction;
-use notvm_devices::pci::{Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO_BASE, MMIO_SIZE};
+use notvm_devices::pci::{
+    Ecam, MmioWindow, PciHost, ECAM_BASE, ECAM_SIZE, IO_BASE, IO_SIZE, MMIO64_BASE, MMIO64_SIZE, MMIO_BASE, MMIO_SIZE,
+};
 use notvm_devices::pl011::Pl011;
 use notvm_devices::pl031::Pl031;
 use notvm_devices::tpm::libtpms::Libtpms;
@@ -840,6 +842,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         cmdline: &args.cmdline,
         cpus: args.cpus,
         pcie_irqs: pcie_irqs.clone(),
+        // The graphics adapter's Vulkan window does not fit under 4 GiB.
+        pcie64: std::env::var_os("NOTVM_VULKAN").is_some(),
         dist_size: gic.dist_size as u64,
         redist_size: gic.redist_size as u64,
         tables: pack.as_deref(),
@@ -1072,6 +1076,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let host = Arc::new(Mutex::new(host));
         bus.add(ECAM_BASE, ECAM_SIZE, Arc::new(Mutex::new(Ecam(host.clone()))));
         bus.add(MMIO_BASE, MMIO_SIZE, Arc::new(Mutex::new(MmioWindow::memory(host.clone()))));
+        bus.add(MMIO64_BASE, MMIO64_SIZE, Arc::new(Mutex::new(MmioWindow::memory64(host.clone()))));
         bus.add(IO_BASE, IO_SIZE, Arc::new(Mutex::new(MmioWindow::io(host))));
     }
 

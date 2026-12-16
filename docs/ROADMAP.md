@@ -34,7 +34,9 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
   eight launches in one boot ran clean after the fix
 - [x] `--3d`: SuperTuxKart's dark ground and missing kart bodies: two virglrenderer faults on Apple's OpenGL, fixed in
   our build of the library (patches 0010, 0011; [benchmarks.md](benchmarks.md)). Homebrew's build still has them
-- [ ] 0 A.D.'s Vulkan backend fails on Venus with `VK_ERROR_OUT_OF_DEVICE_MEMORY`
+- [x] 0 A.D.'s Vulkan backend ran out of Vulkan memory: the adapter's window was 256 MiB, now 4 GiB (57 FPS,
+  [benchmarks.md](benchmarks.md))
+- [ ] The guest is told of a 28 GiB Vulkan heap but can map 4 GiB of it
 - [ ] Direct3D on a Linux guest: DXVK 3.2.1 rejects Venus's device (no `geometryShader`, no `fillModeNonSolid`, which the Mac's
   own KosmicKrisp lacks too), VKD3D-Proton 3.2 needs `VK_EXT_transform_feedback`. A DXVK patched to drop the two checks
   rendered a D3D9 and a D3D11 sample on Venus ([directx-on-linux.md](directx-on-linux.md))

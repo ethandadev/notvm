@@ -7,11 +7,11 @@ out = sys.argv[1]
 ansi = re.compile(r"\x1b\[[0-9;]*m")
 PAT = {
     "glmark2": r"glmark2 Score: (\d+)", "glmark2-es2": r"glmark2 Score: (\d+)",
-    "vkmark": r"vkmark Score: (\d+)", "stk": r"Average FPS: ([\d.]+)", "0ad": r"average FPS: ([\d.]+)",
+    "vkmark": r"vkmark Score: (\d+)", "stk": r"Average FPS: ([\d.]+)", "0ad": r"average FPS: ([\d.]+)", "0ad-vk": r"average FPS: ([\d.]+)",
 }
 rows = {}
 for f in sorted(glob.glob(os.path.join(out, "*.out"))):
-    mode, test, n = re.match(r"(.+?)-(glmark2-es2|glmark2|vkmark|stk|0ad)-(\d+)\.out$", os.path.basename(f)).groups()
+    mode, test, n = re.match(r"(.+?)-(glmark2-es2|glmark2|vkmark|stk|0ad-vk|0ad)-(\d+)\.out$", os.path.basename(f)).groups()
     m = re.findall(PAT[test], ansi.sub("", open(f, errors="replace").read()))
     host = {}
     try:
