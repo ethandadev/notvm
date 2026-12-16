@@ -462,7 +462,6 @@ fn parse_args(arguments: Vec<String>) -> Args {
         a.profile.personalize(seed);
         a.stealth = Some(seed);
     }
-    let own_mac = arguments.iter().any(|a| a == "--mac" || a == "--profile");
     let mut it = arguments.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().unwrap_or_else(|| refuse(&k));
@@ -625,7 +624,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         }
         // Every machine is made with the same address, and two on one network cannot be told apart. One made from
         // the disk stays the same from start to start.
-        if !own_mac && a.stealth.is_none() {
+        if a.profile.nic_mac == notvm_core::smbios::HardwareProfile::default().nic_mac {
             let of = a.disk.as_ref().and_then(|d| std::fs::canonicalize(d).ok());
             let of = of.map_or_else(|| std::process::id().to_string(), |p| p.to_string_lossy().into_owned());
             a.profile.nic_mac[3..].copy_from_slice(&address_of(&of));
