@@ -3,7 +3,7 @@
 //! Builds RSDP, XSDT, FADT, MADT, GTDT, MCFG, SPCR, PPTT and a precompiled DSDT into a single blob whose internal
 //! pointers assume it is loaded at `base`. The DSDT comes from `acpi/dsdt.asl` (compiled with `iasl`).
 use crate::boot;
-use crate::topology::{Cache, CLUSTER_CPUS, L1D, L1I, L2};
+use crate::topology::{mpidr, Cache, CLUSTER_CPUS, L1D, L1I, L2};
 
 const DSDT_AML: &[u8] = include_bytes!("../acpi/dsdt.aml");
 const TPM_AML: &[u8] = include_bytes!("../acpi/tpm.aml");
@@ -79,7 +79,7 @@ fn madt(cpus: u32) -> Vec<u8> {
         t.extend_from_slice(&0u64.to_le_bytes()); // GICH
         t.extend_from_slice(&25u32.to_le_bytes()); // VGIC maintenance interrupt
         t.extend_from_slice(&0u64.to_le_bytes()); // GICR base (described by the GICR structure)
-        t.extend_from_slice(&(i as u64).to_le_bytes()); // MPIDR
+        t.extend_from_slice(&mpidr(i).to_le_bytes());
         t.extend_from_slice(&[0, 0, 0, 0]); // efficiency class + reserved
     }
     t.extend_from_slice(&[0x0c, 24, 0, 0]);
@@ -383,6 +383,22 @@ mod tests {
     }
 
     #[test]
+    fn madt_gives_each_cpu_its_affinity_and_its_own_uid() {
+        let t = madt(20);
+        let mut found = Vec::new();
+        let mut i = 44;
+        while i < t.len() {
+            if t[i] == 0x0b {
+                let uid = u32::from_le_bytes(t[i + 8..i + 12].try_into().unwrap());
+                found.push((uid, u64::from_le_bytes(t[i + 68..i + 76].try_into().unwrap())));
+            }
+            i += t[i + 1] as usize;
+        }
+        assert_eq!(found, (0..20).map(|c| (c, mpidr(c))).collect::<Vec<_>>());
+        assert_eq!(found[16], (16, 0x100));
+    }
+
+    #[test]
     fn pptt_describes_every_cpu_under_a_cluster() {
         let t = pptt(6);
         let u32_at = |o: usize| u32::from_le_bytes(t[o..o + 4].try_into().unwrap());
@@ -409,7 +425,7 @@ mod tests {
 
     #[test]
     fn ssdt_declares_one_processor_device_per_cpu() {
-        for cpus in [1, 4, 16, 64] {
+        for cpus in [1, 4, 16, 64, boot::MAX_CPUS] {
             let t = cpu_ssdt(cpus);
             let count = t.windows(8).filter(|w| w == b"ACPI0007").count();
             assert_eq!(count, cpus as usize);

@@ -24,6 +24,14 @@ fn check(r: hv_return_t, what: &'static str) -> Result<(), HvError> {
     }
 }
 
+/// The most processors the hypervisor gives one machine on this Mac.
+pub fn max_vcpu_count() -> Result<u32, HvError> {
+    let mut count = 0;
+    // SAFETY: it writes one number.
+    check(unsafe { hv_vm_get_max_vcpu_count(&mut count) }, "hv_vm_get_max_vcpu_count")?;
+    Ok(count)
+}
+
 /// One VM per process (a Hypervisor.framework limitation).
 pub struct Vm;
 

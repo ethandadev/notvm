@@ -139,6 +139,16 @@ struct Args {
     gdb_wait: bool,
 }
 
+/// Refuse a number of processors that this Mac or the machine's memory map has no room for. `host` is the most the
+/// hypervisor gives one machine.
+fn check_cpus(cpus: u32, host: u32) -> Result<(), String> {
+    let most = host.min(boot::MAX_CPUS);
+    if (1..=most).contains(&cpus) {
+        return Ok(());
+    }
+    Err(format!("--cpus takes 1 to {most} on this Mac, not {cpus}"))
+}
+
 fn list_usb() -> ! {
     match notvm_devices::libusb::list() {
         Ok(lines) if lines.is_empty() => println!("no USB devices are plugged in"),
@@ -674,9 +684,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args = parse_args(arguments);
     // Before the supervisor, whose own lines it covers too.
     notvm_core::log::set_debug(args.verbose || notvm_core::log::wanted(std::env::var("NOTVM_LOG").ok().as_deref()));
-    if !(1..=64).contains(&args.cpus) {
-        return Err("--cpus takes 1 to 64".into());
-    }
+    check_cpus(args.cpus, notvm_hv::max_vcpu_count()?)?;
     if args.mem_mb < 128 {
         return Err("--mem is in MiB, and takes 128 or more".into());
     }
@@ -821,7 +829,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.no_serial_console {
             tables.retain(|t| !t.starts_with(b"SPCR"));
         }
-        notvm_core::tablepack::build(&tables, &args.profile, base)
+        notvm_core::tablepack::build(&tables, &args.profile.with_cores(args.cpus), base)
     });
     if let Some(dpi) = args.dpi {
         notvm_devices::virtio_gpu::edid::set_density(dpi);
@@ -1701,5 +1709,21 @@ mod socket_tests {
         assert_eq!(std::fs::symlink_metadata(&path).unwrap().permissions().mode() & 0o077, 0);
         drop(listener);
         std::fs::remove_file(&path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processors_past_what_the_mac_gives_a_machine_are_refused() {
+        assert!(check_cpus(1, 64).is_ok());
+        assert!(check_cpus(17, 64).is_ok());
+        assert!(check_cpus(64, 64).is_ok());
+        assert_eq!(check_cpus(65, 64).unwrap_err(), "--cpus takes 1 to 64 on this Mac, not 65");
+        assert_eq!(check_cpus(0, 64).unwrap_err(), "--cpus takes 1 to 64 on this Mac, not 0");
+        // More than there is room for between the redistributors and the UART.
+        assert!(check_cpus(121, 512).is_err());
     }
 }
