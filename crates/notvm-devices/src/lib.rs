@@ -9,6 +9,7 @@ pub mod flash;
 mod fuzz;
 pub mod hda;
 pub mod image;
+pub mod import;
 pub mod irqline;
 pub mod libusb;
 pub mod msix;

@@ -28,7 +28,7 @@ const TABLE: u64 = CLUSTER;
 /// Entries written to the table together.
 const PAGE_ENTRIES: usize = 512;
 /// The largest disk. Its table takes 128 KiB for every GiB, in memory, as soon as the image is opened.
-const MAX_SIZE: u64 = 2 << 40;
+pub(crate) const MAX_SIZE: u64 = 2 << 40;
 /// Images under images.
 const MAX_DEPTH: usize = 8;
 const HOST_PAGE: u64 = 4096;
@@ -84,7 +84,7 @@ fn read_zero_filled(file: &File, buf: &mut [u8], off: u64) -> io::Result<()> {
 }
 
 /// The next offset at or after `off` that is not in a hole of the file.
-fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
+pub(crate) fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
     let Ok(from) = libc::off_t::try_from(off) else { return Ok(None) };
     // SAFETY: an open descriptor. Every other access to the file is at an explicit offset, so moving it is harmless.
     let at = unsafe { libc::lseek(file.as_raw_fd(), from, libc::SEEK_DATA) };
@@ -563,10 +563,53 @@ pub fn follow_copy(from: &Path, to: &Path) -> io::Result<()> {
     header.write(&File::options().write(true).open(to)?)
 }
 
+/// A disk that can be copied: its size, and what is on it.
+pub(crate) trait Source {
+    fn size(&self) -> io::Result<u64>;
+    /// As [`Image::next_data`].
+    fn next_data(&self, off: u64) -> io::Result<Option<u64>>;
+    /// Fill `buf` from `off`, which with `buf`'s length is within the disk.
+    fn read(&self, buf: &mut [u8], off: u64) -> io::Result<()>;
+}
+
+impl Source for Image {
+    fn size(&self) -> io::Result<u64> {
+        Image::size(self)
+    }
+
+    fn next_data(&self, off: u64) -> io::Result<Option<u64>> {
+        Image::next_data(self, off)
+    }
+
+    fn read(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
+        Image::read(self, buf, off)
+    }
+}
+
 /// Copy the disk in `from` into a new image at `to`, in the format `to`'s name asks for, leaving out what is zeros.
 /// A new `.ndisk` is at least `size` bytes.
 pub fn convert(from: &Path, to: &Path, size: u64) -> io::Result<()> {
-    let source = Image::open(File::open(from)?, from)?;
+    write_new(&Image::open(File::open(from)?, from)?, to, size, 0)
+}
+
+/// How much may be written between two looks at the room that is left.
+const ROOM_CHECK: u64 = 64 << 20;
+
+/// The room left for new data on the volume that holds `file`.
+fn room(file: &File) -> io::Result<u64> {
+    let mut v = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: an open descriptor, and room for what the call fills in.
+    if unsafe { libc::fstatvfs(file.as_raw_fd(), v.as_mut_ptr()) } != 0 {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: the call succeeded, so it filled the structure in.
+    let v = unsafe { v.assume_init() };
+    Ok(u64::from(v.f_bavail).saturating_mul(v.f_frsize))
+}
+
+/// [`convert`], from any source. The copy stops, and leaves nothing behind, if less than `keep_free` bytes would be
+/// left on the volume: a small compressed image can hold far more than it looks to.
+pub(crate) fn write_new(source: &dyn Source, to: &Path, size: u64, keep_free: u64) -> io::Result<()> {
     let length = source.size()?;
     let exists =
         |path: &Path| io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", path.display()));
@@ -587,6 +630,8 @@ pub fn convert(from: &Path, to: &Path, size: u64) -> io::Result<()> {
             File::options().write(true).create_new(true).open(&part)?.set_len(length)?;
         }
         let mut target = Image::open(File::options().read(true).write(true).open(&part)?, &part)?;
+        let room_for = File::open(&part)?;
+        let mut unchecked = ROOM_CHECK;
         let mut buf = vec![0; 1 << 20];
         let mut at = 0;
         while let Some(data) = source.next_data(at)?.filter(|&d| d < length) {
@@ -595,6 +640,13 @@ pub fn convert(from: &Path, to: &Path, size: u64) -> io::Result<()> {
             source.read(&mut buf[..n], at)?;
             for (i, chunk) in buf[..n].chunks(CLUSTER as usize).enumerate() {
                 if chunk.iter().any(|&b| b != 0) {
+                    unchecked += chunk.len() as u64;
+                    if keep_free > 0 && unchecked >= ROOM_CHECK {
+                        unchecked = 0;
+                        if room(&room_for)? < keep_free.saturating_add(ROOM_CHECK) {
+                            return Err(Error::new(ErrorKind::StorageFull, "there is not enough room for the disk"));
+                        }
+                    }
                     target.write(chunk, at + i as u64 * CLUSTER)?;
                 }
             }
