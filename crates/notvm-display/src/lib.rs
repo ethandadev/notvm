@@ -8,6 +8,7 @@ mod immersive;
 mod input;
 mod layer;
 mod mackeys;
+mod pace;
 mod shortcuts;
 mod text;
 
@@ -19,6 +20,7 @@ use immersive::{Fit, Immersive};
 use input::{guest_position, Action, Translator};
 use layer::Layer;
 use notvm_core::fb::Framebuffer;
+use pace::Pacer;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -38,7 +40,8 @@ const FRAME: Duration = Duration::from_micros(8_333);
 const SETTLE: Duration = Duration::from_millis(400);
 /// How long the words about the shortcuts stay.
 const HINT: Duration = Duration::from_secs(5);
-/// How often immersive mode looks whether the display has changed or the keyboard has been allowed.
+/// How often the window looks how often its screen refreshes, and immersive mode whether the display has changed or the
+/// keyboard has been allowed.
 const LOOK: Duration = Duration::from_secs(1);
 /// The longest the window sleeps when the guest says when its picture changes.
 const IDLE: Duration = Duration::from_millis(100);
@@ -76,6 +79,8 @@ struct App<I> {
     frame: Vec<u32>,
     shown: Vec<u32>,
     next_frame: Instant,
+    /// Keeps pictures to the screen's refresh.
+    pacer: Pacer,
     /// The size the window was last resized to, and when, until the guest has been told.
     resized: Option<(PhysicalSize<u32>, Instant)>,
     /// The framebuffer's change count when it was last shown.
@@ -241,8 +246,12 @@ impl<I: Input> App<I> {
             self.enter_at = None;
             self.enter();
         }
-        if self.immersive.is_some() && now - self.looked >= LOOK {
+        let look = now - self.looked >= LOOK;
+        if look {
             self.looked = now;
+            self.pace_to_screen();
+        }
+        if look && self.immersive.is_some() {
             self.refit();
             if let Some(immersive) = &mut self.immersive {
                 immersive.retry_keyboard();
@@ -251,6 +260,14 @@ impl<I: Input> App<I> {
         if self.hint_until.is_some_and(|until| now >= until) {
             self.hint_until = None;
             self.say(None);
+        }
+    }
+
+    /// Take the refresh rate of the screen the window is on, where it says.
+    fn pace_to_screen(&mut self) {
+        let rate = self.window.as_ref().and_then(|(window, _)| window.current_monitor()?.refresh_rate_millihertz());
+        if let Some(rate) = rate.filter(|&rate| rate > 0) {
+            self.pacer.set_period(Duration::from_secs(1000) / rate);
         }
     }
 
@@ -283,6 +300,7 @@ impl<I: Input> ApplicationHandler for App<I> {
         self.picture = (width, height);
         layer.show(&self.shown, width, height);
         self.window = Some((window, layer));
+        self.pace_to_screen();
         self.update_capture();
     }
 
@@ -371,14 +389,16 @@ impl<I: Input> ApplicationHandler for App<I> {
             self.fb.resize(size.width, size.height);
         }
         let changes = self.fb.changes();
-        // A change that can be noticed is shown at once.
+        // A change that can be noticed is shown at once, unless one was in this refresh of the screen already.
         let due = if changes.is_some() { changes != self.seen } else { now >= self.next_frame };
-        if let Some((_, layer)) = self.window.as_mut().filter(|_| due) {
+        let held = self.pacer.wait(now).filter(|_| due);
+        if let Some((_, layer)) = self.window.as_mut().filter(|_| due && held.is_none()) {
             self.next_frame = now + FRAME;
             self.seen = changes;
             if let Some(surface) = self.fb.surface() {
                 self.picture = self.fb.picture_size();
                 layer.show_surface(&surface);
+                self.pacer.shown(now);
                 self.showing_surface = true;
             } else {
                 let (width, height) = self.fb.read_pixels(&mut self.frame);
@@ -386,13 +406,15 @@ impl<I: Input> ApplicationHandler for App<I> {
                     std::mem::swap(&mut self.frame, &mut self.shown);
                     self.picture = (width, height);
                     layer.show(&self.shown, width, height);
+                    self.pacer.shown(now);
                     self.showing_surface = false;
                 }
             }
         }
         // A change wakes the loop by itself; without that, the picture is read again when the next frame is due.
         let wait = if changes.is_some() { now + IDLE } else { self.next_frame.max(now + Duration::from_millis(1)) };
-        event_loop.set_control_flow(ControlFlow::WaitUntil(wait));
+        // One held back is shown when its turn comes, whether or not anything wakes the loop.
+        event_loop.set_control_flow(ControlFlow::WaitUntil(held.unwrap_or(wait)));
     }
 }
 
@@ -484,6 +506,7 @@ pub fn run(
         frame: Vec::new(),
         shown: Vec::new(),
         next_frame: Instant::now(),
+        pacer: Pacer::new(FRAME),
         resized: None,
         seen: None,
         showing_surface: false,

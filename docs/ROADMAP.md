@@ -47,7 +47,7 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [ ] Metal presentation: draw the window with Metal and a display link, so frames are paced to the screen's refresh
   and shown without the window server's extra copy
 - [ ] Vsync-paced present: the adapter claims 120 Hz with 3D and 60 Hz without; frames are not yet timed to the
-  display's real vblank. Presenting faster than the screen shows is not yet skipped
+  display's real vblank. The window shows at most one picture for each refresh of the screen
 - [x] Two-way clipboard (with an optional script in the guest)
 - [ ] Vulkan frames shared with the compositor without the guest's copy (the renderer offers no dma-buf, see vulkan-plan.md)
 
@@ -61,8 +61,10 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] Sound
 - [ ] 3D graphics. Microsoft and virtio-win ship no arm64 driver for virtio-gpu. notvm now has blob resources and Venus
   (for Linux), so a Windows driver is the missing piece: UTM's (viogpu-wddm, BSD licence) or the community
-  [viogpu3d](https://github.com/milesbuckton/kvm-guest-drivers-windows) (alpha). Either needs test signing, so a
-  Windows with Secure Boot off; a hidden machine cannot have that. Order in [graphics-plan.md](graphics-plan.md):
+  [viogpu3d](https://github.com/milesbuckton/kvm-guest-drivers-windows) (alpha). UTM's package (release v0.6) is signed
+  by Microsoft (attestation signing), so it needs no test mode and loads with Secure Boot on; only a build from source
+  is test-signed. This was read from the certificate chain, not tried ([windows-3d.md](windows-3d.md)). A hidden
+  machine (`--stealth`) cannot have any of it. Order in [graphics-plan.md](graphics-plan.md):
   Venus to Windows first, then Direct3D 11 through DXMT, then OpenGL, then Direct3D 12
 
 ## Pro features

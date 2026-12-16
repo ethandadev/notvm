@@ -115,6 +115,8 @@ struct Inner {
     later: OnceLock<Sender<(Instant, TcpKey, u32)>>,
     /// Frames from the guest, waiting for the thread that handles them.
     outbound: OnceLock<SyncSender<Vec<u8>>>,
+    /// Whether the guest is held still, when it can be.
+    paused: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     /// Set once router advertisements are sent every so often.
     advertising: OnceLock<()>,
     /// What of the Mac's own loopback the guest may reach at the gateway's address.
@@ -133,17 +135,20 @@ struct Inner {
     own4: Mutex<Vec<Ipv4Addr>>,
 }
 
-/// The most flows the guest may have open at once. Each takes a thread or two, and a socket.
+/// The most flows the guest may have open at once. Each takes a thread or two, and a socket. And how long one of them
+/// may stall.
 #[derive(Clone, Copy)]
 struct Caps {
     tcp: usize,
     udp: usize,
     pings: usize,
+    stalled: Duration,
 }
 
-const CAPS: Caps = Caps { tcp: 1024, udp: 256, pings: 16 };
+const CAPS: Caps = Caps { tcp: 1024, udp: 256, pings: 16, stalled: STALLED };
 
 /// How long a connection may be held up by a guest that will take nothing more, and say nothing, before it is cut.
+/// Time the guest spends paused does not count.
 const STALLED: Duration = Duration::from_secs(600);
 
 /// What of the Mac the guest may reach at the gateway's address. The gateway is the Mac's loopback only for ports
@@ -338,6 +343,7 @@ impl Nat {
             lan: OnceLock::new(),
             later: OnceLock::new(),
             outbound: OnceLock::new(),
+            paused: OnceLock::new(),
             advertising: OnceLock::new(),
             host: OnceLock::new(),
             pings: AtomicUsize::new(0),
@@ -370,6 +376,15 @@ impl Nat {
     /// Offer the guest the Mac's printers, as a network printer on the gateway.
     pub fn printing(&self, printing: Printing) {
         let _ = self.0.printing.set(printing);
+    }
+
+    /// Ask `paused` whether the guest is held still: a guest that cannot run is not one that has gone.
+    pub fn paused_when(&self, paused: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.0.paused.set(Box::new(paused));
+    }
+
+    fn paused(&self) -> bool {
+        self.0.paused.get().is_some_and(|paused| paused())
     }
 
     /// Put the guest on another network. Only before its first frame.
@@ -1295,6 +1310,10 @@ impl Nat {
             if n > 0 {
                 // Never send beyond the guest's receive window: it would drop the data, and nothing sends it again.
                 let mut data = &buf[..n];
+                // Waited in slices, so that time the guest spends paused can be left out.
+                let stalled = self.0.caps.stalled;
+                let slice = (stalled / 10).min(Duration::from_secs(1));
+                let mut idle = Duration::ZERO;
                 while !data.is_empty() {
                     if st.closed {
                         return;
@@ -1302,9 +1321,14 @@ impl Nat {
                     let in_flight = st.our_seq.wrapping_sub(st.acked);
                     let room = st.win.min(MAX_IN_FLIGHT).saturating_sub(in_flight) as usize;
                     if room == 0 {
-                        let (waited, timeout) = flow.cv.wait_timeout(st, STALLED).unwrap();
+                        let (waited, timeout) = flow.cv.wait_timeout(st, slice).unwrap();
                         st = waited;
-                        if timeout.timed_out() && !st.closed {
+                        if !timeout.timed_out() {
+                            idle = Duration::ZERO;
+                        } else if !self.paused() {
+                            idle += slice;
+                        }
+                        if idle >= stalled && !st.closed {
                             // The guest has taken nothing and said nothing for a long while: it is gone.
                             let (seq, g_next) = (st.our_seq, st.g_next);
                             drop(st);
@@ -1705,6 +1729,27 @@ mod tests {
     }
 
     #[test]
+    fn a_stalled_connection_is_cut_but_not_for_time_spent_paused() {
+        let (tx, rx) = sync_channel(256);
+        let nat = Nat::with_caps(tx, Caps { stalled: Duration::from_millis(200), ..CAPS });
+        nat.host_access(HostAccess::Everything);
+        let paused = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let asked = paused.clone();
+        nat.paused_when(move || asked.load(Ordering::SeqCst));
+        let port = nat.forward(0, 22).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let peer = client.local_addr().unwrap().port();
+        let (_, isn, _, _) = next_tcp(&rx);
+        nat.handle(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 0, &[]));
+        next_tcp(&rx); // our ACK
+
+        client.write_all(b"abc").unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(600)).is_err(), "cut while paused");
+        paused.store(false, Ordering::SeqCst);
+        assert_ne!(next_tcp(&rx).0 & TCP_RST, 0);
+    }
+
+    #[test]
     fn refused_forward_closes_the_host_connection() {
         let (nat, rx) = setup();
         let port = nat.forward(0, 22).unwrap();
@@ -2047,7 +2092,7 @@ mod tests {
 
     fn small_caps() -> (Nat, Receiver<Vec<u8>>) {
         let (tx, rx) = sync_channel(256);
-        let nat = Nat::with_caps(tx, Caps { tcp: 2, udp: 2, pings: 1 });
+        let nat = Nat::with_caps(tx, Caps { tcp: 2, udp: 2, pings: 1, ..CAPS });
         nat.host_access(HostAccess::Everything);
         (nat, rx)
     }
