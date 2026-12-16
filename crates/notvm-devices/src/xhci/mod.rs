@@ -13,7 +13,7 @@ use notvm_hv::Gic;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use usb::{HidDevice, Kind};
+use usb::{HidDevice, Kind, PadState};
 
 const OP: u64 = 0x20;
 const DB: u64 = 0x1000;
@@ -1082,6 +1082,19 @@ impl XhciInput {
         s.poll_port(port);
     }
 
+    /// Say what the gamepad holds. False if the machine has none.
+    pub fn gamepad(&self, state: PadState) -> bool {
+        let mut s = self.0.lock().unwrap();
+        let found = s.devs.iter_mut().enumerate().find_map(|(port, device)| match device {
+            Some(Attached::Hid(d)) if d.kind == Kind::Gamepad => Some((port, d)),
+            _ => None,
+        });
+        let Some((port, d)) = found else { return false };
+        d.gamepad(state);
+        s.poll_port(port);
+        true
+    }
+
     /// Plug a device in while the guest runs, as a memory stick is. A file that is attached already is refused.
     pub fn plug(&self, device: Arc<dyn HostDevice>) -> Result<(), String> {
         self.0.lock().unwrap().plug(device)
@@ -1160,6 +1173,17 @@ impl Xhci {
             s.devs[port] = Some(Attached::Hid(HidDevice::new(Kind::Mouse)));
         }
         s.reset();
+    }
+
+    /// Plug a gamepad into a free port, before the guest starts. False if there is none.
+    pub fn add_gamepad(&mut self) -> bool {
+        let mut s = self.inner.lock().unwrap();
+        let free = (2..USB2_PORTS).find(|&p| s.devs[p].is_none());
+        if let Some(port) = free {
+            s.devs[port] = Some(Attached::Hid(HidDevice::new(Kind::Gamepad)));
+            s.reset();
+        }
+        free.is_some()
     }
 
     /// Wait until no transfer is being made, at most for `patience`.
@@ -1562,6 +1586,41 @@ mod tests {
         assert!(!tablet.has_report(), "the tablet is told where, not how far");
         let Some(Attached::Hid(mouse)) = &s.devs[s.companion.unwrap()] else { panic!("no mouse beside the tablet") };
         assert!(mouse.kind == Kind::Mouse && mouse.has_report());
+    }
+
+    #[test]
+    fn a_gamepads_report_reaches_the_guest() {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 16));
+        let (mut x, input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        let held = PadState { buttons: usb::pad::A, left: (1000, -1000), ..PadState::default() };
+        assert!(!input.gamepad(held), "off unless asked for");
+        x.use_tablet();
+        assert!(x.add_gamepad());
+        let port = (0..NPORTS)
+            .find(|&p| matches!(&x.inner.lock().unwrap().devs[p], Some(Attached::Hid(d)) if d.kind == Kind::Gamepad))
+            .unwrap();
+        assert_ne!(Some(port), x.inner.lock().unwrap().companion, "the mouse beside the tablet keeps its port");
+        let at = |n: u64| BASE + 0x1000 * n;
+        let (dcbaa, cmd, inp, out, ep0, ep1, buf) = (at(1), at(2), at(3), at(4), at(5), at(6), at(7));
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        x.bar_write(0, OP + 0x18, 8, cmd | 1);
+        x.bar_write(0, OP, 4, 1);
+        put(&ram, cmd, &[0, 0, 0, 9 << 10 | 1]); // Enable Slot
+        put(&ram, dcbaa + 8, &[out as u32, 0]);
+        put(&ram, inp + 0x24, &[(port as u32 + 1) << 16]);
+        put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, 0]);
+        put(&ram, cmd + 16, &[inp as u32, 0, 0, 11 << 10 | 1 << 24 | 1]); // Address Device
+        x.bar_write(0, DB, 4, 0);
+        put(&ram, inp + 4, &[1 | 1 << 3]);
+        put(&ram, inp + 0x80, &[0, 7 << 3 | 16 << 16, ep1 as u32 | 1, 0]); // endpoint 1 IN, interrupt
+        put(&ram, cmd + 32, &[inp as u32, 0, 0, 12 << 10 | 1 << 24 | 1]); // Configure Endpoint
+        x.bar_write(0, DB, 4, 0);
+        put(&ram, ep1, &[buf as u32, 0, 13, 1 << 10 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 3);
+        assert!(input.gamepad(held));
+        let mut report = [0; 13];
+        ram.read(buf, &mut report);
+        assert_eq!(report, held.report());
     }
 
     #[test]

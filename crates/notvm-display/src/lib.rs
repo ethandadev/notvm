@@ -388,6 +388,7 @@ impl<I: Input> ApplicationHandler for App<I> {
             }
             WindowEvent::Focused(focused) => {
                 self.input.release_all();
+                self.input.focus(focused);
                 if let Some(immersive) = &mut self.immersive {
                     immersive.focus(focused);
                     self.input.set_immersive(focused);

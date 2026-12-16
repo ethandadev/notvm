@@ -1,16 +1,22 @@
 //! `notvm img`: make, convert, import and describe disk images.
+use crate::password;
 use crate::snapshot;
 use notvm_core::smbios::HardwareProfile;
-use notvm_devices::image;
+use notvm_devices::encrypted::{self, is_encrypted};
+use notvm_devices::image::{self, Lock};
 use notvm_devices::import::{self, Foreign, Format};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: notvm img create <new.ndisk> [--size <GB>] [--backing <disk>]
+       notvm img create --encrypt <new.nenc> [--size <GB>]
        notvm img convert <disk> <new disk>    (raw or .ndisk, by their names; reads .qcow2 and .vmdk too)
        notvm img import <image> <new disk>    (qcow2, VMDK or raw, whatever the file is called)
        notvm img info <disk>
+       notvm img passwd <disk.nenc>           (change the password)
+       (a new disk named .nenc is encrypted; --password-stdin or --password-keychain <account> say where a
+       password comes from, rather than the terminal)
        notvm img grow <disk> <GB>             (while no machine uses it; then grow the partition in the guest)";
 
 /// Hold `disk` so that no machine writes to it while it is read.
@@ -22,6 +28,9 @@ fn hold(disk: &Path) -> io::Result<File> {
 
 /// Only raw and `.ndisk` disks are worked on where they are.
 fn our_own(disk: &Path) -> io::Result<()> {
+    if is_encrypted(disk) {
+        return Ok(());
+    }
     if !import::named(disk) {
         // Called a raw disk, but it may hold another program's image.
         return if image::is_cow(disk) { Ok(()) } else { import::refuse_packed(disk) };
@@ -46,12 +55,55 @@ fn backing_name(top: &Path, under: &Path) -> io::Result<PathBuf> {
     })
 }
 
+/// How the passwords of one command are come by.
+#[derive(Clone, Default)]
+struct Passwords {
+    from: password::From,
+    /// Outside tests, as many as take about a second.
+    rounds: Option<u32>,
+}
+
+impl Passwords {
+    fn rounds(&self) -> u32 {
+        self.rounds.unwrap_or_else(encrypted::rounds)
+    }
+
+    /// The key of the disk at `from`, if it is an encrypted one.
+    fn key_of(&self, from: &Path) -> io::Result<Option<encrypted::DataKey>> {
+        if !is_encrypted(from) {
+            return Ok(None);
+        }
+        let file = File::open(from)?;
+        // Said before the password is asked for, if the file is no such disk.
+        encrypted::size_of(&file).map_err(|e| about(from, e))?;
+        encrypted::unlock(&file, &self.from.existing()?).map(Some).map_err(|e| about(from, e))
+    }
+
+    /// The password for a new disk at `to`, if its name makes it an encrypted one.
+    fn new_for(&self, to: &Path) -> io::Result<Option<encrypted::DataKey>> {
+        if !is_encrypted(to) {
+            return Ok(None);
+        }
+        // Before anything is typed.
+        if to.exists() {
+            return Err(io::Error::other(format!("{} already exists", to.display())));
+        }
+        self.from.new_password().map(Some)
+    }
+}
+
 fn create(new: &Path, size: Option<u64>, backing: Option<&Path>) -> io::Result<()> {
     // As large as the disk a machine is told it has, unless asked otherwise.
     let usual = HardwareProfile::default().disk_bytes;
+    if is_encrypted(new) {
+        return Err(io::Error::other("an encrypted disk is made with `notvm img create --encrypt`"));
+    }
     match backing {
         None => image::create(new, size.unwrap_or(usual), None),
         Some(under) => {
+            if is_encrypted(under) {
+                return Err(io::Error::other("nothing can be put on top of an encrypted disk"));
+            }
             our_own(under)?;
             let _held = hold(under)?;
             let size = size.unwrap_or(usual).max(image::info(under)?.size);
@@ -63,12 +115,22 @@ fn create(new: &Path, size: Option<u64>, backing: Option<&Path>) -> io::Result<(
     }
 }
 
-fn convert(from: &Path, to: &Path) -> io::Result<()> {
+fn create_encrypted(new: &Path, size: Option<u64>, passwords: &Passwords) -> io::Result<()> {
+    if !is_encrypted(new) {
+        return Err(io::Error::other("the name of an encrypted disk ends in .nenc"));
+    }
+    snapshot::unused_state(new)?;
+    let password = passwords.new_for(new)?.expect("an encrypted disk");
+    let size = size.unwrap_or(HardwareProfile::default().disk_bytes);
+    encrypted::create(new, size, &password, passwords.rounds())
+}
+
+fn convert(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
     if import::named(from) {
-        return import(from, to);
+        return import(from, to, passwords);
     }
     our_own(to)?;
-    if !image::is_cow(from) {
+    if !image::is_cow(from) && !is_encrypted(from) {
         if let Some(format) = import::looks_like(from) {
             eprintln!(
                 "notvm: note: {} looks like a {} image, and is copied byte for byte; `notvm img import` reads the \
@@ -80,8 +142,25 @@ fn convert(from: &Path, to: &Path) -> io::Result<()> {
     }
     let _held = hold(from)?;
     snapshot::unused_state(to)?;
-    image::convert(from, to, HardwareProfile::default().disk_bytes)?;
-    snapshot::carry_state(from, to)
+    // The old password first, then the new one.
+    let key = passwords.key_of(from)?;
+    let password = passwords.new_for(to)?;
+    let lock = password.as_deref().map(|password| Lock { password, rounds: passwords.rounds() });
+    image::convert_keyed(from, key.as_ref(), to, HardwareProfile::default().disk_bytes, lock)?;
+    snapshot::carry_state(from, to)?;
+    note_plaintext(from, to);
+    Ok(())
+}
+
+/// Nothing is removed: say what is still there in the clear.
+fn note_plaintext(from: &Path, to: &Path) {
+    if is_encrypted(to) && !is_encrypted(from) {
+        eprintln!(
+            "notvm: note: {} is still there, not encrypted, and so are any .nvram and .tpm files (see \
+             docs/encryption.md)",
+            from.display()
+        );
+    }
 }
 
 /// `e`, saying which file it is about if it does not already.
@@ -94,11 +173,18 @@ fn about(path: &Path, e: io::Error) -> io::Error {
 }
 
 /// Copy the disk in another program's image (or a raw one) into a new raw or `.ndisk` disk.
-fn import(from: &Path, to: &Path) -> io::Result<()> {
+fn import(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
+    // One of notvm's own, which only its key reads.
+    if is_encrypted(from) {
+        return convert(from, to, passwords);
+    }
     // Holds the image, and the parts of it, until the copy is done.
     let source = Foreign::open(from).map_err(|e| about(from, e))?;
     snapshot::unused_state(to)?;
-    source.copy_to(to, HardwareProfile::default().disk_bytes).map_err(|e| about(from, e))?;
+    let password = passwords.new_for(to)?;
+    let lock = password.as_deref().map(|password| Lock { password, rounds: passwords.rounds() });
+    source.copy_locked(to, HardwareProfile::default().disk_bytes, lock).map_err(|e| about(from, e))?;
+    note_plaintext(from, to);
     match source.format() {
         // A raw disk may be one of notvm's machines', with its UEFI variables and TPM beside it. Nothing beside
         // another program's image is one of those.
@@ -117,7 +203,12 @@ fn describe(disk: &Path) -> io::Result<()> {
         return Ok(());
     }
     let info = image::info(disk)?;
-    println!("format:   {}", if image::is_cow(disk) { "notvm copy-on-write" } else { "raw" });
+    let format = match () {
+        _ if is_encrypted(disk) => "notvm encrypted (the size is the header's word, not checked without the password)",
+        _ if image::is_cow(disk) => "notvm copy-on-write",
+        _ => "raw",
+    };
+    println!("format:   {format}");
     println!("size:     {:.1} GB", info.size as f64 / 1e9);
     println!("takes up: {:.1} GB", std::fs::metadata(disk)?.blocks() as f64 * 512.0 / 1e9);
     if let Some(under) = info.backing {
@@ -127,19 +218,18 @@ fn describe(disk: &Path) -> io::Result<()> {
 }
 
 /// Make the disk hold `gigabytes`, raw or `.ndisk`. Only bigger: what is on it stays where it is.
-fn grow(disk: &Path, gigabytes: &str) -> io::Result<()> {
+fn grow(disk: &Path, gigabytes: &str, passwords: &Passwords) -> io::Result<()> {
     let size = gigabytes
         .parse::<u64>()
         .ok()
         .and_then(|g| g.checked_mul(1_000_000_000))
         .ok_or_else(|| io::Error::other(format!("{gigabytes}: not a number of gigabytes")))?;
     our_own(disk)?;
-    let file = File::options()
-        .read(true)
-        .write(true)
-        .open(disk)
-        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", disk.display())))?;
-    file.try_lock().map_err(|_| io::Error::other(format!("{} is in use by a machine", disk.display())))?;
+    let file = writable(disk)?;
+    if is_encrypted(disk) {
+        return encrypted::grow(&file, size, &passwords.from.existing()?, passwords.rounds())
+            .map_err(|e| about(disk, e));
+    }
     if image::is_cow(disk) {
         return image::grow(&file, size);
     }
@@ -147,6 +237,47 @@ fn grow(disk: &Path, gigabytes: &str) -> io::Result<()> {
         return Err(io::Error::other("a disk can only be made bigger"));
     }
     file.set_len(size)
+}
+
+/// `disk`, open for writing and held by nobody else.
+fn writable(disk: &Path) -> io::Result<File> {
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .open(disk)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", disk.display())))?;
+    file.try_lock().map_err(|_| io::Error::other(format!("{} is in use by a machine", disk.display())))?;
+    Ok(file)
+}
+
+fn change_password(disk: &Path, passwords: &Passwords) -> io::Result<()> {
+    if !is_encrypted(disk) {
+        return Err(io::Error::other("only an encrypted disk (.nenc) has a password"));
+    }
+    let file = writable(disk)?;
+    encrypted::size_of(&file).map_err(|e| about(disk, e))?;
+    let old = passwords.from.existing()?;
+    // A wrong one is said before a new one is asked for.
+    encrypted::unlock(&file, &old).map_err(|e| about(disk, e))?;
+    let new = passwords.from.new_password()?;
+    encrypted::change_password(&file, &old, &new, passwords.rounds()).map_err(|e| about(disk, e))?;
+    eprintln!("notvm: the password is changed; copies and snapshots made before still open with the old one");
+    Ok(())
+}
+
+/// Take out the options that say where passwords come from, wherever they are.
+fn password_options<'a>(args: &[&'a str]) -> Option<(Passwords, Vec<&'a str>)> {
+    let mut passwords = Passwords::default();
+    let mut rest = Vec::new();
+    let mut words = args.iter();
+    while let Some(&word) = words.next() {
+        match word {
+            "--password-stdin" => passwords.from = password::From::Stdin,
+            "--password-keychain" => passwords.from = password::From::Keychain(words.next()?.to_string()),
+            _ => rest.push(word),
+        }
+    }
+    Some((passwords, rest))
 }
 
 /// The options of `create`, after the new image's name.
@@ -175,15 +306,21 @@ fn usage() -> ! {
 
 pub fn command(args: &[String]) -> ! {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let Some((passwords, args)) = password_options(&args) else { usage() };
     let done = match &args[..] {
+        ["create", "--encrypt", new, rest @ ..] | ["create", new, "--encrypt", rest @ ..] => {
+            let Some((size, None)) = options(rest) else { usage() };
+            create_encrypted(Path::new(new), size, &passwords)
+        }
         ["create", new, rest @ ..] => {
             let Some((size, backing)) = options(rest) else { usage() };
             create(Path::new(new), size, backing.map(Path::new))
         }
-        ["convert", from, to] => convert(Path::new(from), Path::new(to)),
-        ["import", from, to] => import(Path::new(from), Path::new(to)),
+        ["convert", from, to] => convert(Path::new(from), Path::new(to), &passwords),
+        ["import", from, to] => import(Path::new(from), Path::new(to), &passwords),
+        ["passwd", disk] => change_password(Path::new(disk), &passwords),
         ["info", disk] => describe(Path::new(disk)),
-        ["grow", disk, gigabytes] => grow(Path::new(disk), gigabytes),
+        ["grow", disk, gigabytes] => grow(Path::new(disk), gigabytes, &passwords),
         _ => usage(),
     };
     if let Err(e) = done {
@@ -209,7 +346,7 @@ mod tests {
             fs::write(dir.join(format!("{name}.tpm")), "someone's keys").unwrap();
         }
         assert!(create(&dir.join("over.ndisk"), Some(1 << 20), Some(&under)).is_err());
-        assert!(convert(&under, &dir.join("converted.ndisk")).is_err());
+        assert!(convert(&under, &dir.join("converted.ndisk"), &Passwords::default()).is_err());
         for name in ["over.ndisk", "converted.ndisk"] {
             assert!(!dir.join(name).exists());
             assert_eq!(fs::read_to_string(dir.join(format!("{name}.tpm"))).unwrap(), "someone's keys");
@@ -224,17 +361,45 @@ mod tests {
         // Not an image at all, whatever it is called.
         let other = dir.join("other.qcow2");
         fs::write(&other, vec![0u8; 4096]).unwrap();
-        assert!(grow(&other, "1").is_err());
+        assert!(grow(&other, "1", &Passwords::default()).is_err());
         assert!(create(&dir.join("over.ndisk"), None, Some(&other)).is_err());
-        assert!(convert(&other, &dir.join("new.img")).is_err());
+        assert!(convert(&other, &dir.join("new.img"), &Passwords::default()).is_err());
         let raw = dir.join("raw.img");
         fs::write(&raw, vec![1u8; 4096]).unwrap();
-        assert!(convert(&raw, &dir.join("new.vmdk")).is_err());
-        assert!(import(&raw, &dir.join("new.vmdk")).is_err());
+        assert!(convert(&raw, &dir.join("new.vmdk"), &Passwords::default()).is_err());
+        assert!(import(&raw, &dir.join("new.vmdk"), &Passwords::default()).is_err());
         assert_eq!(fs::metadata(&other).unwrap().len(), 4096);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
-        import(&raw, &dir.join("new.img")).unwrap();
+        import(&raw, &dir.join("new.img"), &Passwords::default()).unwrap();
         assert_eq!(fs::read(dir.join("new.img")).unwrap(), vec![1u8; 4096]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_password_options_are_taken_wherever_they_stand() {
+        let args = ["import", "--password-keychain", "work", "a.img", "a.nenc"];
+        let (passwords, rest) = password_options(&args).unwrap();
+        assert_eq!(passwords.from, password::From::Keychain("work".into()));
+        assert_eq!(rest, ["import", "a.img", "a.nenc"]);
+        assert_eq!(password_options(&["x", "--password-stdin"]).unwrap().0.from, password::From::Stdin);
+        assert!(password_options(&["--password-keychain"]).is_none());
+    }
+
+    #[test]
+    fn an_encrypted_disk_is_only_made_and_read_as_one() {
+        let dir = std::env::temp_dir().join(format!("notvm-img-sealed-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (sealed, raw) = (dir.join("a.nenc"), dir.join("a.img"));
+        fs::write(&raw, vec![1u8; 4096]).unwrap();
+        encrypted::create(&sealed, 1 << 20, b"a password", 1000).unwrap();
+        let ask = Passwords::default();
+        assert!(create(&dir.join("new.nenc"), None, None).is_err(), "--encrypt has to be said");
+        assert!(create_encrypted(&dir.join("new.img"), None, &ask).is_err());
+        assert!(create_encrypted(&sealed, None, &ask).is_err(), "nothing is made over a disk");
+        assert!(create(&dir.join("over.ndisk"), None, Some(&sealed)).is_err());
+        assert!(change_password(&raw, &ask).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        describe(&sealed).unwrap();
         fs::remove_dir_all(&dir).unwrap();
     }
 }

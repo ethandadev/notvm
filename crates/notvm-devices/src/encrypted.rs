@@ -1,0 +1,599 @@
+//! Encrypted disks (`.nenc`): AES-256-XTS by the sector under a random key, which is kept in the header wrapped by a
+//! key derived from the password. `docs/encryption.md` has the format and what it does not protect.
+use crate::crypto::{self, Prf, Secret, Xts};
+use crate::image::{barrier, punch, read_zero_filled, MAX_SIZE};
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::{self, Error, ErrorKind};
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::path::Path;
+
+pub const EXTENSION: &str = "nenc";
+pub(crate) const MAGIC: &[u8; 8] = b"NOTVMENC";
+const VERSION: u32 = 1;
+const SECTOR: u64 = 512;
+const CLUSTER: u64 = 64 << 10;
+const KDF_PBKDF2_SHA512: u32 = 1;
+/// The header is at 0 and again here.
+const SECOND_HEADER: u64 = 4096;
+const HEADER: usize = 176;
+/// What the header's HMAC covers.
+const SIGNED: usize = HEADER - 32;
+/// One bit for each cluster of the disk, set once the cluster holds data.
+const MAP: u64 = CLUSTER;
+/// Where cluster 0 is. The map of a disk of the largest size ends well before.
+const DATA: u64 = 8 << 20;
+/// Bytes of the map written together.
+const MAP_PAGE: usize = 4096;
+/// The fewest rounds a new header is given, whatever this Mac's speed is.
+const FEWEST_ROUNDS: u32 = 600_000;
+/// The most that is read: a damaged or hostile header must not keep the Mac busy for hours.
+const MOST_ROUNDS: u32 = 100_000_000;
+/// How long deriving the key is to take.
+const DERIVATION_MSEC: u32 = 1000;
+
+/// What a password opens: the key a disk's data is encrypted with, followed by the disk's size as the header that
+/// the password vouched for gives it. The header the file is read by later may be another, changed one.
+pub type DataKey = Secret;
+/// The bytes a [`DataKey`] has.
+pub const UNLOCKED: usize = KEY + 8;
+const KEY: usize = 64;
+
+/// Whether `path` is named as an encrypted disk. As with `.ndisk`, it is the name that says, never the contents.
+pub fn is_encrypted(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
+}
+
+/// The rounds of PBKDF2 for a new password on this Mac.
+pub fn rounds() -> u32 {
+    crypto::calibrate(DERIVATION_MSEC).clamp(FEWEST_ROUNDS, MOST_ROUNDS)
+}
+
+struct Header {
+    size: u64,
+    rounds: u32,
+    salt: [u8; 32],
+    wrapped: [u8; 72],
+}
+
+/// The wrapping key and the header's authentication key.
+fn derive(password: &[u8], salt: &[u8], rounds: u32) -> io::Result<Secret> {
+    let mut keys = vec![0; 64];
+    crypto::pbkdf2(Prf::Sha512, password, salt, rounds, &mut keys)?;
+    Ok(Secret::new(keys))
+}
+
+impl Header {
+    fn seal(size: u64, key: &[u8], password: &[u8], rounds: u32) -> io::Result<[u8; HEADER]> {
+        let mut salt = [0; 32];
+        crypto::random(&mut salt)?;
+        let keys = derive(password, &salt, rounds)?;
+        let wrapped = crypto::wrap(&keys[..32], key)?;
+        let wrapped = wrapped.try_into().map_err(|_| Error::other("the key is not 64 bytes"))?;
+        Ok(Header { size, rounds, salt, wrapped }.bytes(&keys[32..]))
+    }
+
+    fn bytes(&self, mac_key: &[u8]) -> [u8; HEADER] {
+        let mut h = [0; HEADER];
+        h[..8].copy_from_slice(MAGIC);
+        h[8..12].copy_from_slice(&VERSION.to_le_bytes());
+        h[12..16].copy_from_slice(&(SECTOR as u32).to_le_bytes());
+        h[16..20].copy_from_slice(&(CLUSTER as u32).to_le_bytes());
+        h[20..24].copy_from_slice(&KDF_PBKDF2_SHA512.to_le_bytes());
+        h[24..28].copy_from_slice(&self.rounds.to_le_bytes());
+        h[32..40].copy_from_slice(&self.size.to_le_bytes());
+        h[40..72].copy_from_slice(&self.salt);
+        h[72..144].copy_from_slice(&self.wrapped);
+        let mac = crypto::hmac_sha256(mac_key, &h[..SIGNED]);
+        h[SIGNED..].copy_from_slice(&mac);
+        h
+    }
+
+    /// Read without the password: nothing here is known to be true until the HMAC has been checked.
+    fn parse(h: &[u8; HEADER]) -> io::Result<Header> {
+        let u32_at = |at: usize| u32::from_le_bytes(h[at..at + 4].try_into().unwrap());
+        if &h[..8] != MAGIC
+            || u32_at(8) != VERSION
+            || u64::from(u32_at(12)) != SECTOR
+            || u64::from(u32_at(16)) != CLUSTER
+            || u32_at(20) != KDF_PBKDF2_SHA512
+        {
+            return Err(invalid("not an encrypted notvm disk of a version this notvm reads"));
+        }
+        let size = u64::from_le_bytes(h[32..40].try_into().unwrap());
+        let rounds = u32_at(24);
+        if size == 0 || size > MAX_SIZE || !size.is_multiple_of(CLUSTER) || rounds == 0 || rounds > MOST_ROUNDS {
+            return Err(invalid("the encrypted disk's header is damaged"));
+        }
+        Ok(Header { size, rounds, salt: h[40..72].try_into().unwrap(), wrapped: h[72..144].try_into().unwrap() })
+    }
+}
+
+fn invalid(what: &str) -> Error {
+    Error::new(ErrorKind::InvalidData, what.to_string())
+}
+
+fn headers(file: &File) -> io::Result<[[u8; HEADER]; 2]> {
+    let mut both = [[0; HEADER]; 2];
+    read_zero_filled(file, &mut both[0], 0)?;
+    read_zero_filled(file, &mut both[1], SECOND_HEADER)?;
+    Ok(both)
+}
+
+/// The size the header gives, which only the password can vouch for.
+pub fn size_of(file: &File) -> io::Result<u64> {
+    let [first, second] = headers(file)?;
+    Ok(Header::parse(&first).or_else(|e| Header::parse(&second).map_err(|_| e))?.size)
+}
+
+/// The data key of the disk in `file`, and the disk's size, both vouched for by the password.
+fn open_header(file: &File, password: &[u8]) -> io::Result<(DataKey, u64)> {
+    let mut unreadable = None;
+    let mut refused = false;
+    for bytes in headers(file)? {
+        let header = match Header::parse(&bytes) {
+            Ok(header) => header,
+            Err(e) => {
+                unreadable = Some(e);
+                continue;
+            }
+        };
+        let keys = derive(password, &header.salt, header.rounds)?;
+        let mac = crypto::hmac_sha256(&keys[32..], &bytes[..SIGNED]);
+        if crypto::same(&mac, &bytes[SIGNED..]) {
+            return Ok((crypto::unwrap(&keys[..32], &header.wrapped)?, header.size));
+        }
+        refused = true;
+    }
+    Err(match unreadable {
+        Some(e) if !refused => e,
+        _ => Error::new(ErrorKind::PermissionDenied, "wrong password, or the disk's header was changed or damaged"),
+    })
+}
+
+/// The key to the disk at `path`, opened as `file`.
+pub fn unlock(file: &File, password: &[u8]) -> io::Result<DataKey> {
+    let (key, size) = open_header(file, password)?;
+    let mut unlocked = Vec::with_capacity(UNLOCKED);
+    unlocked.extend_from_slice(&key);
+    unlocked.extend_from_slice(&size.to_le_bytes());
+    Ok(Secret::new(unlocked))
+}
+
+fn write_headers(file: &File, header: &[u8; HEADER]) -> io::Result<()> {
+    // One after the other, each on the drive before the next is touched: one of the two is always whole.
+    file.write_all_at(header, 0)?;
+    file.sync_all()?;
+    file.write_all_at(header, SECOND_HEADER)?;
+    file.sync_all()
+}
+
+/// Make a new, empty encrypted disk of `size` bytes at `path`, which must not exist. `rounds` is [`rounds`] outside
+/// tests.
+pub fn create(path: &Path, size: u64, password: &[u8], rounds: u32) -> io::Result<()> {
+    if !is_encrypted(path) {
+        return Err(invalid("the name of an encrypted notvm disk ends in .nenc"));
+    }
+    if size == 0 || size > MAX_SIZE {
+        return Err(invalid("the size must be between 1 byte and 2 TiB"));
+    }
+    if password.is_empty() {
+        return Err(invalid("the password is empty"));
+    }
+    let size = size.next_multiple_of(CLUSTER);
+    let mut bytes = vec![0; KEY];
+    // XTS wants two different keys.
+    while bytes[..KEY / 2] == bytes[KEY / 2..] {
+        crypto::random(&mut bytes)?;
+    }
+    let key = Secret::new(bytes);
+    let header = Header::seal(size, &key, password, rounds)?;
+    let file = File::options().write(true).create_new(true).mode(0o600).open(path)?;
+    let written = write_headers(&file, &header).and_then(|()| file.set_len(DATA));
+    if written.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    written
+}
+
+/// Wrap the data key with `new` in place of `old`. `file` is open for writing and held by nobody else.
+pub fn change_password(file: &File, old: &[u8], new: &[u8], rounds: u32) -> io::Result<()> {
+    if new.is_empty() {
+        return Err(invalid("the password is empty"));
+    }
+    let (key, size) = open_header(file, old)?;
+    write_headers(file, &Header::seal(size, &key, new, rounds)?)
+}
+
+/// Make the disk hold `size` bytes, which must be more than it holds now. Its data does not move.
+pub fn grow(file: &File, size: u64, password: &[u8], rounds: u32) -> io::Result<()> {
+    let (key, old) = open_header(file, password)?;
+    let size = size.next_multiple_of(CLUSTER);
+    if size <= old {
+        return Err(invalid("a disk can only be made bigger"));
+    }
+    if size > MAX_SIZE {
+        return Err(invalid("the size must be at most 2 TiB"));
+    }
+    write_headers(file, &Header::seal(size, &key, password, rounds)?)
+}
+
+fn map_bytes(size: u64) -> usize {
+    size.div_ceil(CLUSTER).div_ceil(8) as usize
+}
+
+/// An open encrypted disk.
+pub struct Encrypted {
+    file: File,
+    size: u64,
+    xts: Xts,
+    map: Vec<u8>,
+    /// Pages of the map that differ from the file's.
+    dirty: BTreeSet<usize>,
+    /// Discarded clusters, whose space is given back once the file's map no longer names them.
+    freed: BTreeSet<usize>,
+}
+
+impl Encrypted {
+    pub fn open(file: File, unlocked: &[u8]) -> io::Result<Encrypted> {
+        let Some((key, size)) = unlocked.split_last_chunk::<8>() else {
+            return Err(invalid("not the key of an encrypted disk"));
+        };
+        let size = u64::from_le_bytes(*size);
+        if size == 0 || size > MAX_SIZE || !size.is_multiple_of(CLUSTER) {
+            return Err(invalid("not the key of an encrypted disk"));
+        }
+        let mut map = vec![0; map_bytes(size)];
+        read_zero_filled(&file, &mut map, MAP)?;
+        Ok(Encrypted { file, size, xts: Xts::new(key)?, map, dirty: BTreeSet::new(), freed: BTreeSet::new() })
+    }
+
+    pub(crate) fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn present(&self, cluster: usize) -> bool {
+        self.map[cluster / 8] & (1 << (cluster % 8)) != 0
+    }
+
+    fn mark(&mut self, cluster: usize, present: bool) {
+        let bit = 1 << (cluster % 8);
+        match present {
+            true => self.map[cluster / 8] |= bit,
+            false => self.map[cluster / 8] &= !bit,
+        }
+        self.dirty.insert(cluster / 8 / MAP_PAGE);
+    }
+
+    fn check(&self, off: u64, len: usize) -> io::Result<()> {
+        match off.checked_add(len as u64) {
+            Some(end) if end <= self.size => Ok(()),
+            _ => Err(Error::new(ErrorKind::InvalidInput, "past the end of the disk")),
+        }
+    }
+
+    /// The plaintext of `count` sectors from `first`, all in clusters that are present.
+    fn load(&self, first: u64, count: usize) -> io::Result<Vec<u8>> {
+        let mut sealed = vec![0; count * SECTOR as usize];
+        read_zero_filled(&self.file, &mut sealed, DATA + first * SECTOR)?;
+        let mut plain = vec![0; sealed.len()];
+        let pairs = sealed.chunks(SECTOR as usize).zip(plain.chunks_mut(SECTOR as usize));
+        for (i, (from, to)) in pairs.enumerate() {
+            self.xts.decrypt(first + i as u64, from, to)?;
+        }
+        Ok(plain)
+    }
+
+    /// Encrypt `plain`, whole sectors from `first`, and write it.
+    fn store(&self, first: u64, plain: &[u8]) -> io::Result<()> {
+        let mut sealed = vec![0; plain.len()];
+        let pairs = plain.chunks(SECTOR as usize).zip(sealed.chunks_mut(SECTOR as usize));
+        for (i, (from, to)) in pairs.enumerate() {
+            self.xts.encrypt(first + i as u64, from, to)?;
+        }
+        self.file.write_all_at(&sealed, DATA + first * SECTOR)
+    }
+
+    pub(crate) fn read(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
+        self.check(off, buf.len())?;
+        for (cluster, _, from, n) in pieces(off, buf.len()) {
+            let into = &mut buf[from..from + n];
+            if !self.present(cluster) {
+                into.fill(0);
+                continue;
+            }
+            let at = off + from as u64;
+            let (first, end) = (at / SECTOR, (at + n as u64).div_ceil(SECTOR));
+            let plain = self.load(first, (end - first) as usize)?;
+            let skip = (at % SECTOR) as usize;
+            into.copy_from_slice(&plain[skip..skip + n]);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn write(&mut self, buf: &[u8], off: u64) -> io::Result<()> {
+        self.check(off, buf.len())?;
+        for (cluster, within, from, n) in pieces(off, buf.len()) {
+            let data = &buf[from..from + n];
+            if !self.present(cluster) {
+                // Written whole, so that every sector of a cluster that is marked holds ciphertext.
+                let mut whole = vec![0; CLUSTER as usize];
+                whole[within as usize..within as usize + n].copy_from_slice(data);
+                self.store(cluster as u64 * (CLUSTER / SECTOR), &whole)?;
+                self.freed.remove(&cluster);
+                self.mark(cluster, true);
+                continue;
+            }
+            let at = off + from as u64;
+            let (first, end) = (at / SECTOR, (at + n as u64).div_ceil(SECTOR));
+            let skip = (at % SECTOR) as usize;
+            if skip == 0 && n.is_multiple_of(SECTOR as usize) {
+                self.store(first, data)?;
+                continue;
+            }
+            // Part of a sector: what is around it is kept.
+            let mut plain = self.load(first, (end - first) as usize)?;
+            plain[skip..skip + n].copy_from_slice(data);
+            self.store(first, &plain)?;
+        }
+        Ok(())
+    }
+
+    /// The data reaches the drive before the map that says it is there.
+    pub(crate) fn flush(&mut self) -> io::Result<()> {
+        barrier(&self.file)?;
+        if self.dirty.is_empty() {
+            return Ok(());
+        }
+        for &page in &self.dirty {
+            let first = page * MAP_PAGE;
+            let last = self.map.len().min(first + MAP_PAGE);
+            self.file.write_all_at(&self.map[first..last], MAP + first as u64)?;
+        }
+        barrier(&self.file)?;
+        self.dirty.clear();
+        for cluster in std::mem::take(&mut self.freed) {
+            punch(&self.file, DATA + cluster as u64 * CLUSTER, CLUSTER);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn discard(&mut self, off: u64, len: u64) {
+        let first = off.div_ceil(CLUSTER);
+        let last = off.saturating_add(len).min(self.size) / CLUSTER;
+        for cluster in first as usize..last as usize {
+            if self.present(cluster) {
+                self.mark(cluster, false);
+                self.freed.insert(cluster);
+            }
+        }
+    }
+
+    pub(crate) fn next_data(&self, off: u64) -> Option<u64> {
+        let clusters = self.size.div_ceil(CLUSTER) as usize;
+        let cluster = ((off / CLUSTER) as usize..clusters).find(|&c| self.present(c))?;
+        Some((cluster as u64 * CLUSTER).max(off))
+    }
+}
+
+impl Drop for Encrypted {
+    fn drop(&mut self) {
+        let _ = self.flush();
+        // APFS fills a short gap with zeros when something is written beyond it, as the first cluster is: give back
+        // what lies between the map and the data.
+        let after_map = MAP + (map_bytes(self.size) as u64).next_multiple_of(CLUSTER);
+        punch(&self.file, after_map, DATA - after_map);
+    }
+}
+
+/// The parts of `[off, off+len)` in each cluster it touches: (cluster, offset within it, offset in the range, length).
+fn pieces(off: u64, len: usize) -> impl Iterator<Item = (usize, u64, usize, usize)> {
+    let mut done = 0;
+    std::iter::from_fn(move || {
+        if done >= len {
+            return None;
+        }
+        let at = off + done as u64;
+        let within = at % CLUSTER;
+        let n = (len - done).min((CLUSTER - within) as usize);
+        let piece = ((at / CLUSTER) as usize, within, done, n);
+        done += n;
+        Some(piece)
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::fuzz::Rng;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::PathBuf;
+
+    /// Few, so that the tests are quick. Nothing outside tests makes a header with so few.
+    pub(crate) const ROUNDS: u32 = 1000;
+    const PASSWORD: &[u8] = b"correct horse battery staple";
+
+    fn directory(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("notvm-encrypted-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn file(path: &Path) -> File {
+        File::options().read(true).write(true).open(path).unwrap()
+    }
+
+    fn open(path: &Path, password: &[u8]) -> io::Result<Encrypted> {
+        let file = file(path);
+        let key = unlock(&file, password)?;
+        Encrypted::open(file, &key)
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    #[test]
+    fn what_is_written_comes_back_and_the_file_does_not_show_it() {
+        let dir = directory("round");
+        let path = dir.join("a.nenc");
+        create(&path, 64 << 20, PASSWORD, ROUNDS).unwrap();
+        assert!(create(&path, 64 << 20, PASSWORD, ROUNDS).is_err(), "a disk is never made over another");
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        let secret = b"a very private sentence, repeated. ".repeat(3000);
+        let mut disk = open(&path, PASSWORD).unwrap();
+        disk.write(&secret, CLUSTER - 700).unwrap();
+        let mut back = vec![0xee; secret.len()];
+        disk.read(&mut back, CLUSTER - 700).unwrap();
+        assert_eq!(back, secret);
+        // What was never written reads as zeros, in a cluster that holds data and in one that does not.
+        let mut around = [0xee; 8];
+        disk.read(&mut around, CLUSTER - 708).unwrap();
+        assert_eq!(around, [0; 8]);
+        disk.read(&mut around, 32 << 20).unwrap();
+        assert_eq!(around, [0; 8]);
+        assert!(disk.write(&[1], 64 << 20).is_err());
+        drop(disk);
+        let raw = std::fs::read(&path).unwrap();
+        assert!(!contains(&raw, b"very private"));
+        assert!(!contains(&raw, PASSWORD));
+        let used = std::fs::metadata(&path).unwrap().blocks() * 512;
+        assert!(used < 2 << 20, "the file is sparse: {used}");
+        let again = open(&path, PASSWORD).unwrap();
+        again.read(&mut back, CLUSTER - 700).unwrap();
+        assert_eq!(back, secret);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn matches_a_plain_disk_through_random_writes_discards_and_reopens() {
+        let dir = directory("random");
+        let path = dir.join("a.nenc");
+        let size = 24 * CLUSTER;
+        create(&path, size, PASSWORD, ROUNDS).unwrap();
+        let mut disk = open(&path, PASSWORD).unwrap();
+        let mut model = vec![0u8; size as usize];
+        let mut rng = Rng::new(11);
+        for step in 0..600 {
+            let off = rng.next() % size;
+            let len = (rng.next() % (3 * CLUSTER)).min(size - off) as usize;
+            match rng.next() % 8 {
+                0 => {
+                    disk.discard(off, len as u64);
+                    // Only whole clusters are given up.
+                    let (first, last) = (off.div_ceil(CLUSTER), (off + len as u64) / CLUSTER);
+                    if first < last {
+                        model[(first * CLUSTER) as usize..(last * CLUSTER) as usize].fill(0);
+                    }
+                }
+                1 => disk.flush().unwrap(),
+                2 if step % 5 == 0 => {
+                    drop(disk);
+                    disk = open(&path, PASSWORD).unwrap();
+                }
+                3 | 4 => {
+                    let mut got = vec![0; len];
+                    disk.read(&mut got, off).unwrap();
+                    assert_eq!(got, model[off as usize..off as usize + len], "step {step}");
+                }
+                n => {
+                    // Small and odd sizes as well as large ones.
+                    let len = if n == 5 { len.min(1 + (rng.next() % 1500) as usize) } else { len };
+                    let data: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+                    disk.write(&data, off).unwrap();
+                    model[off as usize..off as usize + len].copy_from_slice(&data);
+                }
+            }
+        }
+        drop(disk);
+        let mut got = vec![0; size as usize];
+        open(&path, PASSWORD).unwrap().read(&mut got, 0).unwrap();
+        assert_eq!(got, model);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_same_data_does_not_look_the_same_twice() {
+        let dir = directory("same");
+        let paths = [dir.join("a.nenc"), dir.join("b.nenc")];
+        let mut sealed = Vec::new();
+        for path in &paths {
+            create(path, 2 * CLUSTER, PASSWORD, ROUNDS).unwrap();
+            open(path, PASSWORD).unwrap().write(&[0x5a; 1024], 0).unwrap();
+            sealed.push(std::fs::read(path).unwrap()[DATA as usize..DATA as usize + 1024].to_vec());
+        }
+        assert_ne!(sealed[0][..512], sealed[0][512..], "sectors have their own tweaks");
+        assert_ne!(sealed[0], sealed[1], "disks have their own keys");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_wrong_password_and_a_changed_header_are_refused() {
+        let dir = directory("header");
+        let path = dir.join("a.nenc");
+        create(&path, 4 * CLUSTER, PASSWORD, ROUNDS).unwrap();
+        let refused = |password: &[u8]| {
+            let e = unlock(&file(&path), password).err().expect("opened");
+            (e.kind(), e.to_string())
+        };
+        assert_eq!(refused(b"correct horse battery stapl").0, ErrorKind::PermissionDenied);
+        assert_eq!(refused(b"").0, ErrorKind::PermissionDenied);
+
+        let good = std::fs::read(&path).unwrap();
+        // The size, the rounds, the salt, the wrapped key and the HMAC itself.
+        for at in [32 + 2, 24, 40, 72, 100, 143, 144, 175] {
+            let mut bad = good.clone();
+            bad[at] ^= 1;
+            std::fs::write(&path, &bad).unwrap();
+            // The second copy still opens it.
+            unlock(&file(&path), PASSWORD).unwrap();
+            bad[SECOND_HEADER as usize + at] ^= 1;
+            std::fs::write(&path, &bad).unwrap();
+            let (_, said) = refused(PASSWORD);
+            assert!(said.contains("damaged"), "byte {at}: {said}");
+        }
+        // A size changed in the first copy only is not taken up: the disk is the size that the password vouched for.
+        let mut bad = good.clone();
+        bad[32 + 4] = 1;
+        std::fs::write(&path, &bad).unwrap();
+        assert_eq!(open(&path, PASSWORD).unwrap().size(), 4 * CLUSTER);
+        // Rounds that would take hours are not tried.
+        let mut bad = good.clone();
+        for copy in [0, SECOND_HEADER as usize] {
+            bad[copy + 24..copy + 28].copy_from_slice(&u32::MAX.to_le_bytes());
+        }
+        std::fs::write(&path, &bad).unwrap();
+        assert_eq!(refused(PASSWORD).0, ErrorKind::InvalidData);
+        std::fs::write(&path, [0; 8192]).unwrap();
+        assert_eq!(refused(PASSWORD).0, ErrorKind::InvalidData);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_password_keeps_the_data_and_ends_the_old_one() {
+        let dir = directory("passwd");
+        let path = dir.join("a.nenc");
+        create(&path, 4 * CLUSTER, PASSWORD, ROUNDS).unwrap();
+        open(&path, PASSWORD).unwrap().write(b"kept", 100).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(change_password(&file(&path), b"not it", b"another password", ROUNDS).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        change_password(&file(&path), PASSWORD, b"another password", ROUNDS).unwrap();
+        assert!(unlock(&file(&path), PASSWORD).is_err());
+        let mut got = [0; 4];
+        open(&path, b"another password").unwrap().read(&mut got, 100).unwrap();
+        assert_eq!(&got, b"kept");
+        assert_eq!(std::fs::read(&path).unwrap()[DATA as usize..], before[DATA as usize..], "no data was rewritten");
+
+        let bigger = 100 * CLUSTER;
+        assert!(grow(&file(&path), CLUSTER, b"another password", ROUNDS).is_err());
+        grow(&file(&path), bigger, b"another password", ROUNDS).unwrap();
+        let mut disk = open(&path, b"another password").unwrap();
+        assert_eq!(disk.size(), bigger);
+        disk.read(&mut got, 100).unwrap();
+        assert_eq!(&got, b"kept");
+        disk.write(b"far", bigger - 3).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

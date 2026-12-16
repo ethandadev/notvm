@@ -4,7 +4,7 @@
 //!
 //! Snapshots form a tree: each remembers the one the disk had come from when it was taken, and `.current` in the
 //! snapshot directory names the one the disk comes from now.
-use notvm_devices::image;
+use notvm_devices::{encrypted, image};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -246,8 +246,11 @@ fn free_for_a_copy(disk: &Path, to: &Path) -> io::Result<()> {
     if fs::symlink_metadata(to).is_ok() {
         return Err(io::Error::other(format!("{} already exists", to.display())));
     }
-    if image::is_cow(disk) != image::is_cow(to) {
-        return Err(io::Error::other("a copy keeps the disk's kind: .ndisk for .ndisk, another name for a raw disk"));
+    let kind = |path: &Path| (image::is_cow(path), encrypted::is_encrypted(path));
+    if kind(disk) != kind(to) {
+        return Err(io::Error::other(
+            "a copy keeps the disk's kind: .ndisk for .ndisk, .nenc for .nenc, another name for a raw disk",
+        ));
     }
     let memory = crate::suspend::file_of(to);
     if memory.exists() {

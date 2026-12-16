@@ -10,6 +10,7 @@
 //!
 //! The format is picked by the file's name, never by looking inside: a guest can write anything it likes to a raw
 //! disk, including a header that names a file of the host's.
+use crate::encrypted::{self, Encrypted};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Error, ErrorKind};
@@ -36,6 +37,7 @@ const HOST_PAGE: u64 = 4096;
 pub enum Image {
     Raw(File),
     Cow(Box<Cow>),
+    Encrypted(Box<Encrypted>),
 }
 
 impl From<File> for Image {
@@ -69,7 +71,7 @@ pub fn is_cow(path: &Path) -> bool {
 }
 
 /// Read until `buf` is full; anything past the end of the file reads as zeros.
-fn read_zero_filled(file: &File, buf: &mut [u8], off: u64) -> io::Result<()> {
+pub(crate) fn read_zero_filled(file: &File, buf: &mut [u8], off: u64) -> io::Result<()> {
     let mut done = 0;
     while done < buf.len() {
         match file.read_at(&mut buf[done..], off + done as u64) {
@@ -101,7 +103,7 @@ pub(crate) fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
 
 /// Have what was written so far reach the drive before anything written later. Waiting for the drive's own cache too
 /// (`F_FULLFSYNC`) takes tens of milliseconds each time; macOS offers the barrier for this.
-fn barrier(file: &File) -> io::Result<()> {
+pub(crate) fn barrier(file: &File) -> io::Result<()> {
     // SAFETY: an open descriptor, and a command that takes no argument.
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
         return Ok(());
@@ -111,7 +113,7 @@ fn barrier(file: &File) -> io::Result<()> {
 }
 
 /// Give the whole host blocks inside `[off, off+len)` back to the host, where its filesystem can.
-fn punch(file: &File, off: u64, len: u64) {
+pub(crate) fn punch(file: &File, off: u64, len: u64) {
     let Ok(file_len) = file.metadata().map(|m| m.len()) else { return };
     let start = off.next_multiple_of(HOST_PAGE);
     let end = off.saturating_add(len).min(file_len) / HOST_PAGE * HOST_PAGE;
@@ -202,6 +204,9 @@ fn beside(image: &Path, name: &Path) -> PathBuf {
 
 pub fn info(path: &Path) -> io::Result<Info> {
     let file = File::open(path)?;
+    if encrypted::is_encrypted(path) {
+        return Ok(Info { size: encrypted::size_of(&file)?, backing: None });
+    }
     if !is_cow(path) {
         return Ok(Info { size: file.metadata()?.len(), backing: None });
     }
@@ -302,7 +307,19 @@ impl Image {
         Image::open_at_depth(file, path, 0)
     }
 
+    /// As [`Image::open`], with the key of an encrypted disk (`.nenc`), which only the disk itself can have: one is
+    /// never found underneath another image.
+    pub fn open_with(file: File, path: &Path, key: Option<&encrypted::DataKey>) -> io::Result<Image> {
+        match key {
+            Some(key) if encrypted::is_encrypted(path) => Ok(Image::Encrypted(Box::new(Encrypted::open(file, key)?))),
+            _ => Image::open(file, path),
+        }
+    }
+
     fn open_at_depth(file: File, path: &Path, depth: usize) -> io::Result<Image> {
+        if encrypted::is_encrypted(path) {
+            return Err(invalid("the disk is encrypted, and it can only be a machine's first disk"));
+        }
         if !is_cow(path) {
             return Ok(Image::Raw(file));
         }
@@ -356,6 +373,7 @@ impl Image {
         match self {
             Image::Raw(file) => Ok(file.metadata()?.len()),
             Image::Cow(cow) => Ok(cow.size),
+            Image::Encrypted(disk) => Ok(disk.size()),
         }
     }
 
@@ -370,6 +388,7 @@ impl Image {
         match self {
             Image::Raw(file) => next_in_file(file, off),
             Image::Cow(cow) => cow.next_data(off),
+            Image::Encrypted(disk) => Ok(disk.next_data(off)),
         }
     }
 
@@ -378,6 +397,7 @@ impl Image {
         match self {
             Image::Raw(file) => read_zero_filled(file, buf, off),
             Image::Cow(cow) => cow.read(buf, off),
+            Image::Encrypted(disk) => disk.read(buf, off),
         }
     }
 
@@ -385,6 +405,7 @@ impl Image {
         match self {
             Image::Raw(file) => file.write_all_at(buf, off),
             Image::Cow(cow) => cow.write(buf, off),
+            Image::Encrypted(disk) => disk.write(buf, off),
         }
     }
 
@@ -393,6 +414,7 @@ impl Image {
         match self {
             Image::Raw(file) => barrier(file),
             Image::Cow(cow) => cow.flush(),
+            Image::Encrypted(disk) => disk.flush(),
         }
     }
 
@@ -401,6 +423,7 @@ impl Image {
         match self {
             Image::Raw(file) => punch(file, off, len),
             Image::Cow(cow) => cow.discard(off, len),
+            Image::Encrypted(disk) => disk.discard(off, len),
         }
     }
 }
@@ -589,7 +612,26 @@ impl Source for Image {
 /// Copy the disk in `from` into a new image at `to`, in the format `to`'s name asks for, leaving out what is zeros.
 /// A new `.ndisk` is at least `size` bytes.
 pub fn convert(from: &Path, to: &Path, size: u64) -> io::Result<()> {
-    write_new(&Image::open(File::open(from)?, from)?, to, size, 0)
+    convert_keyed(from, None, to, size, None)
+}
+
+/// How an encrypted disk that is being made is to be locked.
+#[derive(Clone, Copy)]
+pub struct Lock<'a> {
+    pub password: &'a [u8],
+    /// [`encrypted::rounds`] outside tests.
+    pub rounds: u32,
+}
+
+/// [`convert`], from a disk that may be encrypted (`key`) to one that may be (`lock`).
+pub fn convert_keyed(
+    from: &Path,
+    key: Option<&encrypted::DataKey>,
+    to: &Path,
+    size: u64,
+    lock: Option<Lock>,
+) -> io::Result<()> {
+    write_new(&Image::open_with(File::open(from)?, from, key)?, to, size, 0, lock)
 }
 
 /// How much may be written between two looks at the room that is left.
@@ -609,7 +651,16 @@ fn room(file: &File) -> io::Result<u64> {
 
 /// [`convert`], from any source. The copy stops, and leaves nothing behind, if less than `keep_free` bytes would be
 /// left on the volume: a small compressed image can hold far more than it looks to.
-pub(crate) fn write_new(source: &dyn Source, to: &Path, size: u64, keep_free: u64) -> io::Result<()> {
+pub(crate) fn write_new(
+    source: &dyn Source,
+    to: &Path,
+    size: u64,
+    keep_free: u64,
+    lock: Option<Lock>,
+) -> io::Result<()> {
+    if encrypted::is_encrypted(to) != lock.is_some() {
+        return Err(invalid("an encrypted disk's name ends in .nenc, and it takes a password"));
+    }
     let length = source.size()?;
     let exists =
         |path: &Path| io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", path.display()));
@@ -624,12 +675,17 @@ pub(crate) fn write_new(source: &dyn Source, to: &Path, size: u64, keep_free: u6
     let part = to.with_file_name(hidden);
     let _ = std::fs::remove_file(&part);
     let copy = || -> io::Result<()> {
-        if is_cow(&part) {
+        let mut key = None;
+        if let Some(lock) = lock {
+            encrypted::create(&part, size.max(length), lock.password, lock.rounds)?;
+            key = Some(encrypted::unlock(&File::open(&part)?, lock.password)?);
+        } else if is_cow(&part) {
             create(&part, size.max(length), None)?;
         } else {
             File::options().write(true).create_new(true).open(&part)?.set_len(length)?;
         }
-        let mut target = Image::open(File::options().read(true).write(true).open(&part)?, &part)?;
+        let file = File::options().read(true).write(true).open(&part)?;
+        let mut target = Image::open_with(file, &part, key.as_ref())?;
         let room_for = File::open(&part)?;
         let mut unchecked = ROOM_CHECK;
         let mut buf = vec![0; 1 << 20];
@@ -686,6 +742,32 @@ mod tests {
         let mut buf = vec![0xee; len];
         image.read(&mut buf, off).unwrap();
         buf
+    }
+
+    #[test]
+    fn a_disk_goes_into_an_encrypted_one_and_out_again() {
+        let dir = directory("encrypt");
+        let (plain, sealed, back) = (dir.join("a.img"), dir.join("a.nenc"), dir.join("b.img"));
+        let mut data = vec![0u8; 3 * CLUSTER as usize];
+        data[100..100_100].fill(b'q');
+        std::fs::write(&plain, &data).unwrap();
+        let lock = Lock { password: b"a password", rounds: crate::encrypted::tests::ROUNDS };
+        assert!(convert(&plain, &sealed, 0).is_err(), "no encrypted disk without a password");
+        assert!(convert_keyed(&plain, None, &back, 0, Some(lock)).is_err(), "nor a password for a plain one");
+        convert_keyed(&plain, None, &sealed, 0, Some(lock)).unwrap();
+        assert_eq!(std::fs::read(&plain).unwrap(), data, "the source is left alone");
+        assert!(!std::fs::read(&sealed).unwrap().windows(16).any(|w| w == [b'q'; 16]));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "nothing else is left");
+        assert!(convert(&sealed, &back, 0).is_err(), "no reading without the key");
+        assert!(open(&sealed).is_err());
+        create(&dir.join("over.ndisk"), 1 << 20, Some(Path::new("a.nenc"))).unwrap();
+        assert!(open(&dir.join("over.ndisk")).is_err(), "nothing is put on top of an encrypted disk");
+        std::fs::remove_file(dir.join("over.ndisk")).unwrap();
+        let key = encrypted::unlock(&File::open(&sealed).unwrap(), lock.password).unwrap();
+        convert_keyed(&sealed, Some(&key), &back, 0, None).unwrap();
+        assert_eq!(std::fs::read(&back).unwrap(), data);
+        assert_eq!(info(&sealed).unwrap().size, data.len() as u64);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

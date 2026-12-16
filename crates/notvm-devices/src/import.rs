@@ -76,6 +76,8 @@ pub fn refuse_packed(path: &Path) -> io::Result<()> {
         ("a qcow2 image", import)
     } else if head.starts_with(b"KDMV") || head.starts_with(b"# Disk DescriptorFile") {
         ("a VMDK image", import)
+    } else if head.starts_with(crate::encrypted::MAGIC) {
+        ("an encrypted notvm disk under another name", "name it to end in .nenc")
     } else if head.starts_with(b"COWD") {
         ("an ESXi snapshot disk", raw)
     } else if head.starts_with(b"conectix") || head.starts_with(b"vhdxfile") {
@@ -764,10 +766,15 @@ impl Foreign {
 
     /// Copy the disk into a new image at `to`, raw or `.ndisk` by its name; a new `.ndisk` is at least `size` bytes.
     pub fn copy_to(&self, to: &Path, size: u64) -> io::Result<()> {
+        self.copy_locked(to, size, None)
+    }
+
+    /// [`Foreign::copy_to`], into an encrypted disk if `lock` is given.
+    pub fn copy_locked(&self, to: &Path, size: u64, lock: Option<image::Lock>) -> io::Result<()> {
         if named(to) {
             return Err(bad("notvm writes raw disks (.img, .raw) and .ndisk, not this kind"));
         }
-        image::write_new(self, to, size, KEEP_FREE)
+        image::write_new(self, to, size, KEEP_FREE, lock)
     }
 }
 

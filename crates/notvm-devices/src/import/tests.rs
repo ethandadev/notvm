@@ -500,7 +500,7 @@ fn a_copy_stops_before_the_volume_is_full() {
     let dir = Dir::new("room");
     let raw = dir.file("a.raw", &pattern(8192));
     let to = dir.0.join("b.img");
-    let e = image::write_new(&Foreign::open(&raw).unwrap(), &to, 0, u64::MAX / 2).unwrap_err();
+    let e = image::write_new(&Foreign::open(&raw).unwrap(), &to, 0, u64::MAX / 2, None).unwrap_err();
     assert!(e.to_string().contains("not enough room"), "{e}");
     assert!(!to.exists() && !dir.0.join(".part-b.img").exists());
 }

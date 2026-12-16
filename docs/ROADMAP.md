@@ -89,6 +89,9 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 ## Pro features
 - [x] Snapshots and clones (APFS copies, with UEFI variables and TPM state)
 - [x] Own copy-on-write disk format (`.ndisk`): disks stacked on a shared base, `notvm img`
+- [x] Encrypted disks (`.nenc`): AES-256-XTS with CommonCrypto, password-wrapped key, `img create --encrypt`, `import`,
+  `passwd` ([encryption.md](encryption.md)); covered by tests, not yet run under a guest
+- [x] USB HID gamepad (`--gamepad`, `ctl gamepad`); covered by tests, not yet seen by a guest or fed by a real pad
 - [x] Machine files (`notvm run`), `notvm ps` and `notvm ctl` over a control socket
 - [x] macOS app: machines, snapshots, installer images, shared folders, developer options
 - [x] The app carries notvm and the firmware, has a disk image, menus, and finds machines already running

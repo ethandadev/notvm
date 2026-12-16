@@ -178,7 +178,9 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--fill-notch"
         | "--timings"
         | "--verbose"
-        | "--stealth" => Takes::Nothing,
+        | "--stealth"
+        | "--password-stdin"
+        | "--gamepad" => Takes::Nothing,
         "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--nic" | "--pointer" | "--guest-layout"
         | "--forward" | "--host-port" | "--serial-baud" | "--usb" | "--screen" | "--dpi" | "--shortcuts" => Takes::Kept,
         "--kernel" | "--initrd" | "--disk" | "--second-disk" | "--firmware" | "--nvram" | "--serial-socket"
@@ -192,6 +194,8 @@ fn takes(flag: &str) -> Option<Takes> {
         "--print-on" => Takes::Token("<printer>"),
         "--immersive-display" => Takes::Token("<display>"),
         "--mac" => Takes::Token("<MAC>"),
+        // The Keychain item of an encrypted disk's password.
+        "--password-keychain" => Takes::Token("<account>"),
         // Words the user wrote, which can be a password.
         "--cmdline" => Takes::Token("<cmdline>"),
         _ => return None,
