@@ -309,6 +309,19 @@ and it is always written to, so it cannot go with `--disposable`.
 same). Then let the system inside use the room, for example with `growpart` and `resize2fs` on Linux, or Disk
 Management on Windows.
 
+### Encrypted disks
+
+```sh
+./target/release/notvm img create --encrypt work.nenc --size 64
+./target/release/notvm img import disk.img work.nenc     # an encrypted copy; disk.img stays
+./target/release/notvm img passwd work.nenc
+```
+
+A `.nenc` disk is encrypted with AES-256-XTS under a password, which is asked for on the terminal (or comes from
+`--password-stdin` or `--password-keychain <account>`). Its machine cannot be suspended or forked, and the UEFI
+variables and TPM state beside it are **not** encrypted. [docs/encryption.md](encryption.md) has the design and the
+rest of what is not protected.
+
 ### Disks from other programs
 
 ```sh
@@ -507,6 +520,7 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
 - A real USB device handed through cannot be saved: on resume the guest sees it unplugged and plugged in again.
   Eject a real drive in the guest before suspending.
 - Quit programs that use Vulkan first. Suspend says so if one is running.
+- A machine on an [encrypted disk](#encrypted-disks) cannot be suspended: the file would hold its memory in the clear.
 - Disposable machines cannot be suspended. Open network connections may not survive.
 - The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again
   (from the network, usually).

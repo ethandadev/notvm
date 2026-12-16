@@ -62,7 +62,7 @@ fn derive(password: &[u8], salt: &[u8], rounds: u32) -> io::Result<Secret> {
 }
 
 impl Header {
-    fn new(size: u64, key: &[u8], password: &[u8], rounds: u32) -> io::Result<[u8; HEADER]> {
+    fn seal(size: u64, key: &[u8], password: &[u8], rounds: u32) -> io::Result<[u8; HEADER]> {
         let mut salt = [0; 32];
         crypto::random(&mut salt)?;
         let keys = derive(password, &salt, rounds)?;
@@ -181,7 +181,7 @@ pub fn create(path: &Path, size: u64, password: &[u8], rounds: u32) -> io::Resul
         crypto::random(&mut bytes)?;
     }
     let key = Secret::new(bytes);
-    let header = Header::new(size, &key, password, rounds)?;
+    let header = Header::seal(size, &key, password, rounds)?;
     let file = File::options().write(true).create_new(true).mode(0o600).open(path)?;
     let written = write_headers(&file, &header).and_then(|()| file.set_len(DATA));
     if written.is_err() {
@@ -196,7 +196,7 @@ pub fn change_password(file: &File, old: &[u8], new: &[u8], rounds: u32) -> io::
         return Err(invalid("the password is empty"));
     }
     let (key, size) = open_header(file, old)?;
-    write_headers(file, &Header::new(size, &key, new, rounds)?)
+    write_headers(file, &Header::seal(size, &key, new, rounds)?)
 }
 
 /// Make the disk hold `size` bytes, which must be more than it holds now. Its data does not move.
@@ -209,7 +209,7 @@ pub fn grow(file: &File, size: u64, password: &[u8], rounds: u32) -> io::Result<
     if size > MAX_SIZE {
         return Err(invalid("the size must be at most 2 TiB"));
     }
-    write_headers(file, &Header::new(size, &key, password, rounds)?)
+    write_headers(file, &Header::seal(size, &key, password, rounds)?)
 }
 
 fn map_bytes(size: u64) -> usize {
