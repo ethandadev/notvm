@@ -152,7 +152,7 @@ impl Blob {
 
     /// Copy `out.len()` bytes starting `at` bytes into the blob. False if they are not all readable.
     fn read(&self, ram: &GuestRam, at: u64, out: &mut [u8]) -> bool {
-        if !at.checked_add(out.len() as u64).is_some_and(|end| end <= self.readable()) {
+        if at.checked_add(out.len() as u64).is_none_or(|end| end > self.readable()) {
             return false;
         }
         match &self.memory {
