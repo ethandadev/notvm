@@ -566,8 +566,10 @@ mod tests {
                     rng.below(below) as u32
                 }
             };
-            let area = [small(3), small(3), small(70).saturating_add(1), small(70).saturating_add(1)];
             let (id, size) = (small(5), [small(70).saturating_add(1), small(70).saturating_add(1)]);
+            // Mostly the whole picture, or nothing much would be taken.
+            let area =
+                if small(4) == 0 { [small(70), small(70), small(70), small(70)] } else { [0, 0, size[0], size[1]] };
             let (format, stride, offset) = (small(3), small(400), small(100));
             let mut req = show(area, id, size, format, stride, offset);
             if small(32) == 0 {
