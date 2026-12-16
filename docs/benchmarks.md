@@ -163,9 +163,19 @@ is 0.28). No percentage of native is given for those.
   vCPUs) ran without a hang or a kernel error. The figures above were taken before the fix, one boot per run.
 - **Uniform buffers in virgl (fixed).** Apple's compiler rejects `#extension GL_ARB_uniform_buffer_object`, though
   uniform blocks are core in the GLSL it compiles; the directive is now removed from virglrenderer's shaders.
-- **Some texture copies are dropped (open).** With those shaders running, SuperTuxKart reaches a path where Homebrew's
-  virglrenderer 1.3.0 logs `Offset out of bound: 0` and skips the copy: without `GL_ARB_copy_image`, which Apple does
-  not have, `vrend_resource_copy_fallback`'s size check can never pass for a 2D texture. The fix belongs in the library.
+- **Dark ground and missing kart bodies in SuperTuxKart (fixed, 16 December).** With `--3d` the track near the camera
+  was a flat dark colour and the karts had wheels and drivers but no bodies; llvmpipe in the same VM drew both
+  (`LIBGL_ALWAYS_SOFTWARE=1`, also with `MESA_GLES_VERSION_OVERRIDE=3.0`). Two faults in virglrenderer 1.3.0 on Apple's
+  OpenGL, neither of which logged a shader or GL error:
+  - Without `GL_ARB_copy_image`, copying a compressed texture always failed its size check (`Offset out of bound: 0`
+    in the log). Mesa copies a texture's first level this way when it gives the texture more levels, so the largest
+    mipmap, the one used for whatever is close, was empty (`patches/virglrenderer/0010`).
+  - Integer vertex attributes (bone numbers) were declared `vec4` in the shader. Other drivers pass the bits through;
+    Apple's does not (`patches/virglrenderer/0011`).
+  The patches are in the library `scripts/build-virgl.sh` builds. **Homebrew's library still has both faults**, so an
+  app built without that script, or a checkout run without `NOTVM_VIRGL_LIBRARY`, shows them. An app built earlier
+  needs `build-virgl.sh` and `build-app.sh` run again. The `--3d` figures above were taken with both faults present,
+  with less to draw than there should have been; one profile run afterwards averaged 117 FPS (the cap).
 - **0 A.D.'s Vulkan backend on Venus fails.** `-conf=rendererbackend:vulkan` stops at `Failed to create VkBuffer: -2
   (VK_ERROR_OUT_OF_DEVICE_MEMORY)`. So the 0 A.D. figure in the Venus column is the OpenGL backend, and no game was run
   through Venus's Vulkan other than vkmark.
