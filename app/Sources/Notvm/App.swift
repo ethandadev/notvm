@@ -373,9 +373,7 @@ struct ContentView: View {
             if image.pathExtension.lowercased() == "iso" {
                 Button("Make a Machine to Keep") { library.keep(installer: image) }
             } else {
-                Button("Use It as a Machine’s Disk") {
-                    if let id = library.add(disk: image) { library.page = .machine(id) }
-                }
+                Button("Use It as a Machine’s Disk") { library.use(disk: image) }
             }
         } message: { image in
             if image.pathExtension.lowercased() == "iso" {
@@ -388,8 +386,8 @@ struct ContentView: View {
             guard case .success(let url) = result else { return }
             if url.pathExtension.lowercased() == "notvm" {
                 Task { if let id = await library.importMachine(from: url) { library.page = .machine(id) } }
-            } else if let id = library.add(disk: url) {
-                library.page = .machine(id)
+            } else {
+                library.use(disk: url)
             }
         }
         .sheet(isPresented: $library.creating) {

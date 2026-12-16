@@ -31,7 +31,7 @@
     "%@ is not a machine exported by notvm." : {
 
     },
-    "%@ is not a raw disk image. notvm uses .img, .raw and .ndisk files; other kinds, such as qcow2 or VMDK, have to be converted first." : {
+    "%@ is not a disk notvm can use. It takes .img, .raw and .ndisk files, and copies qcow2 and VMDK disks into one of its own." : {
 
     },
     "%@ of %@" : {
@@ -543,6 +543,9 @@
     "Could not look for networks. Try again." : {
 
     },
+    "Could not make the disk bigger: %@" : {
+
+    },
     "Could not make the disk: %@" : {
 
     },
@@ -761,6 +764,9 @@
 
     },
     "Everything done since it started is thrown away." : {
+
+    },
+    "Existing disk" : {
 
     },
     "Experiments" : {
@@ -2066,6 +2072,9 @@
 
     },
     "This disk is kept on top of another image, which would be left behind. Duplicate the machine with “notvm img convert” first." : {
+
+    },
+    "This is a disk from another program. The machine gets a copy of it as its disk, at least as large as chosen above, and your file is not changed." : {
 
     },
     "This is for the Linux and Windows machines you make. A macOS machine stays a Mac." : {

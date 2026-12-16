@@ -279,7 +279,7 @@ Management on Windows.
 `img import` copies the disk in another program's image into a new raw or `.ndisk` disk; the original is not changed
 and nothing runs on it. It goes by what the file holds, so a qcow2 cloud image called `.img` is read as one.
 (`img convert` goes by the name alone, and does the same for names that end in `.qcow2` or `.vmdk`.) In the app, give
-the file to Add an Existing Disk, drop it on the window, or choose it as the image of a new machine: the app copies it
+the file to Use an Existing Disk, drop it on the window, or choose it as the image of a new machine: the app copies it
 to a disk of its own first.
 
 | Read | Not read |
