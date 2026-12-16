@@ -548,6 +548,39 @@ mod tests {
         assert_eq!(picture(&screen), [0; 8]);
     }
 
+    #[test]
+    fn survives_any_blob_scanout_the_guest_names() {
+        use crate::fuzz::Rng;
+        let (gpu, _, screen) = adapter();
+        let mut e = gpu.engine.lock().unwrap();
+        e.blobs.insert(1, in_guest(8192));
+        e.blobs.insert(2, blob(4096, true));
+        // Pieces of guest memory that are not there.
+        e.blobs.insert(3, Blob { backing: vec![(0, 4096), (u64::MAX, u32::MAX)], ..blob(8192, false) });
+        let (mut rng, mut shown) = (Rng::new(1), 0);
+        for _ in 0..20_000 {
+            let mut small = |below: u64| {
+                if rng.below(16) == 0 {
+                    rng.value() as u32
+                } else {
+                    rng.below(below) as u32
+                }
+            };
+            let area = [small(3), small(3), small(70).saturating_add(1), small(70).saturating_add(1)];
+            let (id, size) = (small(5), [small(70).saturating_add(1), small(70).saturating_add(1)]);
+            let (format, stride, offset) = (small(3), small(400), small(100));
+            let mut req = show(area, id, size, format, stride, offset);
+            if small(32) == 0 {
+                req.truncate(small(96) as usize);
+            }
+            shown += u32::from(e.set_scanout_blob(&req).is_ok() && id != 0);
+            let area = Rect { x: small(70), y: small(70), w: small(70), h: small(70) };
+            let _ = e.flush_blob(area, small(5));
+        }
+        assert!(shown > 100, "only {shown} pictures were taken, so little was tried");
+        picture(&screen);
+    }
+
     /// A file holding `contents`, with no name left behind.
     fn scratch_file(contents: &[u8]) -> File {
         let path = std::env::temp_dir().join(format!("notvm-blob-test-{}", std::process::id()));
