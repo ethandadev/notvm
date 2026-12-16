@@ -81,9 +81,23 @@ fn read_part(input: &mut impl Read) -> io::Result<Vec<u8>> {
 
 /// Write a held, frozen machine to the file of `disk`. The file appears whole or not at all.
 pub fn write(disk: &Path, shape: &Shape, processors: &Processors, bus: &Bus, memories: &[&[u8]]) -> Result<(), String> {
+    write_after(disk, shape, processors, bus, memories, || Ok(()))
+}
+
+/// The same, with `prepare` run once the devices have written out what they held and before `disk` is looked at: a
+/// fork copies the running machine's files to `disk` then.
+pub fn write_after(
+    disk: &Path,
+    shape: &Shape,
+    processors: &Processors,
+    bus: &Bus,
+    memories: &[&[u8]],
+    prepare: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     // The devices first: saving them writes out what they still hold for the disk.
     let mut devices = Writer::default();
     bus.save(&mut devices)?;
+    prepare()?;
     let mut header = Writer::default();
     header.u32(shape.cpus);
     header.u64(shape.memory_mb);

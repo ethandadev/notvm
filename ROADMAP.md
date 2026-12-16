@@ -75,7 +75,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Fullscreen
 - [ ] Multiple monitors
 - [ ] High refresh rate: 120 Hz on ProMotion screens (partly: 3D mode only)
-- [ ] Screen recording
+- [ ] Screen recording (partly: `notvm ctl <disk> record` writes an MP4, without sound, headless too; tested with
+  made-up pictures, not yet on a running guest; not in the app)
 
 ## Input
 
@@ -102,7 +103,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Copy-on-write images: many VMs share one base disk (`notvm img create --backing`)
 - [x] Disk resize (`notvm img grow`, or the machine settings; raw and `.ndisk`)
 - [x] Multiple disks (`--second-disk`, a second NVMe drive; and USB drives with `--usb-image`)
-- [ ] Hot-plug disks
+- [ ] Hot-plug disks (partly: `notvm ctl <disk> attach` and `detach` plug images in as USB drives; tested against the
+  controller's model, not yet with a guest; not in the app)
 - [x] ISO and CD drive (as a USB CD drive; the guest must be restarted to change discs)
 - [ ] Import `qcow2`, `vmdk` and raw images (partly: `notvm img import` and the app copy them into notvm's disks; no zstd-compressed `qcow2` or backing files; tried only on hand-built images, not on ones from QEMU, VMware or VirtualBox)
 - [x] Export a VM as a single file (Export… in the machine settings makes a `.notvm` file; drop it on the window to open it)
@@ -125,8 +127,10 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 ## State and lifecycle
 
 - [x] Suspend and resume (not for throwaway machines)
-- [ ] Snapshots and a snapshot tree (partly: `notvm snapshot` saves the disk of a VM that is off)
-- [ ] Instant fork of a running VM
+- [x] Snapshots and a snapshot tree (of a machine that is off, from the command line; the app lists them without the
+  tree; a second disk is not included)
+- [ ] Instant fork of a running VM (partly: `notvm snapshot <disk> fork` for a suspended one and `notvm ctl <disk> fork`
+  for a running one; tested with files and stand-in devices, not yet with a guest; not in the app)
 - [x] Disposable mode
 - [x] Autostart at login ("Open notvm when you log in", with a machine's "Start when notvm opens")
 - [x] Headless mode (the command line without `--window`, driven by `notvm ctl`)

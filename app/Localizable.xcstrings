@@ -342,13 +342,13 @@
     "Battery saver (efficiency cores on battery power)" : {
 
     },
+    "Before a restore" : {
+
+    },
     "Before a restore · %@" : {
 
     },
     "Before growing the disk · %@" : {
-
-    },
-    "Before the last restore" : {
 
     },
     "Blue" : {
@@ -2212,10 +2212,10 @@
     "What should it run first?" : {
 
     },
-    "What the disk holds now is kept as “Before the last restore”." : {
+    "What the disk holds now is kept as a snapshot of its own." : {
 
     },
-    "What the disk holds now is kept as “Before the last restore”. The saved state is discarded." : {
+    "What the disk holds now is kept as a snapshot of its own. The saved state is discarded." : {
 
     },
     "What the machine reports" : {

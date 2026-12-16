@@ -73,9 +73,9 @@ struct SnapshotsView: View {
             }
         } message: {
             if library.isSuspended(machine) {
-                Text("What the disk holds now is kept as “Before the last restore”. The saved state is discarded.")
+                Text("What the disk holds now is kept as a snapshot of its own. The saved state is discarded.")
             } else {
-                Text("What the disk holds now is kept as “Before the last restore”.")
+                Text("What the disk holds now is kept as a snapshot of its own.")
             }
         }
         .confirmationDialog(
@@ -93,7 +93,10 @@ struct SnapshotsView: View {
 
     /// The snapshot `notvm snapshot restore` takes by itself is named in words, here and in the questions about it.
     nonisolated static func title(of snapshot: String) -> String {
-        if snapshot == "before-restore" { return String(localized: "Before the last restore") }
+        if snapshot == "before-restore" { return String(localized: "Before a restore") }
+        if snapshot.hasPrefix("before-restore-"), let number = Int(snapshot.dropFirst("before-restore-".count)) {
+            return String(localized: "Before a restore · \(String(number))")
+        }
         return AutoSnapshots.title(of: snapshot) ?? snapshot
     }
 

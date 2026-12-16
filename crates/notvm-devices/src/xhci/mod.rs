@@ -62,6 +62,8 @@ struct Slot {
     port: usize,
     eps: [Ring; 32],
     res: Option<Result<Vec<u8>, ()>>,
+    /// Its device was pulled out, and whatever is in the port now is not it.
+    gone: bool,
 }
 
 /// What is plugged into a port.
@@ -362,6 +364,12 @@ impl Inner {
             Some(Attached::Host(h)) => Some(portsc_speed(h.speed())),
             _ => None,
         };
+        self.connect(port, speed);
+        self.replugged.push(port);
+    }
+
+    /// The port as it is when something (of this speed) has just been plugged into it, or pulled out of it.
+    fn connect(&mut self, port: usize, speed: Option<u32>) {
         let c = speed.is_some();
         let speed = speed.unwrap_or(self.ports[port].speed);
         // As on a reset of the controller: a USB 3 link comes up by itself, a USB 2 port waits to be reset.
@@ -371,7 +379,63 @@ impl Inner {
             (true, _) => 7,
         };
         self.ports[port] = Port { ccs: c, ped: c && speed == 4, pls, pp: true, csc: true, prc: false, speed };
-        self.replugged.push(port);
+    }
+
+    /// Plug a device into a free port while the guest runs.
+    fn plug(&mut self, device: Arc<dyn HostDevice>) -> Result<(), String> {
+        if self.frozen {
+            return Err("the machine is being saved".into());
+        }
+        if let Some((volume, file, _)) = device.image() {
+            if self.port_of(volume, file).is_some() {
+                return Err("that file is already attached".into());
+            }
+        }
+        let speed = device.speed();
+        let mut ports = if speed == Speed::Super { USB2_PORTS..NPORTS } else { 0..USB2_PORTS };
+        let port = ports.find(|&p| self.devs[p].is_none()).ok_or("no USB port is free")?;
+        self.devs[port] = Some(Attached::Host(device));
+        self.connect(port, Some(portsc_speed(speed)));
+        self.tell(port);
+        Ok(())
+    }
+
+    fn port_of(&self, volume: u64, file: u64) -> Option<usize> {
+        self.devs.iter().position(
+            |d| matches!(d, Some(Attached::Host(h)) if h.image().is_some_and(|i| (i.0, i.1) == (volume, file))),
+        )
+    }
+
+    /// Pull out the drive made from this file, while the guest runs.
+    fn unplug(&mut self, volume: u64, file: u64) -> Result<(), String> {
+        if self.frozen {
+            return Err("the machine is being saved".into());
+        }
+        let port = self.port_of(volume, file).ok_or("that file is not attached")?;
+        self.devs[port] = None;
+        self.connect(port, None);
+        for slot in 1..=NSLOTS {
+            if !self.slots[slot].enabled || self.slots[slot].port != port {
+                continue;
+            }
+            self.slots[slot].gone = true;
+            // What is in hand is given up, and made again to fail.
+            for dci in 1..32 {
+                self.cancel(slot, dci);
+                if self.slots[slot].eps[dci].valid {
+                    self.wake(slot, dci);
+                }
+            }
+        }
+        self.tell(port);
+        Ok(())
+    }
+
+    /// Tell a running guest that `port` changed. One that has not started the controller finds out when it looks.
+    fn tell(&mut self, port: usize) {
+        if self.usbcmd & 1 != 0 {
+            self.port_event(port);
+        }
     }
 
     // --- guest memory helpers (bounds-checked: the guest controls every address) ---
@@ -574,6 +638,7 @@ impl Inner {
                         self.mwrite32(out + 0x20 + 4 * i as u64, ep0[i]);
                     }
                     self.slots[slot].port = port - 1;
+                    self.slots[slot].gone = false;
                     self.slots[slot].eps[1] = Ring {
                         deq: (ep0[2] as u64 | (ep0[3] as u64) << 32) & !0xf,
                         cycle: ep0[2] & 1 != 0,
@@ -696,7 +761,7 @@ impl Inner {
         if slot == 0 {
             self.run_commands();
         } else if slot <= NSLOTS && self.slots[slot].enabled && self.usbcmd & 1 != 0 {
-            let hosted = matches!(self.devs[self.slots[slot].port], Some(Attached::Host(_)));
+            let hosted = self.slots[slot].gone || matches!(self.devs[self.slots[slot].port], Some(Attached::Host(_)));
             match dci {
                 1..=31 if hosted => self.wake(slot, dci),
                 1 => self.run_control(slot),
@@ -1015,6 +1080,22 @@ impl XhciInput {
             _ => return,
         }
         s.poll_port(port);
+    }
+
+    /// Plug a device in while the guest runs, as a memory stick is. A file that is attached already is refused.
+    pub fn plug(&self, device: Arc<dyn HostDevice>) -> Result<(), String> {
+        self.0.lock().unwrap().plug(device)
+    }
+
+    /// Pull out the drive made from the file with this volume and file number.
+    pub fn unplug(&self, volume: u64, file: u64) -> Result<(), String> {
+        self.0.lock().unwrap().unplug(volume, file)
+    }
+
+    /// Whether a drive that the guest can write to is attached.
+    pub fn writable_drives(&self) -> bool {
+        let devs = &self.0.lock().unwrap().devs;
+        devs.iter().any(|d| matches!(d, Some(Attached::Host(h)) if h.image().is_some_and(|i| i.2)))
     }
 
     /// Whether the pointer is a tablet, which is told where it is, rather than a mouse.
@@ -1951,5 +2032,93 @@ mod tests {
             assert_eq!((port.ccs, port.ped, port.csc), (present, false, true));
             assert_eq!(after.replugged, [2]);
         }
+    }
+
+    #[test]
+    fn a_drive_is_plugged_in_and_pulled_out_while_the_guest_runs() {
+        struct Drive(u64);
+        impl HostDevice for Drive {
+            fn speed(&self) -> Speed {
+                Speed::High
+            }
+            fn control(&self, _: [u8; 8], _: &mut [u8]) -> host::Outcome {
+                host::Outcome::Stall
+            }
+            fn transfer(&self, _: u8, _: bool, _: &mut [u8], cancelled: &dyn Fn() -> bool) -> host::Outcome {
+                // Waits for something to do, as a drive waits for a command.
+                while !cancelled() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                host::Outcome::Failed
+            }
+            fn image(&self) -> Option<(u64, u64, bool)> {
+                Some((1, self.0, true))
+            }
+        }
+        let base = 0x4000_0000;
+        let ram = Arc::new(GuestRam::new(base, 1 << 20));
+        let (mut x, input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        let [erst, events, data, transfers, dcbaa, context] =
+            [base + 0x1000, base + 0x2000, base + 0x4000, base + 0x5000, base + 0x6000, base + 0x7000];
+        ram.write(erst, &events.to_le_bytes());
+        ram.write(erst + 8, &64u32.to_le_bytes());
+        x.bar_write(0, 0x2028, 4, 1);
+        x.bar_write(0, 0x2038, 8, events);
+        x.bar_write(0, 0x2030, 8, erst);
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        ram.write(dcbaa + 8, &context.to_le_bytes());
+        x.bar_write(0, OP, 4, 1);
+        let port_events = || {
+            (0..64)
+                .filter(|&i| {
+                    get(&ram, events + 16 * i + 12) >> 10 & 63 == EV_PORT && get(&ram, events + 16 * i + 12) & 1 == 1
+                })
+                .map(|i| get(&ram, events + 16 * i) >> 24)
+                .collect::<Vec<_>>()
+        };
+        assert!(!input.writable_drives());
+        // What starting the controller reported of the keyboard and mouse.
+        let at_start = port_events().len();
+        input.plug(Arc::new(Drive(7))).unwrap();
+        // The keyboard and the mouse have the first two ports.
+        assert_eq!(port_events()[at_start..], [3]);
+        assert_eq!(x.bar_read(0, PORT0 + 2 * 16, 4) & (1 | 1 << 17), 1 | 1 << 17);
+        assert!(input.writable_drives());
+        assert!(input.plug(Arc::new(Drive(7))).unwrap_err().contains("already"));
+        assert!(input.unplug(1, 8).unwrap_err().contains("not attached"));
+
+        // The guest has a slot for it, and a transfer in hand on it.
+        {
+            let mut s = x.inner.lock().unwrap();
+            s.slots[1] = Slot { enabled: true, port: 2, ..Default::default() };
+            s.slots[1].eps[3] = Ring { deq: transfers, cycle: true, valid: true };
+        }
+        put(&ram, transfers, &[data as u32, 0, 64, TRB_NORMAL << 10 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 3);
+        let until = Instant::now() + Duration::from_secs(5);
+        while x.inner.lock().unwrap().busy == 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        input.unplug(1, 7).unwrap();
+        assert_eq!(x.bar_read(0, PORT0 + 2 * 16, 4) & (1 | 1 << 17), 1 << 17);
+        assert_eq!(port_events()[at_start..], [3, 3]);
+        // The transfer fails rather than waiting for ever, and the next device in the port is not given it.
+        input.plug(Arc::new(Drive(8))).unwrap();
+        let failed = || {
+            (0..64).any(|i| {
+                get(&ram, events + 16 * i + 12) >> 10 & 63 == EV_TRANSFER
+                    && get(&ram, events + 16 * i + 8) >> 24 == CC_USB_TRANSACTION
+            })
+        };
+        while !failed() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(failed());
+        assert!(x.settle(Duration::from_secs(2)));
+        input.unplug(1, 8).unwrap();
+        // Every port taken, the next is turned down.
+        let taken = (0..USB2_PORTS as u64).map(|i| input.plug(Arc::new(Drive(100 + i)))).filter(Result::is_ok).count();
+        assert_eq!(taken, USB2_PORTS - 2);
+        assert!(input.plug(Arc::new(Drive(200))).unwrap_err().contains("free"));
     }
 }

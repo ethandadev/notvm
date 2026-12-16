@@ -140,6 +140,9 @@ notvm ctl disk.img push -20 -20           # push against a screen edge (move the
 notvm ctl disk.img screenshot screen.png  # add a width for a smaller one
 notvm ctl disk.img pause                  # and resume
 notvm ctl disk.img suspend                # save it to disk; the next start carries on
+notvm ctl disk.img fork twin.img          # a second machine from this moment (see Snapshots)
+notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
+notvm ctl disk.img record demo.mp4        # film the screen, and record stop
 ```
 
 While paused the guest's clock stands still too, so it sees no gap; its time of day is that much behind until it next
@@ -508,6 +511,35 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
 - The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again
   (from the network, usually).
 
+## Recording the screen
+
+```sh
+./target/release/notvm ctl disk.img record demo.mp4       # until "record stop"
+./target/release/notvm ctl disk.img record demo.mp4 30    # for 30 seconds
+./target/release/notvm ctl disk.img record stop
+```
+
+An H.264 MP4 at up to 30 pictures a second, without sound. It reads the machine's own screen, so it needs no window,
+but the machine needs a screen (`--window`, `--screen` or `--gpu`). The pointer is in it only when the guest draws one
+with a hardware cursor. The video keeps the size the screen had at the start (at most 4096x2304); a screen that changes
+size is scaled into it. An existing file is never written over. While it records, the video is in
+`<file>.<number>.part.mp4`; it gets its name when it is stopped, its time is up or the machine ends. If notvm is
+killed, that part file is left and cannot be played. Tried with made-up pictures, not yet on a running guest.
+
+## USB drives while a machine runs
+
+```sh
+./target/release/notvm ctl disk.img attach ~/Downloads/installer.iso   # as plugging a stick in
+./target/release/notvm ctl disk.img detach ~/Downloads/installer.iso   # as pulling it out
+```
+
+A plain (raw) image becomes a USB stick, an `.iso` a CD drive, as with `--usb-image`. Refused: `.ndisk`, qcow2, VMDK
+and VHD files, a file attached already or in use by another machine, this machine's own disks, the disk of a suspended
+machine, and more drives than there are free USB ports (a few). Eject the drive in the guest before detaching it, as
+with a real one. A drive attached this way is gone after the guest restarts, and is not attached again after a suspend
+unless the next start gives it with `--usb-image`. Needs a machine with USB. Tried against the controller's model only,
+not yet with a guest.
+
 ## Snapshots
 
 With the VM shut down, save its disk and go back to it later. A snapshot is instant and takes space only as the two
@@ -515,15 +547,53 @@ drift apart.
 
 ```sh
 ./target/release/notvm snapshot artifacts/arch-uefi.img save before-update
-./target/release/notvm snapshot artifacts/arch-uefi.img list
+./target/release/notvm snapshot artifacts/arch-uefi.img list              # or tree
 ./target/release/notvm snapshot artifacts/arch-uefi.img restore before-update
+./target/release/notvm snapshot artifacts/arch-uefi.img delete before-update
 ```
 
-`restore` keeps what the disk was as the snapshot `before-restore`. The UEFI variables (`<disk>.nvram`) and the TPM
-state (`<disk>.tpm`) are saved and restored with the disk, so an encrypted Windows disk still unlocks. A snapshot is of
-a machine that is shut down; to put a running one away, suspend it.
+The UEFI variables (`<disk>.nvram`), the TPM state (`<disk>.tpm`) and a hidden machine's identity are saved and
+restored with the disk, so an encrypted Windows disk still unlocks. Not included: a `--second-disk`, and variables
+kept somewhere else with `--nvram`. A snapshot is of a machine that is shut down; to put a running one away, suspend it.
 
-`notvm snapshot <disk> duplicate <new disk>` makes a second machine like the first, just as quickly.
+**Nothing is thrown away unasked.** `restore` first keeps what was there as the snapshot `before-restore` (then
+`before-restore-2`, and so on); `--discard-current` skips that. A suspended machine is not restored over, as its memory
+belongs to the disk as it is: start it and shut it down, or add `--discard-state`.
+
+**The tree.** Each snapshot remembers the one the disk came from when it was taken. `tree` shows them, and where the
+disk is now. Deleting one from the middle hands its children to its parent.
+
+```
+fresh-install
+  before-update
+    (the disk now)
+  before-restore
+```
+
+### Copies and forks
+
+`notvm snapshot <disk> duplicate <new disk>` makes a second machine like a shut-down one, just as quickly.
+
+`fork` does the same for a suspended machine and takes its memory along, so both carry on from the same moment:
+
+```sh
+./target/release/notvm snapshot disk.img fork twin.img                   # of a suspended or shut-down machine
+./target/release/notvm ctl disk.img fork twin.img                        # of a running one, which carries on
+./target/release/notvm snapshot disk.img fork twin.img --new-identity    # without the memory: boots afresh
+```
+
+Start the copy with the same options as the original (processors, memory, screen, devices), or it cannot resume.
+
+- A copy that carries the memory has the **same identity and network address**: the system in that memory already knows
+  them. Each machine has its own network by default, so this does not matter; two on one `--vm-network` would clash.
+- `--new-identity` leaves the memory behind and gives a `--stealth` machine new serial numbers and a new network. The
+  disk of a suspended or running machine is then as a power cut would have left it.
+- The TPM is copied, keys and all.
+- A second disk is not copied, and a saved memory does not say whether there was one. Do not give the copy of a
+  suspended machine the original's `--second-disk`: what it remembers of that disk goes stale when the other writes.
+- A running machine with a second disk, `--nvram`, or a writable USB drive cannot be forked. It is paused while its
+  memory is written, as for a suspend. A shared folder is the same folder for both.
+- Forking a running machine has been tested with stand-in devices only, not yet with a guest.
 
 To try something and throw it away, add `--disposable`: the VM runs on a copy of the disk that is gone when it
 exits. Reboots inside the guest keep the changes.

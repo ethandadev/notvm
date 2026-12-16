@@ -16,7 +16,7 @@ const SUBCOMMANDS: [(&str, &str); 8] = [
     ("version", "print the version"),
 ];
 
-const SNAPSHOT_VERBS: [&str; 5] = ["save", "restore", "delete", "duplicate", "list"];
+const SNAPSHOT_VERBS: [&str; 7] = ["save", "restore", "delete", "duplicate", "fork", "list", "tree"];
 const IMG_VERBS: [&str; 5] = ["create", "convert", "import", "info", "grow"];
 const SHELLS: [&str; 3] = ["zsh", "bash", "fish"];
 /// The arguments of the verbs that take one of a few words.
@@ -67,7 +67,7 @@ _notvm() {{
         compadd {on_off}
       elif [[ $words[4] == log ]]; then
         compadd {log_levels}
-      elif [[ $words[4] == (screenshot|send) ]]; then
+      elif [[ $words[4] == (screenshot|send|fork|attach|detach|record) ]]; then
         _files
       fi ;;
     snapshot)

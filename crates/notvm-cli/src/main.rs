@@ -222,14 +222,14 @@ fn log_start(args: &Args) {
 fn print_usage() {
     eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
-    eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|list [name]");
+    eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow ...");
     eprintln!("       notvm ps");
     eprintln!("       notvm completions zsh|bash|fish");
     eprintln!("       notvm report [<machine or disk>] [options]");
     eprintln!("       notvm --version");
     eprintln!(
-        "       notvm ctl <disk> status|shutdown|stop|pause|resume|resize|forward|replug|pressure|log|type|key|move|click|screenshot …"
+        "       notvm ctl <disk> status|shutdown|stop|pause|resume|fork|attach|detach|record|resize|forward|replug|pressure|log|type|key|move|click|screenshot …"
     );
 }
 
@@ -710,7 +710,9 @@ fn nvram_flash(args: &Args) -> Result<Flash, Box<dyn std::error::Error>> {
     Ok(Flash::new(mem, file, Box::new(map))?)
 }
 
+/// Called on every way out of the process, so it also finishes a recording, which could not be played otherwise.
 fn restore_terminal() {
+    notvm_display::record::finish();
     if let Some(t) = SAVED_TERMIOS.lock().unwrap().as_ref() {
         unsafe { libc::tcsetattr(0, libc::TCSANOW, t) };
     }
@@ -1289,7 +1291,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             )
         }
     };
-    // What `notvm ctl … suspend` needs.
+    // What `notvm ctl … suspend` and `fork` need.
     let remote = Arc::new(AtomicU8::new(0));
     let suspender = disk.map(|disk| Suspender {
         disk: disk.to_path_buf(),
@@ -1297,6 +1299,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         ram: ram.clone(),
         screen: screen.clone(),
         busy: AtomicBool::new(false),
+        unforkable: if args.second_disk.is_some() {
+            Some("the second disk would be shared by both machines")
+        } else if args.nvram.is_some() {
+            Some("the UEFI variables are not beside the disk (--nvram)")
+        } else {
+            None
+        },
     });
     // Requests from `notvm ctl` and the app.
     if let Some(disk) = &args.disk {
@@ -1308,7 +1317,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.guest_layout,
             suspender,
             window,
-            Network { helper: helper.clone(), nat: network.clone(), cable: cable.clone() },
+            Offers {
+                helper: helper.clone(),
+                nat: network.clone(),
+                cable: cable.clone(),
+                own_disks: args.disk.iter().chain(&args.second_disk).map(Into::into).collect(),
+            },
         );
         if let Err(e) = control::listen(disk.as_ref(), actions, !args.disposable) {
             eprintln!("notvm: no control socket: {e}");
@@ -1401,6 +1415,8 @@ struct Suspender {
     screen: Option<Arc<Framebuffer>>,
     /// Set while the machine is being written down, and from then on if it was.
     busy: AtomicBool,
+    /// Why this machine cannot be copied while it runs, if it cannot.
+    unforkable: Option<&'static str>,
 }
 
 impl Suspender {
@@ -1413,7 +1429,9 @@ impl Suspender {
         }
         notvm_core::debug!("suspend", "saving");
         let began = std::time::Instant::now();
-        let done = self.write_down(machine);
+        let done = self.write_down(machine, |processors, memories| {
+            suspend::write(&self.disk, &self.shape, processors, &machine.bus, memories)
+        });
         match &done {
             Ok(()) => notvm_core::debug!("suspend", "saved in {} ms", began.elapsed().as_millis()),
             // What went wrong may name the file beside the disk.
@@ -1427,7 +1445,34 @@ impl Suspender {
         done
     }
 
-    fn write_down(&self, machine: &Machine) -> Result<(), String> {
+    /// Hold the machine, save it as the state of a new one at `to` with a copy of its disk, and let it carry on.
+    fn fork(&self, machine: &Machine, to: &std::path::Path) -> Result<(), String> {
+        if let Some(why) = self.unforkable {
+            return Err(format!("this machine cannot be forked while it runs: {why}"));
+        }
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return Err("the machine is already being suspended".into());
+        }
+        let done = self.write_down(machine, |processors, memories| {
+            snapshot::fork_running(&self.disk, to, |prepare| {
+                suspend::write_after(to, &self.shape, processors, &machine.bus, memories, prepare)
+            })
+        });
+        // Written or not, this machine carries on: what it does next is not in the copy.
+        if done.is_ok() {
+            machine.bus.thaw();
+            machine.abandon_suspend();
+        }
+        self.busy.store(false, Ordering::SeqCst);
+        done
+    }
+
+    /// Hold the machine and have `write` save it. It stays held if that works, and carries on if it does not.
+    fn write_down(
+        &self,
+        machine: &Machine,
+        write: impl FnOnce(&notvm_core::cpus::Processors, &[&[u8]]) -> Result<(), String>,
+    ) -> Result<(), String> {
         let processors = match machine.suspend(&|| machine.bus.freeze()) {
             Ok(p) => p,
             Err(e) => {
@@ -1440,7 +1485,7 @@ impl Suspender {
         let written = unsafe {
             let mut memories: Vec<&[u8]> = vec![self.ram.bytes()];
             memories.extend(self.screen.as_ref().map(|fb| &*fb.mem.bytes()));
-            suspend::write(&self.disk, &self.shape, &processors, &machine.bus, &memories)
+            write(&processors, &memories)
         };
         if written.is_err() {
             machine.bus.thaw();
@@ -1450,11 +1495,13 @@ impl Suspender {
     }
 }
 
-/// What the machine's network offers that `notvm ctl` can use.
-struct Network {
+/// What the machine's network and disks offer that `notvm ctl` can use.
+struct Offers {
     helper: Option<Helper>,
     nat: Option<Nat>,
     cable: Option<notvm_devices::e1000::Cable>,
+    /// The machine's NVMe disks, which are not to be attached a second time as USB drives.
+    own_disks: Vec<std::path::PathBuf>,
 }
 
 /// What `notvm ctl` and the app can ask of the running machine.
@@ -1465,9 +1512,9 @@ fn actions(
     layout: notvm_display::Layout,
     suspender: Option<Suspender>,
     window: Option<Arc<AtomicU8>>,
-    network: Network,
+    offers: Offers,
 ) -> control::Actions {
-    let Network { helper, nat, cable } = network;
+    let Offers { helper, nat, cable, own_disks } = offers;
     use control::Request;
     let paused = machine.clone();
     let machine = machine.clone();
@@ -1498,6 +1545,19 @@ fn actions(
                     std::process::exit(0);
                 });
             }
+            Request::Fork(to) => {
+                if usb().is_ok_and(|usb| usb.writable_drives()) {
+                    return Err("this machine cannot be forked while it runs with a writable USB drive".into());
+                }
+                suspender.as_ref().ok_or("a disposable machine cannot be forked")?.fork(&machine, &to)?;
+            }
+            Request::Record { path, seconds } => {
+                let length = seconds.map(|s| std::time::Duration::from_secs(s.into()));
+                notvm_display::record::begin(screen()?.clone(), &path, length)?;
+            }
+            Request::RecordStop => notvm_display::record::end()?,
+            Request::Attach(path) => attach(usb()?, &path, &own_disks)?,
+            Request::Detach(path) => detach(usb()?, &path)?,
             Request::Forward(host, guest) => {
                 let nat = nat.as_ref().ok_or("this machine has no network")?;
                 nat.forward(host, guest).map_err(|e| format!("cannot forward port {host}: {e}"))?;
@@ -1562,6 +1622,32 @@ fn actions(
         Ok(())
     };
     control::Actions { perform: Box::new(perform), paused: Box::new(move || paused.paused()) }
+}
+
+/// Plug the drive image at `path` into the running machine.
+fn attach(
+    usb: &notvm_devices::xhci::XhciInput,
+    path: &std::path::Path,
+    own_disks: &[std::path::PathBuf],
+) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let file = |p: &std::path::Path| std::fs::metadata(p).map(|m| (m.dev(), m.ino()));
+    let wanted = file(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if own_disks.iter().any(|disk| file(disk).is_ok_and(|disk| disk == wanted)) {
+        return Err("that is one of this machine's own disks".into());
+    }
+    if suspend::file_of(path).exists() {
+        return Err(format!("{} is the disk of a suspended machine, which writing to it would spoil", path.display()));
+    }
+    let drive = notvm_devices::usb_disk::UsbDisk::open(path).map_err(|e| e.to_string())?;
+    usb.plug(Arc::new(drive))
+}
+
+/// Pull out the drive made from the image at `path`.
+fn detach(usb: &notvm_devices::xhci::XhciInput, path: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let file = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    usb.unplug(file.dev(), file.ino())
 }
 
 /// Put the pointer on a pixel of the guest's screen, and click there `count` times.
@@ -1881,5 +1967,44 @@ mod tests {
         let line = ["--kernel", "k", "--vm-network", "d"];
         let parsed = parse_args(line.map(String::from).to_vec());
         assert_ne!(parsed.profile.nic_mac, notvm_core::smbios::HardwareProfile::default().nic_mac);
+    }
+}
+
+#[cfg(test)]
+mod hotplug_tests {
+    use super::{attach, detach};
+    use notvm_devices::xhci::Xhci;
+    use std::sync::Arc;
+
+    #[test]
+    fn only_a_free_image_of_the_right_kind_is_attached() {
+        let dir = std::env::temp_dir().join(format!("notvm-attach-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ram = Arc::new(notvm_core::mem::GuestRam::new(0x4000_0000, 1 << 16));
+        let (_xhci, usb) = Xhci::with_irq(ram, Box::new(|_| {}));
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let own = [file("disk.img", &[0; 4096])];
+        let (stick, qcow, asleep) =
+            (file("stick.img", &[0; 4096]), file("foreign.img", b"QFI\xfb\0\0\0\x03"), file("asleep.img", &[0; 4096]));
+        file("asleep.img.suspend", b"memory");
+        std::os::unix::fs::symlink(&own[0], dir.join("link.img")).unwrap();
+        let refused = |path: &std::path::Path| attach(&usb, path, &own).unwrap_err();
+        assert!(refused(&own[0]).contains("own disks"));
+        assert!(refused(&dir.join("link.img")).contains("own disks"));
+        assert!(refused(&qcow).contains("qcow2"));
+        assert!(refused(&asleep).contains("suspended"));
+        assert!(refused(&dir).contains("not a file"));
+        assert!(!refused(&dir.join("not-there.img")).is_empty());
+        attach(&usb, &stick, &own).unwrap();
+        assert!(refused(&stick).contains("in use") && usb.writable_drives());
+        detach(&usb, &stick).unwrap();
+        assert!(detach(&usb, &stick).unwrap_err().contains("not attached"));
+        // Let go of at once, and so free to be attached again.
+        attach(&usb, &stick, &own).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

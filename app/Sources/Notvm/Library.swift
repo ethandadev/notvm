@@ -622,7 +622,14 @@ final class Library {
             activity[machine.id] = nil
             return
         }
-        _ = await snapshotTool([machine.disk, verb, name])
+        var flags: [String] = []
+        if verb == "restore" {
+            // The command line keeps what is there, unless that was just done above. A suspended machine's memory it
+            // discards only when told: the question that was answered said so.
+            if AutoSnapshots.beforeRisk, machine.hasControls, !stillLife { flags.append("--discard-current") }
+            if isSuspended(machine) { flags.append("--discard-state") }
+        }
+        _ = await snapshotTool([machine.disk, verb, name] + flags)
         await loadSnapshots(machine)
         activity[machine.id] = nil
     }

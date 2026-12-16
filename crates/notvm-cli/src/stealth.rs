@@ -35,6 +35,18 @@ pub fn seed(disk: Option<&Path>) -> io::Result<u64> {
     }
 }
 
+/// Give the machine on `disk` another identity, if it has one of its own: a copy that boots afresh is not to say it
+/// is the machine it was copied from.
+pub fn renew(disk: &Path) -> io::Result<()> {
+    let mut name = disk.as_os_str().to_owned();
+    name.push(".identity");
+    match File::options().write(true).truncate(true).open(&name) {
+        Ok(mut file) => writeln!(file, "{:016x}", random()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// A home network of this machine's own: a router's address, its maker, the address it gave out, and its IPv6
 /// network's global ID.
 pub fn lan(seed: u64) -> Lan {

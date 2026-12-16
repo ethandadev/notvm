@@ -88,6 +88,10 @@ impl UsbDisk {
                 path.display()
             )));
         }
+        // A folder reads as a small file, and a pipe would be waited on for ever.
+        if !std::fs::metadata(path)?.is_file() {
+            return Err(io::Error::other(format!("{} is not a file", path.display())));
+        }
         crate::import::refuse_packed(path)?;
         let cdrom = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"));
         let writable = if cdrom { None } else { File::options().read(true).write(true).open(path).ok() };
@@ -98,7 +102,13 @@ impl UsbDisk {
                     .map_err(|_| io::Error::other(format!("{} is in use by another notvm", path.display())))?;
                 file
             }
-            None => File::open(path)?,
+            // Read by several at once, but not while something writes to it.
+            None => {
+                let file = File::open(path)?;
+                file.try_lock_shared()
+                    .map_err(|_| io::Error::other(format!("{} is in use by another notvm", path.display())))?;
+                file
+            }
         };
         let block_size = if cdrom { 2048 } else { 512 };
         let blocks = image.metadata()?.len() / block_size;
@@ -382,6 +392,11 @@ impl UsbDisk {
 impl HostDevice for UsbDisk {
     fn speed(&self) -> Speed {
         Speed::High
+    }
+
+    fn image(&self) -> Option<(u64, u64, bool)> {
+        let m = self.image.metadata().ok()?;
+        Some((m.dev(), m.ino(), !self.read_only))
     }
 
     // The command in hand. An image changed while the machine was suspended makes the drive come back as a new one.
@@ -670,5 +685,21 @@ mod tests {
         std::fs::write(&path, &image[..2048]).unwrap();
         assert!(after.restore(&state).is_err());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn only_a_file_that_nothing_else_writes_to_becomes_a_drive() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = image("locked", 4096);
+        let first = UsbDisk::open(&path).unwrap();
+        assert!(first.image().unwrap().2);
+        assert!(UsbDisk::open(&path).err().unwrap().to_string().contains("in use"));
+        // Nor read, while it is being written.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(UsbDisk::open(&path).err().unwrap().to_string().contains("in use"));
+        drop(first);
+        assert!(!UsbDisk::open(&path).unwrap().image().unwrap().2);
+        std::fs::remove_file(path).unwrap();
+        assert!(UsbDisk::open(&std::env::temp_dir()).err().unwrap().to_string().contains("not a file"));
     }
 }

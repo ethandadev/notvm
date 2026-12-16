@@ -79,6 +79,19 @@ pub enum Request {
     Resume,
     /// Save the machine to the disk and end it, to be carried on from at the next start.
     Suspend,
+    /// Copy the running machine to a second one at this disk path, to carry on from this moment.
+    Fork(PathBuf),
+    /// Plug the drive image at this path in as a USB drive.
+    Attach(PathBuf),
+    /// Pull it out again.
+    Detach(PathBuf),
+    /// Record the screen into a new MP4 file, for this many seconds if a number is given.
+    Record {
+        path: PathBuf,
+        seconds: Option<u32>,
+    },
+    /// Finish the recording.
+    RecordStop,
     /// Have the window take over its display, or give it back.
     Immersive(bool),
     /// Change the size of the screen.
@@ -125,6 +138,9 @@ pub enum Request {
 /// The furthest one `push` goes, either way.
 const MOST_PUSH: u32 = 10_000;
 
+/// The longest recording that is given a length: a day.
+const MOST_SECONDS: u32 = 24 * 3600;
+
 /// The longest request, which a long `type` can come near.
 const LONGEST: u64 = 64 << 10;
 
@@ -137,13 +153,16 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 21] = [
+pub const VERBS: [&str; 25] = [
     "status",
     "shutdown",
     "stop",
     "pause",
     "resume",
     "suspend",
+    "fork",
+    "attach",
+    "detach",
     "replug",
     "pressure",
     "immersive",
@@ -159,6 +178,7 @@ pub const VERBS: [&str; 21] = [
     "move",
     "push",
     "screenshot",
+    "record",
 ];
 
 fn parse(line: &str) -> Option<Request> {
@@ -191,6 +211,19 @@ fn parse(line: &str) -> Option<Request> {
             let (host, guest) = rest.split_once(':')?;
             Request::Forward(host.parse().ok().filter(|&p| p != 0)?, guest.parse().ok()?)
         }
+        "fork" => Request::Fork(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
+        // `record stop`, or `record <seconds, or 0 for until stopped> <path>` with the path last as for a screenshot.
+        "record" => match rest.split_once(' ') {
+            None if rest == "stop" => Request::RecordStop,
+            Some((seconds, path)) => {
+                let seconds = seconds.parse::<u32>().ok().filter(|&s| s <= MOST_SECONDS)?;
+                let path = Some(PathBuf::from(path)).filter(|p| p.is_absolute())?;
+                Request::Record { path, seconds: Some(seconds).filter(|&s| s != 0) }
+            }
+            None => return None,
+        },
+        "attach" => Request::Attach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
+        "detach" => Request::Detach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "send" => Request::Send(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "move" => match numbers()?[..] {
             [x, y] => Request::Move { x, y },
@@ -305,8 +338,14 @@ fn size(text: &str) -> Option<(u32, u32)> {
 
 pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
     let mut stream = UnixStream::connect(socket)?;
-    // Suspending writes the whole of the machine's memory before it answers.
-    let patience = if request == "suspend" { 600 } else { 10 };
+    // Suspending and forking write the whole of the machine's memory before they answer, and a recording is finished
+    // before its end is answered.
+    let patience = match request {
+        "suspend" => 600,
+        "record stop" => 60,
+        _ if request.starts_with("fork ") => 600,
+        _ => 10,
+    };
     stream.set_read_timeout(Some(Duration::from_secs(patience)))?;
     writeln!(stream, "{request}")?;
     let mut answer = String::new();
@@ -338,11 +377,14 @@ pub fn list() -> ! {
 }
 
 const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|suspend
+       notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
+       notvm ctl <disk> attach|detach <image>                (a USB drive, while it runs)
        notvm ctl <disk> resize <width>x<height>
        notvm ctl <disk> type <text> | key <ctrl+alt+delete> | move <x> <y>
        notvm ctl <disk> click|doubleclick|rightclick <x> <y>
        notvm ctl <disk> push <dx> <dy>                       (push against a screen edge; tablet only)
        notvm ctl <disk> screenshot <file.png> [<widest>]
+       notvm ctl <disk> record <file.mp4> [<seconds>] | record stop
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
        notvm ctl <disk> log debug|normal
@@ -358,7 +400,18 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
             let width = rest.first().map_or("0", |w| w.as_str());
             format!("screenshot {width} {}", file.display())
         }
-        [verb, file] if verb == "send" => format!("send {}", std::path::absolute(file).ok()?.display()),
+        [verb, file, rest @ ..] if verb == "record" && file != "stop" && rest.len() <= 1 => {
+            let file = std::path::absolute(file).ok()?;
+            // No number is until stopped; a number given is at least one.
+            let seconds = match rest.first() {
+                Some(seconds) => seconds.parse::<u32>().ok().filter(|&s| s != 0)?,
+                None => 0,
+            };
+            format!("record {seconds} {}", file.display())
+        }
+        [verb, file] if ["send", "fork", "attach", "detach"].contains(&verb.as_str()) => {
+            format!("{verb} {}", std::path::absolute(file).ok()?.display())
+        }
         _ => words.join(" "),
     };
     let known = line == "status" || parse(&line).is_some();
@@ -401,6 +454,24 @@ mod tests {
         assert_eq!(parse("resize 800x600"), Some(Request::Resize(800, 600)));
         assert_eq!(parse("forward 8080:80"), Some(Request::Forward(8080, 80)));
         assert_eq!(parse("replug"), Some(Request::Replug));
+        assert_eq!(parse("fork /tmp/a b.img"), Some(Request::Fork("/tmp/a b.img".into())));
+        assert_eq!(parse("fork b.img"), None);
+        assert_eq!(parse("attach /tmp/a b.iso"), Some(Request::Attach("/tmp/a b.iso".into())));
+        assert_eq!(parse("detach /tmp/a.img"), Some(Request::Detach("/tmp/a.img".into())));
+        assert_eq!(parse("attach a.img"), None);
+        assert_eq!(parse("record stop"), Some(Request::RecordStop));
+        assert_eq!(
+            parse("record 0 /tmp/a b.mp4"),
+            Some(Request::Record { path: "/tmp/a b.mp4".into(), seconds: None })
+        );
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(line_for(&words(&["record", "/tmp/a.mp4", "5"])).as_deref(), Some("record 5 /tmp/a.mp4"));
+        assert_eq!(line_for(&words(&["record", "stop"])).as_deref(), Some("record stop"));
+        for wrong in
+            [&["record"][..], &["record", "a.mp4", "0"], &["record", "a.mp4", "x"], &["record", "a.mp4", "999999"]]
+        {
+            assert_eq!(line_for(&words(wrong)), None, "{wrong:?}");
+        }
         assert_eq!(parse("log debug"), Some(Request::Log(true)));
         assert_eq!(parse("log normal"), Some(Request::Log(false)));
         assert_eq!(parse("pressure on"), Some(Request::Pressure(true)));
