@@ -72,12 +72,22 @@ mod pictures {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     use std::ffi::CString;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     #[link(name = "AppKit", kind = "framework")]
     unsafe extern "C" {}
 
     /// NSBitmapImageFileTypePNG.
     const PNG: usize = 4;
+
+    /// AppKit's pasteboard is not to be used from two threads at once: it takes the process down. Every request from
+    /// the guest has a thread of its own, so each function here that reaches it holds this while it does.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    fn alone() -> MutexGuard<'static, ()> {
+        // It guards nothing of ours that a panic could leave half done.
+        ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     fn string(text: &str) -> *mut AnyObject {
         let text = CString::new(text).unwrap_or_default();
@@ -109,6 +119,7 @@ mod pictures {
     }
 
     pub fn change() -> i64 {
+        let _alone = alone();
         // SAFETY: a property of the pasteboard.
         autoreleasepool(|_| unsafe { msg_send![board(), changeCount] })
     }
@@ -140,13 +151,20 @@ mod pictures {
     }
 
     /// Whether what is on the pasteboard is marked as not to be kept or shown around.
-    pub fn concealed() -> bool {
+    #[cfg(test)]
+    pub(super) fn concealed() -> bool {
+        let _alone = alone();
+        marked_secret()
+    }
+
+    fn marked_secret() -> bool {
         super::is_concealed(&types())
     }
 
     /// The text on the pasteboard, unless something marked it as secret.
     pub fn text() -> Option<Vec<u8>> {
-        if concealed() {
+        let _alone = alone();
+        if marked_secret() {
             return None;
         }
         autoreleasepool(|_| {
@@ -169,6 +187,7 @@ mod pictures {
     /// Add `bytes` of type `kind` to what is on the pasteboard.
     #[cfg(test)]
     pub(super) fn add(kind: &str, bytes: &[u8]) {
+        let _alone = alone();
         autoreleasepool(|_| {
             // SAFETY: as in `set`.
             unsafe {
@@ -179,7 +198,8 @@ mod pictures {
     }
 
     pub fn image() -> Option<Vec<u8>> {
-        if concealed() {
+        let _alone = alone();
+        if marked_secret() {
             return None;
         }
         autoreleasepool(|_| {
@@ -211,6 +231,7 @@ mod pictures {
 
     /// Copy `bytes` as the one thing on the pasteboard, of type `kind`, and say what the count is now.
     pub(super) fn set(kind: &str, png: &[u8]) -> i64 {
+        let _alone = alone();
         autoreleasepool(|_| {
             let board = board();
             // SAFETY: the bytes live through the call, which copies them; then pasteboard calls.
@@ -929,6 +950,29 @@ mod tests {
         assert!(Pasteboard.image().is_none());
         Pasteboard.set(b"plain again");
         assert_eq!(Pasteboard.get(), b"plain again");
+    }
+
+    /// Every request has its own thread, and a guest's script makes several at once: they must not reach AppKit at
+    /// the same moment, which takes the process down. Run with `--ignored`, as the other pasteboard tests are.
+    #[test]
+    #[ignore]
+    fn the_macs_pasteboard_bears_many_threads_at_once() {
+        // SAFETY: no other test reads this variable, and this one runs on its own.
+        unsafe { std::env::set_var("NOTVM_PBOARD", format!("notvm-test-threads-{}", std::process::id())) };
+        std::thread::scope(|threads| {
+            for number in 0..8 {
+                threads.spawn(move || {
+                    for round in 0..500 {
+                        match (number + round) % 4 {
+                            0 => Pasteboard.set(b"text"),
+                            1 => drop(Pasteboard.get()),
+                            2 => drop(Pasteboard.image()),
+                            _ => drop(Pasteboard.change()),
+                        }
+                    }
+                });
+            }
+        });
     }
 
     #[test]
