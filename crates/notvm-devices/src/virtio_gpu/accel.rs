@@ -25,6 +25,11 @@ const BIND_RENDER_TARGET: u32 = 1 << 1;
 const Y_0_TOP: u32 = 1;
 const CAPSETS: [u32; 3] = [1, 2, CAPSET_VENUS];
 
+/// The capability sets a guest is offered, in the order it asks for them: OpenGL's two, then Vulkan's.
+pub(super) fn capsets(vulkan: bool) -> &'static [u32] {
+    &CAPSETS[..if vulkan { 3 } else { 2 }]
+}
+
 /// A resource on the Mac's GPU: how it was made and where the guest's side of it is, which is all it takes to make
 /// it again after a suspend.
 pub(super) struct HostResource {
@@ -108,14 +113,13 @@ impl Engine {
     }
 
     fn capset_info(&self, gl: &mut Virgl, index: u32) -> Result<Vec<u8>, u32> {
-        let offered = if gl.has_vulkan() { 3 } else { 2 };
-        let id = *CAPSETS[..offered].get(index as usize).ok_or(ERR_PARAMETER)?;
+        let id = *capsets(gl.has_vulkan()).get(index as usize).ok_or(ERR_PARAMETER)?;
         let (version, data) = gl.caps(id);
         Ok([id, version, data.len() as u32, 0].iter().flat_map(|w| w.to_le_bytes()).collect())
     }
 
     fn capset(&self, gl: &mut Virgl, id: u32) -> Result<Vec<u8>, u32> {
-        if !CAPSETS.contains(&id) {
+        if !capsets(gl.has_vulkan()).contains(&id) {
             return Err(ERR_PARAMETER);
         }
         Ok(gl.caps(id).1)
@@ -466,6 +470,12 @@ mod tests {
         let held =
             sizes.iter().enumerate().map(|(i, a)| (i as u32 + 1, HostResource { args: *a, backing: Vec::new() }));
         held.collect()
+    }
+
+    #[test]
+    fn vulkan_is_offered_only_when_it_runs() {
+        assert_eq!(capsets(false), [1, 2]);
+        assert_eq!(capsets(true), [1, 2, CAPSET_VENUS]);
     }
 
     #[test]
