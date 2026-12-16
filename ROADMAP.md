@@ -84,7 +84,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Keyboard layouts: non-US and Unicode input (partly: `--guest-layout` for pasting; no other Unicode)
 - [x] Shortcut remapping: Command as Super or Ctrl (`--command-as-control`)
 - [x] Seamless mouse with an absolute pointer
-- [ ] Game controllers
+- [ ] Game controllers (partly: `--gamepad` adds a USB HID gamepad fed by the Mac's controller and by
+  `notvm ctl … gamepad`; not yet tried in a guest or with a real controller; no XInput, no rumble, not in the app)
 
 ## Audio, camera, USB
 
@@ -108,7 +109,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] ISO and CD drive (as a USB CD drive; the guest must be restarted to change discs)
 - [ ] Import `qcow2`, `vmdk` and raw images (partly: `notvm img import` and the app copy them into notvm's disks; no zstd-compressed `qcow2` or backing files; tried only on hand-built images, not on ones from QEMU, VMware or VirtualBox)
 - [x] Export a VM as a single file (Export… in the machine settings makes a `.notvm` file; drop it on the window to open it)
-- [ ] Disk encryption
+- [ ] Disk encryption (partly: `.nenc` disks, AES-256-XTS under a password, from the command line
+  ([docs/encryption.md](docs/encryption.md)); not yet tried with a booted machine; the UEFI variables and TPM state
+  stay in the clear, no suspend or fork, not in the app)
 
 ## Networking
 

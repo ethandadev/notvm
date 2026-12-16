@@ -540,6 +540,29 @@ size is scaled into it. An existing file is never written over. While it records
 `<file>.<number>.part.mp4`; it gets its name when it is stopped, its time is up or the machine ends. If notvm is
 killed, that part file is left and cannot be played. Tried with made-up pictures, not yet on a running guest.
 
+## Game controllers
+
+`--gamepad` gives the machine a USB gamepad: fifteen buttons, a direction pad, two sticks and two triggers. It is off
+unless asked for.
+
+With `--window`, it follows the first game controller connected to the Mac that has two sticks (through Apple's
+GameController framework), while the machine's window is in front. Without a window, or without a controller, drive it
+from the command line:
+
+```sh
+./target/release/notvm ctl disk.img gamepad a up lx=-100     # held until the next command
+./target/release/notvm ctl disk.img gamepad neutral          # let go
+./target/release/notvm ctl disk.img gamepad tap start        # press and release
+```
+
+Buttons: `a b x y lb rb lt rt back start guide l3 r3 up down left right`; sticks `lx= ly= rx= ry=` from -100 to 100,
+right and up positive; triggers `lt= rt=` from 0 to 100. A, B, X and Y go by where they are as the Mac names them.
+
+It is a plain HID gamepad. Linux and Windows drive it without installing anything, but **games that only speak XInput
+(many on Windows) do not see it**, and there is no rumble. A guest can tell it is virtual, so it cannot go with
+`--stealth`. Tested against the controller's model and a software-made controller; not yet in a guest or with a real
+pad. The app has no switch for it yet.
+
 ## USB drives while a machine runs
 
 ```sh
