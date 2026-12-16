@@ -42,7 +42,7 @@ Inside, the machine reports itself as a ThinkPad X1 Carbon (or a Dell, HP, ASUS,
    brew install --cask ethandadev/tap/notvm
    ```
 
-2. Choose **Get an Installer** and pick Debian, Ubuntu Server, Fedora Server, Alpine or Arch Linux ARM (the installer of [Archboot](https://archboot.com/), a community project). notvm shows how large the download is before fetching it.
+2. Choose **Get an Installer** and pick Debian, Ubuntu Server, Fedora Server, Alpine, Arch Linux ARM (the installer of [Archboot](https://archboot.com/), a community project), FreeBSD or OpenBSD. notvm shows how large the download is before fetching it.
 3. The installer starts in the machine's window; answer its questions there.
 
 To try an installer image you already have, drop it on the window: notvm offers a throwaway machine that is deleted, disk and all, when it powers off.
