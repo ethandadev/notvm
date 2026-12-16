@@ -101,10 +101,33 @@ on machines where being found does not matter, and `uninstall` it, or never inst
 typing of its clipboard (Command+V) and dropping files with `notvm ctl <disk> send` need no program in the machine, but
 the typing is seen as keystrokes and `send` needs the helper.
 
+## What has been tried
+
+In the [lab machine](lab-vm.md) (Debian 13, Openbox on X11, xclip and CUPS installed by hand) on December 16:
+
+- `install` and `uninstall` by the one line. `uninstall` took away the files, the unit, the printer and the running
+  helper.
+- Text both ways, with non-ASCII; pictures both ways; a text marked as secret did not reach the guest. The Mac side of
+  this was a private pasteboard (`NOTVM_PBOARD`), not the clipboard itself.
+- A file and a folder dropped with `notvm ctl … send`, a file put in "To Mac", and a notification (written to a file
+  on the Mac with `NOTVM_NOTICES`, not shown).
+- `lp` to the printer `Mac`: the PDF arrived in `~/Documents/notvm Prints`. Preview was kept closed
+  (`NOTVM_PREVIEW=0`), so opening it was not tried.
+
+That found four faults, fixed now: dropped files never arrived on Linux; `lpadmin` was not found, so no printer was
+added; uninstalling left `dbus-monitor` running; and notvm itself could crash (two threads on the pasteboard at once),
+mostly as a guest's desktop came up with the helper running.
+
+What to expect:
+
+- The autostart entry and the systemd unit need a desktop that runs one of them. Openbox on Debian runs autostart
+  entries only with `python3-xdg` installed, and the unit waits for `graphical-session.target`, which it does not
+  reach; without the package the helper is not started again at the next sign-in. With it, it was, after a reboot.
+- After the machine resumes from being suspended, something copied on the Mac can take up to 40 seconds to arrive:
+  the helper is still waiting on a request made before.
+
 ## What has not been tried
 
-The install and uninstall of both scripts are tested on a Mac as far as it goes: the Linux script's file handling with a
-made-up home folder and stand-in tools, and its clipboard loop against the server; the Windows script is parsed and dry-run
-with PowerShell for Mac. Neither has run in a real Linux or Windows machine yet: the systemd unit, the autostart entry,
-the Run key, `lpadmin`, `Add-Printer` and the printer's driver choice are untested, and nothing has been printed on
-paper. Other desktops than KDE Plasma on Wayland are untested.
+Windows: the script is parsed and dry-run with PowerShell for Mac only, so the Run key, `Add-Printer` and the
+printer's driver choice are untested. On Linux, desktops on Wayland other than KDE Plasma, KDE in this round of tests,
+dragging onto the window itself (the same code as `send`), and printing on paper.

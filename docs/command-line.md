@@ -342,7 +342,7 @@ While it runs:
 With `--helper`, anything in the guest can read what the Mac has copied (but not what is marked secret), set the Mac's
 clipboard, add files to Downloads and show notifications, script or not; web pages in the guest cannot. The server
 takes at most 32 connections and 100 requests a second. `--stealth` machines have another gateway address, which
-`notvm` prints. Tried with KDE Plasma on Wayland; other desktops and Windows have not been.
+`notvm` prints. Tried with KDE Plasma on Wayland and Openbox on X11; Windows has not been.
 
 ## Printing
 
@@ -381,8 +381,9 @@ host name, choose the IPP device type, and give the same address.
 With `--printing`, anything in the guest can print, as often as it likes; web pages in the guest cannot. The printer
 takes PDF, JPEG and PWG raster, and nothing else of the Mac's print system is at that port. Whatever it takes is
 checked by its first bytes (`%PDF-` or a JPEG's) before it is saved or reaches `lp`; anything else is refused.
-`--stealth` machines have another gateway address, which `notvm` prints. Neither a Linux nor a Windows guest has tried
-this yet, and nothing has been printed on paper with it.
+`--stealth` machines have another gateway address, which `notvm` prints. A Debian guest has saved a PDF this way; a
+Windows guest has not tried it, and nothing has been printed on paper with it. `NOTVM_PREVIEW=0` in notvm's
+environment saves jobs without opening them.
 
 Without `--printing`, as for any service that listens on the Mac's `localhost`, a program in the guest can still reach
 the Mac's own print server through `10.0.2.2:631` by saying it is asking for `localhost`, and can list the Mac's
@@ -420,6 +421,8 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
   Eject a real drive in the guest before suspending.
 - Quit programs that use Vulkan first. Suspend says so if one is running.
 - Disposable machines cannot be suspended. Open network connections may not survive.
+- The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again
+  (from the network, usually).
 
 ## Snapshots
 

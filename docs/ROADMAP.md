@@ -19,7 +19,8 @@ Status of notvm, honestly. Items are grouped by stage; `[x]` is done and covered
 - [x] Persistent UEFI variable store (pflash)
 - [x] More than 16 vCPUs: MPIDR affinity level 0 counts to 16 and level 1 counts the groups; `--cpus` goes to what
   the hypervisor gives one machine (64 on an M3 Max). Linux booted with 20 and 64 (device tree) and 34 (UEFI, ACPI), with
-  processors in the second group taken offline and back. Not tried: Windows, or suspend and resume, past 16
+  processors in the second group taken offline and back. Linux suspended and resumed with 20. Not tried: Windows
+  past 16
 
 ## Stage C: KDE Plasma and fast GPU
 - [x] virtio-gpu 2D (`--gpu`): KDE Plasma 6.8 (Wayland) logs in and runs, rendered by the guest's CPU
