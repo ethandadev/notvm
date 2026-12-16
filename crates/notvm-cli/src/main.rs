@@ -3,6 +3,7 @@ mod config;
 mod control;
 mod gdb;
 mod img;
+mod password;
 mod report;
 mod snapshot;
 mod stealth;
@@ -18,6 +19,7 @@ use notvm_core::smbios::Draw;
 use notvm_devices::balloon;
 use notvm_devices::chipset::Quiet;
 use notvm_devices::e1000::E1000;
+use notvm_devices::encrypted;
 use notvm_devices::flash::Flash;
 use notvm_devices::hda::Hda;
 use notvm_devices::image::Image;
@@ -60,6 +62,8 @@ struct Args {
     disposable: bool,
     /// Throw away a suspended machine's saved state and start it afresh.
     discard_state: bool,
+    /// Where the password of an encrypted disk comes from.
+    password: password::From,
     firmware: Option<String>,
     nvram: Option<String>,
     tpm: bool,
@@ -220,10 +224,10 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw or .ndisk image> [--disposable] [--discard-state]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
-    eprintln!("       notvm img create|convert|import|info|grow ...");
+    eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
     eprintln!("       notvm ps");
     eprintln!("       notvm completions zsh|bash|fish");
     eprintln!("       notvm report [<machine or disk>] [options]");
@@ -350,9 +354,9 @@ fn percent_encode(text: &str) -> String {
 
 /// Before anything is opened for writing: no other program's disk image is to be attached as a raw disk.
 fn check_disks(args: &Args) -> std::io::Result<()> {
-    // A `.ndisk` is read by its own header, which turns down anything else.
+    // A `.ndisk` or `.nenc` is read by its own header, which turns down anything else.
     let disks = args.disk.iter().chain(&args.second_disk).map(std::path::Path::new);
-    for disk in disks.filter(|disk| !notvm_devices::image::is_cow(disk)) {
+    for disk in disks.filter(|disk| !notvm_devices::image::is_cow(disk) && !encrypted::is_encrypted(disk)) {
         notvm_devices::import::refuse_packed(disk)?;
     }
     Ok(())
@@ -396,6 +400,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         disk: None,
         disposable: false,
         discard_state: false,
+        password: password::From::default(),
         firmware: None,
         nvram: None,
         tpm: true,
@@ -549,6 +554,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
                 a.serial_baud = Some(val().parse().ok().filter(|&b| b != 0).unwrap_or_else(|| refuse(&k)));
             }
             "--second-disk" => a.second_disk = Some(val()),
+            "--password-stdin" => a.password = password::From::Stdin,
+            "--password-keychain" => a.password = password::From::Keychain(val()),
             "--shortcuts" => {
                 a.shortcuts = notvm_display::Shortcuts::parse(&val()).unwrap_or_else(|e| {
                     eprintln!("notvm: {e}");
@@ -779,8 +786,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     check_disks(&args)?;
+    let sealed = args.disk.as_ref().is_some_and(|disk| encrypted::is_encrypted(disk.as_ref()));
+    if !sealed && args.password != password::From::Terminal {
+        return Err("--password-stdin and --password-keychain are for an encrypted (.nenc) --disk".into());
+    }
     // Returns only in the process that runs the VM.
-    supervisor::enter(args.disk.as_deref().map(std::path::Path::new), args.disposable);
+    supervisor::enter(
+        args.disk.as_deref().map(std::path::Path::new),
+        args.disposable,
+        sealed.then_some(&args.password),
+    );
+    let key = sealed.then(supervisor::inherited_key).transpose()?;
     // Only the arguments, as given: nothing of the environment.
     let disk = args.disk.as_deref().map(std::path::Path::new);
     notvm_core::crash::install(env!("NOTVM_VERSION"), disk, std::env::args().collect());
@@ -806,7 +822,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let saved_low = args
         .disk
         .as_deref()
-        .filter(|_| !args.disposable && !args.discard_state)
+        .filter(|_| !args.disposable && !args.discard_state && !sealed)
         .and_then(|disk| suspend::low_memory(disk.as_ref()))
         .map(|mb| (mb << 20) as usize);
     // Firmware boots get some memory low down as well, for boot loaders that look for it there. A kernel loaded
@@ -934,8 +950,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         tpm: tpm.is_some(),
         secure_boot: args.secure_boot,
     };
-    // A suspended machine's state is beside its disk. One run on a throwaway copy of the disk leaves it alone.
-    let disk = args.disk.as_deref().filter(|_| !args.disposable).map(std::path::Path::new);
+    // A suspended machine's state is beside its disk. One run on a throwaway copy of the disk leaves it alone, and
+    // the memory of an encrypted disk's machine is never written down.
+    let disk = args.disk.as_deref().filter(|_| !args.disposable && !sealed).map(std::path::Path::new);
     let shape = suspend::Shape {
         cpus: args.cpus,
         memory_mb: args.mem_mb as u64,
@@ -997,7 +1014,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let file = supervisor::inherited_disk()?;
         let nvme = Nvme::new(
             ram.clone(),
-            Image::open(file, path.as_ref()).map_err(|e| format!("{path}: {e}"))?,
+            Image::open_with(file, path.as_ref(), key.as_ref()).map_err(|e| format!("{path}: {e}"))?,
             32 + boot::PCIE_NVME_SPI,
             Gic::send_msi,
             &args.profile.disk_model,
@@ -1322,6 +1339,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 nat: network.clone(),
                 cable: cable.clone(),
                 own_disks: args.disk.iter().chain(&args.second_disk).map(Into::into).collect(),
+                sealed,
             },
         );
         if let Err(e) = control::listen(disk.as_ref(), actions, !args.disposable) {
@@ -1502,6 +1520,8 @@ struct Offers {
     cable: Option<notvm_devices::e1000::Cable>,
     /// The machine's NVMe disks, which are not to be attached a second time as USB drives.
     own_disks: Vec<std::path::PathBuf>,
+    /// The disk is encrypted, so the memory is not to be written to a file.
+    sealed: bool,
 }
 
 /// What `notvm ctl` and the app can ask of the running machine.
@@ -1514,7 +1534,7 @@ fn actions(
     window: Option<Arc<AtomicU8>>,
     offers: Offers,
 ) -> control::Actions {
-    let Offers { helper, nat, cable, own_disks } = offers;
+    let Offers { helper, nat, cable, own_disks, sealed } = offers;
     use control::Request;
     let paused = machine.clone();
     let machine = machine.clone();
@@ -1535,6 +1555,11 @@ fn actions(
                 machine.bus.power_down();
                 restore_terminal();
                 std::process::exit(0);
+            }
+            Request::Suspend | Request::Fork(_) if sealed => {
+                return Err("the disk is encrypted, and suspending or forking would write the memory, its secrets \
+                            included, to a file in the clear"
+                    .into());
             }
             Request::Suspend => {
                 suspender.as_ref().ok_or("a disposable machine cannot be suspended")?.suspend(&machine)?;

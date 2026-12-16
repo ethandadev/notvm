@@ -8,10 +8,13 @@
 //! It also holds the disk open and locked, so that nothing else can take it while the guest reboots, and the copy
 //! that a disposable VM runs on, which has to outlive those reboots.
 
+use crate::password;
 use notvm_core::machine::{RESET_DEBUG_EXIT_CODE, RESET_EXIT_CODE};
+use notvm_devices::crypto::Secret;
+use notvm_devices::encrypted::{self, DataKey, KEY};
 use std::fs::File;
-use std::io;
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -25,6 +28,42 @@ const DEBUG_ENV: &str = "NOTVM_DEBUG_CARRIED";
 
 /// Set for the child to the descriptor of the disk it runs on.
 const DISK_ENV: &str = "NOTVM_DISK_FD";
+
+/// Set for the child of an encrypted disk to the descriptor the disk's key waits on: a pipe, which unlike an
+/// argument or the environment no one else can read.
+const KEY_ENV: &str = "NOTVM_KEY_FD";
+
+/// A pipe holding `key`, its end for reading left open for the next child.
+fn key_pipe(key: &[u8]) -> io::Result<OwnedFd> {
+    // Both ends are made to be closed by `exec`.
+    let (reader, mut writer) = io::pipe()?;
+    // Far less than a pipe holds, so this does not wait for anyone to read.
+    writer.write_all(key)?;
+    Ok(inheritable(File::from(OwnedFd::from(reader)))?.into())
+}
+
+/// The key on the descriptor `fd`, which is closed.
+fn read_key(fd: OwnedFd) -> io::Result<DataKey> {
+    let mut key = vec![0; KEY];
+    let read = File::from(fd).read_exact(&mut key);
+    let key = Secret::new(key);
+    read.map(|()| key)
+}
+
+/// The key of the encrypted disk that the supervisor unlocked for this process.
+pub fn inherited_key() -> io::Result<DataKey> {
+    let fd = std::env::var(KEY_ENV).ok().and_then(|v| v.parse().ok());
+    let fd = fd.ok_or_else(|| io::Error::other("the disk's key was not passed on"))?;
+    // SAFETY: the supervisor left this descriptor open for us, and nothing else here takes it.
+    read_key(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// Ask for the password of the encrypted disk in `file` and give its key.
+fn unlock(disk: &Path, file: &File, password: &password::From) -> io::Result<DataKey> {
+    let about = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", disk.display()));
+    encrypted::size_of(file).map_err(about)?;
+    encrypted::unlock(file, &password.existing()?).map_err(about)
+}
 
 /// A copy of `disk` that has no name, so it is gone when the last process holding it is, however that ends. On APFS
 /// the copy takes no time and no space until it is written to.
@@ -59,8 +98,9 @@ pub fn inherited_disk() -> io::Result<File> {
 }
 
 /// In the supervising process, run the VMM children and exit with the last one's status. In a child, return.
-/// The children get `disk` already open: locked, or if `disposable`, a throwaway copy of it.
-pub fn enter(disk: Option<&Path>, disposable: bool) {
+/// The children get `disk` already open: locked, or if `disposable`, a throwaway copy of it. An encrypted disk is
+/// unlocked here, once, with the password from where `password` says, and the children get its key.
+pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::From>) {
     let parent = unsafe { libc::getppid() };
     if std::env::var(VMM_ENV).ok().and_then(|v| v.parse().ok()) == Some(parent) {
         exit_with(parent);
@@ -76,6 +116,12 @@ pub fn enter(disk: Option<&Path>, disposable: bool) {
             crate::snapshot::open_locked(disk).and_then(inheritable)
         };
         opened.unwrap_or_else(|e| {
+            eprintln!("notvm: {e}");
+            std::process::exit(1);
+        })
+    });
+    let key = password.zip(disk.zip(held.as_ref())).map(|(password, (disk, file))| {
+        unlock(disk, file, password).unwrap_or_else(|e| {
             eprintln!("notvm: {e}");
             std::process::exit(1);
         })
@@ -96,6 +142,11 @@ pub fn enter(disk: Option<&Path>, disposable: bool) {
             };
             if let Some(disk) = &held {
                 child.env(DISK_ENV, disk.as_raw_fd().to_string());
+            }
+            // Open until the child has been waited for, which is after it has read it.
+            let pipe = key.as_deref().map(key_pipe).transpose()?;
+            if let Some(pipe) = &pipe {
+                child.env(KEY_ENV, pipe.as_raw_fd().to_string());
             }
             child.status()
         });
@@ -165,8 +216,14 @@ mod tests {
     }
 
     #[test]
+    fn the_key_goes_through_a_pipe() {
+        let key: Vec<u8> = (0..KEY as u8).collect();
+        assert_eq!(&*read_key(key_pipe(&key).unwrap()).unwrap(), key);
+        assert!(read_key(key_pipe(b"short").unwrap()).is_err());
+    }
+
+    #[test]
     fn a_disposable_copy_leaves_nothing_behind() {
-        use std::io::{Read, Write};
         let dir = std::env::temp_dir().join(format!("notvm-disposable-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let disk = dir.join("disk.img");
