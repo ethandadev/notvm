@@ -204,6 +204,12 @@ That changes only the names programs show. The driver is still Venus or virgl, a
 `--dpi <n>` sets the dots per inch the screen says it has (110 if not given). The app gives 220 on a Retina display,
 for which a desktop such as KDE enlarges what it draws, chosen when it first sees the screen.
 
+With `--gpu` and `--window` the screen says it runs at the rate of the Mac's screen that the window is on, from 50 to
+120 Hz: 120 on a ProMotion display, 60 on most others, and it changes when the window moves between them. Without a
+window it says 60, or 120 with 3D. `--refresh <Hz>` (50 to 120) sets it for good. Without 3D the guest draws with its
+CPU, so a moving picture at 120 Hz takes it more work than at 60, and it may not keep up; `--refresh 60` goes back. A
+picture that stands still costs no more.
+
 Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
 Elsewhere the picture is scaled to the window.
 

@@ -270,11 +270,12 @@ impl<I: Input> App<I> {
         }
     }
 
-    /// Take the refresh rate of the screen the window is on, where it says.
+    /// Take the refresh rate of the screen the window is on, where it says, and have the guest's monitor do the same.
     fn pace_to_screen(&mut self) {
         let rate = self.window.as_ref().and_then(|(window, _)| window.current_monitor()?.refresh_rate_millihertz());
         if let Some(rate) = rate.filter(|&rate| rate > 0) {
             self.pacer.set_period(Duration::from_secs(1000) / rate);
+            self.fb.set_screen_rate(rate);
         }
     }
 

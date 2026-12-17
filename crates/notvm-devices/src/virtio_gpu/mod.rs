@@ -137,6 +137,8 @@ struct Engine {
     cursor_resource: u32,
     /// Frames a second the monitor takes.
     refresh: u32,
+    /// The rate was chosen by the user, whatever the screen's is.
+    pinned: bool,
     /// The size of the screen the adapter is plugged into, which the guest is asked to use.
     wanted: (u32, u32),
     /// Surfaces that frames drawn by the GPU are copied into, in turn.
@@ -196,6 +198,24 @@ fn response(req: &[u8], status: u32, body: &[u8]) -> Vec<u8> {
     r.extend_from_slice(&[if ring { req.get(20).copied().unwrap_or(0) } else { 0 }, 0, 0, 0]);
     r.extend_from_slice(body);
     r
+}
+
+/// The frames a second the monitor says it takes on a screen that refreshes `millihertz` thousandths of a time a
+/// second: the screen's own, as far as the monitor's range goes (48 to 125 Hz).
+fn rate_for(millihertz: u32) -> u32 {
+    (millihertz.saturating_add(500) / 1000).clamp(50, 120)
+}
+
+/// Tell the guest that the monitor changed: its size or its rate.
+fn announce(events: &Mutex<(u32, u8)>, irq: &Mutex<Irq>) {
+    {
+        let mut event = events.lock().unwrap();
+        event.0 |= EVENT_DISPLAY;
+        event.1 = event.1.wrapping_add(1);
+    }
+    let mut irq = irq.lock().unwrap();
+    irq.isr |= ISR_CONFIG;
+    (irq.line)(true);
 }
 
 /// Copy `out.len()` bytes starting `offset` bytes into the scattered guest buffer.
@@ -653,6 +673,7 @@ impl VirtioGpu {
             picture: None,
             cursor_resource: 0,
             refresh: 60,
+            pinned: false,
             frames: Vec::new(),
             hold: None,
             held: VecDeque::new(),
@@ -753,7 +774,8 @@ impl VirtioGpu {
             }
         });
         let (accelerated, vulkan) = has_3d.recv().unwrap_or((false, false));
-        // Drawing on the CPU does not keep up with a faster monitor.
+        // Until a window says how often its screen refreshes. Drawing on the CPU does not keep up with a faster
+        // monitor, so one without 3D or a window is left at 60.
         engine.lock().unwrap().refresh = if accelerated { 120 } else { 60 };
         let events = Arc::new(Mutex::new((0u32, 0u8)));
         // Held weakly: the screen outlives the adapter, which holds the screen.
@@ -767,18 +789,30 @@ impl VirtioGpu {
                 }
                 engine.wanted = (width, height);
             }
+            announce(&event, &interrupt);
+        }));
+        let (rated, event, interrupt) = (Arc::downgrade(&engine), events.clone(), irq.clone());
+        adapter.on_screen_rate(Box::new(move |millihertz| {
+            let Some(engine) = rated.upgrade() else { return };
             {
-                let mut event = event.lock().unwrap();
-                event.0 |= EVENT_DISPLAY;
-                event.1 = event.1.wrapping_add(1);
+                let mut engine = engine.lock().unwrap();
+                let rate = rate_for(millihertz);
+                if engine.frozen || engine.pinned || engine.refresh == rate {
+                    return;
+                }
+                engine.refresh = rate;
             }
-            let mut irq = interrupt.lock().unwrap();
-            irq.isr |= ISR_CONFIG;
-            (irq.line)(true);
+            announce(&event, &interrupt);
         }));
         let regs =
             Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
         VirtioGpu { accelerated, vulkan, cfg, regs, events, engine, irq, kick, window }
+    }
+
+    /// Have the monitor take `hz` frames a second whatever the screen does. For before the guest starts.
+    pub fn pin_refresh(&self, hz: u32) {
+        let mut engine = self.engine.lock().unwrap();
+        (engine.refresh, engine.pinned) = (hz, true);
     }
 
     fn reset(&mut self) {
@@ -1055,6 +1089,59 @@ mod tests {
         assert_eq!(t.command(CMD_TRANSFER, &[1, 1, 1, 1, 20, 0, 1, 0]), RESP_OK);
         assert_eq!(t.command(CMD_FLUSH, &[1, 1, 1, 1, 1, 0]), RESP_OK);
         assert_eq!(t.picture(), vec![0, 1, 2, 3, 4, 0x55, 6, 7]);
+    }
+
+    /// The rate the EDID the guest is given states.
+    fn stated_rate(t: &mut Rig) -> u64 {
+        // The rig's screen is too small for its clock to be stated closely.
+        t.gpu.engine.lock().unwrap().wanted = (1920, 1200);
+        assert_eq!(t.command(CMD_GET_EDID, &[0, 0]), RESP_EDID);
+        let mut d = [0u8; 18];
+        t.ram.read(RESP + 24 + 8 + 54, &mut d);
+        let join = |low: u8, high: u8| u64::from(low) | u64::from(high) << 8;
+        let across = join(d[2], d[4] >> 4) + join(d[3], d[4] & 15);
+        let down = join(d[5], d[7] >> 4) + join(d[6], d[7] & 15);
+        (join(d[0], d[1]) * 10_000 + across * down / 2) / (across * down)
+    }
+
+    /// How often the guest has been told of a change, once the events have been looked at.
+    fn told(t: &Rig) -> u8 {
+        t.gpu.events.lock().unwrap().1
+    }
+
+    #[test]
+    fn a_screens_rate_is_taken_as_far_as_the_monitor_goes() {
+        for (screen, rate) in [(120_000, 120), (59_940, 60), (60_000, 60), (75_000, 75), (144_000, 120), (30_000, 50)] {
+            assert_eq!(rate_for(screen), rate, "{screen}");
+        }
+        assert_eq!(rate_for(u32::MAX), 120);
+    }
+
+    #[test]
+    fn the_monitor_follows_the_screens_rate_and_says_so_once() {
+        let mut t = rig();
+        assert_eq!(stated_rate(&mut t), 60);
+        // A screen at the rate the monitor already has is nothing new.
+        t.screen.set_screen_rate(60_000);
+        assert_eq!(told(&t), 0);
+        t.screen.set_screen_rate(120_000);
+        t.screen.set_screen_rate(120_000);
+        assert_eq!(told(&t), 1);
+        assert!(t.irq.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert_eq!(t.gpu.bar_read(0, ISR, 1), u64::from(ISR_CONFIG));
+        assert!(!t.irq.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert_eq!(stated_rate(&mut t), 120);
+        t.screen.set_screen_rate(59_940);
+        assert_eq!(told(&t), 2);
+    }
+
+    #[test]
+    fn a_pinned_rate_stays_whatever_the_screen_does() {
+        let mut t = rig();
+        t.gpu.pin_refresh(60);
+        t.screen.set_screen_rate(120_000);
+        assert_eq!(told(&t), 0);
+        assert_eq!(stated_rate(&mut t), 60);
     }
 
     #[test]

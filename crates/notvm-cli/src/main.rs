@@ -130,6 +130,8 @@ struct Args {
     screen: Option<(u32, u32)>,
     /// The dots per inch the screen says it has.
     dpi: Option<u32>,
+    /// The frames a second the screen says it takes, rather than as many as the window's screen shows.
+    refresh: Option<u32>,
     screenshot: Option<String>,
     window: bool,
     /// What the window is called, and whether it starts filling the screen.
@@ -231,7 +233,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -470,6 +472,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         verbose: false,
         screen: None,
         dpi: None,
+        refresh: None,
         screenshot: None,
         window: false,
         title: "notvm".into(),
@@ -562,6 +565,12 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--dpi" => {
                 a.dpi = Some(val().parse().unwrap_or_else(|_| {
                     eprintln!("notvm: --dpi needs a number");
+                    std::process::exit(2);
+                }))
+            }
+            "--refresh" => {
+                a.refresh = Some(val().parse().ok().filter(|hz| (50..=120).contains(hz)).unwrap_or_else(|| {
+                    eprintln!("notvm: --refresh needs a rate from 50 to 120");
                     std::process::exit(2);
                 }))
             }
@@ -685,6 +694,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
     }
     if a.screenshot.is_some() || a.window || a.gpu {
         a.screen.get_or_insert((1920, 1200));
+    }
+    if a.refresh.is_some() && !a.gpu {
+        eprintln!("notvm: --refresh is the rate of the screen --gpu gives, which is not given");
+        usage();
     }
     if a.gdb_wait && a.gdb.is_none() {
         eprintln!("notvm: --gdb-wait goes with --gdb <port or socket path>");
@@ -1128,6 +1141,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(fb) = screen.as_ref().filter(|_| args.gpu) {
         let gpu = VirtioGpu::new(ram.clone(), fb.clone(), 32 + boot::PCIE_GPU_SPI);
+        if let Some(hz) = args.refresh {
+            gpu.pin_refresh(hz);
+        }
         host.add(boot::PCIE_GPU_DEV as u8, Box::new(gpu));
     }
     // Where the window's keyboard and mouse go (nowhere with --no-usb).

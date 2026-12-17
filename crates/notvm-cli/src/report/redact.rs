@@ -183,7 +183,8 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--password-stdin"
         | "--gamepad" => Takes::Nothing,
         "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--nic" | "--pointer" | "--guest-layout"
-        | "--forward" | "--host-port" | "--serial-baud" | "--usb" | "--screen" | "--dpi" | "--shortcuts" => Takes::Kept,
+        | "--forward" | "--host-port" | "--serial-baud" | "--usb" | "--screen" | "--dpi" | "--refresh"
+        | "--shortcuts" => Takes::Kept,
         "--kernel" | "--initrd" | "--disk" | "--second-disk" | "--firmware" | "--nvram" | "--serial-socket"
         | "--serial-device" | "--pcap" | "--vm-network" | "--usb-image" | "--screenshot" | "--profile"
         | "--install" => Takes::Path { extension: true },

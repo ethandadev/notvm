@@ -57,7 +57,9 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] The window's pictures are paced by a display link: at most one from each of the screen's refreshes to the next,
   and one held back is shown as the next begins (`NOTVM_VSYNC=0` paces without it). Tried without a window; not yet
   watched or measured on screen
-- [ ] The guest timed to the display's vblank: the adapter claims 120 Hz with 3D and 60 Hz without, whatever the screen
+- [x] The adapter claims the refresh rate of the screen the window is on, with or without 3D (120 Hz on ProMotion), and
+  a new one when the window moves; `--refresh` sets it instead. Not yet watched in a window
+- [ ] The guest timed to the display's vblank: it is told the rate, not when the refreshes fall
 - Metal presentation: looked at and not done. The layer already hands the picture's IOSurface to the window server as
   it is. A `CAMetalLayer` shows only drawables of its own, each an IOSurface that the window server takes the same way,
   so filling one would add a GPU copy to remove none. This is reasoning from how Core Animation works, not a

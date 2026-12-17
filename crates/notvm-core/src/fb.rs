@@ -43,6 +43,7 @@ struct Scanout {
 }
 
 type ResizeListener = Box<dyn Fn(u32, u32) + Send>;
+type RateListener = Box<dyn Fn(u32) + Send>;
 
 pub struct Framebuffer {
     scanout: Mutex<Scanout>,
@@ -52,6 +53,8 @@ pub struct Framebuffer {
     listener: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// The display adapter, to be told that the screen it is plugged into changed size.
     resized: Mutex<Option<ResizeListener>>,
+    /// The same, to be told how often that screen refreshes.
+    refreshes: Mutex<Option<RateListener>>,
     pub mem: GuestRam,
     pub width: u32,
     pub height: u32,
@@ -65,6 +68,7 @@ impl Framebuffer {
             changes: AtomicU64::new(0),
             listener: Mutex::default(),
             resized: Mutex::default(),
+            refreshes: Mutex::default(),
             mem: GuestRam::new(FB_BASE, size),
             width,
             height,
@@ -115,6 +119,19 @@ impl Framebuffer {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Have `adapter` told how often the screen refreshes, in thousandths of a hertz.
+    pub fn on_screen_rate(&self, adapter: RateListener) {
+        *self.refreshes.lock().unwrap() = Some(adapter);
+    }
+
+    /// The screen the picture is shown on refreshes `millihertz` thousandths of a time a second. Told again and again,
+    /// as a window moves from screen to screen.
+    pub fn set_screen_rate(&self, millihertz: u32) {
+        if let Some(adapter) = self.refreshes.lock().unwrap().as_ref().filter(|_| millihertz > 0) {
+            adapter(millihertz);
         }
     }
 
@@ -400,6 +417,18 @@ mod tests {
         assert_eq!(out.last(), Some(&7));
         fb.end_scanout();
         assert_eq!(fb.picture_size(), (1024, 768));
+    }
+
+    #[test]
+    fn the_adapter_is_told_the_screens_rate_and_not_a_rate_of_nothing() {
+        let fb = Framebuffer::new(2, 1);
+        fb.set_screen_rate(60_000);
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let heard = told.clone();
+        fb.on_screen_rate(Box::new(move |rate| heard.lock().unwrap().push(rate)));
+        fb.set_screen_rate(0);
+        fb.set_screen_rate(120_000);
+        assert_eq!(*told.lock().unwrap(), [120_000]);
     }
 
     #[test]
