@@ -150,7 +150,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Shared folders
 - [x] Two-way clipboard for text and images (with the optional script; pictures on Linux only, with wl-clipboard or xclip)
 - [x] Drag and drop (files and folders onto the window, through the helper script)
-- [ ] Optional guest tools installer
+- [ ] Optional guest tools installer (partly: `--helper` and a script run in the guest, `install` and `uninstall`, off by default; written for Linux and Windows, tried only on Linux)
 - [ ] Time sync after the Mac sleeps or a resume (partly: Linux, by a time server or the helper script's `clock` mode;
   not tried with a real sleep; not Windows)
 - [x] Guest notifications on macOS (Linux, through the helper script; not Windows)
@@ -159,7 +159,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 - [x] Fast boot, with the boot time published
 - [x] Memory ballooning (Linux)
-- [ ] Near-zero CPU when idle
+- [x] Near-zero CPU when idle (a console guest costs 0.1-1.1% of one core, a desktop on `--gpu` 0.1-0.3%; an unchanged screen with no graphics driver is looked at 15 times a second, not 120; the window itself was not measured, [numbers](docs/benchmarks.md))
 - [x] I/O threads for the NVMe disk: the commands of I/O queues run on up to eight threads, off the vCPU's doorbell trap
   and the lock all PCI devices share (cached 4 KiB reads while a thread of the guest writes synchronously: 7.7-10.7k a
   second before, 57-65k after; cold random 4 KiB reads at a depth of 8: 8-28k before, 95k after, where the Mac's disk does
