@@ -31,7 +31,7 @@ Run Linux and Windows on Apple silicon, in a machine that tries not to look like
 
 The aim is a virtual machine that the system inside it takes for a real laptop. notvm is written from scratch in Rust on Apple's `Hypervisor.framework`, without QEMU or Virtualization.framework.
 
-Inside, the machine reports itself as a ThinkPad X1 Carbon (or a Dell, HP, ASUS, Framework, or whatever you type) with an NVMe drive, an Intel network card and ordinary USB. Nothing needs to be installed in it.
+Inside, the machine reports itself as a ThinkPad X1 Carbon (or a Dell, HP, ASUS, Framework, or whatever you type) with an NVMe drive, an Intel network card and ordinary USB. Nothing needs to be installed in it. A new machine also starts its clock at zero and gets serial numbers and a network address of its own, so it does not show how long your Mac has been up or look like every other notvm.
 
 ## Getting started
 
@@ -47,9 +47,9 @@ Inside, the machine reports itself as a ThinkPad X1 Carbon (or a Dell, HP, ASUS,
 
 To try an installer image you already have, drop it on the window: notvm offers a throwaway machine that is deleted, disk and all, when it powers off.
 
-A disk from another program (most qcow2 and VMDK files, or a raw image) can be dropped on the window too: notvm copies it into a disk of its own. See [what is read and what is not](docs/command-line.md#disks-from-other-programs); it has been tried on hand-built images only.
+A disk from another program (qcow2, including zstd-compressed ones and backing files, VMDK, or a raw image) can be dropped on the window too: notvm copies it into a disk of its own. See [what is read and what is not](docs/command-line.md#disks-from-other-programs); it has been tried on hand-built images and one real Debian image, not yet on files from QEMU, VMware or VirtualBox.
 
-You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 ARM installer and licence.
+You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 ARM installer and licence: **How to Get Windows 11…**, on the welcome's last step and in **Get an Installer**, walks you through Microsoft's download page.
 
 **macOS machines** (new, and not yet proven): **Get an Installer** also fetches the newest macOS from Apple, about 17 GB. These run on Apple's Virtualization framework rather than notvm's own engine, so they have the shared folder, sound, microphone and network, but not notvm's snapshots, suspend, hardware names or USB passthrough. This path has not yet installed a macOS in testing.
 
@@ -75,7 +75,7 @@ An update is installed only if it is signed by the same developer as your copy, 
 <table>
 <tr>
 <td width="50%" valign="top"><b>Suspend it</b><br>Close a running machine and pick it up later with everything still open.</td>
-<td width="50%" valign="top"><b>Go back</b><br>Snapshot a disk before an update, duplicate a whole machine, keep one as a template, or export it as one <code>.notvm</code> file for another Mac.</td>
+<td width="50%" valign="top"><b>Go back</b><br>Snapshot a disk before an update, restore it safely, fork a machine (even a running one), keep one as a template, or export it as one <code>.notvm</code> file for another Mac.</td>
 </tr>
 <tr>
 <td valign="top"><b>Fill the screen</b><br><kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>↩</kbd> hands over the display and the whole keyboard, ⌘Tab included. <a href="docs/immersive.md">Immersive mode</a></td>
@@ -86,8 +86,20 @@ An update is installed only if it is signed by the same developer as your copy, 
 <td valign="top"><b>Try something risky</b><br>Run a throwaway copy that's gone when you shut it down.</td>
 </tr>
 <tr>
-<td valign="top"><b>Keep it in its place</b><br>Limit its network, or keep it on the efficiency cores while you work.</td>
+<td valign="top"><b>Keep it in its place</b><br>Limit its network, keep it on the efficiency cores, or confine its process with macOS's <a href="docs/sandbox.md">sandbox</a>.</td>
 <td valign="top"><b>Change its name</b><br>ThinkPad, Dell, HP, ASUS, Framework, or whatever you type.</td>
+</tr>
+<tr>
+<td valign="top"><b>Lock a disk</b><br>An <a href="docs/encryption.md">encrypted disk</a> (AES-256-XTS under a password) for a machine that holds something private.</td>
+<td valign="top"><b>Plug things in</b><br>A Mac USB device, a disk image as a USB drive or CD, hot-plugged while it runs; a game controller; a serial port.</td>
+</tr>
+<tr>
+<td valign="top"><b>Network machines together</b><br>A private network between machines, a host-only one, or no network at all.</td>
+<td valign="top"><b>Record it</b><br>Write the screen to an MP4, without sound, even with no window open.</td>
+</tr>
+<tr>
+<td valign="top"><b>Smooth on ProMotion</b><br>A Linux machine is told the refresh rate of the screen its window is on, up to 120 Hz.</td>
+<td valign="top"><b>More systems</b><br>Debian, Ubuntu, Fedora, NixOS, FreeBSD and OpenBSD have been booted, as well as Arch and Windows.</td>
 </tr>
 </table>
 
@@ -118,6 +130,8 @@ Compared with Apple's Virtualization.framework running the same Linux on the sam
 
 The last row is slower on purpose. notvm puts a write barrier after each flushed write so the machine's files survive if the Mac crashes.
 
+Since 0.8.0 the disk's commands run on their own threads, so a slow flush no longer stalls the network card and other devices. In a Linux guest, random 4 KiB reads with eight in flight went from 8–28,000 to about 95,000 a second, which is what this Mac's disk does. Those are notvm's own before and after, not a comparison with Apple's; [numbers and caveats](docs/benchmarks.md).
+
 <details>
 <summary>Compared with the Mac itself</summary>
 
@@ -141,11 +155,13 @@ The benchmarks are `run.py`, `host.py` and `net.py` in [scripts/bench](scripts/b
 
 ## What it can't do
 
-- **Hide completely.** Linux passes the usual checks (`systemd-detect-virt` says `none`), and `--stealth` hides more, with a desktop on an emulated USB display adapter, but timing is never quite like real hardware, and 3D is a virtual device that says so (`--stealth --gpu` allows both: a hidden machine whose one visible tell is a virtio-gpu adapter). More in [docs/stealth.md](docs/stealth.md).
+- **Hide completely.** Linux passes the usual checks (`systemd-detect-virt` says `none`). New machines hide the Mac's uptime and draw their own serial numbers and chipset IDs by default, and `--stealth` hides more, with a desktop on an emulated USB display adapter and a network of its own. Timing is never quite like real hardware, and 3D is a virtual device that says so (`--stealth --gpu` allows both: a hidden machine whose one visible tell is a virtio-gpu adapter). More in [docs/stealth.md](docs/stealth.md).
 - **Run x86.** ARM guests on Apple silicon only.
-- **Promise much about Windows yet.** Windows 11 installs with TPM and Secure Boot and runs to the desktop. Little beyond that has been tested.
+- **Promise much about Windows yet.** Windows 11 installs with TPM and Secure Boot and runs to the desktop. Little beyond that has been tested, and nothing new in 0.8.0 has been tried on it.
 - **Accelerate Windows graphics.** 3D (OpenGL and Vulkan, experimental, off by default) is for Linux only. Use it only with a machine you trust.
-- **Take over your built-in Wi-Fi or Bluetooth.** macOS doesn't allow it; the machine shares your Mac's connection. A USB Wi-Fi or Bluetooth stick can be handed to a machine, which then controls it itself.
+- **Take over your built-in Wi-Fi or Bluetooth.** macOS doesn't allow it; the machine shares your Mac's connection. A USB device can be handed to a machine, which then controls it itself: a real card reader has been tried, a Bluetooth stick has not. A device macOS already drives needs to be ejected first and notvm run with `sudo`.
+- **Use several monitors, or bridge to your network yet.** Both are [planned](docs/monitors-plan.md); the machine sits behind notvm's own NAT.
+- **Confine everything.** The sandbox around a machine's process covers machines without a window; the app's machines are not confined yet. [What it covers](docs/sandbox.md).
 
 ## Getting help
 
