@@ -99,7 +99,8 @@ fn create(new: &Path, size: Option<u64>, backing: Option<&Path>) -> io::Result<(
         return Err(io::Error::other("an encrypted disk is made with `notvm img create --encrypt`"));
     }
     match backing {
-        None => image::create(new, size.unwrap_or(usual), None),
+        // A machine of its own from the start: its serial numbers are drawn now and kept.
+        None => image::create(new, size.unwrap_or(usual), None).and_then(|()| crate::stealth::mark_new(new)),
         Some(under) => {
             if is_encrypted(under) {
                 return Err(io::Error::other("nothing can be put on top of an encrypted disk"));
@@ -122,7 +123,8 @@ fn create_encrypted(new: &Path, size: Option<u64>, passwords: &Passwords) -> io:
     snapshot::unused_state(new)?;
     let password = passwords.new_for(new)?.expect("an encrypted disk");
     let size = size.unwrap_or(HardwareProfile::default().disk_bytes);
-    encrypted::create(new, size, &password, passwords.rounds())
+    encrypted::create(new, size, &password, passwords.rounds())?;
+    crate::stealth::mark_new(new)
 }
 
 fn convert(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
@@ -334,6 +336,20 @@ pub fn command(args: &[String]) -> ! {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_disk_made_here_gets_its_own_identity_and_one_on_another_does_not() {
+        let dir = std::env::temp_dir().join(format!("notvm-img-id-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (plain, over) = (dir.join("a.ndisk"), dir.join("b.ndisk"));
+        create(&plain, Some(1 << 20), None).unwrap();
+        let text = fs::read_to_string(dir.join("a.ndisk.identity")).unwrap();
+        assert!(matches!(crate::stealth::parse(&text), Some((_, true))));
+        create(&over, Some(1 << 20), Some(&plain)).unwrap();
+        // It carries what is underneath it, which is the same machine, so it has the same identity.
+        assert_eq!(fs::read(dir.join("b.ndisk.identity")).unwrap(), fs::read(dir.join("a.ndisk.identity")).unwrap());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn another_machines_tpm_is_left_alone() {

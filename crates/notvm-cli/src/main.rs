@@ -158,6 +158,9 @@ struct Args {
     profile: notvm_core::smbios::HardwareProfile,
     /// With `--stealth`, what this machine's serial numbers and network are drawn from.
     stealth: Option<u64>,
+    /// What a machine is shown that is its own without `--stealth`: made after the hidden hardware became the default
+    /// (see `stealth::identity`). Always there with `--stealth`.
+    own: Option<stealth::Own>,
     /// A port on 127.0.0.1 for GDB's remote protocol, and whether the processors wait for it before they start.
     gdb: Option<gdb::At>,
     gdb_wait: bool,
@@ -493,19 +496,21 @@ fn parse_args(arguments: Vec<String>) -> Args {
         guest_layout: notvm_display::Layout::default(),
         profile: notvm_core::smbios::HardwareProfile::default(),
         stealth: None,
+        own: None,
         gdb: None,
         gdb_wait: false,
         sandbox: None,
     };
     // Known before the rest is read, so that what `--profile` and `--mac` say goes over the machine's own identity.
-    if arguments.iter().any(|a| a == "--stealth") {
-        let disk = arguments.iter().rposition(|a| a == "--disk").and_then(|at| arguments.get(at + 1));
-        let seed = stealth::seed(disk.map(std::path::Path::new)).unwrap_or_else(|e| {
-            eprintln!("notvm: cannot keep this machine's identity: {e}");
-            std::process::exit(1)
-        });
-        a.profile.personalize(seed);
-        a.stealth = Some(seed);
+    let stealthy = arguments.iter().any(|a| a == "--stealth");
+    let disk = arguments.iter().rposition(|a| a == "--disk").and_then(|at| arguments.get(at + 1));
+    a.own = stealth::identity(disk.map(std::path::Path::new), stealthy).unwrap_or_else(|e| {
+        eprintln!("notvm: cannot keep this machine's identity: {e}");
+        std::process::exit(1)
+    });
+    if let Some(own) = a.own {
+        a.profile.personalize(own.seed);
+        a.stealth = stealthy.then_some(own.seed);
     }
     let mut it = arguments.into_iter();
     while let Some(k) = it.next() {
@@ -1115,7 +1120,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         host.add(boot::PCIE_NVME2_DEV as u8, Box::new(nvme));
     }
-    if args.stealth.is_some() {
+    if args.own.is_some_and(|own| own.chipset) {
         host.add(0, Box::new(Quiet::host_bridge()));
         // Where Intel has it, and where the card this leaves out would be. With `--gpu` the guest has an adapter
         // that works, and a second one that does nothing would be one more thing to explain.
@@ -1230,7 +1235,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.tablet {
             xhci.use_tablet();
         }
-        if args.stealth.is_some() {
+        if args.own.is_some_and(|own| own.chipset) {
             // The part this one mimics by default is what VirtualBox and VMware present.
             xhci.config().set_ids(0x8086, 0x51ed, 0x17aa, 0x2315);
         }
@@ -1253,7 +1258,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.audio {
         let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_AUDIO_SPI, level));
         let mut audio = Hda::new(ram.clone(), line, args.microphone);
-        if args.stealth.is_some() {
+        if args.own.is_some_and(|own| own.chipset) {
             // The default is QEMU's.
             audio.config().set_ids(0x8086, 0x51ca, 0x17aa, 0x2315);
         }
@@ -1375,8 +1380,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("notvm: a debugger can connect to {at}{waiting}\r");
     }
     let how = match saved {
-        // A hidden machine's counter says nothing about how long the Mac has been up.
-        None => Boot::Fresh { entry: entry.0, x0: entry.1, counter_from_zero: args.stealth.is_some() },
+        // The counter says nothing about how long the Mac has been up: it starts at zero, as a machine's does.
+        None => Boot::Fresh { entry: entry.0, x0: entry.1, counter_from_zero: true },
         Some(saved) => {
             let path = suspend::file_of(disk.expect("a saved state belongs to a disk"));
             // Devices stay quiet until the interrupt controller has been put back.

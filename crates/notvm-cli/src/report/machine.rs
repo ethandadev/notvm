@@ -102,7 +102,7 @@ pub fn resolve(argument: &str, machines: &[Listed]) -> Result<Subject, String> {
 fn seed_of(disk: &Path) -> Option<u64> {
     let mut file = OsString::from(disk);
     file.push(".identity");
-    u64::from_str_radix(std::fs::read_to_string(file).ok()?.trim(), 16).ok()
+    crate::stealth::parse(&std::fs::read_to_string(file).ok()?).map(|(seed, _)| seed)
 }
 
 /// The serial numbers and addresses a hardware profile gives, as `--profile` reads it.
@@ -146,7 +146,7 @@ fn uuid_forms(mut bytes: [u8; 16]) -> [String; 2] {
 fn made_up(subject: &Subject, library: &Path) -> MadeUp {
     let mut made = MadeUp { macs: vec![notvm_net::nat::GW_MAC], serials: Vec::new() };
     let mut profiles = vec![HardwareProfile::default()];
-    if let Some(seed) = subject.disguised().then(|| subject.disk().and_then(seed_of)).flatten() {
+    if let Some(seed) = subject.disk().and_then(seed_of) {
         let mut own = HardwareProfile::default();
         own.personalize(seed);
         profiles.push(own);
