@@ -4,9 +4,10 @@
 # (default ~/notvm-lab); nothing there is ever committed. See docs/lab-vm.md.
 #
 #   scripts/lab-vm.sh create                      download, build and set up the machine, then keep a pristine copy
-#   scripts/lab-vm.sh start [--gpu|--3d|--vulkan] [--stealth] [--helper] [--printing] [--usb vendor:product] [--cpus N] [--mem MiB]
+#   scripts/lab-vm.sh start [--gpu|--3d|--vulkan] [--stealth] [--helper] [--printing] [--usb vendor:product] [--bridge iface] [--cpus N] [--mem MiB]
 #   scripts/lab-vm.sh ssh [command...]            a shell in the guest, or one command
 #   scripts/lab-vm.sh shot <file.png>             a picture of the guest's screen
+#   scripts/lab-vm.sh bridge-ip                   with start --bridge: find the guest's address on the LAN (ssh port 22 there)
 #   scripts/lab-vm.sh status | stop | reset
 #   scripts/lab-vm.sh provision | snapshot        install the packages again in a running machine; make it the pristine copy
 #
@@ -29,19 +30,66 @@ LOG=$LAB/lab.log
 KEY=$LAB/key
 KNOWN=$LAB/known_hosts
 PROFILE=$LAB/lab.profile
+# Present while the machine runs bridged (--bridge): notvm then runs under sudo, vmnet needing root.
+BRIDGED=$LAB/lab.bridged
+BRIDGE=
 
 die() { echo "lab-vm: $*" >&2; exit 1; }
 
 SSH_OPTS=(-i "$KEY" -p "$PORT" -o IdentitiesOnly=yes -o UserKnownHostsFile="$KNOWN" -o StrictHostKeyChecking=no
   -o LogLevel=ERROR -o ConnectTimeout=3 -o ServerAliveInterval=15)
-ssh_base() { ssh "${SSH_OPTS[@]}" lab@127.0.0.1 "$@"; }
+# Where ssh goes: the forwarded port, or for a bridged machine the address it was given on the LAN (cached by bridge-ip).
+ssh_base() {
+  if [ -f "$BRIDGED" ] && [ -s "$LAB/bridge.ip" ]; then
+    # SSH_OPTS is (-i key -p port ...): the same, with port 22 of the guest's own address
+    local opts=("${SSH_OPTS[@]}")
+    opts[3]=22
+    ssh "${opts[@]}" lab@"$(cat "$LAB/bridge.ip")" "$@"
+  else
+    ssh "${SSH_OPTS[@]}" lab@127.0.0.1 "$@"
+  fi
+}
+
+# The address the router gave the bridged guest: found by its MAC (which notvm prints) in the Mac's ARP table, after
+# asking every address of the Mac's /24 on that interface, which makes the Mac look up each one.
+bridge_ip() {
+  local mac want ip base interface
+  interface=$(sed -n 's/.*the guest is on \([^ ]*\) with the MAC.*/\1/p' "$LOG" | tail -1)
+  mac=$(sed -n 's/.*the guest is on [^ ]* with the MAC \([0-9a-f:]*\).*/\1/p' "$LOG" | tail -1)
+  [ -n "$mac" ] || return 1
+  # arp prints each byte without a leading zero
+  want=$(echo "$mac" | awk -F: '{for (i = 1; i <= NF; i++) { sub(/^0/, "", $i); printf "%s%s", $i, (i < NF ? ":" : "") }}')
+  find_in_arp() { arp -an | awk -v w="$want" '{ gsub(/[()]/, "", $2); if ($4 == w) print $2 }' | head -1; }
+  ip=$(find_in_arp)
+  if [ -z "$ip" ]; then
+    base=$(ifconfig "$interface" 2>/dev/null | awk '/inet / && /netmask 0xffffff00/ { n = split($2, o, "."); print o[1] "." o[2] "." o[3] }' | head -1)
+    if [ -n "$base" ]; then
+      seq 1 254 | xargs -P 32 -I{} ping -c 1 -t 1 "$base.{}" >/dev/null 2>&1 || true
+      ip=$(find_in_arp)
+    fi
+  fi
+  [ -n "$ip" ] || return 1
+  echo "$ip" >"$LAB/bridge.ip"
+  echo "$ip"
+}
+
+wait_bridge_ip() { # seconds
+  local end=$((SECONDS + $1)) ip
+  while [ $SECONDS -lt "$end" ]; do
+    if ip=$(bridge_ip) && ssh_base true 2>/dev/null; then echo "guest at $ip"; return 0; fi
+    running_pid >/dev/null || return 1
+    sleep 5
+  done
+  return 1
+}
 
 # The pid of the machine this script started, if it is still running.
 running_pid() {
   [ -f "$PIDFILE" ] || return 1
   local pid
   pid=$(cat "$PIDFILE")
-  if kill -0 "$pid" 2>/dev/null && ps -p "$pid" -o command= | grep -q "notvm"; then
+  # A machine run with sudo is root's: kill -0 is refused for it, ps is not.
+  if { kill -0 "$pid" 2>/dev/null || [ -f "$BRIDGED" ]; } && ps -p "$pid" -o command= 2>/dev/null | grep -q "notvm"; then
     echo "$pid"
   else
     rm -f "$PIDFILE"
@@ -65,7 +113,20 @@ launch() { # extra notvm options... ; the environment carries NOTVM_3D and the l
   if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then die "port $PORT is in use (another machine?); set LAB_SSH_PORT"; fi
   : >"$LOG"
   rm -f "$KNOWN"
-  nohup "$NOTVM" --firmware "$FIRMWARE" --disk "$DISK" --cpus "$CPUS" --mem "$MEM" --forward "$PORT:22" \
+  # A bridged guest has an address of its own on the LAN, so there is nothing to forward (notvm refuses --forward
+  # with --bridge), and vmnet wants root: sudo asks for the password here, in the foreground, before the machine goes
+  # to the background.
+  local forward=(--forward "$PORT:22") runas=()
+  if [ -n "$BRIDGE" ]; then
+    forward=()
+    runas=(sudo)
+    sudo -v || die "--bridge needs sudo (vmnet wants root)"
+    : >"$BRIDGED"
+  else
+    rm -f "$BRIDGED"
+  fi
+  nohup ${runas[@]+"${runas[@]}"} "$NOTVM" --firmware "$FIRMWARE" --disk "$DISK" --cpus "$CPUS" --mem "$MEM" \
+    ${forward[@]+"${forward[@]}"} \
     --serial-socket "$LAB/serial.sock" --no-serial-console --no-audio --profile "$PROFILE" "$@" </dev/null >>"$LOG" 2>&1 &
   echo $! >"$PIDFILE"
 }
@@ -74,6 +135,7 @@ cmd_start() {
   CPUS=${LAB_CPUS:-4}
   MEM=${LAB_MEM:-4096}
   local extra=() mode=none
+  BRIDGE=
   while [ $# -gt 0 ]; do
     case $1 in
       --gpu) mode=gpu ;;
@@ -82,6 +144,7 @@ cmd_start() {
       --stealth) extra+=(--stealth) ;;
       --helper | --printing) extra+=("$1") ;;
       --usb) extra+=(--usb "$2"); shift ;;
+      --bridge) [ $# -ge 2 ] || die "start: --bridge needs an interface (en0)"; BRIDGE=$2; extra+=(--bridge "$2"); shift ;;
       --cpus) CPUS=$2; shift ;;
       --mem) MEM=$2; shift ;;
       *) die "start: unknown option $1" ;;
@@ -109,6 +172,24 @@ cmd_start() {
   fi
   local t0=$SECONDS
   launch ${extra[@]+"${extra[@]}"}
+  if [ -n "$BRIDGE" ]; then
+    # No ssh on 127.0.0.1: wait for vmnet to say yes or no, then for the guest to turn up on the LAN.
+    local end=$((SECONDS + 60))
+    while [ $SECONDS -lt "$end" ] && ! grep -q "the guest is on" "$LOG" && running_pid >/dev/null; do sleep 1; done
+    if ! grep -q "the guest is on" "$LOG"; then
+      tail -20 "$LOG" >&2
+      rm -f "$BRIDGED"
+      die "the bridge did not start (see $LOG)"
+    fi
+    grep -E "bridged to|the guest is on" "$LOG"
+    echo "booting; finding it on the LAN (up to 4 minutes)..."
+    if wait_bridge_ip 240; then
+      echo "up in $((SECONDS - t0)) s (pid $(cat "$PIDFILE"), bridged to $BRIDGE); ssh: $0 ssh"
+    else
+      die "the guest did not show up on the LAN; try '$0 bridge-ip' later, and look at its lease on the router (log: $LOG)"
+    fi
+    return 0
+  fi
   if wait_ssh 240; then
     echo "up in $((SECONDS - t0)) s (pid $(cat "$PIDFILE"), mode $mode); ssh: $0 ssh"
   else
@@ -120,12 +201,20 @@ cmd_start() {
 cmd_stop() {
   local pid
   pid=$(running_pid) || { echo "not running"; return 0; }
-  "$NOTVM" ctl "$DISK" shutdown >/dev/null 2>&1 || true
-  for _ in $(seq 1 40); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  if kill -0 "$pid" 2>/dev/null; then
-    "$NOTVM" ctl "$DISK" stop >/dev/null 2>&1 || true
+  # A bridged machine runs as root (see launch): so do the requests and the kill that reach it.
+  local as=()
+  [ -f "$BRIDGED" ] && as=(sudo)
+  ${as[@]+"${as[@]}"} "$NOTVM" ctl "$DISK" shutdown >/dev/null 2>&1 || true
+  for _ in $(seq 1 40); do ps -p "$pid" >/dev/null 2>&1 || break; sleep 1; done
+  if ps -p "$pid" >/dev/null 2>&1; then
+    ${as[@]+"${as[@]}"} "$NOTVM" ctl "$DISK" stop >/dev/null 2>&1 || true
     sleep 2
-    kill -0 "$pid" 2>/dev/null && kill "$pid"
+    ps -p "$pid" >/dev/null 2>&1 && ${as[@]+"${as[@]}"} kill "$pid"
+  fi
+  # What the machine wrote as root is the user's again, for the next start without --bridge.
+  if [ -f "$BRIDGED" ]; then
+    sudo chown "$(id -un)" "$DISK" "$DISK".* 2>/dev/null || true
+    rm -f "$BRIDGED" "$LAB/bridge.ip"
   fi
   rm -f "$PIDFILE"
   echo "stopped"
@@ -134,8 +223,13 @@ cmd_stop() {
 cmd_status() {
   local pid
   if pid=$(running_pid); then
-    echo "running, pid $pid, ssh port $PORT"
-    "$NOTVM" ctl "$DISK" status 2>&1 | head -5 || true
+    if [ -f "$BRIDGED" ]; then
+      echo "running, pid $pid, bridged: ssh to $(cat "$LAB/bridge.ip" 2>/dev/null || echo '(address not found yet: bridge-ip)')"
+      sudo "$NOTVM" ctl "$DISK" status 2>&1 | head -5 || true
+    else
+      echo "running, pid $pid, ssh port $PORT"
+      "$NOTVM" ctl "$DISK" status 2>&1 | head -5 || true
+    fi
     if ssh_base true 2>/dev/null; then echo "ssh: answers"; else echo "ssh: does not answer (yet)"; fi
   else
     echo "not running"
@@ -360,12 +454,13 @@ cmd_create() {
 case ${1:-} in
   create) shift; cmd_create "$@" ;;
   start) shift; cmd_start "$@" ;;
-  ssh) shift; [ -f "$KEY" ] || die "run '$0 create' first"; if [ $# -eq 0 ]; then ssh "${SSH_OPTS[@]}" -t lab@127.0.0.1; else ssh_base "$@"; fi ;;
-  shot) shift; [ $# -eq 1 ] || die "usage: shot <file.png>"; "$NOTVM" ctl "$DISK" screenshot "$1" ;;
+  ssh) shift; [ -f "$KEY" ] || die "run '$0 create' first"; if [ $# -eq 0 ]; then ssh_base -t; else ssh_base "$@"; fi ;;
+  bridge-ip) [ -f "$BRIDGED" ] || die "the machine was not started with --bridge"; bridge_ip ;;
+  shot) shift; [ $# -eq 1 ] || die "usage: shot <file.png>"; if [ -f "$BRIDGED" ]; then sudo "$NOTVM" ctl "$DISK" screenshot "$1"; else "$NOTVM" ctl "$DISK" screenshot "$1"; fi ;;
   provision) ssh_base true && provision ;;
   snapshot) cmd_snapshot ;;
   stop) cmd_stop ;;
   status) cmd_status ;;
   reset) cmd_reset ;;
-  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
