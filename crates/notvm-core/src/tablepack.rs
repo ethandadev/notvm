@@ -116,7 +116,11 @@ mod tests {
     #[test]
     fn the_default_machines_tables_never_change() {
         assert_eq!(fnv(&pack()), 6709382157708936124, "default pack changed");
-        assert_eq!(fnv(&build(&acpi::tables(4, true), &HardwareProfile::default(), BASE)), 4269334214632386414, "with a TPM");
+        assert_eq!(
+            fnv(&build(&acpi::tables(4, true), &HardwareProfile::default(), BASE)),
+            4269334214632386414,
+            "with a TPM"
+        );
     }
 
     #[test]

@@ -34,7 +34,7 @@ pub enum Serials {
 #[derive(Debug)]
 pub struct Battery {
     pub manufacturer: &'static str,
-    pub model: &'static str,
+    pub serial: &'static str,
     pub technology: &'static str,
     /// Design and last full capacity in mWh, as `_BIF` reports them. They must be what `dsdt` carries.
     pub design_mwh: u32,
@@ -102,7 +102,7 @@ pub static ALL: [Laptop; 3] = [
         acpi_oem_table_id: b"SURFACE ",
         battery: Battery {
             manufacturer: "Microsoft",
-            model: "0001",
+            serial: "0001",
             technology: "Li-ion",
             design_mwh: 54000,
             full_mwh: 52380,
@@ -135,7 +135,7 @@ pub static ALL: [Laptop; 3] = [
         acpi_oem_table_id: b"TP-N42  ",
         battery: Battery {
             manufacturer: "LGC",
-            model: "0001",
+            serial: "0001",
             technology: "Li-ion",
             design_mwh: 58000,
             full_mwh: 56260,
@@ -168,7 +168,7 @@ pub static ALL: [Laptop; 3] = [
         acpi_oem_table_id: b"XPS9345 ",
         battery: Battery {
             manufacturer: "DELL",
-            model: "0001",
+            serial: "0001",
             technology: "Li-ion",
             design_mwh: 55000,
             full_mwh: 53350,
@@ -237,6 +237,9 @@ impl HardwareProfile {
         self.memory_form = 0x0b;
         self.memory_mhz = l.memory_mhz;
         self.memory_mv = 1050;
+        // Soldered: no socket to upgrade, and a notebook has no height in rack units.
+        self.cpu_upgrade = 0x06;
+        self.chassis_height = 0;
         // Not any maker's part number: nothing public gives the chips a laptop of these has.
         self.dimm_manufacturer = "Not Specified".into();
         self.dimm_part = "Not Specified".into();
@@ -317,7 +320,7 @@ mod tests {
             assert_eq!(std::str::from_utf8(l.acpi_oem_id).unwrap().trim(), key, "{}", l.id);
             assert_eq!(l.bios_vendor, l.maker, "{}", l.id);
             assert!(l.board_product.contains(l.product_name) || l.product_name.contains(l.board_product), "{}", l.id);
-            assert!(l.battery.manufacturer.len() >= 3 && l.battery.model.len() >= 3, "{}", l.id);
+            assert!(l.battery.manufacturer.len() >= 3 && l.battery.serial.len() >= 3, "{}", l.id);
             // A battery of 40 to 75 Wh that holds somewhat less than it was made for, as a used one does.
             let b = &l.battery;
             assert!((40_000..=75_000).contains(&b.design_mwh), "{}", l.id);
@@ -328,7 +331,11 @@ mod tests {
                 // Lenovo's own pattern: the machine type in the SKU, the name in family and version.
                 assert!(l.sku.ends_with(l.product_version) && l.family == l.product_version, "{}", l.id);
                 assert_eq!(&l.acpi_oem_table_id[..3], b"TP-", "{}", l.id);
-                assert!(l.bios_version.starts_with(&std::str::from_utf8(&l.acpi_oem_table_id[3..6]).unwrap()), "{}", l.id);
+                assert!(
+                    l.bios_version.starts_with(std::str::from_utf8(&l.acpi_oem_table_id[3..6]).unwrap()),
+                    "{}",
+                    l.id
+                );
             }
         }
     }
@@ -339,12 +346,13 @@ mod tests {
         for l in &ALL {
             let find = |needle: &[u8]| l.dsdt.windows(needle.len()).any(|w| w == needle);
             let b = &l.battery;
-            for s in [b.manufacturer, b.model, b.technology] {
+            for s in ["BAT0", b.serial, b.manufacturer, b.technology] {
                 assert!(find(format!("{s}\0").as_bytes()), "{}: {s} is not in its DSDT", l.id);
             }
             // The numbers follow the macro's order: a word is 0x0b, a dword 0x0c, preceded by the opcode.
             let dword = |v: u32| [&[0x0c][..], &v.to_le_bytes()].concat();
-            let word_or_dword = |v: u32| if v <= 0xffff { [&[0x0b][..], &(v as u16).to_le_bytes()].concat() } else { dword(v) };
+            let word_or_dword =
+                |v: u32| if v <= 0xffff { [&[0x0b][..], &(v as u16).to_le_bytes()].concat() } else { dword(v) };
             assert!(find(&word_or_dword(b.design_mwh)), "{}", l.id);
             assert!(find(&word_or_dword(b.full_mwh)), "{}", l.id);
             assert_eq!(&l.dsdt[..4], b"DSDT");
@@ -406,6 +414,7 @@ mod tests {
             let t = &table[i..];
             assert_eq!(u16::from_le_bytes([t[0x14], t[0x15]]), l.cpu_max_mhz);
             assert_eq!(t[0x23] as u32, l.default_cpus);
+            assert_eq!(t[0x19], 0x06, "no socket: the processor is soldered");
         }
     }
 
@@ -471,6 +480,22 @@ mod tests {
             }
             let dsdt = tables.iter().find(|t| t.starts_with(b"DSDT")).unwrap();
             assert_eq!(&dsdt[36..], &l.dsdt[36..]);
+        }
+    }
+
+    /// The app shows these names on the laptop's card and offers these sizes; they are written out again in Swift, so
+    /// the two must not drift.
+    #[test]
+    fn the_app_lists_the_same_laptops() {
+        let swift = include_str!("../../../app/Sources/Notvm/Identity.swift");
+        for l in &ALL {
+            let mut wanted = vec![l.id, l.maker, l.product_name, l.family, l.board_product, l.bios_vendor];
+            wanted.extend([l.bios_version, l.bios_date]);
+            for w in wanted {
+                assert!(swift.contains(&format!("\"{w}\"")), "{}: {w:?} is not in Identity.swift", l.id);
+            }
+            let sizes = format!("cpus: {}, memoryGB: {}", l.default_cpus, l.default_mem_mib >> 10);
+            assert!(swift.contains(&sizes), "{}: {sizes}", l.id);
         }
     }
 

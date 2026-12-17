@@ -1177,7 +1177,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     bus.add(
         boot::BATTERY_BASE,
         0x1000,
-        Arc::new(Mutex::new(notvm_devices::battery::Battery::of_host(args.cpus as u32))),
+        Arc::new(Mutex::new({
+            let battery = notvm_devices::battery::Battery::of_host(args.cpus as u32);
+            match args.profile.laptop {
+                Some(laptop) => battery.with_full(laptop.battery.full_mwh),
+                None => battery,
+            }
+        })),
     );
 
     if args.firmware.is_some() {
@@ -1481,7 +1487,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         match args.profile.laptop {
             Some(laptop) => machine.midr(laptop.midr),
             None => {
-                eprintln!("notvm: --midr profile needs a laptop profile (preset = ... in a --profile file); keeping Apple's");
+                eprintln!(
+                    "notvm: --midr profile needs a laptop profile (preset = ... in a --profile file); keeping Apple's"
+                );
                 machine
             }
         }

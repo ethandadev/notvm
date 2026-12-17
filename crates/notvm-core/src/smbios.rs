@@ -39,6 +39,9 @@ pub struct HardwareProfile {
     pub memory_form: u8,
     pub memory_mhz: u16,
     pub memory_mv: u16,
+    /// Type 4's upgrade (socket) byte and type 3's height in U, which a laptop of any kind leaves at "none" and 0.
+    pub cpu_upgrade: u8,
+    pub chassis_height: u8,
     /// The Arm laptop this machine passes for, if one was chosen (see [`crate::laptops`]). What a machine with none
     /// reports is exactly what it was before profiles existed.
     pub laptop: Option<&'static crate::laptops::Laptop>,
@@ -82,6 +85,8 @@ impl Default for HardwareProfile {
             memory_form: 0x0d,
             memory_mhz: 4266,
             memory_mv: 1100,
+            cpu_upgrade: 0x2b,
+            chassis_height: 1,
             laptop: None,
             seed: None,
         }
@@ -272,12 +277,8 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
 
     // Type 1: system information. A string a profile leaves empty is "not specified": index 0, no string.
     let mut st = Strings::default();
-    let mut b = vec![
-        st.of(&p.system_manufacturer),
-        st.of(&p.product_name),
-        st.of(&p.product_version),
-        st.of(&p.serial_number),
-    ];
+    let mut b =
+        vec![st.of(&p.system_manufacturer), st.of(&p.product_name), st.of(&p.product_version), st.of(&p.serial_number)];
     b.extend_from_slice(&p.uuid);
     b.push(0x06); // wake-up type: power switch
     b.extend_from_slice(&[st.of(&p.sku), st.of(&p.family)]);
@@ -297,7 +298,7 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
     // Type 3: chassis (notebook).
     let mut body = vec![1, 0x0a, 2, 3, 0, 0x03, 0x03, 0x03, 0x02];
     body.extend_from_slice(&u32le(0)); // OEM-defined
-    body.push(1); // height
+    body.push(p.chassis_height); // height
     body.push(1); // power cords
     body.push(0); // contained elements
     body.push(0); // contained record length
@@ -314,7 +315,7 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
     body.extend_from_slice(&u16le(p.cpu_max_mhz));
     body.extend_from_slice(&u16le(p.cpu_max_mhz));
     body.push(0x41); // status: populated, enabled
-    body.push(0x2b); // upgrade: unknown
+    body.push(p.cpu_upgrade); // upgrade: 0x2b (a socket) unless a profile says none
     body.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff]); // cache handles unused
     body.push(0); // serial
     body.push(0); // asset
@@ -345,7 +346,7 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
     body.extend_from_slice(&u16le(0xfffe));
     body.extend_from_slice(&u16le(64)); // total width
     body.extend_from_slice(&u16le(64)); // data width
-    // Size in MB; from 32 GB the field says "see the extended size" (SMBIOS 7.18.5).
+                                        // Size in MB; from 32 GB the field says "see the extended size" (SMBIOS 7.18.5).
     let megabytes = p.ram_bytes >> 20;
     body.extend_from_slice(&u16le(if megabytes < 0x7fff { megabytes as u16 } else { 0x7fff }));
     body.push(p.memory_form); // SODIMM unless a profile has it soldered

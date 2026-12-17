@@ -6,7 +6,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Capacity the guest is told a full battery holds, in mWh. Matches `_BIF` in the DSDT.
+/// Capacity the guest is told a full battery holds. Matches `_BIF` in the DSDT, which a laptop profile has its own of
+/// (`Battery::with_full`).
 const FULL: u32 = 47820;
 
 /// ACPI `_BST` state bits.
@@ -88,9 +89,15 @@ fn used() -> Duration {
     of(usage.ru_utime) + of(usage.ru_stime)
 }
 
-pub struct Battery(Arc<Mutex<(Power, Cooling)>>);
+pub struct Battery(Arc<Mutex<(Power, Cooling)>>, u32);
 
 impl Battery {
+    /// The same battery with the last full capacity of a laptop profile's DSDT, so that a full Mac battery reads full.
+    pub fn with_full(mut self, full: u32) -> Battery {
+        self.1 = full;
+        self
+    }
+
     /// A battery that follows the host's, looked at every ten seconds, and sensors that follow the load on a
     /// machine of `cpus` processors.
     pub fn of_host(cpus: u32) -> Battery {
@@ -112,18 +119,18 @@ impl Battery {
                 }
             }
         });
-        Battery(state)
+        Battery(state, FULL)
     }
 }
 
 /// The registers, one 32-bit word each: adapter, state, remaining mWh, rate mW, millivolts, battery present,
 /// temperature in tenths of a kelvin, fan speed.
-fn register(p: Power, index: u64) -> u32 {
+fn register(p: Power, index: u64, full: u32) -> u32 {
     match index {
         0 => p.on_ac as u32,
         1 if p.charging => CHARGING,
         1 if !p.on_ac => DISCHARGING,
-        2 => FULL * p.percent.min(100) / 100,
+        2 => full * p.percent.min(100) / 100,
         3 => 0xffff_ffff, // unknown
         4 => 12300,
         5 => p.present as u32,
@@ -137,7 +144,7 @@ impl Device for Battery {
         match off / 4 {
             6 => (2732.0 + cooling.celsius * 10.0) as u64,
             7 => cooling.fan_rpm.into(),
-            index => register(power, index).into(),
+            index => register(power, index, self.1).into(),
         }
     }
 
@@ -181,7 +188,8 @@ mod tests {
     #[test]
     fn registers_follow_the_state() {
         let p = Power { on_ac: false, present: true, percent: 50, charging: false };
-        assert_eq!([0, 1, 2, 5].map(|i| register(p, i)), [0, DISCHARGING, FULL / 2, 1]);
-        assert_eq!(register(Power::default(), 1), 0);
+        assert_eq!([0, 1, 2, 5].map(|i| register(p, i, FULL)), [0, DISCHARGING, FULL / 2, 1]);
+        assert_eq!(register(p, 2, 53350), 26675);
+        assert_eq!(register(Power::default(), 1, FULL), 0);
     }
 }

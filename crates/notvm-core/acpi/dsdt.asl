@@ -8,7 +8,7 @@
 #define BAT_DESIGN 54000
 #define BAT_FULL 52380
 #define BAT_MV 11520
-#define BAT_MODEL "0001"
+#define BAT_SERIAL "0001"
 #define BAT_TYPE "Li-ion"
 #define BAT_MAKER "Microsoft"
 #endif
@@ -16,7 +16,7 @@
 #define BAT_DESIGN 58000
 #define BAT_FULL 56260
 #define BAT_MV 11520
-#define BAT_MODEL "0001"
+#define BAT_SERIAL "0001"
 #define BAT_TYPE "Li-ion"
 #define BAT_MAKER "LGC"
 #endif
@@ -24,7 +24,7 @@
 #define BAT_DESIGN 55000
 #define BAT_FULL 53350
 #define BAT_MV 11520
-#define BAT_MODEL "0001"
+#define BAT_SERIAL "0001"
 #define BAT_TYPE "Li-ion"
 #define BAT_MAKER "DELL"
 #endif
@@ -32,7 +32,7 @@
 #define BAT_DESIGN 49500
 #define BAT_FULL 47820
 #define BAT_MV 11520
-#define BAT_MODEL "0001"
+#define BAT_SERIAL "0001"
 #define BAT_TYPE "Li-ion"
 #define BAT_MAKER "LGC"
 #endif
@@ -108,7 +108,7 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
             {
                 Return (Package ()
                 {
-                    One, BAT_DESIGN, BAT_FULL, One, BAT_MV, 2475, 990, 100, 50, "BAT0", BAT_MODEL, BAT_TYPE, BAT_MAKER
+                    One, BAT_DESIGN, BAT_FULL, One, BAT_MV, 2475, 990, 100, 50, "BAT0", BAT_SERIAL, BAT_TYPE, BAT_MAKER
                 })
             }
             Method (_BST, 0, Serialized)
