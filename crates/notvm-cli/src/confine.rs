@@ -20,6 +20,8 @@ pub fn decide(args: &Args) -> Result<(), String> {
     let untried = [
         (args.window, "--window"),
         (args.camera, "--camera"),
+        // vmnet's connection to the system is made before the sandbox, and what it needs afterwards is not known.
+        (args.bridge.is_some(), "--bridge"),
         (args.microphone, "--microphone"),
         (std::env::var_os("NOTVM_VULKAN").is_some(), "NOTVM_VULKAN"),
     ];
@@ -171,6 +173,9 @@ mod tests {
             assert!(why.contains(option) && why.contains("--sandbox"), "{why}");
         }
         assert!(decide(&args(&["--helper", "--printing"])).is_ok());
+        let why = decide(&args(&["--bridge", "en0"])).unwrap_err();
+        assert!(why.contains("--bridge") && why.contains("--sandbox"), "{why}");
+        assert!(decide(&args(&["--sandbox", "--bridge", "en0"])).is_ok());
         assert!(decide(&args(&["--no-sandbox", "--camera"])).unwrap_err().is_empty());
         // Asked for, it is on whatever has not been tried.
         assert!(decide(&args(&["--sandbox", "--camera"])).is_ok());

@@ -1,3 +1,4 @@
+pub mod bridge;
 pub mod dav;
 pub mod helper;
 mod limit;

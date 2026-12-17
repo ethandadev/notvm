@@ -12,6 +12,7 @@
 //! A host-only network ([`Nat::host_only`]) has nothing beyond the gateway: no address out in the world over either
 //! IP, and no names, a name question being a way out. The gateway still reaches what of the Mac it was given leave
 //! for, and forwarded ports still lead in.
+use crate::bridge::Link;
 use crate::dav::Dav;
 use crate::helper::{self, Helper};
 use crate::limit::Limit;
@@ -129,7 +130,9 @@ struct Inner {
     /// Set for a network with nothing beyond the gateway.
     host_only: OnceLock<()>,
     /// The network of machines the guest is on, in place of all the above.
-    switch: OnceLock<VSwitch>,
+    switch: OnceLock<Box<dyn Wire>>,
+    /// Set when the wire is a bridge to the Mac's own network (see [`Nat::bridge`]).
+    bridged: OnceLock<()>,
     /// How many pings are being waited for.
     pings: AtomicUsize,
     /// The most flows of each kind at once.
@@ -194,6 +197,41 @@ impl Drop for Ping {
 /// Start a thread, or say that it could not be, as a machine out of them cannot be allowed to stop the monitor.
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> bool {
     std::thread::Builder::new().name(name.into()).spawn(work).is_ok()
+}
+
+/// Where the guest's frames go when they are not handled here: to other machines, or to the Mac's network.
+trait Wire: Send + Sync {
+    fn send(&self, frame: &[u8]);
+}
+
+impl Wire for VSwitch {
+    fn send(&self, frame: &[u8]) {
+        VSwitch::send(self, frame);
+    }
+}
+
+impl Wire for Arc<dyn Link> {
+    fn send(&self, frame: &[u8]) {
+        Link::send(&**self, frame);
+    }
+}
+
+/// One frame that comes in from the wire: take it if it is for the guest or for everyone, as an adapter does, and say
+/// whether the guest is still there to take more.
+fn from_wire(inner: &std::sync::Weak<Inner>, frame: &[u8]) -> bool {
+    let Some(inner) = inner.upgrade() else { return false };
+    let nat = Nat(inner);
+    if frame.len() < 14 {
+        return true;
+    }
+    let own = *nat.0.guest_mac.lock().unwrap();
+    if frame[0] & 1 == 0 && frame[..6] != own {
+        return true;
+    }
+    nat.record(frame);
+    // Waiting here holds back the wire's own thread, which is what a slow line does.
+    nat.pace(frame.len());
+    nat.0.tx.send(frame.to_vec()).is_ok()
 }
 
 #[derive(Clone)]
@@ -377,6 +415,7 @@ impl Nat {
             host: OnceLock::new(),
             host_only: OnceLock::new(),
             switch: OnceLock::new(),
+            bridged: OnceLock::new(),
             pings: AtomicUsize::new(0),
             caps,
             #[cfg(test)]
@@ -408,19 +447,25 @@ impl Nat {
     /// theirs come to it. No gateway answers, so it reaches neither the Mac nor the internet. Before its first frame.
     pub fn join(&self, directory: &std::path::Path) -> std::io::Result<()> {
         let inner = Arc::downgrade(&self.0);
-        let switch = VSwitch::join(directory, move |frame| {
-            let Some(inner) = inner.upgrade() else { return false };
-            let nat = Nat(inner);
-            // As an adapter does, take what is for it and what is for everyone.
-            let own = *nat.0.guest_mac.lock().unwrap();
-            if frame[0] & 1 == 0 && frame[..6] != own {
-                return true;
-            }
-            nat.record(frame);
-            nat.0.tx.send(frame.to_vec()).is_ok()
-        })?;
-        let _ = self.0.switch.set(switch);
+        let switch = VSwitch::join(directory, move |frame| from_wire(&inner, frame))?;
+        let _ = self.0.switch.set(Box::new(switch));
         Ok(())
+    }
+
+    /// Put the guest on the Mac's own network through `link` (see [`crate::bridge`]) instead: its frames go out on the
+    /// wire as they are, and what the wire brings for it comes in. No gateway answers and nothing is forwarded or
+    /// served: the router and the other machines of the network are the guest's neighbours, and it has an address of
+    /// its own. Before its first frame. The speed limits hold.
+    pub fn bridge(&self, link: Arc<dyn Link>) {
+        let inner = Arc::downgrade(&self.0);
+        link.on_receive(Box::new(move |frame| from_wire(&inner, frame)));
+        let _ = self.0.switch.set(Box::new(link));
+        let _ = self.0.bridged.set(());
+    }
+
+    /// Whether the guest is on the Mac's network (see [`Nat::bridge`]).
+    pub fn bridged(&self) -> bool {
+        self.0.bridged.get().is_some()
     }
 
     /// Whether the guest's frames go to other machines (see [`Nat::join`]), who take only what a wire would carry:
@@ -515,6 +560,11 @@ impl Nat {
     /// Forward connections to `host_port` on the host's loopback to `guest_port` in the guest. Returns the host
     /// port in use (useful when `host_port` is 0).
     pub fn forward(&self, host_port: u16, guest_port: u16) -> std::io::Result<u16> {
+        if self.bridged() {
+            return Err(std::io::Error::other(
+                "a bridged guest has an address of its own on the network: connect to that, there is no port to forward",
+            ));
+        }
         if self.0.switch.get().is_some() {
             return Err(std::io::Error::other("a network between machines has no way in from the Mac"));
         }
@@ -680,7 +730,11 @@ impl Nat {
         src_mac.copy_from_slice(&frame[6..12]);
         *self.0.guest_mac.lock().unwrap() = src_mac;
         if let Some(switch) = self.0.switch.get() {
-            return switch.send(frame);
+            // As on a slow line, what is over the speed is dropped.
+            if self.admit(frame.len()) {
+                switch.send(frame);
+            }
+            return;
         }
         match u16::from_be_bytes([frame[12], frame[13]]) {
             ETH_ARP => self.arp(frame),
@@ -2549,6 +2603,120 @@ mod tests {
         b.handle(&[&[2, 9, 9, 9, 9, 9][..], &[2, 0, 0, 0, 0, 2], &[0x08, 0, 1, 2]].concat());
         assert!(at_a.recv_timeout(Duration::from_millis(200)).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A wire that keeps what the guest sends and lets the test play what the network brings.
+    #[derive(Default)]
+    struct FakeLink {
+        sent: Mutex<Vec<Vec<u8>>>,
+        deliver: Mutex<Option<crate::bridge::Deliver>>,
+    }
+
+    impl Link for FakeLink {
+        fn send(&self, frame: &[u8]) {
+            self.sent.lock().unwrap().push(frame.to_vec());
+        }
+        fn on_receive(&self, deliver: crate::bridge::Deliver) {
+            *self.deliver.lock().unwrap() = Some(deliver);
+        }
+    }
+
+    impl FakeLink {
+        fn arrives(&self, frame: &[u8]) -> bool {
+            (self.deliver.lock().unwrap().as_ref().expect("no receiver"))(frame)
+        }
+    }
+
+    const ROUTER: [u8; 6] = [0x3c, 0x22, 0xfb, 1, 2, 3];
+
+    #[test]
+    fn a_bridged_guest_frames_go_out_whole_and_nothing_answers_for_a_gateway() {
+        let (nat, rx) = setup_closed();
+        let link = Arc::new(FakeLink::default());
+        assert!(!nat.switched() && !nat.bridged());
+        nat.bridge(link.clone());
+        assert!(nat.switched() && nat.bridged(), "the card has to finish its frames");
+        // The same frame that the usual network would answer (a DHCP discover for the gateway) goes to the wire as it is.
+        let dhcp = guest_ip_frame(Ipv4Addr::BROADCAST, PROTO_UDP, &[0; 8]);
+        let arp = [[0xff; 6].as_slice(), &GMAC, &[0x08, 0x06, 0, 1]].concat();
+        nat.from_guest(&dhcp);
+        nat.from_guest(&arp);
+        assert_eq!(*link.sent.lock().unwrap(), vec![dhcp, arp]);
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "something answered");
+    }
+
+    #[test]
+    fn a_bridged_guest_takes_what_is_for_it_and_for_everyone() {
+        let (nat, rx) = setup_closed();
+        let link = Arc::new(FakeLink::default());
+        nat.bridge(link.clone());
+        let to = |to: [u8; 6]| [to.as_slice(), &ROUTER, &[0x08, 0, 1, 2]].concat();
+        // Its own address, broadcast and multicast: taken.
+        for address in [GMAC, [0xff; 6], [0x33, 0x33, 0, 0, 0, 1]] {
+            assert!(link.arrives(&to(address)));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap()[..6], address[..]);
+        }
+        // Someone else's: not handed to the guest, and the wire is not told to stop.
+        assert!(link.arrives(&to([2, 9, 9, 9, 9, 9])));
+        // Not a frame at all.
+        assert!(link.arrives(&[1, 2, 3]));
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn a_bridged_guest_that_has_gone_stops_the_wire() {
+        let (tx, rx) = sync_channel(4);
+        let nat = Nat::new(tx, GMAC);
+        let link = Arc::new(FakeLink::default());
+        nat.bridge(link.clone());
+        drop(rx);
+        assert!(!link.arrives(&[&GMAC[..], &ROUTER, &[8, 0]].concat()), "the adapter is gone");
+        drop(nat);
+        assert!(!link.arrives(&[&GMAC[..], &ROUTER, &[8, 0]].concat()), "the machine is gone");
+    }
+
+    #[test]
+    fn a_bridged_guest_has_no_ports_to_forward_and_is_told_so() {
+        let (nat, _rx) = setup_closed();
+        nat.bridge(Arc::new(FakeLink::default()));
+        let e = nat.forward(0, 22).unwrap_err().to_string();
+        assert!(e.contains("bridged") && e.contains("address of its own"), "{e}");
+    }
+
+    #[test]
+    fn a_bridged_guest_is_held_to_its_speeds_and_recorded() {
+        // 1 Mbit/s up: the first 50 ms of it go at once (6 kB), then what is over is dropped.
+        let (nat, _rx) = setup_closed();
+        nat.limit(None, Some(1));
+        let link = Arc::new(FakeLink::default());
+        nat.bridge(link.clone());
+        let frame = [[2, 0, 0, 0, 0, 9].as_slice(), &GMAC, &[0x08, 0]].concat();
+        let mut big = frame.clone();
+        big.resize(1514, 0);
+        for _ in 0..20 {
+            nat.from_guest(&big);
+        }
+        let sent = link.sent.lock().unwrap().len();
+        assert!((1..20).contains(&sent), "{sent} of 20 frames went");
+        // The guest's address is learned from what it sends, as on the usual network.
+        assert_eq!(*nat.0.guest_mac.lock().unwrap(), GMAC);
+    }
+
+    #[test]
+    fn a_bridged_guest_is_held_to_its_download_speed() {
+        // 8 Mbit/s down is a megabyte a second: 100 frames of 1514 bytes take about a tenth of a second past the burst.
+        let (nat, rx) = setup_closed();
+        nat.limit(Some(8), None);
+        let link = Arc::new(FakeLink::default());
+        nat.bridge(link.clone());
+        let mut frame = [GMAC.as_slice(), &ROUTER, &[0x08, 0]].concat();
+        frame.resize(1514, 0);
+        let start = Instant::now();
+        for _ in 0..200 {
+            assert!(link.arrives(&frame));
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        assert!(start.elapsed() >= Duration::from_millis(150), "{:?}", start.elapsed());
     }
 
     fn guest_ip6_frame(src: Ipv6Addr, dst: Ipv6Addr, next: u8, hop_limit: u8, l4: &[u8]) -> Vec<u8> {

@@ -23,6 +23,11 @@ gets the renderer from `build/virgl` for `--3d` and `--vulkan`) and never opens 
 window. It records the pid of the machine it started and stops only that one, so another machine you run is left alone.
 It listens on `127.0.0.1:2222` (`LAB_SSH_PORT`), the port the run scripts use, and refuses to start if that is taken.
 
+`start --bridge en0` puts the machine on the Mac's LAN instead (see "On your network" in
+[command-line.md](command-line.md)): it runs the machine under `sudo` (vmnet needs root; the script asks for the
+password first), forwards no port, finds the guest's address by its MAC (`bridge-ip`; `ssh` and `status` then use it)
+and `stop` hands the disk's files back to you.
+
 ## What `create` does
 
 1. Downloads Debian's `debian-13-generic-arm64.qcow2` (not the `genericcloud` one, whose kernel is cut down) from

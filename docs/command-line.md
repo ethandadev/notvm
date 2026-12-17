@@ -254,6 +254,60 @@ guest's own. A program on the Mac that you let the guest reach can pass things o
 machines do not have this. Tried with a Debian 13 guest, which could not get out even after it was given a default
 route by hand.
 
+### On your network (bridged)
+
+`--bridge <interface>` puts the guest on your Mac's own network, as another machine on it: it asks your router for its
+own address by DHCP, and the other machines on the network can reach it there (and it them), instead of sitting behind
+notvm's NAT. `<interface>` is the Mac's, such as `en0` (`networksetup -listallhardwareports` lists them; Wi-Fi is
+usually `en0` on a laptop). It uses Apple's vmnet.framework in its bridged mode, which notvm loads when it is asked
+for.
+
+**vmnet only starts for root, or for a program with Apple's restricted entitlement `com.apple.vm.networking`.** notvm
+is signed without that entitlement (Apple has to grant it), so run it with `sudo`:
+
+```sh
+sudo notvm … --disk debian.img --bridge en0
+```
+
+Without that, notvm stops at once and says so, for instance:
+
+```
+notvm: --bridge en0: vmnet refused to start a bridge on en0 (status 1001). Bridged mode needs root or the entitlement
+com.apple.vm.networking, and notvm has been signed without that entitlement (Apple has to grant it) and is not running
+as root. Run it with sudo: sudo notvm … --bridge en0
+```
+
+A machine started with `sudo` is root's: so are its disk's side files (`.nvram`, `.tpm`, `.suspend`, the control
+socket), and `notvm ctl <disk> …` for it has to be run with `sudo` too. `chown` them back before running the machine
+without `sudo`. The sandbox is left off for it (`--sandbox` turns it on, which has not been tried with vmnet).
+
+What is not there, and is refused with a reason when asked for together with `--bridge`: `--forward`, `--host-port`,
+`--web-share`, `--helper` and `--printing` (all of them are served at the NAT's gateway address, which a bridged
+guest does not have: use the guest's address on your network, and the network's own file sharing and printers),
+`--host-only`, `--vm-network` (a network in place of the usual one, too), `--no-net`, and `--stealth` (whose network
+is a router and a LAN the NAT makes up; a bridged guest meets the real ones). `ctl … forward` says the same. What
+goes with it: `--net-down` and `--net-up` (frames over the speed are dropped, which TCP in the guest slows down for),
+`--pcap` (every frame, in both directions), `--nic intel` and `--nic usb`, `ctl … replug` (the guest asks the router again;
+the Intel card only), and suspend and resume (after a resume the cable is replugged as after the Mac's sleep, so the
+guest asks for its address again; the vmnet interface is a new one).
+
+**Addresses.** The guest has its own MAC, made from its disk's path (the same every time for a disk; `--mac`,
+`--profile` or an identity give another), and the router leases it an address as to any other machine. vmnet's bridge
+to **Wi-Fi** is limited to the one MAC address the Mac has on the access point (not checked here), so on Wi-Fi the guest's frames leave with
+the Mac's address and its own MAC is seen only inside the Mac: the router may list the guest under the Mac's MAC,
+and its lease may depend on how the router tells clients apart (by the MAC in the DHCP request, or by the one on the
+wire). On an **Ethernet** interface (a dock, a USB adapter) the guest's own MAC is on the wire. notvm asks vmnet not to
+allocate an address of its own for the guest and prints the one vmnet reports (`MAC reported …`) and the guest's
+(`the guest is on en0 with the MAC …`). Many Wi-Fi networks also refuse a second machine behind one client (guest or
+public networks, "client isolation"): the guest gets no lease there, and nothing notvm can do about it. Routers that
+hand out one lease per MAC will give a guest on Wi-Fi nothing new if they cannot tell it from the Mac.
+
+The interface name is checked (letters and digits, at most 15 characters, and one the Mac has: the error lists the
+ones it has), and one machine has one bridge. **Written, not tried against vmnet**: the pieces that do not need it are
+tested (names, refusals, frames through a stand-in for vmnet, the limits and the words for vmnet's refusals); what vmnet
+and a router do with it has not been seen. Without root, the real vmnet was asked (by a unit test) and refused with status 1001, which
+is the message above.
+
 ### Between machines
 
 `--vm-network <directory>` puts a machine's adapter on a network with the other machines started with the same
