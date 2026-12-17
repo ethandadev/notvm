@@ -108,7 +108,12 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Hot-plug disks (partly: `notvm ctl <disk> attach` and `detach` plug images in as USB drives; tested against the
   controller's model, not yet with a guest; not in the app)
 - [x] ISO and CD drive (as a USB CD drive; the guest must be restarted to change discs)
-- [ ] Import `qcow2`, `vmdk` and raw images (partly: `notvm img import` and the app copy them into notvm's disks; no zstd-compressed `qcow2` or backing files; tried only on hand-built images, not on ones from QEMU, VMware or VirtualBox)
+- [ ] Import `qcow2`, `vmdk` and raw images (partly: `notvm img import` and the app copy them into notvm's disks,
+  with zstd-compressed `qcow2` clusters and with backing files and VMDK snapshot parents, which are read through and
+  flattened into the copy, and have to be in the image's folder or below it. The zstd decoder was checked against real
+  `zstd` output, but every `qcow2` and VMDK image with zstd or a chain was built by hand, none made by QEMU, VMware or
+  VirtualBox; of such files only Debian's compressed `qcow2` cloud image has been imported. Still not read:
+  subclusters, an external data file, encryption, VHD, VHDX, VDI)
 - [x] Export a VM as a single file (Export… in the machine settings makes a `.notvm` file; drop it on the window to open it)
 - [ ] Disk encryption (partly: `.nenc` disks, AES-256-XTS under a password, from the command line
   ([docs/encryption.md](docs/encryption.md)); not yet tried with a booted machine; the UEFI variables and TPM state
@@ -186,8 +191,13 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 ## Quality and safety
 
 - [ ] Fuzz testing of the device models (partly: randomized tests in `cargo test` for NVMe, xHCI, virtio and virtio-gpu,
-  HDA, USB networking, disk, display and camera, the TPM, PCI configuration, the variable flash, e1000 and the NAT; `fuzz/`
-  has cargo-fuzz targets for the NAT, NVMe and xHCI, not yet run for long)
+  HDA, USB networking, disk, display and camera, the TPM, PCI configuration, the variable flash, e1000 and the NAT, and
+  for the importers, the zstd decoder and the `.ndisk` and `.nenc` readers; for NVMe, xHCI, virtio, virtio-gpu and those
+  readers `NOTVM_FUZZ_SECONDS=n cargo test --release -p notvm-devices <test>` goes on with more seeds for n seconds
+  and names the seed of a panic or hang. One run of 12 targets, 20 s each, and 60 s more for the importers and 30 s
+  each for `.ndisk` and `.nenc`, found nothing. `fuzz/` has cargo-fuzz targets for the NAT, NVMe and xHCI, which have
+  not been run: they need a nightly compiler and `cargo-fuzz`. Not covered by coverage-guided fuzzing, and nothing was
+  run for hours)
 - [ ] Sandboxing the VMM (partly: the process that runs the guest confines itself to the files the machine was given,
   tried in a Debian guest with disks, shares, USB, network, helper, printing, recording, snapshots and suspend; machines
   with `--window` (every machine of the app), `--camera`, `--microphone` and Vulkan are left out until tried with it

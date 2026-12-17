@@ -353,19 +353,47 @@ formatted as one of these is turned down too.
 
 | Read | Not read |
 | --- | --- |
-| qcow2 versions 2 and 3, zlib-compressed or not; with internal snapshots, the current state only | a backing file, zstd compression, subclusters (`extended_l2`), an external data file, encryption, qcow version 1 |
-| VMDK: monolithicSparse, streamOptimized (the one inside an `.ova`, once unpacked with `tar -x`), flat, and split into parts | snapshot deltas, ESXi's COWD and SE sparse, raw device mappings, encryption |
+| qcow2 versions 2 and 3, compressed with zlib or zstd or not; with internal snapshots, the current state only; on top of a backing file (qcow2, VMDK, or one said to be raw) | subclusters (`extended_l2`), an external data file, encryption, qcow version 1, a backing file in another format (qed, vpc, ...) |
+| VMDK: monolithicSparse, streamOptimized (the one inside an `.ova`, once unpacked with `tar -x`), flat, and split into parts; a snapshot's delta on top of its parent VMDK (in the descriptor or embedded) | ESXi's COWD and SE sparse, raw device mappings, encryption |
 | raw (`.img`, `.raw`) | VHD, VHDX, VDI |
 
 For what is not read, `qemu-img convert` (not part of notvm) makes a plain qcow2 or raw file that is. A split VMDK is
 chosen by the small `.vmdk` that lists the parts, which have to be `.vmdk` files in the same folder. The copy stops if
 it would leave less than 1 GiB free.
 
-These readers were written from the formats' descriptions and tested on images built by hand. Of files made by other
-programs, only Debian's compressed qcow2 cloud image has been imported (and booted to its login prompt); none from
-VMware or VirtualBox. Check that an imported system starts before you delete the original. A system installed for
-an Intel or AMD computer does not start on an Apple silicon Mac, whatever its format; one set up for another
-hypervisor's devices may need drivers.
+**Images that sit on others.** A qcow2 image with a backing file, and a VMDK snapshot, hold only what changed; the rest
+is in the image under them. `img import` opens the whole chain and writes one flat disk, so the result does not need
+the others. Choose the top image (the newest). The images under it have to be where the top one names them, and only
+there: in the folder of the image you chose, or in a folder below it, by a relative name (`base.qcow2`,
+`bases/ubuntu.qcow2`). A name that goes up with `..`, begins at the root of the disk, is a link (or goes through a
+folder that is a link to somewhere else), or is a protocol or device (`nbd://`, `json:`, `file:`) is turned down,
+and the error names it; copy the images together into one folder, or join them with `qemu-img convert` first. A chain
+that comes back to an image it already read, or is more than 16 images long, is turned down. A qcow2 image says in its
+header which format its backing file is in: `qcow2`, `vmdk` and `raw` are read, and when it does not say, the file
+must be a qcow2 or VMDK (a raw disk is never guessed at). A VMDK snapshot must find its parent with the content id
+(`CID`) that the snapshot was made of, as VMware requires: a parent that was changed since is turned down, because
+what it would read never existed. The images under it are held open, and not written, until the copy is done.
+
+The zstd decoder is part of notvm (about 600 lines of Rust, no library). It does not use dictionaries, which a qcow2
+image has no place to name.
+
+These readers were written from the formats' descriptions. What they were tried on, as exactly as it can be said:
+
+- **zstd**: the decoder was checked against output of the real `zstd` 1.6.0 program, which is built on the library
+  qemu uses: 13 frames in the source tree (all kinds of blocks, literals and tables, with and without checksums), and
+  100 frames of real files (programs, a word list) at 10 settings each, from `--fast` to `--ultra -22`, all of which
+  came back byte for byte. The qcow2 images around such frames were **built by hand**: no qemu is installed here, so
+  no zstd-compressed qcow2 image made by qemu itself has been read.
+- **zlib** clusters and VMDK's compressed grains: against Python's zlib (as before).
+- **Backing files and VMDK parents**: **only against images built by hand** by the tests, following the formats'
+  descriptions: chains of up to 17 images, loops, names that leave the folder, links, wrong and missing formats, and
+  parents that were damaged. None was made by QEMU, VMware or VirtualBox.
+- Of whole files made by other programs, only Debian's compressed qcow2 cloud image has been imported (and booted to
+  its login prompt, earlier); none from VMware or VirtualBox.
+
+Check that an imported system starts before you delete the original. A system installed for an Intel or AMD computer
+does not start on an Apple silicon Mac, whatever its format; one set up for another hypervisor's devices may need
+drivers.
 
 ## Memory
 

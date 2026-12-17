@@ -90,10 +90,13 @@ fn watch() {
             std::thread::sleep(Duration::from_secs(2));
             let current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(e) = current.iter().find(|e| e.3.elapsed() > HANG) {
-                eprintln!(
-                    "fuzz: {} HUNG on seed {} for over {HANG:?} (NOTVM_FUZZ_SEED={} runs only that one)",
+                // Straight to the terminal: the test harness keeps what a test prints, and this ends it.
+                let said = format!(
+                    "fuzz: {} HUNG on seed {} for over {HANG:?} (NOTVM_FUZZ_SEED={} runs only that one)\n",
                     e.1, e.2, e.2
                 );
+                // SAFETY: the pointer and length are those of `said`.
+                unsafe { libc::write(2, said.as_ptr().cast(), said.len()) };
                 std::process::abort();
             }
         });
@@ -110,11 +113,18 @@ pub fn seeds(name: &'static str, always: u64) -> Seeds {
     let var = |key: &str| std::env::var(key).ok().and_then(|v| v.parse::<u64>().ok());
     let only = var("NOTVM_FUZZ_SEED");
     let more = var("NOTVM_FUZZ_SECONDS").filter(|_| only.is_none()).map(|s| Instant::now() + Duration::from_secs(s));
-    Seeds { name, next: only.unwrap_or(0), end: only.map_or(always, |n| n + 1), deadline: more }
+    Seeds {
+        name,
+        first: only.unwrap_or(0),
+        next: only.unwrap_or(0),
+        end: only.map_or(always, |n| n + 1),
+        deadline: more,
+    }
 }
 
 pub struct Seeds {
     name: &'static str,
+    first: u64,
     next: u64,
     end: u64,
     deadline: Option<Instant>,
@@ -138,6 +148,10 @@ impl Iterator for Seeds {
 impl Drop for Seeds {
     fn drop(&mut self) {
         mark(self.name, None);
+        // Said for a longer run, to know how much was tried.
+        if self.deadline.is_some() {
+            eprintln!("fuzz: {}: {} seeds tried", self.name, self.next - self.first);
+        }
     }
 }
 
