@@ -176,6 +176,7 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--fullscreen"
         | "--immersive"
         | "--command-as-control"
+        | "--keys-by-character"
         | "--fill-notch"
         | "--timings"
         | "--verbose"
@@ -184,7 +185,7 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--gamepad"
         | "--sandbox"
         | "--no-sandbox" => Takes::Nothing,
-        "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--nic" | "--pointer" | "--guest-layout"
+        "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--nic" | "--pointer" | "--guest-layout" | "--unicode-input"
         | "--forward" | "--host-port" | "--serial-baud" | "--usb" | "--screen" | "--dpi" | "--refresh"
         | "--shortcuts" => Takes::Kept,
         "--kernel" | "--initrd" | "--disk" | "--second-disk" | "--firmware" | "--nvram" | "--serial-socket"
