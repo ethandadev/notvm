@@ -176,6 +176,7 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--fullscreen"
         | "--immersive"
         | "--command-as-control"
+        | "--keys-by-character"
         | "--fill-notch"
         | "--timings"
         | "--verbose"
@@ -185,8 +186,8 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--sandbox"
         | "--no-sandbox" => Takes::Nothing,
         "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--nic" | "--pointer" | "--guest-layout"
-        | "--forward" | "--bridge" | "--host-port" | "--serial-baud" | "--usb" | "--screen" | "--dpi" | "--refresh"
-        | "--shortcuts" => Takes::Kept,
+        | "--unicode-input" | "--forward" | "--bridge" | "--host-port" | "--serial-baud" | "--usb" | "--screen"
+        | "--dpi" | "--refresh" | "--shortcuts" => Takes::Kept,
         "--kernel" | "--initrd" | "--disk" | "--second-disk" | "--firmware" | "--nvram" | "--serial-socket"
         | "--serial-device" | "--pcap" | "--vm-network" | "--usb-image" | "--screenshot" | "--profile"
         | "--install" => Takes::Path { extension: true },

@@ -157,6 +157,8 @@ struct Args {
     second_disk: Option<String>,
     /// The keyboard layout set inside the guest, for typing text into it.
     guest_layout: notvm_display::Layout,
+    unicode_input: bool,
+    keys_by_character: bool,
     profile: notvm_core::smbios::HardwareProfile,
     /// With `--stealth`, what this machine's serial numbers and network are drawn from.
     stealth: Option<u64>,
@@ -273,7 +275,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth] [--sandbox | --no-sandbox]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth] [--sandbox | --no-sandbox]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -545,6 +547,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
         serial_baud: None,
         second_disk: None,
         guest_layout: notvm_display::Layout::default(),
+        unicode_input: false,
+        keys_by_character: false,
         profile: notvm_core::smbios::HardwareProfile::default(),
         stealth: None,
         own: None,
@@ -673,6 +677,12 @@ fn parse_args(arguments: Vec<String>) -> Args {
                     std::process::exit(2)
                 });
             }
+            "--unicode-input" => match val().as_str() {
+                "ctrl-shift-u" => a.unicode_input = true,
+                "off" => a.unicode_input = false,
+                _ => refuse(&k),
+            },
+            "--keys-by-character" => a.keys_by_character = true,
             "--mac" => {
                 let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
                 a.profile.nic_mac = parts.try_into().unwrap_or_else(|_| refuse(&k));
@@ -1236,7 +1246,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         host.add(boot::PCIE_GPU_DEV as u8, Box::new(gpu));
     }
     // Where the window's keyboard and mouse go (nowhere with --no-usb).
-    let mut window_input = UsbInput(None, args.guest_layout);
+    let typing = notvm_display::Typing { layout: args.guest_layout, unicode: args.unicode_input };
+    let mut window_input = UsbInput(None, typing);
     if args.usb {
         let (mut xhci, input) = Xhci::new(ram.clone(), 32 + boot::PCIE_XHCI_SPI);
         if args.net && args.usb_nic {
@@ -1316,7 +1327,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             xhci.config().set_ids(0x8086, 0x51ed, 0x17aa, 0x2315);
         }
         host.add(boot::PCIE_XHCI_DEV as u8, Box::new(xhci));
-        window_input = UsbInput(Some(input.clone()), args.guest_layout);
+        window_input = UsbInput(Some(input.clone()), typing);
         let _ = MOUSE.set(input.clone());
         if args.gamepad && args.window {
             let pad = input.clone();
@@ -1512,7 +1523,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             &machine,
             screen.clone(),
             window_input.0.clone(),
-            args.guest_layout,
+            typing,
             suspender,
             window,
             Offers {
@@ -1570,6 +1581,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             fill_notch: args.fill_notch,
             shortcuts: args.shortcuts,
             swap_command: args.swap_command,
+            by_character: args.keys_by_character,
             remote,
         };
         let on_close = move || {
@@ -1719,7 +1731,7 @@ fn actions(
     machine: &Arc<Machine>,
     screen: Option<Arc<Framebuffer>>,
     usb: Option<notvm_devices::xhci::XhciInput>,
-    layout: notvm_display::Layout,
+    typing: notvm_display::Typing,
     suspender: Option<Suspender>,
     window: Option<Arc<AtomicU8>>,
     offers: Offers,
@@ -1808,16 +1820,19 @@ fn actions(
             }
             Request::Type(text) => {
                 let usb = usb()?.clone();
-                let (strokes, skipped) = layout.keystrokes(&text);
+                let (strokes, skipped) = typing.keystrokes(&text);
                 if skipped > 0 {
-                    let layout = layout.name();
-                    return Err(format!("{skipped} characters are not on the {layout} layout; nothing was typed"));
+                    let layout = typing.layout.name();
+                    let hint = if typing.unicode { "" } else { " (--unicode-input types them by code)" };
+                    return Err(format!(
+                        "{skipped} characters are not on the {layout} layout{hint}; nothing was typed"
+                    ));
                 }
                 in_turn(move || type_strokes(&usb, &strokes));
             }
             Request::Key(chord) => {
                 let usb = usb()?.clone();
-                let keys = layout.chord(&chord).ok_or("no such key")?;
+                let keys = typing.chord(&chord).ok_or("no such key")?;
                 answer(in_turn(move || {
                     keys.iter().for_each(|&key| usb.key(key, true));
                     keys.iter().rev().for_each(|&key| usb.key(key, false));
@@ -1964,7 +1979,7 @@ fn pulse_power_button() {
 }
 
 /// The window's input, delivered to the virtual USB keyboard and mouse.
-struct UsbInput(Option<notvm_devices::xhci::XhciInput>, notvm_display::Layout);
+struct UsbInput(Option<notvm_devices::xhci::XhciInput>, notvm_display::Typing);
 
 impl notvm_display::Input for UsbInput {
     fn key(&self, usage: u8, down: bool) {
@@ -1995,8 +2010,14 @@ impl notvm_display::Input for UsbInput {
         }
     }
 
-    fn layout(&self) -> notvm_display::Layout {
+    fn typing(&self) -> notvm_display::Typing {
         self.1
+    }
+
+    fn key_in_order(&self, usage: u8, down: bool) {
+        if let Some(usb) = self.0.clone() {
+            in_turn(move || usb.key(usage, down));
+        }
     }
 
     fn focus(&self, focused: bool) {
@@ -2077,22 +2098,9 @@ const KEY_PACE: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Press and release keys one after another, `KEY_PACE` apart.
 fn type_strokes(input: &notvm_devices::xhci::XhciInput, strokes: &[notvm_display::Stroke]) {
-    const LEFT_SHIFT: u8 = 0xe1;
-    const ALT_GR: u8 = 0xe6;
-    for s in strokes {
-        if s.shift {
-            input.key(LEFT_SHIFT, true);
-        }
-        if s.altgr {
-            input.key(ALT_GR, true);
-        }
-        input.key(s.usage, true);
-        input.key(s.usage, false);
-        if s.altgr {
-            input.key(ALT_GR, false);
-        }
-        if s.shift {
-            input.key(LEFT_SHIFT, false);
+    for events in notvm_display::key_events(strokes) {
+        for (usage, down) in events {
+            input.key(usage, down);
         }
         std::thread::sleep(KEY_PACE);
     }

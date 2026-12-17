@@ -4,7 +4,7 @@
 # (default ~/notvm-lab); nothing there is ever committed. See docs/lab-vm.md.
 #
 #   scripts/lab-vm.sh create                      download, build and set up the machine, then keep a pristine copy
-#   scripts/lab-vm.sh start [--gpu|--3d|--vulkan] [--stealth] [--helper] [--printing] [--usb vendor:product] [--bridge iface] [--cpus N] [--mem MiB]
+#   scripts/lab-vm.sh start [--gpu|--3d|--vulkan] [--stealth] [--helper] [--printing] [--usb vendor:product] [--bridge iface] [--opt notvm-option]... [--cpus N] [--mem MiB]
 #   scripts/lab-vm.sh ssh [command...]            a shell in the guest, or one command
 #   scripts/lab-vm.sh shot <file.png>             a picture of the guest's screen
 #   scripts/lab-vm.sh bridge-ip                   with start --bridge: find the guest's address on the LAN (ssh port 22 there)
@@ -145,6 +145,7 @@ cmd_start() {
       --helper | --printing) extra+=("$1") ;;
       --usb) extra+=(--usb "$2"); shift ;;
       --bridge) [ $# -ge 2 ] || die "start: --bridge needs an interface (en0)"; BRIDGE=$2; extra+=(--bridge "$2"); shift ;;
+      --opt) extra+=("$2"); shift ;; # any other notvm option or value, once each: --opt --guest-layout --opt de
       --cpus) CPUS=$2; shift ;;
       --mem) MEM=$2; shift ;;
       *) die "start: unknown option $1" ;;

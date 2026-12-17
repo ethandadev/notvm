@@ -14,7 +14,7 @@
 //! In immersive mode the whole keyboard is the guest's: none of the above, only the [`Shortcuts`].
 
 use crate::shortcuts::{modifier, Shortcuts};
-use crate::text::{Layout, Stroke};
+use crate::text::{Stroke, Typing};
 use std::collections::BTreeSet;
 use winit::event::TouchPhase;
 use winit::keyboard::KeyCode;
@@ -36,9 +36,14 @@ pub trait Input {
     /// Relative motion of a second, plain mouse beside an absolute pointer, which the guest sees as the pointer being
     /// pushed against an edge of its screen. Nothing happens if the machine has none.
     fn push(&self, _dx: i8, _dy: i8) {}
-    /// The layout the guest reads the keyboard by, for typing text on it.
-    fn layout(&self) -> Layout {
-        Layout::Us
+    /// The layout the guest reads the keyboard by, and what else it can be typed at with, for typing text on it.
+    fn typing(&self) -> Typing {
+        Typing::default()
+    }
+    /// Like [`Input::key`], but after the text and keys given with [`Input::type_keys`] and this before it, which
+    /// that may still be typing. Without such a queue, the same.
+    fn key_in_order(&self, usage: u8, down: bool) {
+        self.key(usage, down);
     }
     /// Press and release these keys in order, without blocking the caller.
     fn type_keys(&self, strokes: Vec<Stroke>);
@@ -125,6 +130,10 @@ pub struct Translator<I> {
     immersive: bool,
     /// Command and Control trade places in the guest, so that Command+C copies there as on the Mac.
     swap_command: bool,
+    /// A key that types a character on the Mac types that character in the guest, whatever the two layouts.
+    by_character: bool,
+    /// Shift and Alt keys down on the host that the guest is not told of, as their effect is in the characters.
+    withheld: BTreeSet<u8>,
 }
 
 impl<I: Input> Translator<I> {
@@ -143,7 +152,17 @@ impl<I: Input> Translator<I> {
             shortcuts: Shortcuts::default(),
             immersive: false,
             swap_command: false,
+            by_character: false,
+            withheld: BTreeSet::new(),
         }
+    }
+
+    /// Send what a key types on the Mac as the keys that type it on the guest's layout, rather than the key's place
+    /// (the keys that type nothing, and the characters the guest cannot type, still go by place). The shortcuts of
+    /// Control and Command stay by place.
+    pub fn set_by_character(&mut self, on: bool) {
+        self.release_all();
+        self.by_character = on;
     }
 
     pub fn set_shortcuts(&mut self, shortcuts: Shortcuts) {
@@ -165,7 +184,11 @@ impl<I: Input> Translator<I> {
             (true, 0xe4) => 0xe7,
             _ => usage,
         };
-        self.sink.key(usage, down);
+        if self.by_character {
+            self.sink.key_in_order(usage, down);
+        } else {
+            self.sink.key(usage, down);
+        }
     }
 
     /// Give the guest the whole keyboard and hold the mouse, or stop doing so. Nothing stays pressed across.
@@ -185,9 +208,26 @@ impl<I: Input> Translator<I> {
 
     /// A key went down or up. `typed` is what the Mac's layout has on it: the shortcuts go by the letters printed on
     /// the keys, while the guest is sent the key's place.
+    #[cfg(test)]
     pub fn key(&mut self, code: KeyCode, typed: Option<char>, down: bool) -> Option<Action> {
+        self.key_typing(code, typed, None, false, down)
+    }
+
+    /// [`Translator::key`], told also the text the Mac made of the key press (with Shift and Option, and the accent
+    /// of a dead key before it, taken into account) and whether it is the keyboard repeating a key held down.
+    pub fn key_typing(
+        &mut self,
+        code: KeyCode,
+        typed: Option<char>,
+        text: Option<&str>,
+        repeat: bool,
+        down: bool,
+    ) -> Option<Action> {
         let usage = usage(code)?;
         let letter = lettered(usage, typed);
+        if usage == CAPS_LOCK && self.by_character {
+            return None; // the Mac's Caps Lock is in the text it types already
+        }
         if usage == CAPS_LOCK {
             // macOS reports the lock state (down = on, up = off), so each report is one press of the key.
             self.tell(usage, true);
@@ -201,12 +241,17 @@ impl<I: Input> Translator<I> {
             if self.pending_command == Some(usage) {
                 self.flush_command(); // Command was tapped on its own
             }
+            if self.withheld.remove(&usage) {
+                return None;
+            }
             if self.sent.contains(&usage) {
                 self.send(usage, false);
             }
             return None;
         }
-        if !self.held.insert(usage) {
+        let fresh = self.held.insert(usage);
+        // A key that is typed, not held down in the guest, is not repeated by the guest either.
+        if !(fresh || repeat && self.by_character && text.is_some()) {
             return None; // auto-repeat, which the guest does itself
         }
         // A key is not to be read as Control and that key because fingers rest on the trackpad.
@@ -223,6 +268,20 @@ impl<I: Input> Translator<I> {
         }
         let held = |keys: [u8; 2]| keys.iter().any(|u| self.held.contains(u));
         let (control, command) = (held(CONTROL), held(COMMAND));
+        if self.by_character && !control && !command {
+            if let Some(text) = text {
+                if self.type_text(text) {
+                    return None;
+                }
+            }
+            if !fresh {
+                return None;
+            }
+            if SHIFT.contains(&usage) || ALTS.contains(&usage) {
+                self.withheld.insert(usage);
+                return None;
+            }
+        }
         if self.immersive {
             if COMMAND.contains(&usage) {
                 self.pending_command = Some(usage);
@@ -270,6 +329,25 @@ impl<I: Input> Translator<I> {
         None
     }
 
+    /// Type `text` in the guest as what a key made of its press, if that is characters and the guest's layout can type
+    /// all of them. False, and nothing typed, if not.
+    fn type_text(&mut self, text: &str) -> bool {
+        if text.is_empty() || text.chars().any(char::is_control) {
+            return false;
+        }
+        let (strokes, skipped) = self.sink.typing().keystrokes(text);
+        if skipped > 0 {
+            return false;
+        }
+        // What was told to the guest is let go first, as it is for a paste, so that the letters are not shortcuts.
+        self.end_pinch();
+        for usage in std::mem::take(&mut self.sent) {
+            self.tell(usage, false);
+        }
+        self.sink.type_keys(strokes);
+        true
+    }
+
     /// Type `text` in the guest. Returns how many characters could not be typed.
     pub fn paste(&mut self, text: &str) -> usize {
         // Nothing may stay down while typing, or the letters would act as shortcuts.
@@ -277,7 +355,7 @@ impl<I: Input> Translator<I> {
         for usage in std::mem::take(&mut self.sent) {
             self.tell(usage, false);
         }
-        let (strokes, skipped) = self.sink.layout().keystrokes(text);
+        let (strokes, skipped) = self.sink.typing().keystrokes(text);
         self.sink.type_keys(strokes);
         skipped
     }
@@ -302,6 +380,9 @@ impl<I: Input> Translator<I> {
 
     fn flush_command(&mut self) {
         if let Some(usage) = self.pending_command.take() {
+            self.send(usage, true);
+        }
+        for usage in std::mem::take(&mut self.withheld) {
             self.send(usage, true);
         }
     }
@@ -448,6 +529,7 @@ impl<I: Input> Translator<I> {
         }
         self.held.clear();
         self.pending_command = None;
+        self.withheld.clear();
         if std::mem::take(&mut self.buttons) != 0 {
             if self.sink.absolute() {
                 self.point(self.position, 0, 0);
@@ -469,6 +551,8 @@ const KEY_BACKSPACE: u8 = 42;
 const DELETE: u8 = 76;
 const ALT: u8 = 0xe2;
 const CONTROL: [u8; 2] = [0xe0, 0xe4];
+const SHIFT: [u8; 2] = [0xe1, 0xe5];
+const ALTS: [u8; 2] = [0xe2, 0xe6];
 const COMMAND: [u8; 2] = [0xe3, 0xe7];
 
 /// The key a shortcut takes this one to be, as the usage code of its letter on a US keyboard: on a Dvorak or AZERTY
@@ -513,6 +597,7 @@ fn usage(code: KeyCode) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::Layout;
     use std::cell::RefCell;
 
     #[derive(Default)]
@@ -546,6 +631,181 @@ mod tests {
             assert_eq!(usage(code), Some(hid), "{code:?}");
         }
         assert_eq!(usage(KeyCode::Fn), None);
+    }
+
+    /// A keyboard whose strokes are written down as they would be typed, on the layout and Unicode setting given.
+    struct Typist(RefCell<Vec<String>>, Typing);
+
+    impl Input for &Typist {
+        fn key(&self, usage: u8, down: bool) {
+            self.0.borrow_mut().push(format!("key {usage} {down}"));
+        }
+        fn key_in_order(&self, usage: u8, down: bool) {
+            self.0.borrow_mut().push(format!("ordered {usage} {down}"));
+        }
+        fn mouse(&self, _: i8, _: i8, _: u8, _: i16) {}
+        fn typing(&self) -> Typing {
+            self.1
+        }
+        fn type_keys(&self, strokes: Vec<Stroke>) {
+            let mark = |s: &Stroke| {
+                let (c, sh, g) =
+                    (if s.ctrl { "!" } else { "" }, if s.shift { "^" } else { "" }, if s.altgr { "*" } else { "" });
+                format!("{c}{sh}{g}{}", s.usage)
+            };
+            self.0.borrow_mut().push(format!("type {}", strokes.iter().map(mark).collect::<Vec<_>>().join(" ")));
+        }
+    }
+
+    fn typist(layout: Layout, unicode: bool) -> Typist {
+        Typist(RefCell::default(), Typing { layout, unicode })
+    }
+
+    fn events(typist: &Typist) -> Vec<String> {
+        typist.0.take()
+    }
+
+    /// A key of the Mac, with the text the Mac made of it.
+    fn press(t: &mut Translator<&Typist>, code: KeyCode, text: Option<&str>) {
+        t.key_typing(code, None, text, false, true);
+        t.key_typing(code, None, None, false, false);
+    }
+
+    #[test]
+    fn a_key_types_its_character_on_the_guests_layout() {
+        let pad = typist(Layout::Fr, false);
+        let mut t = Translator::new(&pad);
+        t.set_by_character(true);
+        // A US Mac keyboard, an AZERTY guest: the key with the A on it is the Q one of the guest.
+        press(&mut t, KeyCode::KeyA, Some("a"));
+        press(&mut t, KeyCode::KeyM, Some("M"));
+        press(&mut t, KeyCode::Digit1, Some("1"));
+        assert_eq!(events(&pad), ["type 20", "type ^51", "type ^30"]);
+        // And by place when it is not asked for.
+        let pad = typist(Layout::Fr, false);
+        let mut t = Translator::new(&pad);
+        press(&mut t, KeyCode::KeyA, Some("a"));
+        assert_eq!(events(&pad), ["key 4 true", "key 4 false"]);
+    }
+
+    #[test]
+    fn option_and_shift_are_in_the_characters_not_sent_as_keys() {
+        let pad = typist(Layout::De, false);
+        let mut t = Translator::new(&pad);
+        t.set_by_character(true);
+        // Option+L is the @ on a German Mac, AltGr+Q on the guest's keyboard.
+        t.key_typing(KeyCode::AltLeft, None, None, false, true);
+        press(&mut t, KeyCode::KeyL, Some("@"));
+        t.key_typing(KeyCode::AltLeft, None, None, false, false);
+        t.key_typing(KeyCode::ShiftLeft, None, None, false, true);
+        press(&mut t, KeyCode::KeyZ, Some("Z"));
+        t.key_typing(KeyCode::ShiftLeft, None, None, false, false);
+        assert_eq!(events(&pad), ["type *20", "type ^28"]);
+    }
+
+    /// What the Mac types where its layout differs from the guest's PC one: the characters, whatever keys they are on.
+    #[test]
+    fn mac_keyboards_of_other_countries_type_the_same_in_a_guest_of_that_layout() {
+        // (guest layout, Mac key, Option held, what the Mac types, what the guest is sent)
+        let cases = [
+            // German Mac: Option+5 is [, Option+7 is |, Option+N is ~, Shift+7 is /.
+            (Layout::De, KeyCode::Digit5, true, "[", "*37"),
+            (Layout::De, KeyCode::Digit7, true, "|", "*100"),
+            (Layout::De, KeyCode::KeyN, true, "~", "*48"),
+            (Layout::De, KeyCode::Digit7, false, "/", "^36"),
+            // French Mac: Option+Shift+/ is \, Option+( is {, and the caret is a dead key plus a vowel.
+            (Layout::Fr, KeyCode::Slash, true, "\\", "*37"),
+            (Layout::Fr, KeyCode::Digit5, true, "{", "*33"),
+            (Layout::Fr, KeyCode::BracketLeft, false, "\u{ea}", "47 8"),
+            // Spanish Mac: Option+1 is |, Option+2 is @, the ISO key's < and >.
+            (Layout::Es, KeyCode::Digit1, true, "|", "*30"),
+            (Layout::Es, KeyCode::Digit2, true, "@", "*31"),
+            (Layout::Es, KeyCode::IntlBackslash, false, "<", "100"),
+            // British Mac: Option+3 is #, the section sign key is a backquote on the PC.
+            (Layout::Gb, KeyCode::Digit3, true, "#", "49"),
+            (Layout::Gb, KeyCode::Backquote, false, "`", "53"),
+            // Japanese Mac: Shift+2 is the quote, the key with ^ is the PC's, the yen key's bar.
+            (Layout::Jp, KeyCode::Digit2, false, "\"", "^31"),
+            (Layout::Jp, KeyCode::Equal, false, "^", "46"),
+            (Layout::Jp, KeyCode::IntlYen, false, "|", "^137"),
+        ];
+        for (layout, key, option, text, expect) in cases {
+            let pad = typist(layout, false);
+            let mut t = Translator::new(&pad);
+            t.set_by_character(true);
+            if option {
+                t.key_typing(KeyCode::AltRight, None, None, false, true);
+            }
+            // The Mac told the shift and option state through the text; the guest is told by strokes only.
+            press(&mut t, key, Some(text));
+            let strokes = events(&pad);
+            assert_eq!(strokes.len(), 1, "{layout:?} {text}: {strokes:?}");
+            assert_eq!(strokes[0], format!("type {expect}"), "{layout:?} {text}");
+        }
+    }
+
+    #[test]
+    fn keys_that_type_nothing_go_by_place_with_the_modifiers_held() {
+        let pad = typist(Layout::Us, false);
+        let mut t = Translator::new(&pad);
+        t.set_by_character(true);
+        // Shift+Left selects: the guest is told of Shift when the arrow needs it, in order with the typed text.
+        t.key_typing(KeyCode::ShiftLeft, None, None, false, true);
+        t.key_typing(KeyCode::ArrowLeft, None, None, false, true);
+        t.key_typing(KeyCode::ArrowLeft, None, None, false, false);
+        t.key_typing(KeyCode::ShiftLeft, None, None, false, false);
+        assert_eq!(events(&pad), ["ordered 225 true", "ordered 80 true", "ordered 80 false", "ordered 225 false"]);
+        // Enter is not text.
+        press(&mut t, KeyCode::Enter, Some("\r"));
+        assert_eq!(events(&pad), ["ordered 40 true", "ordered 40 false"]);
+    }
+
+    #[test]
+    fn control_and_command_shortcuts_keep_their_keys() {
+        let pad = typist(Layout::Fr, false);
+        let mut t = Translator::new(&pad);
+        t.set_by_character(true);
+        t.key_typing(KeyCode::ControlLeft, None, None, false, true);
+        press(&mut t, KeyCode::KeyC, Some("c"));
+        t.key_typing(KeyCode::ControlLeft, None, None, false, false);
+        assert_eq!(events(&pad), ["ordered 224 true", "ordered 6 true", "ordered 6 false", "ordered 224 false"]);
+    }
+
+    #[test]
+    fn what_the_layout_cannot_type_is_typed_by_code_if_asked_to_and_by_place_if_not() {
+        let key = |unicode| {
+            let pad = typist(Layout::Us, unicode);
+            let mut t = Translator::new(&pad);
+            t.set_by_character(true);
+            press(&mut t, KeyCode::KeyE, Some("\u{e9}"));
+            events(&pad)
+        };
+        assert_eq!(key(true), ["type !^24 8 38 44"]);
+        assert_eq!(key(false), ["ordered 8 true", "ordered 8 false"]);
+    }
+
+    #[test]
+    fn a_key_held_down_types_again_and_caps_lock_is_left_to_the_text() {
+        let pad = typist(Layout::Us, false);
+        let mut t = Translator::new(&pad);
+        t.set_by_character(true);
+        t.key_typing(KeyCode::KeyX, None, Some("x"), false, true);
+        t.key_typing(KeyCode::KeyX, None, Some("x"), true, true);
+        t.key_typing(KeyCode::KeyX, None, None, false, false);
+        t.key(KeyCode::CapsLock, None, false);
+        assert_eq!(events(&pad), ["type 27", "type 27"]);
+    }
+
+    #[test]
+    fn composed_text_from_the_mac_is_typed_on_the_guest_layout() {
+        let pad = typist(Layout::Fr, true);
+        let mut t = Translator::new(&pad);
+        t.set_by_character(true);
+        // What a dead key and a letter made on the Mac (commit of the input method): the é is a key on AZERTY, the
+        // ï is a dead key and a letter, and the euro is AltGr+E; the Cyrillic and the emoji by code.
+        assert_eq!(t.paste("\u{e9}\u{ef}\u{20ac}"), 0);
+        assert_eq!(t.paste("\u{416}"), 0);
+        assert_eq!(events(&pad), ["type 31 ^47 12 *8", "type !^24 ^33 ^30 ^35 0"].map(String::from));
     }
 
     #[test]

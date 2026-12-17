@@ -16,7 +16,7 @@ mod vsync;
 
 pub use input::{Input, POINTER_MAX};
 pub use shortcuts::{Chord, Shortcuts};
-pub use text::{chord, keystrokes, Layout, Stroke};
+pub use text::{chord, key_events, keystrokes, Layout, Stroke, Typing};
 
 use immersive::{Fit, Immersive};
 use input::{guest_position, Action, Translator};
@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use vsync::Vsync;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::Key;
 use winit::platform::macos::EventLoopBuilderExtMacOS;
@@ -68,6 +68,7 @@ struct App<I> {
     /// Enter immersive mode once this time has come.
     enter_at: Option<Instant>,
     shortcuts: Shortcuts,
+    by_character: bool,
     display: Option<String>,
     fill_notch: bool,
     remote: Arc<AtomicU8>,
@@ -320,6 +321,8 @@ impl<I: Input> ApplicationHandler for App<I> {
         if std::env::var_os("NOTVM_VSYNC").is_none_or(|v| v != "0") {
             self.vsync = Vsync::new(&window);
         }
+        // Dead keys and input methods are the Mac's, and the guest is typed what they made.
+        window.set_ime_allowed(self.by_character);
         self.window = Some((window, layer));
         self.pace_to_screen();
         self.update_capture();
@@ -345,9 +348,19 @@ impl<I: Input> ApplicationHandler for App<I> {
                         Key::Character(c) => c.chars().next(),
                         _ => None,
                     };
-                    if let Some(action) = self.input.key(code, typed, event.state == ElementState::Pressed) {
+                    let down = event.state == ElementState::Pressed;
+                    // What the Mac made of the press, for the keys that are sent by what they type.
+                    let text = event.text.as_deref().filter(|_| down);
+                    if let Some(action) = self.input.key_typing(code, typed, text, event.repeat, down) {
                         self.act(action);
                     }
+                }
+            }
+            // Text the Mac made of several key presses (an accent and a letter, or an input method's choice).
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                let skipped = self.input.paste(&text);
+                if skipped > 0 {
+                    eprintln!("notvm: {skipped} typed characters have no key on the guest's layout (--guest-layout, --unicode-input) and were left out");
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -500,6 +513,8 @@ pub struct Looks {
     pub shortcuts: Shortcuts,
     /// Send Command as Control and Control as Command.
     pub swap_command: bool,
+    /// Send what keys type on the Mac as the keys that type it on the guest's layout.
+    pub by_character: bool,
     /// Set to [`IMMERSIVE_ON`] or [`IMMERSIVE_OFF`] by whoever wants that.
     pub remote: Arc<AtomicU8>,
 }
@@ -524,6 +539,7 @@ pub fn run(
     let mut translator = Translator::new(input);
     translator.set_shortcuts(looks.shortcuts);
     translator.set_swap_command(looks.swap_command);
+    translator.set_by_character(looks.by_character);
     let now = Instant::now();
     let mut app = App {
         input: translator,
@@ -533,6 +549,7 @@ pub fn run(
         // Once the window has had a moment to appear.
         enter_at: looks.immersive.then(|| now + Duration::from_millis(300)),
         shortcuts: looks.shortcuts,
+        by_character: looks.by_character,
         display: looks.display,
         fill_notch: looks.fill_notch,
         remote: looks.remote,
