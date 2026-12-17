@@ -3,9 +3,11 @@
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p artifacts
-# Arch Linux ARM's server has no HTTPS. The checksum finds a damaged download, not one that was tampered with on the
-# way; their signature (the .sig file beside the tarball) does, for those who check it with gpg.
-URL=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+# os.archlinuxarm.org has no valid certificate for its own name, so a mirror of the project that has one is used, over
+# HTTPS. The md5 file comes from the same server: it finds a damaged download, not a tampered one; their signature (the
+# .sig file beside the tarball) does, for those who check it with gpg.
+URL=${ARCH_URL:-https://de3.mirror.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz}
+case "$URL" in https://* | file://*) ;; *) echo "fetch-arch.sh: $URL is not an https URL" >&2; exit 1 ;; esac
 TAR=artifacts/archlinuxarm.tar.gz
 # Under another name until it is whole. Not resumed: "latest" may have become another release.
 curl -fL -o "$TAR.part" "$URL"
