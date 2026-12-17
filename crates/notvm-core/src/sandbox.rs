@@ -72,7 +72,8 @@ impl Profile {
              (allow file-read* (literal \"/\") (literal \"/private/etc\") (subpath \"/private/etc\") (literal \"/dev\"))\n\
              (allow file-read* file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") \
              (literal \"/dev/dtracehelper\"))\n\
-             (allow file-read* (literal \"/dev/random\") (literal \"/dev/urandom\"))\n",
+             (allow file-read* (literal \"/dev/random\") (literal \"/dev/urandom\"))\n\
+             (allow file-read* (literal \"/private/var/run/resolv.conf\"))\n",
         );
         let subpaths = |list: &[&str]| list.iter().map(|p| format!(" (subpath \"{p}\")")).collect::<String>();
         writeln!(s, "(allow file-read*{})", subpaths(&SYSTEM)).unwrap();
