@@ -409,9 +409,17 @@ for b in /sys/block/*; do
   disk_ev="$disk_ev$name model='$model' serial='$serial' vendor='$vendor' $((${size:-0} / 2097152)) GiB; "
   if printf '%s %s %s' "$model" "$serial" "$vendor" | grep -qiE "$VM_WORDS|harddisk|msft|vbox"; then disk_verdict=FAIL; fi
   [ -z "$model" ] || [ -z "$serial" ] && disk_verdict=FAIL
+  # The size in the model's name (a "500GB" drive) against the size of the disk the guest sees.
+  named=$(printf '%s' "$model" | sed -n 's/.*[^0-9]\([0-9][0-9]*\)[[:space:]]*\(GB\|TB\).*/\1 \2/p')
+  if [ -n "$named" ]; then
+    if ! printf '%s %s\n' "$named" "${size:-0}" | awk '{ want = $1 * ($2 == "TB" ? 1e12 : 1e9); have = $3 * 512; exit !(have > want * 0.9 && have < want * 1.1) }'; then
+      disk_verdict=FAIL
+      disk_ev="$disk_ev(the name says $named, the disk is $((${size:-0} / 2097152)) GiB) "
+    fi
+  fi
 done
 [ -z "$disk_ev" ] && { disk_verdict=INFO; disk_ev="no disk"; }
-check disk "$disk_verdict" "the disk has a real model and serial" "$disk_ev"
+check disk "$disk_verdict" "the disk has a real model and serial, and the size its name says" "$disk_ev"
 
 # --------------------------------------------------------------------------------------------------------------- timing
 # Reading a PCI config register through sysfs makes the kernel do an MMIO read of the PCIe config window (ECAM), which
