@@ -642,16 +642,35 @@ impl Link for UnixStream {
     }
 }
 
-/// A socket only its owner may use: made so from the first, not changed after it is there.
+/// A socket only its owner may use. The process's umask is not touched (it is the whole process's, and files other
+/// threads make meanwhile would take it): the socket is made in a folder that only the owner can enter, made private,
+/// and moved to `path`, where it is private from the first moment anyone else can name it. A path too long for that
+/// folder's is bound directly and made private at once.
 fn bind_private(path: &std::path::Path) -> std::io::Result<UnixListener> {
-    use std::os::unix::fs::PermissionsExt;
-    // SAFETY: umask only sets the process's file creation mask, and is put back.
-    let before = unsafe { libc::umask(0o077) };
-    let bound = UnixListener::bind(path);
-    unsafe { libc::umask(before) };
-    let listener = bound?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let private = std::fs::Permissions::from_mode(0o600);
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => std::path::Path::new("."),
+    };
+    let folder = parent.join(format!(".notvm-gdb-{}", std::process::id()));
+    let inside = folder.join("s");
+    // A path longer than a socket's name can be, or a folder that cannot be made (a sandbox that allows only the
+    // socket's own name), is bound directly.
+    let _ = std::fs::remove_dir_all(&folder);
+    if inside.as_os_str().len() >= 100 || std::fs::DirBuilder::new().mode(0o700).create(&folder).is_err() {
+        let listener = UnixListener::bind(path)?;
+        std::fs::set_permissions(path, private)?;
+        return Ok(listener);
+    }
+    let made = (|| {
+        let listener = UnixListener::bind(&inside)?;
+        std::fs::set_permissions(&inside, private)?;
+        std::fs::rename(&inside, path)?;
+        Ok(listener)
+    })();
+    let _ = std::fs::remove_dir_all(&folder);
+    made
 }
 
 /// Listen at `at`, one debugger at a time. `kill` cuts the machine's power.
@@ -1083,6 +1102,13 @@ mod tests {
         let listener = bind_private(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o077, 0, "{mode:o}: others may open it");
+        // Nothing of the folder it was made in is left beside it.
+        let left: Vec<_> = std::fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".notvm-gdb-"))
+            .collect();
+        assert!(left.iter().all(|e| e.file_name().to_string_lossy() != format!(".notvm-gdb-{}", std::process::id())));
         // A debugger that connects there is one, as over a port.
         let mut client = UnixStream::connect(&path).unwrap();
         client.write_all(b"+$?#3f").unwrap();

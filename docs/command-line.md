@@ -960,8 +960,9 @@ starts. [sandbox.md](sandbox.md) lists what is and is not confined.
 `--gdb <port>` lets GDB or LLDB debug the guest over GDB's remote protocol, on 127.0.0.1 only. Add `--gdb-wait` to
 hold the processors at power-on until a debugger lets them go, for the firmware or early boot.
 
-The guest itself cannot reach the port (the NAT refuses the Mac's loopback), but any program on your Mac can, and a
-debugger can read and write everything in the machine. `--gdb <path>`, a path with a slash in it, listens on a Unix
+The guest itself cannot reach the port (the NAT refuses the Mac's loopback), but any program on your Mac, run by any
+user of it, can: loopback is open to every local process, and a debugger can read and write everything in the machine,
+the guest's memory and registers included. Use the Unix socket form wherever others share the Mac. `--gdb <path>`, a path with a slash in it, listens on a Unix
 socket there instead, which only your user can open (`gdb -ex 'target remote | socat - UNIX-CONNECT:<path>'`).
 
 ```sh
