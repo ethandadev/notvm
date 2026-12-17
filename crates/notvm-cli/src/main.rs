@@ -82,6 +82,8 @@ struct Args {
     host_only: bool,
     /// The directory of a network between machines, which takes the place of the usual network.
     vm_network: Option<String>,
+    /// The Mac's interface (en0) whose network the guest is put on, through vmnet, in place of the usual network.
+    bridge: Option<String>,
     usb: bool,
     /// The pointer is a tablet, which follows the Mac's, rather than a mouse that has to be captured.
     tablet: bool,
@@ -190,6 +192,37 @@ fn list_usb() -> ! {
     std::process::exit(0);
 }
 
+/// Whether `--bridge` can go with the rest of what is asked for. The guest on the Mac's own network has its own address
+/// there and meets the real router, so what the NAT is for (its gateway, its ports, its made-up router) has no place.
+fn check_bridge(a: &Args) -> Result<(), String> {
+    let Some(interface) = &a.bridge else { return Ok(()) };
+    notvm_net::bridge::validate_name(interface).map_err(|e| format!("--bridge: {e}"))?;
+    let gateway = "it is served at the NAT's gateway address, which a bridged guest does not have";
+    let refused: [(bool, &str, String); 9] = [
+        (!a.net, "--no-net", "--bridge is a network, which --no-net leaves out".into()),
+        (a.vm_network.is_some(), "--vm-network", "both are a network in place of the usual one".into()),
+        (a.host_only, "--host-only", "a bridged guest is on your network, with everything beyond it".into()),
+        (
+            !a.forwards.is_empty(),
+            "--forward",
+            "a bridged guest has an address of its own on your network: connect to that, there is no NAT to forward from".into(),
+        ),
+        (!a.host_ports.is_empty(), "--host-port", "it opens the Mac's ports at the NAT's gateway address, which a bridged guest does not have".into()),
+        (a.web_share.is_some(), "--web-share", gateway.into()),
+        (a.helper, "--helper", gateway.into()),
+        (a.printing, "--printing", gateway.into()),
+        (
+            a.stealth.is_some(),
+            "--stealth",
+            "its network is a router and a LAN made up by the NAT, and a bridged guest meets the real ones".into(),
+        ),
+    ];
+    match refused.into_iter().find(|(given, ..)| *given) {
+        Some((_, option, why)) => Err(format!("--bridge cannot go with {option}: {why}")),
+        None => Ok(()),
+    }
+}
+
 /// Say which option was not understood. The line about it comes last, where the app looks for a reason.
 fn refuse(option: &str) -> ! {
     print_usage();
@@ -240,7 +273,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth] [--sandbox | --no-sandbox]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth] [--sandbox | --no-sandbox]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -418,6 +451,17 @@ fn forward(nat: &Nat, forwards: &[(u16, u16)]) {
     }
 }
 
+/// Put the adapter's network on the Mac's own network through `link`, held to the speeds asked for and recorded if
+/// `--pcap` says so. What the NAT would serve is not set up: `check_bridge` has refused everything that needs it.
+fn put_on_bridge(nat: &Nat, link: &Arc<notvm_net::bridge::Bridge>, args: &Args) -> Result<(), String> {
+    nat.limit(args.net_down, args.net_up);
+    if let Some(path) = &args.pcap {
+        capture(nat, path)?;
+    }
+    nat.bridge(link.clone());
+    Ok(())
+}
+
 /// Record the guest's network traffic in the pcap file at `path`.
 fn capture(nat: &Nat, path: &str) -> Result<(), String> {
     nat.capture(notvm_net::pcap::Pcap::open(path.as_ref()).map_err(|e| format!("{path}: {e}"))?);
@@ -449,6 +493,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         host_ports: Vec::new(),
         host_only: false,
         vm_network: None,
+        bridge: None,
         usb: true,
         tablet: true,
         usb_nic: false,
@@ -542,6 +587,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--host-port" => a.host_ports.push(val().parse().ok().filter(|&p| p != 0).unwrap_or_else(|| refuse(&k))),
             "--host-only" => a.host_only = true,
             "--vm-network" => a.vm_network = Some(val()),
+            "--bridge" => a.bridge = Some(val()),
             "--gpu" => a.gpu = true,
             "--balloon" => a.balloon = true,
             "--no-usb" => a.usb = false,
@@ -675,6 +721,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
         eprintln!("notvm: --host-only is a kind of network, which --no-net leaves out");
         usage();
     }
+    if let Err(e) = check_bridge(&a) {
+        eprintln!("notvm: {e}");
+        std::process::exit(2);
+    }
     if a.vm_network.is_some() {
         // All of these are the usual network's, which this one is in place of.
         let usual = [
@@ -692,8 +742,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
             eprintln!("notvm: --vm-network cannot go with {option}");
             std::process::exit(2);
         }
+    }
+    if a.vm_network.is_some() || a.bridge.is_some() {
         // Every machine is made with the same address, and two on one network cannot be told apart. One made from
-        // the disk stays the same from start to start.
+        // the disk stays the same from start to start, which a router's lease for a bridged guest wants too.
         if a.profile.nic_mac == notvm_core::smbios::HardwareProfile::default().nic_mac {
             let of = a.disk.as_ref().and_then(|d| std::fs::canonicalize(d).ok());
             let of = of.map_or_else(|| std::process::id().to_string(), |p| p.to_string_lossy().into_owned());
@@ -1130,51 +1182,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             host.add(boot::PCIE_NIC_DEV as u8, Box::new(Quiet::display()));
         }
     }
+    // Before the adapter: it is vmnet that says whether the guest may be on the network, and it should be said before
+    // anything else is made.
+    let bridge = match &args.bridge {
+        Some(interface) if args.net => Some(Arc::new(
+            notvm_net::bridge::Bridge::start(interface).map_err(|e| format!("--bridge {interface}: {e}"))?,
+        )),
+        _ => None,
+    };
     if args.net && !args.usb_nic {
         let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
         network = Some(nic.nat().clone());
         cable = Some(nic.cable());
         replug_after_sleep(nic.cable());
-        forward(nic.nat(), &args.forwards);
-        nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
-        if args.host_only {
-            nic.nat().host_only();
-        }
-        nic.nat().limit(args.net_down, args.net_up);
-        if let Some(dav) = &web_share {
-            nic.nat().share(dav.clone());
-        }
-        if let Some(helper) = &helper {
-            nic.nat().helper(helper.clone());
-        }
-        if let Some(printing) = &printing {
-            nic.nat().printing(printing.clone());
-        }
-        if let Some(path) = &args.pcap {
-            capture(nic.nat(), path)?;
-        }
-        if let Some(directory) = &args.vm_network {
-            nic.nat().join(directory.as_ref()).map_err(|e| format!("--vm-network {directory}: {e}"))?;
-        }
-        host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
-    }
-    if let Some(fb) = screen.as_ref().filter(|_| args.gpu) {
-        let gpu = VirtioGpu::new(ram.clone(), fb.clone(), 32 + boot::PCIE_GPU_SPI);
-        if let Some(hz) = args.refresh {
-            gpu.pin_refresh(hz);
-        }
-        host.add(boot::PCIE_GPU_DEV as u8, Box::new(gpu));
-    }
-    // Where the window's keyboard and mouse go (nowhere with --no-usb).
-    let mut window_input = UsbInput(None, args.guest_layout);
-    if args.usb {
-        let (mut xhci, input) = Xhci::new(ram.clone(), 32 + boot::PCIE_XHCI_SPI);
-        if args.net && args.usb_nic {
-            let nic = UsbNet::new(usb_mac(args.profile.nic_mac));
-            if let Some(seed) = args.stealth {
-                nic.nat().set_lan(stealth::lan(seed));
-            }
-            network = Some(nic.nat().clone());
+        if let Some(link) = &bridge {
+            put_on_bridge(nic.nat(), link, &args)?;
+        } else {
             forward(nic.nat(), &args.forwards);
             nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
             if args.host_only {
@@ -1195,6 +1218,51 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some(directory) = &args.vm_network {
                 nic.nat().join(directory.as_ref()).map_err(|e| format!("--vm-network {directory}: {e}"))?;
+            }
+        }
+        host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
+    }
+    if let Some(fb) = screen.as_ref().filter(|_| args.gpu) {
+        let gpu = VirtioGpu::new(ram.clone(), fb.clone(), 32 + boot::PCIE_GPU_SPI);
+        if let Some(hz) = args.refresh {
+            gpu.pin_refresh(hz);
+        }
+        host.add(boot::PCIE_GPU_DEV as u8, Box::new(gpu));
+    }
+    // Where the window's keyboard and mouse go (nowhere with --no-usb).
+    let mut window_input = UsbInput(None, args.guest_layout);
+    if args.usb {
+        let (mut xhci, input) = Xhci::new(ram.clone(), 32 + boot::PCIE_XHCI_SPI);
+        if args.net && args.usb_nic {
+            let nic = UsbNet::new(usb_mac(args.profile.nic_mac));
+            if let Some(seed) = args.stealth {
+                nic.nat().set_lan(stealth::lan(seed));
+            }
+            network = Some(nic.nat().clone());
+            if let Some(link) = &bridge {
+                put_on_bridge(nic.nat(), link, &args)?;
+            } else {
+                forward(nic.nat(), &args.forwards);
+                nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
+                if args.host_only {
+                    nic.nat().host_only();
+                }
+                nic.nat().limit(args.net_down, args.net_up);
+                if let Some(dav) = &web_share {
+                    nic.nat().share(dav.clone());
+                }
+                if let Some(helper) = &helper {
+                    nic.nat().helper(helper.clone());
+                }
+                if let Some(printing) = &printing {
+                    nic.nat().printing(printing.clone());
+                }
+                if let Some(path) = &args.pcap {
+                    capture(nic.nat(), path)?;
+                }
+                if let Some(directory) = &args.vm_network {
+                    nic.nat().join(directory.as_ref()).map_err(|e| format!("--vm-network {directory}: {e}"))?;
+                }
             }
             if !xhci.attach(Arc::new(nic)) {
                 return Err("no free USB port for the network adapter".into());
@@ -2131,6 +2199,66 @@ mod tests {
         let line = ["--kernel", "k", "--vm-network", "d"];
         let parsed = parse_args(line.map(String::from).to_vec());
         assert_ne!(parsed.profile.nic_mac, notvm_core::smbios::HardwareProfile::default().nic_mac);
+    }
+
+    fn bridged(more: &[&str]) -> Args {
+        let line: Vec<String> =
+            ["--kernel", "k", "--bridge", "en0"].iter().chain(more).map(|s| s.to_string()).collect();
+        parse_args(line)
+    }
+
+    #[test]
+    fn a_bridge_is_parsed_and_gives_the_machine_an_address_of_its_own() {
+        let args = bridged(&["--net-down", "100", "--net-up", "20", "--pcap", "x.pcap", "--nic", "usb"]);
+        assert_eq!(args.bridge.as_deref(), Some("en0"));
+        assert!(check_bridge(&args).is_ok(), "limits, capture and the USB adapter go with a bridge");
+        // Not the one every machine is made with: two on one LAN would clash.
+        assert_ne!(args.profile.nic_mac, notvm_core::smbios::HardwareProfile::default().nic_mac);
+        // One that was asked for stays.
+        let mine = bridged(&["--mac", "02:00:00:aa:bb:cc"]);
+        assert_eq!(mine.profile.nic_mac, [2, 0, 0, 0xaa, 0xbb, 0xcc]);
+        assert!(parse_args(["--kernel", "k"].map(String::from).to_vec()).bridge.is_none());
+    }
+
+    #[test]
+    fn a_bridge_refuses_what_only_the_nat_has_and_says_why() {
+        type Change = fn(&mut Args);
+        let changes: [(&str, Change); 8] = [
+            ("--no-net", |a| a.net = false),
+            ("--vm-network", |a| a.vm_network = Some("d".into())),
+            ("--host-only", |a| a.host_only = true),
+            ("--forward", |a| a.forwards = vec![(2222, 22)]),
+            ("--host-port", |a| a.host_ports = vec![8080]),
+            ("--web-share", |a| a.web_share = Some(("/x".into(), true))),
+            ("--helper", |a| a.helper = true),
+            ("--printing", |a| a.printing = true),
+        ];
+        for (option, change) in changes {
+            let mut args = bridged(&[]);
+            change(&mut args);
+            let said = check_bridge(&args).unwrap_err();
+            assert!(said.starts_with("--bridge cannot go with ") && said.contains(option), "{option}: {said}");
+            assert!(said.len() > option.len() + 30, "{option} is refused without a reason: {said}");
+        }
+        let mut stealthy = bridged(&[]);
+        stealthy.stealth = Some(1);
+        let said = check_bridge(&stealthy).unwrap_err();
+        assert!(said.contains("--stealth") && said.contains("router"), "{said}");
+    }
+
+    #[test]
+    fn the_name_of_the_interface_is_checked_at_the_start() {
+        for bad in ["", "en0;ls", "../en0", "lo0", "en 0", "12"] {
+            let mut args = bridged(&[]);
+            args.bridge = Some(bad.into());
+            let said = check_bridge(&args).unwrap_err();
+            assert!(said.starts_with("--bridge: "), "{bad:?}: {said}");
+        }
+        for good in ["en0", "en1", "bridge0"] {
+            let mut args = bridged(&[]);
+            args.bridge = Some(good.into());
+            assert!(check_bridge(&args).is_ok(), "{good}");
+        }
     }
 
     #[test]
