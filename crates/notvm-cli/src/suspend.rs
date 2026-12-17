@@ -74,8 +74,12 @@ fn read_part(input: &mut impl Read) -> io::Result<Vec<u8>> {
     if length > LARGEST_PART {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let mut data = vec![0; length as usize];
-    input.read_exact(&mut data)?;
+    // Not allocated before it is there: a length that the file does not back is an end of file, not a gigabyte.
+    let mut data = Vec::new();
+    input.take(length).read_to_end(&mut data)?;
+    if data.len() as u64 != length {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
     Ok(data)
 }
 
@@ -229,6 +233,21 @@ impl Saved {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_is_read_as_far_as_the_file_has_it_and_a_huge_length_is_no_allocation() {
+        let mut whole = Vec::new();
+        part(&mut whole, b"state").unwrap();
+        assert_eq!(read_part(&mut &whole[..]).unwrap(), b"state");
+        // A gigabyte claimed, ten bytes there.
+        let mut short = LARGEST_PART.to_le_bytes().to_vec();
+        short.extend_from_slice(&[7; 10]);
+        assert_eq!(read_part(&mut &short[..]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        // More than the most is refused outright.
+        let huge = (LARGEST_PART + 1).to_le_bytes();
+        assert_eq!(read_part(&mut &huge[..]).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(read_part(&mut &[0u8; 3][..]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+    }
 
     #[test]
     fn a_machine_is_written_and_only_the_same_one_reads_it() {

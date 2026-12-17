@@ -73,8 +73,8 @@ The header, little-endian: magic `NOTVMENC`; version (1); sector size (512); clu
 PBKDF2-HMAC-SHA512); rounds; 4 unused bytes; disk size (8 bytes); salt (32); wrapped data key (72); HMAC (32).
 
 Either copy of the header opens the disk, so that one damaged block does not lose it. A header that was changed fails
-its HMAC, which cannot be told from a wrong password. A header asking for more than 100 million rounds is refused
-before any work is done.
+its HMAC, which cannot be told from a wrong password. A header asking for more than 20 million rounds (a second's worth on a Mac is a few
+million) is refused with an error that says so, before any work is done.
 
 ## Changing the password
 

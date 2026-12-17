@@ -27,8 +27,9 @@ const DATA: u64 = 8 << 20;
 const MAP_PAGE: usize = 4096;
 /// The fewest rounds a new header is given, whatever this Mac's speed is.
 const FEWEST_ROUNDS: u32 = 600_000;
-/// The most that is read: a damaged or hostile header must not keep the Mac busy for hours.
-const MOST_ROUNDS: u32 = 100_000_000;
+/// The most that is read: a damaged or hostile header must not keep the Mac busy for minutes. A second's worth on
+/// any Mac is far below it (see [`rounds`]), and so is what a disk made on a faster one asks.
+const MOST_ROUNDS: u32 = 20_000_000;
 /// How long deriving the key is to take.
 const DERIVATION_MSEC: u32 = 1000;
 
@@ -102,7 +103,13 @@ impl Header {
         }
         let size = u64::from_le_bytes(h[32..40].try_into().unwrap());
         let rounds = u32_at(24);
-        if size == 0 || size > MAX_SIZE || !size.is_multiple_of(CLUSTER) || rounds == 0 || rounds > MOST_ROUNDS {
+        if rounds > MOST_ROUNDS {
+            return Err(invalid(&format!(
+                "the encrypted disk's header asks for {rounds} rounds of key derivation, more than the \
+                 {MOST_ROUNDS} this notvm takes: it is damaged, or not made by notvm"
+            )));
+        }
+        if size == 0 || size > MAX_SIZE || !size.is_multiple_of(CLUSTER) || rounds == 0 {
             return Err(invalid("the encrypted disk's header is damaged"));
         }
         Ok(Header { size, rounds, salt: h[40..72].try_into().unwrap(), wrapped: h[72..144].try_into().unwrap() })
@@ -683,6 +690,25 @@ pub(crate) mod tests {
         disk.read(&mut got, 100).unwrap();
         assert_eq!(&got, b"kept");
         disk.write(b"far", bigger - 3).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_header_asking_for_absurd_rounds_is_refused_with_a_clear_error_before_any_work() {
+        let dir = directory("rounds");
+        let path = dir.join("a.nenc");
+        create(&path, 4 * CLUSTER, PASSWORD, ROUNDS).unwrap();
+        let mut bytes = [0; HEADER];
+        std::fs::File::open(&path).unwrap().read_exact_at(&mut bytes, 0).unwrap();
+        let started = std::time::Instant::now();
+        for rounds in [MOST_ROUNDS + 1, u32::MAX] {
+            bytes[24..28].copy_from_slice(&rounds.to_le_bytes());
+            let error = Header::parse(&bytes).err().expect("absurd rounds were taken");
+            assert!(error.to_string().contains("rounds of key derivation"), "{error}");
+        }
+        bytes[24..28].copy_from_slice(&MOST_ROUNDS.to_le_bytes());
+        assert!(Header::parse(&bytes).is_ok());
+        assert!(started.elapsed().as_secs() < 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

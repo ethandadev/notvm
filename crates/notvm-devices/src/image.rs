@@ -33,6 +33,9 @@ pub(crate) const MAX_SIZE: u64 = 2 << 40;
 /// Images under images.
 const MAX_DEPTH: usize = 8;
 const HOST_PAGE: u64 = 4096;
+/// A table (8 bytes for each cluster of the disk) that is read in without the file being as long as it: 16 MiB, of a
+/// disk of 128 GiB.
+const FREE_TABLE: u64 = 16 << 20;
 
 pub enum Image {
     Raw(File),
@@ -158,6 +161,13 @@ impl Header {
         let size = u64_at(16);
         if size == 0 || size > MAX_SIZE || !size.is_multiple_of(512) {
             return Err(invalid("the image's size is not believable"));
+        }
+        // The table of a disk this large is read whole into memory when it is opened. An image that `create` made has
+        // a file as long as its table (sparse), so one that claims a large disk and is much shorter is a header of
+        // nothing, which must not make a machine allocate hundreds of megabytes.
+        let table = clusters(size) as u64 * 8;
+        if table > FREE_TABLE && file.metadata()?.len() < TABLE + table {
+            return Err(invalid("the image is shorter than the table of the disk it says it holds"));
         }
         let length = u32_at(40) as usize;
         let backing = match h.get(44..44 + length) {
@@ -956,6 +966,17 @@ mod tests {
         header.size = MAX_SIZE * 2;
         header.write(&file).unwrap();
         assert!(open(&top).is_err());
+        // A disk that is large on paper in a file of a few kilobytes is not read in.
+        let tiny = dir.join("tiny.ndisk");
+        std::fs::write(&tiny, [0; 4096]).unwrap();
+        let file = File::options().write(true).open(&tiny).unwrap();
+        Header { size: MAX_SIZE, backing: None, backing_stamp: (0, 0) }.write(&file).unwrap();
+        file.set_len(8192).unwrap();
+        let error = open(&tiny).err().expect("a header of nothing was opened");
+        assert!(error.to_string().contains("shorter than the table"), "{error}");
+        // The same size as `create` makes it is opened.
+        create(&dir.join("full.ndisk"), 1 << 38, None).unwrap();
+        assert_eq!(open(&dir.join("full.ndisk")).unwrap().size().unwrap(), 1 << 38);
         assert!(create(&dir.join("big.ndisk"), MAX_SIZE + 1, None).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }

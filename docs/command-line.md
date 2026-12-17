@@ -394,7 +394,9 @@ on top of another disk without changing it.
 be written to afterwards (running it counts); notvm refuses to open an image whose base has changed.
 
 A `.ndisk` is at most 2 TiB. Its table of clusters (128 KiB for every GiB) is read into memory whole when the image
-is opened, not allocated as it is used, so a larger limit would cost a machine gigabytes of memory before it starts.
+is opened, not allocated as it is used, so a larger limit would cost a machine gigabytes of memory before it starts. For that reason an image that claims
+a disk of more than 128 GiB must be as long as its table (the files `img create` makes are, sparsely); a short file
+with such a header is refused before anything is allocated.
 
 An image names the disk underneath it by a name beside itself or in a folder beside it (`img create` writes that when
 the base is there). A name that climbs out of the image's folder (`..`) is refused, and so is a whole path, with one
