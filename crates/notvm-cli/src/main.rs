@@ -7,6 +7,7 @@ mod gdb;
 mod img;
 mod password;
 mod report;
+mod scorecard;
 mod snapshot;
 mod stealth;
 mod supervisor;
@@ -308,6 +309,7 @@ fn print_usage() {
     eprintln!("       notvm ps");
     eprintln!("       notvm completions zsh|bash|fish");
     eprintln!("       notvm report [<machine or disk>] [options]");
+    eprintln!("       notvm scorecard --ssh <user>@<host>[:<port>] | <disk> --user <name> [options]");
     eprintln!("       notvm --version");
     eprintln!(
         "       notvm ctl <disk> status|shutdown|stop|pause|resume|fork|attach|detach|record|resize|forward|replug|pressure|log|type|key|move|click|screenshot …"
@@ -923,6 +925,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("ctl") => control::command(&arguments[1..]),
         Some("img") => img::command(&arguments[1..]),
         Some("report") => report::command(&arguments[1..]),
+        Some("scorecard") => scorecard::command(&arguments[1..]),
         Some("completions") => completions::command(&arguments[1..]),
         Some("--version" | "version") => {
             println!("notvm {}", env!("NOTVM_VERSION"));

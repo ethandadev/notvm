@@ -5,13 +5,14 @@ use crate::control::VERBS;
 use std::path::PathBuf;
 
 /// The first word after `notvm`, with what it does.
-const SUBCOMMANDS: [(&str, &str); 8] = [
+const SUBCOMMANDS: [(&str, &str); 9] = [
     ("run", "start a machine from a file, or one of the app by its name"),
     ("ctl", "ask a running machine to do something"),
     ("ps", "list the machines that are running"),
     ("snapshot", "save and go back to copies of a disk"),
     ("img", "make, convert, import, look at and grow disk images"),
     ("report", "write a report to attach to a bug"),
+    ("scorecard", "run virtualization detectors inside a machine and print a pass/fail table"),
     ("completions", "print the completions for a shell"),
     ("version", "print the version"),
 ];
@@ -82,7 +83,7 @@ _notvm() {{
       else
         _files
       fi ;;
-    report) _files ;;
+    report | scorecard) _files ;;
     completions) (( CURRENT == 3 )) && compadd {shells} ;;
   esac
 }}
