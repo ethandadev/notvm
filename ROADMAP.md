@@ -188,7 +188,10 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Fuzz testing of the device models (partly: randomized tests in `cargo test` for NVMe, xHCI, virtio and virtio-gpu,
   HDA, USB networking, disk, display and camera, the TPM, PCI configuration, the variable flash, e1000 and the NAT; `fuzz/`
   has cargo-fuzz targets for the NAT, NVMe and xHCI, not yet run for long)
-- [ ] Sandboxing the VMM
+- [ ] Sandboxing the VMM (partly: the process that runs the guest confines itself to the files the machine was given,
+  tried in a Debian guest with disks, shares, USB, network, helper, printing, recording, snapshots and suspend; machines
+  with `--window` (every machine of the app), `--camera`, `--microphone` and Vulkan are left out until tried with it
+  on; see [docs/sandbox.md](docs/sandbox.md))
 - [x] Crash reports: a local text file in `~/Library/Logs/notvm` (tried with a forced panic), offered by the app (the alert's button not tried on screen); nothing is sent
 - [x] GDB stub (`--gdb <port>`: registers, memory, software breakpoints, stepping and Ctrl-C, tried with LLDB;
   no hardware breakpoints or watchpoints yet)

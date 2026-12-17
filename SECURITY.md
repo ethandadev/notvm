@@ -19,6 +19,8 @@ If that page is not available, open an issue that only asks for a private contac
 
 - A guest running code on the Mac, or reading or writing files outside what was shared with it.
 - A shared folder reaching outside itself.
+- Code in a machine's process reading or writing a file outside what the machine was given, in a machine that is
+  sandboxed (see [docs/sandbox.md](docs/sandbox.md) for which are).
 - A web page or another computer reaching notvm's helper, printing or web-share services.
 - Another user of the Mac reaching a machine's control or serial socket, logs or reports.
 - `--gdb` reachable from anywhere but this Mac.

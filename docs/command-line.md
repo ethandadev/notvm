@@ -410,6 +410,7 @@ virtio GPU.
 | `--no-serial-console` | the firmware tables name no serial console, so systems put theirs on the screen |
 | `--fullscreen` | open the window full screen |
 | `--screenshot <file.png>` | write a picture of the screen to the file every second, and on exit |
+| `--sandbox`, `--no-sandbox` | put the process that runs the machine in macOS's sandbox, or leave it out; see [sandbox.md](sandbox.md) |
 
 ## Clipboard and files
 
@@ -799,6 +800,14 @@ machine's Advanced tab, or for every machine in Settings. A running machine swit
 and `log normal`, and stays so when the system inside restarts. The app keeps each machine's log and the one before
 it in `~/Library/Logs/notvm/machines`. Help ▸ Show Logs Folder opens `~/Library/Logs/notvm`; machine logs are in its
 `machines` folder, named by each machine's id.
+
+## The sandbox
+
+The process that runs a machine confines itself just before the guest runs, so that a guest that breaks out of its
+devices can read and write only what the machine was given: its disks, shared folders and the like, not the rest of
+your files. It is on unless the machine has `--window`, `--camera`, `--microphone` or Vulkan, which have not been tried
+with it (`--sandbox` turns it on for them all the same; `--no-sandbox` off). Where it is not on, notvm says so when it
+starts. [sandbox.md](sandbox.md) lists what is and is not confined.
 
 ## Debugging the guest's kernel
 
