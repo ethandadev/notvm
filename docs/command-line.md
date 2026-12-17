@@ -880,6 +880,18 @@ NOTVM_ARGS="--window --usb-image installer.iso --usb-image stick.img" ./scripts/
 Each file appears as a USB drive: an `.iso` as a read-only CD, anything else as a disk the guest can write. The
 firmware can boot from them, and no guest needs a driver beyond what it ships with.
 
+## Scoring how much a machine looks like a VM
+
+`notvm scorecard` runs the usual virtualization detectors inside a running Linux machine over ssh and prints a Markdown
+table of PASS, FAIL and INFO with the evidence of each (`--json` for JSON, `--out <file>`). The guest needs ssh with key
+login, and `dmidecode pciutils usbutils virt-what` and passwordless `sudo` for every check to run. Results for each
+profile are in [scorecard.md](scorecard.md).
+
+```sh
+notvm scorecard --ssh lab@127.0.0.1:2222 -i ~/notvm-lab/key          # a machine started with --forward 2222:22
+notvm scorecard disk.img --user lab -i ~/.ssh/id_ed25519 --json      # asks the running machine to forward a port
+```
+
 ## Reporting a problem
 
 `notvm report` gathers what helps find a bug into a zip in the current folder.

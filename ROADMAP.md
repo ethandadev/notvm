@@ -243,7 +243,8 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] Send a machine to another Mac: suspend, copy over the network, resume
 - [ ] Boot a machine at a chosen date and time (the guest's time server would undo it: block it or warn)
 - [ ] ARM laptop profiles (Surface Laptop 7, ThinkPad T14s Gen 6, XPS 13 9345), in progress
-- [ ] `notvm scorecard <machine>`: run the usual virtualization detectors in a machine and publish a dated pass/fail table per profile, failures included
+- [x] `notvm scorecard`: the usual virtualization detectors run inside a Linux machine over ssh (`--ssh user@host:port`, or a running machine's disk with `--user`, which asks it to forward a port), as a Markdown or `--json` PASS/FAIL/INFO table with the evidence of each. First results, failures included, for the default machine, `--stealth`, `--stealth --gpu` and the three Arm laptop profiles are in [docs/scorecard.md](docs/scorecard.md)
+- [ ] Scorecard gaps: Windows guests (pafish and al-khaser are run by hand, nothing automated), a machine without ssh (serial only), a run with each laptop profile's own core count, and the raw counter and processor feature registers, which a shell cannot read
 - [ ] Group commit for flushed writes (one barrier for many flushes, acknowledged only after it)
 - [ ] A dropped file made into a USB stick (exFAT above 4 GB) so no guest tool is needed
 - [ ] Sound in screen recordings

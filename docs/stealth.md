@@ -123,6 +123,10 @@ guest sees "hypervisor", virtio, QEMU/VMware strings, a known virtual MAC OUI, `
 an RTC or hardware RNG, or if the kernel logged a stack trace or a firmware complaint. Under UEFI it also checks DMI,
 ACPI OEM IDs and the EFI vendor.
 
+`notvm scorecard` runs the usual detectors (`systemd-detect-virt`, `virt-what`, `dmidecode`, `lspci`, `dmesg`, the
+ACPI tables and more) in a running machine and prints a PASS/FAIL table; [scorecard.md](scorecard.md) has the dated
+results for the default machine, `--stealth`, `--stealth --gpu` and the three Arm laptop profiles, failures included.
+
 ## Shared folders on any system
 
 `--web-share <dir>` (or `--web-share-ro`) serves a folder to the guest at `http://10.0.2.2/`, or the router's address
