@@ -174,8 +174,11 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 - [ ] Windows 11 ARM
 - [x] TPM 2.0 and Secure Boot
-- [ ] Ubuntu, Fedora, Debian, NixOS (partly: the Debian and Ubuntu server images boot)
-- [ ] FreeBSD and OpenBSD
+- [ ] Ubuntu, Fedora, Debian, NixOS (partly: Debian installs from its network installer; Ubuntu's and Fedora's cloud
+  images and NixOS's installer ISO boot to a shell with network and disk; not Ubuntu's or Fedora's installer, a NixOS
+  install or any of their desktops. [What was tried](docs/command-line.md#systems-tried))
+- [x] FreeBSD and OpenBSD (servers, on arm64: FreeBSD's VM image boots and its installer starts, OpenBSD installs from
+  its miniroot; no desktop tried. OpenBSD needs the graphics adapter left out to be seen in a window)
 - [ ] Nested virtualization (partly: `--nested` gives a Linux kernel booted with `--kernel` a working KVM on M3 and
   newer; not through the UEFI firmware, so not in the app, and no Windows)
 

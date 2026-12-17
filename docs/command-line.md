@@ -705,6 +705,20 @@ is `notvm ctl <disk> shutdown`, the power button.
 
 | System | What was booted | Network | Disk | Reboot | Power |
 | --- | --- | --- | --- | --- | --- |
+| Debian 13.8 | network installer, installed to the disk, then the installed system | yes | yes | yes | not shown (below) |
+| Ubuntu 26.04.1 | cloud image, with `run-distro.sh` | yes | yes | yes | yes |
+| Fedora 45 | cloud image | yes | yes | yes | yes |
+| NixOS 26.11 | minimal installer ISO, not installed from | yes | yes | yes | yes |
+| FreeBSD 15.2 | VM image | yes | yes | yes | yes |
+| FreeBSD 15.2 | boot-only installer ISO, not installed from | yes (address) | seen | not tried | yes |
+| OpenBSD 8.0 | miniroot installer, installed to the disk, then the installed system | yes | yes | yes | yes |
+
+- The Debian install was answered by a preseed file that left out recommended packages, and with them what handles the
+  power button, so the button did nothing there; `poweroff` did. An install with the usual answers was not tried.
+- OpenBSD's `fw_update` gave up fetching its list at the first boots: the server held the connection for 10 s after
+  the file, as it does to the Mac, and `ftp` waited for the end of it. Other downloads worked.
+- Not booted in this round: Ubuntu's and Fedora's server installer ISOs, FreeBSD's and OpenBSD's full-size installers,
+  and no desktop of any of them.
 ## TPM and Secure Boot
 
 `brew install libtpms` gives the VM a TPM 2.0. `--secure-boot` turns on Secure Boot with Microsoft's keys, as on a PC
