@@ -14,6 +14,7 @@ pub mod machine;
 pub mod mem;
 pub mod pause;
 pub mod ramfile;
+pub mod sandbox;
 pub mod smbios;
 pub mod state;
 pub mod surface;

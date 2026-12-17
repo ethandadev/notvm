@@ -1,0 +1,210 @@
+//! The macOS sandbox around the process that runs the guest, so that a guest that gets out of its machine finds no
+//! more of the Mac's files than the machine was given.
+//!
+//! The profile allows everything but what it names: files are refused except the system's and those granted, and so
+//! are the ways of having another program do something unconfined (Apple events, Launch Services, launchd jobs,
+//! other programs' Unix sockets, preferences, the keychain's services, Spotlight), and so is making the tokens that widen the
+//! sandbox, which a process may otherwise make for itself. See `docs/sandbox.md` for what that leaves
+//! open.
+//!
+//! `sandbox_init` with a profile of one's own is deprecated but what Chromium and others use; there is no supported
+//! way for a command-line program to say which paths it may open.
+
+use std::ffi::{c_char, c_int, CStr, CString};
+use std::fmt::Write as _;
+use std::io;
+use std::path::{Path, PathBuf};
+
+extern "C" {
+    fn sandbox_init(profile: *const c_char, flags: u64, error: *mut *mut c_char) -> c_int;
+    fn sandbox_free_error(error: *mut c_char);
+    fn sandbox_extension_issue_file(class: *const c_char, path: *const c_char, flags: u32) -> *mut c_char;
+    fn sandbox_extension_consume(token: *const c_char) -> i64;
+    fn sandbox_extension_release(handle: i64) -> c_int;
+}
+
+/// The classes of the extensions that carry a grant made after the sandbox was put on.
+const READ: &CStr = c"com.apple.app-sandbox.read";
+const READ_WRITE: &CStr = c"com.apple.app-sandbox.read-write";
+
+/// What the sandboxed process may do beyond the system's own files.
+#[derive(Default, Debug)]
+pub struct Profile {
+    /// (path, whether what is below it goes with it, whether it may be written).
+    files: Vec<(PathBuf, bool, bool)>,
+    /// Unix sockets, or directories of them, that may be connected or sent to.
+    sockets: Vec<PathBuf>,
+    pasteboard: bool,
+}
+
+/// The system's own files, which any program reads to run. Nothing of a user's is here, except what other software
+/// keeps in `/Library`, `/opt/homebrew` and `/usr/local`; the latter two's `var`, where databases live, is left out.
+const SYSTEM: [&str; 8] =
+    ["/System", "/usr", "/bin", "/sbin", "/Library", "/Applications", "/opt/homebrew", "/private/var/db"];
+/// Below those: other places the same files are reached from, and what is not the system's after all.
+const NOT_SYSTEM: [&str; 4] = ["/System/Volumes/Data", "/opt/homebrew/var", "/usr/local/var", "/Library/Keychains"];
+
+impl Profile {
+    /// Let one file be read, and written if `write`. It need not exist yet.
+    pub fn file(&mut self, path: &Path, write: bool) {
+        self.files.push((path.to_owned(), false, write));
+    }
+
+    /// Let a directory and all below it be read, and written if `write`.
+    pub fn tree(&mut self, path: &Path, write: bool) {
+        self.files.push((path.to_owned(), true, write));
+    }
+
+    /// Let the Unix socket at `path`, or those below it, be connected or sent to.
+    pub fn socket(&mut self, path: &Path) {
+        self.sockets.push(path.to_owned());
+    }
+
+    /// Let the Mac's clipboard be used.
+    pub fn pasteboard(&mut self) {
+        self.pasteboard = true;
+    }
+
+    /// The profile in the sandbox's language.
+    fn source(&self) -> io::Result<String> {
+        let mut s = String::from(
+            "(version 1)\n(allow default)\n(deny file-read* file-write*)\n(allow file-read-metadata)\n\
+             (allow file-read* (literal \"/\") (literal \"/private/etc\") (subpath \"/private/etc\") (literal \"/dev\"))\n\
+             (allow file-read* file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") \
+             (literal \"/dev/dtracehelper\"))\n\
+             (allow file-read* (literal \"/dev/random\") (literal \"/dev/urandom\"))\n",
+        );
+        let subpaths = |list: &[&str]| list.iter().map(|p| format!(" (subpath \"{p}\")")).collect::<String>();
+        writeln!(s, "(allow file-read*{})", subpaths(&SYSTEM)).unwrap();
+        writeln!(s, "(deny file-read*{})", subpaths(&NOT_SYSTEM)).unwrap();
+        // After the refusals, so that a grant holds wherever it is.
+        for (path, tree, write) in &self.files {
+            let what = if *write { "file-read* file-write*" } else { "file-read*" };
+            let filter = if *tree { "subpath" } else { "literal" };
+            writeln!(s, "(allow {what} ({filter} {}))", quoted(&resolved(path))?).unwrap();
+        }
+        writeln!(s, "(allow file-read* (extension \"{}\"))", READ.to_str().unwrap()).unwrap();
+        writeln!(s, "(allow file-read* file-write* (extension \"{}\"))", READ_WRITE.to_str().unwrap()).unwrap();
+
+        // Other programs that would do things on our behalf. A program's own sockets, among them the control sockets
+        // of other machines, are not to be connected to.
+        s.push_str(
+            "(deny network-outbound (remote unix-socket))\n\
+             (allow network-outbound (remote unix-socket (literal \"/private/var/run/mDNSResponder\") \
+             (literal \"/private/var/run/syslog\")))\n",
+        );
+        for path in &self.sockets {
+            let path = quoted(&resolved(path))?;
+            writeln!(s, "(allow network-outbound (remote unix-socket (subpath {path})))").unwrap();
+        }
+        s.push_str(
+            "(deny appleevent-send)\n(deny lsopen)\n(deny job-creation)\n(deny user-preference-write)\n\
+             (deny file-issue-extension)\n(deny signal)\n(allow signal (target self) (target children))\n\
+             (deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\") \
+             (global-name \"com.apple.security.agent\") (global-name \"com.apple.security.authhost\") (global-name \"com.apple.metadata.mds\"))\n",
+        );
+        if !self.pasteboard {
+            s.push_str("(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n");
+        }
+        Ok(s)
+    }
+
+    /// Put this process, every thread of it, and every program it starts from now on into the sandbox. There is no
+    /// way out. Files that are open already stay usable.
+    pub fn apply(&self) -> io::Result<()> {
+        let source = CString::new(self.source()?)?;
+        let mut error = std::ptr::null_mut();
+        // SAFETY: a null-terminated profile; flags of 0 say it is the profile itself, not a name.
+        if unsafe { sandbox_init(source.as_ptr(), 0, &mut error) } == 0 {
+            return Ok(());
+        }
+        let why = if error.is_null() {
+            "sandbox_init failed".to_string()
+        } else {
+            // SAFETY: the message the call left, which is ours to free.
+            unsafe {
+                let why = CStr::from_ptr(error).to_string_lossy().into_owned();
+                sandbox_free_error(error);
+                why
+            }
+        };
+        Err(io::Error::other(why))
+    }
+}
+
+/// `path` as the sandbox sees it: with no symlinks in it, as far as it exists.
+pub fn resolved(path: &Path) -> PathBuf {
+    if let Ok(real) = path.canonicalize() {
+        return real;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => resolved(parent).join(name),
+        (_, Some(name)) => resolved(Path::new(".")).join(name),
+        _ => path.to_owned(),
+    }
+}
+
+/// A path as a string of the sandbox's language.
+fn quoted(path: &Path) -> io::Result<String> {
+    let text = path.to_str().filter(|t| !t.chars().any(char::is_control));
+    let text = text.ok_or_else(|| {
+        io::Error::other(format!("{} has a name the sandbox's profile cannot hold", path.display()))
+    })?;
+    Ok(format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")))
+}
+
+/// A token with which a sandboxed process may be given `path`, and what is below it. Only a process outside the
+/// sandbox can make one.
+pub fn issue(path: &Path, write: bool) -> io::Result<String> {
+    let path = CString::new(resolved(path).into_os_string().into_encoded_bytes())?;
+    let class = if write { READ_WRITE } else { READ };
+    // SAFETY: two null-terminated strings.
+    let token = unsafe { sandbox_extension_issue_file(class.as_ptr(), path.as_ptr(), 0) };
+    if token.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a null-terminated string that is ours to free.
+    unsafe {
+        let text = CStr::from_ptr(token).to_string_lossy().into_owned();
+        libc::free(token.cast());
+        Ok(text)
+    }
+}
+
+/// A grant taken up, given back when dropped unless it is `keep`ed.
+#[derive(Debug)]
+pub struct Extension(i64);
+
+impl Extension {
+    pub fn consume(token: &str) -> io::Result<Extension> {
+        let token = CString::new(token)?;
+        // SAFETY: a null-terminated token.
+        match unsafe { sandbox_extension_consume(token.as_ptr()) } {
+            -1 => Err(io::Error::last_os_error()),
+            handle => Ok(Extension(handle)),
+        }
+    }
+
+    /// Hold the grant for as long as the process runs.
+    pub fn keep(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Extension {
+    fn drop(&mut self) {
+        // SAFETY: a handle that consuming gave.
+        unsafe { sandbox_extension_release(self.0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_cannot_break_out_of_its_string() {
+        assert_eq!(quoted(Path::new("/a \"b\\")).unwrap(), "\"/a \\\"b\\\\\"");
+        assert!(quoted(Path::new("/a\n(allow default)")).is_err());
+    }
+}
