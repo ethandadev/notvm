@@ -43,6 +43,11 @@ Or boot it like a physical machine, through UEFI and ACPI (build steps in [docs/
 Windows on arm64 has no driver for the Intel network card. Add `--nic usb` to give it a USB network adapter of the
 standard CDC-NCM class instead, which Windows 11 and Linux drive with their own drivers.
 
+Without `--stealth`, a machine made now (a disk from `notvm img create` or the app, or a raw file nothing has run on) has
+serial numbers, UUID and MAC of its own, kept in `<disk>.identity`, an Intel host bridge, and a Lenovo chipset's USB and
+audio IDs; every machine's counter starts at zero. A disk that has already run keeps its old identity and hardware
+exactly, and `--stealth` adds the rest. What is which is in [stealth.md](stealth.md#hidden-by-default).
+
 Check what the guest can tell about its machine with `./tests/audit_uefi.sh` or `./tests/audit_arch.sh`
 (see [stealth.md](stealth.md)). Run one command inside the guest with `./scripts/guest-run.py "lscpu"`.
 
@@ -264,7 +269,7 @@ notvm … --disk two.img --vm-network ~/.notvm-lan
 There is no switch program to run: each machine has a socket in the directory and sends to the others. The directory is
 made if it is not there, and must be yours and closed to everyone else. Frames are at most 1518 bytes (no jumbo
 frames), and are dropped when a machine does not keep up. Each machine gets a network address made from its disk's path
-unless `--mac`, `--profile` or `--stealth` gives it one.
+unless `--mac`, `--profile` or an identity of its own (a machine made now has one, as does any with `--stealth`) gives it one.
 Tried between two Debian 13 guests: ping, TCP and UDP, over IPv4 and IPv6 link-local addresses.
 
 ## Processors
@@ -687,7 +692,8 @@ Start the copy with the same options as the original (processors, memory, screen
 
 - A copy that carries the memory has the **same identity and network address**: the system in that memory already knows
   them. Each machine has its own network by default, so this does not matter; two on one `--vm-network` would clash.
-- `--new-identity` leaves the memory behind and gives a `--stealth` machine new serial numbers and a new network. The
+- `--new-identity` leaves the memory behind and gives a machine that has an identity of its own (made now, or with
+  `--stealth`) new serial numbers and a new network. The
   disk of a suspended or running machine is then as a power cut would have left it.
 - The TPM is copied, keys and all.
 - A second disk is not copied, and a saved memory does not say whether there was one. Do not give the copy of a

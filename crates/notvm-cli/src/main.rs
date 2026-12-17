@@ -1122,9 +1122,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.own.is_some_and(|own| own.chipset) {
         host.add(0, Box::new(Quiet::host_bridge()));
-        // Where Intel has it, and where the card this leaves out would be. With `--gpu` the guest has an adapter
-        // that works, and a second one that does nothing would be one more thing to explain.
-        if !args.gpu {
+        // Where Intel has it, and where the card this leaves out would be: only with `--stealth`, which moves the
+        // network to USB. Without, the Intel network card is in that place, and the guest would lose its network.
+        // With `--gpu` the guest has an adapter that works, and a second one that does nothing would be one more
+        // thing to explain.
+        if args.stealth.is_some() && !args.gpu && !(args.net && !args.usb_nic) {
             host.add(boot::PCIE_NIC_DEV as u8, Box::new(Quiet::display()));
         }
     }

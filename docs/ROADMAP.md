@@ -117,7 +117,7 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - H3 Intel device IDs on an Apple CPU: looked at and not done. No real machine has this processor with these devices,
   so there is no identity to copy ([stealth.md](stealth.md#intel-parts-under-an-apple-processor))
 - [x] L2 DMI/ACPI visible to the guest through our firmware
-- [ ] L1 timing: the counter frequency is right, a physical counter read is no longer answered with zero, and a hidden
-  machine's counter starts at zero. Still to do: measure in a guest how late idle processors wake
+- [ ] L1 timing: the counter frequency is right, a physical counter read is no longer answered with zero, and every
+  machine's counter starts at zero (without `--stealth` too; a resume carries on). Still to do: measure in a guest how late idle processors wake
   ([stealth.md](stealth.md#timing))
 - [x] Thermal zone, battery, lid and fan ACPI devices

@@ -7,23 +7,61 @@ guest's stock driver finds it by that number, and under any other it would not d
 for a working desktop. The shared folder (`--share`) and the memory balloon (`--balloon`) are virtio too.
 With `--stealth` the adapter is left out unless it is asked for ([below](#stealth-with-3d)).
 
+## Hidden by default
+
+These cost the guest nothing, so every machine has them, with or without `--stealth`:
+
+| What gives it away | What every machine does |
+|--------------------|-------------------------|
+| A counter that says how long the Mac has been up | starts the guest's counter at zero when the machine is switched on. A machine resumed from a suspend carries on from the counter it was saved with, so its time stays continuous |
+| The same serial numbers, UUID and MAC on every Mac | a machine made now draws them once and keeps them in `<disk>.identity`, on a disk made by `notvm img create` or the app, and on a raw disk file that nothing has ever run on (below) |
+| No host bridge, as no PC is without | lists Intel's (13th generation), 8086:a706, which has no driver |
+| USB and audio IDs that VirtualBox, VMware and QEMU use | the IDs of a current Intel chipset in a Lenovo laptop: USB 8086:51ed, audio 8086:51ca |
+
+**Which machines get the serial numbers, the host bridge and the chipset IDs.** A disk that was running before this has
+been given the fixed default identity, and Windows' activation and other licences may be tied to it, so it keeps that
+identity and its old hardware exactly. The `<disk>.identity` file decides, and `notvm` never changes a machine that
+has run:
+
+- A disk with no `.identity` file keeps the fixed default, unless it is brand new: a plain raw file with no data
+  written, and none of `.nvram`, `.tpm`, `.suspend` or `.snapshots` beside it. Then the file is made on its first start
+  and the machine is made as a new one. A `.ndisk` or `.nenc` is told by its name, never as new, and so is any file that
+  has data in it; any doubt means the default. Nothing is written for a disk in a folder that cannot be written to.
+- `notvm img create` (and so the app) writes the file as it makes the disk. A disk laid on another one (`--backing`)
+  takes the one underneath's, with its UEFI variables and TPM.
+- The second line of the file, `default`, marks a machine made with all of the table above. A file without the mark
+  (made by `--stealth` before this) is a machine that has them only with `--stealth`, as it always was.
+- A machine restored from a suspend, or forked from a snapshot, keeps what it was saved with.
+  `notvm snapshot <disk> fork <new disk> --new-identity` draws new serial numbers and a new network and keeps the mark.
+
+A raw disk made another way, or imported, keeps the default; write the file by hand (a hexadecimal number, then a line
+`default`) to give it the new identity before its first start.
+
+Checked with a Debian 13 guest on a `cp -c` copy of the lab machine. Without a file: `/proc/uptime` read 9.7 s a few
+seconds after the boot, the serial numbers, UUID and MAC were the defaults (`PF3K7RQ2`, `S4EVNM0R603821J`,
+`00:1b:21:3a:5c:7e`) and `lspci` listed the NVMe disk, the Intel network card and the xHCI controller 8086:1e31, as
+before. With a file made as above: another set of serial numbers and MAC (`50:c7:bf:...`), `lspci` also listed the
+host bridge `8086:a706`, the xHCI controller was `8086:51ed` and with audio on the HDA controller `8086:51ca`
+(`snd_hda_intel` binds, a card appears), the network and USB devices worked, and a suspend and resume left the
+guest's uptime where it had been, with the same serial numbers.
+
 ## `--stealth`
 
-For where being taken for a real machine matters more than speed of drawing. In the app: "Hide that it is a virtual
-machine". Tried with Linux, and with Windows only as far as its installer, which is given `--no-usb-display` and
-keeps drawing on the firmware's screen.
+For where being taken for a real machine matters more than speed of drawing, and what the ones above cannot do without
+losing something. On top of the above it does the following; with `--stealth` every machine also has the table above, a
+disk that was running without it included (it is given an identity file without the mark). In the app: "Hide that it is
+a virtual machine". Tried with Linux, and with Windows only as far as its installer, which is given `--no-usb-display`
+and keeps drawing on the firmware's screen.
 
-| What gives it away | What `--stealth` does |
-|--------------------|-----------------------|
-| Virtio devices | refuses `--share` and `--balloon`. `--gpu` is let through only when asked for, with one line on stderr ([below](#stealth-with-3d)) |
-| The same serial numbers, UUID and MAC on every Mac | draws them once for each disk, kept in `<disk>.identity` |
-| No host bridge or display adapter, as no PC is without | lists Intel's (13th generation). Neither has a driver |
-| The virtual display adapter, which a desktop needs | a DisplayLink USB display adapter, a real product that Linux drives with `udl`. KDE Plasma runs on it, drawn by the processor |
-| USB and audio IDs that VirtualBox, VMware and QEMU use | IDs of a current Intel chipset in a Lenovo laptop |
-| A desktop network card from 2002 in a laptop | a TP-Link USB adapter |
-| QEMU's network (10.0.2.15, `52:55:0a:00:02:02`) and the same IPv6 network (`fd00:a::/64`) on every machine | a 192.168 subnet with a TP-Link router's address, and a unique local IPv6 network of the machine's own |
-| A counter that says how long the Mac has been up | starts the guest's counter at zero when the machine is switched on |
-| Every answer from the internet one hop away | a lower TTL and hop limit, and a router as the first hop of a traceroute, over IPv4 and IPv6 |
+| What gives it away | What `--stealth` does | Why it is not the default |
+|--------------------|-----------------------|---------------------------|
+| Virtio devices | refuses `--share` and `--balloon`, and `--gamepad`. `--gpu` is let through only when asked for, with one line on stderr ([below](#stealth-with-3d)) | they are functions a guest uses |
+| No display adapter, as no PC is without | lists Intel's graphics function (8086:a7a1), which has no driver | it sits where the Intel network card is. The card moves to USB with `--stealth`; without, the guest would lose its network |
+| The virtual display adapter, which a desktop needs | a DisplayLink USB display adapter, a real product that Linux drives with `udl`. KDE Plasma runs on it, drawn by the processor | it is drawn by the processor, slower than the virtio adapter |
+| A desktop network card from 2002 in a laptop | a TP-Link USB adapter | it replaces the Intel card, which every system and installer drives; the Windows installer is given a USB card separately (`--nic usb`) |
+| QEMU's network (10.0.2.15, `52:55:0a:00:02:02`) and the same IPv6 network (`fd00:a::/64`) on every machine | a 192.168 subnet with a TP-Link router's address, and a unique local IPv6 network of the machine's own | 10.0.2.2 is what the helper scripts, `--host-port` and the documentation use, so moving it takes them with it |
+| Every answer from the internet one hop away | a lower TTL and hop limit, and a router as the first hop of a traceroute, over IPv4 and IPv6 | it changes what the guest, the helper scripts and the documentation see: `--host-port` and the scripts reach the Mac at 10.0.2.2, and a lower TTL is not what a script that counts hops expects |
+| A disk with no identity file, which has the default | draws one and keeps it, unmarked | it would change a machine that has run |
 
 ### Stealth with 3D
 
@@ -62,7 +100,7 @@ What a guest can still see because of the adapter, and what cannot be changed:
 It is therefore a machine that is hidden except for one device, which is what the line at start says. Whoever needs the
 last part hidden too has to run without 3D, where the USB display adapter takes its place.
 
-Without it, machines stay as they were, so a suspended one resumes and Windows sees no new hardware.
+A machine that has run is not changed without `--stealth`, so a suspended one resumes and Windows sees no new hardware.
 
 ## What the guest sees today
 
@@ -98,7 +136,7 @@ Windows itself limits files fetched this way to 50 MB unless its `FileSizeLimitI
 - Timing can give the machine away ([below](#timing)).
 - The MIDR part number is an M2 Max value; the host is an M3 Max, so ID-register feature bits and MIDR disagree slightly.
 - Intel parts under an Apple CPU are a pairing no real machine has ([below](#intel-parts-under-an-apple-processor)).
-  With `--stealth`, the Intel display adapter and host bridge have no driver bound, which a real one would.
+  The Intel display adapter (`--stealth`) and host bridge have no driver bound, which a real one would.
 - The SMBIOS identity is a Lenovo laptop, but the processor reports itself as Apple's. Real machines do not. Calling it a Mac instead would not help:
   no Apple-processor Mac starts through UEFI and ACPI.
 - Direct boot has no DMI or ACPI at all, which a physical PC would have; use the UEFI path.
@@ -110,8 +148,8 @@ Windows itself limits files fetched this way to 50 MB unless its `FileSizeLimitI
 
 ## Intel parts under an Apple processor
 
-With `--stealth` the machine lists a 13th-generation Core's host bridge (8086:a706) and graphics (8086:a7a1, not with
-`--gpu`), and Intel's USB (8086:51ed) and audio (8086:51ca) controllers, all with Lenovo's subsystem IDs. That set
+A machine made now (and any with `--stealth`) lists a 13th-generation Core's host bridge (8086:a706), with `--stealth`
+graphics (8086:a7a1, not with `--gpu`), and Intel's USB (8086:51ed) and audio (8086:51ca) controllers, all with Lenovo's subsystem IDs. That set
 agrees with itself and with the DMI identity (a ThinkPad X1 Carbon Gen 11 is such a machine). The processor does not
 agree: it says Apple. Looked at, and no identity was found that fixes this:
 
@@ -134,8 +172,8 @@ What a guest can time, and what notvm does about it:
 - **Counter frequency.** The guest reads the Mac's own counter, 24 MHz on an M3 Max, which is what Apple's M1 to M3
   give a system running on them directly. It agrees with the processor the guest is told it has, so it is left alone.
 - **The counter's value.** The virtual counter is the Mac's, less the time the machine was held or suspended, so a
-  machine that has just started reads roughly how long the Mac has been up. With `--stealth` it now starts at zero.
-  Without, it is left as it was. This is safe only because every read of the physical counter comes to notvm, which
+  machine that has just started reads roughly how long the Mac has been up. It now starts at zero for every
+  machine, with or without `--stealth`. This is safe only because every read of the physical counter comes to notvm, which
   answers it from the same offset: a guest that could read the Mac's counter past the offset would see the two differ,
   which only a hypervisor causes. Linux booted and suspended with and without it shows no clock or timer complaint;
   4 s of uptime into a `--stealth` boot the counter read about 10 s (the firmware's time is in it), against more

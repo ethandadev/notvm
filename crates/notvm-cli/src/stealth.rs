@@ -296,7 +296,8 @@ mod tests {
         fs::write(identity_of(&plain), "0000000000000001\n").unwrap();
         renew(&marked).unwrap();
         renew(&plain).unwrap();
-        let (m, p) = (fs::read_to_string(identity_of(&marked)).unwrap(), fs::read_to_string(identity_of(&plain)).unwrap());
+        let (m, p) =
+            (fs::read_to_string(identity_of(&marked)).unwrap(), fs::read_to_string(identity_of(&plain)).unwrap());
         assert!(matches!(parse(&m), Some((seed, true)) if seed != 1));
         assert!(matches!(parse(&p), Some((seed, false)) if seed != 1));
         renew(&dir.join("none.img")).unwrap();

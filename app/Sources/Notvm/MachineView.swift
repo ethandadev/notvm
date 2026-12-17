@@ -396,7 +396,7 @@ struct MachineView: View {
             Toggle("Hide that it is a virtual machine", isOn: flag(\.stealth))
             if machine.hidden {
                 if machine.system == .windows {
-                    Text("Gives the machine hardware numbers and a network of its own, in place of the ones every notvm machine shares. Tried only as far as Windows Setup; an installed Windows may ask to be activated again.")
+                    Text("Gives the machine a network of its own and a USB network card, in place of the ones every notvm machine shares. Machines made now already have hardware numbers of their own; turning this on for an older one changes them, and an installed Windows may ask to be activated again. Tried only as far as Windows Setup.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("Leaves out the devices that say they are virtual: memory give-back and direct folder mounting. The screen becomes a USB display adapter, and the shared folder stays reachable over the network. With 3D acceleration on, the machine keeps its virtio graphics adapter instead: it is the one thing a guest can still see is virtual.")
