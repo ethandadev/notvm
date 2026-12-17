@@ -329,7 +329,10 @@ final class Library {
         // macOS machines are made by another engine, from a restore file.
         if machine.system == .macos { machine.system = .linux }
         (machine.cpus, machine.memoryGB) = (Settings.newCPUs, Settings.newMemory)
-        if let model { machine.identity = Identity(model: model) }
+        if let model {
+            machine.identity = Identity(model: model)
+            (machine.cpus, machine.memoryGB) = Settings.newSize(for: model)
+        }
         let disk = disks.appendingPathComponent("\(machine.id.uuidString).img")
         let message = String(localized: "Copying \(image.lastPathComponent)…")
         working.append(message)
@@ -395,7 +398,10 @@ final class Library {
     ) -> UUID? {
         var machine = Machine(name: name, system: system, disk: "")
         (machine.cpus, machine.memoryGB) = (Settings.newCPUs, Settings.newMemory)
-        if system != .macos, let model { machine.identity = Identity(model: model) }
+        if system != .macos, let model {
+            machine.identity = Identity(model: model)
+            (machine.cpus, machine.memoryGB) = Settings.newSize(for: model)
+        }
         let disk = disks.appendingPathComponent("\(machine.id.uuidString).img")
         do {
             try FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)

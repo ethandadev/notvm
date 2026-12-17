@@ -407,6 +407,9 @@ struct MachineView: View {
                 Text("ThinkPad X1 Carbon").tag(String?.none)
                 ForEach(Model.all) { Text($0.id).tag(String?.some($0.id)) }
             }
+            if let laptop = Model.named(machine.names.model), laptop.preset != nil {
+                armLaptopNotes(laptop)
+            }
             Toggle("Show all hardware names", isOn: $showingNames.animation())
             if showingNames {
                 name("Maker", \.maker)
@@ -426,6 +429,18 @@ struct MachineView: View {
             } else if machine.graphics && machine.acceleration {
                 graphicsName
             }
+        }
+    }
+
+    /// What passing for a Snapdragon laptop changes, and what it cannot.
+    @ViewBuilder private func armLaptopNotes(_ laptop: Model) -> some View {
+        if machine.system == .windows {
+            Toggle("Report the laptop’s Qualcomm processor ID", isOn: flag(\.armProcessorID))
+            Text("Windows reads the processor’s ID, and this has not been tried with Windows: it may change what Windows installs for the processor. Off, the machine keeps an Apple core’s ID.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Text("Reports a Qualcomm Oryon processor ID with the laptop’s names, tried with Linux. The processor’s feature registers, caches and counter stay the Mac’s. A real \(laptop.id) has \(laptop.cpus) cores and \(laptop.memoryGB) GB; a new machine starts with those, and this one keeps its own.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
