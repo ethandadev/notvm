@@ -88,6 +88,13 @@ fn profile(args: &Args) -> std::io::Result<Profile> {
             p.file(&beside(disk, ".tpm").with_extension("tpm-new"), true);
         }
     }
+    // Metal keeps the shaders it has compiled for a program without a bundle here; without it 3D compiles them anew
+    // at every start.
+    if args.gpu {
+        if let Some(cache) = notvm_core::sandbox::user_cache() {
+            p.tree(&cache.join("com.apple.metal"), true);
+        }
+    }
     if let Some((folder, read_only)) = &args.share {
         p.tree(Path::new(folder), !read_only);
     }

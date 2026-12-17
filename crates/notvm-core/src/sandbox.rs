@@ -133,6 +133,18 @@ impl Profile {
     }
 }
 
+/// The folder the system keeps for this user's caches, which is not under the home folder.
+pub fn user_cache() -> Option<PathBuf> {
+    let mut path = vec![0u8; 1024];
+    // SAFETY: fills `path` with a null-terminated path, and says how many bytes that took.
+    let length = unsafe { libc::confstr(libc::_CS_DARWIN_USER_CACHE_DIR, path.as_mut_ptr().cast(), path.len()) };
+    if length <= 1 || length > path.len() {
+        return None;
+    }
+    path.truncate(length - 1);
+    Some(PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(path)))
+}
+
 /// `path` as the sandbox sees it: with no symlinks in it, as far as it exists.
 pub fn resolved(path: &Path) -> PathBuf {
     if let Ok(real) = path.canonicalize() {
