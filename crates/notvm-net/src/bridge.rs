@@ -612,6 +612,29 @@ mod tests {
     }
 
     #[test]
+    fn vmnet_loads_with_every_function_that_is_used() {
+        assert!(load().is_ok());
+    }
+
+    #[test]
+    fn without_root_vmnet_refuses_and_the_words_say_what_to_do() {
+        // SAFETY: only reads who we are.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let Some(name) = interfaces().into_iter().find(|name| name == "en0") else { return };
+        // The request is made for real, and refused: the handler vmnet calls is the block made here.
+        match Bridge::start(&name) {
+            Err(e) => {
+                eprintln!("vmnet said: {e}");
+                assert!(e.contains("sudo") && e.contains("status"), "{e}");
+            }
+            // A build that holds the entitlement is let in; that is not a failure of this.
+            Ok(bridge) => drop(bridge),
+        }
+    }
+
+    #[test]
     fn the_interfaces_listed_leave_out_the_loopback() {
         assert!(!interfaces().iter().any(|name| name == "lo0"));
     }

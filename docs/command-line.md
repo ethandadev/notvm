@@ -305,7 +305,8 @@ hand out one lease per MAC will give a guest on Wi-Fi nothing new if they cannot
 The interface name is checked (letters and digits, at most 15 characters, and one the Mac has: the error lists the
 ones it has), and one machine has one bridge. **Written, not tried against vmnet**: the pieces that do not need it are
 tested (names, refusals, frames through a stand-in for vmnet, the limits and the words for vmnet's refusals); what vmnet
-and a router do with it has not been seen.
+and a router do with it has not been seen. Without root, the real vmnet was asked (by a unit test) and refused with status 1001, which
+is the message above.
 
 ### Between machines
 

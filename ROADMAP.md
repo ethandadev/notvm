@@ -124,7 +124,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Bridged mode (partly: written, not run against vmnet. `--bridge <interface>`, e.g. `sudo notvm … --bridge en0`,
   puts the guest on the Mac's LAN through vmnet's bridged mode; vmnet needs root or the Apple-granted entitlement
   `com.apple.vm.networking`, which notvm is not signed with, so it has to run under `sudo`. Names, refusals and frames
-  through a stand-in backend are unit-tested; what vmnet and a router do with it, Wi-Fi's one MAC address included, is
+  through a stand-in backend are unit-tested, and vmnet's refusal without root was seen for real; what vmnet and a router do with it, Wi-Fi's one MAC address included, is
   not seen. Not in the app)
 - [x] Host-only network (`--host-only`: nothing beyond the Mac over IPv4, IPv6 or DNS; no switch in the app yet; tested
   against frames made by hand, not yet with a guest)
