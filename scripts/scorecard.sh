@@ -27,6 +27,8 @@ else
   NOROOT=1
 fi
 
+PATH=$PATH:/usr/sbin:/sbin
+
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # One line, no tabs, not too long: the evidence of a check.
@@ -72,7 +74,7 @@ fi
 # ----------------------------------------------------------------------------------------------------------- dmidecode
 if have dmidecode; then
   dump=$($SUDO dmidecode 2>&1)
-  if printf '%s' "$dump" | grep -qiE 'permission denied|/dev/mem|no smbios|not present'; then
+  if printf '%s\n' "$dump" | head -4 | grep -qiE 'permission denied|/dev/mem|no smbios|command not found'; then
     check dmidecode FAIL "no virtual-machine strings in dmidecode" "$(printf '%s' "$dump" | head -3)"
   else
     found=$(printf '%s\n' "$dump" | grep -iE "$VM_WORDS" | grep -viE 'handle|^ *dmi type' | sort -u | head -6)
@@ -184,6 +186,7 @@ want="" # the part's own core count, where the profile names a known part
 case $prod in
   *X1E78100* | *X1E80100*) want=12 ;;
   *X1P64100*) want=10 ;;
+  *'Apple M2 Max'*) want=12 ;;
 esac
 msg="$ncpu logical processors; SMBIOS Core Count: ${claimed:-none}; the claimed part has: ${want:-unknown}"
 if [ -n "$claimed" ] && [ "$claimed" != "$ncpu" ]; then
@@ -194,6 +197,33 @@ elif [ "$(uname -m)" = aarch64 ] && [ "$ncpu" -lt 4 ] 2>/dev/null; then
   check cores-plausible FAIL "the core count fits the claimed machine" "$msg (no current laptop has under 4 cores)"
 else
   check cores-plausible PASS "the core count fits the claimed machine" "$msg"
+fi
+
+# ------------------------------------------------------------------------------- the product can have this processor
+# A laptop maker's x86 model does not come with an Arm processor. The models below are the Arm laptops this check knows;
+# any other Lenovo, Dell, HP, Microsoft, ASUS, Acer or Samsung product on an arm64 processor is flagged.
+vendor=$(dmi sys_vendor)
+prodtext="$(dmi product_name) $(dmi product_version) $(dmi product_family)"
+ARM_MODELS='Surface Laptop.*7th|Surface Laptop 7|Surface Pro.*11|Surface Pro 11|T14s Gen 6|X13s|XPS 13 9345|Latitude 7455|Inspiron 14 Plus 7441|Yoga Slim 7x|IdeaPad 5x|Galaxy Book4 Edge|OmniBook X|EliteBook Ultra|Vivobook S 15 S5507|Zenbook A14'
+if [ "$(uname -m)" = aarch64 ]; then
+  case $vendor in
+    LENOVO* | Lenovo* | Dell* | HP* | Hewlett* | Microsoft* | ASUS* | Acer* | SAMSUNG* | Samsung*)
+      if printf '%s' "$prodtext" | grep -qiE "$ARM_MODELS"; then
+        check product-arch PASS "the claimed laptop exists with an Arm processor" "$vendor $prodtext is a known Arm model"
+      else
+        check product-arch FAIL "the claimed laptop exists with an Arm processor" "$vendor $prodtext is not one of the Arm laptops this check knows ($ARM_MODELS), and the processor is arm64"
+      fi ;;
+    *) check product-arch INFO "the claimed laptop exists with an Arm processor" "vendor '$vendor' is not one the check has a list for" ;;
+  esac
+else
+  check product-arch INFO "the claimed laptop exists with an Arm processor" "not an arm64 machine"
+fi
+if [ "$(uname -m)" = aarch64 ] && have dmidecode; then
+  upgrade=$($SUDO dmidecode -t processor 2>/dev/null | sed -n 's/^[[:space:]]*Upgrade:[[:space:]]*//p' | head -1)
+  case $upgrade in
+    *LGA* | *PGA* | *Socket* | *Slot*) check smbios-socket FAIL "an Arm SoC has no CPU socket in SMBIOS" "SMBIOS processor Upgrade: $upgrade" ;;
+    *) check smbios-socket PASS "an Arm SoC has no CPU socket in SMBIOS" "SMBIOS processor Upgrade: ${upgrade:-none}" ;;
+  esac
 fi
 
 # ----------------------------------------------------------------------------------------------------------------- PCI
@@ -236,10 +266,12 @@ fw=$(printf '%s\n' "$D" | grep -iE 'efi: EFI v|SMBIOS [0-9.]+ present|ACPI: RSDP
 check firmware-boot INFO "how the kernel was started (dmesg)" "${fw:-no EFI, SMBIOS, ACPI or DMI line}"
 
 # --------------------------------------------------------------------------------------------------------- hypervisor nodes
-if [ -e /sys/hypervisor ] || [ -e /proc/device-tree/hypervisor ] || [ -e /sys/firmware/devicetree/base/hypervisor ]; then
-  check hypervisor-node FAIL "no /sys/hypervisor or device-tree hypervisor node" "$(ls -d /sys/hypervisor /proc/device-tree/hypervisor /sys/firmware/devicetree/base/hypervisor 2>/dev/null | tr '\n' ' ')"
+# /sys/hypervisor is an empty directory on every kernel; only what is in it (Xen's type and version) is a tell.
+hv_files=$(ls -A /sys/hypervisor 2>/dev/null | tr '\n' ' ')
+if [ -n "$hv_files" ] || [ -e /proc/device-tree/hypervisor ] || [ -e /sys/firmware/devicetree/base/hypervisor ]; then
+  check hypervisor-node FAIL "nothing in /sys/hypervisor, no device-tree hypervisor node" "/sys/hypervisor: $hv_files $(ls -d /proc/device-tree/hypervisor /sys/firmware/devicetree/base/hypervisor 2>/dev/null | tr '\n' ' ')"
 else
-  check hypervisor-node PASS "no /sys/hypervisor or device-tree hypervisor node" "none"
+  check hypervisor-node PASS "nothing in /sys/hypervisor, no device-tree hypervisor node" "/sys/hypervisor is empty, no hypervisor node"
 fi
 mods=$(lsmod 2>/dev/null | awk 'NR > 1 { print $1 }' | grep -iE 'virtio|vmw|hv_|xen|vbox|qemu|9pnet|vhost' | tr '\n' ' ')
 [ -z "$mods" ] && check modules PASS "no virtual-machine kernel modules loaded" "none of virtio, vmw, hv_, xen, vbox, 9p, vhost" ||
