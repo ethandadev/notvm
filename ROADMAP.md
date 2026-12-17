@@ -73,7 +73,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Dynamic resolution: the guest screen resizes with the window (partly: Linux with `--gpu`)
 - [ ] Retina support: sharp text with proper scaling (partly: Linux; the guest is told the display's density)
 - [x] Fullscreen
-- [ ] Multiple monitors
+- [ ] Multiple monitors ([what it needs](docs/monitors-plan.md))
 - [ ] High refresh rate: 120 Hz on ProMotion screens (partly: Linux with `--gpu` is told the screen's rate; not yet
   watched in a window)
 - [ ] Screen recording (partly: `notvm ctl <disk> record` writes an MP4, without sound, headless too; tested with
