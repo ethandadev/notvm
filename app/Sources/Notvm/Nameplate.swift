@@ -34,9 +34,12 @@ struct Nameplate: Equatable {
     private static let shownNames = [
         "Dell XPS 15": "XPS 15 9530", "HP EliteBook 840": "EliteBook 840 14 inch G10",
         "ASUS Zenbook 14": "Zenbook UX3405MA", "Framework Laptop 13": "Laptop 13 (AMD Ryzen 7040)",
+        "Surface Laptop 7": "Surface Laptop, 7th Edition", "ThinkPad T14s Gen 6": "ThinkPad T14s Gen 6",
+        "Dell XPS 13 9345": "XPS 13 9345",
     ]
     private static let splashes = [
         "Dell XPS 15": "DELL", "HP EliteBook 840": "HP", "ASUS Zenbook 14": "ASUS", "Framework Laptop 13": "FRAMEWORK",
+        "Surface Laptop 7": "MICROSOFT", "ThinkPad T14s Gen 6": "LENOVO", "Dell XPS 13 9345": "DELL",
     ]
 
     /// For a chip's id: empty for the ThinkPad, otherwise one of `Model.all`.

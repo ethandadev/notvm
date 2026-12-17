@@ -23,6 +23,27 @@ struct Model: Identifiable {
     let id: String
     /// The lines of notvm's hardware profile that make it this laptop.
     let profile: [(String, String)]
+    /// For a real Arm laptop: its entry in `crates/notvm-core/src/laptops.rs`, which `notvm` takes every other name
+    /// from (`preset` in the profile file). The names in `profile` are then only what the app shows.
+    var preset: String?
+    /// What a new machine of that laptop gets before it is cut to what this Mac has.
+    var cpus = 0
+    var memoryGB = 0
+
+    /// A real Arm laptop. Its processor is a Qualcomm one, and with `--midr profile` the machine says so.
+    private init(
+        _ id: String, preset: String, maker: String, name: String, family: String, board: String,
+        bios: (vendor: String, version: String, date: String), cpus: Int, memoryGB: Int
+    ) {
+        self.id = id
+        self.preset = preset
+        self.cpus = cpus
+        self.memoryGB = memoryGB
+        profile = [
+            ("manufacturer", maker), ("product_name", name), ("family", family), ("board_product", board),
+            ("bios_vendor", bios.vendor), ("bios_version", bios.version), ("bios_date", bios.date),
+        ]
+    }
 
     private init(
         _ id: String, maker: String, name: String, shown: String, family: String, board: String,
@@ -50,7 +71,26 @@ struct Model: Identifiable {
         Model(
             "Framework Laptop 13", maker: "Framework", name: "Laptop 13 (AMD Ryzen 7040Series)", shown: "A7",
             family: "13in Laptop", board: "FRANMDCP07", bios: ("INSYDE Corp.", "03.05", "03/29/2024")),
+        // Real Arm laptops (Snapdragon X). Every value of them is the one in laptops.rs, with its source in
+        // docs/stealth.md; `ArmLaptopTests` keeps the two apart no more than a word.
+        Model(
+            "Surface Laptop 7", preset: "surface-laptop-7", maker: "Microsoft Corporation",
+            name: "Microsoft Surface Laptop, 7th Edition", family: "Surface",
+            board: "Microsoft Surface Laptop, 7th Edition", bios: ("Microsoft Corporation", "175.327.235", "06/24/2026"),
+            cpus: 10, memoryGB: 16),
+        Model(
+            "ThinkPad T14s Gen 6", preset: "thinkpad-t14s-gen-6", maker: "LENOVO", name: "21N1CTO1WW",
+            family: "ThinkPad T14s Gen 6", board: "21N1CTO1WW", bios: ("LENOVO", "N42ET85W (2.15 )", "11/22/2024"),
+            cpus: 12, memoryGB: 32),
+        Model(
+            "Dell XPS 13 9345", preset: "dell-xps-13-9345", maker: "Dell Inc.", name: "XPS 13 9345", family: "XPS",
+            board: "XPS 13 9345", bios: ("Dell Inc.", "2.12.0", "04/23/2026"), cpus: 12, memoryGB: 16),
     ]
+
+    /// The Arm laptops among them.
+    static var arm: [Model] { all.filter { $0.preset != nil } }
+
+    static func named(_ id: String?) -> Model? { all.first { $0.id == id } }
 }
 
 /// A graphics adapter's name and its maker's, as the drivers would report them.
@@ -88,7 +128,10 @@ extension Identity {
     /// the machine's own, so that two machines of one model differ in their serial numbers.
     func profile(seed: UUID) -> String? {
         var lines: [(String, String)] = []
-        if let model = Model.all.first(where: { $0.id == self.model }) {
+        if let model = Model.named(self.model), let preset = model.preset {
+            // Everything else, serial numbers in the maker's own shape included, is notvm's.
+            lines = [("preset", preset), ("uuid", seed.uuidString)]
+        } else if let model = Model.named(self.model) {
             let hex = seed.uuidString.replacingOccurrences(of: "-", with: "")
             let number = "PF" + hex.prefix(6)
             lines = model.profile

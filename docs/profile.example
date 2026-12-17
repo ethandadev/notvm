@@ -8,3 +8,8 @@ disk_model = Samsung SSD 970 EVO Plus 500GB
 disk_serial = S4EVNM0R603821J
 disk_bytes = 500107862016
 mac = 00:1b:21:3a:5c:7e
+
+# An Arm laptop instead of the ThinkPad above: one line takes its names, processor name, battery, ACPI IDs and
+# serial numbers (keys after it still win). With --midr profile the guest's processor ID is the laptop's too.
+# See docs/stealth.md, "ARM laptop profiles".
+# preset = thinkpad-t14s-gen-6        # or surface-laptop-7, dell-xps-13-9345

@@ -93,6 +93,10 @@ struct Machine: Identifiable, Codable, Equatable {
     var stealth: Bool?
     /// Names other than notvm's own for the hardware.
     var identity: Identity?
+    /// For a machine passing for an Arm laptop: let it read that laptop's processor ID (`MIDR_EL1`) too. Linux
+    /// machines do without being asked; Windows reads it as well, which has not been tried, so it is off until
+    /// this says so.
+    var armProcessorID: Bool?
     /// Unplug the network.
     var offline: Bool?
     /// Speed limits, in megabits a second.
@@ -165,6 +169,12 @@ struct Machine: Identifiable, Codable, Equatable {
     var names: Identity {
         get { identity ?? Identity() }
         set { identity = newValue == Identity() ? nil : newValue }
+    }
+
+    /// Whether the guest is told the processor of the Arm laptop it passes for, in place of an Apple core's.
+    var reportsLaptopProcessor: Bool {
+        guard system == .linux || system == .windows, Model.named(identity?.model)?.preset != nil else { return false }
+        return system == .windows ? armProcessorID == true : true
     }
 
     var advanced: Developer {
@@ -318,6 +328,7 @@ struct Machine: Identifiable, Codable, Equatable {
         if !extra.mac.isEmpty { args += ["--mac", extra.mac] }
         // Before the developer's own file, which therefore counts over it.
         if let identity { args += ["--profile", identity] }
+        if reportsLaptopProcessor { args += ["--midr", "profile"] }
         if let profile = extra.profile { args += ["--profile", profile] }
         if !extra.usbDevice.isEmpty { args += ["--usb", extra.usbDevice] }
         // Last, so that they can override what came before.

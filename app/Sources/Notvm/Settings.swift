@@ -30,6 +30,17 @@ enum Settings {
     static var newCPUs: Int { chosen(cpus, or: Machine.defaultCPUs, in: 1...ProcessInfo.processInfo.processorCount) }
     static var newMemory: Int { chosen(memory, or: Machine.defaultMemoryGB, in: 2...max(2, Machine.mostMemoryGB)) }
     static var newDisk: Int { chosen(disk, or: 64, in: 16...1024) }
+    /// What a new machine passing for `model` gets: an Arm laptop's own number of cores and memory, cut to what this
+    /// Mac has, unless a number was chosen in the settings. Any other laptop gets what suits this Mac, as always.
+    static func newSize(for model: String?) -> (cpus: Int, memoryGB: Int) {
+        guard let laptop = Model.named(model), laptop.preset != nil else { return (newCPUs, newMemory) }
+        let cores = UserDefaults.standard.integer(forKey: cpus) == 0
+            ? min(laptop.cpus, ProcessInfo.processInfo.processorCount) : newCPUs
+        let memory = UserDefaults.standard.integer(forKey: Settings.memory) == 0
+            ? min(laptop.memoryGB, max(Machine.mostMemoryGB, 2)) : newMemory
+        return (cores, memory)
+    }
+
     /// The laptop a new machine passes for, or nil for the ThinkPad that every machine is without being told.
     static var newModel: String? { knownModel(UserDefaults.standard.string(forKey: model)) }
 

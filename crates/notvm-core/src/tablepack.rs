@@ -106,6 +106,23 @@ mod tests {
         u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
     }
 
+    /// FNV-1a, to pin the bytes of the default machine.
+    fn fnv(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    /// A machine that exists keeps its firmware tables to the byte: the ARM laptop profiles are opt-in and must
+    /// not move anything for anyone who did not pick one.
+    #[test]
+    fn the_default_machines_tables_never_change() {
+        assert_eq!(fnv(&pack()), 6709382157708936124, "default pack changed");
+        assert_eq!(
+            fnv(&build(&acpi::tables(4, true), &HardwareProfile::default(), BASE)),
+            4269334214632386414,
+            "with a TPM"
+        );
+    }
+
     #[test]
     fn header_is_self_consistent() {
         let p = pack();
