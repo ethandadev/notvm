@@ -124,7 +124,7 @@ impl Iterator for Seeds {
     type Item = u64;
 
     fn next(&mut self) -> Option<u64> {
-        if self.next >= self.end && !self.deadline.is_some_and(|d| Instant::now() < d) {
+        if self.next >= self.end && self.deadline.is_none_or(|d| Instant::now() >= d) {
             mark(self.name, None);
             return None;
         }
