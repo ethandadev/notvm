@@ -453,12 +453,18 @@ fn forward(nat: &Nat, forwards: &[(u16, u16)]) {
 
 /// Put the adapter's network on the Mac's own network through `link`, held to the speeds asked for and recorded if
 /// `--pcap` says so. What the NAT would serve is not set up: `check_bridge` has refused everything that needs it.
-fn put_on_bridge(nat: &Nat, link: &Arc<notvm_net::bridge::Bridge>, args: &Args) -> Result<(), String> {
+fn put_on_bridge(nat: &Nat, link: &Arc<notvm_net::bridge::Bridge>, args: &Args, mac: [u8; 6]) -> Result<(), String> {
     nat.limit(args.net_down, args.net_up);
     if let Some(path) = &args.pcap {
         capture(nat, path)?;
     }
     nat.bridge(link.clone());
+    // What scripts look for to find the guest on the network (scripts/lab-vm.sh bridge-ip).
+    eprintln!(
+        "notvm: the guest is on {} with the MAC {}",
+        args.bridge.as_deref().unwrap_or("the bridge"),
+        mac.map(|b| format!("{b:02x}")).join(":")
+    );
     Ok(())
 }
 
@@ -1196,7 +1202,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         cable = Some(nic.cable());
         replug_after_sleep(nic.cable());
         if let Some(link) = &bridge {
-            put_on_bridge(nic.nat(), link, &args)?;
+            put_on_bridge(nic.nat(), link, &args, args.profile.nic_mac)?;
         } else {
             forward(nic.nat(), &args.forwards);
             nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
@@ -1240,7 +1246,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             network = Some(nic.nat().clone());
             if let Some(link) = &bridge {
-                put_on_bridge(nic.nat(), link, &args)?;
+                put_on_bridge(nic.nat(), link, &args, usb_mac(args.profile.nic_mac))?;
             } else {
                 forward(nic.nat(), &args.forwards);
                 nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
