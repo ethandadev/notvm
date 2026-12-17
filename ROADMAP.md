@@ -92,7 +92,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 - [x] Speakers and microphone (latency not measured; the microphone tried with a test tone only)
 - [x] Webcam: the Mac camera as a USB camera (tried with test pictures only)
-- [ ] USB passthrough: drives, security keys and boards (partly: `--usb`, untried with real hardware)
+- [ ] USB passthrough: drives, security keys and boards (partly: `--usb`. A real USB 3 card reader (Realtek 0bda:0306, in a Belkin hub) was handed to a Debian 13 guest with sudo, after macOS was told to let go: it showed as two empty SD slots (`sda`, `sdb`). Not tried: reading a card, a security key, a board, a hub)
 - [ ] Bluetooth through a USB Bluetooth adapter (untried; the Mac's built-in Bluetooth and Wi-Fi cannot be handed over)
 - [x] Virtual USB drive from a disk image
 - [x] Serial ports connected to a socket or a real adapter (the console only, on a Unix socket with `--serial-socket` or
