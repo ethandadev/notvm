@@ -220,3 +220,33 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] CI boot tests
 - [ ] Benchmarks page against UTM and Fusion
 - [x] Signed releases and Homebrew install
+
+## Ideas, not started
+Suggested and not built. Each keeps the rule that nothing is installed in the guest unless the user turns it on.
+- [ ] A Mac notification when a machine goes quiet (CPU, disk and network all idle: "your Fedora install finished")
+- [ ] Auto-suspend an idle machine (no input and low CPU for N minutes, or the Mac under 20% battery), set per machine
+- [ ] A live picture of the machine's screen as the Dock icon
+- [ ] Quick Look for `.notvm` files (last screenshot, system, disk size, snapshot count)
+- [ ] Shortcuts and App Intents: start, snapshot and suspend machines from Spotlight and Siri
+- [ ] A screenshot kept with each snapshot, and the snapshot tree shown as pictures
+- [ ] `notvm ssh <machine>` by name, and a port-forwarding table in the app
+- [ ] Remember each machine's window size and position, per monitor
+- [ ] The Mac's trackpad presented to the guest as a Precision Touchpad and a Linux multitouch device (three-finger swipes, pinch)
+- [ ] Your own firmware setup screen on F2 (boot order, Secure Boot, CPU count, profile) and POST beep codes
+- [ ] Touch ID as a USB fingerprint reader for `fprintd` and Windows Hello; the guest learns only that the user is present
+- [ ] Laptop hotkeys: the Mac's brightness, volume and mic-mute keys as ACPI hotkey events
+- [ ] Battery wear (cycle count, capacity) and a "pretend unplugged" switch
+- [ ] The guest's power-saver profile follows the Mac's Low Power Mode (today `ctl pressure` only eases the cores)
+- [ ] The Mac's ambient light sensor for the guest's auto-brightness
+- [ ] Fan noise that follows the guest's load (optional)
+- [ ] A lid animation on suspend and resume (not with Reduce Motion)
+- [ ] Send a machine to another Mac: suspend, copy over the network, resume
+- [ ] Boot a machine at a chosen date and time (the guest's time server would undo it: block it or warn)
+- [ ] ARM laptop profiles (Surface Laptop 7, ThinkPad T14s Gen 6, XPS 13 9345), in progress
+- [ ] `notvm scorecard <machine>`: run the usual virtualization detectors in a machine and publish a dated pass/fail table per profile, failures included
+- [ ] Group commit for flushed writes (one barrier for many flushes, acknowledged only after it)
+- [ ] A dropped file made into a USB stick (exFAT above 4 GB) so no guest tool is needed
+- [ ] Sound in screen recordings
+- [ ] Import UTM (`.utm`) and Parallels (`.pvm`) bundles; needs real exports to test against
+- [ ] x86 Linux programs on an ARM guest by a one-click FEX-Emu or box64 setup
+- [ ] Sandbox the app's own machines: written, with a checklist to run in a window
