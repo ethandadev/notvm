@@ -354,6 +354,8 @@ mod tests {
             let word_or_dword =
                 |v: u32| if v <= 0xffff { [&[0x0b][..], &(v as u16).to_le_bytes()].concat() } else { dword(v) };
             assert!(find(&word_or_dword(b.design_mwh)), "{}", l.id);
+            // `_BIF` starts with the power unit: Zero is mWh, which is what a profile's numbers are.
+            assert!(find(&[&[0x00][..], &word_or_dword(b.design_mwh)].concat()), "{}: power unit", l.id);
             assert!(find(&word_or_dword(b.full_mwh)), "{}", l.id);
             assert_eq!(&l.dsdt[..4], b"DSDT");
             // Another entry's numbers are not in it.
