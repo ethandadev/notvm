@@ -75,6 +75,8 @@ pub struct Machine {
     trace_mmio: bool,
     /// The processors have the hypervisor's exception level (`--nested`), and begin in it.
     nested: bool,
+    /// What `MIDR_EL1` reads in the guest: an Apple core's unless a laptop profile says otherwise (see `midr`).
+    midr: u64,
     watchdog: std::sync::atomic::AtomicBool,
     starters: Mutex<Vec<CpuStarter>>,
     on_exit: Box<dyn Fn() + Send + Sync>,
@@ -106,6 +108,7 @@ impl Machine {
             watchdog: std::sync::atomic::AtomicBool::new(false),
             trace_mmio: std::env::var("NOTVM_TRACE_MMIO").is_ok(),
             nested: false,
+            midr: crate::laptops::APPLE_MIDR,
             bus,
             ram,
             exits: (0..64).map(|_| AtomicU64::new(0)).collect(),
@@ -126,6 +129,13 @@ impl Machine {
     /// guest can run machines of its own. The machine must have been made with it (`Vm::configured`). Before it runs.
     pub fn nested(mut self) -> Machine {
         self.nested = true;
+        self
+    }
+
+    /// Have `MIDR_EL1` read `midr` in the guest rather than an Apple core's. Nothing else a processor reports
+    /// changes: the feature registers, cache registers and counter stay the Mac's. Before the machine runs.
+    pub fn midr(mut self, midr: u64) -> Machine {
+        self.midr = midr;
         self
     }
 
@@ -353,8 +363,9 @@ impl Machine {
         let vcpu = Vcpu::new().expect("hv_vcpu_create");
         crate::crash::running(vcpu.id());
         vcpu.set_sys_reg(HV_SYS_REG_MPIDR_EL1, topology::mpidr(idx)).expect("set MPIDR");
-        // Present a real Apple core identity (implementer 0x61, part 0x039 = M2 Max "Avalanche") instead of part 0.
-        let _ = vcpu.set_sys_reg(HV_SYS_REG_MIDR_EL1, 0x610f_0390);
+        // Present a real core's identity instead of part 0: by default an Apple one (implementer 0x61, part 0x039 =
+        // M2 Max "Avalanche"), or the one of a laptop profile with `--midr profile`.
+        let _ = vcpu.set_sys_reg(HV_SYS_REG_MIDR_EL1, self.midr);
         // Announce performance counters (ID_AA64DFR0_EL1.PMUVer = PMUv3), as every real core has them. The
         // hypervisor leaves the field at zero, which makes the counter registers undefined: Windows' boot loader
         // reads one without asking and stops there.

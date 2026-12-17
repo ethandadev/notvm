@@ -62,6 +62,11 @@ struct Args {
     cmdline: String,
     mem_mb: usize,
     cpus: u32,
+    /// Whether `--cpus` and `--mem` were given, which a laptop profile's defaults must not override.
+    cpus_given: bool,
+    mem_given: bool,
+    /// `--midr profile`: the guest's `MIDR_EL1` is the one of the laptop profile's processor, not an Apple core's.
+    midr_profile: bool,
     disk: Option<String>,
     /// Run on a copy of the disk that is thrown away.
     disposable: bool,
@@ -170,6 +175,27 @@ struct Args {
     sandbox: Option<bool>,
 }
 
+/// What a machine that passes for an Arm laptop (`preset` in `--profile`) gets where nothing was asked for: the
+/// laptop's number of processors and its memory, cut to what this Mac has, and SMBIOS's memory size follows the
+/// machine's. A machine with no laptop is not touched.
+fn laptop_defaults(a: &mut Args) {
+    let Some(laptop) = a.profile.laptop else { return };
+    if !a.cpus_given {
+        let host = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        a.cpus = laptop.default_cpus.min(host).clamp(1, boot::MAX_CPUS);
+    }
+    if !a.mem_given {
+        let host_mib = sysctl_number("hw.memsize").map_or(8 << 10, |bytes| (bytes >> 20) as usize);
+        a.mem_mb = (laptop.default_mem_mib as usize).min(host_mib / 2).max(128);
+    }
+    a.profile.ram_bytes = (a.mem_mb as u64) << 20;
+}
+
+fn sysctl_number(name: &str) -> Option<u64> {
+    let out = std::process::Command::new("/usr/sbin/sysctl").args(["-n", name]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
 /// Refuse a number of processors that this Mac or the machine's memory map has no room for. `host` is the most the
 /// hypervisor gives one machine.
 fn check_cpus(cpus: u32, host: u32) -> Result<(), String> {
@@ -273,7 +299,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth] [--sandbox | --no-sandbox]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -486,6 +512,9 @@ fn parse_args(arguments: Vec<String>) -> Args {
         cmdline: "console=ttyAMA0 earlycon=pl011,0x201000000".into(),
         mem_mb: 2048,
         cpus: 1,
+        cpus_given: false,
+        mem_given: false,
+        midr_profile: false,
         disk: None,
         disposable: false,
         discard_state: false,
@@ -570,7 +599,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--kernel" => a.kernel = val(),
             "--initrd" => a.initrd = Some(val()),
             "--cmdline" => a.cmdline = val(),
-            "--mem" => a.mem_mb = val().parse().unwrap_or_else(|_| refuse(&k)),
+            "--mem" => {
+                a.mem_mb = val().parse().unwrap_or_else(|_| refuse(&k));
+                a.mem_given = true;
+            }
             "--disk" => a.disk = Some(val()),
             "--disposable" => a.disposable = true,
             "--discard-state" => a.discard_state = true,
@@ -690,7 +722,15 @@ fn parse_args(arguments: Vec<String>) -> Args {
                     std::process::exit(2);
                 }
             }
-            "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| refuse(&k)),
+            "--cpus" => {
+                a.cpus = val().parse().unwrap_or_else(|_| refuse(&k));
+                a.cpus_given = true;
+            }
+            "--midr" => match val().as_str() {
+                "profile" => a.midr_profile = true,
+                "apple" => a.midr_profile = false,
+                _ => refuse(&k),
+            },
             "--gdb" => a.gdb = Some(gdb::At::parse(&val()).unwrap_or_else(|| refuse(&k))),
             "--gdb-wait" => a.gdb_wait = true,
             "--sandbox" => a.sandbox = Some(true),
@@ -698,6 +738,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             _ => refuse(&k),
         }
     }
+    laptop_defaults(&mut a);
     if a.stealth.is_some() {
         // Each of these is a device that says what it is. The display adapter is let through when it is asked for:
         // 3D needs it, and it cannot be disguised, so the one line below says so.
@@ -1436,6 +1477,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }),
     );
+    let machine = if args.midr_profile {
+        match args.profile.laptop {
+            Some(laptop) => machine.midr(laptop.midr),
+            None => {
+                eprintln!("notvm: --midr profile needs a laptop profile (preset = ... in a --profile file); keeping Apple's");
+                machine
+            }
+        }
+    } else {
+        machine
+    };
     let machine = Arc::new(if args.nested { machine.nested() } else { machine });
     let _ = RUNNING.set(machine.clone());
     if let Some(nat) = &network {
@@ -2205,6 +2257,35 @@ mod tests {
         let line = ["--kernel", "k", "--vm-network", "d"];
         let parsed = parse_args(line.map(String::from).to_vec());
         assert_ne!(parsed.profile.nic_mac, notvm_core::smbios::HardwareProfile::default().nic_mac);
+    }
+
+    fn with_laptop(more: &[&str]) -> Args {
+        let path = std::env::temp_dir().join(format!("notvm-laptop-{}-{}.profile", std::process::id(), more.len()));
+        std::fs::write(&path, "preset = \"thinkpad-t14s-gen-6\"\n").unwrap();
+        let mut line: Vec<String> =
+            ["--kernel", "k", "--profile", path.to_str().unwrap()].iter().chain(more).map(|s| s.to_string()).collect();
+        let args = parse_args(std::mem::take(&mut line));
+        std::fs::remove_file(path).unwrap();
+        args
+    }
+
+    #[test]
+    fn a_laptop_profile_sets_the_defaults_that_were_not_asked_for_and_nothing_for_other_machines() {
+        let laptop = notvm_core::laptops::by_id("thinkpad-t14s-gen-6").unwrap();
+        let host = std::thread::available_parallelism().unwrap().get() as u32;
+        let args = with_laptop(&[]);
+        assert_eq!(args.cpus, laptop.default_cpus.min(host));
+        assert!(args.mem_mb >= 128 && args.mem_mb <= laptop.default_mem_mib as usize);
+        assert_eq!(args.profile.ram_bytes, (args.mem_mb as u64) << 20);
+        assert!(!args.midr_profile, "the processor ID stays Apple's unless --midr profile asks");
+        // What the user gives counts.
+        let args = with_laptop(&["--cpus", "2", "--mem", "1024", "--midr", "profile"]);
+        assert_eq!((args.cpus, args.mem_mb, args.midr_profile), (2, 1024, true));
+        assert_eq!(args.profile.ram_bytes, 1024 << 20);
+        // A machine with no laptop: the old defaults, and the old memory in SMBIOS.
+        let plain = parse_args(["--kernel", "k"].map(String::from).to_vec());
+        assert_eq!((plain.cpus, plain.mem_mb), (1, 2048));
+        assert_eq!(plain.profile.ram_bytes, notvm_core::smbios::HardwareProfile::default().ram_bytes);
     }
 
     fn bridged(more: &[&str]) -> Args {
