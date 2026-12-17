@@ -75,6 +75,13 @@ impl Shared {
         u16::from_le_bytes(b)
     }
 
+    /// How many requests one pass over queue `q` may take: a ring's worth, which is all an honest guest can have
+    /// waiting. A guest that keeps feeding the ring (or points a reply buffer at its available index) is
+    /// served by the next pass, after the doorbell has been looked at, not by one that never ends.
+    pub fn pass_limit(&self, q: usize) -> usize {
+        self.queues.get(q).map_or(0, |q| q.size as usize).max(1)
+    }
+
     /// The next request the guest has put on queue `q`.
     pub fn take(&mut self, q: usize) -> Option<Request> {
         let queue = *self.queues.get(q)?;
@@ -195,6 +202,14 @@ pub struct Doorbell {
 }
 
 impl Doorbell {
+    /// Ask for another pass over queue `q`, as a pass that was cut short does.
+    pub fn again(&self, q: usize) {
+        let mut pending = self.pending.lock().unwrap();
+        if !pending.contains(&Work::Queue(q)) {
+            pending.push_back(Work::Queue(q));
+        }
+    }
+
     /// The next thing to do, waiting for one. An error once the device is gone.
     pub fn recv(&self) -> Result<Work, RecvError> {
         loop {
