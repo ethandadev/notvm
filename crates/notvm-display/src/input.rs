@@ -766,7 +766,7 @@ mod tests {
         // ï is a dead key and a letter, and the euro is AltGr+E; the Cyrillic and the emoji by code.
         assert_eq!(t.paste("\u{e9}\u{ef}\u{20ac}"), 0);
         assert_eq!(t.paste("\u{416}"), 0);
-        assert_eq!(events(&pad), ["type 31 ^47 12 *8", "type !^24 ^33 ^30 ^35 44"].map(String::from));
+        assert_eq!(events(&pad), ["type 31 ^47 12 *8", "type !^24 ^33 ^30 ^35 0"].map(String::from));
     }
 
     #[test]

@@ -16,7 +16,7 @@ mod vsync;
 
 pub use input::{Input, POINTER_MAX};
 pub use shortcuts::{Chord, Shortcuts};
-pub use text::{chord, keystrokes, Layout, Stroke, Typing};
+pub use text::{chord, key_events, keystrokes, Layout, Stroke, Typing};
 
 use immersive::{Fit, Immersive};
 use input::{guest_position, Action, Translator};

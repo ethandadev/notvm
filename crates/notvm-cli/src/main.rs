@@ -2024,29 +2024,9 @@ const KEY_PACE: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Press and release keys one after another, `KEY_PACE` apart.
 fn type_strokes(input: &notvm_devices::xhci::XhciInput, strokes: &[notvm_display::Stroke]) {
-    const LEFT_CONTROL: u8 = 0xe0;
-    const LEFT_SHIFT: u8 = 0xe1;
-    const ALT_GR: u8 = 0xe6;
-    for s in strokes {
-        if s.ctrl {
-            input.key(LEFT_CONTROL, true);
-        }
-        if s.shift {
-            input.key(LEFT_SHIFT, true);
-        }
-        if s.altgr {
-            input.key(ALT_GR, true);
-        }
-        input.key(s.usage, true);
-        input.key(s.usage, false);
-        if s.altgr {
-            input.key(ALT_GR, false);
-        }
-        if s.shift {
-            input.key(LEFT_SHIFT, false);
-        }
-        if s.ctrl {
-            input.key(LEFT_CONTROL, false);
+    for events in notvm_display::key_events(strokes) {
+        for (usage, down) in events {
+            input.key(usage, down);
         }
         std::thread::sleep(KEY_PACE);
     }

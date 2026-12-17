@@ -82,13 +82,13 @@ const ES: Keys = &[
 const ES_DEAD: Dead =
     &[('`', 47, false, false), ('^', 47, true, false), ('´', 52, false, false), ('¨', 52, true, false)];
 const ES_WINDOWS_DEAD: Dead = &[('~', 33, false, true)];
-/// The Japanese layout of Linux and Windows. 135 is the key with the backslash and underscore, 137 the one with the yen
-/// sign and the bar.
+/// The Japanese layout of Linux. 135 is the key with the backslash and underscore, 137 the one with the yen sign: Linux
+/// types a backslash on it, as it does on the other, so only the bar is taken from it here.
 #[rustfmt::skip]
 const JP: Keys = &[
     (30, "1!"), (31, "2\""), (32, "3#"), (33, "4$"), (34, "5%"), (35, "6&"), (36, "7'"), (37, "8("), (38, "9)"),
     (39, "0\0"), (45, "-="), (46, "^~"), (47, "@`"), (48, "[{"), (49, "]}"), (51, ";+"), (52, ":*"), (54, ",<"),
-    (55, ".>"), (56, "/?"), (135, "\\_"), (137, "¥|"),
+    (55, ".>"), (56, "/?"), (135, "\\_"), (137, "\0|"),
 ];
 
 /// The letters each accent goes on, and what comes out.
@@ -211,8 +211,15 @@ impl Layout {
         let digits: Option<Vec<Stroke>> = format!("{:x}", c as u32).chars().map(|d| self.direct(d)).collect();
         let Some(digits) = digits else { return false };
         strokes.push(Stroke { shift: true, ctrl: true, ..u });
-        strokes.extend(digits);
-        strokes.push(stroke(44, false, false));
+        if digits.iter().any(|d| d.shift) {
+            // The digits are on the shifted keys (AZERTY). GTK takes what has been typed for the code when Shift is
+            // let go, so Shift stays down for all of it, and its release, not a space, ends it.
+            strokes.extend(digits.into_iter().map(|d| Stroke { shift: true, ..d }));
+            strokes.push(LET_GO);
+        } else {
+            strokes.extend(digits);
+            strokes.push(stroke(44, false, false));
+        }
         true
     }
 
@@ -226,6 +233,46 @@ impl Layout {
     pub fn chord(self, text: &str) -> Option<Vec<u8>> {
         text.split('+').map(|name| self.key(&name.trim().to_ascii_lowercase())).collect()
     }
+}
+
+/// A stroke that presses nothing and lets go of Shift, AltGr and Control, if they are down.
+const LET_GO: Stroke = Stroke { usage: 0, shift: false, altgr: false, ctrl: false };
+
+/// The keys to press and release for `strokes`, as (usage code, down), one list for each stroke. A modifier a stroke
+/// shares with the one before stays down, as a typist's finger would.
+pub fn key_events(strokes: &[Stroke]) -> Vec<Vec<(u8, bool)>> {
+    const MODIFIERS: [(u8, fn(&Stroke) -> bool); 3] =
+        [(0xe0, |s| s.ctrl), (0xe1, |s| s.shift), (0xe6, |s| s.altgr)];
+    let mut down = [false; 3];
+    let mut all = Vec::new();
+    let mut set = |events: &mut Vec<(u8, bool)>, wanted: &dyn Fn(usize) -> bool, releasing: bool| {
+        for (i, &(usage, _)) in MODIFIERS.iter().enumerate() {
+            if down[i] && !wanted(i) && releasing {
+                events.push((usage, false));
+                down[i] = false;
+            } else if !down[i] && wanted(i) && !releasing {
+                events.push((usage, true));
+                down[i] = true;
+            }
+        }
+    };
+    for stroke in strokes {
+        let mut events = Vec::new();
+        let wanted = |i: usize| MODIFIERS[i].1(stroke);
+        set(&mut events, &wanted, true);
+        set(&mut events, &wanted, false);
+        if stroke.usage != 0 {
+            events.extend([(stroke.usage, true), (stroke.usage, false)]);
+        }
+        all.push(events);
+    }
+    // Nothing is left down.
+    let mut end = Vec::new();
+    set(&mut end, &|_| false, true);
+    if !end.is_empty() {
+        all.push(end);
+    }
+    all
 }
 
 fn stroke(usage: u8, shift: bool, altgr: bool) -> Stroke {
@@ -386,7 +433,7 @@ mod tests {
     fn the_japanese_layout_has_its_own_symbols() {
         // Shift+2 is the quote, @ and the circumflex are plain keys, the backslash is on the Ro key.
         assert_eq!(typed(Layout::Jp, "\"@^~:*"), "^31 47 46 ^46 52 ^52");
-        assert_eq!(typed(Layout::Jp, "\\_\u{a5}|"), "135 ^135 137 ^137");
+        assert_eq!(typed(Layout::Jp, "\\_|"), "135 ^135 ^137");
         assert_eq!(typed(Layout::Jp, "()=+"), "^37 ^38 ^45 ^51");
     }
 
@@ -401,13 +448,38 @@ mod tests {
     }
 
     #[test]
+    fn keys_are_pressed_with_the_modifiers_they_share_held() {
+        let events = |text: &str| key_events(&Layout::Us.keystrokes(text).0).concat();
+        // A capital letter and a symbol of the same key: Shift, the key, the key, Shift.
+        assert_eq!(events("A"), [(0xe1, true), (4, true), (4, false), (0xe1, false)]);
+        assert_eq!(events("AB"), [(0xe1, true), (4, true), (4, false), (5, true), (5, false), (0xe1, false)]);
+        assert_eq!(events("aB"), [(4, true), (4, false), (0xe1, true), (5, true), (5, false), (0xe1, false)]);
+        // Always one list for each stroke, and Shift is let go in the one after the last if need be.
+        assert_eq!(key_events(&Layout::Us.keystrokes("AB").0).len(), 3);
+        assert_eq!(key_events(&Layout::Us.keystrokes("ab").0).len(), 2);
+    }
+
+    #[test]
+    fn a_unicode_code_is_typed_with_shift_held_where_the_digits_need_it() {
+        // AZERTY: Ctrl+Shift+U, Shift stays down for 4, 1, 6 and its release ends it.
+        let strokes = Typing { layout: Layout::Fr, unicode: true }.keystrokes("\u{416}\u{416}").0;
+        let down: Vec<String> = key_events(&strokes)
+            .concat()
+            .iter()
+            .map(|&(usage, down)| format!("{usage}{}", if down { "v" } else { "^" }))
+            .collect();
+        let once = "224v 225v 24v 24^ 224^ 33v 33^ 30v 30^ 35v 35^ 225^";
+        assert_eq!(down.join(" "), format!("{once} {once}"));
+    }
+
+    #[test]
     fn what_the_layout_lacks_is_typed_by_its_code() {
         // U+20AC on a US layout: u, then 2, 0, a, c (hex), then Space.
         assert_eq!(unicode(Layout::Us, "\u{20ac}"), ("!^24 31 39 4 6 44".to_string(), 0));
         // An emoji, five digits (1f600).
         assert_eq!(unicode(Layout::Us, "\u{1f600}"), ("!^24 30 9 35 39 39 44".to_string(), 0));
         // On AZERTY the digits are the shifted keys, and the letters of the code are where they are.
-        assert_eq!(unicode(Layout::Fr, "\u{4e2d}"), ("!^24 ^33 8 ^31 7 44".to_string(), 0));
+        assert_eq!(unicode(Layout::Fr, "\u{4e2d}"), ("!^24 ^33 ^8 ^31 ^7 0".to_string(), 0));
         // Plain text, and what the layout does type, stays as it was.
         assert_eq!(unicode(Layout::De, "a\u{fc}"), ("4 47".to_string(), 0));
         // A control character and the NUL have no code to type.

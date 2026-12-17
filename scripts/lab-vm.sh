@@ -4,7 +4,7 @@
 # (default ~/notvm-lab); nothing there is ever committed. See docs/lab-vm.md.
 #
 #   scripts/lab-vm.sh create                      download, build and set up the machine, then keep a pristine copy
-#   scripts/lab-vm.sh start [--gpu|--3d|--vulkan] [--stealth] [--helper] [--printing] [--usb vendor:product] [--cpus N] [--mem MiB]
+#   scripts/lab-vm.sh start [--gpu|--3d|--vulkan] [--stealth] [--helper] [--printing] [--usb vendor:product] [--opt notvm-option]... [--cpus N] [--mem MiB]
 #   scripts/lab-vm.sh ssh [command...]            a shell in the guest, or one command
 #   scripts/lab-vm.sh shot <file.png>             a picture of the guest's screen
 #   scripts/lab-vm.sh status | stop | reset
@@ -82,6 +82,7 @@ cmd_start() {
       --stealth) extra+=(--stealth) ;;
       --helper | --printing) extra+=("$1") ;;
       --usb) extra+=(--usb "$2"); shift ;;
+      --opt) extra+=("$2"); shift ;; # any other notvm option or value, once each: --opt --guest-layout --opt de
       --cpus) CPUS=$2; shift ;;
       --mem) MEM=$2; shift ;;
       *) die "start: unknown option $1" ;;
