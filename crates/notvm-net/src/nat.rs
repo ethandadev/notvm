@@ -667,7 +667,10 @@ impl Nat {
         }
         // Not the guest's own network, where there is only the gateway, nor the Mac, which a connection to one of its
         // own addresses would reach from within, past any firewall.
-        reachable6(ip) && !self.lan().on_link6(ip) && !self.own6(ip)
+        reachable6(ip)
+            && !self.lan().on_link6(ip)
+            && !self.own6(ip)
+            && embedded4(ip).is_none_or(|v4| !self.own4(v4) && !self.lan().neighbour(v4))
     }
 
     /// Whether `ip` is one of the Mac's own addresses.
@@ -1519,22 +1522,31 @@ impl Nat {
     }
 }
 
+/// The IPv4 address written into a 6to4 (2002::/16) or NAT64 (64:ff9b::/96) address, which is where such a packet
+/// really goes.
+fn embedded4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    let s = ip.segments();
+    let v4 = |hi: u16, lo: u16| Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo));
+    match s[0] {
+        0x2002 => Some(v4(s[1], s[2])),
+        _ if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] => Some(v4(s[6], s[7])),
+        _ => None,
+    }
+}
+
 /// Whether the guest may be put through to `ip` over IPv6: addresses out in the world (global, unique local, and
 /// NAT64), never the Mac itself through its loopback or link-local addresses or an IPv4 address written as IPv6. The
-/// Mac's other addresses are left to [`own6`].
+/// Mac's other addresses are left to [`own6`], and the IPv4 address written into a 6to4 or NAT64 address to
+/// [`Nat::reachable6`], which also has the Mac's own.
 fn reachable6(ip: Ipv6Addr) -> bool {
     let s = ip.segments();
     let global = s[0] & 0xe000 == 0x2000;
     let unique_local = s[0] & 0xfe00 == 0xfc00;
     let nat64 = s[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
-    // The Mac's loopback, written into a 6to4 or NAT64 address.
-    let v4 = |hi: u16, lo: u16| Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo));
-    let embedded = match s[0] {
-        0x2002 => Some(v4(s[1], s[2])),
-        _ if nat64 => Some(v4(s[6], s[7])),
-        _ => None,
-    };
-    let local = embedded.is_some_and(|v4| v4.is_loopback() || v4.is_unspecified());
+    // The IPv4 address written into it must be one that is out in the world: neither the Mac's loopback, nor a
+    // private or link-local address (which a translator for the well-known prefix is not to be given, RFC 6052), nor
+    // one that is no place to go to.
+    let local = embedded4(ip).is_some_and(|v4| !reachable4(v4) || v4.is_private());
     (global || unique_local || nat64) && !local
 }
 
@@ -2900,6 +2912,41 @@ mod tests {
         }
         assert!(!reachable6("ff02::1".parse().unwrap()));
         assert!(!reachable6("fec0::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn nat64_and_6to4_addresses_that_hold_a_private_link_local_or_own_ipv4_address_are_refused() {
+        let (nat, _rx) = setup();
+        for shut in [
+            // Private, link-local, loopback, "this host", multicast and broadcast, in NAT64 and in 6to4.
+            "64:ff9b::10.0.0.1",
+            "64:ff9b::192.168.1.1",
+            "64:ff9b::172.16.0.9",
+            "64:ff9b::169.254.1.1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::0.0.0.0",
+            "64:ff9b::224.0.0.1",
+            "64:ff9b::255.255.255.255",
+            "2002:0a00:0001::1",
+            "2002:c0a8:0101::1",
+            "2002:a9fe:0101::1",
+            "2002:7f00:0001::1",
+        ] {
+            let ip: Ipv6Addr = shut.parse().unwrap();
+            assert!(!reachable6(ip), "{shut}");
+            assert!(!nat.reachable6(ip), "{shut}");
+            assert!(nat.destination(IpAddr::V6(ip), 80).is_none(), "{shut}");
+        }
+        // The Mac's own IPv4 address, whatever it is (here: one it is lent).
+        let own: Ipv4Addr = "203.0.113.77".parse().unwrap();
+        let written = "64:ff9b::cb00:714d".parse::<Ipv6Addr>().unwrap();
+        assert!(nat.reachable6(written));
+        nat.0.own4.lock().unwrap().push(own);
+        assert!(!nat.reachable6(written));
+        assert!(!nat.reachable6("2002:cb00:714d::1".parse().unwrap()));
+        // An address out in the world stays reachable.
+        assert!(nat.reachable6("64:ff9b::1.1.1.1".parse().unwrap()));
+        assert!(nat.reachable6("2002:0101:0101::1".parse().unwrap()));
     }
 
     #[test]
