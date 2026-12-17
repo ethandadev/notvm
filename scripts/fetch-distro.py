@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Download the official arm64 cloud image of a distribution, check it, and turn it into a raw disk for notvm.
+"""Download the official arm64 cloud image of a system, check it, and turn it into a raw disk for notvm.
 
-    ./scripts/fetch-distro.py debian|ubuntu [--size 20G]
+    ./scripts/fetch-distro.py debian|ubuntu|fedora|freebsd [--size 20G]
 
 The disk is written to artifacts/<name>.img (sparse: only what is used takes space) and is never overwritten.
 """
 import argparse
 import hashlib
+import lzma
 import os
+import shutil
 import struct
 import sys
 import urllib.request
@@ -19,11 +21,27 @@ IMAGES = {
                "debian-13-nocloud-arm64.qcow2", "SHA512SUMS", "sha512"),
     "ubuntu": ("https://cloud-images.ubuntu.com/resolute/current/",
                "resolute-server-cloudimg-arm64.img", "SHA256SUMS", "sha256"),
+    "fedora": ("https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/aarch64/images/",
+               "Fedora-Cloud-Base-Generic-45-1.4.aarch64.qcow2", "Fedora-Cloud-45-1.4-aarch64-CHECKSUM", "sha256"),
+    "freebsd": ("https://download.freebsd.org/releases/VM-IMAGES/15.2-RELEASE/aarch64/Latest/",
+                "FreeBSD-15.2-RELEASE-arm64-aarch64-ufs.qcow2.xz", "CHECKSUM.SHA256", "sha256"),
 }
 
 OFFSET = 0x00FF_FFFF_FFFF_FE00
 COMPRESSED = 1 << 62
 ZERO = 1
+
+
+def checksums(text):
+    """The checksums a list gives, by file name: lines of `hash  name`, `hash *name` or `SHA256 (name) = hash`."""
+    found = {}
+    for line in text.splitlines():
+        words = line.split()
+        if len(words) == 4 and words[2] == "=" and words[1].startswith("(") and words[1].endswith(")"):
+            found[words[1][1:-1]] = words[3]
+        elif len(words) == 2:
+            found[words[1].lstrip("*")] = words[0]
+    return found
 
 
 def download(url, path, expected, algorithm):
@@ -89,12 +107,15 @@ def main():
     if os.path.exists(target):
         sys.exit(f"{target} exists; delete it to start over")
     with urllib.request.urlopen(base + sums) as response:
-        published = dict(line.split()[::-1] for line in response.read().decode().splitlines())
-    expected = published.get(name) or published.get("*" + name)
+        expected = checksums(response.read().decode()).get(name)
     if not expected:
         sys.exit(f"{sums} does not list {name}")
     source = os.path.join(root, name)
     download(base + name, source, expected, algorithm)
+    if name.endswith(".xz"):
+        with lzma.open(source) as packed, open(source[:-3], "wb") as unpacked:
+            shutil.copyfileobj(packed, unpacked, 1 << 20)
+        source = source[:-3]
     # Under another name until it is whole, so that a run that stops half way can be run again.
     part = target + ".part"
     if os.path.exists(part):

@@ -678,16 +678,33 @@ the guest (Debian and Ubuntu already do it weekly):
 systemctl enable --now fstrim.timer   # as root; or once: fstrim -av
 ```
 
-## Debian and Ubuntu
+## Debian, Ubuntu, Fedora and FreeBSD
 
 ```sh
 ./scripts/fetch-distro.py debian && ./scripts/run-distro.sh debian
 ./scripts/fetch-distro.py ubuntu && ./scripts/run-distro.sh ubuntu
+./scripts/fetch-distro.py fedora && ./scripts/run-distro.sh fedora
+./scripts/fetch-distro.py freebsd && ./scripts/run-distro.sh freebsd
 ```
 
-These download the official arm64 cloud images (Debian 13, Ubuntu 26.04), check them and boot them. They are server
-systems without a desktop. The firmware is built as for Arch (`scripts/build-firmware.sh`).
+These download the official arm64 cloud or VM images (Debian 13, Ubuntu 26.04, Fedora 45, FreeBSD 15.2), check them
+against the published checksums and boot them. They are server systems without a desktop. The firmware is built as for
+Arch (`scripts/build-firmware.sh`). FreeBSD's `root` has no password until you set one.
 
+## OpenBSD
+
+OpenBSD has no ready-made image: install it from `miniroot<version>.img` or `install<version>.iso`, given with
+`--usb-image` (in the app, pick it under Get an Installer). With a window, leave out `--gpu`: with it, OpenBSD goes on
+writing to the screen the firmware set up once that is no longer the one shown, and the installer cannot be seen. The
+serial console works either way. The app makes OpenBSD machines without the adapter.
+
+## Systems tried
+
+What was done with each, on an M3 Max, headless, with 2 processors and 2 GB of memory (December 2026). "Power"
+is `notvm ctl <disk> shutdown`, the power button.
+
+| System | What was booted | Network | Disk | Reboot | Power |
+| --- | --- | --- | --- | --- | --- |
 ## TPM and Secure Boot
 
 `brew install libtpms` gives the VM a TPM 2.0. `--secure-boot` turns on Secure Boot with Microsoft's keys, as on a PC
