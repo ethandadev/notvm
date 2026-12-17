@@ -1865,7 +1865,7 @@ mod tests {
     fn a_reset_from_the_other_end_reaches_the_guest_as_a_reset() {
         let (nat, rx) = setup();
         let port = nat.forward(0, 22).unwrap();
-        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let client = TcpStream::connect(("127.0.0.1", port)).unwrap();
         client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let peer = client.local_addr().unwrap().port();
         let (_, isn, _, _) = next_tcp(&rx);
