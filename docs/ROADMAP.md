@@ -120,6 +120,11 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - H3 Intel device IDs on an Apple CPU: looked at and not done. No real machine has this processor with these devices,
   so there is no identity to copy ([stealth.md](stealth.md#intel-parts-under-an-apple-processor))
 - [x] L2 DMI/ACPI visible to the guest through our firmware
+- [x] Arm laptop profiles (Surface Laptop 7, ThinkPad T14s Gen 6, Dell XPS 13 9345): SMBIOS, ACPI OEM IDs, battery, memory,
+  default cores and memory, and the Oryon `MIDR_EL1` (Linux only: booted three ways in Debian 13, 6.12, no difference
+  but the MIDR; Windows is opt-in and untried). Sources and what stays Apple's in
+  [stealth.md](stealth.md#arm-laptop-profiles). Still to do: the same profiles for the PCI, USB and audio IDs (still Intel's
+  with Lenovo's subsystem IDs), a real NVMe and Wi-Fi name per laptop, and a newer kernel, Ubuntu and Windows with them
 - [ ] L1 timing: the counter frequency is right, a physical counter read is no longer answered with zero, and every
   machine's counter starts at zero (without `--stealth` too; a resume carries on). Still to do: measure in a guest how late idle processors wake
   ([stealth.md](stealth.md#timing))

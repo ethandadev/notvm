@@ -480,6 +480,14 @@ ASUS Zenbook 14 or Framework Laptop 13 instead, and the maker, model, serial num
 and MAC address can each be typed. On the command line, the same is `--profile <file>`, a file of `key = "value"`
 lines.
 
+Three laptops with an Arm processor (Surface Laptop 7, ThinkPad T14s Gen 6, Dell XPS 13 9345) are offered too, in the
+app and as `preset = "<id>"` in a `--profile` file (ids in [stealth.md](stealth.md#arm-laptop-profiles)). They set more
+than names: the processor's name, the battery, the OEM ID of the ACPI tables, serial numbers in the maker's shape, and,
+where nothing was asked, the machine's `--cpus` and `--mem` (the laptop's own, cut to what the Mac has).
+`--midr profile` makes the guest's `MIDR_EL1` the laptop's Qualcomm Oryon one in place of Apple's (`--midr apple` is
+the default); the app does that for Linux machines and, for Windows, only if told. The feature registers, caches and
+counter stay the Mac's, which [stealth.md](stealth.md#what-stays-apples-whatever-the-profile-says) lists.
+
 The GPU is named by the drivers inside a Linux machine, which put their own words around whatever the Mac says:
 `virgl (…)` for OpenGL and `Virtio-GPU Venus (…)` for Vulkan. Nothing the Mac sends removes them, so the app copies a
 command to run once in the machine that sets the name those drivers report, to the Mac's chip or any other name you

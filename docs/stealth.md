@@ -106,7 +106,7 @@ A machine that has run is not changed without `--stealth`, so a suspended one re
 
 | Area | What we present | Check |
 |------|-----------------|-------|
-| CPU | Apple MIDR (`0x610f0390`, M2 Max Avalanche); no hypervisor flags | `lscpu` |
+| CPU | Apple MIDR (`0x610f0390`, M2 Max Avalanche); no hypervisor flags. With an [Arm laptop profile](#arm-laptop-profiles) and `--midr profile`, Qualcomm's Oryon MIDR (`0x511f0010`) | `lscpu` |
 | Board | Through UEFI: a laptop profile in DMI, ACPI OEM IDs and the EFI vendor. Direct boot: DT model "ARMv8 Workstation" | `dmidecode`, `/sys/class/dmi/id` |
 | Topology | clusters of 4 cores with a shared 16 MB L2, private L1 caches | `lscpu -e` |
 | Disk | NVMe, "Samsung SSD 970 EVO Plus 500GB", sparse 500 GB | `lsblk`, `nvme id-ctrl` |
@@ -137,7 +137,7 @@ Windows itself limits files fetched this way to 50 MB unless its `FileSizeLimitI
 - The MIDR part number is an M2 Max value; the host is an M3 Max, so ID-register feature bits and MIDR disagree slightly.
 - Intel parts under an Apple CPU are a pairing no real machine has ([below](#intel-parts-under-an-apple-processor)).
   The Intel display adapter (`--stealth`) and host bridge have no driver bound, which a real one would.
-- The SMBIOS identity is a Lenovo laptop, but the processor reports itself as Apple's. Real machines do not. Calling it a Mac instead would not help:
+- The SMBIOS identity is a Lenovo laptop, but the processor reports itself as Apple's. Real machines do not. (An [Arm laptop profile](#arm-laptop-profiles) makes the names and the MIDR agree, and nothing else about the processor.) Calling it a Mac instead would not help:
   no Apple-processor Mac starts through UEFI and ACPI.
 - Direct boot has no DMI or ACPI at all, which a physical PC would have; use the UEFI path.
 - Without `--gpu` or `--stealth` there is no monitor EDID, and no `/dev/dri` on a kernel without `simpledrm` (Arch
@@ -156,7 +156,7 @@ agree: it says Apple. Looked at, and no identity was found that fixes this:
 | Machine to copy | Why it does not work |
 |-----------------|----------------------|
 | A Mac, which has the processor | Its PCIe carries Apple's bridges and add-on chips; its disk and USB are not PCI devices. It starts from neither UEFI alone nor ACPI, so the firmware tables could not be a Mac's |
-| A Snapdragon laptop, which is an Arm laptop with UEFI | The processor would have to claim to be Qualcomm's. The MIDR can be set, but the feature registers would stay Apple's, and systems choose errata workarounds by MIDR. Its USB and audio are parts of the chip that ACPI describes, not PCI devices, so ours would still not match. Distributions know these laptops by name and load drivers for hardware that is not here (Ubuntu hung at boot as a ThinkPad X13s) |
+| A Snapdragon laptop, which is an Arm laptop with UEFI | The processor would have to claim to be Qualcomm's. The MIDR can be set (it now can, for [three laptops](#arm-laptop-profiles), and was tried in Linux), but the feature registers stay Apple's, and systems choose errata workarounds by MIDR. Its USB and audio are parts of the chip that ACPI describes, not PCI devices, so ours would still not match. Distributions know these laptops by name and load drivers for hardware that is not here (Ubuntu hung at boot as a ThinkPad X13s) |
 | An Arm workstation or server | Not a laptop, and the processor is still not the one it has |
 | The same machine with another maker's controllers | Swaps one vendor that is not Apple for another. Some have drivers that expect firmware in the chip (Renesas USB) |
 
@@ -164,6 +164,116 @@ The IDs could be changed without losing drivers: Linux and Windows take USB and 
 gap is that no real machine has this processor together with the devices notvm has, so there is nothing to copy.
 Removing the two Intel functions that have no driver would leave a PC without a host bridge or a display adapter,
 which is stranger. So the IDs stay as they are, and machines see no new hardware.
+
+## ARM laptop profiles
+
+The default machine is an Intel ThinkPad with an Apple processor, a pairing no real machine has. A profile of a real Arm
+laptop makes the names agree with each other: SMBIOS says a Snapdragon X laptop, the processor's name says Qualcomm
+Oryon, and (with `--midr profile`) so does `MIDR_EL1`. Three exist, opt-in by choosing them; the Intel models and the
+ThinkPad stay, and the ThinkPad is still what every machine is without being told. A machine that exists keeps its
+identity to the byte (a test pins the firmware tables of the default machine).
+
+| id (`preset = "..."` in a `--profile` file) | In the app | Part | vCPUs and memory by default |
+|---|---|---|---|
+| `surface-laptop-7` | Surface Laptop 7 | Snapdragon X Plus X1P64100, 10 cores | 10, 16 GB |
+| `thinkpad-t14s-gen-6` | ThinkPad T14s Gen 6 | Snapdragon X Elite X1E78100, 12 cores | 12, 32 GB |
+| `dell-xps-13-9345` | Dell XPS 13 9345 | Snapdragon X Elite X1E80100, 12 cores | 12, 16 GB |
+
+The defaults apply only where nothing was chosen: on the command line `--cpus` and `--mem` win, in the app a new machine
+starts with the laptop's number of cores and memory cut to what the Mac has (or what was set in Settings), and a machine
+that exists keeps its own. SMBIOS counts the machine's own processors and memory, as it always did.
+
+What a profile sets: SMBIOS type 0 (BIOS), 1 (system), 2 (board), 3 (chassis; no height), 4 (processor name, maker, max
+speed, no socket), 17 (LPDDR5 soldered "row of chips", 8448 MT/s, no memory maker or part number), the OEM ID and OEM
+table ID of every ACPI table, the battery's `_BIF` (in mWh, with the laptop's design capacity) and the serial numbers in
+the maker's shape. `--midr profile` (the app passes it for Linux machines, and for Windows only if "Report the laptop's
+Qualcomm processor ID" is on) sets `MIDR_EL1`.
+
+### Where each value comes from
+
+Everything is in `crates/notvm-core/src/laptops.rs`. "Cited" means a public page or dump shows the value; "derived"
+means it follows a pattern that a cited dump shows; "unsupported" means nothing public found supports it, so it is the
+least specific plausible value and is marked as such here.
+
+| Value | Source |
+|---|---|
+| Qualcomm implementer 0x51, Oryon part 0x001 | cited: Linux `arch/arm64/include/asm/cputype.h` (`ARM_CPU_IMP_QCOM` 0x51, `QCOM_CPU_PART_ORYON_X1` 0x001, `MIDR_QCOM_ORYON_X1`) |
+| MIDR variant 1, revision 0 (`0x511f0010`) | unsupported by the header (it gives no variant); r1p0 is what `lscpu` is remembered to show on these machines. Guest `lscpu` here shows "Qualcomm Oryon, variant 0x1, part 0x001" |
+| T14s: product `21N1CTO1WW`, version and family `ThinkPad T14s Gen 6`, SKU `LENOVO_MT_21N1_BU_Think_FM_ThinkPad T14s Gen 6`, BIOS `N42ET85W (2.15)` 11/22/2024, processor `Snapdragon(R) X Elite - X1E78100 - Qualcomm(R) Oryon(TM) CPU`, maker `Qualcomm Technologies Inc`, 3417 MHz, 12 cores | cited: dmidecode and lshw output in [Ubuntu bug 2084178](https://bugs.launchpad.net/ubuntu-concept/+bug/2084178), comment 31 |
+| T14s board version `SDK0T76574 WIN` | cited with a doubt: the same lshw says `SDK0T76574 WINptal`; the `ptal` looks like an artefact, so `WIN` (the suffix Lenovo's other boards carry) is used |
+| T14s ACPI OEM ID `LENOVO`, table ID `TP-N42  ` | OEM ID: the one every Lenovo table carries here. Table ID: derived from Lenovo's pattern (`TP-` and the BIOS prefix, `N42`); unsupported by any T14s ACPI dump |
+| T14s 58 Wh battery, 32 GB LPDDR5x (run at 8448 MT/s) | cited: Lenovo PSREF [ThinkPad T14s Gen 6 Qualcomm spec](https://psref.lenovo.com/syspool/Sys/PDF/ThinkPad/ThinkPad_T14s_Gen_6_Qualcomm/ThinkPad_T14s_Gen_6_Qualcomm_Spec.pdf) (58Wh; "installed memory is LPDDR5x-8533 but runs as LPDDR5x-8448") |
+| Surface Laptop 7: manufacturer `Microsoft Corporation`, product and board `Microsoft Surface Laptop, 7th Edition`, family `Surface`, SKU `Surface_Laptop_7th_Edition_2036`, version `124I:00108T:...`, firmware `175.327.235` 06/24/2026, processor X1P64100, 3.40 GHz | cited: hardware report of one unit, [omarchy-hardware-reports PR 24](https://github.com/turbineBMW/omarchy-hardware-reports/pull/24) (a Windows-side SMBIOS read). The version string encodes that unit's configuration and the SKU number differs by configuration |
+| Surface processor string `Snapdragon(R) X Plus - X1P64100 - Qualcomm(R) Oryon(TM) CPU` | derived from the T14s string's pattern; the report only gives Windows' name `Snapdragon(R) X 10-core X1P64100 @ 3.40 GHz` |
+| Surface battery 54 Wh (13.8 inch) | cited: the Wikipedia entry for the 7th Edition via [Wikiwand](https://www.wikiwand.com/en/articles/Surface_Laptop_7th_Edition) (54 Wh, 13.8 inch; 66 Wh, 15 inch). 16 GB: RTINGS' reviewed configuration |
+| Surface ACPI `MSFT  ` / `SURFACE ` | unsupported (no dump found); the ID is Microsoft's registered one, the table ID is made up |
+| Dell: manufacturer `Dell Inc.`, product `XPS 13 9345`, version "Not Specified" | cited second-hand: a web search reported dmidecode output in a May 2026 Ubuntu Launchpad bug for this laptop (manufacturer `Dell Inc.`, product `XPS 13 9345`, version `Not Specified`); the bug page itself could not be opened to check it. Dell's [spec page](https://www.dell.com/en-us/shop/laptops/snapdragon/spd/xps-13-9345-laptop) and the [Linux devicetree](https://gbmc.googlesource.com/linux/+/ccd1cdca5cd433c8a5dff78b69a79b31d9b77ee1/arch/arm64/boot/dts/qcom/x1e80100-dell-xps13-9345.dts) (`model = "Dell XPS 13 9345"`) agree on the name |
+| Dell family `XPS`, board product `XPS 13 9345`, SKU left empty | unsupported: Dell's real board code and SKU were not found |
+| Dell BIOS `2.12.0`, 04/23/2026 | cited: Dell security advisory [DSA-2026-035](https://www.dell.com/support/kbdoc/en-in/000412304/dsa-2026-035) (the version and date that fix the XPS 13 9345); it is a release, not a dump of one machine |
+| Dell processor string `Snapdragon(R) X Elite - X1E80100 - Qualcomm(R) Oryon(TM) CPU`, 3417 MHz | derived (T14s's pattern); Dell's spec page gives X1E-80-100, 12 cores, 3.4 GHz all-core, 4 GHz boost |
+| Dell 55 Wh battery, 16 GB LPDDR5X 8448 MT/s | cited: [Dell tech specs](https://www.dell.com/en-us/shop/laptops/snapdragon/spd/xps-13-9345-laptop) |
+| Dell ACPI `DELL  ` / `XPS9345 ` | the ID is Dell's; the table ID is made up |
+| Serial numbers: Lenovo `PF` + 6, Dell 7 capitals or digits, Surface 12 digits | Dell: its support pages call the Service Tag seven alphanumeric characters. Surface: Microsoft's [serial number page](https://support.microsoft.com/help/4023480) says 12 digits or 14 alphanumeric characters. Lenovo: the shape the default machine already has |
+| Battery maker `LGC` (Lenovo), `DELL`, `Microsoft` and serial `0001` | unsupported: no public dump of these laptops' battery strings was found; the maker words are the least specific that fit |
+| Memory maker and part: "Not Specified" | unsupported: the memory chips of these laptops are not published |
+| Battery capacities as seen by the guest | the design capacity is the cited Wh; the last full capacity is made up (97% of it, as a used battery) |
+| BIOS date/versions of the Intel models, and everything else not listed | unchanged |
+
+Not set by a profile (unsupported or deliberately left): Type 2/3 serials beyond the shape above, the disk (still the
+Samsung 970 EVO Plus; a probe lists a Samsung PM9B1 in a Surface Laptop 7, but no model string was found), the network
+card (still Intel 82540EM, which a Snapdragon laptop does not have; its Wi-Fi is Qualcomm FastConnect), the PCI host
+bridge and the USB and audio controllers (still Intel's, with Lenovo's subsystem IDs: see
+[above](#intel-parts-under-an-apple-processor), which a Snapdragon laptop does not have either), and the Wi-Fi, camera
+and sensors.
+
+### What stays Apple's whatever the profile says
+
+The profile makes a detector that compares *names with each other* agree. It does not make the processor a Qualcomm one:
+
+- The `ID_AA64*` feature registers (`ID_AA64ISAR0/1`, `ID_AA64MMFR*`, `ID_AA64PFR*`, `ID_AA64DFR0` apart from the PMU
+  version notvm sets): the Mac's own, so the features Linux lists in `lscpu` (`atomics fphp asimdhp cpuid`, no SVE) are
+  an Apple core's, not an Oryon's (which has other ones), and they disagree with the MIDR.
+- `CTR_EL0`, `CLIDR_EL1`, the cache sizes and topology: Apple's cache line sizes, and notvm's own clusters of four
+  cores sharing 16 MB of L2 (`lscpu` shows `L1d 512 KiB (4 instances)`, `L2 16 MiB (1 instance)`), which a 12-core Oryon
+  does not have either (its cache layout was not looked up).
+- The counter (24 MHz, the Mac's; a Snapdragon X system's frequency was not looked up), the GIC (notvm's GICv3 and its layout, not the one a Snapdragon laptop's firmware describes), the memory map, PSCI over SMC, and the timing of
+  everything.
+- The host is an M3 Max; the MIDR says Oryon, so a detector that reads the feature registers and the MIDR finds two
+  different families, exactly as it already finds an Apple MIDR on an M3 Max's registers.
+
+### What was tried with `MIDR_EL1`
+
+`hv_vcpu_set_sys_reg(HV_SYS_REG_MIDR_EL1)` works on this Mac (macOS 26.6, M3 Max): notvm has always used it for the Apple
+value, and the guest reads what was set (`lscpu`: `Vendor ID: Qualcomm`, `Model name: Oryon`, `CPU variant 0x1`,
+`part 0x001`; dmesg: `Booting Linux on physical CPU 0x0 [0x511f0010]`).
+
+Linux turns errata workarounds on and off by MIDR, so each profile was booted in the Debian 13 lab guest (kernel
+6.12.122, a `cp -c` clone of the lab machine, 4 vCPUs, 4 GiB) three ways: the usual machine, the profile with the Apple
+MIDR, and the profile with its own. `dmesg` was reduced to every line about processors, features, errata, mitigations,
+alternatives, timers, caches, warnings and faults (124 distinct lines) and compared:
+
+- For all three profiles the profile with the Apple MIDR and the usual machine differ only in the DMI and ACPI lines
+  that the profile is for; with `--midr profile` the 124 processor lines are the same too, except the lines that print
+  the MIDR itself (`Booting Linux on physical CPU ... [0x511f0010]` and the three secondaries).
+- `CPU features: detected: ...` (the same 21 lines, among them Spectre-BHB, Spectre-v4, LSE, PAN, BTI, CNP, E0PD),
+  the `Spectre v2: CSV2, but not BHB`, `Spec store bypass: Vulnerable` lines of `lscpu` and the errata lines (none) did
+  not change: this kernel has no workaround keyed to Oryon, and none that the Apple MIDR enabled went away.
+- No warning, oops, firmware complaint or failed unit was new. The one warning, `regulatory.db` failing to load, is in the
+  usual machine too.
+- A soak: the T14s profile with its MIDR ran `stress-ng` (4 CPU, 2 VM, 2 matrix stressors, 120 s: 8 passed, 0 failed),
+  and a reboot of the guest, with no new line in `dmesg` and `journalctl -k -p warning`.
+
+So the MIDR change ships for Linux machines (the app passes `--midr profile` for them). Limits of this test: one kernel.
+A kernel newer than 6.12 that has Oryon-specific workarounds or feature handling keyed to `MIDR_QCOM_ORYON_X1` may do
+something else when it sees one (for instance enabling a workaround for a core whose bug the Apple core does not
+have, or trusting a feature that this core's registers say it lacks); that was not tried, nor was Ubuntu (which hung at
+boot as an X13s, matching a laptop by its name, so a distribution that picks a Snapdragon devicetree or driver set by
+DMI name may do the same for the T14s or the Surface), nor Fedora, Arch or any BSD.
+
+**Windows** reads `MIDR_EL1` as well (to pick processor-specific workarounds, and its Qualcomm-specific drivers key off
+the platform, not the MIDR), and cannot be tried here: the Windows machines were only run as far as the installer. So
+for Windows machines the app leaves the Apple MIDR in unless "Report the laptop's Qualcomm processor ID" is switched on
+(off by default, with a note), and the command line takes `--midr profile` only when asked.
 
 ## Timing
 
