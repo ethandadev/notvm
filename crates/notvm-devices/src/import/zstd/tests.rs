@@ -195,7 +195,7 @@ fn turns_down_frames_it_must_not_read() {
 #[test]
 fn sizes_and_tables_that_cannot_be_are_refused() {
     // A run of a billion bytes in a block: nothing may be made that large.
-    let run = [0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x58, 0x03 | 0x08 << 5, 0x00, 0x00, 0x00];
+    let run = [0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x58, 0x03, 0x00, 0x00, 0x00];
     let mut big = run.to_vec();
     big[6..9].copy_from_slice(&((127 << 3 | 2) as u32).to_le_bytes()[..3]);
     assert!(decode(&big, 64).is_err());
