@@ -41,16 +41,17 @@ fn our_own(disk: &Path) -> io::Result<()> {
     )))
 }
 
-/// How a new image at `top` is to name the image underneath: by name alone when the two are side by side, so that
-/// they can be moved together.
+/// How a new image at `top` is to name the image underneath: by a name relative to the folder of `top` when the one is
+/// beside the other or below it, so that they can be moved together. Otherwise by its whole path, which `image::create`
+/// accepts only inside notvm's library folder.
 fn backing_name(top: &Path, under: &Path) -> io::Result<PathBuf> {
-    let directory = |p: &Path| match p.parent() {
-        Some(d) if !d.as_os_str().is_empty() => d.canonicalize(),
-        _ => Path::new(".").canonicalize(),
+    let directory = match top.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.canonicalize()?,
+        _ => Path::new(".").canonicalize()?,
     };
     let under = under.canonicalize()?;
-    Ok(match under.file_name() {
-        Some(name) if directory(top)? == directory(&under)? => name.into(),
+    Ok(match under.strip_prefix(&directory) {
+        Ok(relative) if !relative.as_os_str().is_empty() => relative.to_path_buf(),
         _ => under,
     })
 }

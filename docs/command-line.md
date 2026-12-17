@@ -396,12 +396,16 @@ be written to afterwards (running it counts); notvm refuses to open an image who
 A `.ndisk` is at most 2 TiB. Its table of clusters (128 KiB for every GiB) is read into memory whole when the image
 is opened, not allocated as it is used, so a larger limit would cost a machine gigabytes of memory before it starts.
 
-An image names the disk underneath it either beside itself or by a whole path, which is what `img create` and the
-app's snapshots write for a disk in another folder. A `.ndisk` from someone else can therefore name any file of the
-Mac as its lower layer, and the guest would read that file as disk contents. Only a file whose size and time of last
-change are exactly the ones the image recorded is accepted, which someone who has not seen the file cannot know, but
-that is the whole protection: only open `.ndisk` images you made or trust. Names that climb out of the image's
-folder (`..`) are refused.
+An image names the disk underneath it by a name beside itself or in a folder beside it (`img create` writes that when
+the base is there). A name that climbs out of the image's folder (`..`) is refused, and so is a whole path, with one
+narrow exception: the app keeps its machines' disks in its library folder (`~/Library/Application Support/notvm`),
+and an image there may name a disk-like file (`.img`, `.raw`, `.ndisk`) in that folder by its whole path. Both files
+must really be inside the library (links out of it are not followed). Elsewhere, `img create --backing` and the copies
+`snapshot` makes refuse a base that is not beside the new image, and an older image with a whole path in its header
+will not open: copy the base next to it, or `img convert` the image to a flat disk. This is because a `.ndisk` from
+someone else could otherwise name any file of the Mac as its lower layer, and the guest would read that file as disk
+contents. Only a file whose size and time of last change are exactly the ones the image recorded is accepted, which
+is a further hurdle, not a protection.
 
 `--second-disk <raw or .ndisk image>` adds a second NVMe drive, of the same make as the first with a neighbouring
 serial number, as a laptop with two M.2 slots has. Its size is the image's (make one with `img create … --size <GB>`),

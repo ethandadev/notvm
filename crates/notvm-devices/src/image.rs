@@ -165,8 +165,9 @@ impl Header {
             Some(name) => Some(PathBuf::from(std::str::from_utf8(name).map_err(|_| invalid("bad backing name"))?)),
             None => return Err(invalid("bad backing name")),
         };
-        if backing.as_deref().is_some_and(|name| !keeps_to_bundle(name)) {
-            return Err(invalid("the image names a file underneath it that is not beside it"));
+        // A whole path is for `open` to judge, which knows where the image is.
+        if backing.as_deref().is_some_and(|name| !name.is_absolute() && !keeps_to_bundle(name)) {
+            return Err(refused_name());
         }
         Ok(Header { size, backing, backing_stamp: (u64_at(24), u64_at(32) as i64) })
     }
@@ -189,12 +190,62 @@ impl Header {
     }
 }
 
-/// Whether a backing file's name is one this tool writes: a whole path, which is what it makes of an image that is
-/// somewhere else, or a name beside the image, or inside a folder beside it. Not one that climbs out of the folder
-/// of the image: an image that came from someone else could have it read any file of the Mac as its lower layer.
+/// Whether a backing file's name is a relative one this tool writes: a name beside the image, or inside a folder
+/// beside it. Not one that climbs out of the folder of the image, and not a whole path (see [`may_name`]): an image
+/// that came from someone else could have it read any file of the Mac as its lower layer.
 fn keeps_to_bundle(name: &Path) -> bool {
     use std::path::Component;
-    name.is_absolute() || name.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    name.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// The folder where the Mac app keeps its machines' disks, as `HOME` says. Only a test chooses another.
+fn library() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(chosen) = LIBRARY.with(|l| l.borrow().clone()) {
+        return Some(chosen);
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute())?;
+    home.join("Library/Application Support/notvm").canonicalize().ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    static LIBRARY: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether an image in the folder `dir` may name the file `name` by a whole path. The one place where it may is the
+/// library of the app, which makes copies of its machines' disks with such names: both the image and the disk
+/// underneath must be inside `library`, the file must be named like a disk, and the name must not climb or lead
+/// through a link out of it. Everywhere else a name is relative (see [`keeps_to_bundle`]), so that an image someone
+/// else made, which could have any name in its header, cannot make the guest read a file it was not given.
+fn may_name(dir: &Path, name: &Path, library: Option<&Path>) -> bool {
+    use std::path::Component;
+    let Some(library) = library else { return false };
+    let is_disk = name
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["img", "raw", "ndisk"].iter().any(|disk| e.eq_ignore_ascii_case(disk)));
+    let plain = name.is_absolute() && name.components().all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
+    plain
+        && is_disk
+        && dir.canonicalize().is_ok_and(|dir| dir.starts_with(library))
+        && name.canonicalize().is_ok_and(|real| real.starts_with(library) && real.is_file())
+}
+
+/// The error for a name that is not allowed.
+fn refused_name() -> Error {
+    invalid(
+        "the image names a file underneath it that is not beside it (a whole path is only taken for images in notvm's \
+         own library folder)",
+    )
+}
+
+/// Whether the image at `path` may sit on `name`, as its header says.
+fn backing_allowed(path: &Path, name: &Path) -> bool {
+    keeps_to_bundle(name) || {
+        let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        may_name(dir, name, library().as_deref())
+    }
 }
 
 /// A backing file named in an image is found from the image's own directory.
@@ -211,6 +262,9 @@ pub fn info(path: &Path) -> io::Result<Info> {
         return Ok(Info { size: file.metadata()?.len(), backing: None });
     }
     let header = Header::read(&file)?;
+    if header.backing.as_deref().is_some_and(|name| !backing_allowed(path, name)) {
+        return Err(refused_name());
+    }
     Ok(Info { size: header.size, backing: header.backing })
 }
 
@@ -223,8 +277,10 @@ pub fn create(path: &Path, size: u64, backing: Option<&Path>) -> io::Result<()> 
     if size == 0 || size > MAX_SIZE {
         return Err(invalid("the size must be between 1 byte and 2 TiB"));
     }
-    if backing.is_some_and(|name| !keeps_to_bundle(name)) {
-        return Err(invalid("the image underneath is to be beside this one, or named by its whole path"));
+    if backing.is_some_and(|name| !backing_allowed(path, name)) {
+        return Err(invalid(
+            "the image underneath is to be beside this one (or in a folder beside it), or both in notvm's library folder",
+        ));
     }
     let backing_stamp = match backing {
         Some(b) => stamp(&beside(path, b))?,
@@ -327,6 +383,7 @@ impl Image {
         let under = match &header.backing {
             None => None,
             Some(_) if depth >= MAX_DEPTH => return Err(invalid("too many images on top of each other")),
+            Some(name) if !backing_allowed(path, name) => return Err(refused_name()),
             Some(name) => {
                 let at = beside(path, name);
                 let fail = |e: Error| Error::new(e.kind(), format!("the image underneath, {}: {e}", at.display()));
@@ -583,7 +640,8 @@ impl Drop for Cow {
 }
 
 /// `to` is a copy of the image at `from`: have it find the same image underneath. A name that was found beside `from`
-/// is made a whole path when `to` is somewhere else.
+/// stays a name beside `to` if the image underneath is beside it or below it, and is a whole path otherwise, which
+/// only an image in the app's library may have (see [`may_name`]): the copy is refused where it could not be opened.
 pub fn follow_copy(from: &Path, to: &Path) -> io::Result<()> {
     if !is_cow(from) {
         return Ok(());
@@ -591,7 +649,18 @@ pub fn follow_copy(from: &Path, to: &Path) -> io::Result<()> {
     let mut header = Header::read(&File::open(from)?)?;
     let Some(name) = header.backing.as_deref().filter(|name| name.is_relative()) else { return Ok(()) };
     let under = beside(from, name).canonicalize()?;
-    header.backing = Some(under);
+    let dir = to.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")).canonicalize()?;
+    let name = match under.strip_prefix(&dir) {
+        Ok(relative) if keeps_to_bundle(relative) => relative.to_path_buf(),
+        _ => under,
+    };
+    if !keeps_to_bundle(&name) && !may_name(&dir, &name, library().as_deref()) {
+        return Err(invalid(
+            "a copy of an image that sits on another is to be beside that one (or in a folder beside it), or both in \
+             notvm's library folder",
+        ));
+    }
+    header.backing = Some(name);
     header.write(&File::options().write(true).open(to)?)
 }
 
@@ -858,10 +927,30 @@ mod tests {
         header.backing = Some(PathBuf::from("a/../../outside.img"));
         header.write(&file).unwrap();
         assert!(open(&top).is_err());
-        // An absolute name, which is what an image at another place is given, is as it was.
+        // A whole path is refused outside the app's library, whatever the file's stamp says.
         header.backing = Some(dir.join("outside.img"));
         header.write(&file).unwrap();
-        assert_eq!(bytes(&open(&top).unwrap(), 0, 2), [5, 5]);
+        let error = open(&top).err().expect("an absolute name was followed");
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert!(info(&top).is_err());
+        assert!(create(&dir.join("bundle/other.ndisk"), 1 << 20, Some(&dir.join("outside.img"))).is_err());
+        // What does not name a disk is refused in the library too.
+        LIBRARY.with(|l| *l.borrow_mut() = Some(dir.canonicalize().unwrap()));
+        std::fs::write(dir.join("secret.txt"), vec![7; CLUSTER as usize]).unwrap();
+        header.backing = Some(dir.join("secret.txt"));
+        header.backing_stamp = stamp(&dir.join("secret.txt")).unwrap();
+        header.write(&file).unwrap();
+        assert!(open(&top).is_err());
+        // A link out of the library is not followed.
+        let (away, link) = (directory("names-away"), dir.join("link.img"));
+        std::fs::write(away.join("far.img"), vec![6; CLUSTER as usize]).unwrap();
+        std::os::unix::fs::symlink(away.join("far.img"), &link).unwrap();
+        header.backing = Some(link.clone());
+        header.backing_stamp = stamp(&link).unwrap();
+        header.write(&file).unwrap();
+        assert!(open(&top).is_err());
+        std::fs::remove_dir_all(&away).unwrap();
+        LIBRARY.with(|l| *l.borrow_mut() = None);
         // A disk of more than the most.
         header.size = MAX_SIZE * 2;
         header.write(&file).unwrap();
@@ -1008,8 +1097,22 @@ mod tests {
         let copy = dir.join("away/copy.ndisk");
         std::fs::copy(&top, &copy).unwrap();
         assert!(open(&copy).is_err());
+        // Outside the library the copy cannot be given a whole path, so it is refused rather than made unopenable.
+        assert!(follow_copy(&top, &copy).is_err());
+        assert!(open(&copy).is_err());
+        // A copy beside the same image is found by a name; one in the library by a whole path.
+        let beside = dir.join("beside.ndisk");
+        std::fs::copy(&top, &beside).unwrap();
+        follow_copy(&top, &beside).unwrap();
+        assert_eq!(Header::read(&File::open(&beside).unwrap()).unwrap().backing.unwrap(), Path::new("base.img"));
+        assert_eq!(bytes(&open(&beside).unwrap(), 0, 4), [1; 4]);
+        LIBRARY.with(|l| *l.borrow_mut() = Some(dir.canonicalize().unwrap()));
         follow_copy(&top, &copy).unwrap();
+        assert!(Header::read(&File::open(&copy).unwrap()).unwrap().backing.unwrap().is_absolute());
         assert_eq!(bytes(&open(&copy).unwrap(), 0, 4), [1; 4]);
+        LIBRARY.with(|l| *l.borrow_mut() = None);
+        // The library's folder is not an image's to name from outside it.
+        assert!(open(&copy).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
