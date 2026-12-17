@@ -1058,7 +1058,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let pack = args.firmware.as_ref().map(|_| {
         let base = boot::RAM_BASE + boot::TABLES_OFFSET;
-        let mut tables = notvm_core::acpi::tables(args.cpus, tpm.is_some());
+        let mut tables = notvm_core::acpi::tables_for(args.cpus, tpm.is_some(), &args.profile);
         if args.no_serial_console {
             tables.retain(|t| !t.starts_with(b"SPCR"));
         }

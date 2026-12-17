@@ -1,4 +1,41 @@
-/* notvm DSDT: platform devices for the fixed memory map in boot.rs. */
+/* notvm DSDT: platform devices for the fixed memory map in boot.rs.
+ *
+ * The battery's numbers and names are macros so that the laptop profiles (crates/notvm-core/src/laptops.rs) each get
+ * a DSDT of their own: scripts/build-dsdt.sh compiles this file once as it is (dsdt.aml, every machine without a
+ * profile) and once per `-D BATTERY_<NAME>`. The values of a profile are the ones in its entry in laptops.rs, which a
+ * test checks against the compiled bytes. */
+#ifdef BATTERY_SURFACE_LAPTOP_7
+#define BAT_DESIGN 54000
+#define BAT_FULL 52380
+#define BAT_MV 11520
+#define BAT_MODEL "0001"
+#define BAT_TYPE "Li-ion"
+#define BAT_MAKER "Microsoft"
+#endif
+#ifdef BATTERY_THINKPAD_T14S_GEN_6
+#define BAT_DESIGN 58000
+#define BAT_FULL 56260
+#define BAT_MV 11520
+#define BAT_MODEL "0001"
+#define BAT_TYPE "Li-ion"
+#define BAT_MAKER "LGC"
+#endif
+#ifdef BATTERY_XPS_13_9345
+#define BAT_DESIGN 55000
+#define BAT_FULL 53350
+#define BAT_MV 11520
+#define BAT_MODEL "0001"
+#define BAT_TYPE "Li-ion"
+#define BAT_MAKER "DELL"
+#endif
+#ifndef BAT_DESIGN
+#define BAT_DESIGN 49500
+#define BAT_FULL 47820
+#define BAT_MV 11520
+#define BAT_MODEL "0001"
+#define BAT_TYPE "Li-ion"
+#define BAT_MAKER "LGC"
+#endif
 DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
 {
     Scope (\_SB)
@@ -71,7 +108,7 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
             {
                 Return (Package ()
                 {
-                    One, 49500, 47820, One, 11520, 2475, 990, 100, 50, "BAT0", "0001", "Li-ion", "LGC"
+                    One, BAT_DESIGN, BAT_FULL, One, BAT_MV, 2475, 990, 100, 50, "BAT0", BAT_MODEL, BAT_TYPE, BAT_MAKER
                 })
             }
             Method (_BST, 0, Serialized)

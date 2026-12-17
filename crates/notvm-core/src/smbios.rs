@@ -32,6 +32,18 @@ pub struct HardwareProfile {
     pub disk_serial: String,
     pub disk_bytes: u64,
     pub nic_mac: [u8; 6],
+    /// Type 2's version. Empty is "not specified".
+    pub board_version: String,
+    /// Type 17's memory type (SMBIOS 7.18.2), form factor, speed in MT/s and voltage.
+    pub memory_type: u8,
+    pub memory_form: u8,
+    pub memory_mhz: u16,
+    pub memory_mv: u16,
+    /// The Arm laptop this machine passes for, if one was chosen (see [`crate::laptops`]). What a machine with none
+    /// reports is exactly what it was before profiles existed.
+    pub laptop: Option<&'static crate::laptops::Laptop>,
+    /// What `personalize` was given, for what a profile draws afterwards.
+    pub(crate) seed: Option<u64>,
 }
 
 impl Default for HardwareProfile {
@@ -65,6 +77,13 @@ impl Default for HardwareProfile {
             disk_serial: "S4EVNM0R603821J".into(),
             disk_bytes: 500_107_862_016,
             nic_mac: [0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e],
+            board_version: "SDK0T76530 WIN".into(),
+            memory_type: 0x1e,
+            memory_form: 0x0d,
+            memory_mhz: 4266,
+            memory_mv: 1100,
+            laptop: None,
+            seed: None,
         }
     }
 }
@@ -73,6 +92,7 @@ impl HardwareProfile {
     /// Give this machine serial numbers, a UUID and an adapter address of its own, the same ones for the same seed.
     /// Were they the same on every Mac, they would be the surest sign of what made them.
     pub fn personalize(&mut self, seed: u64) {
+        self.seed = Some(seed);
         let mut draw = Draw(seed);
         self.serial_number = format!("PF{}", draw.of(b"0123456789ABCDEFGHJKLMNPRSTUVWXYZ", 6));
         self.chassis_serial = self.serial_number.clone();
@@ -98,6 +118,14 @@ impl HardwareProfile {
     /// Apply overrides from a simple `key = value` text file (`#` starts a comment). Unknown keys are errors
     /// so typos do not silently leave the default identity in place.
     pub fn apply_overrides(&mut self, text: &str) -> Result<(), String> {
+        // A laptop profile first, wherever it is written, so that the lines of the file count over it.
+        for (n, line) in text.lines().enumerate() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            if let Some(("preset", id)) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim().trim_matches('"'))) {
+                let laptop = crate::laptops::by_id(id).ok_or(format!("line {}: no laptop profile {id:?}", n + 1))?;
+                self.apply_laptop(laptop);
+            }
+        }
         for (n, line) in text.lines().enumerate() {
             let line = line.split('#').next().unwrap_or("").trim();
             if line.is_empty() {
@@ -107,6 +135,8 @@ impl HardwareProfile {
             let (k, v) = (k.trim(), v.trim().trim_matches('"').to_string());
             let num = |v: &str| v.parse::<u64>().map_err(|_| format!("line {}: bad number {v:?}", n + 1));
             match k {
+                "preset" => {}
+                "board_version" => self.board_version = v,
                 "bios_vendor" => self.bios_vendor = v,
                 "bios_version" => self.bios_version = v,
                 "bios_date" => self.bios_date = v,
@@ -162,8 +192,26 @@ impl Draw {
     }
 
     /// So many of the characters in `set`.
-    fn of(&mut self, set: &[u8], count: usize) -> String {
+    pub fn of(&mut self, set: &[u8], count: usize) -> String {
         (0..count).map(|_| set[(self.next() % set.len() as u64) as usize] as char).collect()
+    }
+}
+
+/// The strings of one structure, numbered from 1 in the order they are first asked for. An empty one has no number.
+#[derive(Default)]
+struct Strings(Vec<String>);
+
+impl Strings {
+    fn of(&mut self, s: &str) -> u8 {
+        if s.is_empty() {
+            return 0;
+        }
+        self.0.push(s.to_string());
+        self.0.len() as u8
+    }
+
+    fn list(&self) -> Vec<&str> {
+        self.0.iter().map(String::as_str).collect()
     }
 }
 
@@ -222,21 +270,29 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
     b.extend_from_slice(&u16le(32)); // extended ROM size 32 MB
     t.add(0, &b, &[&p.bios_vendor, &p.bios_version, &p.bios_date]);
 
-    // Type 1: system information.
-    let mut b = vec![1, 2, 3, 4];
+    // Type 1: system information. A string a profile leaves empty is "not specified": index 0, no string.
+    let mut st = Strings::default();
+    let mut b = vec![
+        st.of(&p.system_manufacturer),
+        st.of(&p.product_name),
+        st.of(&p.product_version),
+        st.of(&p.serial_number),
+    ];
     b.extend_from_slice(&p.uuid);
     b.push(0x06); // wake-up type: power switch
-    b.extend_from_slice(&[5, 6]); // SKU, family
-    t.add(1, &b, &[&p.system_manufacturer, &p.product_name, &p.product_version, &p.serial_number, &p.sku, &p.family]);
+    b.extend_from_slice(&[st.of(&p.sku), st.of(&p.family)]);
+    t.add(1, &b, &st.list());
 
     // Type 2: baseboard.
     let board_handle_chassis = t.handle + 1;
     // layout: manufacturer, product, version, serial, asset, features, location, chassis handle(2), type, contained count
-    let mut body = vec![1, 2, 3, 4, 0, 0x09, 0];
+    let mut st = Strings::default();
+    let mut body = vec![st.of(&p.system_manufacturer), st.of(&p.board_product), st.of(&p.board_version)];
+    body.extend_from_slice(&[st.of(&p.board_serial), 0, 0x09, 0]);
     body.extend_from_slice(&u16le(board_handle_chassis));
     body.push(0x0a); // board type: motherboard
     body.push(0); // no contained objects
-    t.add(2, &body, &[&p.system_manufacturer, &p.board_product, "SDK0T76530 WIN", &p.board_serial]);
+    t.add(2, &body, &st.list());
 
     // Type 3: chassis (notebook).
     let mut body = vec![1, 0x0a, 2, 3, 0, 0x03, 0x03, 0x03, 0x02];
@@ -289,24 +345,26 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
     body.extend_from_slice(&u16le(0xfffe));
     body.extend_from_slice(&u16le(64)); // total width
     body.extend_from_slice(&u16le(64)); // data width
-    body.extend_from_slice(&u16le((p.ram_bytes >> 20) as u16)); // size MB
-    body.push(0x0d); // form factor: SODIMM
+    // Size in MB; from 32 GB the field says "see the extended size" (SMBIOS 7.18.5).
+    let megabytes = p.ram_bytes >> 20;
+    body.extend_from_slice(&u16le(if megabytes < 0x7fff { megabytes as u16 } else { 0x7fff }));
+    body.push(p.memory_form); // SODIMM unless a profile has it soldered
     body.push(0);
     body.push(1); // device locator
     body.push(2); // bank locator
-    body.push(0x1e); // type: LPDDR4 = 0x1e
+    body.push(p.memory_type); // 0x1e (LPDDR) unless a profile names a type
     body.extend_from_slice(&u16le(0x0080)); // type detail: synchronous
-    body.extend_from_slice(&u16le(4266)); // speed
+    body.extend_from_slice(&u16le(p.memory_mhz)); // speed
     body.push(3); // manufacturer
     body.push(4); // serial
     body.push(0); // asset
     body.push(5); // part number
     body.push(1); // attributes: rank
-    body.extend_from_slice(&u32le(0)); // extended size
-    body.extend_from_slice(&u16le(4266)); // configured speed
-    body.extend_from_slice(&u16le(1100)); // min voltage mV
-    body.extend_from_slice(&u16le(1100)); // max voltage mV
-    body.extend_from_slice(&u16le(1100)); // configured voltage mV
+    body.extend_from_slice(&u32le(if megabytes < 0x7fff { 0 } else { megabytes as u32 })); // extended size
+    body.extend_from_slice(&u16le(p.memory_mhz)); // configured speed
+    body.extend_from_slice(&u16le(p.memory_mv)); // min voltage mV
+    body.extend_from_slice(&u16le(p.memory_mv)); // max voltage mV
+    body.extend_from_slice(&u16le(p.memory_mv)); // configured voltage mV
     t.add(17, &body, &["Controller0-ChannelA", "BANK 0", &p.dimm_manufacturer, &p.dimm_serial, &p.dimm_part]);
 
     // Type 19: memory array mapped address.

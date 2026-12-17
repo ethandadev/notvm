@@ -254,6 +254,23 @@ pub fn tables(cpus: u32, tpm: bool) -> Vec<Vec<u8>> {
     all
 }
 
+/// The same tables for a machine that passes for one of the Arm laptops (see [`crate::laptops`]): its OEM IDs in every
+/// header and its battery in the DSDT. A machine with no laptop gets exactly what [`tables`] makes.
+pub fn tables_for(cpus: u32, tpm: bool, profile: &crate::smbios::HardwareProfile) -> Vec<Vec<u8>> {
+    let mut all = tables(cpus, tpm);
+    if let Some(laptop) = profile.laptop {
+        for t in &mut all {
+            if t.starts_with(b"DSDT") {
+                *t = laptop.dsdt.to_vec();
+            }
+            t[10..16].copy_from_slice(laptop.acpi_oem_id);
+            t[16..24].copy_from_slice(laptop.acpi_oem_table_id);
+            *t = finish(std::mem::take(t));
+        }
+    }
+    all
+}
+
 /// The TPM2 table: where the command buffer registers are, and that they are started through them.
 fn tpm2() -> Vec<u8> {
     let mut t = header(b"TPM2", 52, 4);
