@@ -8,6 +8,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// The name of the printer that saves to files, as the guest sees it at `/printers/<name>`.
@@ -68,6 +69,28 @@ struct Spent {
 
 /// A virtual printer: each job is saved as a file in a folder, and shown in Preview. A run saves at most
 /// [`MOST_BYTES`] and [`MOST_JOBS`], and has Preview show one job in [`OPEN_EVERY`].
+/// What shows a saved document in place of [`show_in_preview`], where this process may not start programs that way.
+static OPENER: OnceLock<Opener> = OnceLock::new();
+type Opener = Box<dyn Fn(&Path) + Send + Sync>;
+
+/// Have `open` show saved documents from now on: a sandboxed process asks one outside to do it.
+pub fn open_documents_with(open: impl Fn(&Path) + Send + Sync + 'static) {
+    let _ = OPENER.set(Box::new(open));
+}
+
+/// Show the document at `path`, which is absolute and so cannot be taken for an option, in Preview.
+pub fn show_in_preview(path: &Path) {
+    if let Ok(mut child) = Command::new("/usr/bin/open")
+        .args(["-a", "Preview"])
+        .arg(path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
 pub struct Saver {
     folder: PathBuf,
     open: bool,
@@ -166,15 +189,9 @@ impl Spool for Saver {
         }
         eprintln!("notvm: print job saved as {}", path.display());
         if self.open && self.open_due(Instant::now()) {
-            // The path is absolute, so it cannot be taken for an option.
-            if let Ok(mut child) = Command::new("/usr/bin/open")
-                .args(["-a", "Preview"])
-                .arg(&path)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            {
-                std::thread::spawn(move || child.wait());
+            match OPENER.get() {
+                Some(open) => open(&path),
+                None => show_in_preview(&path),
             }
         }
         Ok(())

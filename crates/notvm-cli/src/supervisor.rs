@@ -8,6 +8,7 @@
 //! It also holds the disk open and locked, so that nothing else can take it while the guest reboots, and the copy
 //! that a disposable VM runs on, which has to outlive those reboots.
 
+use crate::broker::Broker;
 use crate::password;
 use notvm_core::machine::{RESET_DEBUG_EXIT_CODE, RESET_EXIT_CODE};
 use notvm_devices::crypto::Secret;
@@ -100,7 +101,10 @@ pub fn inherited_disk() -> io::Result<File> {
 /// In the supervising process, run the VMM children and exit with the last one's status. In a child, return.
 /// The children get `disk` already open: locked, or if `disposable`, a throwaway copy of it. An encrypted disk is
 /// unlocked here, once, with the password from where `password` says, and the children get its key.
-pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::From>) {
+///
+/// `sandboxed` is the machine's name if the children are to confine themselves: they are then given a temporary
+/// directory of their own, and what they cannot do is done here (see `broker`).
+pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::From>, sandboxed: Option<&str>) {
     let parent = unsafe { libc::getppid() };
     if std::env::var(VMM_ENV).ok().and_then(|v| v.parse().ok()) == Some(parent) {
         exit_with(parent);
@@ -126,6 +130,12 @@ pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::
             std::process::exit(1);
         })
     });
+    let broker = sandboxed.map(|name| {
+        Broker::start(disk, disposable, name).unwrap_or_else(|e| {
+            eprintln!("notvm: cannot prepare the sandbox: {e}");
+            std::process::exit(1);
+        })
+    });
     let code = supervise(|debug| {
         // The supervisor's own lines follow the switch too.
         if let Some(on) = debug {
@@ -148,7 +158,13 @@ pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::
             if let Some(pipe) = &pipe {
                 child.env(KEY_ENV, pipe.as_raw_fd().to_string());
             }
-            child.status()
+            // Both ends are held until the child is started.
+            let channel = broker.as_ref().map(|broker| broker.prepare(&mut child)).transpose()?;
+            let mut running = child.spawn()?;
+            if let (Some(broker), Some(channel)) = (&broker, channel) {
+                broker.serve(channel, running.id());
+            }
+            running.wait()
         });
         match status {
             // A crash would otherwise end notvm without a word.
@@ -162,6 +178,7 @@ pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::
             }
         }
     });
+    drop(broker);
     std::process::exit(code);
 }
 

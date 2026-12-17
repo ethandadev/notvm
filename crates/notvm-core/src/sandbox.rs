@@ -147,9 +147,8 @@ pub fn resolved(path: &Path) -> PathBuf {
 /// A path as a string of the sandbox's language.
 fn quoted(path: &Path) -> io::Result<String> {
     let text = path.to_str().filter(|t| !t.chars().any(char::is_control));
-    let text = text.ok_or_else(|| {
-        io::Error::other(format!("{} has a name the sandbox's profile cannot hold", path.display()))
-    })?;
+    let text = text
+        .ok_or_else(|| io::Error::other(format!("{} has a name the sandbox's profile cannot hold", path.display())))?;
     Ok(format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")))
 }
 

@@ -1,0 +1,348 @@
+//! What the supervisor, which is not sandboxed, does for the sandboxed process that runs the machine.
+//!
+//! The control socket is the supervisor's. A request reaches it from outside the sandbox, so what files it names are
+//! the user's to give: the supervisor makes a token for each, and passes the request on with them. The sandbox cannot
+//! connect to the socket itself, nor make such tokens. In the other direction the machine's process can only ask for
+//! one thing, to have a printed document shown, which is checked here as anything from the guest would be.
+
+use crate::control::{self, Request};
+use notvm_core::sandbox::{self, Extension};
+use notvm_net::printing::{self, Saver};
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Set for a sandboxed child to the descriptor of its channel to the supervisor.
+const BROKER_ENV: &str = "NOTVM_BROKER_FD";
+
+/// The most often a document is shown.
+const SHOW_EVERY: Duration = Duration::from_secs(1);
+
+/// The name under which `path` is written before it is renamed into place by the process `pid`.
+pub fn temporary(path: &Path, pid: u32) -> PathBuf {
+    with_ending(path, &format!(".{pid}.tmp"))
+}
+
+fn with_ending(path: &Path, ending: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(ending);
+    name.into()
+}
+
+/// The files that doing `request` needs, for a machine whose process is `pid`, and whether each is written.
+fn needs(request: &Request, pid: u32) -> Vec<(PathBuf, bool)> {
+    match request {
+        Request::Screenshot { path, .. } => vec![(path.clone(), true), (temporary(path, pid), true)],
+        // As `notvm_display::record` names its unfinished file.
+        Request::Record { path, .. } => {
+            vec![(path.clone(), true), (with_ending(path, &format!(".{pid}.part.mp4")), true)]
+        }
+        Request::Attach(path) => vec![(path.clone(), true)],
+        Request::Send(path) => vec![(path.clone(), false)],
+        // The disk and the files beside it, and the names they have while they are being copied.
+        Request::Fork(to) => ["", ".nvram", ".tpm", ".identity", ".suspend"]
+            .iter()
+            .flat_map(|kind| {
+                let made = with_ending(to, kind);
+                let part = made.file_name().map(|name| {
+                    let mut part = std::ffi::OsString::from(".");
+                    part.push(name);
+                    part.push(".part");
+                    made.with_file_name(part)
+                });
+                [Some(made), part].into_iter().flatten()
+            })
+            .chain([with_ending(to, ".suspend.partial")])
+            .map(|path| (path, true))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The child of the moment: where requests for it go.
+struct Child {
+    channel: UnixStream,
+    pid: u32,
+}
+
+/// The supervisor's side.
+pub struct Broker {
+    child: Arc<Mutex<Option<Child>>>,
+    /// The temporary directory of the children, in place of the one every program of the user's shares.
+    temporary: PathBuf,
+    /// Where documents the guest prints are saved.
+    prints: PathBuf,
+}
+
+impl Broker {
+    /// Prepare for sandboxed children of the machine called `name` on `disk`.
+    pub fn start(disk: Option<&Path>, disposable: bool, name: &str) -> io::Result<Broker> {
+        let temporary = std::env::temp_dir().join(format!("notvm-vmm-{}", std::process::id()));
+        match std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(&temporary) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        let child = Arc::new(Mutex::new(None::<Child>));
+        if let Some(disk) = disk {
+            match control::bind(disk, !disposable) {
+                Ok(Some(listener)) => relay(listener, child.clone()),
+                Ok(None) => {}
+                Err(e) => eprintln!("notvm: no control socket: {e}"),
+            }
+        }
+        Ok(Broker { child, temporary, prints: Saver::folder_for(name) })
+    }
+
+    /// Give `command` what a sandboxed child is started with. The first of the two returned is its end of the
+    /// channel, to be held until it has started.
+    pub fn prepare(&self, command: &mut Command) -> io::Result<(OwnedFd, UnixStream)> {
+        let (ours, theirs) = UnixStream::pair()?;
+        let theirs = OwnedFd::from(theirs);
+        let fd = theirs.as_raw_fd();
+        command.env(BROKER_ENV, fd.to_string()).env("TMPDIR", &self.temporary);
+        // SAFETY: only a call that is safe between `fork` and `exec`, on a descriptor that stays open until then.
+        unsafe {
+            command.pre_exec(move || match libc::fcntl(fd, libc::F_SETFD, 0) {
+                -1 => Err(io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+        Ok((theirs, ours))
+    }
+
+    /// The child `pid` has started: send it the requests, and answer it.
+    pub fn serve(&self, channel: (OwnedFd, UnixStream), pid: u32) {
+        let (theirs, ours) = channel;
+        drop(theirs);
+        let Ok(asked) = ours.try_clone() else { return };
+        *self.child.lock().unwrap() = Some(Child { channel: ours, pid });
+        let prints = self.prints.clone();
+        std::thread::spawn(move || {
+            let mut shown = None::<Instant>;
+            let mut asked = BufReader::new(asked);
+            let mut line = Vec::new();
+            // No line is longer than a path, and none is kept that is.
+            while let Ok(1..) = (&mut asked).take(4096).read_until(b'\n', &mut line) {
+                if line.pop() == Some(b'\n') {
+                    let path = PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(
+                        std::mem::take(&mut line),
+                    ));
+                    if is_print(&path, &prints) && shown.is_none_or(|at| at.elapsed() >= SHOW_EVERY) {
+                        shown = Some(Instant::now());
+                        printing::show_in_preview(&path);
+                    }
+                }
+                line.clear();
+            }
+        });
+    }
+}
+
+impl Drop for Broker {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.temporary);
+    }
+}
+
+/// Whether `path` is a document in the folder of prints, and no link out of it.
+fn is_print(path: &Path, prints: &Path) -> bool {
+    let document = path.extension().is_some_and(|e| e == "pdf" || e == "jpg");
+    document
+        && fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+        && path.parent().is_some_and(|parent| sandbox::resolved(parent) == sandbox::resolved(prints))
+}
+
+/// Pass each request on `listener` to the child, with the tokens for what it names, and its answer back.
+fn relay(listener: UnixListener, child: Arc<Mutex<Option<Child>>>) {
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let child = child.clone();
+            std::thread::spawn(move || {
+                let _ = pass_on(client, &child);
+            });
+        }
+    });
+}
+
+fn pass_on(client: UnixStream, child: &Mutex<Option<Child>>) -> io::Result<()> {
+    client.set_read_timeout(Some(Duration::from_secs(1)))?;
+    let line = control::request_line(&mut BufReader::new(&client))?;
+    let (mut ours, theirs) = UnixStream::pair()?;
+    let tokens = {
+        let child = child.lock().unwrap();
+        let child = child.as_ref().ok_or_else(|| io::Error::other("no machine yet"))?;
+        let needs = control::parse(&line).map(|request| needs(&request, child.pid)).unwrap_or_default();
+        let tokens = needs.iter().filter_map(|(path, write)| sandbox::issue(path, *write).ok());
+        let tokens = tokens.collect::<Vec<_>>().join("\t");
+        send_descriptor(&child.channel, theirs.as_raw_fd())?;
+        tokens
+    };
+    drop(theirs);
+    writeln!(ours, "{tokens}\n{line}")?;
+    io::copy(&mut ours, &mut &client).map(drop)
+}
+
+/// The child's end of the channel, if this process has one.
+pub fn inherited() -> Option<UnixStream> {
+    let fd: RawFd = std::env::var(BROKER_ENV).ok()?.parse().ok()?;
+    // SAFETY: the supervisor left this descriptor open for us, and nothing else here takes it.
+    let channel = UnixStream::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    // Not for the programs this one starts.
+    // SAFETY: an open descriptor of ours.
+    unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    Some(channel)
+}
+
+/// Have documents the guest prints shown by the supervisor, since the sandbox may not start Preview.
+fn show_through(channel: &UnixStream) -> io::Result<()> {
+    let channel = Mutex::new(channel.try_clone()?);
+    printing::open_documents_with(move |path| {
+        let mut line = path.as_os_str().as_encoded_bytes().to_vec();
+        if !line.contains(&b'\n') {
+            line.push(b'\n');
+            let _ = channel.lock().unwrap().write_all(&line);
+        }
+    });
+    Ok(())
+}
+
+/// Answer the requests the supervisor passes on about the machine running `disk`.
+pub fn serve(channel: UnixStream, disk: &Path, actions: control::Actions) -> io::Result<()> {
+    show_through(&channel)?;
+    let (disk, actions) = (Arc::new(fs::canonicalize(disk)?), Arc::new(actions));
+    std::thread::spawn(move || {
+        while let Ok(request) = receive_descriptor(&channel) {
+            let (disk, actions) = (disk.clone(), actions.clone());
+            std::thread::spawn(move || {
+                let _ = answer(UnixStream::from(request), &disk, &actions);
+            });
+        }
+    });
+    Ok(())
+}
+
+fn answer(stream: UnixStream, disk: &Path, actions: &control::Actions) -> io::Result<()> {
+    let mut stream = BufReader::new(stream);
+    let tokens = control::request_line(&mut stream)?;
+    let granted: Vec<Extension> =
+        tokens.split('\t').filter(|t| !t.is_empty()).filter_map(|t| Extension::consume(t).ok()).collect();
+    // What goes on using its files after the answer keeps them: a recording, a drive, a file on its way to the guest.
+    // A screenshot is done with by then, and the app asks for one every other second.
+    let mut peek = stream.fill_buf()?;
+    let done_with = peek.read_line(&mut String::new()).is_ok() && stream.buffer().starts_with(b"screenshot ");
+    let answered = control::answer(stream, disk, actions);
+    if !done_with {
+        granted.into_iter().for_each(Extension::keep);
+    }
+    answered
+}
+
+/// Room for one descriptor in a message's control data.
+#[repr(C, align(8))]
+struct Control([u8; 32]);
+
+fn message(byte: &mut u8, part: &mut libc::iovec, control: &mut Control) -> libc::msghdr {
+    *part = libc::iovec { iov_base: (byte as *mut u8).cast(), iov_len: 1 };
+    // SAFETY: a header of zeroes is one with nothing in it.
+    let mut header: libc::msghdr = unsafe { std::mem::zeroed() };
+    header.msg_iov = part;
+    header.msg_iovlen = 1;
+    header.msg_control = control.0.as_mut_ptr().cast();
+    // SAFETY: only arithmetic.
+    header.msg_controllen = unsafe { libc::CMSG_SPACE(size_of::<RawFd>() as u32) };
+    header
+}
+
+fn send_descriptor(channel: &UnixStream, fd: RawFd) -> io::Result<()> {
+    let (mut byte, mut control) = (0u8, Control([0; 32]));
+    let mut part = libc::iovec { iov_base: std::ptr::null_mut(), iov_len: 0 };
+    let header = message(&mut byte, &mut part, &mut control);
+    // SAFETY: the control data has room for a header and one descriptor, and the message's parts outlive the call.
+    let sent = unsafe {
+        let first = libc::CMSG_FIRSTHDR(&header);
+        (*first).cmsg_level = libc::SOL_SOCKET;
+        (*first).cmsg_type = libc::SCM_RIGHTS;
+        (*first).cmsg_len = libc::CMSG_LEN(size_of::<RawFd>() as u32);
+        std::ptr::write_unaligned(libc::CMSG_DATA(first).cast::<RawFd>(), fd);
+        libc::sendmsg(channel.as_raw_fd(), &header, 0)
+    };
+    if sent == 1 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+fn receive_descriptor(channel: &UnixStream) -> io::Result<OwnedFd> {
+    let (mut byte, mut control) = (0u8, Control([0; 32]));
+    let mut part = libc::iovec { iov_base: std::ptr::null_mut(), iov_len: 0 };
+    let mut header = message(&mut byte, &mut part, &mut control);
+    // SAFETY: as in sending; what arrives is checked before it is taken for a descriptor, which is then ours.
+    unsafe {
+        if libc::recvmsg(channel.as_raw_fd(), &mut header, 0) != 1 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let first = libc::CMSG_FIRSTHDR(&header);
+        if first.is_null() || (*first).cmsg_type != libc::SCM_RIGHTS {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let fd = std::ptr::read_unaligned(libc::CMSG_DATA(first).cast::<RawFd>());
+        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        Ok(OwnedFd::from_raw_fd(fd))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_descriptor_goes_over_the_channel() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let (mut held, passed) = UnixStream::pair().unwrap();
+        send_descriptor(&ours, passed.as_raw_fd()).unwrap();
+        drop(passed);
+        let mut got = UnixStream::from(receive_descriptor(&theirs).unwrap());
+        got.write_all(b"through").unwrap();
+        let mut read = [0; 7];
+        held.read_exact(&mut read).unwrap();
+        assert_eq!(&read, b"through");
+        drop(ours);
+        assert!(receive_descriptor(&theirs).is_err());
+    }
+
+    #[test]
+    fn only_what_a_request_names_is_needed() {
+        let paths = |line: &str| needs(&control::parse(line).unwrap(), 7);
+        assert!(paths("shutdown").is_empty() && paths("detach /d/a.img").is_empty());
+        assert_eq!(paths("send /d/file"), [("/d/file".into(), false)]);
+        assert_eq!(paths("screenshot 0 /d/s.png"), [("/d/s.png".into(), true), ("/d/s.png.7.tmp".into(), true)]);
+        assert_eq!(paths("record 0 /d/r.mp4")[1].0, Path::new("/d/r.mp4.7.part.mp4"));
+        let fork: Vec<PathBuf> = paths("fork /d/new.img").into_iter().map(|(path, _)| path).collect();
+        for name in ["new.img", ".new.img.part", "new.img.tpm", ".new.img.nvram.part", "new.img.suspend.partial"] {
+            assert!(fork.contains(&Path::new("/d").join(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_a_saved_print_is_shown() {
+        let dir = std::env::temp_dir().join(format!("notvm-broker-{}", std::process::id()));
+        fs::create_dir_all(dir.join("prints/below")).unwrap();
+        let prints = dir.join("prints");
+        for name in ["prints/a.pdf", "prints/b.command", "prints/below/c.pdf", "outside.pdf"] {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        std::os::unix::fs::symlink(dir.join("outside.pdf"), prints.join("link.pdf")).unwrap();
+        assert!(is_print(&prints.join("a.pdf"), &prints));
+        for name in ["b.command", "below/c.pdf", "link.pdf", "../outside.pdf", "gone.pdf"] {
+            assert!(!is_print(&prints.join(name), &prints), "{name}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

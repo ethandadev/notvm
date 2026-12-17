@@ -1,5 +1,7 @@
+mod broker;
 mod completions;
 mod config;
+mod confine;
 mod control;
 mod gdb;
 mod img;
@@ -159,6 +161,8 @@ struct Args {
     /// A port on 127.0.0.1 for GDB's remote protocol, and whether the processors wait for it before they start.
     gdb: Option<gdb::At>,
     gdb_wait: bool,
+    /// Whether to sandbox the process, if `--sandbox` or `--no-sandbox` says; see `confine`.
+    sandbox: Option<bool>,
 }
 
 /// Refuse a number of processors that this Mac or the machine's memory map has no room for. `host` is the most the
@@ -233,7 +237,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--stealth] [--sandbox | --no-sandbox]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -491,6 +495,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         stealth: None,
         gdb: None,
         gdb_wait: false,
+        sandbox: None,
     };
     // Known before the rest is read, so that what `--profile` and `--mac` say goes over the machine's own identity.
     if arguments.iter().any(|a| a == "--stealth") {
@@ -631,6 +636,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--cpus" => a.cpus = val().parse().unwrap_or_else(|_| refuse(&k)),
             "--gdb" => a.gdb = Some(gdb::At::parse(&val()).unwrap_or_else(|| refuse(&k))),
             "--gdb-wait" => a.gdb_wait = true,
+            "--sandbox" => a.sandbox = Some(true),
+            "--no-sandbox" => a.sandbox = Some(false),
             _ => refuse(&k),
         }
     }
@@ -848,12 +855,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if !sealed && args.password != password::From::Terminal {
         return Err("--password-stdin and --password-keychain are for an encrypted (.nenc) --disk".into());
     }
+    let confined = confine::decide(&args);
     // Returns only in the process that runs the VM.
     supervisor::enter(
         args.disk.as_deref().map(std::path::Path::new),
         args.disposable,
         sealed.then_some(&args.password),
+        confined.is_ok().then_some(args.title.as_str()),
     );
+    if let Err(why) = &confined {
+        confine::say_unconfined(why);
+    }
     let key = sealed.then(supervisor::inherited_key).transpose()?;
     // Only the arguments, as given: nothing of the environment.
     let disk = args.disk.as_deref().map(std::path::Path::new);
@@ -1430,7 +1442,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 sealed,
             },
         );
-        if let Err(e) = control::listen(disk.as_ref(), actions, !args.disposable) {
+        // A sandboxed machine's requests come through the supervisor, which can give it the files they name.
+        let listening = match broker::inherited() {
+            Some(channel) => broker::serve(channel, disk.as_ref(), actions),
+            None => control::listen(disk.as_ref(), actions, !args.disposable),
+        };
+        if let Err(e) = listening {
             eprintln!("notvm: no control socket: {e}");
         }
     }
@@ -1443,6 +1460,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         yes_no(helper.is_some()),
         yes_no(printing.is_some()),
     );
+    // The last thing before the guest runs: everything that is opened once is open by now.
+    if confined.is_ok() {
+        confine::apply(&args)?;
+    }
     if let Some(fb) = screen.filter(|_| args.window) {
         // The window needs the main thread; the VM gets its own.
         let cpus = args.cpus;
@@ -1826,10 +1847,12 @@ fn push_steps(mut dx: i32, mut dy: i32) -> impl Iterator<Item = (i8, i8)> {
 /// Write a file in one step, so that readers never see half of it.
 fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".{}.{}.tmp", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    // Never through a link someone else left at that name, and never into another request's file.
+    // One at a time, as they share the name, which a sandboxed process has to be given beforehand.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _guard = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = broker::temporary(path, std::process::id());
+    // Never through a link someone else left at that name.
+    let _ = std::fs::remove_file(&tmp);
     std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(bytes)?;
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);

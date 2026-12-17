@@ -10,7 +10,7 @@ mod ipp;
 mod raster;
 mod sink;
 
-pub use sink::{document_kind, Choice, Saver, PDF_PRINTER};
+pub use sink::{document_kind, open_documents_with, show_in_preview, Choice, Saver, PDF_PRINTER};
 
 use crate::dav::{line, Body};
 use ipp::{Answer, Request, Value, JOB, PRINTER};

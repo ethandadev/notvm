@@ -188,7 +188,7 @@ pub const VERBS: [&str; 26] = [
     "gamepad",
 ];
 
-fn parse(line: &str) -> Option<Request> {
+pub fn parse(line: &str) -> Option<Request> {
     let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
     let numbers = || rest.split(' ').map(|n| n.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
     let place = |button, count| match numbers()?[..] {
@@ -343,18 +343,23 @@ fn unescape(text: &str) -> String {
     out
 }
 
-/// Answer requests about the machine running `disk` until the process ends.
+/// The socket to answer requests about the machine running `disk` on, or None if another is answering.
 ///
 /// The socket belongs to the machine that owns the disk, the one holding its lock, and it takes it from whoever has
 /// it. A disposable machine on the same disk only borrows it while nobody owns the disk and no one else answers.
-pub fn listen(disk: &Path, actions: Actions, owner: bool) -> io::Result<()> {
+pub fn bind(disk: &Path, owner: bool) -> io::Result<Option<UnixListener>> {
     let socket = socket_of(disk)?;
     if !owner && (UnixStream::connect(&socket).is_ok() || crate::snapshot::open_locked(disk).is_err()) {
-        return Ok(());
+        return Ok(None);
     }
     // What an earlier machine, or a disposable one, left behind.
     let _ = fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket)?;
+    UnixListener::bind(&socket).map(Some)
+}
+
+/// Answer requests about the machine running `disk` until the process ends.
+pub fn listen(disk: &Path, actions: Actions, owner: bool) -> io::Result<()> {
+    let Some(listener) = bind(disk, owner)? else { return Ok(()) };
     let disk = fs::canonicalize(disk)?;
     let (disk, actions) = (Arc::new(disk), Arc::new(actions));
     std::thread::spawn(move || {
@@ -362,19 +367,26 @@ pub fn listen(disk: &Path, actions: Actions, owner: bool) -> io::Result<()> {
             // A slow request (a screenshot) must not keep the next one, such as a question about the state, waiting.
             let (disk, actions) = (disk.clone(), actions.clone());
             std::thread::spawn(move || {
-                let _ = answer(stream, &disk, &actions);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                let _ = answer(BufReader::new(stream), &disk, &actions);
             });
         }
     });
     Ok(())
 }
 
-fn answer(stream: UnixStream, disk: &Path, actions: &Actions) -> io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+/// The line of a request on `stream`.
+pub fn request_line(stream: &mut impl BufRead) -> io::Result<String> {
     let mut line = String::new();
-    BufReader::new(io::Read::take(&stream, LONGEST)).read_line(&mut line)?;
-    let line = line.trim_end_matches(['\n', '\r']);
-    let mut out = &stream;
+    io::Read::take(stream, LONGEST).read_line(&mut line)?;
+    line.truncate(line.trim_end_matches(['\n', '\r']).len());
+    Ok(line)
+}
+
+pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions) -> io::Result<()> {
+    let line = request_line(&mut stream)?;
+    let line = line.as_str();
+    let mut out = stream.get_ref();
     if line == "status" {
         let state = if (actions.paused)() { "paused" } else { "running" };
         return writeln!(out, "{state} {} {}", std::process::id(), disk.display());
