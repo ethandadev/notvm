@@ -1026,6 +1026,78 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Images whose header, table or data were changed, one that sits on another and one that does not: opened if they
+    /// are still whole, and then used as a disk is. An error is fine; a panic or a hang is not.
+    #[test]
+    fn damaged_images_are_errors_and_never_panics() {
+        let dir = directory("fuzz");
+        let size = 1 << 22;
+        let (base, top) = (dir.join("base.ndisk"), dir.join("top.ndisk"));
+        create(&base, size, None).unwrap();
+        let mut rng = Rng::new(5);
+        let mut image = open(&base).unwrap();
+        for _ in 0..12 {
+            let at = rng.below(size - 70_000);
+            image.write(&rng.blob(70_000), at).unwrap();
+        }
+        image.discard(CLUSTER, 2 * CLUSTER);
+        image.flush().unwrap();
+        drop(image);
+        create(&top, size, Some(Path::new("base.ndisk"))).unwrap();
+        let mut image = open(&top).unwrap();
+        for _ in 0..8 {
+            let at = rng.below(size - 4096);
+            image.write(&rng.bytes(4096), at).unwrap();
+        }
+        image.flush().unwrap();
+        drop(image);
+        let pristine = [("a.ndisk", std::fs::read(&base).unwrap()), ("top.ndisk", std::fs::read(&top).unwrap())];
+        for seed in crate::fuzz::seeds("ndisk", 400) {
+            let mut rng = Rng::new(seed);
+            let (name, good) = &pristine[(seed % 2) as usize];
+            let mut bytes = good.clone();
+            rng.damage(&mut bytes);
+            // The table is in the second cluster: entries that point at the header, at each other, or off the end.
+            for _ in 0..rng.below(4) {
+                let at = TABLE as usize + (rng.below(clusters(size) as u64) * 8) as usize;
+                if at + 8 <= bytes.len() {
+                    bytes[at..at + 8].copy_from_slice(&rng.value().to_le_bytes());
+                }
+            }
+            let path = dir.join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            let Ok(mut image) = open(&path) else { continue };
+            let disk = image.size().unwrap();
+            for _ in 0..24 {
+                let at = rng.below(disk + 8);
+                let len = rng.below(200_000) as usize;
+                let mut buf = vec![0; len];
+                match rng.below(6) {
+                    0 | 1 => drop(image.read(&mut buf, at)),
+                    2 => drop(image.write(&rng.bytes(len.min(70_000)), at)),
+                    3 => image.discard(at, rng.value() >> rng.below(40)),
+                    4 => drop(image.next_data(at)),
+                    _ => drop(image.flush()),
+                }
+            }
+            drop(image.flush());
+            let (mut at, mut seen) = (0, 0);
+            while let Ok(Some(data)) = image.next_data(at) {
+                assert!(data >= at, "{data} is before {at}");
+                at = data + 1;
+                seen += 1;
+                if seen > 100 {
+                    break;
+                }
+            }
+            drop(image);
+            let _ = info(&path);
+            let _ = convert(&path, &dir.join("out.img"), 0);
+            let _ = std::fs::remove_file(dir.join("out.img"));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_raw_disk_is_never_taken_for_an_image() {
         let dir = directory("probe");

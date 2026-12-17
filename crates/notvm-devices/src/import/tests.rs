@@ -513,7 +513,6 @@ fn damage_is_an_error_and_never_a_panic() {
     let dir = Dir::new("damage");
     let (part, _) = monolithic(None);
     dir.file("p.vmdk", &part);
-    // The images that others sit on, where the damaged ones look for them (and may damage them: only the first is).
     let images = [
         ("a.qcow2", qcow(2).0),
         ("a.qcow2", qcow(3).0),
@@ -524,25 +523,25 @@ fn damage_is_an_error_and_never_a_panic() {
         ("o.qcow2", over_base(&dir).0),
         ("v.vmdk", over_vmdk(&dir).0),
     ];
-    let mut rng = Rng::new(11);
-    for round in 0..3000 {
-        let (name, good) = &images[round % images.len()];
-        let mut bytes = good.clone();
-        for _ in 0..1 + rng.below(6) {
-            // Mostly the headers and tables, at the front; for the stream, also at the end.
-            let near = 3 * Q as u64 + 64;
-            let at = match rng.below(4) {
-                0 => rng.below(bytes.len() as u64),
-                1 => (bytes.len() as u64).saturating_sub(1 + rng.below(2048)),
-                2 => rng.below(128.min(bytes.len() as u64)),
-                _ => rng.below(near.min(bytes.len() as u64)),
-            } as usize;
-            let value = rng.value().to_le_bytes();
-            let n = (1 << rng.below(4)).min(bytes.len() - at);
-            bytes[at..at + n].copy_from_slice(&value[..n]);
+    // The images that the others sit on: now and then one of these is damaged instead, or as well.
+    let under = ["base.qcow2", "mid.vmdk", "base.vmdk", "base-flat.vmdk", "p.vmdk"];
+    let clean: Vec<Vec<u8>> = under.iter().map(|n| std::fs::read(dir.0.join(n)).unwrap()).collect();
+    let mut hurt = None;
+    for seed in crate::fuzz::seeds("importers", 3000) {
+        if let Some(n) = hurt.take() {
+            std::fs::write(dir.0.join(under[n]), &clean[n]).unwrap();
         }
-        if rng.below(10) == 0 {
-            bytes.truncate(rng.below(bytes.len() as u64) as usize);
+        let mut rng = Rng::new(seed);
+        let (name, good) = &images[seed as usize % images.len()];
+        let mut bytes = good.clone();
+        if rng.below(3) != 0 {
+            rng.damage(&mut bytes);
+        }
+        hurt = (rng.below(3) == 0).then(|| rng.below(under.len() as u64) as usize);
+        if let Some(n) = hurt {
+            let mut other = clean[n].clone();
+            rng.damage(&mut other);
+            std::fs::write(dir.0.join(under[n]), other).unwrap();
         }
         let path = dir.file(name, &bytes);
         let Ok(image) = Foreign::open(&path) else { continue };
@@ -557,6 +556,11 @@ fn damage_is_an_error_and_never_a_panic() {
         }
         let end = image.size().saturating_sub(512);
         let _ = image.read(&mut buf[..512.min(image.size() as usize)], end);
+        // Copied whole, to a raw disk, which is what an import does.
+        if image.size() <= 64 << 20 {
+            let _ = image.copy_to(&dir.0.join("out.img"), 0);
+            let _ = std::fs::remove_file(dir.0.join("out.img"));
+        }
     }
 }
 

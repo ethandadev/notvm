@@ -217,6 +217,40 @@ fn sizes_and_tables_that_cannot_be_are_refused() {
     }
 }
 
+/// Frames changed here and there, and bytes after a frame header that make blocks: the decoder says it cannot, or
+/// gives what fits in the room it was given. It never panics, hangs or makes more.
+#[test]
+fn damaged_frames_are_errors_and_never_panics() {
+    let frames = real();
+    for seed in crate::fuzz::seeds("zstd", 4000) {
+        let mut rng = Rng::new(seed);
+        let (_, frame, data) = &frames[seed as usize % frames.len()];
+        let most = if rng.below(2) == 0 { data.len() } else { 1 << (8 + rng.below(12)) };
+        let mut f = frame.to_vec();
+        match rng.below(4) {
+            // Damage anywhere in it.
+            0 | 1 => rng.damage(&mut f),
+            // A frame header, then bytes made to look like blocks of each kind.
+            2 => {
+                f.truncate(6);
+                f[4] = 0x20 | (f[4] & 4) | (rng.below(2) as u8) << 6;
+                let header = (rng.below(1 << 12) as u32) << 3 | (rng.below(3) as u32) << 1 | rng.below(2) as u32;
+                f.extend_from_slice(&header.to_le_bytes()[..3]);
+                let n = rng.below(300) as usize;
+                f.extend(rng.bytes(n));
+            }
+            // Only the compressed part damaged, in the bytes where tables are.
+            _ => {
+                let at = 10 + rng.below(40.min(f.len() as u64 - 10)) as usize;
+                f[at] = rng.next() as u8;
+            }
+        }
+        if let Ok(out) = decode(&f, most) {
+            assert!(out.len() <= most);
+        }
+    }
+}
+
 /// Not run by default: every `*.zst` in the directory `NOTVM_ZSTD_CORPUS`, against the file of the same name without
 /// it, which is what `zstd` was given. Made to try the decoder on real files, at every level, beyond those above.
 #[test]

@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn survives_anything_the_guest_submits() {
         use crate::fuzz::Rng;
-        for seed in 0..5000 {
+        for seed in crate::fuzz::seeds("virtio-gpu journal", 5000) {
             let mut rng = Rng::new(seed);
             let mut context = Context::new(b"f");
             let mut stream = Vec::new();

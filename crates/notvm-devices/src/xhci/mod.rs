@@ -1803,7 +1803,7 @@ mod tests {
     #[test]
     fn survives_anything_the_guest_does() {
         use crate::fuzz::Rng;
-        for seed in 0..300 {
+        for seed in crate::fuzz::seeds("xhci registers", 300) {
             let mut rng = Rng::new(seed);
             let (mut x, input) = Xhci::with_irq(rng.ram(), Box::new(|_| {}));
             // Rings somewhere, and running.
@@ -1941,7 +1941,7 @@ mod tests {
                 }
             }
         }
-        for seed in 0..100 {
+        for seed in crate::fuzz::seeds("xhci commands", 100) {
             let _seed = Seed(seed);
             let mut rng = Rng::new(seed);
             let ram = rng.ram();

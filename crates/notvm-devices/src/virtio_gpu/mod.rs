@@ -1249,7 +1249,7 @@ mod tests {
             CMD_MOVE_CURSOR,
             CMD_GET_EDID,
         ];
-        for seed in 0..300 {
+        for seed in crate::fuzz::seeds("virtio-gpu commands", 300) {
             let mut rng = Rng::new(seed);
             let screen = Arc::new(Framebuffer::new(64, 32));
             let gpu = VirtioGpu::with_irq(rng.ram(), screen.clone(), Box::new(|_| {}), false);

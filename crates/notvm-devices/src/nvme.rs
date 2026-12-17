@@ -934,7 +934,7 @@ mod tests {
     fn survives_anything_the_guest_does() {
         use crate::fuzz::Rng;
         let path = std::env::temp_dir().join(format!("notvm-nvme-fuzz-{}", std::process::id()));
-        for seed in 0..300 {
+        for seed in crate::fuzz::seeds("nvme registers", 300) {
             let mut rng = Rng::new(seed);
             let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
             let mut n = Nvme::new(rng.ram(), disk, 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
@@ -963,7 +963,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("notvm-nvme-commands-{}", std::process::id()));
         // Admin queues at the start of memory, out of the way of the rest.
         let (asq, acq) = (BASE, BASE + 0x1000);
-        for seed in 0..100 {
+        for seed in crate::fuzz::seeds("nvme commands", 100) {
             let mut rng = Rng::new(seed);
             let ram = rng.ram();
             let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();

@@ -451,7 +451,7 @@ mod tests {
 
     #[test]
     fn survives_any_queue() {
-        for seed in 0..500 {
+        for seed in crate::fuzz::seeds("virtio queues", 500) {
             let mut rng = Rng::new(seed);
             let mut shared = Shared {
                 ram: rng.ram(),
@@ -477,7 +477,7 @@ mod tests {
     /// The registers, with the queues they set up served as they change.
     #[test]
     fn survives_any_register() {
-        for seed in 0..200 {
+        for seed in crate::fuzz::seeds("virtio registers", 200) {
             let mut rng = Rng::new(seed);
             let length = rng.below(64) as usize;
             let device = Device {

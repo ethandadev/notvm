@@ -513,6 +513,95 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Files damaged in the header (which only the password can vouch for, so mostly the answer is "wrong password"),
+    /// the map and the data, opened with the right password and used as a disk is. A header that asks for a great many
+    /// rounds is skipped: asking them is what such a header is for, and what [`MOST_ROUNDS`] bounds.
+    #[test]
+    fn damaged_encrypted_disks_are_errors_and_never_panics() {
+        let dir = directory("fuzz");
+        let path = dir.join("a.nenc");
+        let size = 24 * CLUSTER;
+        create(&path, size, PASSWORD, ROUNDS).unwrap();
+        let mut rng = Rng::new(3);
+        let mut disk = open(&path, PASSWORD).unwrap();
+        for _ in 0..10 {
+            let off = rng.below(size - 100_000);
+            disk.write(&rng.blob(100_000), off).unwrap();
+        }
+        disk.discard(2 * CLUSTER, CLUSTER);
+        drop(disk);
+        let good = std::fs::read(&path).unwrap();
+        let slow = |bytes: &[u8]| {
+            [0, SECOND_HEADER as usize].iter().any(|&at| {
+                bytes.get(at + 24..at + 28).is_some_and(|r| u32::from_le_bytes(r.try_into().unwrap()) > 50_000)
+            })
+        };
+        let (mut opened, mut refused) = (0, 0);
+        for seed in crate::fuzz::seeds("nenc", 300) {
+            let mut rng = Rng::new(seed);
+            let mut bytes = good.clone();
+            match rng.below(3) {
+                // The headers, and now and then both of them.
+                0 => {
+                    let mut head = bytes[..HEADER].to_vec();
+                    rng.damage(&mut head);
+                    head.truncate(HEADER);
+                    bytes[..head.len()].copy_from_slice(&head);
+                    if rng.below(3) == 0 {
+                        bytes[SECOND_HEADER as usize..SECOND_HEADER as usize + head.len()].copy_from_slice(&head);
+                    }
+                }
+                // The map, and the data.
+                1 => {
+                    for _ in 0..1 + rng.below(8) {
+                        let at = MAP as usize + rng.below(64) as usize;
+                        bytes[at] = rng.next() as u8;
+                    }
+                }
+                _ => {
+                    for _ in 0..1 + rng.below(8) {
+                        let at = DATA as usize + rng.below(bytes.len() as u64 - DATA) as usize;
+                        bytes[at] = rng.next() as u8;
+                    }
+                }
+            }
+            if rng.below(8) == 0 {
+                bytes.truncate(rng.below(bytes.len() as u64) as usize);
+            }
+            if slow(&bytes) {
+                continue;
+            }
+            std::fs::write(&path, &bytes).unwrap();
+            let _ = size_of(&file(&path));
+            let Ok(mut disk) = open(&path, PASSWORD) else {
+                refused += 1;
+                continue;
+            };
+            opened += 1;
+            let size = disk.size();
+            for _ in 0..24 {
+                let at = rng.below(size + 8);
+                let len = rng.below(200_000) as usize;
+                let mut buf = vec![0; len];
+                match rng.below(6) {
+                    0 | 1 => drop(disk.read(&mut buf, at)),
+                    2 => drop(disk.write(&rng.bytes(len.min(70_000)), at)),
+                    3 => disk.discard(at, rng.value() >> rng.below(40)),
+                    4 => drop(disk.next_data(at)),
+                    _ => drop(disk.flush()),
+                }
+            }
+            drop(disk);
+            // Changing the password and growing are headers written again.
+            let f = file(&path);
+            let _ = change_password(&f, PASSWORD, b"another", ROUNDS);
+            let _ = grow(&f, size + CLUSTER, b"another", ROUNDS);
+        }
+        // The run is no use if nothing got past the password, or everything did.
+        assert!(opened > 0 && refused > 0, "{opened} opened, {refused} refused");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn the_same_data_does_not_look_the_same_twice() {
         let dir = directory("same");
