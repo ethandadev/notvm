@@ -702,6 +702,47 @@ mod tests {
         assert_eq!(events(&pad), ["type *20", "type ^28"]);
     }
 
+    /// What the Mac types where its layout differs from the guest's PC one: the characters, whatever keys they are on.
+    #[test]
+    fn mac_keyboards_of_other_countries_type_the_same_in_a_guest_of_that_layout() {
+        // (guest layout, Mac key, Option held, what the Mac types, what the guest is sent)
+        let cases = [
+            // German Mac: Option+5 is [, Option+7 is |, Option+N is ~, Shift+7 is /.
+            (Layout::De, KeyCode::Digit5, true, "[", "*37"),
+            (Layout::De, KeyCode::Digit7, true, "|", "*100"),
+            (Layout::De, KeyCode::KeyN, true, "~", "*48"),
+            (Layout::De, KeyCode::Digit7, false, "/", "^36"),
+            // French Mac: Option+Shift+/ is \, Option+( is {, and the caret is a dead key plus a vowel.
+            (Layout::Fr, KeyCode::Slash, true, "\\", "*37"),
+            (Layout::Fr, KeyCode::Digit5, true, "{", "*33"),
+            (Layout::Fr, KeyCode::BracketLeft, false, "\u{ea}", "47 8"),
+            // Spanish Mac: Option+1 is |, Option+2 is @, the ISO key's < and >.
+            (Layout::Es, KeyCode::Digit1, true, "|", "*30"),
+            (Layout::Es, KeyCode::Digit2, true, "@", "*31"),
+            (Layout::Es, KeyCode::IntlBackslash, false, "<", "100"),
+            // British Mac: Option+3 is #, the section sign key is a backquote on the PC.
+            (Layout::Gb, KeyCode::Digit3, true, "#", "49"),
+            (Layout::Gb, KeyCode::Backquote, false, "`", "53"),
+            // Japanese Mac: Shift+2 is the quote, the key with ^ is the PC's, the yen key's bar.
+            (Layout::Jp, KeyCode::Digit2, false, "\"", "^31"),
+            (Layout::Jp, KeyCode::Equal, false, "^", "46"),
+            (Layout::Jp, KeyCode::IntlYen, false, "|", "^137"),
+        ];
+        for (layout, key, option, text, expect) in cases {
+            let pad = typist(layout, false);
+            let mut t = Translator::new(&pad);
+            t.set_by_character(true);
+            if option {
+                t.key_typing(KeyCode::AltRight, None, None, false, true);
+            }
+            // The Mac told the shift and option state through the text; the guest is told by strokes only.
+            press(&mut t, key, Some(text));
+            let strokes = events(&pad);
+            assert_eq!(strokes.len(), 1, "{layout:?} {text}: {strokes:?}");
+            assert_eq!(strokes[0], format!("type {expect}"), "{layout:?} {text}");
+        }
+    }
+
     #[test]
     fn keys_that_type_nothing_go_by_place_with_the_modifiers_held() {
         let pad = typist(Layout::Us, false);
