@@ -157,6 +157,25 @@ pub fn apply(args: &Args) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn args(more: &[&str]) -> Args {
+        let more = ["--kernel", "k"].iter().chain(more).map(|s| s.to_string()).collect();
+        crate::parse_args(more)
+    }
+
+    #[test]
+    fn what_has_not_been_tried_is_left_out_with_a_reason() {
+        assert!(decide(&args(&[])).is_ok());
+        assert!(decide(&args(&["--gpu", "--share", "/x", "--usb", "1:2", "--vm-network", "/y"])).is_ok());
+        for option in ["--window", "--camera", "--microphone"] {
+            let why = decide(&args(&[option])).unwrap_err();
+            assert!(why.contains(option) && why.contains("--sandbox"), "{why}");
+        }
+        assert!(decide(&args(&["--helper", "--printing"])).is_ok());
+        assert!(decide(&args(&["--no-sandbox", "--camera"])).unwrap_err().is_empty());
+        // Asked for, it is on whatever has not been tried.
+        assert!(decide(&args(&["--sandbox", "--camera"])).is_ok());
+    }
+
     #[test]
     fn the_state_file_is_the_one_granted() {
         let disk = Path::new("/d/a.img");

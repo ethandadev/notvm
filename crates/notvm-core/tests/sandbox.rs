@@ -113,3 +113,45 @@ fn a_confined_process_is_refused_what_it_was_not_given() {
     assert_eq!(fs::read(root.join("later")).unwrap(), b"changed later");
     fs::remove_dir_all(root).unwrap();
 }
+
+const GRANTED: &str = "NOTVM_SANDBOX_TEST_GRANTED";
+
+/// What a machine with the clipboard and a printer is given still leaves the rest closed.
+fn granted(root: &Path) {
+    let mut profile = Profile::default();
+    profile.pasteboard();
+    profile.socket(Path::new("/private/var/run/cupsd"));
+    profile.tree(&root.join("prints"), true);
+    profile.apply().unwrap();
+    let quiet = |program: &str, args: &[&str]| {
+        Command::new(program)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+    };
+    assert!(quiet("/usr/bin/pbpaste", &[]).unwrap().success(), "the clipboard was refused");
+    assert!(quiet("/usr/bin/lpstat", &["-e"]).unwrap().success(), "the print service was refused");
+    fs::write(root.join("prints/a.pdf"), "x").unwrap();
+    refused(fs::write(root.join("a.pdf"), "x"));
+    refused(fs::read(root.join("secret")));
+}
+
+#[test]
+fn what_a_machine_is_given_for_the_clipboard_and_printing_works() {
+    if let Some(root) = std::env::var_os(GRANTED) {
+        granted(Path::new(&root));
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("notvm-sandbox-granted-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("prints")).unwrap();
+    fs::write(root.join("secret"), "secret").unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "what_a_machine_is_given_for_the_clipboard_and_printing_works", "--nocapture"])
+        .env(GRANTED, &root)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    fs::remove_dir_all(root).unwrap();
+}
