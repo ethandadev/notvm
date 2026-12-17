@@ -118,6 +118,8 @@ const PY_ZLIB: &[u8] = &[
     0xe0, 0x2d, 0x00, 0xcf, 0x65, 0xce, 0x20,
 ];
 
+use super::zstd::tests::text;
+
 const Q: usize = 4096;
 const Q_SIZE: usize = 16 * Q;
 
@@ -242,8 +244,9 @@ fn turns_down_qcow2_it_cannot_or_must_not_read() {
     check(4, &1u32.to_be_bytes(), "version 1");
     check(32, &1u32.to_be_bytes(), "encrypted");
     check(32, &2u32.to_be_bytes(), "encrypted");
-    check(8, &200u64.to_be_bytes(), "backing file");
-    for (bit, why) in [(1, "damaged"), (2, "another file"), (3, "zstd"), (4, "subclusters"), (9, "feature")] {
+    check(8, &200u64.to_be_bytes(), "backing file name is damaged");
+    for (bit, why) in [(1, "damaged"), (2, "another file"), (3, "compression type"), (4, "subclusters"), (9, "feature")]
+    {
         check(72, &(1u64 << bit).to_be_bytes(), why);
     }
     for bits in [0u32, 8, 22, 63, u32::MAX] {
@@ -510,12 +513,16 @@ fn damage_is_an_error_and_never_a_panic() {
     let dir = Dir::new("damage");
     let (part, _) = monolithic(None);
     dir.file("p.vmdk", &part);
+    // The images that others sit on, where the damaged ones look for them (and may damage them: only the first is).
     let images = [
         ("a.qcow2", qcow(2).0),
         ("a.qcow2", qcow(3).0),
         ("a.vmdk", monolithic(Some(EMBEDDED)).0),
         ("s.vmdk", stream(&[(0, zlib(&[1; G])), (3, zlib(&pattern(G)))])),
         ("d.vmdk", split_descriptor("RW 128 SPARSE \"p.vmdk\"\nRW 8 ZERO").into_bytes()),
+        ("z.qcow2", zstd_image().0),
+        ("o.qcow2", over_base(&dir).0),
+        ("v.vmdk", over_vmdk(&dir).0),
     ];
     let mut rng = Rng::new(11);
     for round in 0..3000 {
@@ -551,4 +558,389 @@ fn damage_is_an_error_and_never_a_panic() {
         let end = image.size().saturating_sub(512);
         let _ = image.read(&mut buf[..512.min(image.size() as usize)], end);
     }
+}
+
+const Z_PATTERN: &[u8] = include_bytes!("zstd/cluster-pattern.zst");
+const Z_TEXT: &[u8] = include_bytes!("zstd/cluster-text.zst");
+
+/// What goes in a cluster of an image made by `qcow_image`.
+enum Cluster {
+    /// Written as it is.
+    Plain(Vec<u8>),
+    /// Zeros, whatever is under it: the flag of version 3.
+    Zero,
+    /// Compressed, as the compression type of the image says.
+    Packed(Vec<u8>),
+}
+
+/// A qcow2 image of `count` clusters of 4 KiB, with the clusters named written, and the rest not. A backing file
+/// name, and the format it says it has, are put in as qemu puts them; `zstd` says what the compressed clusters are.
+fn qcow_image(
+    version: u32,
+    zstd: bool,
+    backing: Option<(&str, Option<&str>)>,
+    clusters: Vec<(usize, Cluster)>,
+    count: usize,
+) -> Vec<u8> {
+    let mut q = vec![0; 3 * Q];
+    put(&mut q, 0, b"QFI\xfb");
+    put(&mut q, 4, &version.to_be_bytes());
+    put(&mut q, 20, &12u32.to_be_bytes());
+    put(&mut q, 24, &((count * Q) as u64).to_be_bytes());
+    put(&mut q, 36, &1u32.to_be_bytes());
+    put(&mut q, 40, &(Q as u64).to_be_bytes());
+    let mut extensions = 72;
+    if version == 3 {
+        extensions = if zstd { 112 } else { 104 };
+        put(&mut q, 72, &(u64::from(zstd) << 3).to_be_bytes());
+        put(&mut q, 96, &4u32.to_be_bytes());
+        put(&mut q, 100, &(extensions as u32).to_be_bytes());
+        if zstd {
+            q[104] = 1;
+        }
+    }
+    if let Some((name, format)) = backing {
+        put(&mut q, 8, &1024u64.to_be_bytes());
+        put(&mut q, 16, &(name.len() as u32).to_be_bytes());
+        put(&mut q, 1024, name.as_bytes());
+        if let Some(format) = format {
+            put(&mut q, extensions, &BACKING_FORMAT.to_be_bytes());
+            put(&mut q, extensions + 4, &(format.len() as u32).to_be_bytes());
+            put(&mut q, extensions + 8, format.as_bytes());
+        }
+    }
+    put(&mut q, Q, &((2 * Q as u64) | (1 << 63)).to_be_bytes());
+    let mut next = 3;
+    for (n, cluster) in clusters {
+        let entry = match cluster {
+            Cluster::Plain(data) => {
+                put(&mut q, next * Q, &data);
+                next += 1;
+                ((next as u64 - 1) * Q as u64) | (1 << 63)
+            }
+            Cluster::Zero => 1,
+            Cluster::Packed(data) => {
+                // At an odd place, with what follows the data in its last sector being something else's.
+                let at = next * Q + 100;
+                put(&mut q, at, &data);
+                put(&mut q, at + data.len(), &[0xff; 700]);
+                let sectors = (at % 512 + data.len()).div_ceil(512) as u64;
+                next = (at + data.len() + 700).div_ceil(Q);
+                1 << 62 | (sectors - 1) << (62 - 4) | at as u64
+            }
+        };
+        put(&mut q, 2 * Q + n * 8, &entry.to_be_bytes());
+    }
+    q.resize(q.len().max(next * Q), 0);
+    q
+}
+
+/// A version 3 image with zstd-compressed clusters, and the disk it holds: cluster 1 and 2 are compressed.
+fn zstd_image() -> (Vec<u8>, Vec<u8>) {
+    let q = qcow_image(
+        3,
+        true,
+        None,
+        vec![
+            (0, Cluster::Plain(vec![0xa1; Q])),
+            (1, Cluster::Packed(Z_PATTERN.to_vec())),
+            (2, Cluster::Packed(Z_TEXT.to_vec())),
+            (4, Cluster::Plain(vec![0xa4; Q])),
+        ],
+        16,
+    );
+    let mut disk = vec![0; 16 * Q];
+    disk[..Q].fill(0xa1);
+    disk[Q..2 * Q].copy_from_slice(&pattern(Q));
+    disk[2 * Q..3 * Q].copy_from_slice(&text(Q));
+    disk[4 * Q..5 * Q].fill(0xa4);
+    (q, disk)
+}
+
+#[test]
+fn reads_qcow2_with_zstd_compressed_clusters() {
+    let dir = Dir::new("qcow-zstd");
+    let (q, disk) = zstd_image();
+    let path = dir.file("z.qcow2", &q);
+    assert_eq!(read_all(&path).unwrap(), disk);
+    assert_eq!(copies(&dir, &path), disk);
+    // The compression type and the feature bit have to agree, and be ones that are read.
+    let mut odd = q.clone();
+    odd[104] = 2;
+    refused(&dir.file("a.qcow2", &odd), "in a way notvm does not read");
+    odd[104] = 0;
+    refused(&dir.file("a.qcow2", &odd), "does not fit its features");
+    let mut odd = q.clone();
+    put(&mut odd, 72, &0u64.to_be_bytes());
+    refused(&dir.file("a.qcow2", &odd), "does not fit its features");
+    // A header too short to have the type is zlib, which a feature bit then contradicts.
+    let mut odd = q.clone();
+    put(&mut odd, 100, &104u32.to_be_bytes());
+    refused(&dir.file("a.qcow2", &odd), "does not fit its features");
+    // A cluster that holds zlib in an image of zstd, one that unpacks to more than a cluster, and one cut short.
+    let packed = |data: Vec<u8>| qcow_image(3, true, None, vec![(0, Cluster::Packed(data))], 16);
+    refused(&dir.file("a.qcow2", &packed(deflate(&pattern(Q)))), "does not unpack");
+    let mut run = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x58];
+    run.extend((((Q + 1) << 3) as u32 | 3).to_le_bytes()[..3].iter());
+    run.push(0x55);
+    refused(&dir.file("a.qcow2", &packed(run)), "does not unpack");
+    refused(&dir.file("a.qcow2", &packed(Z_PATTERN[..Z_PATTERN.len() / 2].to_vec())), "compressed");
+    // The same compressed bytes in a zlib image are not zlib.
+    let zlib_image = qcow_image(3, false, None, vec![(0, Cluster::Packed(Z_PATTERN.to_vec()))], 16);
+    refused(&dir.file("a.qcow2", &zlib_image), "compressed");
+}
+
+/// A base image of clusters written with 0x10 + n, for the n given, and a version 3 image over it named `base.qcow2`:
+/// cluster 1 is written, 2 is zero, 3 is zstd-compressed, and what is not named reads as the base does. The top is
+/// larger than the base.
+fn over_base(dir: &Dir) -> (Vec<u8>, Vec<u8>) {
+    let base_clusters = [0usize, 1, 2, 5, 6, 12];
+    let base = qcow_image(
+        3,
+        false,
+        None,
+        base_clusters.iter().map(|&n| (n, Cluster::Plain(vec![0x10 + n as u8; Q]))).collect(),
+        8,
+    );
+    dir.file("base.qcow2", &base);
+    let top = qcow_image(
+        3,
+        true,
+        Some(("base.qcow2", Some("qcow2"))),
+        vec![(1, Cluster::Plain(vec![0xee; Q])), (2, Cluster::Zero), (3, Cluster::Packed(Z_PATTERN.to_vec()))],
+        16,
+    );
+    let mut disk = vec![0; 16 * Q];
+    for &n in &base_clusters {
+        if n < 8 {
+            disk[n * Q..(n + 1) * Q].fill(0x10 + n as u8);
+        }
+    }
+    disk[Q..2 * Q].fill(0xee);
+    disk[2 * Q..3 * Q].fill(0);
+    disk[3 * Q..4 * Q].copy_from_slice(&pattern(Q));
+    (top, disk)
+}
+
+#[test]
+fn reads_through_a_qcow2_backing_file() {
+    let dir = Dir::new("backing");
+    let (top, disk) = over_base(&dir);
+    let path = dir.file("top.qcow2", &top);
+    assert_eq!(read_all(&path).unwrap(), disk);
+    assert_eq!(copies(&dir, &path), disk);
+    // The base is not changed, and a copy of the top alone is not the flattened disk.
+    let base = std::fs::read(dir.0.join("base.qcow2")).unwrap();
+    assert_eq!(read_all(&dir.0.join("base.qcow2")).unwrap().len(), 8 * Q);
+    assert_ne!(copies(&dir, &dir.0.join("base.qcow2")), disk);
+    assert_eq!(std::fs::read(dir.0.join("base.qcow2")).unwrap(), base);
+    // Version 2 has no zero flag: what it does not hold is the base's.
+    let v2 = qcow_image(2, false, Some(("base.qcow2", None)), vec![(1, Cluster::Plain(vec![0xee; Q]))], 16);
+    let got = read_all(&dir.file("v2.qcow2", &v2)).unwrap();
+    assert_eq!(&got[..Q], &[0x10; Q][..]);
+    assert_eq!(&got[Q..2 * Q], &[0xee; Q][..]);
+    assert_eq!(&got[2 * Q..3 * Q], &[0x12; Q][..]);
+    assert_eq!(&got[8 * Q..], &vec![0; 8 * Q][..]);
+    // Its format is not said: what it holds tells.
+    assert_eq!(copies(&dir, &dir.file("n.qcow2", &v2)), got);
+}
+
+#[test]
+fn reads_a_chain_of_images_and_a_raw_base() {
+    let dir = Dir::new("chain");
+    let raw: Vec<u8> = (0..16 * Q).map(|i| (i / 97) as u8).collect();
+    dir.file("c.raw", &raw);
+    // top -> mid -> base.qcow2 (which sits on a raw disk, said to be one).
+    let base = qcow_image(3, false, Some(("c.raw", Some("raw"))), vec![(2, Cluster::Plain(vec![0xb2; Q]))], 16);
+    std::fs::create_dir(dir.0.join("sub")).unwrap();
+    dir.file("sub/base.qcow2", &base);
+    dir.file("sub/c.raw", &raw);
+    let mid = qcow_image(
+        2,
+        false,
+        Some(("sub/base.qcow2", Some("qcow2"))),
+        vec![(4, Cluster::Plain(vec![0xc4; Q])), (2, Cluster::Plain(vec![0xc2; Q]))],
+        16,
+    );
+    dir.file("mid.qcow2", &mid);
+    let top = qcow_image(2, false, Some(("mid.qcow2", None)), vec![(2, Cluster::Plain(vec![0xd2; Q]))], 16);
+    let path = dir.file("top.qcow2", &top);
+    let mut disk = raw.clone();
+    disk[4 * Q..5 * Q].fill(0xc4);
+    disk[2 * Q..3 * Q].fill(0xd2);
+    assert_eq!(read_all(&path).unwrap(), disk);
+    assert_eq!(copies(&dir, &path), disk);
+    assert_eq!(Foreign::open(&path).unwrap().format(), Format::Qcow2);
+    // What a raw disk is not said to be is not guessed at, and nor is a format that is not read.
+    let unsaid = qcow_image(3, false, Some(("c.raw", None)), vec![], 16);
+    refused(&dir.file("u.qcow2", &unsaid), "does not say it is a raw disk");
+    let odd = qcow_image(3, false, Some(("c.raw", Some("vpc"))), vec![], 16);
+    refused(&dir.file("o.qcow2", &odd), "does not read (qcow2, VMDK and raw are)");
+    let lied = qcow_image(3, false, Some(("c.raw", Some("qcow2"))), vec![], 16);
+    refused(&dir.file("l.qcow2", &lied), "not a qcow2 image");
+    let lied = qcow_image(3, false, Some(("mid.qcow2", Some("vmdk"))), vec![], 16);
+    refused(&dir.file("l.qcow2", &lied), "not a VMDK image");
+    // A base that is not there, or is not the size of a disk.
+    let gone = qcow_image(3, false, Some(("missing.qcow2", None)), vec![], 16);
+    refused(&dir.file("g.qcow2", &gone), "missing.qcow2");
+    dir.file("empty.raw", b"");
+    let empty = qcow_image(3, false, Some(("empty.raw", Some("raw"))), vec![], 16);
+    refused(&dir.file("e.qcow2", &empty), "size of a disk");
+}
+
+#[test]
+fn a_chain_stays_in_its_folder_and_ends() {
+    let dir = Dir::new("chain-bad");
+    std::fs::create_dir(dir.0.join("in")).unwrap();
+    std::fs::create_dir(dir.0.join("out")).unwrap();
+    let base = qcow_image(3, false, None, vec![(0, Cluster::Plain(vec![7; Q]))], 16);
+    dir.file("out/base.qcow2", &base);
+    dir.file("in/base.qcow2", &base);
+    std::os::unix::fs::symlink(dir.0.join("out/base.qcow2"), dir.0.join("in/link.qcow2")).unwrap();
+    std::os::unix::fs::symlink(dir.0.join("out"), dir.0.join("in/folder")).unwrap();
+    let over = |name: &str| qcow_image(3, false, Some((name, Some("qcow2"))), vec![], 16);
+    let check = |name: &str, why: &str| refused(&dir.file("in/top.qcow2", &over(name)), why);
+    let absolute = dir.0.join("out/base.qcow2");
+    for name in
+        ["../out/base.qcow2", "./base.qcow2", "sub/../base.qcow2", "..", absolute.to_str().unwrap(), "/etc/passwd"]
+    {
+        check(name, "does not read because");
+    }
+    check("", "damaged");
+    check("nbd://localhost/disk", "protocol");
+    check("json:{\"driver\":\"qcow2\"}", "protocol");
+    check("file:base.qcow2", "protocol");
+    check("a\\b.qcow2", "not one");
+    check("link.qcow2", "link");
+    check("folder/base.qcow2", "link to somewhere else");
+    check("nothing/base.qcow2", "nothing");
+    // The one beside it is fine, and so is it when the whole image is moved.
+    let beside = dir.file("in/top.qcow2", &over("base.qcow2"));
+    assert_eq!(read_all(&beside).unwrap()[..Q], [7; Q]);
+    std::fs::create_dir(dir.0.join("in/moved")).unwrap();
+    dir.file("in/moved/base.qcow2", &base);
+    let moved = dir.file("in/moved/top.qcow2", &over("base.qcow2"));
+    assert_eq!(read_all(&moved).unwrap()[..Q], [7; Q]);
+    // A link that was chosen is the choice of the person, so it is followed; its folder is where it is.
+    let chosen = dir.0.join("in/chosen.qcow2");
+    std::os::unix::fs::symlink(&beside, &chosen).unwrap();
+    assert_eq!(read_all(&chosen).unwrap()[..Q], [7; Q]);
+
+    // Itself, two that lead to each other, and a copy of the same file by another name.
+    refused(&dir.file("in/self.qcow2", &over("self.qcow2")), "comes back");
+    dir.file("in/a.qcow2", &over("b.qcow2"));
+    dir.file("in/b.qcow2", &over("a.qcow2"));
+    refused(&dir.0.join("in/a.qcow2"), "comes back");
+    std::fs::hard_link(dir.0.join("in/a.qcow2"), dir.0.join("in/c.qcow2")).unwrap();
+    refused(&dir.file("in/d.qcow2", &over("c.qcow2")), "comes back");
+    // A chain of MAX_CHAIN images is read; one more is not.
+    let long = |len: usize| {
+        let deep = Dir::new("deep");
+        for i in 0..len {
+            let image = if i + 1 < len {
+                over(&format!("{}.qcow2", i + 1))
+            } else {
+                qcow_image(3, false, None, vec![(0, Cluster::Plain(vec![9; Q]))], 16)
+            };
+            deep.file(&format!("{i}.qcow2"), &image);
+        }
+        let first = deep.0.join("0.qcow2");
+        read_all(&first).map(|d| d[..Q] == [9; Q])
+    };
+    assert!(long(MAX_CHAIN).unwrap());
+    let said = long(MAX_CHAIN + 1).unwrap_err().to_string();
+    assert!(said.contains("more than 16 deep"), "{said}");
+}
+
+/// A sparse VMDK of 16 grains with the grains named written (with the byte) and the others absent, save 1, which is
+/// zeroed; its descriptor is the text.
+fn sparse_over(text: &str, written: &[(usize, u8)]) -> (Vec<u8>, Vec<u8>) {
+    let mut v = header(SECTORS as u64, 0b101, (1, 2), 3, 0);
+    put(&mut v, 512, text.as_bytes());
+    put(&mut v, 3 * 512, &4u32.to_le_bytes());
+    put(&mut v, 4 * 512 + 4, &1u32.to_le_bytes());
+    v.resize(v.len().max(8 * 512), 0);
+    let mut disk = vec![0; 16 * G];
+    for (i, &(grain, byte)) in written.iter().enumerate() {
+        let sector = 8 + 8 * i;
+        put(&mut v, 4 * 512 + grain * 4, &(sector as u32).to_le_bytes());
+        put(&mut v, sector * 512, &[byte; G]);
+        disk[grain * G..][..G].fill(byte);
+    }
+    (v, disk)
+}
+
+fn vmdk_text(cid: &str, parent: Option<(&str, &str)>) -> String {
+    let (hint, pcid) =
+        parent.map_or((String::new(), "ffffffff"), |(n, c)| (format!("parentFileNameHint=\"{n}\"\n"), c));
+    format!(
+        "# Disk DescriptorFile\nversion=1\nCID={cid}\nparentCID={pcid}\ncreateType=\"monolithicSparse\"\n{hint}\nRW 128 SPARSE \"x.vmdk\"\n"
+    )
+}
+
+/// A VMDK snapshot over a flat disk and a snapshot, named `base.vmdk` and `mid.vmdk`: the flat disk is the pattern,
+/// the middle one writes grains 3 and 4, the top 4 and 6.
+fn over_vmdk(dir: &Dir) -> (Vec<u8>, Vec<u8>) {
+    let flat = pattern(16 * G);
+    dir.file("base-flat.vmdk", &flat);
+    let base = "# Disk DescriptorFile\nversion=1\nCID=aaaa0001\nparentCID=ffffffff\ncreateType=\"monolithicFlat\"\n\
+                # Extent description\nRW 128 FLAT \"base-flat.vmdk\" 0\n";
+    dir.file("base.vmdk", base.as_bytes());
+    let (mid, _) = sparse_over(&vmdk_text("aaaa0002", Some(("base.vmdk", "aaaa0001"))), &[(3, 0x33), (4, 0x34)]);
+    dir.file("mid.vmdk", &mid);
+    let (top, _) = sparse_over(&vmdk_text("aaaa0003", Some(("mid.vmdk", "aaaa0002"))), &[(4, 0x44), (6, 0x46)]);
+    let mut disk = flat;
+    disk[3 * G..4 * G].fill(0x33);
+    disk[4 * G..5 * G].fill(0x44);
+    disk[6 * G..7 * G].fill(0x46);
+    // Grain 1 is zeroed in both snapshots: zeros, not what is under it.
+    disk[G..2 * G].fill(0);
+    (top, disk)
+}
+
+#[test]
+fn reads_vmdk_snapshots_through_their_parents() {
+    let dir = Dir::new("vmdk-chain");
+    let (top, disk) = over_vmdk(&dir);
+    let path = dir.file("top.vmdk", &top);
+    assert_eq!(read_all(&path).unwrap(), disk);
+    assert_eq!(copies(&dir, &path), disk);
+    // The same as a split disk whose parts sit on the middle one.
+    let (part, _) = sparse_over("", &[(4, 0x44), (6, 0x46)]);
+    dir.file("top-s001.vmdk", &part);
+    let split =
+        "# Disk DescriptorFile\nversion=1\nCID=aaaa0003\nparentCID=aaaa0002\ncreateType=\"twoGbMaxExtentSparse\"\n\
+                 parentFileNameHint=\"mid.vmdk\"\n# Extent description\nRW 128 SPARSE \"top-s001.vmdk\"\n";
+    assert_eq!(read_all(&dir.file("split.vmdk", split.as_bytes())).unwrap(), disk);
+    assert_eq!(copies(&dir, &dir.0.join("split.vmdk")), disk);
+    // A parent that is not the one the snapshot was made of.
+    let (changed, _) = sparse_over(&vmdk_text("aaaa0003", Some(("mid.vmdk", "aaaa9999"))), &[]);
+    refused(&dir.file("c.vmdk", &changed), "has changed since");
+    // Parents that are named by what leaves the folder, are not VMDK, or are named in no way.
+    for name in ["../mid.vmdk", "/etc/passwd", "sub/mid.vmdk", "nothing.vmdk"] {
+        let text = vmdk_text("aaaa0003", Some((name, "aaaa0002")));
+        let (v, _) = sparse_over(&text, &[]);
+        let said = read_all(&dir.file("n.vmdk", &v)).unwrap_err().to_string();
+        assert!(
+            said.contains("does not read because") || said.contains("nothing") || said.contains("No such"),
+            "{name}: {said}"
+        );
+    }
+    dir.file("notvmdk.vmdk", b"this is not a disk");
+    let (v, _) = sparse_over(&vmdk_text("aaaa0003", Some(("notvmdk.vmdk", "aaaa0002"))), &[]);
+    refused(&dir.file("n.vmdk", &v), "not a VMDK image");
+    let nameless = vmdk_text("aaaa0003", None).replace("parentCID=ffffffff", "parentCID=aaaa0002");
+    refused(&dir.file("n.vmdk", &sparse_over(&nameless, &[]).0), "does not say which file");
+    let cidless = vmdk_text("aaaa0003", Some(("mid.vmdk", "ffffffff")));
+    refused(&dir.file("n.vmdk", &sparse_over(&cidless, &[]).0), "does not say which file");
+    // Loops: a snapshot of itself, and two of one another.
+    let (own, _) = sparse_over(&vmdk_text("aaaa0005", Some(("own.vmdk", "aaaa0005"))), &[]);
+    refused(&dir.file("own.vmdk", &own), "comes back");
+    dir.file("x.vmdk", &sparse_over(&vmdk_text("aaaa0006", Some(("y.vmdk", "aaaa0007"))), &[]).0);
+    dir.file("y.vmdk", &sparse_over(&vmdk_text("aaaa0007", Some(("x.vmdk", "aaaa0006"))), &[]).0);
+    refused(&dir.0.join("x.vmdk"), "comes back");
+    // An image of qcow2 under a VMDK is not followed.
+    dir.file("q.qcow2", &qcow(3).0);
+    let (v, _) = sparse_over(&vmdk_text("aaaa0003", Some(("q.qcow2", "aaaa0002"))), &[]);
+    refused(&dir.file("n.vmdk", &v), "not a VMDK image");
 }

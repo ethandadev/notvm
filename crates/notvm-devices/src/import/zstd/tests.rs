@@ -9,12 +9,12 @@ const WORDS: [&str; 19] = [
     "file", "sparse", "literal", "match", "offset", "table",
 ];
 
-fn text(n: usize) -> Vec<u8> {
+pub(in crate::import) fn text(n: usize) -> Vec<u8> {
     let mut r = Rng::new(5);
     let mut o = Vec::new();
     while o.len() < n {
         o.extend(WORDS[(r.next() % WORDS.len() as u64) as usize].bytes());
-        o.push(if r.next() % 9 != 0 { b' ' } else { b'\n' });
+        o.push(if !r.next().is_multiple_of(9) { b' ' } else { b'\n' });
     }
     o.truncate(n);
     o

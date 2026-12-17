@@ -707,4 +707,4 @@ fn xxh64(data: &[u8]) -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

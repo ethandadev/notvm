@@ -25,6 +25,8 @@ def mixed(n):
             a = r.next() % len(o); o += o[a:a + 1 + r.next() % 100]
         else: o += text(1 + r.next() % 150)
     return bytes(o[:n])
+def pattern(n):
+    return bytes(((i * 7 + i // 300) % 251) for i in range(n))
 def z(data, *args):
     return subprocess.run(["zstd", "-q", "-c", *args], input=data, capture_output=True, check=True).stdout
 cases = {
@@ -35,6 +37,9 @@ cases = {
  # Blocks of about a kilobyte, so that tables and Huffman trees are repeated from block to block.
  "text-small-blocks": (text(30000), ["--target-compressed-block-size=1024", "-3"]),
  "mixed-small-blocks": (mixed(30000), ["--target-compressed-block-size=1024", "-3"]),
+ # A qcow2 cluster of 4 KiB, as qemu would make it (a level of 5, no checksum), for the images in ../tests.rs.
+ "cluster-pattern": (pattern(4096), ["-5", "--no-check"]),
+ "cluster-text": (text(4096), ["-5", "--no-check"]),
  # Runs of one byte: every sequence is alike, so its tables are one symbol (run-length mode).
  "runs": (b"".join(bytes([i % 7]) * 50 for i in range(300)), ["-3"]),
 }

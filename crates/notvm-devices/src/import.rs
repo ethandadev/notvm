@@ -2,14 +2,17 @@
 //! ever read: a machine never runs on one.
 //!
 //! These files come from anywhere, so every size, offset and table is checked before it is used. Nothing they say may
-//! have another file of the Mac read, save the parts of a split VMDK, which are beside the file that lists them.
-//! Images that sit on top of another one (backing files, snapshot deltas) and encrypted ones are turned down.
+//! have another file of the Mac read, save the parts of a split VMDK and the images that others sit on (a qcow2
+//! backing file, the parent of a VMDK snapshot), which have to be in the folder of the image that was chosen, or in a
+//! folder below it: a name that goes up with `..`, starts at the root, or is a link is turned down, as is a chain
+//! that comes back to an image it has read or is more than [`MAX_CHAIN`] images long. Encrypted images are turned down.
 use crate::image::{self, Image, Source, MAX_SIZE};
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::{self, Error, ErrorKind};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 const SECTOR: u64 = 512;
 /// The most entries of a qcow2 image's first table, or of a VMDK grain directory: 32 MiB of it, as qemu allows.
@@ -17,6 +20,9 @@ const MAX_DIRECTORY: u64 = 4 << 20;
 /// The largest VMDK descriptor, and the most parts it may list: 2 TiB in parts of 2 GiB is 1024.
 const MAX_DESCRIPTOR: u64 = 1 << 20;
 const MAX_EXTENTS: usize = 4096;
+/// The most images in a chain of an image and the ones it sits on: a qcow2 image reads through its backing file
+/// for what it does not hold itself, and so on. A real chain is a few images long; each is held open.
+pub const MAX_CHAIN: usize = 16;
 /// Left free on the volume that an image is copied to.
 const KEEP_FREE: u64 = 1 << 30;
 
@@ -225,9 +231,15 @@ struct Table {
 /// Where a block of a qcow2 image or sparse VMDK is.
 #[derive(Clone, Copy)]
 enum Block {
+    /// Reads as zeros, whatever the image under it holds.
     Zeros,
+    /// Not in this image: it is what the image under it holds, or zeros if there is none.
+    Unallocated,
     At(u64),
-    Packed { at: u64, len: u64 },
+    Packed {
+        at: u64,
+        len: u64,
+    },
 }
 
 /// A disk kept as blocks found through two levels of tables: qcow2 and sparse VMDK.
@@ -243,11 +255,14 @@ struct Blocks {
     kind: Kind,
     table: RefCell<Table>,
     unpacked: RefCell<Unpacked>,
+    /// The disk this one sits on: what it does not hold itself is read from there, from `base` on.
+    parent: Option<Rc<Foreign>>,
+    base: u64,
 }
 
 #[derive(Clone, Copy)]
 enum Kind {
-    Qcow2 { version: u32 },
+    Qcow2 { version: u32, zstd: bool },
     Vmdk { zeroed: bool, packed: bool },
 }
 
@@ -278,10 +293,10 @@ impl Blocks {
     }
 
     fn find(&self, index: u64) -> io::Result<Block> {
-        let Some(entry) = self.entry(index)? else { return Ok(Block::Zeros) };
+        let Some(entry) = self.entry(index)? else { return Ok(Block::Unallocated) };
         let outside = || bad("the image points past its own end");
         match self.kind {
-            Kind::Qcow2 { version } => {
+            Kind::Qcow2 { version, .. } => {
                 if entry & 1 << 62 != 0 {
                     let bits = self.block.trailing_zeros();
                     let split = 62 - (bits - 8);
@@ -294,8 +309,11 @@ impl Blocks {
                     return Ok(Block::Packed { at, len });
                 }
                 let at = entry & 0x00ff_ffff_ffff_fe00;
-                if version >= 3 && entry & 1 != 0 || at == 0 {
+                if version >= 3 && entry & 1 != 0 {
                     return Ok(Block::Zeros);
+                }
+                if at == 0 {
+                    return Ok(Block::Unallocated);
                 }
                 if !at.is_multiple_of(self.block) {
                     return Err(bad("the image's table is damaged"));
@@ -306,8 +324,11 @@ impl Blocks {
                 Ok(Block::At(at))
             }
             Kind::Vmdk { zeroed, packed } => {
-                if entry == 0 || zeroed && entry == 1 {
+                if zeroed && entry == 1 {
                     return Ok(Block::Zeros);
+                }
+                if entry == 0 {
+                    return Ok(Block::Unallocated);
                 }
                 let at = entry * SECTOR;
                 if at >= self.length {
@@ -331,12 +352,16 @@ impl Blocks {
     fn read_block(&self, index: u64, within: u64, into: &mut [u8]) -> io::Result<()> {
         match self.find(index)? {
             Block::Zeros => into.fill(0),
+            Block::Unallocated => self.read_parent(into, index * self.block + within)?,
             Block::At(at) => padded(&self.file, into, at + within)?,
             Block::Packed { at, len } => {
                 let mut unpacked = self.unpacked.borrow_mut();
                 if unpacked.block != Some(index) {
                     let input = exactly(&self.file, at, len as usize, "compressed data")?;
                     unpacked.data = match self.kind {
+                        Kind::Qcow2 { zstd: true, .. } => zstd::decode(&input, self.block as usize).map_err(|why| {
+                            bad(format!("the image has compressed data that does not unpack ({why})"))
+                        })?,
                         Kind::Qcow2 { .. } => inflate(&input, self.block as usize)?,
                         Kind::Vmdk { .. } => unzlib(&input, self.block as usize)?,
                     };
@@ -354,6 +379,21 @@ impl Blocks {
         Ok(())
     }
 
+    /// What the disk under this one holds at `at` of this one's own; zeros past its end, or if there is none.
+    fn read_parent(&self, into: &mut [u8], at: u64) -> io::Result<()> {
+        let Some(parent) = &self.parent else {
+            into.fill(0);
+            return Ok(());
+        };
+        let at = self.base + at;
+        let have = parent.size.saturating_sub(at).min(into.len() as u64) as usize;
+        if have > 0 {
+            parent.read(&mut into[..have], at)?;
+        }
+        into[have..].fill(0);
+        Ok(())
+    }
+
     fn read(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
         let mut done = 0;
         while done < buf.len() {
@@ -366,7 +406,21 @@ impl Blocks {
         Ok(())
     }
 
+    /// The first place from `off` on where this image or the ones under it hold something.
     fn next_data(&self, off: u64) -> io::Result<Option<u64>> {
+        let own = self.own_next_data(off)?;
+        let Some(parent) = &self.parent else { return Ok(own) };
+        let from = self.base + off;
+        let under = if from >= parent.size { None } else { parent.next_data(from)? };
+        let under = under.map(|at| at.saturating_sub(self.base)).filter(|&at| at < self.size);
+        Ok(match (own, under) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        })
+    }
+
+    /// [`Blocks::next_data`] for what this image holds itself.
+    fn own_next_data(&self, off: u64) -> io::Result<Option<u64>> {
         let mut index = off / self.block;
         while index < self.size.div_ceil(self.block) {
             if self.directory[(index / self.per_table) as usize] == 0 {
@@ -375,7 +429,7 @@ impl Blocks {
             }
             let present = match (self.entry(index)?, self.kind) {
                 (None, _) => false,
-                (Some(e), Kind::Qcow2 { version }) => {
+                (Some(e), Kind::Qcow2 { version, .. }) => {
                     e & 1 << 62 != 0 || e & 0x00ff_ffff_ffff_fe00 != 0 && !(version >= 3 && e & 1 != 0)
                 }
                 (Some(e), Kind::Vmdk { zeroed, .. }) => e != 0 && !(zeroed && e == 1),
@@ -389,7 +443,139 @@ impl Blocks {
     }
 }
 
-fn qcow2(file: File) -> io::Result<Blocks> {
+/// Where the chain of images that is being read has been: the folder it must stay in, and the files it is made of.
+struct Chain {
+    /// The folder of the image that was chosen, as the system names it (links resolved).
+    root: PathBuf,
+    /// The device and number of each file, to know one that is met again.
+    seen: Vec<(u64, u64)>,
+}
+
+impl Chain {
+    fn new(path: &Path) -> io::Result<Chain> {
+        let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let root = folder.canonicalize().map_err(|e| Error::new(e.kind(), format!("{}: {e}", folder.display())))?;
+        Ok(Chain { root, seen: Vec::new() })
+    }
+
+    /// Note that `file` is part of the chain; an error if it is already, or the chain is too long.
+    fn enter(&mut self, file: &File, path: &Path) -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata()?;
+        let id = (meta.dev(), meta.ino());
+        if self.seen.contains(&id) {
+            return Err(bad(format!("{} is part of a chain of images that comes back to it", path.display())));
+        }
+        if self.seen.len() >= MAX_CHAIN {
+            return Err(unsupported(format!(
+                "the images sit on one another more than {MAX_CHAIN} deep (at {}), which is not read",
+                path.display()
+            )));
+        }
+        self.seen.push(id);
+        Ok(())
+    }
+
+    /// Where the image that `name` says another sits on is, if the name is one that is read: a file in the folder of
+    /// the chosen image or below it, named by a relative path from the folder of the image that gives it.
+    fn parent_path(&self, from: &Path, name: &str) -> io::Result<PathBuf> {
+        let refuse = |why: &str| {
+            unsupported(format!(
+                "the image sits on another one, {name:?}, which notvm does not read because {why}. Only a file in the same \
+                 folder (or below it) is followed; put the images together, or join them first with qemu-img convert"
+            ))
+        };
+        if name.is_empty() || name.contains(['\0', '\\']) {
+            return Err(refuse("its name is not one"));
+        }
+        if name.contains(':') {
+            return Err(refuse("its name is a protocol or a device, not a file"));
+        }
+        let path = Path::new(name);
+        if path.is_absolute() {
+            return Err(refuse("its name starts at the root of the disk"));
+        }
+        if !path.components().all(|c| matches!(c, Component::Normal(_))) {
+            return Err(refuse("its name leaves the folder (with .. or .)"));
+        }
+        let joined = from.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).join(path);
+        // A folder that is a link may lead out; so what it comes to has to be in the folder.
+        let whole = joined.parent().unwrap_or(&joined).canonicalize();
+        match whole {
+            Ok(folder) if folder.starts_with(&self.root) => Ok(joined),
+            Ok(_) => Err(refuse("it is in a folder that is a link to somewhere else")),
+            Err(e) => Err(Error::new(e.kind(), format!("{}: {e}", joined.display()))),
+        }
+    }
+}
+
+/// What the image that is opened is to be: from its name and what it holds (the one that was chosen), or as the
+/// image that sits on it says (what it is to be, or nothing, in which case its content says).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Expect {
+    Chosen,
+    Anything,
+    Raw,
+    Qcow2,
+    Vmdk,
+}
+
+const BACKING_FORMAT: u32 = 0xe279_2aca;
+
+/// The name of the image a qcow2 image sits on, and the format it says that has, if it has one.
+fn qcow2_backing(
+    file: &File,
+    h: &[u8],
+    length: u64,
+    block: u64,
+    extensions_at: u64,
+) -> io::Result<Option<(String, Expect)>> {
+    let u32_at = |h: &[u8], at: usize| u32::from_be_bytes(h[at..at + 4].try_into().unwrap());
+    let u64_at = |h: &[u8], at: usize| u64::from_be_bytes(h[at..at + 8].try_into().unwrap());
+    let (offset, size) = (u64_at(h, 8), u64::from(u32_at(h, 16)));
+    if offset == 0 {
+        return Ok(None);
+    }
+    // In the first cluster, after the header, and no longer than a name can be.
+    if size == 0 || size > 1023 || offset < 72 || offset + size > block.min(length) {
+        return Err(bad("the image's backing file name is damaged"));
+    }
+    let name = exactly(file, offset, size as usize, "the backing file's name")?;
+    let name = String::from_utf8(name).map_err(|_| bad("the image's backing file name is damaged"))?;
+    // The format is in an extension of the header, which lists them in the cluster after the header's fields.
+    let mut format = Expect::Anything;
+    let end = block.min(length);
+    if extensions_at + 8 <= end {
+        let region = exactly(file, extensions_at, (end - extensions_at) as usize, "the header")?;
+        let mut at = 0usize;
+        while at + 8 <= region.len() {
+            let (kind, len) = (u32_at(&region, at), u32_at(&region, at + 4) as usize);
+            if kind == 0 {
+                break;
+            }
+            let Some(data) = region.get(at + 8..at + 8 + len) else {
+                return Err(bad("the image's header is damaged"));
+            };
+            if kind == BACKING_FORMAT {
+                format = match data {
+                    b"raw" => Expect::Raw,
+                    b"qcow2" => Expect::Qcow2,
+                    b"vmdk" => Expect::Vmdk,
+                    other => {
+                        return Err(unsupported(format!(
+                        "the image sits on one of the format {:?}, which notvm does not read (qcow2, VMDK and raw are)",
+                        String::from_utf8_lossy(other)
+                    )))
+                    }
+                };
+            }
+            at += 8 + len.next_multiple_of(8);
+        }
+    }
+    Ok(Some((name, format)))
+}
+
+fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
     let length = file.metadata()?.len();
     let h = exactly(&file, 0, 72, "the header")?;
     let u32_at = |h: &[u8], at: usize| u32::from_be_bytes(h[at..at + 4].try_into().unwrap());
@@ -404,16 +590,13 @@ fn qcow2(file: File) -> io::Result<Blocks> {
              qemu-img convert, with the image's password, to qcow2 or raw",
         ));
     }
-    if u64_at(&h, 8) != 0 {
-        return Err(unsupported(
-            "the image keeps only its changes to another image (a backing file), which notvm does not follow. \
-             Join them first: qemu-img convert -O qcow2 <image> <whole image>",
-        ));
-    }
+    let mut zstd = false;
+    let mut extensions_at = 72;
     if version == 3 {
         let more = exactly(&file, 72, 33, "the header")?;
         let features = u64::from_be_bytes(more[..8].try_into().unwrap());
         let header_length = u32_at(&more, 28);
+        extensions_at = u64::from(header_length).max(72);
         // Bit 0 says the reference counts may be wrong, which reading does not use.
         if features & 1 << 1 != 0 {
             return Err(bad("the image says it is damaged; repair it with qemu-img check -r all"));
@@ -421,11 +604,13 @@ fn qcow2(file: File) -> io::Result<Blocks> {
         if features & 1 << 2 != 0 {
             return Err(unsupported("the image keeps its data in another file, which notvm does not read"));
         }
-        if features & 1 << 3 != 0 || header_length > 104 && more[32] != 0 {
-            return Err(unsupported(
-                "the image is compressed with zstd, which notvm does not read. Convert it first: \
-                 qemu-img convert -O qcow2 <image> <new image>",
-            ));
+        // Bit 3: clusters are compressed with something else than zlib, which the byte after the header says.
+        let method = if header_length > 104 { more[32] } else { 0 };
+        match (features & 1 << 3 != 0, method) {
+            (false, 0) => {}
+            (true, 1) => zstd = true,
+            (true, 0) | (false, 1) => return Err(bad("the image's compression type does not fit its features")),
+            _ => return Err(unsupported("the image's clusters are compressed in a way notvm does not read")),
         }
         if features & 1 << 4 != 0 {
             return Err(unsupported("the image uses subclusters (extended_l2), which notvm does not read"));
@@ -463,6 +648,14 @@ fn qcow2(file: File) -> io::Result<Blocks> {
             (table == 0 || whole).then_some(table).ok_or_else(|| bad("the image's first table is damaged"))
         })
         .collect::<io::Result<Vec<u64>>>()?;
+    // What it sits on, last: the chain is only followed once this image is known to be one.
+    let parent = match qcow2_backing(&file, &h, length, block, extensions_at)? {
+        None => None,
+        Some((name, format)) => {
+            let under = chain.parent_path(path, &name)?;
+            Some(Rc::new(Foreign::open_in(&under, false, format, chain)?))
+        }
+    };
     Ok(Blocks {
         file,
         length,
@@ -470,35 +663,55 @@ fn qcow2(file: File) -> io::Result<Blocks> {
         block,
         per_table,
         directory,
-        kind: Kind::Qcow2 { version },
+        kind: Kind::Qcow2 { version, zstd },
         table: RefCell::default(),
         unpacked: RefCell::default(),
+        parent,
+        base: 0,
     })
 }
 
-/// What a VMDK's descriptor says about the whole disk: turns down those that are not whole.
-fn whole_and_clear(descriptor: &str) -> io::Result<()> {
+/// What a VMDK's descriptor says of the disk besides its parts.
+#[derive(Default, PartialEq, Eq)]
+struct Described {
+    cid: Option<String>,
+    /// The file the disk sits on, and the CID that file must have: set when the disk keeps only its changes since a
+    /// snapshot.
+    parent: Option<(String, String)>,
+}
+
+/// Read a descriptor, and turn down one that is encrypted or whose parent cannot be followed.
+fn describe(descriptor: &str) -> io::Result<Described> {
+    let (mut cid, mut parent_cid, mut hint) = (None, None, None);
     for line in descriptor.lines().map(str::trim) {
         if line.starts_with("encryption.") || line.starts_with("encryptionKey") {
             return Err(unsupported("the disk is encrypted; take the encryption off in VMware first"));
         }
         let Some((key, value)) = line.split_once('=') else { continue };
         let (key, value) = (key.trim(), value.trim().trim_matches('"'));
-        if key.eq_ignore_ascii_case("parentFileNameHint")
-            || key.eq_ignore_ascii_case("parentCID") && !value.eq_ignore_ascii_case("ffffffff")
-        {
-            return Err(unsupported(
-                "the disk keeps only the changes since a snapshot, not the whole disk. Delete the snapshots in the \
-                 program that made it, or export the machine, and import that",
-            ));
+        if key.eq_ignore_ascii_case("CID") {
+            cid = Some(value.to_ascii_lowercase());
+        } else if key.eq_ignore_ascii_case("parentCID") {
+            parent_cid = Some(value.to_ascii_lowercase());
+        } else if key.eq_ignore_ascii_case("parentFileNameHint") {
+            hint = Some(value.to_string());
         }
     }
-    Ok(())
+    let parent =
+        match (hint, parent_cid.filter(|c| c != "ffffffff")) {
+            (None, None) => None,
+            (Some(name), Some(cid)) => Some((name, cid)),
+            _ => return Err(unsupported(
+                "the disk keeps only the changes since a snapshot, and does not say which file the rest is in. Delete \
+                 the snapshots in the program that made it, or export the machine, and import that",
+            )),
+        };
+    Ok(Described { cid, parent })
 }
 
 /// A sparse VMDK: monolithic, stream-optimized, or one part of a split disk. A part has no descriptor of its own, and
 /// is read only when a descriptor lists it (`listed`).
-fn sparse(file: File, listed: bool) -> io::Result<Blocks> {
+fn sparse(file: File, listed: bool) -> io::Result<(Blocks, Option<Described>)> {
     let length = file.metadata()?.len();
     let mut h = exactly(&file, 0, SECTOR as usize, "the header")?;
     let u32_at = |h: &[u8], at: usize| u32::from_le_bytes(h[at..at + 4].try_into().unwrap());
@@ -546,6 +759,7 @@ fn sparse(file: File, listed: bool) -> io::Result<Blocks> {
         return Err(unsupported("the image is too large for grains as small as its own"));
     }
     let (descriptor_at, descriptor_sectors) = (u64_at(&h, 28), u64_at(&h, 36));
+    let mut described = None;
     if descriptor_at != 0 && descriptor_sectors != 0 {
         if descriptor_sectors > MAX_DESCRIPTOR / SECTOR || descriptor_at > length / SECTOR {
             return Err(bad("the image's descriptor is damaged"));
@@ -553,7 +767,7 @@ fn sparse(file: File, listed: bool) -> io::Result<Blocks> {
         let mut text = vec![0; (descriptor_sectors * SECTOR) as usize];
         padded(&file, &mut text, descriptor_at * SECTOR)?;
         let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-        whole_and_clear(&String::from_utf8_lossy(&text[..end]))?;
+        described = Some(describe(&String::from_utf8_lossy(&text[..end]))?);
     } else if !listed {
         return Err(unsupported(
             "this is one part of a split disk. Choose the .vmdk file that lists the parts, usually the one without \
@@ -575,7 +789,7 @@ fn sparse(file: File, listed: bool) -> io::Result<Blocks> {
             (table == 0 || whole).then_some(table).ok_or_else(|| bad("the image's grain directory is damaged"))
         })
         .collect::<io::Result<Vec<u64>>>()?;
-    Ok(Blocks {
+    let blocks = Blocks {
         file,
         length,
         size: capacity * SECTOR,
@@ -585,7 +799,24 @@ fn sparse(file: File, listed: bool) -> io::Result<Blocks> {
         kind: Kind::Vmdk { zeroed: flags & 1 << 2 != 0, packed },
         table: RefCell::default(),
         unpacked: RefCell::default(),
-    })
+        parent: None,
+        base: 0,
+    };
+    Ok((blocks, described))
+}
+
+/// The disk a VMDK sits on, found by what its descriptor says: it has to be a VMDK, and the one the snapshot was made
+/// of (the CID it has is the one the snapshot was told to expect).
+fn vmdk_parent(from: &Path, (name, cid): &(String, String), chain: &mut Chain) -> io::Result<Rc<Foreign>> {
+    let under = chain.parent_path(from, name)?;
+    let parent = Foreign::open_in(&under, false, Expect::Vmdk, chain)?;
+    if parent.cid.as_deref() != Some(cid.as_str()) {
+        return Err(bad(format!(
+            "the disk sits on {name:?}, which has changed since (its CID is not the one the snapshot was made of); \
+             reading it would give a disk that never existed"
+        )));
+    }
+    Ok(Rc::new(parent))
 }
 
 enum Part {
@@ -627,15 +858,16 @@ fn allow_many_files() {
     }
 }
 
-/// The disk a descriptor file lists the parts of.
-fn descriptor(file: &File, path: &Path) -> io::Result<Vec<Extent>> {
+/// The disk a descriptor file lists the parts of, and what the descriptor says of it.
+fn descriptor(file: &File, path: &Path, chain: &mut Chain) -> io::Result<(Vec<Extent>, Described)> {
     let length = file.metadata()?.len();
     if length > MAX_DESCRIPTOR {
         return Err(bad("the VMDK descriptor is too large to be one"));
     }
     let text = exactly(file, 0, length as usize, "the descriptor")?;
     let text = String::from_utf8_lossy(&text);
-    whole_and_clear(&text)?;
+    let described = describe(&text)?;
+    let parent = described.parent.as_ref().map(|link| vmdk_parent(path, link, chain)).transpose()?;
     let directory = path.parent().unwrap_or(Path::new(""));
     let damaged = |line: &str| bad(format!("the VMDK descriptor has a line notvm cannot read: {line:?}"));
     allow_many_files();
@@ -676,7 +908,13 @@ fn descriptor(file: &File, path: &Path) -> io::Result<Vec<Extent>> {
             }
             "SPARSE" => {
                 let (file, _) = open(rest)?;
-                let blocks = sparse(file, true)?;
+                let (mut blocks, embedded) = sparse(file, true)?;
+                // A part that says it sits on something has to say the same as the descriptor does.
+                if embedded.is_some_and(|d| d.parent.is_some() && d.parent != described.parent) {
+                    return Err(unsupported("a part of the disk sits on another file than the rest of it"));
+                }
+                blocks.parent = parent.clone();
+                blocks.base = start;
                 if blocks.size != len {
                     return Err(bad("a part of the disk is not the size the descriptor says"));
                 }
@@ -694,7 +932,7 @@ fn descriptor(file: &File, path: &Path) -> io::Result<Vec<Extent>> {
     if extents.is_empty() {
         return Err(bad("the VMDK descriptor lists no parts"));
     }
-    Ok(extents)
+    Ok((extents, described))
 }
 
 enum Reader {
@@ -707,48 +945,92 @@ enum Reader {
 pub struct Foreign {
     reader: Reader,
     size: u64,
+    /// A VMDK's content id, which the snapshots made of it carry.
+    cid: Option<String>,
 }
 
 impl Foreign {
+    /// Open the image at `path`. One that sits on others (a qcow2 backing file, a VMDK snapshot) reads through them;
+    /// they are opened now, and have to be in its folder or below it (see the top of this file).
     pub fn open(path: &Path) -> io::Result<Foreign> {
-        let ending = extension(path);
-        if ending == image::EXTENSION {
+        if extension(path) == image::EXTENSION {
             return Err(bad("this is already a notvm disk image; `notvm img convert` copies it"));
         }
         // The file that was chosen may be a link to the image.
-        let file = plain(path, true)?;
+        Foreign::open_in(path, true, Expect::Chosen, &mut Chain::new(path)?)
+    }
+
+    /// Open an image of the chain. `follow` says whether a link to it will do: only for the one that was chosen.
+    fn open_in(path: &Path, follow: bool, expect: Expect, chain: &mut Chain) -> io::Result<Foreign> {
+        let ending = extension(path);
+        let file = plain(path, follow)?;
+        chain.enter(&file, path)?;
         let mut head = [0; 64];
         padded(&file, &mut head, 0)?;
-        let whole = |blocks: Blocks| {
-            let size = blocks.size;
-            (Box::new(blocks), size)
+        // An image that something sits on is not taken for a raw disk unless it is said to be one.
+        let wrong = || {
+            let what = if expect == Expect::Qcow2 { "a qcow2" } else { "a VMDK" };
+            bad(format!("{} is not {what} image, as the image that sits on it says", path.display()))
         };
-        let (reader, size) = if head.starts_with(b"QFI\xfb") {
-            let (blocks, size) = whole(qcow2(file)?);
-            (Reader::Qcow2(blocks), size)
-        } else if head.starts_with(b"KDMV") {
-            let blocks = sparse(file, false)?;
+        if expect == Expect::Raw {
+            let size = file.metadata()?.len();
+            if size == 0 || size > MAX_SIZE {
+                return Err(bad(format!("{} is not the size of a disk", path.display())));
+            }
+            return Ok(Foreign { reader: Reader::Raw(Image::Raw(file)), size, cid: None });
+        }
+        let (reader, size, cid) = if head.starts_with(b"QFI\xfb") {
+            if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Qcow2) {
+                return Err(wrong());
+            }
+            let blocks = Box::new(qcow2(file, path, chain)?);
             let size = blocks.size;
-            (Reader::Vmdk(vec![Extent { start: 0, len: size, part: Part::Sparse(Box::new(blocks)) }]), size)
+            (Reader::Qcow2(blocks), size, None)
+        } else if head.starts_with(b"KDMV") {
+            if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Vmdk) {
+                return Err(wrong());
+            }
+            let (mut blocks, embedded) = sparse(file, false)?;
+            let described = embedded.unwrap_or_default();
+            if let Some(link) = &described.parent {
+                blocks.parent = Some(vmdk_parent(path, link, chain)?);
+            }
+            let size = blocks.size;
+            (
+                Reader::Vmdk(vec![Extent { start: 0, len: size, part: Part::Sparse(Box::new(blocks)) }]),
+                size,
+                described.cid,
+            )
         } else if head.starts_with(b"COWD") {
             return Err(unsupported("this is an ESXi snapshot disk (COWD), which notvm does not read"));
         } else if head.starts_with(b"conectix") || head.starts_with(b"vhdxfile") {
             return Err(unsupported("VHD and VHDX disks are not read; convert it first: qemu-img convert -O raw"));
         } else if ending == "vmdk" && head.starts_with(b"# Disk DescriptorFile") {
+            if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Vmdk) {
+                return Err(wrong());
+            }
             // Only by its name: the text of a raw disk must never have other files read.
-            let extents = descriptor(&file, path)?;
+            let (extents, described) = descriptor(&file, path, chain)?;
             let size = extents.iter().map(|e| e.len).sum();
-            (Reader::Vmdk(extents), size)
-        } else if matches!(ending.as_str(), "img" | "raw" | "") {
+            (Reader::Vmdk(extents), size, described.cid)
+        } else if expect == Expect::Chosen && matches!(ending.as_str(), "img" | "raw" | "") {
             let size = file.metadata()?.len();
             if size == 0 || size > MAX_SIZE {
                 return Err(bad("the file is not the size of a disk"));
             }
-            (Reader::Raw(Image::Raw(file)), size)
-        } else {
+            (Reader::Raw(Image::Raw(file)), size, None)
+        } else if expect == Expect::Chosen {
             return Err(unsupported(format!("{} is not a qcow2, VMDK or raw disk image", path.display())));
+        } else if matches!(expect, Expect::Qcow2 | Expect::Vmdk) {
+            return Err(wrong());
+        } else {
+            return Err(unsupported(format!(
+                "{} is what another image sits on, and is not a qcow2 or VMDK image (the one that sits on it does not \
+                 say it is a raw disk, and notvm will not guess)",
+                path.display()
+            )));
         };
-        Ok(Foreign { reader, size })
+        Ok(Foreign { reader, size, cid })
     }
 
     pub fn format(&self) -> Format {
