@@ -245,3 +245,87 @@ a quiet spell can show up to 66 ms late.
   samples are the guest running (`hv_trap`); the NAT's own sending and copying are a small fraction. ssh's encryption in
   the guest bounds this, so it is not a measure of the NAT's limit.
 
+## Disk and network input and output (17 December 2026)
+
+Why the NVMe controller's commands now run on threads, and what the network did not need. M3 Max, macOS 26.6.2, the lab
+VM ([lab-vm.md](lab-vm.md)) with **2 vCPUs** and 2 GiB, headless, a clone of its disk made with `cp -c` (and deleted
+afterwards), the VMM built from this checkout. The tool is a small Python script in the guest (nothing was installed
+anywhere: there was no `fio`): threads doing `O_DIRECT` reads and writes of 4 KiB or 1 MiB, so the guest's own cache is out
+of the way and the Mac's is not. "Cold" is a file of the guest's disk that nothing had read since the clone was made (a
+new clone for each run); "cached" is one the Mac's file cache already holds. Every pair below ran one after the other, on
+fresh clones, two rounds, before (the commit before this change, with `--timings` counting) and after; both rounds are given.
+
+**Where the time went (before).** `--timings` now also prints, for each device on the bus, the register accesses and the
+time spent waiting for the device's lock and inside it (the NVMe disk and the other PCI devices share one lock). For a
+guest run of the tests below, about 100 seconds on two vCPUs:
+
+| NVMe registers | accesses | inside the device | waiting for its lock |
+|---|---|---|---|
+| before | 5.6 and 5.1 million | 42.5 and 40.4 s | 17.2 and 19.1 s |
+| after | 7.0 and 7.3 million | 9.3 and 9.8 s | 5.3 and 5.3 s |
+
+Before, a vCPU's trap for a doorbell was the whole command: the read or write of the Mac's file, the copy into guest
+memory, and the flush. A flush (`F_BARRIERFSYNC`, with a median from 0.4 to 7.6 ms between runs) held the lock that every PCI
+device's registers need, so the other vCPU stopped at its next access to any of them: the Intel card's registers waited
+this way too (the card's PCI window spent 0.13 and 0.16 s in the card's code before, 0.008 s after, for about 28,000 accesses). And two queues took turns at the disk, so a
+guest with many commands in flight could not use the Mac's drive, which reads 4 KiB blocks at 14,000 a second one at a time
+and 100,000 a second at a depth of eight (measured with eight threads on the same file, outside the VM).
+
+| Guest, 2 vCPUs | Before | After |
+|---|---|---|
+| Cold 4 KiB random reads, one at a time | 11.1k, 5.7k a second (p50 108, 145 us) | 9.7k, 10.4k a second (p50 115, 113 us) |
+| Cold 4 KiB random reads, eight at a time | 28.2k, 8.2k a second | 95.6k, 94.9k a second |
+| Cold 1 MiB reads, four at a time | 4.2, 2.9 GB/s | 6.2, 6.2 GB/s |
+| Cached 4 KiB reads, one at a time | 114.9k, 109.1k a second (p50 8 us) | 122.1k, 120.8k a second (p50 8 us) |
+| The same, while another thread writes 4 KiB with `O_DSYNC` | 10.7k, 7.8k a second (p99 651, 3,079 us) | 57.0k, 64.7k a second (p99 34, 75 us) |
+| Cached 4 KiB reads, eight at a time | 159.6k, 108.1k a second | 158.2k, 156.4k a second |
+| Cached 4 KiB writes, one at a time | 90.4k, 86.4k a second | 96.6k, 91.1k a second |
+| Cached 4 KiB writes, eight at a time | 24.6k, 73.2k a second | 96.6k, 98.5k a second |
+| Cached 1 MiB reads, four at a time | 8.6, 7.2 GB/s | 12.1, 22.0 GB/s |
+| Cached 1 MiB writes, one at a time | 6.3, 7.0 GB/s | 10.0, 7.8 GB/s |
+| 4 KiB writes each with `O_DSYNC`, one at a time | 921, 402 a second | 464, 796 a second |
+| The same, four at a time | 2,191, 584 a second | 202, 1,861 a second |
+
+The last two rows did not change beyond what the host does by itself: the median time of one barrier ranged from 0.4 ms to 7.6 ms
+between runs, and the guest cannot go faster than its flushes. What changed is what a flush costs the
+rest of the machine, in the fifth row: cached reads kept 57,000 to 65,000 a second, instead of falling to a tenth,
+while a synchronous writer ran. Differences under about 20% are noise on this host, and the Mac's disk itself varied by a
+factor of two to three from one run to the next: `dd` of 1 GiB cold went 6.5, 6.5, 1.9, 4.0 and 2.2 GB/s with the same
+build. The comparison is only between pairs run one after the other.
+
+**What it costs.** A read the Mac already has in memory takes 8 microseconds from the guest's `read` to its return. Handing
+every command to a thread and waking it made that 16 (59,500 a second against 119,000), so a read or write of 16 KiB or
+less is still done in the doorbell trap, if nothing is under way and the last such commands took under 20 microseconds;
+a slow disk or a busy queue sends them to the threads. The threads have the class of a vCPU, not of a device's helper, since the work is what the vCPU did
+in the trap, so `--cores` and the battery saver treat it alike (how much this matters was not measured; a CPU loop
+took 3.4 times as long on the efficiency cores, see the roadmap).
+
+**Network.** Not changed. A 4-second stream from the guest to a Python sink on the Mac (`--host-port`), and from a Python
+source to the guest, two rounds:
+
+| Adapter | Guest to the Mac | The Mac to the guest |
+|---|---|---|
+| Intel e1000 (the default) | 16.8, 8.4 Gbit/s | 12.3, 14.7 Gbit/s |
+| `--nic usb` | 1.9, 2.3 Gbit/s | 2.1, 2.0 Gbit/s |
+
+The Intel card's rate is that of a Python socket on each side, far above the links these guests are used on; its register
+accesses were 2.55 million in a run of 16 s, with 4.1 s waiting for the lock (the card's own receive thread and two vCPUs)
+and 6.0 s inside. There is no virtio-net device in notvm to measure, and the card has one queue, as the real part does.
+
+**What the guest was made to survive.** Each on a fresh clone, the final build, with four writers making files of 4 KiB
+to 4 MiB, `fsync` after each (every fifth with `O_DSYNC`), recording a SHA-256 once the file was on the disk, while a
+reader read `/usr`, and the guest trimming its disk (`fstrim`, 14.8 GiB):
+
+- 4,276 files, checked before and after `systemctl reboot` in the guest: all matched; `e2fsck -fn` (the Mac's, read only,
+  on the powered-off disk) found nothing.
+- The machine's processes killed with `kill -9` 14 s into the writing (2,746 files recorded): after booting again, ext4
+  replayed its journal, all 2,749 files matched, `e2fsck -fn` found nothing.
+- `notvm ctl suspend` 12 s into the writing, then started again: the writers went on to the end, and all 7,512 files
+  matched; fsck clean.
+- A snapshot of the shut-down machine after the writes, a change, and `restore`: the change was gone and the 1,269 files
+  matched. `notvm ctl ... fork` of the running machine in the middle of writing: the original finished (6,084 files
+  matched) and the fork, started on the same options, resumed and finished (6,772 files matched); fsck of both clean.
+
+Not tried: a guest with more than two vCPUs, Windows, a disk that is not raw (`.ndisk` and encrypted disks take one
+thread at a time, as before, and are covered by the unit tests only), and a real power cut of the Mac.
+

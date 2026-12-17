@@ -71,6 +71,9 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 ## Stage D: Windows 11 ARM
 - [x] TPM 2.0 (CRB), Secure Boot variables
 - [x] MSI-X for the NVMe disk (Setup crashed on the shared-line interrupt)
+- [x] NVMe commands on I/O threads (up to eight), reading and writing a raw disk's file side by side; small quick reads and
+  writes stay in the doorbell trap. Disk survived fsck and a guest reboot after heavy writes, a killed machine process, a
+  suspend in the middle of writes, and a fork of a running machine ([benchmarks.md](benchmarks.md#disk-and-network-input-and-output))
 - [x] First-run setup, to the sign-in screen
 - [x] ACPI battery, thermal zone and lid
 - ACPI IORT: not needed, so there is none. The table relates PCIe devices to an SMMU and to a GICv3 ITS: which

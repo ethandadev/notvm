@@ -155,8 +155,16 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Fast boot, with the boot time published
 - [x] Memory ballooning (Linux)
 - [ ] Near-zero CPU when idle
-- [ ] Multiqueue I/O
-- [ ] I/O threads
+- [x] I/O threads for the NVMe disk: the commands of I/O queues run on up to eight threads, off the vCPU's doorbell trap
+  and the lock all PCI devices share (cached 4 KiB reads while a thread of the guest writes synchronously: 7.7-10.7k a
+  second before, 57-65k after; cold random 4 KiB reads at a depth of 8: 8-28k before, 95k after, where the Mac's disk does
+  about 100k). A small read or write on a disk that has been quick is still done on the spot. Measured in the lab VM
+  with 2 vCPUs ([benchmarks.md](docs/benchmarks.md#disk-and-network-input-and-output)). Not done, because the
+  measurements did not ask for it: threads for the network card, the shared folder or the USB devices
+- [x] Multiqueue I/O: the NVMe controller offers 15 I/O queue pairs, each with its own MSI-X vector (Linux made two for
+  two vCPUs), and their commands now run side by side; before, they took turns at one lock. The Intel NIC has one queue
+  by design and ran at 8-17 Gbit/s to the Mac, the USB network adapter at 2 Gbit/s, and there is no virtio-net device,
+  so there is no network queue to multiply. Not tried: a guest with more vCPUs than two, and Windows
 - [x] Performance or efficiency cores per VM (`--cores`; a CPU loop in the guest took 15.5 s on efficiency cores, 4.5 s otherwise)
 - [x] Battery saver (`--battery-saver`: efficiency cores on battery power; on AC power it changes nothing, and the switch is unit-tested but not tried on an unplugged Mac)
 - [x] Live stats

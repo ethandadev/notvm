@@ -250,8 +250,8 @@ impl Shared {
     }
 
     fn thread(self: Arc<Self>) {
-        // The class of a processor, not of a device's helper: this is the work the processor used to do in the
-        // doorbell, and on the efficiency cores it copies at a third of the speed.
+        // The class of a processor, not of a device's helper: this is what the processor did in the doorbell trap, so
+        // `--cores` and the battery saver treat it alike.
         let mut cores = Follow::new(Role::Processor);
         let mut buffer = Vec::new();
         loop {

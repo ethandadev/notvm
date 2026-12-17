@@ -23,6 +23,17 @@ A data abort on an unmapped address becomes an MMIO access routed through the bu
 With `--firmware`, the UEFI image is loaded instead of a kernel, along with the ACPI and SMBIOS table pack
 ([firmware.md](firmware.md)).
 
+## Disk threads
+
+A write to an NVMe doorbell takes the commands out of the submission queue. An admin command is answered on the spot.
+An I/O command goes to one of up to eight threads (`nvme-io`, started as they are wanted), which read or write the disk's
+file, answer in the completion queue and raise the queue's MSI-X message; the processor goes back to the guest. A
+flush waits for the commands taken before it. The exception is a read or write of 16 KiB or less, on a disk that has lately answered such commands in
+under 20 microseconds, when nothing else is under way: waking a thread costs as much as a read the Mac has in memory, so
+the processor does it itself. Resetting the controller, deleting a queue, shutting it down, freezing it for a suspend and
+saving it wait until what has been taken is answered. Only a raw disk is read and written by several threads at once;
+the other kinds (`.ndisk`, encrypted) take turns, since they keep tables and cipher state.
+
 ## Display and input
 
 `--screen` maps a framebuffer at `0x7_0000_0000` (`fb.rs`), outside RAM like a graphics adapter's memory. The device

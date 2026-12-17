@@ -5,7 +5,7 @@ Everything the app does, and more, from a terminal. New here? Start with the [RE
 The command-line program needs an Apple silicon Mac (M1 or newer) on macOS 15 or later. [Developing](developing.md)
 says what it takes to build it.
 
-Press `Ctrl-A x` to quit a running machine. Add `--timings` to print boot phase times and VM exit counts.
+Press `Ctrl-A x` to quit a running machine. Add `--timings` to print boot phase times and VM exit counts, and, when the machine ends, what the guest's processors spent on each device's registers (accesses, time waiting for the device, time in it).
 
 The guest's serial console is the terminal notvm runs in. `--serial-socket <path>` also makes it reachable through a
 Unix socket, for a machine started by the app or in the background: `nc -U <path>` attaches to it, and several programs
