@@ -865,7 +865,10 @@ fn open_tpm(args: &Args) -> Result<Option<Tpm>, Box<dyn std::error::Error>> {
 /// and keys survive a power cycle. A disposable VM starts from that file and leaves it alone.
 fn nvram_flash(args: &Args) -> Result<Flash, Box<dyn std::error::Error>> {
     let path = args.nvram.clone().or_else(|| args.disk.as_ref().map(|d| format!("{d}.nvram")));
-    let open = |p: &str, create: bool| std::fs::File::options().read(true).write(true).create(create).open(p);
+    use std::os::unix::fs::OpenOptionsExt;
+    // A new file is the user's alone: what the guest keeps in it is not for others. One that is there keeps its mode.
+    let open =
+        |p: &str, create: bool| std::fs::File::options().read(true).write(true).create(create).mode(0o600).open(p);
     let file = match &path {
         Some(p) if args.disposable => {
             let copy = format!("{p}.disposable-{}", std::process::id());
@@ -2003,6 +2006,17 @@ fn push_steps(mut dx: i32, mut dy: i32) -> impl Iterator<Item = (i8, i8)> {
     })
 }
 
+/// A new file at `tmp`, to be renamed over `target`: private to the user (the screen may show anything), unless
+/// `target` is there already, whose mode it takes so that replacing a file does not change who can read it.
+fn create_private(tmp: &std::path::Path, target: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(tmp)?;
+    if let Ok(old) = std::fs::metadata(target) {
+        file.set_permissions(std::fs::Permissions::from_mode(old.permissions().mode() & 0o7777))?;
+    }
+    Ok(file)
+}
+
 /// Write a file in one step, so that readers never see half of it.
 fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
@@ -2012,7 +2026,7 @@ fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = broker::temporary(path, std::process::id());
     // Never through a link someone else left at that name.
     let _ = std::fs::remove_file(&tmp);
-    std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(bytes)?;
+    create_private(&tmp, path)?.write_all(bytes)?;
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
@@ -2102,7 +2116,7 @@ fn save_screenshot(fb: &Framebuffer, path: &str) {
     // Made anew: a link left under that name, in a folder others can write to, is not followed.
     let _ = std::fs::remove_file(&tmp);
     let write = || {
-        let mut file = std::fs::File::options().write(true).create_new(true).open(&tmp)?;
+        let mut file = create_private(std::path::Path::new(&tmp), std::path::Path::new(path))?;
         std::io::Write::write_all(&mut file, &fb.to_png())?;
         std::fs::rename(&tmp, path)
     };
@@ -2242,6 +2256,21 @@ mod socket_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screenshot_is_private_and_replacing_one_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("notvm-cli-shot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("screen.png");
+        write_whole(&path, b"one").unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_whole(&path, b"two").unwrap();
+        assert_eq!((std::fs::read(&path).unwrap(), mode(&path)), (b"two".to_vec(), 0o644));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn processors_past_what_the_mac_gives_a_machine_are_refused() {

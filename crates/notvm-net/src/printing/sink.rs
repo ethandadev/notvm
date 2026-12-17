@@ -5,6 +5,7 @@
 use super::{Spool, Ticket};
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -150,7 +151,8 @@ impl Saver {
         for number in 1..1000 {
             let name = if number == 1 { format!("{base}.{ending}") } else { format!("{base} {number}.{ending}") };
             let path = self.folder.join(name);
-            match File::create_new(&path) {
+            // What the guest printed is the user's to read, as a document they wrote would be.
+            match File::options().write(true).create_new(true).mode(0o600).open(&path) {
                 Ok(file) => return Ok((path, file)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
@@ -289,6 +291,16 @@ mod tests {
         ] {
             assert_eq!(document_kind(not), None, "{not:?}");
         }
+    }
+
+    #[test]
+    fn a_new_print_is_private_to_the_user() {
+        use std::os::unix::fs::MetadataExt;
+        let root = std::env::temp_dir().join(format!("notvm-print-mode-{}", std::process::id()));
+        let saver = Saver::new(root.join("Prints"), false);
+        let (path, _file) = saver.create("report", "pdf").unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

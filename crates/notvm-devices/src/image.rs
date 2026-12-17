@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Error, ErrorKind};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 pub const EXTENSION: &str = "ndisk";
@@ -287,7 +287,8 @@ pub fn create(path: &Path, size: u64, backing: Option<&Path>) -> io::Result<()> 
         None => (0, 0),
     };
     let size = size.next_multiple_of(CLUSTER);
-    let file = File::options().write(true).create_new(true).open(path)?;
+    // What the guest writes is the user's: nobody else's to read.
+    let file = File::options().write(true).create_new(true).mode(0o600).open(path)?;
     let header = Header { size, backing: backing.map(Path::to_path_buf), backing_stamp };
     let written = header.write(&file).and_then(|()| file.set_len(data_start(size)));
     if written.is_err() {
@@ -760,7 +761,7 @@ pub(crate) fn write_new(
         } else if is_cow(&part) {
             create(&part, size.max(length), None)?;
         } else {
-            File::options().write(true).create_new(true).open(&part)?.set_len(length)?;
+            File::options().write(true).create_new(true).mode(0o600).open(&part)?.set_len(length)?;
         }
         let file = File::options().read(true).write(true).open(&part)?;
         let mut target = Image::open_with(file, &part, key.as_ref())?;
@@ -1113,6 +1114,20 @@ mod tests {
         LIBRARY.with(|l| *l.borrow_mut() = None);
         // The library's folder is not an image's to name from outside it.
         assert!(open(&copy).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn new_images_are_private_to_the_user() {
+        let dir = directory("modes");
+        let (new, raw) = (dir.join("a.ndisk"), dir.join("b.img"));
+        create(&new, 1 << 20, None).unwrap();
+        assert_eq!(std::fs::metadata(&new).unwrap().mode() & 0o777, 0o600);
+        convert(&new, &raw, 0).unwrap();
+        assert_eq!(std::fs::metadata(&raw).unwrap().mode() & 0o777, 0o600);
+        let flat = dir.join("c.ndisk");
+        convert(&raw, &flat, 0).unwrap();
+        assert_eq!(std::fs::metadata(&flat).unwrap().mode() & 0o777, 0o600);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
