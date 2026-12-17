@@ -2609,14 +2609,14 @@ mod tests {
     #[derive(Default)]
     struct FakeLink {
         sent: Mutex<Vec<Vec<u8>>>,
-        deliver: Mutex<Option<Box<dyn Fn(&[u8]) -> bool + Send + Sync>>>,
+        deliver: Mutex<Option<crate::bridge::Deliver>>,
     }
 
     impl Link for FakeLink {
         fn send(&self, frame: &[u8]) {
             self.sent.lock().unwrap().push(frame.to_vec());
         }
-        fn on_receive(&self, deliver: Box<dyn Fn(&[u8]) -> bool + Send + Sync>) {
+        fn on_receive(&self, deliver: crate::bridge::Deliver) {
             *self.deliver.lock().unwrap() = Some(deliver);
         }
     }

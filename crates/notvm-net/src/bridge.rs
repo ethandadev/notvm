@@ -14,12 +14,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+/// What takes the frames that come in from the network: it answers whether the guest is still there to take more.
+pub type Deliver = Box<dyn Fn(&[u8]) -> bool + Send + Sync>;
+
 /// The wire between the guest's network adapter and the network: what a bridge gives [`crate::nat::Nat`].
 pub trait Link: Send + Sync {
     /// Put one Ethernet frame of the guest's on the network. Never waits long: it is called by the guest's processors.
     fn send(&self, frame: &[u8]);
     /// From now on, hand `deliver` every frame that arrives from the network, until it answers that the guest is gone.
-    fn on_receive(&self, deliver: Box<dyn Fn(&[u8]) -> bool + Send + Sync>);
+    fn on_receive(&self, deliver: Deliver);
 }
 
 /// The longest name of an interface (`IFNAMSIZ` less the terminator).
@@ -335,7 +338,7 @@ struct Shared {
     writing: Mutex<()>,
     closed: AtomicBool,
     packet: usize,
-    deliver: Mutex<Option<Box<dyn Fn(&[u8]) -> bool + Send + Sync>>>,
+    deliver: Mutex<Option<Deliver>>,
 }
 
 // SAFETY: the interface and queue are handles vmnet and libdispatch let any thread use; what is written is held in `writing`.
@@ -526,7 +529,7 @@ impl Link for Bridge {
         unsafe { (self.shared.functions.write)(self.shared.interface, &mut descriptor, &mut count) };
     }
 
-    fn on_receive(&self, deliver: Box<dyn Fn(&[u8]) -> bool + Send + Sync>) {
+    fn on_receive(&self, deliver: Deliver) {
         *self.shared.deliver.lock().unwrap() = Some(deliver);
     }
 }
