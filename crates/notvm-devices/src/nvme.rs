@@ -1,19 +1,34 @@
 //! NVMe 1.4 controller backed by a disk image (see `image`).
 //!
 //! Single namespace, 512-byte LBAs, PRP transfers, admin + I/O queues, legacy INTx interrupts.
-use crate::image::Image;
+use crate::image::{self, Image};
 use crate::irqline::Line;
-use crate::msix::Msix;
+use crate::msix::{self, Msix};
 use crate::pci::{PciConfig, PciFunction};
+use notvm_core::cores::{Follow, Role};
 use notvm_core::mem::GuestRam;
 use notvm_core::state::{damaged, Reader, Writer};
 use notvm_hv::Gic;
-use std::sync::Arc;
+use std::collections::{BTreeSet, VecDeque};
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const PAGE: u64 = 4096;
 const LBA: u64 = 512;
 const MAX_QUEUES: usize = 16; // including the admin queue (id 0)
+/// A command this small, and the disk answering such commands this quickly, is carried out by the processor that rang
+/// the doorbell: handing it to a thread and waking that costs more than it saves (8 us more on a read of 8 us, which
+/// the Mac has in memory). Anything slower goes to the threads, so that the processor can take the next command and
+/// the ones that wait for the drive wait side by side.
+const INLINE_BYTES: u64 = 16 << 10;
+const INLINE_NS: u64 = 20_000;
+/// The most threads that carry out the commands of I/O queues at once. A solid-state drive of the Mac keeps taking
+/// reads up to a queue depth of about sixteen, so this many keep it busy, and no more cost anything but memory.
+const IO_THREADS: usize = 8;
 /// The most entries a queue has: the admin queues' size is a twelve-bit number, and one more.
 const MAX_QUEUE_ENTRIES: u32 = 4096;
 const MDTS: u8 = 8; // max transfer 2^8 * 4 KiB = 1 MiB: fewer commands for big transfers
@@ -87,39 +102,237 @@ fn health_log(serial: &str, now: u64) -> Vec<u8> {
     page
 }
 
-pub struct Nvme {
-    cfg: PciConfig,
-    ram: Arc<GuestRam>,
-    disk: Image,
-    blocks: u64,
-    serial: String,
-    model: String,
-    // registers
-    cc: u32,
-    csts: u32,
-    aqa: u32,
-    asq: u64,
-    acq: u64,
-    intms: u32,
-    sqs: [Sq; MAX_QUEUES],
-    cqs: [Cq; MAX_QUEUES],
-    line: Line,
-    msix: Msix,
-    /// Completion queues (a bit each) that have new entries to announce.
-    posted: u16,
+/// A command taken from an I/O queue, to be carried out by one of the threads and answered.
+struct Job {
+    /// Counts the commands taken, so that a flush can tell which were taken before it.
+    seq: u64,
+    sqid: usize,
+    /// The completion queue that gets the answer.
+    cqid: usize,
+    /// How far the submission queue had been read once this command was out of it.
+    sq_head: u32,
+    cmd: [u8; 64],
 }
 
-impl Nvme {
+/// What goes into one completion queue entry.
+struct Answer {
+    cqid: usize,
+    sqid: usize,
+    sq_head: u32,
+    cid: u16,
+    dw0: u32,
+    sct: u16,
+    sc: u16,
+}
+
+/// The completion side of the controller, which the processor and the threads that carry commands out both touch:
+/// the completion queues, and the interrupts that announce them.
+struct Comp {
+    cqs: [Cq; MAX_QUEUES],
+    intms: u32,
+    /// Completion queues (a bit each) that have new entries to announce.
+    posted: u16,
+    line: Line,
+    msix: Msix,
+    /// As the driver last left the function's capability (see `Nvme::config_written`).
+    msix_state: msix::State,
+}
+
+impl Comp {
+    /// Tell the driver about completions: by message if it has turned MSI-X on, else by holding the line.
+    fn update_irq(&mut self) {
+        let msix = self.msix_state;
+        let posted = std::mem::take(&mut self.posted);
+        if msix.enabled {
+            for (i, cq) in self.cqs.iter().enumerate() {
+                if posted & (1 << i) != 0 && cq.ien {
+                    self.msix.raise(cq.vector as usize, msix);
+                }
+            }
+        }
+        let pending = self.cqs.iter().any(|c| c.active && c.ien && c.head != c.tail);
+        let level = pending && self.intms == 0 && !msix.enabled;
+        self.line.set(level);
+    }
+
+    fn complete(&mut self, ram: &GuestRam, a: &Answer) {
+        let cq = &mut self.cqs[a.cqid];
+        if !cq.active {
+            return;
+        }
+        let dw2 = (a.sq_head & 0xffff) | ((a.sqid as u32) << 16);
+        let dw3 = a.cid as u32 | ((cq.phase as u32) << 16) | ((a.sc as u32) << 17) | ((a.sct as u32) << 25);
+        let mut entry = [0u8; 16];
+        entry[0..4].copy_from_slice(&a.dw0.to_le_bytes());
+        entry[8..12].copy_from_slice(&dw2.to_le_bytes());
+        entry[12..16].copy_from_slice(&dw3.to_le_bytes());
+        let addr = cq.base.wrapping_add(cq.tail as u64 * 16);
+        if ram.contains(addr, 16) {
+            ram.write(addr, &entry[..12]);
+            // The word with the phase bit last: the guest takes the entry for new by it.
+            ram.publish(addr + 12, &entry[12..]);
+        }
+        self.posted |= 1 << a.cqid;
+        cq.tail += 1;
+        if cq.tail == cq.size {
+            cq.tail = 0;
+            cq.phase = !cq.phase;
+        }
+    }
+}
+
+#[derive(Default)]
+struct Work {
+    waiting: VecDeque<Job>,
+    /// The commands taken and not yet answered, by number: those waiting and those being carried out.
+    open: BTreeSet<u64>,
+    next: u64,
+    threads: usize,
+    closed: bool,
+}
+
+/// What the controller shares with the threads that carry out its commands.
+struct Shared {
+    ram: Arc<GuestRam>,
+    /// The disk. A raw one is also had as `raw`, which threads use at the same time; for the other kinds they take
+    /// turns at this.
+    disk: Mutex<Image>,
+    raw: Option<File>,
+    blocks: u64,
+    /// How long the disk has lately taken over a small read or write (a moving average, in nanoseconds).
+    recent: AtomicU64,
+    comp: Mutex<Comp>,
+    work: Mutex<Work>,
+    /// A command is waiting, or the controller has been closed.
+    wake: Condvar,
+    /// A command has been answered.
+    answered: Condvar,
+}
+
+impl Shared {
+    /// Hand a command of an I/O queue to a thread. If no thread can be had, the command comes back to be carried out
+    /// by whoever asked.
+    fn submit(self: &Arc<Self>, mut job: Job) -> Result<(), Job> {
+        let mut work = self.work.lock().unwrap();
+        job.seq = work.next;
+        work.next += 1;
+        // A thread for each command taken, up to the most. One that has just answered counts as free.
+        if work.open.len() >= work.threads && work.threads < IO_THREADS {
+            let me = self.clone();
+            if std::thread::Builder::new().name("nvme-io".into()).spawn(move || me.thread()).is_ok() {
+                work.threads += 1;
+            } else if work.threads == 0 {
+                return Err(job);
+            }
+        }
+        work.open.insert(job.seq);
+        work.waiting.push_back(job);
+        drop(work);
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    /// Whether this command is small enough, and the disk quick enough, to be carried out here and now. Nothing may be
+    /// under way, so that this cannot overtake what the guest sent before it.
+    fn inline(&self, cmd: &[u8; 64]) -> bool {
+        let small = matches!(cmd[0], 0x01 | 0x02)
+            && Nvme::dw(cmd, 12) & FUA == 0
+            && ((Nvme::dw(cmd, 12) & 0xffff) as u64 + 1) * LBA <= INLINE_BYTES;
+        small && self.recent.load(Ordering::Relaxed) <= INLINE_NS && self.work.lock().unwrap().open.is_empty()
+    }
+
+    /// Wait until every command taken so far has been answered.
+    fn drain(&self) {
+        let mut work = self.work.lock().unwrap();
+        while !work.open.is_empty() {
+            work = self.answered.wait(work).unwrap();
+        }
+    }
+
+    fn thread(self: Arc<Self>) {
+        // The class of a processor, not of a device's helper: this is what the processor did in the doorbell trap, so
+        // `--cores` and the battery saver treat it alike.
+        let mut cores = Follow::new(Role::Processor);
+        let mut buffer = Vec::new();
+        loop {
+            let job = {
+                let mut work = self.work.lock().unwrap();
+                loop {
+                    if let Some(job) = work.waiting.pop_front() {
+                        break job;
+                    }
+                    if work.closed {
+                        work.threads -= 1;
+                        return;
+                    }
+                    work = self.wake.wait(work).unwrap();
+                }
+            };
+            cores.keep_up();
+            self.carry_out(job, &mut buffer);
+        }
+    }
+
+    /// Do what the command says, answer it, and say so to whoever waits for the answer.
+    fn carry_out(&self, job: Job, buffer: &mut Vec<u8>) {
+        if job.cmd[0] == 0x00 {
+            // Flush: the commands taken before it are done first, as a guest that sent a write and then this
+            // without waiting would take for granted. Those are all in hand, being before it in the line.
+            let mut work = self.work.lock().unwrap();
+            while work.open.range(..job.seq).next().is_some() {
+                work = self.answered.wait(work).unwrap();
+            }
+        }
+        let (sct, sc, dw0) = self.execute(&job.cmd, buffer);
+        let cid = u16::from_le_bytes([job.cmd[2], job.cmd[3]]);
+        let answer = Answer { cqid: job.cqid, sqid: job.sqid, sq_head: job.sq_head, cid, dw0, sct, sc };
+        {
+            let mut comp = self.comp.lock().unwrap();
+            comp.complete(&self.ram, &answer);
+            comp.update_irq();
+        }
+        self.work.lock().unwrap().open.remove(&job.seq);
+        self.answered.notify_all();
+    }
+
+    fn read_disk(&self, buf: &mut [u8], off: u64) -> std::io::Result<()> {
+        match &self.raw {
+            Some(file) => image::read_zero_filled(file, buf, off),
+            None => self.disk.lock().unwrap().read(buf, off),
+        }
+    }
+
+    fn write_disk(&self, buf: &[u8], off: u64) -> std::io::Result<()> {
+        match &self.raw {
+            Some(file) => file.write_all_at(buf, off),
+            None => self.disk.lock().unwrap().write(buf, off),
+        }
+    }
+
+    fn flush_disk(&self) -> std::io::Result<()> {
+        match &self.raw {
+            Some(file) => image::barrier(file),
+            None => self.disk.lock().unwrap().flush(),
+        }
+    }
+
+    fn discard_disk(&self, off: u64, len: u64) {
+        match &self.raw {
+            Some(file) => image::punch(file, off, len),
+            None => self.disk.lock().unwrap().discard(off, len),
+        }
+    }
+
     /// Dataset management: only deallocation does anything, the other hints may be ignored.
-    fn manage_dataset(&mut self, cmd: &[u8; 64]) -> (u16, u16, u32) {
-        if Self::dw(cmd, 1) != 1 {
+    fn manage_dataset(&self, cmd: &[u8; 64]) -> (u16, u16, u32) {
+        if Nvme::dw(cmd, 1) != 1 {
             return (0, SC_INVALID_FIELD, 0);
         }
-        let ranges = (Self::dw(cmd, 10) & 0xff) as usize + 1;
-        if Self::dw(cmd, 11) & 1 << 2 == 0 {
+        let ranges = (Nvme::dw(cmd, 10) & 0xff) as usize + 1;
+        if Nvme::dw(cmd, 11) & 1 << 2 == 0 {
             return (0, SC_OK, 0);
         }
-        let Some(list) = self.copy_from_guest(Self::qw(cmd, 6), Self::qw(cmd, 8), ranges * 16) else {
+        let Some(list) = copy_from_guest(&self.ram, Nvme::qw(cmd, 6), Nvme::qw(cmd, 8), ranges * 16) else {
             return (0, 0x04, 0);
         };
         for range in list.as_chunks::<16>().0 {
@@ -129,11 +342,155 @@ impl Nvme {
                 return (0, SC_LBA_RANGE, 0);
             }
             // A host file system that cannot free space is no reason to fail the guest.
-            self.disk.discard(slba * LBA, nlb * LBA);
+            self.discard_disk(slba * LBA, nlb * LBA);
         }
         (0, SC_OK, 0)
     }
 
+    /// Returns (status code type, status code, completion dword 0).
+    fn execute(&self, cmd: &[u8; 64], buffer: &mut Vec<u8>) -> (u16, u16, u32) {
+        let small = matches!(cmd[0], 0x01 | 0x02) && ((Nvme::dw(cmd, 12) & 0xffff) as u64 + 1) * LBA <= INLINE_BYTES;
+        let begun = small.then(Instant::now);
+        let done = self.execute_untimed(cmd, buffer);
+        if let Some(begun) = begun {
+            let ns = begun.elapsed().as_nanos().min(1 << 40) as u64;
+            let before = self.recent.load(Ordering::Relaxed);
+            self.recent.store(before - before / 8 + ns / 8, Ordering::Relaxed);
+        }
+        done
+    }
+
+    fn execute_untimed(&self, cmd: &[u8; 64], buffer: &mut Vec<u8>) -> (u16, u16, u32) {
+        match cmd[0] {
+            0x00 => (0, if self.flush_disk().is_ok() { SC_OK } else { SC_INTERNAL }, 0), // flush
+            op @ (0x01 | 0x02) => {
+                let slba = Nvme::qw(cmd, 10);
+                let nlb = (Nvme::dw(cmd, 12) & 0xffff) as u64 + 1;
+                if Nvme::dw(cmd, 1) != 1 || slba.checked_add(nlb).is_none_or(|end| end > self.blocks) {
+                    return (0, SC_LBA_RANGE, 0);
+                }
+                let len = (nlb * LBA) as usize;
+                // The most the controller said it would take in one command, which is all that is made room for.
+                if len > MAX_TRANSFER {
+                    return (0, SC_INVALID_FIELD, 0);
+                }
+                let (prp1, prp2) = (Nvme::qw(cmd, 6), Nvme::qw(cmd, 8));
+                if op == 0x02 {
+                    buffer.clear();
+                    buffer.resize(len, 0);
+                    if self.read_disk(buffer, slba * LBA).is_err() || !copy_to_guest(&self.ram, prp1, prp2, buffer) {
+                        return (0, 0x04, 0); // data transfer error
+                    }
+                } else {
+                    let Some(data) = copy_from_guest(&self.ram, prp1, prp2, len) else { return (0, 0x04, 0) };
+                    if self.write_disk(&data, slba * LBA).is_err() {
+                        return (0, 0x04, 0);
+                    }
+                    // Force Unit Access: this write itself is to be on the drive, as a journal's commit record is.
+                    if Nvme::dw(cmd, 12) & FUA != 0 && self.flush_disk().is_err() {
+                        return (0, SC_INTERNAL, 0);
+                    }
+                }
+                (0, SC_OK, 0)
+            }
+            0x09 => self.manage_dataset(cmd),
+            _ => (0, SC_INVALID_OPCODE, 0),
+        }
+    }
+}
+
+// ---- PRP helpers ----
+
+/// Resolve a PRP pair into (address, length) segments covering `len` bytes.
+fn prp_segments(ram: &GuestRam, prp1: u64, prp2: u64, len: u64) -> Option<Vec<(u64, u64)>> {
+    let mut segs = Vec::new();
+    let first = (PAGE - (prp1 & (PAGE - 1))).min(len);
+    segs.push((prp1, first));
+    let mut remaining = len - first;
+    if remaining == 0 {
+        return Some(segs);
+    }
+    if remaining <= PAGE {
+        segs.push((prp2, remaining));
+        return Some(segs);
+    }
+    let mut list = prp2;
+    let mut idx = 0u64;
+    while remaining > 0 {
+        if !ram.contains(list.wrapping_add(idx * 8), 8) {
+            return None;
+        }
+        let mut entry = ram.read_u64(list.wrapping_add(idx * 8));
+        // Last entry of a list page chains to the next list when more data remains.
+        if idx == PAGE / 8 - 1 && remaining > PAGE {
+            list = entry;
+            idx = 0;
+            if !ram.contains(list, 8) {
+                return None;
+            }
+            entry = ram.read_u64(list);
+        }
+        let n = remaining.min(PAGE);
+        segs.push((entry, n));
+        remaining -= n;
+        idx += 1;
+    }
+    Some(segs)
+}
+
+fn copy_to_guest(ram: &GuestRam, prp1: u64, prp2: u64, data: &[u8]) -> bool {
+    let Some(segs) = prp_segments(ram, prp1, prp2, data.len() as u64) else { return false };
+    let mut off = 0usize;
+    for (addr, n) in segs {
+        if !ram.contains(addr, n as usize) {
+            return false;
+        }
+        ram.write(addr, &data[off..off + n as usize]);
+        off += n as usize;
+    }
+    true
+}
+
+fn copy_from_guest(ram: &GuestRam, prp1: u64, prp2: u64, len: usize) -> Option<Vec<u8>> {
+    let segs = prp_segments(ram, prp1, prp2, len as u64)?;
+    let mut out = vec![0u8; len];
+    let mut off = 0usize;
+    for (addr, n) in segs {
+        if !ram.contains(addr, n as usize) {
+            return None;
+        }
+        ram.read(addr, &mut out[off..off + n as usize]);
+        off += n as usize;
+    }
+    Some(out)
+}
+
+pub struct Nvme {
+    cfg: PciConfig,
+    shared: Arc<Shared>,
+    blocks: u64,
+    serial: String,
+    model: String,
+    // registers
+    cc: u32,
+    csts: u32,
+    aqa: u32,
+    asq: u64,
+    acq: u64,
+    sqs: [Sq; MAX_QUEUES],
+    /// Room for the data of a command carried out by the processor.
+    scratch: Vec<u8>,
+}
+
+impl Drop for Nvme {
+    fn drop(&mut self) {
+        // The threads finish what they hold and go.
+        self.shared.work.lock().unwrap().closed = true;
+        self.shared.wake.notify_all();
+    }
+}
+
+impl Nvme {
     /// `nominal_bytes` is the capacity reported to the guest. It may exceed the backing file: the file stays sparse,
     /// unwritten blocks read as zeros and writes extend it.
     pub fn new(
@@ -152,10 +509,29 @@ impl Nvme {
         let mut cfg = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
         cfg.add_bar64(0, 0x4000);
         cfg.add_msix(MAX_QUEUES as u16, 0, MSIX_TABLE as u32, MSIX_PENDING as u32);
+        let comp = Comp {
+            cqs: [Cq::default(); MAX_QUEUES],
+            intms: 0,
+            posted: 0,
+            line: Line::new(move |level| Gic::set_spi(intid, level)),
+            msix: Msix::new(MAX_QUEUES, send_message),
+            msix_state: msix::State::default(),
+        };
+        let raw = disk.raw_file().and_then(|file| file.try_clone().ok());
+        let shared = Arc::new(Shared {
+            ram,
+            raw,
+            disk: Mutex::new(disk),
+            blocks,
+            recent: AtomicU64::new(0),
+            comp: Mutex::new(comp),
+            work: Mutex::default(),
+            wake: Condvar::new(),
+            answered: Condvar::new(),
+        });
         Ok(Nvme {
             cfg,
-            ram,
-            disk,
+            shared,
             blocks,
             serial: serial.into(),
             model: model.into(),
@@ -164,142 +540,40 @@ impl Nvme {
             aqa: 0,
             asq: 0,
             acq: 0,
-            intms: 0,
             sqs: [Sq::default(); MAX_QUEUES],
-            cqs: [Cq::default(); MAX_QUEUES],
-            line: Line::new(move |level| Gic::set_spi(intid, level)),
-            msix: Msix::new(MAX_QUEUES, send_message),
-            posted: 0,
+            scratch: Vec::new(),
         })
     }
 
     fn reset(&mut self) {
+        // What is under way finishes, and is then forgotten with the rest.
+        self.shared.drain();
         self.sqs = [Sq::default(); MAX_QUEUES];
-        self.cqs = [Cq::default(); MAX_QUEUES];
         self.csts = 0;
-        self.posted = 0;
-        self.msix.clear();
-        self.update_irq();
+        let mut comp = self.shared.comp.lock().unwrap();
+        comp.cqs = [Cq::default(); MAX_QUEUES];
+        comp.posted = 0;
+        comp.msix.clear();
+        comp.update_irq();
     }
 
     fn enable(&mut self) {
         let asqs = (self.aqa & 0xfff) + 1;
         let acqs = ((self.aqa >> 16) & 0xfff) + 1;
         self.sqs[0] = Sq { base: self.asq, size: asqs, head: 0, tail: 0, cqid: 0, active: true };
-        self.cqs[0] =
+        self.shared.comp.lock().unwrap().cqs[0] =
             Cq { base: self.acq, size: acqs, head: 0, tail: 0, phase: true, ien: true, vector: 0, active: true };
         self.csts = 1;
     }
 
-    /// Tell the driver about completions: by message if it has turned MSI-X on, else by holding the line.
-    fn update_irq(&mut self) {
-        let msix = self.cfg.msix_state();
-        let posted = std::mem::take(&mut self.posted);
-        if msix.enabled {
-            for (i, cq) in self.cqs.iter().enumerate() {
-                if posted & (1 << i) != 0 && cq.ien {
-                    self.msix.raise(cq.vector as usize, msix);
-                }
-            }
-        }
-        let pending = self.cqs.iter().any(|c| c.active && c.ien && c.head != c.tail);
-        let level = pending && self.intms == 0 && !msix.enabled;
-        self.line.set(level);
-    }
-
-    // ---- PRP helpers ----
-
-    /// Resolve a PRP pair into (address, length) segments covering `len` bytes.
-    fn prp_segments(&self, prp1: u64, prp2: u64, len: u64) -> Option<Vec<(u64, u64)>> {
-        let mut segs = Vec::new();
-        let first = (PAGE - (prp1 & (PAGE - 1))).min(len);
-        segs.push((prp1, first));
-        let mut remaining = len - first;
-        if remaining == 0 {
-            return Some(segs);
-        }
-        if remaining <= PAGE {
-            segs.push((prp2, remaining));
-            return Some(segs);
-        }
-        let mut list = prp2;
-        let mut idx = 0u64;
-        while remaining > 0 {
-            if !self.ram.contains(list.wrapping_add(idx * 8), 8) {
-                return None;
-            }
-            let mut entry = self.ram.read_u64(list.wrapping_add(idx * 8));
-            // Last entry of a list page chains to the next list when more data remains.
-            if idx == PAGE / 8 - 1 && remaining > PAGE {
-                list = entry;
-                idx = 0;
-                if !self.ram.contains(list, 8) {
-                    return None;
-                }
-                entry = self.ram.read_u64(list);
-            }
-            let n = remaining.min(PAGE);
-            segs.push((entry, n));
-            remaining -= n;
-            idx += 1;
-        }
-        Some(segs)
-    }
-
     fn copy_to_guest(&self, prp1: u64, prp2: u64, data: &[u8]) -> bool {
-        let Some(segs) = self.prp_segments(prp1, prp2, data.len() as u64) else { return false };
-        let mut off = 0usize;
-        for (addr, n) in segs {
-            if !self.ram.contains(addr, n as usize) {
-                return false;
-            }
-            self.ram.write(addr, &data[off..off + n as usize]);
-            off += n as usize;
-        }
-        true
+        copy_to_guest(&self.shared.ram, prp1, prp2, data)
     }
 
-    fn copy_from_guest(&self, prp1: u64, prp2: u64, len: usize) -> Option<Vec<u8>> {
-        let segs = self.prp_segments(prp1, prp2, len as u64)?;
-        let mut out = vec![0u8; len];
-        let mut off = 0usize;
-        for (addr, n) in segs {
-            if !self.ram.contains(addr, n as usize) {
-                return None;
-            }
-            self.ram.read(addr, &mut out[off..off + n as usize]);
-            off += n as usize;
-        }
-        Some(out)
-    }
-
-    // ---- completion ----
-
-    fn complete(&mut self, sqid: usize, cid: u16, dw0: u32, sct: u16, sc: u16) {
-        let cqid = self.sqs[sqid].cqid as usize;
-        let sq_head = self.sqs[sqid].head;
-        let cq = &mut self.cqs[cqid];
-        if !cq.active {
-            return;
-        }
-        let dw2 = (sq_head & 0xffff) | ((sqid as u32) << 16);
-        let dw3 = cid as u32 | ((cq.phase as u32) << 16) | ((sc as u32) << 17) | ((sct as u32) << 25);
-        let mut entry = [0u8; 16];
-        entry[0..4].copy_from_slice(&dw0.to_le_bytes());
-        entry[8..12].copy_from_slice(&dw2.to_le_bytes());
-        entry[12..16].copy_from_slice(&dw3.to_le_bytes());
-        let addr = cq.base.wrapping_add(cq.tail as u64 * 16);
-        if self.ram.contains(addr, 16) {
-            self.ram.write(addr, &entry[..12]);
-            // The word with the phase bit last: the guest takes the entry for new by it.
-            self.ram.publish(addr + 12, &entry[12..]);
-        }
-        self.posted |= 1 << cqid;
-        cq.tail += 1;
-        if cq.tail == cq.size {
-            cq.tail = 0;
-            cq.phase = !cq.phase;
-        }
+    /// Run a command of an I/O queue here and now, as the unit tests do.
+    #[cfg(test)]
+    fn io(&self, cmd: &[u8; 64]) -> (u16, u16, u32) {
+        self.shared.execute(cmd, &mut Vec::new())
     }
 
     // ---- command processing ----
@@ -310,21 +584,38 @@ impl Nvme {
             let mut cmd = [0u8; 64];
             let at = sq.base.wrapping_add(sq.head as u64 * 64);
             // A queue outside memory yields nothing.
-            if !self.ram.contains(at, 64) {
+            if !self.shared.ram.contains(at, 64) {
                 break;
             }
-            self.ram.read(at, &mut cmd);
+            self.shared.ram.read(at, &mut cmd);
             self.sqs[sqid].head = (sq.head + 1) % sq.size;
             // An asynchronous event request completes when something happens to the drive, which here is never.
             // Answering it anyway makes the driver ask again, endlessly.
             if sqid == 0 && cmd[0] == 0x0c {
                 continue;
             }
-            let (sct, sc, dw0) = if sqid == 0 { self.admin(&cmd) } else { self.io(&cmd) };
             let cid = u16::from_le_bytes([cmd[2], cmd[3]]);
-            self.complete(sqid, cid, dw0, sct, sc);
+            if sqid == 0 {
+                // The queues are the controller's own, so its commands are carried out on the spot.
+                let (sct, sc, dw0) = self.admin(&cmd);
+                let answer = Answer { cqid: sq.cqid as usize, sqid, sq_head: self.sqs[sqid].head, cid, dw0, sct, sc };
+                self.shared.comp.lock().unwrap().complete(&self.shared.ram, &answer);
+                continue;
+            }
+            let (cqid, sq_head) = (sq.cqid as usize, self.sqs[sqid].head);
+            // The last of what the doorbell announced, and an easy one: it is done here.
+            if self.sqs[sqid].head == self.sqs[sqid].tail && self.shared.inline(&cmd) {
+                let (sct, sc, dw0) = self.shared.execute(&cmd, &mut self.scratch);
+                let answer = Answer { cqid, sqid, sq_head, cid, dw0, sct, sc };
+                self.shared.comp.lock().unwrap().complete(&self.shared.ram, &answer);
+                continue;
+            }
+            if let Err(job) = self.shared.submit(Job { seq: 0, sqid, cqid, sq_head, cmd }) {
+                // Not a thread to be had: it is done here.
+                self.shared.carry_out(job, &mut Vec::new());
+            }
         }
-        self.update_irq();
+        self.shared.comp.lock().unwrap().update_irq();
     }
 
     fn dw(cmd: &[u8; 64], i: usize) -> u32 {
@@ -346,6 +637,8 @@ impl Nvme {
                 if q == 0 || q >= MAX_QUEUES || !self.sqs[q].active {
                     return (SC_INVALID_QID.0, SC_INVALID_QID.1, 0);
                 }
+                // What it was given is carried out first, so that no answer is left for a queue made again.
+                self.shared.drain();
                 self.sqs[q] = Sq::default();
                 (0, SC_OK, 0)
             }
@@ -356,7 +649,7 @@ impl Nvme {
                 if q == 0 || q >= MAX_QUEUES || self.sqs[q].active {
                     return (SC_INVALID_QID.0, SC_INVALID_QID.1, 0);
                 }
-                if cqid == 0 || cqid >= MAX_QUEUES || !self.cqs[cqid].active {
+                if cqid == 0 || cqid >= MAX_QUEUES || !self.shared.comp.lock().unwrap().cqs[cqid].active {
                     return (1, 0x00, 0); // completion queue invalid
                 }
                 if !(2..=1024).contains(&qsize) {
@@ -367,16 +660,18 @@ impl Nvme {
             }
             0x04 => {
                 let q = (cdw10 & 0xffff) as usize;
-                if q == 0 || q >= MAX_QUEUES || !self.cqs[q].active {
+                let mut comp = self.shared.comp.lock().unwrap();
+                if q == 0 || q >= MAX_QUEUES || !comp.cqs[q].active {
                     return (SC_INVALID_QID.0, SC_INVALID_QID.1, 0);
                 }
-                self.cqs[q] = Cq::default();
+                comp.cqs[q] = Cq::default();
                 (0, SC_OK, 0)
             }
             0x05 => {
                 // create I/O CQ
                 let (q, qsize) = ((cdw10 & 0xffff) as usize, (cdw10 >> 16) + 1);
-                if q == 0 || q >= MAX_QUEUES || self.cqs[q].active {
+                let mut comp = self.shared.comp.lock().unwrap();
+                if q == 0 || q >= MAX_QUEUES || comp.cqs[q].active {
                     return (SC_INVALID_QID.0, SC_INVALID_QID.1, 0);
                 }
                 if !(2..=1024).contains(&qsize) {
@@ -386,7 +681,7 @@ impl Nvme {
                 if vector as usize >= MAX_QUEUES {
                     return (1, 0x08, 0); // invalid interrupt vector
                 }
-                self.cqs[q] = Cq { base: prp1, size: qsize, head: 0, tail: 0, phase: true, ien, vector, active: true };
+                comp.cqs[q] = Cq { base: prp1, size: qsize, head: 0, tail: 0, phase: true, ien, vector, active: true };
                 (0, SC_OK, 0)
             }
             0x06 => {
@@ -444,43 +739,6 @@ impl Nvme {
         }
     }
 
-    fn io(&mut self, cmd: &[u8; 64]) -> (u16, u16, u32) {
-        match cmd[0] {
-            0x00 => (0, if self.disk.flush().is_ok() { SC_OK } else { SC_INTERNAL }, 0), // flush
-            op @ (0x01 | 0x02) => {
-                let slba = Self::qw(cmd, 10);
-                let nlb = (Self::dw(cmd, 12) & 0xffff) as u64 + 1;
-                if Self::dw(cmd, 1) != 1 || slba.checked_add(nlb).is_none_or(|end| end > self.blocks) {
-                    return (0, SC_LBA_RANGE, 0);
-                }
-                let len = (nlb * LBA) as usize;
-                // The most the controller said it would take in one command, which is all that is made room for.
-                if len > MAX_TRANSFER {
-                    return (0, SC_INVALID_FIELD, 0);
-                }
-                let (prp1, prp2) = (Self::qw(cmd, 6), Self::qw(cmd, 8));
-                if op == 0x02 {
-                    let mut buf = vec![0u8; len];
-                    if self.disk.read(&mut buf, slba * LBA).is_err() || !self.copy_to_guest(prp1, prp2, &buf) {
-                        return (0, 0x04, 0); // data transfer error
-                    }
-                } else {
-                    let Some(buf) = self.copy_from_guest(prp1, prp2, len) else { return (0, 0x04, 0) };
-                    if self.disk.write(&buf, slba * LBA).is_err() {
-                        return (0, 0x04, 0);
-                    }
-                    // Force Unit Access: this write itself is to be on the drive, as a journal's commit record is.
-                    if Self::dw(cmd, 12) & FUA != 0 && self.disk.flush().is_err() {
-                        return (0, SC_INTERNAL, 0);
-                    }
-                }
-                (0, SC_OK, 0)
-            }
-            0x09 => self.manage_dataset(cmd),
-            _ => (0, SC_INVALID_OPCODE, 0),
-        }
-    }
-
     fn pad(s: &str, n: usize) -> Vec<u8> {
         let mut v = s.as_bytes().to_vec();
         v.resize(n, b' ');
@@ -526,7 +784,8 @@ impl Nvme {
 
 impl PciFunction for Nvme {
     fn power_down(&mut self) {
-        if let Err(e) = self.disk.flush() {
+        self.shared.drain();
+        if let Err(e) = self.shared.flush_disk() {
             eprintln!("nvme: cannot write the disk out: {e}");
         }
     }
@@ -536,11 +795,11 @@ impl PciFunction for Nvme {
     }
 
     fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {
-        if (MSIX_TABLE..MSIX_TABLE + self.msix.table_size()).contains(&off) {
-            return self.msix.read(off - MSIX_TABLE, size);
+        if (MSIX_TABLE..MSIX_TABLE + MAX_QUEUES as u64 * 16).contains(&off) {
+            return self.shared.comp.lock().unwrap().msix.read(off - MSIX_TABLE, size);
         }
         if off == MSIX_PENDING {
-            return self.msix.pending();
+            return self.shared.comp.lock().unwrap().msix.pending();
         }
         let cap: u64 = 1023 // MQES
             | 1 << 16 // CQR
@@ -549,7 +808,7 @@ impl PciFunction for Nvme {
         let (reg, base): (u64, u64) = match off {
             0x00..=0x07 => (cap, 0x00),
             0x08..=0x0b => (0x0001_0400, 0x08),
-            0x0c..=0x13 => (self.intms as u64, off & !3),
+            0x0c..=0x13 => (self.shared.comp.lock().unwrap().intms as u64, off & !3),
             0x14..=0x17 => (self.cc as u64, 0x14),
             0x1c..=0x1f => (self.csts as u64, 0x1c),
             0x24..=0x27 => (self.aqa as u64, 0x24),
@@ -565,11 +824,19 @@ impl PciFunction for Nvme {
         }
     }
 
-    // Commands are carried out as their doorbells are written, so none is ever half done.
+    // The threads that carry commands out are stopped, once they have answered what they hold: nothing writes to
+    // guest memory or raises an interrupt after this.
+    fn freeze(&mut self) {
+        self.shared.drain();
+    }
+
+    // Commands are answered before the machine is saved, so none is ever half done.
     fn save(&mut self, w: &mut Writer) -> Result<(), String> {
-        self.disk.flush().map_err(|e| format!("cannot write the disk out: {e}"))?;
+        self.shared.drain();
+        self.shared.flush_disk().map_err(|e| format!("cannot write the disk out: {e}"))?;
+        let comp = self.shared.comp.lock().unwrap();
         w.u64(self.blocks);
-        for v in [self.cc, self.csts, self.aqa, self.intms] {
+        for v in [self.cc, self.csts, self.aqa, comp.intms] {
             w.u32(v);
         }
         w.u64(self.asq);
@@ -580,7 +847,7 @@ impl PciFunction for Nvme {
             w.u16(sq.cqid);
             w.bool(sq.active);
         }
-        for cq in &self.cqs {
+        for cq in &comp.cqs {
             w.u64(cq.base);
             [cq.size, cq.head, cq.tail].iter().for_each(|&v| w.u32(v));
             w.bool(cq.phase);
@@ -588,9 +855,9 @@ impl PciFunction for Nvme {
             w.u16(cq.vector);
             w.bool(cq.active);
         }
-        w.u16(self.posted);
-        w.bool(self.line.level());
-        self.msix.save(w);
+        w.u16(comp.posted);
+        w.bool(comp.line.level());
+        comp.msix.save(w);
         Ok(())
     }
 
@@ -598,7 +865,8 @@ impl PciFunction for Nvme {
         if r.u64()? != self.blocks {
             return Err("the machine was suspended with another disk".into());
         }
-        for v in [&mut self.cc, &mut self.csts, &mut self.aqa, &mut self.intms] {
+        let mut comp = self.shared.comp.lock().unwrap();
+        for v in [&mut self.cc, &mut self.csts, &mut self.aqa, &mut comp.intms] {
             *v = r.u32()?;
         }
         self.asq = r.u64()?;
@@ -609,7 +877,7 @@ impl PciFunction for Nvme {
             sq.cqid = r.u16()?;
             sq.active = r.bool()?;
         }
-        for cq in &mut self.cqs {
+        for cq in &mut comp.cqs {
             cq.base = r.u64()?;
             (cq.size, cq.head, cq.tail) = (r.u32()?, r.u32()?, r.u32()?);
             (cq.phase, cq.ien) = (r.bool()?, r.bool()?);
@@ -626,33 +894,39 @@ impl PciFunction for Nvme {
             !active || ((1..=MAX_QUEUE_ENTRIES).contains(&size) && head < size && tail < size)
         };
         if self.sqs.iter().any(|q| !sound(q.active, q.size, q.head, q.tail))
-            || self.cqs.iter().any(|q| !sound(q.active, q.size, q.head, q.tail))
+            || comp.cqs.iter().any(|q| !sound(q.active, q.size, q.head, q.tail))
         {
             return Err(damaged());
         }
-        self.posted = r.u16()?;
-        self.line.restore(r.bool()?);
-        self.msix.restore(r)
+        comp.posted = r.u16()?;
+        comp.line.restore(r.bool()?);
+        comp.msix.restore(r)
     }
 
     fn config_written(&mut self) {
-        self.msix.flush(self.cfg.msix_state());
-        self.update_irq();
+        let state = self.cfg.msix_state();
+        let mut comp = self.shared.comp.lock().unwrap();
+        comp.msix_state = state;
+        comp.msix.flush(state);
+        comp.update_irq();
     }
 
     fn bar_write(&mut self, _bar: usize, off: u64, size: usize, val: u64) {
-        if (MSIX_TABLE..MSIX_TABLE + self.msix.table_size()).contains(&off) {
-            return self.msix.write(off - MSIX_TABLE, size, val, self.cfg.msix_state());
+        if (MSIX_TABLE..MSIX_TABLE + MAX_QUEUES as u64 * 16).contains(&off) {
+            let state = self.cfg.msix_state();
+            return self.shared.comp.lock().unwrap().msix.write(off - MSIX_TABLE, size, val, state);
         }
         match off {
             0x0c => {
-                self.intms |= val as u32;
-                self.update_irq(); // a masked interrupt must drop the line, or its handler is re-entered forever
+                let mut comp = self.shared.comp.lock().unwrap();
+                comp.intms |= val as u32;
+                comp.update_irq(); // a masked interrupt must drop the line, or its handler is re-entered forever
             }
             0x10 => {
-                self.intms &= !(val as u32);
-                self.line.unmasked();
-                self.update_irq();
+                let mut comp = self.shared.comp.lock().unwrap();
+                comp.intms &= !(val as u32);
+                comp.line.unmasked();
+                comp.update_irq();
             }
             0x14 => {
                 let was_en = self.cc & 1 != 0;
@@ -664,7 +938,8 @@ impl PciFunction for Nvme {
                 }
                 // CC.SHN: shutdown notification. Make the data durable, then report CSTS.SHST = complete.
                 if self.cc & CC_SHN != 0 {
-                    if let Err(e) = self.disk.flush() {
+                    self.shared.drain();
+                    if let Err(e) = self.shared.flush_disk() {
                         eprintln!("notvm: cannot write the disk out: {e}");
                     }
                     self.csts |= CSTS_SHST_COMPLETE;
@@ -695,9 +970,10 @@ impl PciFunction for Nvme {
                 }
                 let v = val as u32 & 0xffff;
                 if is_cq {
-                    if self.cqs[q].active && v < self.cqs[q].size {
-                        self.cqs[q].head = v;
-                        self.update_irq();
+                    let mut comp = self.shared.comp.lock().unwrap();
+                    if comp.cqs[q].active && v < comp.cqs[q].size {
+                        comp.cqs[q].head = v;
+                        comp.update_irq();
                     }
                 } else if self.sqs[q].active && v < self.sqs[q].size {
                     self.sqs[q].tail = v;
@@ -726,12 +1002,10 @@ mod tests {
     }
 
     use super::*;
-    use std::fs::File;
     use std::os::unix::fs::FileExt;
 
     fn sync(n: &Nvme) {
-        let Image::Raw(file) = &n.disk else { unreachable!() };
-        file.sync_all().unwrap();
+        n.shared.raw.as_ref().unwrap().sync_all().unwrap();
     }
 
     #[test]
@@ -742,7 +1016,7 @@ mod tests {
         disk.write_all_at(&vec![0xab; 1 << 20], 0).unwrap();
         disk.sync_all().unwrap();
         let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
-        let mut n = Nvme::new(ram.clone(), disk, 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
+        let n = Nvme::new(ram.clone(), disk, 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
         let used = || std::fs::metadata(&path).unwrap().blocks();
         let before = used();
         // One range: 1024 blocks from block 512, listed at the start of guest memory.
@@ -759,7 +1033,7 @@ mod tests {
         sync(&n);
         assert!(used() < before);
         let mut back = vec![0u8; 1 << 20];
-        n.disk.read(&mut back, 0).unwrap();
+        n.shared.read_disk(&mut back, 0).unwrap();
         assert!(back[..256 << 10].iter().all(|&b| b == 0xab));
         assert!(back[256 << 10..768 << 10].iter().all(|&b| b == 0));
         assert!(back[768 << 10..].iter().all(|&b| b == 0xab));
@@ -811,8 +1085,8 @@ mod tests {
         assert!(saved(&|n| n.sqs[1] = queue(8, 0, u32::MAX)).is_err());
         assert!(saved(&|n| n.sqs[1] = queue(MAX_QUEUE_ENTRIES + 1, 0, 0)).is_err());
         let cq = |size, head, tail| Cq { size, head, tail, active: true, ..Cq::default() };
-        assert!(saved(&|n| n.cqs[1] = cq(4, 4, 0)).is_err());
-        assert!(saved(&|n| n.cqs[1] = cq(0, 0, 1)).is_err());
+        assert!(saved(&|n| n.shared.comp.lock().unwrap().cqs[1] = cq(4, 4, 0)).is_err());
+        assert!(saved(&|n| n.shared.comp.lock().unwrap().cqs[1] = cq(0, 0, 1)).is_err());
         // A queue not in use may hold anything: it is made again before it is.
         assert!(saved(&|n| n.sqs[2] = Sq { size: 0, head: 9, tail: 9, ..Sq::default() }).is_ok());
     }
@@ -822,7 +1096,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("notvm-nvme-flush-{}", std::process::id()));
         let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
         let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
-        let mut n = Nvme::new(ram, disk, 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
+        let n = Nvme::new(ram, disk, 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(n.identify_ctrl()[525], 1);
         let mut cmd = [0u8; 64];
@@ -840,7 +1114,7 @@ mod tests {
         let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
         let mut n = Nvme::new(ram, open(), 40, |_, _| (), "model", "serial", 1 << 20).unwrap();
         // Written and not flushed by the guest: where it lies is known only in memory.
-        n.disk.write(&[7; 512], 0).unwrap();
+        n.shared.write_disk(&[7; 512], 0).unwrap();
         PciFunction::power_down(&mut n);
         let mut back = [0; 512];
         // Read by another, while this one is still open: as after the process has been ended.
@@ -876,8 +1150,8 @@ mod tests {
         n.bar_write(0, 0x14, 4, 1);
         ram.write(0x4000_0000, &[0x0c]); // asynchronous event request; nothing ever happens to this drive
         n.bar_write(0, 0x1000, 4, 1);
-        assert_eq!(n.cqs[0].tail, 0);
-        assert!(!n.line.level());
+        assert_eq!(n.shared.comp.lock().unwrap().cqs[0].tail, 0);
+        assert!(!n.shared.comp.lock().unwrap().line.level());
     }
 
     #[test]
@@ -892,11 +1166,11 @@ mod tests {
         n.bar_write(0, 0x30, 8, 0x4000_1000);
         n.bar_write(0, 0x14, 4, 1);
         n.bar_write(0, 0x1000, 4, 1); // one admin command, so one completion waits
-        assert!(n.line.level());
+        assert!(n.shared.comp.lock().unwrap().line.level());
         n.bar_write(0, 0x0c, 4, 1); // an interrupt handler masks before it deals with the queue
-        assert!(!n.line.level());
+        assert!(!n.shared.comp.lock().unwrap().line.level());
         n.bar_write(0, 0x10, 4, 1);
-        assert!(n.line.level());
+        assert!(n.shared.comp.lock().unwrap().line.level());
     }
 
     #[test]
@@ -925,9 +1199,317 @@ mod tests {
         n.bar_write(0, 0x14, 4, 1);
         n.bar_write(0, 0x1000, 4, 1);
         assert_eq!(*sent.lock().unwrap(), [(0x2_0400_0040, 128)]);
-        assert!(!n.line.level());
+        assert!(!n.shared.comp.lock().unwrap().line.level());
         n.bar_write(0, 0x1004, 4, 1); // the driver takes the completion: nothing more to say
         assert_eq!(sent.lock().unwrap().len(), 1);
+    }
+
+    // ---- the threads that carry commands out ----
+
+    const BASE: u64 = 0x4000_0000;
+    /// Where a rig's queues are: 256 entries each, at these places in its memory.
+    const IO_SQ: [u64; 3] = [0, BASE + 0x1_0000, BASE + 0x1_8000];
+    const IO_CQ: [u64; 3] = [0, BASE + 0x1_4000, BASE + 0x1_c000];
+    const DATA: u64 = BASE + 0x2_0000;
+
+    /// A controller with a guest's memory, as a driver sets it up: the admin queues, and two I/O queue pairs.
+    struct Rig {
+        n: Nvme,
+        ram: Arc<GuestRam>,
+        sent: Arc<Mutex<Vec<(u64, u32)>>>,
+        admin_tail: u32,
+        tails: [u32; 3],
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            let disk = tempfile();
+            let ram = Arc::new(GuestRam::new(BASE, 2 << 20));
+            let sent = Arc::new(Mutex::new(Vec::new()));
+            let log = sent.clone();
+            let n = Nvme::new(ram.clone(), disk, 40, move |a, d| log.lock().unwrap().push((a, d)), "m", "s", 4 << 20)
+                .unwrap();
+            let mut rig = Rig { n, ram, sent, admin_tail: 0, tails: [0; 3] };
+            // MSI-X on, and a message for each of the three vectors.
+            let mut cap = rig.n.cfg.read(0x34, 1) as usize;
+            while rig.n.cfg.read(cap, 1) != 0x11 {
+                cap = rig.n.cfg.read(cap + 1, 1) as usize;
+            }
+            rig.n.cfg.write(cap + 2, 2, 0x8000);
+            rig.n.config_written();
+            for v in 0..3u64 {
+                rig.n.bar_write(0, MSIX_TABLE + v * 16, 8, 0x2_0400_0000 + v * 4);
+                rig.n.bar_write(0, MSIX_TABLE + v * 16 + 8, 4, 100 + v);
+                rig.n.bar_write(0, MSIX_TABLE + v * 16 + 12, 4, 0);
+            }
+            rig.n.bar_write(0, 0x24, 4, 0x000f_000f);
+            rig.n.bar_write(0, 0x28, 8, BASE);
+            rig.n.bar_write(0, 0x30, 8, BASE + 0x1000);
+            rig.n.bar_write(0, 0x14, 4, 1);
+            for q in 1..=2u32 {
+                rig.admin(0x05, q | 255 << 16, 3 | q << 16, IO_CQ[q as usize]); // CQ: interrupts on, vector q
+                rig.admin(0x01, q | 255 << 16, 1 | q << 16, IO_SQ[q as usize]); // SQ, answered by the CQ of its number
+            }
+            rig
+        }
+
+        fn admin(&mut self, op: u8, cdw10: u32, cdw11: u32, prp1: u64) {
+            let mut cmd = [0u8; 64];
+            cmd[0] = op;
+            cmd[24..32].copy_from_slice(&prp1.to_le_bytes());
+            cmd[40..44].copy_from_slice(&cdw10.to_le_bytes());
+            cmd[44..48].copy_from_slice(&cdw11.to_le_bytes());
+            self.ram.write(BASE + self.admin_tail as u64 * 64, &cmd);
+            self.admin_tail = (self.admin_tail + 1) % 16;
+            self.n.bar_write(0, 0x1000, 4, self.admin_tail as u64);
+            let (sct_sc, _) = self.completion(0, 0);
+            assert_eq!(sct_sc, 0, "admin command {op:#x}");
+        }
+
+        /// The command put into the next place of I/O queue `q`; its doorbell is for `ring`.
+        #[allow(clippy::too_many_arguments)]
+        fn put(&mut self, q: usize, op: u8, cid: u16, lba: u64, blocks: u32, flags: u32, data: u64) {
+            let mut cmd = [0u8; 64];
+            cmd[0] = op;
+            cmd[2..4].copy_from_slice(&cid.to_le_bytes());
+            cmd[4] = 1;
+            cmd[24..32].copy_from_slice(&data.to_le_bytes());
+            cmd[40..48].copy_from_slice(&lba.to_le_bytes());
+            cmd[48..52].copy_from_slice(&((blocks - 1) | flags).to_le_bytes());
+            self.ram.write(IO_SQ[q] + self.tails[q] as u64 * 64, &cmd);
+            self.tails[q] = (self.tails[q] + 1) % 256;
+        }
+
+        fn ring(&mut self, q: usize) {
+            self.n.bar_write(0, 0x1000 + q as u64 * 8, 4, self.tails[q] as u64);
+        }
+
+        /// Entry `i` of completion queue `q` (the admin queue is 0): its command's number and its status, and the
+        /// submission queue head it carries. `None` while it has not been written.
+        fn entry(&self, q: usize, i: u64) -> Option<(u16, u16, u32)> {
+            let at = if q == 0 { BASE + 0x1000 } else { IO_CQ[q] } + i * 16;
+            let mut e = [0u8; 16];
+            self.ram.read(at, &mut e);
+            let dw3 = u32::from_le_bytes(e[12..16].try_into().unwrap());
+            // The first lap round the queue is told by a phase of one.
+            (dw3 >> 16 & 1 == 1)
+                .then(|| (dw3 as u16, (dw3 >> 17) as u16, u32::from_le_bytes(e[8..12].try_into().unwrap())))
+        }
+
+        fn completion(&mut self, q: usize, i: u64) -> (u16, u32) {
+            let (_, status, dw2) = self.entry(q, i).expect("the admin command is answered on the spot");
+            (status, dw2)
+        }
+
+        /// Wait for the threads, and give back the command numbers answered on `q`, in the order they were.
+        fn answered(&mut self, q: usize) -> Vec<(u16, u16)> {
+            self.n.shared.drain();
+            (0..256).map_while(|i| self.entry(q, i)).map(|(cid, status, _)| (cid, status)).collect()
+        }
+    }
+
+    fn tempfile() -> File {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "notvm-nvme-io-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let file = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        file
+    }
+
+    #[test]
+    fn what_many_queues_ask_for_at_once_is_all_answered_and_all_done() {
+        let mut rig = Rig::new();
+        // 100 writes of one block each, half on each queue, a block of its own and its own pattern, in one batch each.
+        for i in 0..100u64 {
+            let q = 1 + (i % 2) as usize;
+            rig.ram.write(DATA + i * 512, &[i as u8 + 1; 512]);
+            rig.put(q, 0x01, i as u16, i, 1, 0, DATA + i * 512);
+        }
+        rig.ring(1);
+        rig.ring(2);
+        for q in 1..=2 {
+            let mut cids: Vec<u16> = rig
+                .answered(q)
+                .iter()
+                .map(|&(cid, status)| {
+                    assert_eq!(status, 0);
+                    cid
+                })
+                .collect();
+            assert_eq!(cids.len(), 50);
+            cids.sort();
+            assert_eq!(cids, (0..100).filter(|c| c % 2 == q as u16 - 1).collect::<Vec<u16>>());
+        }
+        // Now all of it back, through the same queues, to other places.
+        for i in 0..100u64 {
+            let q = 1 + (i % 2) as usize;
+            rig.put(q, 0x02, 1000 + i as u16, i, 1, 0, DATA + 0x2_0000 + i * 512);
+        }
+        rig.ring(1);
+        rig.ring(2);
+        for q in 1..=2 {
+            let done = rig.answered(q);
+            assert_eq!(done.len(), 100);
+            assert!(done[50..].iter().all(|&(cid, status)| cid >= 1000 && status == 0));
+        }
+        for i in 0..100u64 {
+            let mut block = [0u8; 512];
+            rig.ram.read(DATA + 0x2_0000 + i * 512, &mut block);
+            assert_eq!(block, [i as u8 + 1; 512], "block {i}");
+        }
+        // Each completion queue was announced to, by the message of its own vector.
+        let sent = rig.sent.lock().unwrap();
+        for v in 1..=2u64 {
+            assert!(sent.contains(&(0x2_0400_0000 + v * 4, 100 + v as u32)), "vector {v}");
+        }
+    }
+
+    #[test]
+    fn a_flush_is_answered_after_what_was_sent_before_it() {
+        let mut rig = Rig::new();
+        for i in 0..40u64 {
+            rig.ram.write(DATA + i * 512, &[7; 512]);
+            rig.put(1, 0x01, i as u16, i, 1, 0, DATA + i * 512);
+        }
+        rig.put(1, 0x00, 777, 0, 1, 0, 0);
+        // Writes after the flush, which it does not wait for.
+        for i in 40..60u64 {
+            rig.ram.write(DATA + i * 512, &[8; 512]);
+            rig.put(1, 0x01, i as u16, i, 1, 0, DATA + i * 512);
+        }
+        rig.ring(1);
+        let done = rig.answered(1);
+        assert_eq!(done.len(), 61);
+        let at = done.iter().position(|&(cid, _)| cid == 777).unwrap();
+        assert!((0..40).all(|c| done[..at].iter().any(|&(cid, _)| cid == c)), "a write was answered after the flush");
+        assert!(done.iter().all(|&(_, status)| status == 0));
+    }
+
+    #[test]
+    fn forced_unit_access_writes_are_answered_and_on_the_disk() {
+        let mut rig = Rig::new();
+        for i in 0..20u64 {
+            rig.ram.write(DATA + i * 512, &[9; 512]);
+            rig.put(1, 0x01, i as u16, 100 + i, 1, FUA, DATA + i * 512);
+        }
+        rig.ring(1);
+        assert_eq!(rig.answered(1).len(), 20);
+        let mut block = [0u8; 512];
+        rig.n.shared.read_disk(&mut block, 119 * 512).unwrap();
+        assert_eq!(block, [9; 512]);
+    }
+
+    #[test]
+    fn freezing_waits_for_what_is_under_way() {
+        let mut rig = Rig::new();
+        for i in 0..200u64 {
+            rig.put(1, 0x01, i as u16, i, 8, 0, DATA);
+        }
+        rig.ring(1);
+        PciFunction::freeze(&mut rig.n);
+        // Without waiting for anything else: nothing is left to arrive.
+        assert!((0..200).all(|i| rig.entry(1, i).is_some()));
+        assert!(rig.n.shared.work.lock().unwrap().open.is_empty());
+    }
+
+    #[test]
+    fn saving_waits_for_what_is_under_way_and_the_copy_carries_on() {
+        let mut rig = Rig::new();
+        for i in 0..100u64 {
+            rig.put(2, 0x01, i as u16, i, 8, 0, DATA);
+        }
+        rig.ring(2);
+        let mut w = Writer::default();
+        PciFunction::save(&mut rig.n, &mut w).unwrap();
+        assert!((0..100).all(|i| rig.entry(2, i).is_some()));
+        // A copy of the controller on the same memory: the driver takes the completions, and asks for more.
+        let mut copy = Nvme::new(rig.ram.clone(), tempfile(), 40, |_, _| (), "m", "s", 4 << 20).unwrap();
+        PciFunction::restore(&mut copy, &mut Reader::new(&w.0)).unwrap();
+        assert_eq!(copy.shared.comp.lock().unwrap().cqs[2].tail, 100);
+        assert_eq!(copy.sqs[2].head, 100);
+        copy.bar_write(0, 0x1000 + 2 * 8 + 4, 4, 100);
+        rig.put(2, 0x02, 5000, 0, 8, 0, DATA + 0x4_0000);
+        copy.bar_write(0, 0x1000 + 2 * 8, 4, 101);
+        copy.shared.drain();
+        assert_eq!(rig.entry(2, 100).map(|(cid, status, _)| (cid, status)), Some((5000, 0)));
+    }
+
+    #[test]
+    fn a_reset_waits_for_what_is_under_way_and_leaves_nothing_to_arrive_later() {
+        let mut rig = Rig::new();
+        for i in 0..200u64 {
+            rig.put(1, 0x02, i as u16, i, 16, 0, DATA);
+        }
+        rig.ring(1);
+        rig.n.bar_write(0, 0x14, 4, 0);
+        assert!(rig.n.shared.work.lock().unwrap().open.is_empty());
+        assert!(rig.n.shared.comp.lock().unwrap().cqs.iter().all(|q| !q.active));
+        assert!(rig.n.sqs.iter().all(|q| !q.active));
+        // Enabled again, the controller starts afresh: the queues are the guest's to make.
+        let at = (0..256).filter_map(|i| rig.entry(1, i)).count();
+        rig.n.bar_write(0, 0x14, 4, 1);
+        rig.n.shared.drain();
+        assert_eq!((0..256).filter_map(|i| rig.entry(1, i)).count(), at);
+    }
+
+    #[test]
+    fn deleting_a_queue_waits_for_the_commands_it_was_given() {
+        let mut rig = Rig::new();
+        for i in 0..100u64 {
+            rig.put(2, 0x01, i as u16, i, 8, 0, DATA);
+        }
+        rig.ring(2);
+        rig.admin(0x00, 2, 0, 0);
+        assert!(rig.n.shared.work.lock().unwrap().open.is_empty());
+        assert_eq!((0..256).filter_map(|i| rig.entry(2, i)).count(), 100);
+    }
+
+    #[test]
+    fn the_threads_end_with_the_controller_once_what_they_hold_is_done() {
+        let mut rig = Rig::new();
+        for i in 0..100u64 {
+            rig.put(1, 0x01, i as u16, i, 8, 0, DATA);
+        }
+        rig.ring(1);
+        let shared = rig.n.shared.clone();
+        let ram = rig.ram.clone();
+        drop(rig);
+        // Only this and the memory are left holding the controller once the last thread has gone.
+        let end = Instant::now() + std::time::Duration::from_secs(10);
+        while Arc::strong_count(&shared) > 1 && Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(Arc::strong_count(&shared), 1, "a thread is still there");
+        assert!(shared.work.lock().unwrap().open.is_empty());
+        drop(ram);
+    }
+
+    #[test]
+    fn a_command_is_done_on_the_spot_only_if_it_is_small_and_the_disk_quick_and_nothing_is_ahead_of_it() {
+        let rig = Rig::new();
+        let command = |op: u8, blocks: u32, flags: u32| {
+            let mut cmd = [0u8; 64];
+            cmd[0] = op;
+            cmd[48..52].copy_from_slice(&((blocks - 1) | flags).to_le_bytes());
+            cmd
+        };
+        let shared = &rig.n.shared;
+        assert!(shared.inline(&command(0x02, 8, 0)));
+        assert!(shared.inline(&command(0x01, 32, 0)));
+        assert!(!shared.inline(&command(0x02, 33, 0)), "too large");
+        assert!(!shared.inline(&command(0x01, 8, FUA)), "waits for the drive");
+        assert!(!shared.inline(&command(0x00, 1, 0)), "a flush");
+        assert!(!shared.inline(&command(0x09, 1, 0)));
+        shared.recent.store(INLINE_NS + 1, Ordering::Relaxed);
+        assert!(!shared.inline(&command(0x02, 8, 0)), "the disk has been slow");
+        shared.recent.store(0, Ordering::Relaxed);
+        shared.work.lock().unwrap().open.insert(0);
+        assert!(!shared.inline(&command(0x02, 8, 0)), "something is ahead of it");
+        shared.work.lock().unwrap().open.clear();
     }
 
     #[test]
@@ -1023,7 +1605,7 @@ mod tests {
                     }
                 };
                 let some_sq = active(&n.sqs.map(|q| q.active));
-                let some_cq = active(&n.cqs.map(|q| q.active));
+                let some_cq = active(&n.shared.comp.lock().unwrap().cqs.map(|q| q.active));
                 let q = match rng.below(6) {
                     0 | 1 => 0,
                     2 => 1 + rng.below(MAX_QUEUES as u64) as usize,
@@ -1091,6 +1673,7 @@ mod tests {
                 if rng.below(64) == 0 {
                     n.bar_write(0, rng.below(0x40) & !3, 4, rng.value());
                 }
+                n.shared.drain();
             }
         }
         std::fs::remove_file(&path).unwrap();

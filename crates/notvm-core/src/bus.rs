@@ -1,7 +1,8 @@
 //! MMIO bus: routes guest physical accesses to device models.
 use crate::state::{damaged, Reader, Writer};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What a device says when it has no way to be saved.
 pub const UNSAVED: &str = "a device of this machine cannot be saved yet";
@@ -30,18 +31,50 @@ pub trait Device: Send {
 
 pub type SharedDevice = Arc<Mutex<dyn Device>>;
 
+/// What the processors spent on one device's registers (counted only with `--timings`).
+#[derive(Default)]
+struct Spent {
+    accesses: AtomicU64,
+    /// Waiting for the device's lock, because another processor or thread had it.
+    waiting: AtomicU64,
+    /// Inside the device's own code.
+    inside: AtomicU64,
+}
+
 #[derive(Default)]
 pub struct Bus {
     devices: Vec<(u64, u64, SharedDevice)>,
+    spent: Vec<Spent>,
 }
 
 impl Bus {
     pub fn add(&mut self, base: u64, size: u64, dev: SharedDevice) {
         self.devices.push((base, size, dev));
+        self.spent.push(Spent::default());
     }
 
-    fn find(&self, addr: u64) -> Option<(u64, &SharedDevice)> {
-        self.devices.iter().find(|(b, s, _)| addr >= *b && addr < b + s).map(|(b, _, d)| (addr - b, d))
+    /// For each device, by address: register accesses, and the nanoseconds spent waiting for it and in it.
+    pub fn spent(&self) -> Vec<(u64, u64, u64, u64)> {
+        let load = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        let rows = self.devices.iter().zip(&self.spent);
+        rows.map(|((base, ..), s)| (*base, load(&s.accesses), load(&s.waiting), load(&s.inside))).collect()
+    }
+
+    /// Run `work` on the device at `addr` under its lock, and count the time if `--timings` asked for it.
+    fn with<R>(&self, addr: u64, work: impl FnOnce(&mut dyn Device, u64) -> R) -> Option<R> {
+        let at = self.devices.iter().position(|(b, s, _)| addr >= *b && addr < b + s)?;
+        let (base, _, device) = &self.devices[at];
+        if !crate::timing::enabled() {
+            return Some(work(&mut *device.lock().unwrap(), addr - base));
+        }
+        let (asked, spent) = (Instant::now(), &self.spent[at]);
+        let mut guard = device.lock().unwrap();
+        let (got, ns) = (Instant::now(), |a: Instant, b: Instant| b.duration_since(a).as_nanos() as u64);
+        let result = work(&mut *guard, addr - base);
+        spent.accesses.fetch_add(1, Ordering::Relaxed);
+        spent.waiting.fetch_add(ns(asked, got), Ordering::Relaxed);
+        spent.inside.fetch_add(ns(got, Instant::now()), Ordering::Relaxed);
+        Some(result)
     }
 
     pub fn freeze(&self) {
@@ -100,19 +133,11 @@ impl Bus {
     }
 
     pub fn read(&self, addr: u64, size: usize) -> Option<u64> {
-        let (off, d) = self.find(addr)?;
-        let v = d.lock().unwrap().read(off, size);
-        Some(v)
+        self.with(addr, |device, off| device.read(off, size))
     }
 
     pub fn write(&self, addr: u64, size: usize, value: u64) -> bool {
-        match self.find(addr) {
-            Some((off, d)) => {
-                d.lock().unwrap().write(off, size, value);
-                true
-            }
-            None => false,
-        }
+        self.with(addr, |device, off| device.write(off, size, value)).is_some()
     }
 }
 

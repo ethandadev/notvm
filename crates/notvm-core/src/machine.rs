@@ -339,6 +339,11 @@ impl Machine {
             eprintln!("[stats]   {name:<16} {}", self.exits[ec].load(Ordering::Relaxed));
         }
         eprintln!("[stats]   {:<16} {}", "other", self.exits[63].load(Ordering::Relaxed));
+        eprintln!("[stats] device registers (address, accesses, ms waiting for the device, ms inside it):");
+        for (base, accesses, waiting, inside) in self.bus.spent().into_iter().filter(|row| row.1 > 0) {
+            let ms = |ns: u64| ns as f64 / 1e6;
+            eprintln!("[stats]   {base:#12x} {accesses:>10} {:>10.1} {:>10.1}", ms(waiting), ms(inside));
+        }
     }
 
     fn vcpu_thread(self: Arc<Self>, idx: u32, start: Receiver<Start>, ready: Sender<()>) {

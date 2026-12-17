@@ -377,6 +377,15 @@ impl Image {
         }
     }
 
+    /// The file of a raw disk, which several threads can read and write at once (`pread`, `pwrite`). The other kinds
+    /// keep tables or cipher state, and take one thread at a time.
+    pub fn raw_file(&self) -> Option<&File> {
+        match self {
+            Image::Raw(file) => Some(file),
+            _ => None,
+        }
+    }
+
     /// Whether the disk can be larger than [`Image::size`] says: a raw file grows as it is written to.
     pub fn grows(&self) -> bool {
         matches!(self, Image::Raw(_))
