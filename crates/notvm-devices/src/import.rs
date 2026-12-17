@@ -838,6 +838,7 @@ impl Source for Foreign {
 
 #[cfg(test)]
 mod tests;
+mod zstd;
 
 #[cfg(test)]
 mod refusal_tests {
