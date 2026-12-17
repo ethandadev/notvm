@@ -409,6 +409,9 @@ final class Library {
         }
         machine.disk = disk.path
         machine.installer = installer?.path
+        // With the graphics adapter, OpenBSD goes on writing to the screen the firmware set up once that is no longer
+        // the one shown, and its installer is never seen.
+        if let installer, Machine.System.isOpenBSD(installer.lastPathComponent) { machine.graphics = false }
         machines.append(machine)
         save()
         return machine.id

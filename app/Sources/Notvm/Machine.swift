@@ -20,8 +20,16 @@ struct Machine: Identifiable, Codable, Equatable {
             if name.contains("windows") || name.wholeMatch(of: #/(.*[^a-z])?win[ _-]?(7|8|10|11)?([^a-z].*)?/#) != nil {
                 return .windows
             }
-            if ["bsd", "haiku", "reactos", "plan9", "illumos"].contains(where: name.contains) { return .custom }
+            if ["bsd", "haiku", "reactos", "plan9", "illumos"].contains(where: name.contains) || isOpenBSD(name) {
+                return .custom
+            }
             return .linux
+        }
+
+        /// Whether this is what OpenBSD calls its installer images, which name no system: `miniroot80.img`,
+        /// `install80.iso`.
+        static func isOpenBSD(_ name: String) -> Bool {
+            name.lowercased().wholeMatch(of: #/(miniroot|install)[0-9]{2}\.(img|iso)/#) != nil
         }
     }
 

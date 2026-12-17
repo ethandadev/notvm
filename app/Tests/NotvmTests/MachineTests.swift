@@ -55,6 +55,42 @@ private func arguments(_ machine: Machine) -> [String] {
         #expect(Machine.System.guess(from: name) == .linux, "\(name)")
     }
     #expect(Machine.System.guess(from: "FreeBSD-15.0-arm64") == .custom)
+    #expect(Machine.System.guess(from: "miniroot80.img") == .custom)
+    #expect(Machine.System.guess(from: "install80.iso") == .custom)
+}
+
+/// OpenBSD's installer is not seen on a machine with the graphics adapter.
+@MainActor @Test func anOpenBSDMachineIsMadeWithoutTheGraphicsAdapter() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    // A library of its own, so that nothing of the user's is read or started.
+    setenv("NOTVM_LIBRARY", folder.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    func graphics(with image: String) throws -> Bool {
+        let installer = folder.appendingPathComponent(image)
+        let id = try #require(library.create(name: image, system: .custom, gigabytes: 1, installer: installer))
+        return try #require(library.machines.first { $0.id == id }).graphics
+    }
+    #expect(try !graphics(with: "miniroot80.img"))
+    #expect(try graphics(with: "FreeBSD-15.2-RELEASE-arm64-aarch64-bootonly.iso"))
+}
+
+@Test func theBSDInstallersAreFoundAndHeldToTheirChecksums() throws {
+    let free = try #require(Installer.all.first { $0.name.hasPrefix("FreeBSD") })
+    let open = try #require(Installer.all.first { $0.name.hasPrefix("OpenBSD") })
+    let iso = "FreeBSD-15.2-RELEASE-arm64-aarch64-bootonly.iso"
+    let listing = """
+        <a href="\(iso).xz">x</a> <a href="\(iso)">x</a> <a href="FreeBSD-15.2-RC2-arm64-aarch64-bootonly.iso">x</a>
+        <a href="CHECKSUM.SHA256-FreeBSD-15.2-RELEASE-arm64-aarch64">x</a>
+        <a href="CHECKSUM.SHA256-FreeBSD-15.2-RELEASE-arm64-aarch64-RPI">x</a>
+        """
+    #expect(Installer.newest(in: listing, matching: free.pattern) == iso)
+    guard case .sha256(let sums) = free.sums else { throw CocoaError(.fileNoSuchFile) }
+    #expect(Installer.newest(in: listing, matching: sums) == "CHECKSUM.SHA256-FreeBSD-15.2-RELEASE-arm64-aarch64")
+    let files = #"<a href="SHA256">x</a> <a href="SHA256.sig">x</a> <a href="miniroot80.img">x</a>"#
+    #expect(Installer.newest(in: files, matching: open.pattern) == "miniroot80.img")
+    let hash = String(repeating: "a", count: 64)
+    #expect(Installer.checksum(of: "miniroot80.img", in: "SHA256 (miniroot80.img) = \(hash)\n") == hash)
 }
 
 @Test func onlyLinuxAndCustomMachinesReturnMemory() {

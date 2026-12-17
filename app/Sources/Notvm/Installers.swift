@@ -70,6 +70,13 @@ struct Installer: Identifiable, Equatable, Sendable {
                       The Arch Linux ARM installer is made by Archboot, a community project, not by the Arch Linux ARM \
                       team.
                       """)),
+        Installer(name: "FreeBSD (network install)", system: .custom,
+                  folder: URL(string: "https://download.freebsd.org/releases/arm64/aarch64/ISO-IMAGES/15.2/")!,
+                  pattern: #"FreeBSD-[0-9.]+-RELEASE-arm64-aarch64-bootonly\.iso"#,
+                  sums: .sha256(#"CHECKSUM\.SHA256-FreeBSD-[0-9.]+-RELEASE-arm64-aarch64"#), size: "about 0.5 GB"),
+        Installer(name: "OpenBSD (network install)", system: .custom,
+                  folder: URL(string: "https://cdn.openbsd.org/pub/OpenBSD/8.0/arm64/")!,
+                  pattern: #"miniroot[0-9]+\.img"#, sums: .sha256("SHA256"), size: "about 45 MB"),
     ]
 
     /// The newest macOS this Mac can run. Where it is comes from Apple's framework rather than a folder's listing, and

@@ -1396,8 +1396,18 @@ impl Nat {
         let mss = if key.1.is_ipv4() { MSS } else { MSS6 };
         loop {
             let n = match stream.read(&mut buf) {
-                Ok(0) | Err(_) => 0,
                 Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                // Reset, or otherwise broken. A clean end would tell the guest it had been sent everything.
+                Err(_) => {
+                    let st = flow.st.lock().unwrap();
+                    if st.closed {
+                        return;
+                    }
+                    let (seq, g_next) = (st.our_seq, st.g_next);
+                    drop(st);
+                    return self.abort(&key, seq, g_next);
+                }
             };
             let mut st = flow.st.lock().unwrap();
             if n > 0 {
@@ -1849,6 +1859,25 @@ mod tests {
         assert!(rx.recv_timeout(Duration::from_millis(600)).is_err(), "cut while paused");
         paused.store(false, Ordering::SeqCst);
         assert_ne!(next_tcp(&rx).0 & TCP_RST, 0);
+    }
+
+    #[test]
+    fn a_reset_from_the_other_end_reaches_the_guest_as_a_reset() {
+        let (nat, rx) = setup();
+        let port = nat.forward(0, 22).unwrap();
+        let client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let peer = client.local_addr().unwrap().port();
+        let (_, isn, _, _) = next_tcp(&rx);
+        nat.handle(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 65535, &[]));
+        next_tcp(&rx); // our ACK
+
+        // A socket closed with bytes it has not read is reset, not finished.
+        nat.handle(&reply_from_guest(peer, 501, isn + 1, TCP_ACK | TCP_PSH, 65535, b"unread"));
+        client.peek(&mut [0u8]).unwrap();
+        drop(client);
+        let end = std::iter::repeat_with(|| next_tcp(&rx).0).find(|f| f & (TCP_FIN | TCP_RST) != 0).unwrap();
+        assert_eq!(end, TCP_RST | TCP_ACK);
     }
 
     #[test]
