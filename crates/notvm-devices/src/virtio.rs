@@ -31,6 +31,16 @@ pub struct Queue {
     next_used: u16,
 }
 
+/// True if the available ring and the used ring of a queue of `size` entries share any byte. The device writes
+/// the used ring's index and reads the available ring's, so a guest that lays one over the other makes the device
+/// chase an index it keeps changing itself, and a loop that runs until the ring is empty never ends.
+pub(crate) fn rings_overlap(size: u16, avail: u64, used: u64) -> bool {
+    // Each ring with its trailing event field.
+    let avail_end = avail as u128 + 6 + size as u128 * 2;
+    let used_end = used as u128 + 6 + size as u128 * 8;
+    (avail as u128) < used_end && (used as u128) < avail_end
+}
+
 const EMPTY_QUEUE: Queue =
     Queue { size: QUEUE_MAX, ready: false, desc: 0, avail: 0, used: 0, next_avail: 0, next_used: 0 };
 
@@ -72,6 +82,7 @@ impl Shared {
             || !queue.ready
             || queue.size == 0
             || !self.ram.contains(queue.avail, 4 + queue.size as usize * 2)
+            || rings_overlap(queue.size, queue.avail, queue.used)
         {
             return None;
         }
@@ -515,6 +526,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A used ring laid over the available index: serving it would chase an index the device itself moves.
+    #[test]
+    fn rings_that_overlap_are_not_served() {
+        let device = Device {
+            pci_device: 0x1045,
+            class: 0,
+            features: 0,
+            queues: 1,
+            max_request: 64,
+            config: Vec::new(),
+            extra: None,
+        };
+        let (_pci, shared, _doorbell) = VirtioPci::new(device, Rng::new(1).ram(), Box::new(|_| {}));
+        let mut shared = shared.lock().unwrap();
+        let base = shared.ram.base;
+        shared.ram.write(base, &[0; 0x1000]);
+        // One request waiting; the used ring starts 2 bytes before the available index, so that its index is it.
+        shared.ram.write(base + 0x102, &1u16.to_le_bytes());
+        shared.queues[0] =
+            Queue { size: 4, ready: true, desc: base, avail: base + 0x100, used: base + 0x100 - 2, ..EMPTY_QUEUE };
+        assert!(shared.take(0).is_none());
+        // Apart, the same request is taken.
+        shared.queues[0].used = base + 0x200;
+        assert!(shared.take(0).is_some());
+        // The available ring of 4 entries and its event field end at 0x10e.
+        assert!(rings_overlap(4, 0x100, 0x10d));
+        assert!(!rings_overlap(4, 0x100, 0x10e));
+        assert!(!rings_overlap(u16::MAX, u64::MAX, 0));
     }
 
     #[test]

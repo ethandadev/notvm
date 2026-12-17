@@ -242,12 +242,17 @@ impl Engine {
     /// Run every request the guest has put on queue `q`. True if the guest has to be interrupted.
     fn run_queue(&mut self, q: usize, mut gl: Option<&mut Virgl>) -> bool {
         let mut any = false;
-        loop {
+        // A ring holds `size` requests: the guest cannot have more waiting than that, and one that does is
+        // answered at the next doorbell, not by a pass that never ends.
+        let mut budget = self.queues[q].size;
+        while budget > 0 {
+            budget -= 1;
             let queue = self.queues[q];
             if self.frozen
                 || !queue.ready
                 || queue.size == 0
                 || !self.ram.contains(queue.avail, 4 + queue.size as usize * 2)
+                || crate::virtio::rings_overlap(queue.size, queue.avail, queue.used)
             {
                 return any;
             }
@@ -278,6 +283,7 @@ impl Engine {
                 any |= self.settle(gl);
             }
         }
+        any
     }
 
     /// Give request `head` of queue `q` back to the guest, with its answer.
@@ -1233,8 +1239,55 @@ mod tests {
         assert_eq!(t.command(CMD_GET_DISPLAY_INFO, &[]), RESP_DISPLAY_INFO);
     }
 
+    /// The used ring laid over the available index: the failing seed of the fuzz test, and the shape it found.
     #[test]
-    fn survives_anything_the_guest_does() {
+    fn a_used_ring_over_the_available_index_is_not_served_for_ever() {
+        let gpu = VirtioGpu::with_irq(
+            crate::fuzz::Rng::new(1).ram(),
+            Arc::new(Framebuffer::new(64, 32)),
+            Box::new(|_| {}),
+            false,
+        );
+        let mut engine = gpu.engine.lock().unwrap();
+        let base = engine.ram.base;
+        engine.ram.write(base, &[0; 0x1000]);
+        engine.ram.write(base + 0x102, &1u16.to_le_bytes());
+        engine.queues[0] = Queue {
+            size: 16,
+            ready: true,
+            desc: base,
+            avail: base + 0x100,
+            used: base + 0x100 - 2,
+            ..Queue::default()
+        };
+        assert!(!engine.run_queue(0, None));
+        assert_eq!(engine.queues[0].next_avail, 0);
+    }
+
+    /// Whatever the avail index says, one pass takes no more than the ring holds.
+    #[test]
+    fn one_pass_takes_at_most_a_ring_full() {
+        let gpu = VirtioGpu::with_irq(
+            crate::fuzz::Rng::new(1).ram(),
+            Arc::new(Framebuffer::new(64, 32)),
+            Box::new(|_| {}),
+            false,
+        );
+        let mut engine = gpu.engine.lock().unwrap();
+        let base = engine.ram.base;
+        engine.ram.write(base, &[0; 0x2000]);
+        // 100 requests announced on a ring of 8.
+        engine.ram.write(base + 0x102, &100u16.to_le_bytes());
+        engine.queues[0] =
+            Queue { size: 8, ready: true, desc: base, avail: base + 0x100, used: base + 0x1000, ..Queue::default() };
+        assert!(engine.run_queue(0, None));
+        assert_eq!(engine.queues[0].next_avail, 8);
+        assert!(engine.run_queue(0, None));
+        assert_eq!(engine.queues[0].next_avail, 16);
+    }
+
+    /// One seed of the fuzz test below: commands, then a queue of garbage.
+    fn fuzz_seed(seed: u64) {
         use crate::fuzz::Rng;
         let kinds = [
             CMD_GET_DISPLAY_INFO,
@@ -1249,29 +1302,45 @@ mod tests {
             CMD_MOVE_CURSOR,
             CMD_GET_EDID,
         ];
-        for seed in crate::fuzz::seeds("virtio-gpu commands", 300) {
-            let mut rng = Rng::new(seed);
-            let screen = Arc::new(Framebuffer::new(64, 32));
-            let gpu = VirtioGpu::with_irq(rng.ram(), screen.clone(), Box::new(|_| {}), false);
-            let mut engine = gpu.engine.lock().unwrap();
-            for _ in 0..200 {
-                let mut req = vec![0u8; 24];
-                req[..4].copy_from_slice(&kinds[rng.below(kinds.len() as u64) as usize].to_le_bytes());
-                for _ in 0..rng.below(16) {
-                    // Mostly numbers small enough to name a resource or a place on it.
-                    let word = if rng.below(4) == 0 { rng.value() as u32 } else { rng.below(80) as u32 };
-                    req.extend_from_slice(&word.to_le_bytes());
-                }
-                engine.execute(&req);
-                engine.edid(&req);
+        let mut rng = Rng::new(seed);
+        let screen = Arc::new(Framebuffer::new(64, 32));
+        let gpu = VirtioGpu::with_irq(rng.ram(), screen.clone(), Box::new(|_| {}), false);
+        let mut engine = gpu.engine.lock().unwrap();
+        for _ in 0..200 {
+            let mut req = vec![0u8; 24];
+            req[..4].copy_from_slice(&kinds[rng.below(kinds.len() as u64) as usize].to_le_bytes());
+            for _ in 0..rng.below(16) {
+                // Mostly numbers small enough to name a resource or a place on it.
+                let word = if rng.below(4) == 0 { rng.value() as u32 } else { rng.below(80) as u32 };
+                req.extend_from_slice(&word.to_le_bytes());
             }
-            // Queues of garbage.
-            let (desc, avail, used) = (rng.value(), rng.value(), rng.value());
-            engine.queues[0] = Queue { size: 1 << rng.below(11), ready: true, desc, avail, used, ..Queue::default() };
-            engine.run_queue(0, None);
-            let mut pixels = vec![0; 64 * 32];
-            screen.read_pixels(&mut pixels);
+            engine.execute(&req);
+            engine.edid(&req);
         }
+        // Queues of garbage.
+        let (desc, avail, used) = (rng.value(), rng.value(), rng.value());
+        engine.queues[0] = Queue { size: 1 << rng.below(11), ready: true, desc, avail, used, ..Queue::default() };
+        engine.run_queue(0, None);
+        let mut pixels = vec![0; 64 * 32];
+        screen.read_pixels(&mut pixels);
+    }
+
+    #[test]
+    fn survives_anything_the_guest_does() {
+        for seed in crate::fuzz::seeds("virtio-gpu commands", 300) {
+            fuzz_seed(seed);
+        }
+    }
+
+    /// The seed that once hung the command thread: a used ring over the available index.
+    #[test]
+    fn seed_22941_no_longer_hangs() {
+        let (done, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            fuzz_seed(22941);
+            let _ = done.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(30)).expect("seed 22941 hung");
     }
 }
 
