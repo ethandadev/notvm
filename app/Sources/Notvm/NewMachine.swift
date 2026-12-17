@@ -39,6 +39,9 @@ struct NewMachineView: View {
                         Text(installer?.lastPathComponent ?? "None").lineLimit(1).truncationMode(.middle)
                         Button("Choose…") { choosing = true }
                     }
+                    if system == .windows && existingDisk == nil && installer == nil {
+                        LabeledContent("No Windows file yet?") { WindowsGuideButton() }
+                    }
                     Group {
                         if existingDisk != nil {
                             Text("This is a disk from another program. The machine gets a copy of it as its disk, at least as large as chosen above, and your file is not changed.")

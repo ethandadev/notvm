@@ -31,10 +31,10 @@
     "%@ is missing. Build notvm first (see the README)." : {
 
     },
-    "%@ is not a machine exported by notvm." : {
+    "%@ is not a disk notvm can use. It takes .img, .raw and .ndisk files, and copies qcow2 and VMDK disks into one of its own." : {
 
     },
-    "%@ is not a disk notvm can use. It takes .img, .raw and .ndisk files, and copies qcow2 and VMDK disks into one of its own." : {
+    "%@ is not a machine exported by notvm." : {
 
     },
     "%@ of %@" : {
@@ -134,6 +134,9 @@
           }
         }
       }
+    },
+    "%lld." : {
+
     },
     "--no-audio" : {
 
@@ -433,6 +436,9 @@
 
     },
     "Choose an installer file (.iso) made for ARM computers. For Windows, download it from Microsoft first. The disk takes up space on the Mac only as the machine fills it." : {
+
+    },
+    "Choose your language, press Confirm, then press the download button that appears. The file is several gigabytes." : {
 
     },
     "Choose…" : {
@@ -862,10 +868,10 @@
     "Get %@" : {
 
     },
-    "Get Windows 11 for ARM…" : {
+    "Get an Installer" : {
 
     },
-    "Get an Installer" : {
+    "Getting Windows 11 for ARM" : {
 
     },
     "Get…" : {
@@ -881,6 +887,9 @@
 
     },
     "GitHub’s answer about the newest release could not be read." : {
+
+    },
+    "Give notvm the .iso: choose it in the new machine, or drop it on the notvm window." : {
 
     },
     "Give unused memory back to the Mac (Linux)" : {
@@ -934,10 +943,19 @@
     "Home" : {
 
     },
+    "How to Get It…" : {
+
+    },
+    "How to Get Windows 11…" : {
+
+    },
     "If it keeps happening, turn on Debug log on the machine’s Advanced tab and make it happen again first." : {
 
     },
     "Immersive mode" : {
+
+    },
+    "In Windows Setup, enter your product key. With none yet, choose “I don’t have a product key” and activate later in Windows’ Settings." : {
 
     },
     "In a machine’s window" : {
@@ -1232,7 +1250,7 @@
     "Microphone (the machine can hear you)" : {
 
     },
-    "Microsoft hands this out itself and needs a licence of yours. Drop the .iso on this window when it has downloaded." : {
+    "Microsoft hands this out itself, so you download it in your browser. You need a licence of your own." : {
 
     },
     "Mint" : {
@@ -1293,6 +1311,9 @@
 
     },
     "No Machines" : {
+
+    },
+    "No Windows file yet?" : {
 
     },
     "No colour" : {
@@ -1356,6 +1377,9 @@
 
     },
     "Open Microsoft’s Page" : {
+
+    },
+    "Open Microsoft’s page. Under “Select Download”, pick Windows 11 (multi-edition ISO for Arm64), then press Download Now." : {
 
     },
     "Open Release Page" : {

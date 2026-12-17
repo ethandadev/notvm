@@ -331,7 +331,7 @@ struct ReadyPage: View {
                         Button(file == nil ? "Choose a File…" : "Choose Another…", action: choose)
                             .welcomeButton(.link)
                         if windows {
-                            Button("Get Windows 11 for ARM…") { NSWorkspace.shared.open(Installer.windowsPage) }
+                            WindowsGuideButton(title: "How to Get Windows 11…")
                                 .welcomeButton(.link)
                         }
                     }

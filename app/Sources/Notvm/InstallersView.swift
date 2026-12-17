@@ -27,11 +27,11 @@ struct InstallersView: View {
             }
             Section {
                 LabeledContent {
-                    Link("Open Microsoft’s Page", destination: Installer.windowsPage)
+                    WindowsGuideButton()
                 } label: {
                     VStack(alignment: .leading) {
                         Text("Windows 11 (ARM64)")
-                        Text("Microsoft hands this out itself and needs a licence of yours. Drop the .iso on this window when it has downloaded.")
+                        Text("Microsoft hands this out itself, so you download it in your browser. You need a licence of your own.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
