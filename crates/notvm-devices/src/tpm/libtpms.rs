@@ -75,14 +75,7 @@ extern "C" fn nvram_store(data: *const u8, len: u32, _tpm: u32, name: *const c_c
     let blob = unsafe { std::slice::from_raw_parts(data, len as usize) }.to_vec();
     let mut state = STATE.lock().unwrap();
     if let Some(file) = &state.file {
-        // Written beside and renamed over, so that a crash or a power cut leaves the old state or the new one.
-        let new = file.with_extension("tpm-new");
-        let write = || {
-            let mut out = std::fs::File::create(&new)?;
-            std::io::Write::write_all(&mut out, &blob)?;
-            out.sync_all()?;
-            std::fs::rename(&new, file)
-        };
+        let write = || write_state(file, &blob);
         if let Err(e) = write() {
             eprintln!("tpm: cannot save {}: {e}", file.display());
             return TPM_FAIL;
@@ -90,6 +83,33 @@ extern "C" fn nvram_store(data: *const u8, len: u32, _tpm: u32, name: *const c_c
     }
     state.permanent = Some(blob);
     TPM_SUCCESS
+}
+
+/// Write `blob` beside `file` and rename it over, so that a crash or a power cut leaves the old state or the new
+/// one. The temporary file is made new (a left-over one, or a link put there, is removed and not followed) and
+/// private, and the state keeps the mode of the file it replaces.
+fn write_state(file: &std::path::Path, blob: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let new = file.with_extension("tpm-new");
+    match std::fs::remove_file(&new) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&new)?;
+    let finish = |out: &mut std::fs::File| {
+        if let Ok(old) = std::fs::metadata(file) {
+            out.set_permissions(std::fs::Permissions::from_mode(old.permissions().mode() & 0o7777))?;
+        }
+        std::io::Write::write_all(out, blob)?;
+        out.sync_all()?;
+        std::fs::rename(&new, file)
+    };
+    finish(&mut out).inspect_err(|_| drop(std::fs::remove_file(&new)))
 }
 
 extern "C" fn nvram_delete(_tpm: u32, _name: *const c_char, _must_exist: u8) -> u32 {
@@ -240,5 +260,27 @@ mod tests {
         let again = tpm.process(&[0x80, 0x01, 0, 0, 0, 12, 0, 0, 0x01, 0x44, 0, 0]);
         assert_eq!(&again[6..10], &[0, 0, 0x01, 0x00], "TPM_RC_INITIALIZE");
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn the_state_is_written_private_through_a_new_file_and_no_link_is_followed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("notvm-tpm-write-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, victim) = (dir.join("disk.tpm"), dir.join("victim"));
+        std::fs::write(&victim, b"mine").unwrap();
+        // The predictable name is a link to a file of someone's.
+        std::os::unix::fs::symlink(&victim, dir.join("disk.tpm-new")).unwrap();
+        write_state(&file, b"state").unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"mine");
+        assert_eq!(std::fs::read(&file).unwrap(), b"state");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!dir.join("disk.tpm-new").exists());
+        // A state file that is there keeps its mode.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_state(&file, b"newer").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"newer");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o640);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
