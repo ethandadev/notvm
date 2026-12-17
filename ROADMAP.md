@@ -82,7 +82,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 ## Input
 
 - [ ] Trackpad gestures: smooth scrolling and pinch to zoom (partly: pinch is Control and the wheel; untried in guests)
-- [ ] Keyboard layouts: non-US and Unicode input (partly: `--guest-layout` for pasting; no other Unicode)
+- [x] Keyboard layouts: non-US and Unicode input: `--guest-layout` (adds `jp`), `--keys-by-character` (a Mac key types its character on the guest's layout), `--unicode-input ctrl-shift-u` (what the layout lacks, by code, in Linux guests with GTK or IBus). Tried in the Debian lab guest by `ctl type`; not yet with a real foreign Mac keyboard, or with IBus on AZERTY
 - [x] Shortcut remapping: Command as Super or Ctrl (`--command-as-control`)
 - [x] Seamless mouse with an absolute pointer
 - [ ] Game controllers (partly: `--gamepad` adds a USB HID gamepad fed by the Mac's controller and by

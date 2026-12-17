@@ -241,8 +241,8 @@ const LET_GO: Stroke = Stroke { usage: 0, shift: false, altgr: false, ctrl: fals
 /// The keys to press and release for `strokes`, as (usage code, down), one list for each stroke. A modifier a stroke
 /// shares with the one before stays down, as a typist's finger would.
 pub fn key_events(strokes: &[Stroke]) -> Vec<Vec<(u8, bool)>> {
-    const MODIFIERS: [(u8, fn(&Stroke) -> bool); 3] =
-        [(0xe0, |s| s.ctrl), (0xe1, |s| s.shift), (0xe6, |s| s.altgr)];
+    type Wants = fn(&Stroke) -> bool;
+    const MODIFIERS: [(u8, Wants); 3] = [(0xe0, |s| s.ctrl), (0xe1, |s| s.shift), (0xe6, |s| s.altgr)];
     let mut down = [false; 3];
     let mut all = Vec::new();
     let mut set = |events: &mut Vec<(u8, bool)>, wanted: &dyn Fn(usize) -> bool, releasing: bool| {
@@ -442,7 +442,13 @@ mod tests {
     fn unicode(layout: Layout, text: &str) -> (String, usize) {
         let (strokes, skipped) = Typing { layout, unicode: true }.keystrokes(text);
         let mark = |s: &Stroke| {
-            format!("{}{}{}{}", if s.ctrl { "!" } else { "" }, if s.shift { "^" } else { "" }, if s.altgr { "*" } else { "" }, s.usage)
+            format!(
+                "{}{}{}{}",
+                if s.ctrl { "!" } else { "" },
+                if s.shift { "^" } else { "" },
+                if s.altgr { "*" } else { "" },
+                s.usage
+            )
         };
         (strokes.iter().map(mark).collect::<Vec<_>>().join(" "), skipped)
     }

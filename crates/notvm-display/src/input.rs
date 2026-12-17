@@ -251,7 +251,7 @@ impl<I: Input> Translator<I> {
         }
         let fresh = self.held.insert(usage);
         // A key that is typed, not held down in the guest, is not repeated by the guest either.
-        if !fresh && !(repeat && self.by_character && text.is_some()) {
+        if !(fresh || repeat && self.by_character && text.is_some()) {
             return None; // auto-repeat, which the guest does itself
         }
         // A key is not to be read as Control and that key because fingers rest on the trackpad.
@@ -649,7 +649,8 @@ mod tests {
         }
         fn type_keys(&self, strokes: Vec<Stroke>) {
             let mark = |s: &Stroke| {
-                let (c, sh, g) = (if s.ctrl { "!" } else { "" }, if s.shift { "^" } else { "" }, if s.altgr { "*" } else { "" });
+                let (c, sh, g) =
+                    (if s.ctrl { "!" } else { "" }, if s.shift { "^" } else { "" }, if s.altgr { "*" } else { "" });
                 format!("{c}{sh}{g}{}", s.usage)
             };
             self.0.borrow_mut().push(format!("type {}", strokes.iter().map(mark).collect::<Vec<_>>().join(" ")));
@@ -767,10 +768,7 @@ mod tests {
         t.key_typing(KeyCode::ControlLeft, None, None, false, true);
         press(&mut t, KeyCode::KeyC, Some("c"));
         t.key_typing(KeyCode::ControlLeft, None, None, false, false);
-        assert_eq!(
-            events(&pad),
-            ["ordered 224 true", "ordered 6 true", "ordered 6 false", "ordered 224 false"]
-        );
+        assert_eq!(events(&pad), ["ordered 224 true", "ordered 6 true", "ordered 6 false", "ordered 224 false"]);
     }
 
     #[test]

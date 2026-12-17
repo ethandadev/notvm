@@ -121,6 +121,8 @@ editors and viewers; it does not pinch the guest's desktop as a touch screen wou
 
 Keys are sent by their place, as a USB keyboard's are, so the layout chosen inside the guest decides what they type,
 whatever the Mac is set to. Set the guest to the layout of the keyboard in front of you. The right Option key is AltGr.
+The key left of Z on an ISO keyboard (and the one left of 1) and the Japanese keys (yen, the backslash one, Eisu and
+Kana) are told apart by their places too.
 
 Pasting and `notvm ctl type` have to work the other way, from characters to keys, so tell notvm the guest's layout if
 it is not US: `--guest-layout de`, or `guest-layout = "de"` in a machine's file.
@@ -132,10 +134,40 @@ it is not US: `--guest-layout de`, or `guest-layout = "de"` in a machine's file.
 | `de` | German, not the "no dead keys" variant |
 | `fr`, `fr-windows` | French AZERTY, in Linux or in Windows |
 | `es`, `es-windows` | Spanish (Spain), in Linux or in Windows |
+| `jp` | Japanese (JIS), as Linux has it: the yen key types a backslash there, so `¥` is typed by code (below) |
 
-Other layouts, input methods (Chinese, Japanese, Korean and the like), emoji and characters the layout has no key for
-are not typed, and are counted in a message. Caps Lock in the guest changes what a paste types. A Mac's own layout of a
-language differs from the PC one the guest uses, so some symbols are not where the Mac keyboard shows them.
+Other layouts, input methods (Chinese, Japanese, Korean and the like) and characters the layout has no key for are not
+typed, unless one of the two options below is on; what is left out is counted in a message. Caps Lock in the guest
+changes what a paste types. A Mac's own layout of a language differs from the PC one the guest uses, so some symbols are
+not where the Mac keyboard shows them.
+
+**`--keys-by-character`** (off by default; `keys-by-character = true` in a machine's file) makes the window send what a
+key types on the Mac instead of the key's place, as the keys that type that character on the guest's layout. A Mac
+German, French, Spanish, British or Japanese keyboard then types the same characters in a guest set to that layout,
+Option combinations (`@`, `[`, `|`, `~`, `{`, `\`) included, whatever the two layouts put where. Dead keys and input
+methods are the Mac's own: a Mac accent and a letter arrive as the one character they make. What stays by place:
+Control and Command shortcuts (so Control+C is the same key whatever the layout), and keys that type nothing (arrows,
+Enter, Tab, Backspace, function keys, Escape). The Shift and Option keys are not sent to the guest on their own, as
+their effect is already in the characters; they are sent when a key that types nothing needs them (Shift+Left,
+Alt+Tab). Caps Lock is not sent either, as it is in the Mac's text. A character the guest's layout cannot type goes
+by place instead, unless `--unicode-input` is on. Cost: Option+letter types the Mac's character (`ƒ`), not Alt+F, and
+a key held down types again by the Mac's repeat, not the guest's.
+
+**`--unicode-input ctrl-shift-u`** (off by default; `unicode-input = "ctrl-shift-u"`) types a character the layout has no
+key for (emoji, accented letters the layout lacks, Greek, Cyrillic, Chinese) the way GTK and IBus read one in Linux:
+Ctrl+Shift+U, the character's code in hexadecimal, and a space. It applies to a paste, to `notvm ctl type` and to
+`--keys-by-character`. This is a convention of the guest's desktop, not something notvm puts in the guest: it works in
+programs that use GTK or Qt through IBus (GNOME, most terminals that use GTK), not in a console, in
+`xterm`, in Windows or macOS guests, or where a program takes the key for something else. Control characters are not
+typed this way.
+
+Tried in the Debian lab guest (GTK 3, its built-in input method): US, GB, DE, ES, FR and JP, every character each has
+a key for, plus accented letters, euro, emoji and CJK by code, typed with `notvm ctl type` and read back from a GTK
+entry, came out as typed. Two limits found there: with the IBus daemon running, the convention works on layouts whose
+digits are unshifted (US) and does not on French AZERTY (the digits of the code need Shift, and IBus's handling of
+that ends the sequence early and can leave it open); and on AZERTY GTK takes the code when Shift is let go, so there it is
+ended by letting go of Shift, not by a space. The Mac side of `--keys-by-character` (real key events, dead keys,
+input methods) is covered by tests of the translation but has not been tried on a Mac keyboard of another country.
 
 A running machine can also be driven from a script, by its disk:
 
