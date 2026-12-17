@@ -250,6 +250,14 @@ final class Updater {
 
     /// Says whether the new copy is in place and can be opened. Its private folder is gone by the time it returns:
     /// quitting ends the process there and then, and nothing left for later would be done.
+    /// Work that waits (mounting a disk image, copying an app) on a thread of its own. Swift's cooperative threads are
+    /// as many as the Mac has cores, so a few of these waiting at once would leave nothing to run what they wait for.
+    private func offTheCooperativePool<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try work() }) }
+        }
+    }
+
     private func replace(_ offer: Offer, library: Library, run this: Int) async -> Bool {
         guard this == run else { return false }
         let workspace = FileManager.default.temporaryDirectory
@@ -265,7 +273,7 @@ final class Updater {
             guard this == run else { return false }
             phase = .verifying(offer)
             let stage = services.stage
-            let copy = try await Task.detached { try stage(offer.release, image, workspace) }.value
+            let copy = try await offTheCooperativePool { try stage(offer.release, image, workspace) }
             // Something may have started since the install was asked for.
             if this == run { held = blockers(library) }
             guard this == run, held.isEmpty else {
@@ -275,7 +283,7 @@ final class Updater {
             }
             phase = .installing(offer)
             let install = services.install
-            try await Task.detached { try install(copy) }.value
+            try await offTheCooperativePool { try install(copy) }
             phase = .installed(offer.release)
             // Asked to quit meanwhile, it does, and does not open again.
             guard !quitting else { return false }
