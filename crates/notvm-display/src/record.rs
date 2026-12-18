@@ -1,5 +1,6 @@
 //! Recording the screen to an MP4 file (H.264) with AVFoundation, spoken to through the Objective-C runtime. It reads
-//! the framebuffer itself, so it needs no window. There is no sound.
+//! the framebuffer itself, so it needs no window. With its sound, what the guest plays is a second track, in AAC
+//! ([`sound`]).
 //!
 //! The picture is written under another name and given the asked one only when it is whole, without replacing
 //! anything that has come to be there meanwhile.
@@ -15,6 +16,8 @@ use std::sync::mpsc::{channel, sync_channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+mod sound;
 
 #[link(name = "AVFoundation", kind = "framework")]
 extern "C" {
@@ -65,7 +68,7 @@ const EVERY: Duration = Duration::from_millis(33);
 const LARGEST: (u32, u32) = (4096, 2304);
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Time {
     value: i64,
     timescale: i32,
@@ -137,16 +140,17 @@ fn dictionary(entries: &[(&AnyObject, &AnyObject)]) -> Retained<AnyObject> {
     }
 }
 
-/// An `AVAssetWriter` with one video track.
+/// An `AVAssetWriter` with a video track, and a sound track if it is to have one.
 struct Movie {
     writer: Retained<AnyObject>,
     input: Retained<AnyObject>,
     adaptor: Retained<AnyObject>,
     size: (u32, u32),
+    audio: Option<sound::Track>,
 }
 
 impl Movie {
-    fn new(path: &Path, size: (u32, u32)) -> Result<Movie, String> {
+    fn new(path: &Path, size: (u32, u32), heard: Option<sound::Heard>) -> Result<Movie, String> {
         let text = CString::new(path.as_os_str().as_bytes()).map_err(|_| "the file's name holds a zero")?;
         // SAFETY: messages of Foundation's and AVFoundation's own classes, with the types they declare.
         unsafe {
@@ -179,8 +183,20 @@ impl Movie {
                 return Err("this Mac cannot write a video of that size".into());
             }
             let _: () = msg_send![&*writer, addInput: &*input];
+            let audio = match heard {
+                Some(heard) => {
+                    let input = sound::Track::input();
+                    let can: Bool = msg_send![&*writer, canAddInput: &*input];
+                    if !can.as_bool() {
+                        return Err("this Mac cannot write the sound into the video".into());
+                    }
+                    let _: () = msg_send![&*writer, addInput: &*input];
+                    Some(sound::Track::new(input, heard, Instant::now())?)
+                }
+                None => None,
+            };
             let started: Bool = msg_send![&*writer, startWriting];
-            let movie = Movie { writer, input, adaptor, size };
+            let movie = Movie { writer, input, adaptor, size, audio };
             if !started.as_bool() {
                 return Err(movie.failure());
             }
@@ -225,7 +241,10 @@ impl Movie {
         }
     }
 
-    fn finish(self, end: Duration) -> Result<(), String> {
+    fn finish(mut self, end: Duration) -> Result<(), String> {
+        if let Some(audio) = &mut self.audio {
+            audio.finish(end)?;
+        }
         // SAFETY: ends the input and the writer, waiting for the file to be written.
         unsafe {
             let _: () = msg_send![&*self.input, markAsFinished];
@@ -266,12 +285,15 @@ fn name_without_replacing(part: &Path, to: &Path) -> std::io::Result<()> {
 /// Take pictures of `fb` until told to stop or `length` has passed.
 fn film(
     fb: &Framebuffer,
-    movie: Movie,
+    mut movie: Movie,
     length: Option<Duration>,
     stop: std::sync::mpsc::Receiver<()>,
 ) -> Result<(), String> {
     let size = movie.size;
     let began = Instant::now();
+    if let Some(audio) = &mut movie.audio {
+        audio.begin_at(began);
+    }
     let (mut pixels, mut frame, mut shown) = (Vec::new(), Vec::new(), Vec::new());
     let (mut seen, mut added) = (None, None::<Duration>);
     loop {
@@ -292,6 +314,9 @@ fn film(
             } else if frame == shown {
                 seen = changes;
             }
+        }
+        if let Some(audio) = &mut movie.audio {
+            autoreleasepool(|_| audio.tend(began.elapsed()))?;
         }
         let wait = length.map_or(EVERY, |length| EVERY.min(length.saturating_sub(began.elapsed())));
         match stop.recv_timeout(wait) {
@@ -315,8 +340,13 @@ pub struct Recording {
 }
 
 impl Recording {
-    /// Record `fb` into the new file `path`, for `length` if one is given.
-    pub fn start(fb: Arc<Framebuffer>, path: &Path, length: Option<Duration>) -> Result<Recording, String> {
+    /// Record `fb` into the new file `path`, for `length` if one is given, and with what the guest plays if `sound`.
+    pub fn start(
+        fb: Arc<Framebuffer>,
+        path: &Path,
+        length: Option<Duration>,
+        sound: bool,
+    ) -> Result<Recording, String> {
         if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
             return Err("the recording is an MP4 file, whose name ends in .mp4".into());
         }
@@ -333,17 +363,30 @@ impl Recording {
         let (ready, started) = sync_channel(1);
         let path = path.to_path_buf();
         let thread = std::thread::spawn(move || {
-            let movie = autoreleasepool(|_| Movie::new(&part, video_size(fb.picture_size())));
+            let heard = sound.then(sound::Heard::default);
+            let listening = match &heard {
+                Some(heard) => sound::listen(heard.clone()),
+                None => Ok(()),
+            };
+            let movie =
+                listening.and_then(|()| autoreleasepool(|_| Movie::new(&part, video_size(fb.picture_size()), heard)));
             let movie = match movie {
                 Ok(movie) => movie,
                 Err(why) => {
+                    if sound {
+                        notvm_core::sound::stop_listening();
+                    }
                     let _ = std::fs::remove_file(&part);
                     let _ = ready.send(Err(why.clone()));
                     return Err(why);
                 }
             };
             let _ = ready.send(Ok(()));
-            let done = film(&fb, movie, length, stopped).and_then(|()| {
+            let filmed = film(&fb, movie, length, stopped);
+            if sound {
+                notvm_core::sound::stop_listening();
+            }
+            let done = filmed.and_then(|()| {
                 name_without_replacing(&part, &path)
                     .map_err(|e| format!("the recording is left at {}: {e}", part.display()))
             });
@@ -373,12 +416,16 @@ impl Recording {
 /// The recording of this process's machine: there is one screen, and one recording of it at a time.
 static CURRENT: Mutex<Option<Recording>> = Mutex::new(None);
 
-pub fn begin(fb: Arc<Framebuffer>, path: &Path, length: Option<Duration>) -> Result<(), String> {
+/// Start the recording of the machine's screen, with its sound if `sound`.
+pub fn begin(fb: Arc<Framebuffer>, path: &Path, length: Option<Duration>, sound: bool) -> Result<(), String> {
+    if sound && !notvm_core::sound::has_card() {
+        return Err("this machine has no sound card to record (--no-audio)".into());
+    }
     let mut current = CURRENT.lock().unwrap();
     if current.as_ref().is_some_and(|recording| !recording.finished()) {
         return Err("a recording is being made already; stop it first".into());
     }
-    *current = Some(Recording::start(fb, path, length)?);
+    *current = Some(Recording::start(fb, path, length, sound)?);
     Ok(())
 }
 
@@ -428,7 +475,7 @@ mod tests {
         let path = dir.join("screen.mp4");
         let fb = Arc::new(Framebuffer::new(321, 240));
         fb.write_scanout(0, 0, 321, &vec![0x00ff_0000; 321 * 240]);
-        let recording = Recording::start(fb.clone(), &path, None).unwrap();
+        let recording = Recording::start(fb.clone(), &path, None, false).unwrap();
         for step in 0..10u32 {
             std::thread::sleep(Duration::from_millis(60));
             fb.write_scanout(step * 16, 0, 16, &[0x0000_ff00; 16 * 16]);
@@ -461,8 +508,94 @@ mod tests {
             assert!(r > 180 && g < 80 && b < 80, "{r} {g} {b}");
         }
         // Never written over.
-        assert!(Recording::start(fb, &path, None).err().unwrap().contains("already"));
+        assert!(Recording::start(fb, &path, None, false).err().unwrap().contains("already"));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `CMTimeRange`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    struct TimeRange {
+        start: Time,
+        duration: Time,
+    }
+
+    // SAFETY: the layout and encoding of `CMTimeRange`.
+    unsafe impl Encode for TimeRange {
+        const ENCODING: Encoding = Encoding::Struct("?", &[Time::ENCODING, Time::ENCODING]);
+    }
+
+    /// What AVFoundation makes of a file's tracks: each one's kind of media and length in seconds.
+    fn tracks(path: &Path) -> Vec<(String, f64)> {
+        let text = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: AVFoundation's own classes, with the types they declare.
+        autoreleasepool(|_| unsafe {
+            let string: Retained<AnyObject> = msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()];
+            let url: Retained<AnyObject> = msg_send![class!(NSURL), fileURLWithPath: &*string];
+            let nothing: *const AnyObject = std::ptr::null();
+            let asset: Retained<AnyObject> = msg_send![class!(AVURLAsset), URLAssetWithURL: &*url, options: nothing];
+            let tracks: Retained<AnyObject> = msg_send![&*asset, tracks];
+            let count: usize = msg_send![&*tracks, count];
+            (0..count)
+                .map(|i| {
+                    let track: Retained<AnyObject> = msg_send![&*tracks, objectAtIndex: i];
+                    let kind: Retained<AnyObject> = msg_send![&*track, mediaType];
+                    let bytes: *const c_char = msg_send![&*kind, UTF8String];
+                    let range: TimeRange = msg_send![&*track, timeRange];
+                    let seconds = range.duration.value as f64 / f64::from(range.duration.timescale);
+                    (std::ffi::CStr::from_ptr(bytes).to_string_lossy().into_owned(), seconds)
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn the_sound_is_a_track_as_long_as_the_picture() {
+        let dir = scratch("sound");
+        let path = dir.join("sound.mp4");
+        let fb = Arc::new(Framebuffer::new(160, 120));
+        let recording = Recording::start(fb.clone(), &path, None, true).unwrap();
+        // What a card plays: a tone at 44.1 kHz, one channel, in pieces, then nothing for a while, then more.
+        let mut played = 0u64;
+        for step in 0..60u32 {
+            if !(20..35).contains(&step) {
+                let piece: Vec<u8> = (0..441)
+                    .flat_map(|i| {
+                        let t = (played + i) as f64 / 44_100.0;
+                        (((t * 440.0 * std::f64::consts::TAU).sin() * 8000.0) as i16).to_le_bytes()
+                    })
+                    .collect();
+                played += 441;
+                notvm_core::sound::heard(&piece, 44_100, 1);
+            }
+            if step % 10 == 0 {
+                fb.write_scanout(step * 2, 0, 16, &[0x00ff_ff00; 16 * 16]);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        recording.stop().unwrap();
+        let found = tracks(&path);
+        let audio: Vec<f64> = found.iter().filter(|(kind, _)| kind == "soun").map(|t| t.1).collect();
+        let video: Vec<f64> = found.iter().filter(|(kind, _)| kind == "vide").map(|t| t.1).collect();
+        assert_eq!((audio.len(), video.len()), (1, 1), "{found:?}");
+        assert!(video[0] >= 1.0, "{found:?}");
+        assert!((audio[0] - video[0]).abs() < 0.1, "{found:?}");
+        // The tone is heard in it, if ffmpeg is there to listen.
+        let ffmpeg = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].into_iter().find(|p| Path::new(p).exists());
+        if let Some(ffmpeg) = ffmpeg {
+            let out = std::process::Command::new(ffmpeg)
+                .args(["-v", "error", "-i"])
+                .arg(&path)
+                .args(["-map", "0:a", "-f", "s16le", "-ac", "1", "-"])
+                .output()
+                .unwrap();
+            let loudest = out.stdout.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs()).max();
+            assert!(loudest.is_some_and(|l| l > 4000), "{loudest:?}");
+        }
+        // Nothing listens once it is done.
+        assert!(notvm_core::sound::listen(Box::new(|_, _, _| {})));
+        notvm_core::sound::stop_listening();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -472,7 +605,7 @@ mod tests {
         let path = dir.join("still.mp4");
         // A screen the guest draws into itself, which cannot say when it changes.
         let fb = Arc::new(Framebuffer::new(64, 64));
-        let recording = Recording::start(fb, &path, Some(Duration::from_secs(1))).unwrap();
+        let recording = Recording::start(fb, &path, Some(Duration::from_secs(1)), false).unwrap();
         let until = Instant::now() + Duration::from_secs(20);
         while !recording.finished() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
@@ -490,15 +623,15 @@ mod tests {
     fn a_file_that_appears_meanwhile_is_left_alone_and_so_is_the_recording() {
         let dir = scratch("race");
         let path = dir.join("taken.mp4");
-        let recording = Recording::start(Arc::new(Framebuffer::new(64, 64)), &path, None).unwrap();
+        let recording = Recording::start(Arc::new(Framebuffer::new(64, 64)), &path, None, false).unwrap();
         std::fs::write(&path, "someone's film").unwrap();
         let said = recording.stop().unwrap_err();
         assert!(said.contains("left at"), "{said}");
         assert_eq!(std::fs::read(&path).unwrap(), b"someone's film");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
-        assert!(Recording::start(Arc::new(Framebuffer::new(64, 64)), &dir.join("a.mov"), None).is_err());
+        assert!(Recording::start(Arc::new(Framebuffer::new(64, 64)), &dir.join("a.mov"), None, false).is_err());
         let nowhere = dir.join("no-such-folder/a.mp4");
-        assert!(Recording::start(Arc::new(Framebuffer::new(64, 64)), &nowhere, None).is_err());
+        assert!(Recording::start(Arc::new(Framebuffer::new(64, 64)), &nowhere, None, false).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

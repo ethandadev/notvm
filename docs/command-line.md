@@ -187,7 +187,7 @@ notvm ctl disk.img suspend                # save it to disk; the next start carr
 notvm ctl disk.img fork twin.img          # a second machine from this moment (see Snapshots)
 notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
 notvm ctl disk.img usb-stick ~/Photos     # a USB stick made of files and folders
-notvm ctl disk.img record demo.mp4        # film the screen, and record stop
+notvm ctl disk.img record demo.mp4        # film the screen (--sound for its sound), and record stop
 ```
 
 While paused the guest's clock stands still too, so it sees no gap; its time of day is that much behind until it next
@@ -751,16 +751,22 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
 ```sh
 ./target/release/notvm ctl disk.img record demo.mp4       # until "record stop"
 ./target/release/notvm ctl disk.img record demo.mp4 30    # for 30 seconds
+./target/release/notvm ctl disk.img record demo.mp4 --sound   # with what the guest plays
 ./target/release/notvm ctl disk.img record stop
 ```
 
-An H.264 MP4 at up to 30 pictures a second, without sound. It reads the machine's own screen, so it needs no window,
+An H.264 MP4 at up to 30 pictures a second. With `--sound` it has a second track, AAC at 48 kHz stereo, of what the
+guest plays through its sound card, placed by when the card took it from the guest, with silence where nothing plays,
+so that it runs as long as the picture. Sound is off unless asked for: a recording made to show a screen should not
+take in whatever else the guest happens to play, and a machine with `--no-audio` has none (asking is refused). The
+microphone is not in it. It reads the machine's own screen, so it needs no window,
 but the machine needs a screen (`--window`, `--screen` or `--gpu`). The pointer is in it only when the guest draws one
 with a hardware cursor. The video keeps the size the screen had at the start (at most 4096x2304); a screen that changes
 size is scaled into it. An existing file is never written over. While it records, the video is in
 `<file>.<number>.part.mp4`; it gets its name when it is stopped, its time is up or the machine ends. If notvm is
 killed, that part file is left and cannot be played. Tried on a Debian 13 guest with a 2D `--gpu` screen, the guest
-changing its resolution and shutting down while it recorded; not with 3D.
+changing its resolution and shutting down while it recorded; not with 3D. The sound has been tried only with made-up
+samples in the tests (AVFoundation reads back one sound and one video track of the same length), not with a guest.
 
 ## Game controllers
 

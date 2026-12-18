@@ -98,10 +98,12 @@ pub enum Request {
         state: PadState,
         tap: bool,
     },
-    /// Record the screen into a new MP4 file, for this many seconds if a number is given.
+    /// Record the screen into a new MP4 file, for this many seconds if a number is given, and what the guest plays
+    /// with it if `sound`.
     Record {
         path: PathBuf,
         seconds: Option<u32>,
+        sound: bool,
     },
     /// Finish the recording.
     RecordStop,
@@ -236,16 +238,23 @@ pub fn parse(line: &str) -> Option<Request> {
             Request::Forward(host.parse().ok().filter(|&p| p != 0)?, guest.parse().ok()?)
         }
         "fork" => Request::Fork(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
-        // `record stop`, or `record <seconds, or 0 for until stopped> <path>` with the path last as for a screenshot.
-        "record" => match rest.split_once(' ') {
-            None if rest == "stop" => Request::RecordStop,
-            Some((seconds, path)) => {
-                let seconds = seconds.parse::<u32>().ok().filter(|&s| s <= MOST_SECONDS)?;
-                let path = Some(PathBuf::from(path)).filter(|p| p.is_absolute())?;
-                Request::Record { path, seconds: Some(seconds).filter(|&s| s != 0) }
+        // `record stop`, or `record [sound] <seconds, or 0 for until stopped> <path>` with the path last as for a
+        // screenshot.
+        "record" => {
+            let (sound, rest) = match rest.strip_prefix("sound ") {
+                Some(rest) => (true, rest),
+                None => (false, rest),
+            };
+            match rest.split_once(' ') {
+                None if rest == "stop" && !sound => Request::RecordStop,
+                Some((seconds, path)) => {
+                    let seconds = seconds.parse::<u32>().ok().filter(|&s| s <= MOST_SECONDS)?;
+                    let path = Some(PathBuf::from(path)).filter(|p| p.is_absolute())?;
+                    Request::Record { path, seconds: Some(seconds).filter(|&s| s != 0), sound }
+                }
+                None => return None,
             }
-            None => return None,
-        },
+        }
         "gamepad" => {
             let (tap, held) = match rest.strip_prefix("tap ") {
                 Some(held) => (true, held),
@@ -528,7 +537,7 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
                             | tap [<fingers>] | click [<fingers>] | move <dx> <dy>   (needs --pointer touchpad)
        notvm ctl <disk> finger match|nomatch                 (the guest's fingerprint reader; needs --fingerprint)
        notvm ctl <disk> screenshot <file.png> [<widest>]
-       notvm ctl <disk> record <file.mp4> [<seconds>] | record stop
+       notvm ctl <disk> record <file.mp4> [<seconds>] [--sound] | record stop
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
        notvm ctl <disk> log debug|normal
@@ -543,6 +552,12 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
             let file = std::path::absolute(file).ok()?;
             let width = rest.first().map_or("0", |w| w.as_str());
             format!("screenshot {width} {}", file.display())
+        }
+        [verb, rest @ ..] if verb == "record" && rest.iter().any(|w| w == "--sound") => {
+            let rest: Vec<String> = rest.iter().filter(|w| *w != "--sound").cloned().collect();
+            let line = line_for(&[[verb.clone()].as_slice(), &rest].concat())?;
+            let timed = line.strip_prefix("record ").filter(|_| rest.first().is_some_and(|f| f != "stop"))?;
+            format!("record sound {timed}")
         }
         [verb, file, rest @ ..] if verb == "record" && file != "stop" && rest.len() <= 1 => {
             let file = std::path::absolute(file).ok()?;
@@ -673,11 +688,26 @@ mod tests {
         assert_eq!(parse("record stop"), Some(Request::RecordStop));
         assert_eq!(
             parse("record 0 /tmp/a b.mp4"),
-            Some(Request::Record { path: "/tmp/a b.mp4".into(), seconds: None })
+            Some(Request::Record { path: "/tmp/a b.mp4".into(), seconds: None, sound: false })
         );
+        assert_eq!(
+            parse("record sound 5 /tmp/a.mp4"),
+            Some(Request::Record { path: "/tmp/a.mp4".into(), seconds: Some(5), sound: true })
+        );
+        assert_eq!(parse("record sound stop"), None);
         let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(line_for(&words(&["record", "/tmp/a.mp4", "5"])).as_deref(), Some("record 5 /tmp/a.mp4"));
         assert_eq!(line_for(&words(&["record", "stop"])).as_deref(), Some("record stop"));
+        assert_eq!(
+            line_for(&words(&["record", "/tmp/a.mp4", "--sound"])).as_deref(),
+            Some("record sound 0 /tmp/a.mp4")
+        );
+        assert_eq!(
+            line_for(&words(&["record", "--sound", "/tmp/a.mp4", "5"])).as_deref(),
+            Some("record sound 5 /tmp/a.mp4")
+        );
+        assert_eq!(line_for(&words(&["record", "stop", "--sound"])), None);
+        assert_eq!(line_for(&words(&["record", "--sound"])), None);
         for wrong in
             [&["record"][..], &["record", "a.mp4", "0"], &["record", "a.mp4", "x"], &["record", "a.mp4", "999999"]]
         {

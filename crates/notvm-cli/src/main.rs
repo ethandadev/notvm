@@ -2085,9 +2085,9 @@ fn actions(
                 }
                 suspender.as_ref().ok_or("a disposable machine cannot be forked")?.fork(&machine, &to)?;
             }
-            Request::Record { path, seconds } => {
+            Request::Record { path, seconds, sound } => {
                 let length = seconds.map(|s| std::time::Duration::from_secs(s.into()));
-                notvm_display::record::begin(screen()?.clone(), &path, length)?;
+                notvm_display::record::begin(screen()?.clone(), &path, length, sound)?;
             }
             Request::RecordStop => notvm_display::record::end()?,
             Request::Gamepad { state, tap } => {
