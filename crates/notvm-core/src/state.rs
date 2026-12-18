@@ -82,6 +82,12 @@ impl<'a> Reader<'a> {
         self.take(n)
     }
 
+    /// Whether all of it has been read: what a newer writer added at the end may be missing from what an older one
+    /// wrote.
+    pub fn at_end(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Nothing may be left over: it would mean writer and reader disagree.
     pub fn finish(&self) -> Result<(), String> {
         if self.0.is_empty() {
