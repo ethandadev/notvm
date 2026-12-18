@@ -87,7 +87,7 @@ An update is installed only if it is signed by the same developer as your copy, 
 </tr>
 <tr>
 <td valign="top"><b>Keep it in its place</b><br>Limit its network, keep it on the efficiency cores, or confine its process with macOS's <a href="docs/sandbox.md">sandbox</a>.</td>
-<td valign="top"><b>Change its name</b><br>ThinkPad, Dell, HP, ASUS, Framework, or whatever you type.</td>
+<td valign="top"><b>Change its name</b><br>ThinkPad, Dell, HP, ASUS, Framework, or an Arm laptop (Surface Laptop 7, ThinkPad T14s, XPS 13) whose tables agree with its processor. <a href="docs/scorecard.md">Scorecard</a> of what detectors still see.</td>
 </tr>
 <tr>
 <td valign="top"><b>Lock a disk</b><br>An <a href="docs/encryption.md">encrypted disk</a> (AES-256-XTS under a password) for a machine that holds something private.</td>
@@ -160,7 +160,7 @@ The benchmarks are `run.py`, `host.py` and `net.py` in [scripts/bench](scripts/b
 - **Promise much about Windows yet.** Windows 11 installs with TPM and Secure Boot and runs to the desktop. Little beyond that has been tested, and nothing new in 0.8.0 has been tried on it.
 - **Accelerate Windows graphics.** 3D (OpenGL and Vulkan, experimental, off by default) is for Linux only. Use it only with a machine you trust.
 - **Take over your built-in Wi-Fi or Bluetooth.** macOS doesn't allow it; the machine shares your Mac's connection. A USB device can be handed to a machine, which then controls it itself: a real card reader has been tried, a Bluetooth stick has not. A device macOS already drives needs to be ejected first and notvm run with `sudo`.
-- **Use several monitors, or bridge to your network yet.** Both are [planned](docs/monitors-plan.md); the machine sits behind notvm's own NAT.
+- **Use several monitors yet.** It's [planned](docs/monitors-plan.md). `--bridge <interface>` puts a machine on your network through macOS's vmnet, but it needs `sudo` and has not been run against a real network.
 - **Confine everything.** The sandbox around a machine's process covers windows and 3D too, so the app's machines are confined, except those with the camera, the microphone or Vulkan. The window path has not yet been tried in a window. [What it covers](docs/sandbox.md).
 
 ## Getting help
