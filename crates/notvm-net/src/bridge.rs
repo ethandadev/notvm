@@ -25,6 +25,38 @@ pub trait Link: Send + Sync {
     fn on_receive(&self, deliver: Deliver);
 }
 
+/// The wire for a machine on `name`: the relay that the process which started this one left, when it was started with
+/// root and gave root up (see [`crate::relay`]), or else vmnet directly, for a process that is allowed to use it.
+pub fn attach(name: &str) -> Result<Arc<dyn Link>, String> {
+    validate_name(name)?;
+    match crate::relay::Relay::inherited()? {
+        Some(relay) => {
+            eprintln!(
+                "notvm: bridged to {name} through the bridge process, which is the only part that has root (MAC reported {})",
+                relay.mac().unwrap_or("none")
+            );
+            Ok(Arc::new(relay))
+        }
+        None => Ok(Arc::new(Bridge::start(name)?)),
+    }
+}
+
+/// What the bridge process does, as root: start vmnet on `name`, say so (or why not) as the first line on `stream`,
+/// and then move frames between vmnet and `stream` until the machine's side closes it.
+pub fn run_relay(name: &str, mut stream: std::os::unix::net::UnixStream) -> Result<(), String> {
+    use std::io::Write;
+    let started = check_exists(name, &interfaces()).and_then(|()| Bridge::start(name));
+    let hello = started
+        .as_ref()
+        .map(|b| crate::relay::Hello { packet: b.packet_size(), mac: b.mac().map(str::to_string) })
+        .map_err(|e| e.clone());
+    let told = stream.write_all(crate::relay::hello_line(&hello).as_bytes());
+    let bridge = started?;
+    told.map_err(|e| format!("the machine's process is gone: {e}"))?;
+    let packet = bridge.packet_size();
+    crate::relay::serve(stream, &bridge, packet).map_err(|e| e.to_string())
+}
+
 /// The longest name of an interface (`IFNAMSIZ` less the terminator).
 const NAME_MAX: usize = 15;
 
@@ -453,6 +485,11 @@ impl Bridge {
                 .map_err(|e| e.to_string())?
         };
         Ok(Bridge { shared, mac: result.mac, reader: Mutex::new(Some(thread)) })
+    }
+
+    /// The longest frame vmnet takes and gives.
+    pub fn packet_size(&self) -> usize {
+        self.shared.packet
     }
 
     /// The address vmnet says it has for the interface, if it says one.

@@ -66,7 +66,7 @@ What it is given, by option. The disk's own files are always read; the lines say
 | `--helper` | the downloads folder (`NOTVM_DOWNLOADS`, else `~/Downloads`) to write, and the clipboard |
 | `--printing` | the folder the prints are saved in; with `--print-on` also the Mac's print service |
 | `--vm-network <dir>` | that folder, and its sockets |
-| `--bridge <interface>` | the sandbox is left off for it (vmnet has not been tried inside), and the machine runs as root |
+| `--bridge <interface>` | the sandbox is left off for it (vmnet has not been tried inside). Under `sudo` only a small relay process (vmnet and nothing else) is root; the machine gives root up first (see "On your network" in command-line.md) |
 | `--screenshot <file>` | that file |
 | `--gpu` | Metal's cache of compiled shaders |
 | `--window` | the clipboard, and the preference domains named above; see [A machine with a window](#a-machine-with-a-window) |
@@ -95,8 +95,9 @@ the process, before the machine is made (a request made after the process has st
 made; one made in the moment before gets no answer), and the temporary name a screenshot is
 written under is `<file>.<process>.tmp`.
 
-A document the guest prints to the PDF printer is shown in Preview by the supervisor, which opens it only if it is a
-PDF or JPEG made in the prints folder, not more than once a second. The sandboxed process cannot start Preview.
+With `--print-open`, a document the guest prints to the PDF printer is shown in Preview by the supervisor, which opens
+it only if it is a regular file in the prints folder, not over 64 MiB, whose first bytes are those of a PDF, JPEG or
+PNG, not more than once a second. Without `--print-open` nothing is opened. The sandboxed process cannot start Preview.
 
 ## A machine with a window
 

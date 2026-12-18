@@ -6,6 +6,7 @@ mod control;
 mod gdb;
 mod img;
 mod password;
+mod privileges;
 mod report;
 mod scorecard;
 mod snapshot;
@@ -109,6 +110,10 @@ struct Args {
     gamepad: bool,
     /// A folder of the Mac for the guest, and whether it may only be read.
     share: Option<(String, bool)>,
+    /// The most the files of `--share` may add up to, in bytes: `--share-quota <MiB>`. No limit without it.
+    share_quota: Option<u64>,
+    /// The longest one file of `--share` may be made, in bytes: `--share-file-max <MiB>`, 0 for no limit.
+    share_file_max: u64,
     /// A folder served to the guest over its network, and whether only to read.
     web_share: Option<(String, bool)>,
     /// The guest may share the Mac's clipboard and exchange files with it, with a script it gets from the gateway.
@@ -118,6 +123,9 @@ struct Args {
     /// The Mac's printer the guest's default printer prints on, or "default" for the Mac's own default one; without it
     /// the default printer saves PDFs on the Mac and opens them in Preview.
     print_on: Option<String>,
+    /// Show each document the guest prints to the PDF printer in Preview. Off unless asked for: it is a guest's file
+    /// handed to the Mac's PDF and image code.
+    print_open: bool,
     /// A hidden machine is given no USB display adapter: its system draws on the firmware's screen.
     no_usb_display: bool,
     /// The firmware's tables name no serial console, as a laptop's do not, so systems put theirs on the screen.
@@ -302,7 +310,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR [--share-quota <MiB>] [--share-file-max <MiB>]] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -483,7 +491,7 @@ fn forward(nat: &Nat, forwards: &[(u16, u16)]) {
 
 /// Put the adapter's network on the Mac's own network through `link`, held to the speeds asked for and recorded if
 /// `--pcap` says so. What the NAT would serve is not set up: `check_bridge` has refused everything that needs it.
-fn put_on_bridge(nat: &Nat, link: &Arc<notvm_net::bridge::Bridge>, args: &Args, mac: [u8; 6]) -> Result<(), String> {
+fn put_on_bridge(nat: &Nat, link: &Arc<dyn notvm_net::bridge::Link>, args: &Args, mac: [u8; 6]) -> Result<(), String> {
     nat.limit(args.net_down, args.net_up);
     if let Some(path) = &args.pcap {
         capture(nat, path)?;
@@ -546,10 +554,13 @@ fn parse_args(arguments: Vec<String>) -> Args {
         camera: false,
         gamepad: false,
         share: None,
+        share_quota: None,
+        share_file_max: virtiofs::FILE_MAX,
         web_share: None,
         helper: false,
         printing: false,
         print_on: None,
+        print_open: false,
         nested: false,
         local_clock: false,
         no_serial_console: false,
@@ -645,6 +656,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--camera" => a.camera = true,
             "--share" => a.share = Some((val(), false)),
             "--share-ro" => a.share = Some((val(), true)),
+            "--share-quota" => a.share_quota = Some(mebibytes(&val()).unwrap_or_else(|| refuse(&k))),
+            "--share-file-max" => {
+                a.share_file_max = mebibytes(&val()).map_or_else(|| refuse(&k), |v| if v == 0 { u64::MAX } else { v })
+            }
             "--no-usb-display" => a.no_usb_display = true,
             "--no-serial-console" => a.no_serial_console = true,
             "--nested" => a.nested = true,
@@ -652,6 +667,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--helper" => a.helper = true,
             "--printing" => a.printing = true,
             "--print-on" => a.print_on = Some(val()),
+            "--print-open" => a.print_open = true,
             "--web-share" => a.web_share = Some((val(), false)),
             "--web-share-ro" => a.web_share = Some((val(), true)),
             "--usb" => match val().as_str() {
@@ -822,6 +838,16 @@ fn parse_args(arguments: Vec<String>) -> Args {
         eprintln!("notvm: --refresh is the rate of the screen --gpu gives, which is not given");
         usage();
     }
+    if (a.share_quota.is_some() || a.share_file_max != virtiofs::FILE_MAX) && a.share.is_none() {
+        eprintln!(
+            "notvm: --share-quota and --share-file-max limit what the guest writes into --share, which is not given"
+        );
+        usage();
+    }
+    if a.print_open && !a.printing {
+        eprintln!("notvm: --print-open goes with --printing");
+        usage();
+    }
     if a.gdb_wait && a.gdb.is_none() {
         eprintln!("notvm: --gdb-wait goes with --gdb <port or socket path>");
         usage();
@@ -914,6 +940,11 @@ fn main() {
     }
 }
 
+/// A number of MiB as bytes, or `None` if it is not a number or too big to count in bytes.
+fn mebibytes(text: &str) -> Option<u64> {
+    text.trim().parse::<u64>().ok()?.checked_mul(1 << 20)
+}
+
 /// Whether the files a machine is made from can be read, so that a mistyped name is said at once, by name, before
 /// anything is made beside it.
 fn readable(what: &str, path: &str) -> Result<(), String> {
@@ -930,12 +961,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("report") => report::command(&arguments[1..]),
         Some("scorecard") => scorecard::command(&arguments[1..]),
         Some("completions") => completions::command(&arguments[1..]),
+        // The process that does vmnet's part of `--bridge` as root, started by the one the user ran.
+        Some(privileges::RELAY_COMMAND) => return privileges::relay(&arguments[1..]).map_err(Into::into),
         Some("--version" | "version") => {
             println!("notvm {}", env!("NOTVM_VERSION"));
             return Ok(());
         }
         // The file's options come first, so that those after it on the command line override them.
         Some("run") => {
+            // `notvm run -- -x`: after `--` the word is the machine's name, whatever it begins with.
+            if arguments.get(1).is_some_and(|a| a == "--") {
+                arguments.remove(1);
+            }
             let path = arguments.get(1).cloned().unwrap_or_else(|| usage());
             // A name, not a file: a machine of the app's library, which the app starts as it would itself.
             if !std::path::Path::new(&path).exists() && !path.contains('/') && !path.ends_with(".toml") {
@@ -975,6 +1012,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if !sealed && args.password != password::From::Terminal {
         return Err("--password-stdin and --password-keychain are for an encrypted (.nenc) --disk".into());
     }
+    // With --bridge under sudo: vmnet goes to a small process that keeps root, and this one stops being root.
+    privileges::bridge(&args)?;
     let confined = confine::decide(&args);
     // Returns only in the process that runs the VM.
     supervisor::enter(
@@ -1074,11 +1113,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         true => {
             let at = format!("ipp://{gateway}:{}/ipp/print", notvm_net::printing::PORT);
-            let choice = Choice::standard(&args.title, args.print_on.as_deref());
+            let choice = Choice::standard(&args.title, args.print_on.as_deref(), args.print_open);
             match args.print_on {
                 Some(_) => eprintln!("notvm: the Mac's printer is at {at} in the guest"),
-                None => {
+                None if args.print_open => {
                     eprintln!("notvm: a PDF printer, saved on the Mac and shown in Preview, is at {at} in the guest")
+                }
+                None => {
+                    eprintln!("notvm: a PDF printer, saved on the Mac (not opened), is at {at} in the guest")
                 }
             }
             Some(Printing::start(gateway, Box::new(choice))?)
@@ -1254,9 +1296,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Before the adapter: it is vmnet that says whether the guest may be on the network, and it should be said before
     // anything else is made.
     let bridge = match &args.bridge {
-        Some(interface) if args.net => Some(Arc::new(
-            notvm_net::bridge::Bridge::start(interface).map_err(|e| format!("--bridge {interface}: {e}"))?,
-        )),
+        Some(interface) if args.net => {
+            Some(notvm_net::bridge::attach(interface).map_err(|e| format!("--bridge {interface}: {e}"))?)
+        }
         _ => None,
     };
     if args.net && !args.usb_nic {
@@ -1406,7 +1448,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some((dir, read_only)) = &args.share {
         let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_SHARE_SPI, level));
-        match virtiofs::new(ram.clone(), dir.as_ref(), *read_only, line) {
+        let limits = virtiofs::Limits { quota: args.share_quota, file_max: args.share_file_max };
+        match virtiofs::new_with_limits(ram.clone(), dir.as_ref(), *read_only, limits, line) {
             Ok(fs) => host.add(boot::PCIE_SHARE_DEV as u8, Box::new(fs)),
             Err(e) => {
                 eprintln!("[notvm] cannot share {dir}: {e}");
@@ -2349,6 +2392,47 @@ mod tests {
         let line: Vec<String> =
             ["--kernel", "k", "--bridge", "en0"].iter().chain(more).map(|s| s.to_string()).collect();
         parse_args(line)
+    }
+
+    #[test]
+    fn a_machine_name_that_begins_with_a_dash_is_a_value_and_never_an_option() {
+        let parse = |more: &[&str]| {
+            let line: Vec<String> = ["--kernel", "k"].iter().chain(more).map(|s| s.to_string()).collect();
+            parse_args(line)
+        };
+        for name in ["-x", "--window", "--share", "-", "--", "--sandbox"] {
+            let args = parse(&["--title", name]);
+            assert_eq!(args.title, name);
+            assert!(!args.window && args.share.is_none() && args.sandbox.is_none(), "{name}");
+        }
+        assert_eq!(percent_encode("-x"), "-x", "in a notvm:// address it is part of the path");
+    }
+
+    #[test]
+    fn a_share_has_no_quota_unless_asked_and_a_cap_on_one_file() {
+        let parse = |more: &[&str]| {
+            let line: Vec<String> = ["--kernel", "k"].iter().chain(more).map(|s| s.to_string()).collect();
+            parse_args(line)
+        };
+        let plain = parse(&["--share", "/x"]);
+        assert_eq!((plain.share_quota, plain.share_file_max), (None, 1 << 40));
+        let limited = parse(&["--share", "/x", "--share-quota", "512", "--share-file-max", "64"]);
+        assert_eq!((limited.share_quota, limited.share_file_max), (Some(512 << 20), 64 << 20));
+        assert_eq!(parse(&["--share", "/x", "--share-file-max", "0"]).share_file_max, u64::MAX);
+        assert_eq!(mebibytes("18446744073709551615"), None, "too big for bytes");
+        assert_eq!(mebibytes("x"), None);
+    }
+
+    #[test]
+    fn a_printed_document_is_opened_only_when_asked() {
+        let parse = |more: &[&str]| {
+            let line: Vec<String> = ["--kernel", "k"].iter().chain(more).map(|s| s.to_string()).collect();
+            parse_args(line)
+        };
+        assert!(!parse(&["--printing"]).print_open, "off unless asked for");
+        assert!(!parse(&[]).print_open);
+        let asked = parse(&["--printing", "--print-open"]);
+        assert!(asked.printing && asked.print_open);
     }
 
     #[test]

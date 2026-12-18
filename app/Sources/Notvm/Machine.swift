@@ -71,6 +71,10 @@ struct Machine: Identifiable, Codable, Equatable {
     var helper: Bool?
     /// Offer the Mac's printers to the machine as a network printer.
     var printing: Bool?
+    /// Open each document the machine prints to the PDF printer in Preview. Off unless the person turns it on: it hands
+    /// a file the machine made to the Mac's PDF and image code. A machine saved before this existed has it off, as one
+    /// that never asked for it does; printing itself, and the saved files, are as they were.
+    var printingOpens: Bool?
     /// Run on a copy of the disk that is thrown away at power off.
     var disposable: Bool?
     /// Made to try an image in: deleted, with its disk, once it powers off.
@@ -337,7 +341,10 @@ struct Machine: Identifiable, Codable, Equatable {
             if system != .windows, !hidden { args += [writable ? "--share" : "--share-ro", share] }
         }
         if helper == true, !args.contains("--no-net") { args.append("--helper") }
-        if printing == true, !args.contains("--no-net") { args.append("--printing") }
+        if printing == true, !args.contains("--no-net") {
+            args.append("--printing")
+            if printingOpens == true { args.append("--print-open") }
+        }
         if disposable == true { args.append("--disposable") }
         if hidden { args.append("--stealth") }
         let extra = advanced

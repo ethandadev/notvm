@@ -101,18 +101,20 @@ final class Downloads {
         }
     }
 
-    private func answer(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    private func answer(_ request: URLRequest, sameHost: Bool = false) async throws -> (Data, URLResponse) {
         let host = request.url?.host() ?? "the server"
         guard let url = request.url, trusts(url) else { throw Failure.insecure(host) }
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.refused(host) }
         // Nor after being sent somewhere else.
         guard let end = response.url, trusts(end) else { throw Failure.insecure(host) }
+        if sameHost, !Installer.answeredBy(url, end) { throw Failure.redirected(host) }
         return (data, response)
     }
 
+    /// What is at `url`. The lists of checksums are only believed from the host they were asked of.
     private func text(_ url: URL) async throws -> String {
-        String(decoding: try await answer(URLRequest(url: url)).0, as: UTF8.self)
+        String(decoding: try await answer(URLRequest(url: url), sameHost: true).0, as: UTF8.self)
     }
 
     /// The size of what is at `url`, without fetching it.
@@ -151,6 +153,10 @@ final class Downloads {
                 break
             }
             url = installer.folder.appendingPathComponent(name)
+            // A second list from another host has to say the same, and has to list the image.
+            if let page = installer.confirmedBy, case .sha256(let first)? = wanted {
+                guard Installer.checksum(of: name, in: try await text(page)) == first else { throw Failure.disagree(name) }
+            }
         }
         let file = url.lastPathComponent
         let bytes = try await length(of: url)
@@ -208,7 +214,7 @@ final class Downloads {
     }
 
     enum Failure: LocalizedError {
-        case refused(String), insecure(String), notListed, corrupt, noMac(String)
+        case refused(String), insecure(String), redirected(String), disagree(String), notListed, corrupt, noMac(String)
         var errorDescription: String? {
             switch self {
             case .noMac(let why): why.isEmpty
@@ -216,6 +222,10 @@ final class Downloads {
                 : String(localized: "Could not get macOS from Apple. \(why)")
             case .refused(let host): String(localized: "\(host) did not answer.")
             case .insecure(let host): String(localized: "\(host) did not answer over a secure connection.")
+            case .redirected(let host): String(localized: "\(host) sent the list of checksums to another server, so it was not used.")
+            case .disagree(let file): String(localized: """
+                The distributor’s two lists of checksums do not agree about \(file), so it was not downloaded.
+                """)
             case .notListed: String(localized: """
                 The image is no longer where it was. Try the distribution’s own page.
                 """)

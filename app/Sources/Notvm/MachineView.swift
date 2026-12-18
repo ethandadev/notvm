@@ -205,6 +205,9 @@ struct MachineView: View {
                         Toggle("Offer this Mac’s printers", isOn: flag(\.printing))
                         if machine.printing == true {
                             Text(printerHelp).font(.caption).textSelection(.enabled)
+                            Toggle("Open printed documents in Preview", isOn: flag(\.printingOpens))
+                            Text("Printed documents are saved in Documents ▸ notvm Prints. Opening one hands a file the machine made to this Mac’s PDF and image code, so it is off unless you turn it on.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     if machine.hasUSB {

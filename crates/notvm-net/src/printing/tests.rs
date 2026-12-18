@@ -198,11 +198,24 @@ fn what_is_asked_cannot_add_to_the_command() {
     let ticket = printed.lock().unwrap()[0].0.clone();
     assert_eq!((ticket.media, ticket.sides, ticket.copies), (None, None, 99));
     let arguments = lp_arguments(&ticket, Path::new("/tmp/x"));
-    assert_eq!(arguments, ["-t", "-o raw", "-n", "99", "--", "/tmp/x"]);
+    assert_eq!(arguments, ["-t", "o raw", "-n", "99", "--", "/tmp/x"]);
     let ticket = Ticket { printer: Some("Office".into()), media: Some(PAPER[1].0), ..ticket };
     let arguments = lp_arguments(&ticket, Path::new("/tmp/x"));
     assert_eq!(arguments[..2], ["-d", "Office"]);
     assert_eq!(arguments[6..8], ["-o", "media=iso_a4_210x297mm"]);
+}
+
+#[test]
+fn a_title_from_the_guest_is_plain_text_on_the_lp_command() {
+    assert_eq!(lp_title("--o raw"), "o raw");
+    assert_eq!(lp_title("a\u{202e}b/c;d$(x)`y`"), "a_b_c_d_(x)_y_");
+    assert_eq!(lp_title("   "), "From notvm");
+    assert_eq!(lp_title("---"), "From notvm");
+    assert_eq!(lp_title(&"x".repeat(500)).len(), 80);
+    let ticket = Ticket { title: "-n 1000 -o raw".into(), copies: 2, ..Ticket::default() };
+    let arguments = lp_arguments(&ticket, Path::new("/tmp/x"));
+    // Every word of the guest's is the value after `-t`, and is not an option.
+    assert_eq!(arguments, ["-t", "n 1000 -o raw", "-n", "2", "--", "/tmp/x"]);
 }
 
 #[test]
@@ -288,7 +301,8 @@ fn a_printer_that_saves_pdfs_is_what_the_guest_gets_by_default() {
     // It says what it is, and is also at its own name.
     let answer = send(&printing, true, &post("/ipp/print", HEAD, &ipp(11, &[], b"")));
     assert_eq!(status(&answer), 0);
-    assert!(has(&answer, "Preview") && has(&answer, "shown in Preview"));
+    assert!(has(&answer, "Preview") && has(&answer, "saved as a PDF on the Mac"));
+    assert!(!has(&answer, "shown in Preview"), "nothing is opened unless it was asked for");
     assert!(!has(&answer, "/Users/"), "nothing of the Mac's own folders is told");
     let attributes = [attribute(0x42, "job-name", b"Bank statement")];
     let answer = send(&printing, true, &post("/ipp/print", HEAD, &ipp(2, &attributes, b"%PDF-1.4 page")));

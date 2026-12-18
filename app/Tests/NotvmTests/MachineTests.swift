@@ -43,6 +43,14 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!arguments(machine).contains("--printing"))
     machine.printing = true
     #expect(arguments(machine).contains("--printing"))
+    // Saved, not opened, unless the person asked for Preview; and never without printing itself.
+    #expect(!arguments(machine).contains("--print-open"))
+    machine.printingOpens = true
+    #expect(arguments(machine).contains("--print-open"))
+    machine.printing = nil
+    #expect(!arguments(machine).contains("--print-open"))
+    machine.printing = true
+    machine.printingOpens = nil
     machine.offline = true
     #expect(!arguments(machine).contains("--helper"))
 }
@@ -883,6 +891,7 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     hostile.secondDisk = "/Users/victim/disk.img"
     hostile.helper = true
     hostile.printing = true
+    hostile.printingOpens = true
     hostile.microphone = true
     hostile.camera = true
     hostile.stealth = true
@@ -898,6 +907,7 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     #expect(clean.memoryGB <= max(Machine.mostMemoryGB, 2))
     #expect(clean.width >= 640)
     #expect(clean.share == nil && clean.shareWritable == nil && clean.installer == nil && clean.secondDisk == nil)
+    #expect(clean.printingOpens == nil)
     #expect([clean.helper, clean.printing, clean.microphone, clean.camera, clean.stealth, clean.startWithApp,
              clean.throwaway, clean.disposable] == Array(repeating: nil, count: 8))
     #expect(clean.immersion == nil && clean.developer == nil)
@@ -1131,4 +1141,15 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     let machines = try JSONDecoder().decode([Machine].self, from: Data(old.utf8))
     #expect(machines[0].accent == nil && machines[0].glyph == nil)
     #expect(MachineLook.menuImage(symbol: "server.rack", accent: MachineLook.accent("teal"))?.isTemplate == false)
+}
+
+@Test func aMachineNamedLikeAnOptionIsOnlyEverTheValueOfTitle() {
+    for name in ["-x", "--window", "--share-rw", "-"] {
+        let machine = Machine(name: name, system: .linux, disk: "l.img")
+        let args = arguments(machine)
+        let at = args.firstIndex(of: "--title")!
+        #expect(args[at + 1] == name)
+        // The notvm command line takes the word after --title as its value, whatever it looks like.
+        #expect(at + 1 < args.count)
+    }
 }

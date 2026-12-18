@@ -11,7 +11,9 @@ import lzma
 import os
 import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 import urllib.request
 import zlib
 
@@ -27,21 +29,68 @@ IMAGES = {
                 "FreeBSD-15.2-RELEASE-arm64-aarch64-ufs.qcow2.xz", "CHECKSUM.SHA256", "sha256"),
 }
 
+# What is checked beyond the checksum list that the image's own server gives. A list from the same server as the image
+# only proves the download was not damaged: whoever can change the image can change the list. So:
+#
+# - SIGNED: the list is signed with the project's OpenPGP key, which `gpg` checks against the fingerprint here. The key
+#   itself is fetched from the project and only used if it is the one with this fingerprint. Fingerprints are copied from
+#   the pages named, which are on other hosts than the images (looked at 2026-12-18).
+# - CONFIRMED: another page on another host, from the same project, prints the image's SHA-256 too; the two must agree.
+#
+# Not covered, so the list is only as good as the https connection to the server: debian (the cloud image folder has no
+# signature file), ubuntu (its cloud image key, 1A5D6C4C7DB87C81, is not given on any official page I could find).
+SIGNED = {
+    # Fedora signs the CHECKSUM file (clear-signed) with the key of its release.
+    # Fingerprint: https://fedoraproject.org/security/ ("Fedora 45"). Key: https://fedoraproject.org/fedora.gpg
+    "fedora": ("4F50A6114CD5C6976A7F1179655A4B02F577861E", "https://fedoraproject.org/fedora.gpg"),
+}
+CONFIRMED = {
+    # The FreeBSD 15.2 release announcement prints SHA256 (name) = hash for every image.
+    "freebsd": "https://www.freebsd.org/releases/15.2R/announce/",
+}
+
 OFFSET = 0x00FF_FFFF_FFFF_FE00
 COMPRESSED = 1 << 62
 ZERO = 1
 
 
-def checksums(text):
-    """The checksums a list gives, by file name: lines of `hash  name`, `hash *name` or `SHA256 (name) = hash`."""
+def checksums(text, tag=None):
+    """The checksums a list gives, by file name: lines of `hash  name`, `hash *name` or `SHA256 (name) = hash`.
+    With a `tag`, only the lines of that kind of hash in the last form are taken (a page may give SHA512 as well)."""
     found = {}
     for line in text.splitlines():
         words = line.split()
         if len(words) == 4 and words[2] == "=" and words[1].startswith("(") and words[1].endswith(")"):
-            found[words[1][1:-1]] = words[3]
+            if tag is None or words[0] == tag:
+                found[words[1][1:-1]] = words[3]
         elif len(words) == 2:
             found[words[1].lstrip("*")] = words[0]
     return found
+
+
+def verify_signature(text, fingerprint, key_url):
+    """Whether `text` (a clear-signed list) is signed by the key with this fingerprint. Needs gpg; False without it."""
+    gpg = shutil.which("gpg")
+    if not gpg:
+        return False
+    with tempfile.TemporaryDirectory() as home:
+        os.chmod(home, 0o700)
+        signed = os.path.join(home, "list.asc")
+        keys = os.path.join(home, "keys.gpg")
+        with open(signed, "w") as f:
+            f.write(text)
+        with urllib.request.urlopen(key_url) as response, open(keys, "wb") as f:
+            f.write(response.read())
+        common = [gpg, "--homedir", home, "--batch", "--no-tty"]
+        if subprocess.run(common + ["--import", keys], capture_output=True).returncode != 0:
+            return False
+        result = subprocess.run(common + ["--status-fd", "1", "--verify", signed], capture_output=True, text=True)
+        for line in result.stdout.splitlines():
+            words = line.split()
+            # [GNUPG:] VALIDSIG <signing key> <date> <stamp> <expire> <version> <reserved> <pk-algo> <hash-algo> <class> <primary key>
+            if result.returncode == 0 and len(words) >= 12 and words[1] == "VALIDSIG":
+                return words[-1].upper() == fingerprint
+    return False
 
 
 def download(url, path, expected, algorithm):
@@ -107,9 +156,24 @@ def main():
     if os.path.exists(target):
         sys.exit(f"{target} exists; delete it to start over")
     with urllib.request.urlopen(base + sums) as response:
-        expected = checksums(response.read().decode()).get(name)
+        listing = response.read().decode()
+    expected = checksums(listing).get(name)
     if not expected:
         sys.exit(f"{sums} does not list {name}")
+    if args.distro in SIGNED:
+        fingerprint, key_url = SIGNED[args.distro]
+        if not shutil.which("gpg"):
+            print(f"warning: gpg is not installed, so the signature on {sums} is not checked (brew install gnupg)")
+        elif not verify_signature(listing, fingerprint, key_url):
+            sys.exit(f"{sums} is not signed by the key {fingerprint}; not downloading")
+        else:
+            print(f"{sums} is signed by {fingerprint}")
+    if args.distro in CONFIRMED:
+        with urllib.request.urlopen(CONFIRMED[args.distro]) as response:
+            second = checksums(response.read().decode().replace("<pre>", " "), "SHA256").get(name)
+        if second != expected:
+            sys.exit(f"{CONFIRMED[args.distro]} does not give the same checksum for {name} as {sums}; not downloading")
+        print(f"{CONFIRMED[args.distro]} gives the same checksum")
     source = os.path.join(root, name)
     download(base + name, source, expected, algorithm)
     if name.endswith(".xz"):

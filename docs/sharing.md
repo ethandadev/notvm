@@ -96,8 +96,12 @@ sets the clock back. There is no such mode for Windows.
   a password copied from such a program does reach the machine, so keep the helper off a machine you do not trust.
 - Anything running in the machine can read what the Mac copies, set the Mac's clipboard (each time is logged, and now
   and then shown as a notification), add files to the Mac's Downloads (marked as downloaded, never over another file,
-  at most 2 GB each and 4 GB a run), and print. The server takes at most 32 connections and 100 requests a second.
-- Whatever is printed must begin as a PDF or a JPEG does, or it is refused before it is saved or reaches the Mac's
+  at most 512 MiB each, 2 GiB and 200 files a run; a file that cannot be marked as downloaded is not kept, and the
+  reason is logged), show notifications (at most one in 2 seconds, titled "From the machine: …", control and
+  direction-changing characters removed, 60 characters of title and 240 of text), and print. To change the limits on
+  files, set `NOTVM_DOWNLOAD_MAX_FILE_MIB`, `NOTVM_DOWNLOAD_MAX_RUN_MIB` or `NOTVM_DOWNLOAD_MAX_FILES` in the
+  environment `notvm` is started with (0 is no limit). The server takes at most 32 connections and 100 requests a second.
+- Whatever is printed must begin as a PDF, a JPEG or a PNG does, or it is refused before it is saved or reaches the Mac's
   print system.
 
 ## What can be seen from inside the machine

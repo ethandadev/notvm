@@ -19,6 +19,9 @@
     "%@ did not answer." : {
 
     },
+    "%@ sent the list of checksums to another server, so it was not used." : {
+
+    },
     "%@ is a folder." : {
 
     },
@@ -1385,6 +1388,9 @@
     "Open Microsoft’s page. Under “Select Download”, pick Windows 11 (multi-edition ISO for Arm64), then press Download Now." : {
 
     },
+    "Open printed documents in Preview" : {
+
+    },
     "Open Release Page" : {
 
     },
@@ -1479,6 +1485,9 @@
 
     },
     "Press keys…" : {
+
+    },
+    "Printed documents are saved in Documents ▸ notvm Prints. Opening one hands a file the machine made to this Mac’s PDF and image code, so it is off unless you turn it on." : {
 
     },
     "Processor" : {
@@ -1999,6 +2008,9 @@
 
     },
     "The download is signed by a different developer, so it was not installed." : {
+
+    },
+    "The distributor’s two lists of checksums do not agree about %@, so it was not downloaded." : {
 
     },
     "The download was damaged, so it was deleted. Try again." : {

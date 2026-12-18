@@ -28,9 +28,12 @@ pub const PORT: u16 = 81;
 const MOST: u64 = 1 << 20;
 /// The largest picture that moves either way.
 const MOST_IMAGE: u64 = 32 << 20;
-/// The most one file may hold, and all files of a run together, on their way to the Mac.
-const MOST_FILE: u64 = 2 << 30;
-const MOST_ALL: u64 = 4 << 30;
+/// The most one file may hold, all files of a run together, and how many files a run may put in the Downloads
+/// folder, on their way to the Mac. Overridden by `NOTVM_DOWNLOAD_MAX_FILE_MIB`, `NOTVM_DOWNLOAD_MAX_RUN_MIB` and
+/// `NOTVM_DOWNLOAD_MAX_FILES` in notvm's environment (0 for no limit).
+const MOST_FILE: u64 = 512 << 20;
+const MOST_ALL: u64 = 2 << 30;
+const MOST_FILES: usize = 200;
 /// The most connections served at once, and requests in any second.
 const CONNECTIONS: usize = 32;
 const REQUESTS_A_SECOND: u32 = 100;
@@ -45,6 +48,70 @@ const GONE: Duration = Duration::from_secs(10);
 /// The most a notification may say, and how often the guest may show one on the Mac.
 const MOST_NOTICE: u64 = 4096;
 const NOTICE_EVERY: Duration = Duration::from_secs(2);
+/// The most characters of a notification's title and of its text that are shown.
+const TITLE_CHARS: usize = 60;
+const BODY_CHARS: usize = 240;
+/// What the Mac's own notification says before the title, so that the guest cannot pass one off as the Mac's.
+const FROM_GUEST: &str = "From the machine: ";
+
+/// The most the guest may put in the Downloads folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caps {
+    pub file: u64,
+    pub run: u64,
+    pub files: usize,
+}
+
+impl Default for Caps {
+    fn default() -> Caps {
+        Caps { file: MOST_FILE, run: MOST_ALL, files: MOST_FILES }
+    }
+}
+
+impl Caps {
+    /// The defaults, with what `get` says for `NOTVM_DOWNLOAD_MAX_FILE_MIB`, `NOTVM_DOWNLOAD_MAX_RUN_MIB` and
+    /// `NOTVM_DOWNLOAD_MAX_FILES`: a number, where 0 is no limit. What is not a number is ignored.
+    pub fn from_environment(get: impl Fn(&str) -> Option<String>) -> Caps {
+        let number = |name: &str| get(name).and_then(|v| v.trim().parse::<u64>().ok());
+        let unlimited = |n: u64, unit: u64| if n == 0 { u64::MAX } else { n.saturating_mul(unit) };
+        let mut caps = Caps::default();
+        if let Some(n) = number("NOTVM_DOWNLOAD_MAX_FILE_MIB") {
+            caps.file = unlimited(n, 1 << 20);
+        }
+        if let Some(n) = number("NOTVM_DOWNLOAD_MAX_RUN_MIB") {
+            caps.run = unlimited(n, 1 << 20);
+        }
+        if let Some(n) = number("NOTVM_DOWNLOAD_MAX_FILES") {
+            caps.files = usize::try_from(unlimited(n, 1)).unwrap_or(usize::MAX);
+        }
+        caps
+    }
+}
+
+/// Text a guest wrote, fit to be put in a notification: no control characters, and none that change which way text
+/// runs or hide in it (zero-width and bidirectional marks, line and paragraph separators), runs of spaces as one,
+/// and at most `most` characters, with an ellipsis if it was cut.
+pub fn plain(text: &str, most: usize) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}')
+            || matches!(c, '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let mut out = String::new();
+    let mut count = 0;
+    for c in text.chars().filter(|&c| !hidden(c)) {
+        if c.is_whitespace() && out.ends_with(' ') {
+            continue;
+        }
+        if count == most {
+            out.push('…');
+            break;
+        }
+        out.push(if c.is_whitespace() { ' ' } else { c });
+        count += 1;
+    }
+    out.trim().to_string()
+}
 
 /// The Mac's clipboard and notifications, or in tests something standing in for them.
 pub trait Board: Send + Sync {
@@ -320,6 +387,8 @@ struct Served {
     /// Where files from the guest are put, and how much has come.
     downloads: PathBuf,
     received: AtomicU64,
+    caps: Caps,
+    files: AtomicUsize,
     /// How many connections are being served, and how many requests came in the second that began at the instant.
     connections: AtomicUsize,
     rate: Mutex<(Instant, u32)>,
@@ -359,6 +428,8 @@ impl Helper {
             noticed: Mutex::default(),
             downloads,
             received: AtomicU64::new(0),
+            caps: Caps::from_environment(|name| std::env::var(name).ok()),
+            files: AtomicUsize::new(0),
             connections: AtomicUsize::new(0),
             rate: Mutex::new((Instant::now(), 0)),
             wrote: Mutex::default(),
@@ -597,8 +668,9 @@ impl Served {
                             ("429 Too Many Requests", Vec::new())
                         } else {
                             *noticed = Some(Instant::now());
-                            let clean = |t: &str| t.chars().filter(|c| !c.is_control()).collect::<String>();
-                            self.board.notify(&clean(title), &clean(body));
+                            let title = plain(title, TITLE_CHARS);
+                            let title = if title.is_empty() { "notification".to_string() } else { title };
+                            self.board.notify(&format!("{FROM_GUEST}{title}"), &plain(body, BODY_CHARS));
                             ("200 OK", Vec::new())
                         }
                     }
@@ -651,6 +723,7 @@ impl Served {
                                 }
                                 Err(e) => {
                                     self.received.fetch_sub(length, Ordering::Relaxed);
+                                    self.files.fetch_sub(1, Ordering::Relaxed);
                                     eprintln!("notvm: cannot keep {name} from the machine: {e}");
                                     ("500 Internal Server Error", Vec::new())
                                 }
@@ -713,7 +786,18 @@ impl Served {
 
     /// Whether one more file of this size is within what a guest may send, which it then counts as.
     fn room_for(&self, length: u64) -> bool {
-        length <= MOST_FILE && self.received.fetch_add(length, Ordering::Relaxed) + length <= MOST_ALL
+        if length > self.caps.file {
+            return false;
+        }
+        // Each is given back by the caller if the file is not kept.
+        let files = self.files.fetch_add(1, Ordering::Relaxed) + 1;
+        let all = self.received.fetch_add(length, Ordering::Relaxed).saturating_add(length);
+        let fits = files <= self.caps.files && all <= self.caps.run;
+        if !fits {
+            self.files.fetch_sub(1, Ordering::Relaxed);
+            self.received.fetch_sub(length, Ordering::Relaxed);
+        }
+        fits
     }
 }
 
@@ -762,7 +846,11 @@ fn keep(folder: &Path, name: &str, from: &mut impl Read, length: u64) -> io::Res
             Err(e) => return Err(e),
         }
     };
-    quarantine(&path);
+    // A file the Mac has not been told came from elsewhere would be opened without a word: so there is no such file.
+    if let Err(e) = quarantine(&file) {
+        let _ = fs::remove_file(&path);
+        return Err(io::Error::new(e.kind(), format!("could not mark the file as downloaded (quarantine): {e}")));
+    }
     let written = io::copy(&mut from.take(length), &mut file);
     match written {
         Ok(n) if n == length => Ok(path),
@@ -773,13 +861,20 @@ fn keep(folder: &Path, name: &str, from: &mut impl Read, length: u64) -> io::Res
     }
 }
 
-/// Mark a file as having been downloaded, so that macOS checks it before running it.
-fn quarantine(path: &Path) {
+/// Mark a file as having been downloaded, so that macOS checks it before running it. Says why if it could not.
+fn quarantine(file: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs());
-    let _ = Command::new("/usr/bin/xattr")
-        .args(["-w", "com.apple.quarantine", &format!("0083;{now:x};notvm;")])
-        .arg(path)
-        .status();
+    let value = format!("0083;{now:x};notvm;");
+    // SAFETY: the descriptor is open, the name is a C string, and the value is as long as it says.
+    let status = unsafe {
+        libc::fsetxattr(file.as_raw_fd(), c"com.apple.quarantine".as_ptr(), value.as_ptr().cast(), value.len(), 0, 0)
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// A name with nothing in it that leaves a folder, hides the file or breaks a line of the list.
@@ -1106,10 +1201,74 @@ mod tests {
     fn what_a_guest_may_send_in_a_run_is_limited() {
         let helper =
             Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(Kept::default()), std::env::temp_dir()).unwrap();
-        assert!(!helper.served.room_for(MOST_FILE + 1));
-        assert!(helper.served.room_for(MOST_FILE));
-        assert!(helper.served.room_for(MOST_FILE));
+        let caps = helper.served.caps;
+        assert_eq!(caps, Caps { file: 512 << 20, run: 2 << 30, files: 200 }, "what is documented");
+        assert!(!helper.served.room_for(caps.file + 1));
+        for _ in 0..4 {
+            assert!(helper.served.room_for(caps.file));
+        }
         assert!(!helper.served.room_for(1), "the run's share is used up");
+    }
+
+    #[test]
+    fn the_number_of_files_a_run_may_send_is_limited_and_a_file_not_kept_gives_its_place_back() {
+        let helper =
+            Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(Kept::default()), std::env::temp_dir()).unwrap();
+        for _ in 0..helper.served.caps.files {
+            assert!(helper.served.room_for(1));
+        }
+        assert!(!helper.served.room_for(1), "200 files and no more");
+        assert_eq!(helper.served.files.load(Ordering::Relaxed), 200, "a refusal takes no place");
+        assert_eq!(helper.served.received.load(Ordering::Relaxed), 200);
+    }
+
+    #[test]
+    fn the_caps_are_overridden_from_the_environment_and_zero_is_no_limit() {
+        let from = |pairs: &'static [(&str, &str)]| {
+            Caps::from_environment(move |name| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string()))
+        };
+        assert_eq!(from(&[]), Caps::default());
+        let caps = from(&[("NOTVM_DOWNLOAD_MAX_FILE_MIB", "10"), ("NOTVM_DOWNLOAD_MAX_RUN_MIB", " 20 ")]);
+        assert_eq!((caps.file, caps.run, caps.files), (10 << 20, 20 << 20, 200));
+        let caps = from(&[("NOTVM_DOWNLOAD_MAX_FILES", "5"), ("NOTVM_DOWNLOAD_MAX_FILE_MIB", "lots")]);
+        assert_eq!((caps.file, caps.files), (512 << 20, 5), "what is not a number is ignored");
+        let none = from(&[
+            ("NOTVM_DOWNLOAD_MAX_FILE_MIB", "0"),
+            ("NOTVM_DOWNLOAD_MAX_RUN_MIB", "0"),
+            ("NOTVM_DOWNLOAD_MAX_FILES", "0"),
+        ]);
+        assert_eq!(none, Caps { file: u64::MAX, run: u64::MAX, files: usize::MAX });
+        assert_eq!(from(&[("NOTVM_DOWNLOAD_MAX_RUN_MIB", "18446744073709551615")]).run, u64::MAX);
+    }
+
+    #[test]
+    fn text_from_the_guest_is_plain_and_short_before_it_is_a_notification() {
+        assert_eq!(plain("Update\u{7} ready\u{1b}[31m", 60), "Update ready[31m");
+        // Right-to-left override, zero-width space, a line separator and a word joiner are gone.
+        assert_eq!(plain("pay\u{202e}gnp.exe\u{200b}x\u{2028}y\u{2060}z", 60), "paygnp.exexyz");
+        assert_eq!(plain("a \n\t  b", 60), "a b", "runs of white space are one space");
+        assert_eq!(plain("  trimmed  ", 60), "trimmed");
+        assert_eq!(plain(&"x".repeat(100), 10), format!("{}…", "x".repeat(10)));
+        assert_eq!(plain(&"é".repeat(10), 10), "é".repeat(10), "counted in characters, not bytes");
+        assert_eq!(plain("\u{7}\u{200f}", 10), "");
+    }
+
+    #[test]
+    fn a_kept_file_is_marked_as_downloaded_and_a_file_that_cannot_be_is_said_so() {
+        let dir = std::env::temp_dir().join(format!("notvm-quarantine-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = keep(&dir, "page.html", &mut &b"hello"[..], 5).unwrap();
+        let mut value = [0u8; 128];
+        let name = c"com.apple.quarantine";
+        let path_c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        // SAFETY: a C string path and name, and a buffer of the length given.
+        let n = unsafe { libc::getxattr(path_c.as_ptr(), name.as_ptr(), value.as_mut_ptr().cast(), value.len(), 0, 0) };
+        assert!(n > 0, "the quarantine attribute is on the file: {}", io::Error::last_os_error());
+        assert!(String::from_utf8_lossy(&value[..n as usize]).starts_with("0083;"));
+        // A file the attribute cannot be put on (a device) is an error with the reason, not a pass.
+        let said = quarantine(&File::open("/dev/null").unwrap());
+        assert!(said.is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The Linux script, run for real against this server with a clipboard of files in place of the desktop's: the
@@ -1219,7 +1378,7 @@ mod tests {
             fs::read_to_string(from_guest.join("for the Mac.txt")).is_ok_and(|t| t == "sent")
         });
         until("the guest's notification shows on the Mac", &|| {
-            kept.1.lock().unwrap().contains(&("Update".to_string(), "Three packages".to_string()))
+            kept.1.lock().unwrap().contains(&("From the machine: Update".to_string(), "Three packages".to_string()))
         });
         let monitor: i32 = fs::read_to_string(dir.join("monitor")).unwrap().trim().parse().unwrap();
         // The helper that is running keeps a second from running, and stops when it is told to.
@@ -1250,7 +1409,11 @@ mod tests {
         assert!(ask(&helper, true, &post("Again\nand again")).starts_with("HTTP/1.1 429"));
         let page = post("x\ny").replace("X-Notvm: 1\r\n", "");
         assert!(ask(&helper, true, &page).starts_with("HTTP/1.1 403"));
-        assert_eq!(*kept.1.lock().unwrap(), [("Update".to_string(), "Three packages".to_string())]);
+        assert_eq!(
+            *kept.1.lock().unwrap(),
+            [("From the machine: Update".to_string(), "Three packages".to_string())],
+            "the Mac says where it came from, and the control character is gone"
+        );
     }
 
     fn ask(clipboard: &Helper, admitted: bool, request: &str) -> String {

@@ -270,3 +270,47 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     }
     #expect(Installer.newest(in: listing, matching: sums) == "alpine-standard-3.25.0-aarch64.iso.sha256")
 }
+
+@Test func aListOfChecksumsIsOnlyBelievedFromTheHostItWasAskedOf() {
+    let asked = URL(string: "https://cdimage.debian.org/debian-cd/SHA256SUMS")
+    #expect(Installer.answeredBy(asked, URL(string: "https://cdimage.debian.org/debian-cd/current/SHA256SUMS")))
+    #expect(Installer.answeredBy(asked, URL(string: "https://CDIMAGE.debian.org/x")))
+    #expect(!Installer.answeredBy(asked, URL(string: "https://mirror.example.net/debian-cd/SHA256SUMS")))
+    #expect(!Installer.answeredBy(asked, nil))
+}
+
+@Test func freeBSDIsOnlyOfferedWhereTheAnnouncementOnAnotherHostAgrees() {
+    let freebsd = Installer.all.first { $0.shortName == "FreeBSD" }
+    #expect(freebsd?.confirmedBy?.host() == "www.freebsd.org")
+    #expect(freebsd?.folder.host() == "download.freebsd.org")
+    // The announcement prints lines like this one, among others of other hashes and images.
+    let page = """
+        <pre>  SHA512 (FreeBSD-15.2-RELEASE-arm64-aarch64-bootonly.iso) = \(String(repeating: "a", count: 128))
+          SHA256 (FreeBSD-15.2-RELEASE-arm64-aarch64-bootonly.iso) = \(String(repeating: "b", count: 64))
+          SHA256 (FreeBSD-15.2-RELEASE-amd64-bootonly.iso) = \(String(repeating: "c", count: 64))
+        """
+    let name = "FreeBSD-15.2-RELEASE-arm64-aarch64-bootonly.iso"
+    #expect(Installer.checksum(of: name, in: page) == String(repeating: "b", count: 64))
+    #expect(Installer.checksum(of: "FreeBSD-15.2-RELEASE-arm64-aarch64-other.iso", in: page) == nil)
+}
+
+@Test @MainActor func anImageIsNotOfferedWhenTheSecondListDisagreesOrLeavesItOut() async throws {
+    for page in ["\(String(repeating: "0", count: 64))  test-1.10.iso\n", "nothing here\n"] {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var files = try distribution()
+        files["/announce"] = Data(page.utf8)
+        let (listener, folder, _) = try await server(files)
+        defer { listener.cancel() }
+        let library = library(dir)
+        library.downloads.trusts = { _ in true }
+        var test = installer(at: folder)
+        test.confirmedBy = folder.deletingLastPathComponent().appendingPathComponent("announce")
+        library.downloads.find(test, into: library)
+        try await settle(library.downloads)
+        guard case .failed = library.downloads.states[test.id] else {
+            Issue.record("offered although the lists disagree")
+            return
+        }
+    }
+}

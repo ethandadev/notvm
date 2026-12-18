@@ -309,9 +309,20 @@ com.apple.vm.networking, and notvm has been signed without that entitlement (App
 as root. Run it with sudo: sudo notvm … --bridge en0
 ```
 
-A machine started with `sudo` is root's: so are its disk's side files (`.nvram`, `.tpm`, `.suspend`, the control
-socket), and `notvm ctl <disk> …` for it has to be run with `sudo` too. `chown` them back before running the machine
-without `sudo`. The sandbox is left off for it (`--sandbox` turns it on, which has not been tried with vmnet).
+**Root is kept to a small process.** Started with `sudo` (and `SUDO_UID` set, as `sudo` does), `notvm` starts a
+second `notvm` as root (`notvm __bridge-relay`, internal) which does nothing but vmnet: it starts the interface and
+passes Ethernet frames over a socketpair, a length in front of each, and ends when the socket closes. The process you
+started waits for it to say that vmnet started, then **gives root up** (`initgroups`, `setgid`, `setuid` to the user
+that ran `sudo`, checked afterwards: the ids are the user's and `setuid(0)` fails) before it opens the disk or starts
+the machine. The machine's process, the disk's side files (`.nvram`, `.tpm`, `.suspend`, the control socket) and
+`notvm ctl <disk> …` are therefore the user's, not root's, and an escape from the guest is the user's, not root's:
+only the relay is root, and the only thing in it that comes from the guest is a frame no longer than vmnet's packet
+size, handed to vmnet. Nothing here relies on a vmnet interface working after its process has given up root (Apple
+does not say, and it was not found out), which is why vmnet stays in the process that never gives it up. The relay is
+not sandboxed. A `sudo` without `SUDO_UID` (a real root login) cannot drop anything: it says so and the whole machine
+stays root, as before. A build that holds the entitlement and is not run with `sudo` uses vmnet in the machine's process,
+as before. The sandbox is left off for `--bridge` (`--sandbox` turns it on, which has not been tried with vmnet).
+Files an earlier `sudo` run made as root may need a `chown` back to you.
 
 What is not there, and is refused with a reason when asked for together with `--bridge`: `--forward`, `--host-port`,
 `--web-share`, `--helper` and `--printing` (all of them are served at the NAT's gateway address, which a bridged
@@ -336,9 +347,23 @@ hand out one lease per MAC will give a guest on Wi-Fi nothing new if they cannot
 
 The interface name is checked (letters and digits, at most 15 characters, and one the Mac has: the error lists the
 ones it has), and one machine has one bridge. **Written, not tried against vmnet**: the pieces that do not need it are
-tested (names, refusals, frames through a stand-in for vmnet, the limits and the words for vmnet's refusals); what vmnet
-and a router do with it has not been seen. Without root, the real vmnet was asked (by a unit test) and refused with status 1001, which
-is the message above.
+tested (names, refusals, frames through a stand-in for vmnet, the limits and the words for vmnet's refusals, the relay's
+protocol both ways with a fake vmnet, a frame over the size ending the relay, the choice of the user to become and the
+checks after the drop); what vmnet and a router do with it has not been seen. Without root, the real vmnet was asked (by
+a unit test, and through the relay process by hand) and refused with status 1001, which is the message above.
+
+**Needs a `sudo` run (not done here).** The privilege drop itself, vmnet starting in the relay, and frames flowing
+through it to a router. To try it, on an Ethernet or Wi-Fi interface that is up, from your own account:
+
+```sh
+sudo ./target/release/notvm --kernel … --disk debian.img --bridge en0
+# in another terminal, while it runs: the machine's process is yours, only the relay is root
+ps -o user,pid,command -ax | grep -E 'notvm( |$)|__bridge-relay'
+```
+
+Expect the line `notvm: root is given up: vmnet runs in a process of its own, and the machine runs as <you>`, the
+`notvm __bridge-relay` process owned by `root`, every other `notvm` process owned by you, and the guest getting an
+address from your router (`scripts/lab-vm.sh start --bridge en0` shows it).
 
 ### Between machines
 
@@ -597,8 +622,14 @@ NOTVM_ARGS="--window --printing" ./scripts/run-uefi.sh
 ```
 
 The machine then has a network printer (IPP) at `ipp://10.0.2.2:631/ipp/print`. By default it is a virtual PDF
-printer: each job is saved in `~/Documents/notvm Prints/<machine>/` as `<date and time> <job name>.pdf` (or `.jpg`) and
-opened in Preview, with no printer needed. It is also at `ipp://10.0.2.2:631/printers/Preview`.
+printer: each job is saved in `~/Documents/notvm Prints/<machine>/` as `<date and time> <job name>.pdf` (or `.jpg`,
+`.png`), with no printer needed. The folder is made 0700 and each file 0600, and a document over 64 MiB is not saved.
+It is also at `ipp://10.0.2.2:631/printers/Preview`.
+
+Nothing is opened for you: a document the guest made would go to the Mac's PDF and image code. Add `--print-open`
+(the app's **Open printed documents in Preview**, under the printer setting) to have each saved document shown in
+Preview, at most one in 5 seconds. Machines saved before this option existed keep printing and saving as they did, and
+do not open anything until it is turned on.
 
 To print on paper instead, name a printer of the Mac's, as `lpstat -e` lists it, or `default` for the Mac's own
 default printer:
@@ -625,11 +656,13 @@ or in Settings, **Printers & scanners**, **Add device**, **Add manually**: pick 
 host name, choose the IPP device type, and give the same address.
 
 With `--printing`, anything in the guest can print, as often as it likes; web pages in the guest cannot. The printer
-takes PDF, JPEG and PWG raster, and nothing else of the Mac's print system is at that port. Whatever it takes is
-checked by its first bytes (`%PDF-` or a JPEG's) before it is saved or reaches `lp`; anything else is refused.
+takes PDF, JPEG, PNG and PWG raster, and nothing else of the Mac's print system is at that port. Whatever it takes is
+checked by its first bytes (`%PDF-`, a JPEG's or a PNG's) before it is saved or reaches `lp`; anything else is refused.
+The only words of the guest's on the `lp` command line are the job title (cut down to plain characters, as the value
+after `-t`), a printer name the Mac itself lists, and the path of the file; the options come from fixed lists.
 `--stealth` machines have another gateway address, which `notvm` prints. A Debian guest has saved a PDF this way; a
 Windows guest has not tried it, and nothing has been printed on paper with it. `NOTVM_PREVIEW=0` in notvm's
-environment saves jobs without opening them.
+environment keeps `--print-open` from opening anything.
 
 Without `--printing`, as for any service that listens on the Mac's `localhost`, a program in the guest can still reach
 the Mac's own print server through `10.0.2.2:631` by saying it is asking for `localhost`, and can list the Mac's
@@ -653,6 +686,24 @@ folder read-only.
 The guest cannot reach anything outside the folder. Symbolic links it makes are real links on the Mac, so be
 careful following them there. Files appear to belong to user 1000. A Mac's disk usually ignores capitals, so two
 names that differ only in case (Linux source trees have some) cannot both exist in the folder.
+
+**Limits on what the guest writes** (a folder shared to be written to; they do nothing for `--share-ro`):
+
+- `--share-file-max <MiB>`: the longest one file may be made, by writing past its end, by `ftruncate` or by
+  `fallocate`. **Always on, 1 TiB (1048576 MiB) unless you say another**; `0` means no cap. Without it a guest could
+  make a file of any length on the Mac (a sparse file costs nothing until it is filled, and then it can fill the disk);
+  growing a file past the cap is refused with "File too large" (EFBIG), and a write whose end would wrap around is too.
+  A file that was already longer is not cut, and may be written within.
+- `--share-quota <MiB>`: the most the files in the folder may add up to. **No limit unless it is given**, as before.
+  The count is the lengths of the files (a sparse file counts in full, so a huge sparse file is refused at once, and a
+  file with two names counts for both), taken when the machine starts and when the guest mounts again, and kept as the
+  guest writes, truncates, replaces and deletes. A write, `ftruncate` or `fallocate` that would pass it is refused
+  whole with "No space left on device" (ENOSPC); nothing of it is written. `df` in the guest shows the room that is left
+  of the quota when that is less than the Mac's. Changes the Mac makes to the folder while the guest has it mounted are
+  not counted until it mounts again, and a folder of more than 2 million entries is counted as less than it is.
+
+Both go with `--share` only. `--web-share` (WebDAV) is not limited by them, and the app, which shares a folder both
+ways, passes neither: to use a quota, start the machine from the command line.
 
 ## Nested virtualization
 

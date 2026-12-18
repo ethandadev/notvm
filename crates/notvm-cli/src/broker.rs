@@ -152,10 +152,23 @@ impl Drop for Broker {
 
 /// Whether `path` is a document in the folder of prints, and no link out of it.
 fn is_print(path: &Path, prints: &Path) -> bool {
-    let document = path.extension().is_some_and(|e| e == "pdf" || e == "jpg");
+    let document = path.extension().is_some_and(|e| e == "pdf" || e == "jpg" || e == "png");
     document
-        && fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+        && fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= printing::MOST_JOB_BYTES)
         && path.parent().is_some_and(|parent| sandbox::resolved(parent) == sandbox::resolved(prints))
+        && has_document_start(path)
+}
+
+/// Whether the file begins like a PDF, a JPEG or a PNG: a name is the sandboxed process's to choose, the bytes are the
+/// guest's, and neither is taken for what Preview is shown. Opened without following a link.
+fn has_document_start(path: &Path) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(mut file) = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path) else {
+        return false;
+    };
+    let mut start = [0; 8];
+    let read = file.read(&mut start).unwrap_or(0);
+    printing::document_kind(&start[..read]).is_some()
 }
 
 /// Pass each request on `listener` to the child, with the tokens for what it names, and its answer back.
@@ -335,12 +348,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("notvm-broker-{}", std::process::id()));
         fs::create_dir_all(dir.join("prints/below")).unwrap();
         let prints = dir.join("prints");
-        for name in ["prints/a.pdf", "prints/b.command", "prints/below/c.pdf", "outside.pdf"] {
-            fs::write(dir.join(name), "x").unwrap();
+        for name in ["prints/a.pdf", "prints/below/c.pdf", "outside.pdf"] {
+            fs::write(dir.join(name), "%PDF-1.4").unwrap();
         }
+        fs::write(prints.join("b.command"), "%PDF-1.4").unwrap();
+        // The name says PDF; the bytes do not.
+        fs::write(prints.join("fake.pdf"), "<html>").unwrap();
+        fs::write(prints.join("fake.png"), "%PDF-1.4").unwrap();
+        fs::write(prints.join("real.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        fs::write(prints.join("empty.jpg"), "").unwrap();
         std::os::unix::fs::symlink(dir.join("outside.pdf"), prints.join("link.pdf")).unwrap();
         assert!(is_print(&prints.join("a.pdf"), &prints));
-        for name in ["b.command", "below/c.pdf", "link.pdf", "../outside.pdf", "gone.pdf"] {
+        assert!(is_print(&prints.join("real.png"), &prints));
+        for name in ["b.command", "below/c.pdf", "link.pdf", "../outside.pdf", "gone.pdf", "fake.pdf", "empty.jpg"] {
             assert!(!is_print(&prints.join(name), &prints), "{name}");
         }
         fs::remove_dir_all(dir).unwrap();

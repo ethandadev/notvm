@@ -413,3 +413,18 @@ fn a_summary_from_the_command_line_says_nothing_of_an_app() {
     assert!(summary.contains(&format!("\n- notvm {VERSION}\n- macOS 26.0 (25A1)\n")), "{summary}");
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn a_machine_called_like_an_option_is_named_after_a_double_dash() {
+    // Without `--` it is refused as an option, which is what keeps `-x` from being taken for something else.
+    assert!(parse(&words("-x")).is_err());
+    assert!(parse(&words("--window")).is_err());
+    for name in ["-x", "--window", "-"] {
+        let options = parse(&["--out".into(), "r.zip".into(), "--".into(), name.into()]).unwrap().unwrap();
+        assert_eq!(options.machine.as_deref(), Some(name));
+        assert_eq!(options.out.as_deref(), Some(Path::new("r.zip")));
+    }
+    // After `--` there is still only one machine, and a second `--` is a name.
+    assert!(parse(&words("-- a b")).is_err());
+    assert_eq!(parse(&words("-- --")).unwrap().unwrap().machine.as_deref(), Some("--"));
+}

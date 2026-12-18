@@ -15,6 +15,10 @@ struct Installer: Identifiable, Equatable, Sendable {
     let size: String
     /// What to say of an installer that is not from the makers of the system it installs.
     var note: String? = nil
+    /// A page on another host than the folder's, written by the same project, that lists the image's SHA-256 too. When
+    /// there is one, the image is only offered if the two lists agree, so a mirror that serves a doctored image and a
+    /// matching list is not enough.
+    var confirmedBy: URL? = nil
 
     /// A list of checksums, and of which kind.
     enum Sums: Equatable, Sendable {
@@ -73,7 +77,9 @@ struct Installer: Identifiable, Equatable, Sendable {
         Installer(name: "FreeBSD (network install)", system: .custom,
                   folder: URL(string: "https://download.freebsd.org/releases/arm64/aarch64/ISO-IMAGES/15.2/")!,
                   pattern: #"FreeBSD-[0-9.]+-RELEASE-arm64-aarch64-bootonly\.iso"#,
-                  sums: .sha256(#"CHECKSUM\.SHA256-FreeBSD-[0-9.]+-RELEASE-arm64-aarch64"#), size: "about 0.5 GB"),
+                  sums: .sha256(#"CHECKSUM\.SHA256-FreeBSD-[0-9.]+-RELEASE-arm64-aarch64"#), size: "about 0.5 GB",
+                  // The release announcement on freebsd.org prints the SHA-256 of each image of the release.
+                  confirmedBy: URL(string: "https://www.freebsd.org/releases/15.2R/announce/")!),
         Installer(name: "OpenBSD (network install)", system: .custom,
                   folder: URL(string: "https://cdn.openbsd.org/pub/OpenBSD/8.0/arm64/")!,
                   pattern: #"miniroot[0-9]+\.img"#, sums: .sha256("SHA256"), size: "about 45 MB"),
@@ -84,6 +90,13 @@ struct Installer: Identifiable, Equatable, Sendable {
     static let macos = Installer(name: "macOS (newest for this Mac)", system: .macos,
                                  folder: URL(string: "https://updates.cdn-apple.com")!, pattern: "", sums: nil,
                                  size: "about 17 GB, and as much again or more once installed")
+
+    /// Whether `response` came from the host that was asked. A list of checksums that was sent on to another host is
+    /// not the distributor's own, so it is not believed; the image itself may be, because it is held to the list.
+    static func answeredBy(_ asked: URL?, _ response: URL?) -> Bool {
+        guard let asked = asked?.host()?.lowercased(), let response = response?.host()?.lowercased() else { return false }
+        return asked == response
+    }
 
     /// The address in what `notvm-mac latest` prints: a line of the version and where it is.
     static func restoreImage(in output: String) -> URL? {
