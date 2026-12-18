@@ -584,7 +584,7 @@ impl Screen {
                     "Setup prompt at start",
                     if s.prompt_seconds == 0 { "Off".into() } else { format!("{} s", s.prompt_seconds) },
                     Kind::Edit,
-                    "How long \"Press F2 for setup\" is shown before the machine starts. Off leaves it out; the screen then comes only with --setup-screen.",
+                    "How long \"Press F2 for setup\" is shown before the machine starts. Off leaves it out, unless --setup-screen is given.",
                 ),
             ],
             Page::Boot => {
@@ -614,7 +614,8 @@ impl Screen {
                 };
                 rows.push(row(Id::Model, &heading, String::new(), Kind::Info, ""));
                 for (i, entry) in f.entries.iter().take(5).enumerate() {
-                    rows.push(row(Id::Model, &format!("  {}. {entry}", i + 1), String::new(), Kind::Info, ""));
+                    let shown: String = entry.chars().take(40).collect();
+                    rows.push(row(Id::Model, &format!("  {}. {shown}", i + 1), String::new(), Kind::Info, ""));
                 }
                 rows
             }

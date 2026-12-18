@@ -1849,7 +1849,7 @@ fn make_stage(
         return None;
     }
     let no_boot = setup::nothing_to_boot(args);
-    if args.setup_saved.delay == Some(0) && !no_boot {
+    if args.setup_saved.delay == Some(0) && !no_boot && args.setup_screen != Some(true) {
         return None;
     }
     let view = setup::view_of(args);

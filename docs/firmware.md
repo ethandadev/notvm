@@ -62,6 +62,12 @@ rather than as software. Its keys and counters are saved to `<disk>.tpm`, which 
 sealed something to the TPM (BitLocker does) will not unlock without it. `NotvmTpmDxe` starts it, since this firmware
 has no PEI phase to do so.
 
+## The setup screen's part
+
+notvm's own setup screen ([setup-screen.md](setup-screen.md)) edits this firmware's variables before the machine starts:
+`BootOrder` (the boot order), `BootNext` (boot once) and, for Secure Boot off, the removal of `PK`. It reads and writes the
+variable store in `<disk>.nvram` in place, with the same format the firmware uses, and only for variables that are there.
+
 ## Secure Boot
 
 Off by default, because Arch Linux ARM's kernel is not signed. To turn it on, fetch Microsoft's keys, build the

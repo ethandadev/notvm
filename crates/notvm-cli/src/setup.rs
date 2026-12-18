@@ -501,7 +501,8 @@ pub fn screen_for(args: &Args, view: &View, no_boot: bool, in_setup: bool) -> Sc
     // What the firmware holds is the order that counts, until the person has set one.
     settings.boot_order = args.setup_saved.boot_order.unwrap_or_else(|| uefivars::current_order(&view.entries));
     settings.boot_set = args.setup_saved.boot_order.is_some();
-    settings.prompt_seconds = args.setup_saved.delay.unwrap_or(2);
+    // Asked for by --setup-screen, a prompt that is off is shown for the usual two seconds.
+    settings.prompt_seconds = args.setup_saved.delay.filter(|&d| d > 0 || args.setup_screen != Some(true)).unwrap_or(2);
     let hidden = args.stealth.is_some();
     let host = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
     let memory = crate::sysctl_number("hw.memsize").map_or(16384, |bytes| (bytes >> 20) as u32);

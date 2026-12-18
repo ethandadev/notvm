@@ -311,7 +311,7 @@ fn the_screen_is_drawn_into_pixels_that_do_not_change_by_accident() {
     assert!(pixels.contains(&draw::CYAN));
     assert_eq!(
         hash(&pixels),
-        957423870942465577,
+        11590775598816313897,
         "update with the number in the message when the look changes on purpose"
     );
 }

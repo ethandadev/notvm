@@ -291,7 +291,8 @@ impl Screen {
             grid.text(col, 2, &title, fg, bg);
             col += title.len() + 2;
         }
-        let build = self.facts().version.clone();
+        // The build's own short name only: the commit does not fit beside the page names.
+        let build = self.facts().version.split(" (").next().unwrap_or_default().to_string();
         grid.text(COLS - 2 - build.len(), 2, &build, DARK_GREY, BLUE);
         grid.frame(0, 3, COLS - 1, 26, GREY, BLUE);
         // The rows, and the help beside them.

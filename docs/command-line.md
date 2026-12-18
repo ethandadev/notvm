@@ -920,6 +920,14 @@ is `notvm ctl <disk> shutdown`, the power button.
 `brew install libtpms` gives the VM a TPM 2.0. `--secure-boot` turns on Secure Boot with Microsoft's keys, as on a PC
 sold with Windows; see [docs/firmware.md](firmware.md).
 
+## The setup screen
+
+With a window (`--window`, which the app always passes) a machine that starts from firmware first shows "Press F2 or
+Delete to enter setup" for two seconds, drawn by notvm itself. F2 opens a blue and grey setup screen whose options are real
+settings; F10 keeps them in `<disk>.setup` and restarts the machine. `--no-setup-screen` leaves it out, `--setup-screen`
+shows it without a window as well (`notvm ctl <disk> key F2` types the key). A machine with nothing to start from shows
+"No bootable device" and beeps. See [setup-screen.md](setup-screen.md).
+
 ## USB devices
 
 `--usb` hands a device of your Mac to the guest (`brew install libusb` first):
