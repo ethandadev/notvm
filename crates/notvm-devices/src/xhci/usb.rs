@@ -268,8 +268,9 @@ pub struct HidDevice {
     moving: bool,
     /// The mode a touchpad's system chose (report 3).
     mode: [u8; 2],
-    /// When scan times count from.
+    /// When scan times count from, and when the last report was made.
     epoch: std::time::Instant,
+    sent_at: std::time::Instant,
 }
 
 /// The whole steps in what has been scrolled; what is left over waits for more.
@@ -307,6 +308,7 @@ impl HidDevice {
             moving: false,
             mode: [0; 2],
             epoch: std::time::Instant::now(),
+            sent_at: std::time::Instant::now(),
         }
     }
 
@@ -629,6 +631,28 @@ impl HidDevice {
             self.queue.pop_front();
         }
         self.queue.push_back(report.to_vec());
+        self.sent_at = std::time::Instant::now();
+    }
+
+    /// How often a touchpad with fingers on it says so, as the real ones do while a finger rests: Linux lets go of
+    /// fingers that a touchpad has not mentioned for a tenth of a second.
+    pub const KEEP_ALIVE: std::time::Duration = std::time::Duration::from_millis(15);
+
+    /// Say again where the fingers on a touchpad are, if some are (or its button is down) and nothing has been
+    /// said for [`HidDevice::KEEP_ALIVE`]. Whether a report was made.
+    pub fn keep_alive(&mut self) -> bool {
+        if self.kind != Kind::Touchpad
+            || (self.touching.is_empty() && !self.pressed)
+            || !self.queue.is_empty()
+            || self.sent_at.elapsed() < Self::KEEP_ALIVE
+        {
+            return false;
+        }
+        let (now, button) = (self.touching.clone(), self.pressed);
+        self.push_touchpad(&now, &[], button);
+        // Like motion, no use to a guest that is behind.
+        self.moving = true;
+        true
     }
 
     /// Gamepad: what is held now. Nothing is sent if that is what was held already.
@@ -810,6 +834,24 @@ mod tests {
         assert_eq!(reports[0][2], 1);
         assert_eq!(reports[1][2], 9);
         assert_eq!(reports[2][1..6], [3, 10, 0, 1, 0]);
+    }
+
+    #[test]
+    fn a_touchpad_with_fingers_on_it_keeps_saying_so() {
+        let mut t = HidDevice::new(Kind::Touchpad);
+        assert!(!t.keep_alive(), "nothing to say about nothing");
+        t.touchpad(&[contact(0, 7, 9)], false);
+        t.poll_in().unwrap();
+        assert!(!t.keep_alive(), "just said");
+        std::thread::sleep(HidDevice::KEEP_ALIVE);
+        assert!(t.keep_alive());
+        assert!(!t.keep_alive(), "not twice for one guest that has not read it");
+        let again = t.poll_in().unwrap();
+        assert_eq!((&again[1..6], again[28]), (&[3u8, 7, 0, 9, 0][..], 1));
+        t.touchpad(&[], false);
+        t.poll_in().unwrap();
+        std::thread::sleep(HidDevice::KEEP_ALIVE);
+        assert!(!t.keep_alive(), "nothing is touching now");
     }
 
     #[test]

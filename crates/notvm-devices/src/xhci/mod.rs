@@ -1203,6 +1203,23 @@ impl Xhci {
         s.devs[1] = Some(Attached::Hid(HidDevice::new(Kind::Touchpad)));
         s.companion = None;
         s.reset();
+        // Fingers that rest are said to be there from time to time, or the guest lets go of them.
+        let me = s.me.clone();
+        std::thread::spawn(move || {
+            while let Some(inner) = me.upgrade() {
+                {
+                    let mut s = inner.lock().unwrap();
+                    let said = match s.devs[1].as_mut() {
+                        Some(Attached::Hid(d)) => d.keep_alive(),
+                        _ => false,
+                    };
+                    if said {
+                        s.poll_port(1);
+                    }
+                }
+                std::thread::sleep(HidDevice::KEEP_ALIVE);
+            }
+        });
     }
 
     /// Plug a gamepad into a free port, before the guest starts. False if there is none.

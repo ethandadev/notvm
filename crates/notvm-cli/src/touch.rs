@@ -8,7 +8,7 @@ pub const FRAME_MS: u64 = 10;
 /// Steps to a millimetre, as the touchpad counts.
 const MM: i32 = 20;
 /// How long fingers rest before they move, so that the guest settles on how many they are.
-const SETTLE: u64 = 12;
+const SETTLE: u64 = 20;
 /// The farthest a gesture moves, in millimetres.
 const MOST_MM: u32 = 90;
 
@@ -118,6 +118,10 @@ impl Touch {
         let mut out = Vec::new();
         // Fingers go down, rest, do something, rest, and go up.
         let mut go = |at: Vec<(i32, i32)>, steps: i32, by: &dyn Fn(usize, i32) -> (i32, i32), button_for: u64| {
+            // They land one after another, as fingers do.
+            for n in 1..at.len() {
+                out.push(frame(place(&at[..n], &|_| (0, 0)), false, 1));
+            }
             out.push(frame(place(&at, &|_| (0, 0)), false, SETTLE));
             for step in 1..=steps {
                 out.push(frame(place(&at, &|i| by(i, step)), false, 1));
@@ -222,14 +226,14 @@ mod tests {
     #[test]
     fn a_scroll_moves_two_fingers_the_same_way_and_a_pinch_moves_them_apart() {
         let frames = Touch::Scroll(Way::Down, 40).frames();
-        let (first, last) = (&frames[0].fingers, &frames[frames.len() - 3].fingers);
+        let (first, last) = (&frames[1].fingers, &frames[frames.len() - 3].fingers);
         assert_eq!(first.len(), 2);
         assert!(last.iter().zip(first).all(|(l, f)| l.y == f.y + 40 * 20 && l.x == f.x));
         let frames = Touch::Pinch { out: true }.frames();
         let gap = |f: &Frame| f.fingers[1].x - f.fingers[0].x;
-        assert!(gap(&frames[frames.len() - 3]) > gap(&frames[0]) * 2);
+        assert!(gap(&frames[frames.len() - 3]) > gap(&frames[1]) * 2);
         let frames = Touch::Pinch { out: false }.frames();
-        assert!(gap(&frames[frames.len() - 3]) < gap(&frames[0]) / 2);
+        assert!(gap(&frames[frames.len() - 3]) < gap(&frames[1]) / 2);
     }
 
     #[test]
