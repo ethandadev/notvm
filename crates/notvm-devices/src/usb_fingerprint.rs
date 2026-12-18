@@ -343,13 +343,14 @@ impl Finger {
 
     /// Whether the guest still waits for the finger of this wait.
     pub fn waiting(&self, id: u64) -> bool {
-        self.0.state.lock().unwrap().waiting == Some(id)
+        let s = self.0.state.lock().unwrap();
+        s.waiting == Some(id) && s.arrived.is_none()
     }
 
     /// A finger for the wait with this id; false if the guest no longer waits for it.
     pub fn answer(&self, id: u64, matched: bool) -> bool {
         let mut s = self.0.state.lock().unwrap();
-        if s.waiting != Some(id) {
+        if s.waiting != Some(id) || s.arrived.is_some() {
             return false;
         }
         s.arrived = Some(matched);
@@ -362,6 +363,9 @@ impl Finger {
         let end = Instant::now() + wait;
         let mut s = self.0.state.lock().unwrap();
         loop {
+            if s.waiting.is_some() && s.arrived.is_some() {
+                return Err("a finger is already there".into());
+            }
             if s.waiting.is_some() {
                 s.arrived = Some(matched);
                 self.0.changed.notify_all();
@@ -476,6 +480,20 @@ impl UsbFingerprint {
         }
         Outcome::Done(data.len())
     }
+}
+
+/// The capture command of a check, as a driver sends it, for tests of what sits on top of the device.
+#[cfg(test)]
+pub(crate) fn capture_command_for_tests(seq: u8) -> Vec<u8> {
+    let mut f = frame(CMD_CAPTURE, 0, 0, seq, &[1, 0, 0x23]);
+    f.truncate(HEADER + 3 + CRC);
+    f
+}
+
+/// What has come for the guest's wait and has not been taken yet.
+#[cfg(test)]
+pub(crate) fn finger_arrived_for_tests(dev: &UsbFingerprint) -> Option<bool> {
+    dev.shared.state.lock().unwrap().arrived
 }
 
 fn unhex(line: &str) -> Option<Vec<u8>> {

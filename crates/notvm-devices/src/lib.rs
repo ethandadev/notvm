@@ -23,6 +23,7 @@ pub mod pl011;
 pub mod pl031;
 pub mod serial_line;
 pub mod shared_memory;
+pub mod touch_id;
 pub mod tpm;
 pub mod usb_camera;
 pub mod usb_disk;
