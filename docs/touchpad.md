@@ -34,7 +34,7 @@ notvm ctl disk.img touch click 1             # fingers down, and the pad pressed
 notvm ctl disk.img touch move 30 -10         # one finger, in millimetres: moves the pointer
 ```
 
-What was tried, in the Debian 13 lab guest (kernel 6.12, `libinput` 1.28) with `--pointer touchpad`:
+What was tried, in the Debian 13 lab guest (kernel 6.12, Debian's `libinput`) with `--pointer touchpad`:
 `libinput list-devices` shows "notvm USB Precision Touchpad", `Size: 160x100mm`, `Capabilities: pointer gesture`,
 two-finger and edge scrolling, button areas and clickfinger; `libinput debug-events --enable-tap` shows
 `POINTER_SCROLL_FINGER` for the scrolls (vertical and horizontal, in both directions), `GESTURE_PINCH_BEGIN/UPDATE/END`

@@ -200,7 +200,9 @@ mod tests {
             assert!(take().is_none());
             let _: () = msg_send![&*view, touchesBeganWithEvent: &*event];
         }
-        let fingers = take().expect("the view said what it was given");
+        let mut fingers = take().expect("the view said what it was given");
+        // A set has no order.
+        fingers.touches.sort_by(|a, b| a.x.total_cmp(&b.x));
         // The resting one is left out; the Mac counts up from the bottom.
         assert_eq!(fingers.touches.len(), 2);
         assert_eq!((fingers.touches[0].x, fingers.touches[0].y), (0.25, 0.25));
