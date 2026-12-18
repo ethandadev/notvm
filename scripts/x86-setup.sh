@@ -110,8 +110,8 @@ plan() {
     say "would: register box64 with binfmt_misc (the package's /usr/lib/binfmt.d/box64.conf, by systemd-binfmt)"
   else
     [ "$DISTRO" = ubuntu ] || {
-      say "FEX-Emu is packaged only for Ubuntu (its PPA); this guest is $DISTRO, so apply would stop. Use box64 here."
-      return 0
+      say "FEX-Emu is packaged only for Ubuntu (its PPA); this guest is $DISTRO, so it cannot be set up here. Use box64."
+      exit 3
     }
     say "would: add FEX-Emu's PPA for $CODENAME (https://ppa.launchpadcontent.net/fex-emu/fex/ubuntu), its signing key"
     say "       fetched from keyserver.ubuntu.com and checked to be $FEX_PPA_FINGERPRINT, as $FEX_KEYRING"

@@ -79,7 +79,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
 }
 
 /// `user@host:port`, the port being 22 when it is left out.
-fn split_target(target: &str) -> Result<(String, String, u16), String> {
+pub(crate) fn split_target(target: &str) -> Result<(String, String, u16), String> {
     let (user, rest) = target.split_once('@').ok_or("--ssh takes <user>@<host>[:<port>]")?;
     let (host, port) = match rest.rsplit_once(':') {
         Some((host, port)) => (host, port.parse::<u16>().map_err(|_| format!("{port} is not a port"))?),
@@ -248,7 +248,7 @@ fn json(found: &Findings, profile: &str, date: &str) -> String {
 }
 
 /// Ask the running machine of `disk` to forward a free loopback port to its ssh, and say which.
-fn forward_ssh(disk: &Path) -> Result<u16, String> {
+pub(crate) fn forward_ssh(disk: &Path) -> Result<u16, String> {
     let socket = control::socket_of(disk).map_err(|e| format!("{}: {e}", disk.display()))?;
     match control::ask(&socket, "status") {
         Ok(state) if state.starts_with("running ") || state.starts_with("paused ") => {}

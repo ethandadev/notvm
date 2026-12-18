@@ -5,7 +5,7 @@ use crate::control::VERBS;
 use std::path::PathBuf;
 
 /// The first word after `notvm`, with what it does.
-const SUBCOMMANDS: [(&str, &str); 10] = [
+const SUBCOMMANDS: [(&str, &str); 11] = [
     ("run", "start a machine from a file, or one of the app by its name"),
     ("ctl", "ask a running machine to do something"),
     ("ps", "list the machines that are running"),
@@ -14,6 +14,7 @@ const SUBCOMMANDS: [(&str, &str); 10] = [
     ("img", "make, convert, import, look at and grow disk images"),
     ("report", "write a report to attach to a bug"),
     ("scorecard", "run virtualization detectors inside a machine and print a pass/fail table"),
+    ("guest", "set up software inside a running machine over ssh (x86-setup: box64 or FEX-Emu)"),
     ("completions", "print the completions for a shell"),
     ("version", "print the version"),
 ];
@@ -85,6 +86,7 @@ _notvm() {{
         _files
       fi ;;
     report | scorecard) _files ;;
+    guest) (( CURRENT == 3 )) && compadd x86-setup ;;
     completions) (( CURRENT == 3 )) && compadd {shells} ;;
   esac
 }}
@@ -149,6 +151,8 @@ _notvm() {{
       else
         COMPREPLY=($(compgen -f -- "$current"))
       fi ;;
+    guest)
+      (( COMP_CWORD == 2 )) && COMPREPLY=($(compgen -W "x86-setup" -- "$current")) ;;
     completions)
       (( COMP_CWORD == 2 )) && COMPREPLY=($(compgen -W "{shells}" -- "$current")) ;;
     *) COMPREPLY=($(compgen -f -- "$current")) ;;
@@ -202,6 +206,7 @@ pub fn fish() -> String {
     for verb in IMG_VERBS {
         out += &format!("complete -c notvm -n '{}' -a {verb}\n", after("img", 2));
     }
+    out += &format!("complete -c notvm -n '{}' -a x86-setup\n", after("guest", 2));
     for shell in SHELLS {
         out += &format!("complete -c notvm -n '{}' -a {shell}\n", after("completions", 2));
     }

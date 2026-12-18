@@ -4,6 +4,7 @@ mod config;
 mod confine;
 mod control;
 mod gdb;
+mod guest;
 mod img;
 mod password;
 mod privileges;
@@ -364,6 +365,9 @@ fn print_usage() {
     eprintln!("       notvm report [<machine or disk>] [options]");
     eprintln!("       notvm ssh [<user>@]<machine> [-- <ssh arguments>]");
     eprintln!("       notvm scorecard --ssh <user>@<host>[:<port>] | <disk> --user <name> [options]");
+    eprintln!(
+        "       notvm guest x86-setup --ssh <user>@<host>[:<port>] | <disk> --user <name> [--engine box64|fex] [--yes]"
+    );
     eprintln!("       notvm --version");
     eprintln!(
         "       notvm ctl <disk> status|shutdown|stop|pause|resume|fork|attach|detach|record|resize|forward|replug|pressure|log|type|key|move|click|screenshot …"
@@ -1079,6 +1083,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("img") => img::command(&arguments[1..]),
         Some("report") => report::command(&arguments[1..]),
         Some("scorecard") => scorecard::command(&arguments[1..]),
+        Some("guest") => guest::command(&arguments[1..]),
         Some("ssh") => ssh::command(&arguments[1..]),
         Some("completions") => completions::command(&arguments[1..]),
         // The process that does vmnet's part of `--bridge` as root, started by the one the user ran.
