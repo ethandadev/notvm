@@ -129,6 +129,8 @@ struct Inner {
     host: OnceLock<HostAccess>,
     /// Set for a network with nothing beyond the gateway.
     host_only: OnceLock<()>,
+    /// Set when the guest may not ask any time server the time (see [`Nat::block_time_sync`]).
+    no_time: OnceLock<()>,
     /// The network of machines the guest is on, in place of all the above.
     switch: OnceLock<Box<dyn Wire>>,
     /// Set when the wire is a bridge to the Mac's own network (see [`Nat::bridge`]).
@@ -234,6 +236,16 @@ fn from_wire(inner: &std::sync::Weak<Inner>, frame: &[u8]) -> bool {
     // Waiting here holds back the wire's own thread, which is what a slow line does.
     nat.pace(frame.len());
     nat.0.tx.send(frame.to_vec()).is_ok()
+}
+
+/// Whether `port` of `proto` (UDP or TCP) is where a time server answers: NTP and the time it sends under NTS (UDP 123),
+/// NTS key exchange (TCP 4460), the Time Protocol of `rdate` (37), Daytime (13) and Roughtime (UDP 2002).
+pub fn time_service(proto: u8, port: u16) -> bool {
+    match proto {
+        PROTO_UDP => matches!(port, 13 | 37 | 123 | 2002),
+        PROTO_TCP => matches!(port, 13 | 37 | 4460),
+        _ => false,
+    }
 }
 
 #[derive(Clone)]
@@ -416,6 +428,7 @@ impl Nat {
             advertising: OnceLock::new(),
             host: OnceLock::new(),
             host_only: OnceLock::new(),
+            no_time: OnceLock::new(),
             switch: OnceLock::new(),
             bridged: OnceLock::new(),
             forwards: Mutex::new(Vec::new()),
@@ -440,6 +453,17 @@ impl Nat {
     /// of the Mac it reaches is still up to [`Nat::host_access`]. Set before there is traffic.
     pub fn host_only(&self) {
         let _ = self.0.host_only.set(());
+    }
+
+    /// Let the guest ask no time server the time: datagrams and connections to the ports of the usual ways of setting a
+    /// clock over the network ([`time_service`]) are dropped, anywhere, the gateway included. A guest can still learn
+    /// the date in other ways, such as the `Date` of any web server's answer. Set before there is traffic.
+    pub fn block_time_sync(&self) {
+        let _ = self.0.no_time.set(());
+    }
+
+    fn time_blocked(&self, proto: u8, port: u16) -> bool {
+        self.0.no_time.get().is_some() && time_service(proto, port)
     }
 
     fn closed_off(&self) -> bool {
@@ -1023,6 +1047,11 @@ impl Nat {
         if dst == IpAddr::V4(Ipv4Addr::BROADCAST) || dst.is_multicast() {
             return None;
         }
+        if self.time_blocked(PROTO_UDP, dport) {
+            // Dropped, not refused: a time client then waits, as for a server that is down, and tries no other way.
+            notvm_core::debug_limited!(20, "net", "a datagram to a time server ({dst} port {dport}) dropped");
+            return None;
+        }
         let Some(to) = self.destination(dst, dport) else { return Some(1) };
         let key = (sport, dst, dport, guest);
         let sock = {
@@ -1316,6 +1345,10 @@ impl Nat {
 
     fn tcp_connect(&self, key: TcpKey, guest_isn: u32, scale: Option<u8>) {
         let g_next = guest_isn.wrapping_add(1);
+        if self.time_blocked(PROTO_TCP, key.2) {
+            notvm_core::debug_limited!(20, "net", "a connection to a time server ({} port {}) refused", key.1, key.2);
+            return self.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);
+        }
         let flow = Flow::new(
             TcpState {
                 g_next,
@@ -2404,6 +2437,49 @@ mod tests {
         drop(TcpStream::connect(("127.0.0.1", port)).unwrap());
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(nat.0.tcp.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_ports_of_time_servers_are_known() {
+        for (proto, port) in [(PROTO_UDP, 123), (PROTO_TCP, 4460), (PROTO_UDP, 37), (PROTO_TCP, 37), (PROTO_UDP, 2002)]
+        {
+            assert!(time_service(proto, port), "{proto} {port}");
+        }
+        for (proto, port) in [(PROTO_UDP, 53), (PROTO_TCP, 443), (PROTO_TCP, 123), (PROTO_UDP, 4460), (PROTO_ICMP, 123)]
+        {
+            assert!(!time_service(proto, port), "{proto} {port}");
+        }
+    }
+
+    /// A guest that may not set its clock over the network asks no time server, over either IP, while the rest of the
+    /// network works as before.
+    #[test]
+    fn time_servers_are_out_of_reach_when_blocked() {
+        let (nat, rx) = setup();
+        nat.block_time_sync();
+        for port in [123, 37, 13, 2002] {
+            nat.handle(&udp_from_guest(GUEST_IP.into(), GW_IP.into(), port, b"what time is it"));
+            nat.handle(&udp_from_guest(GUEST_IP.into(), Ipv4Addr::new(162, 159, 200, 1).into(), port, b"what time"));
+            nat.handle(&udp_from_guest(GUEST6.into(), "2606:4700:f1::1".parse().unwrap(), port, b"what time"));
+        }
+        assert!(nat.0.udp.lock().unwrap().is_empty(), "a question for a time server went out");
+        // Dropped, not answered: nothing comes back, not even an unreachable.
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+        for port in [4460, 37, 13] {
+            nat.handle(&tcp_from_guest(GW_IP, port, 1000, 0, TCP_SYN, &[]));
+            assert_eq!(next_tcp(&rx).0, TCP_RST | TCP_ACK, "port {port}");
+        }
+        assert!(nat.0.tcp.lock().unwrap().is_empty());
+        // Anything else still goes.
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        server.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let port = server.local_addr().unwrap().port();
+        nat.handle(&udp_from_guest(GUEST_IP.into(), GW_IP.into(), port, b"hi"));
+        assert_eq!(server.recv_from(&mut [0u8; 16]).unwrap().0, 2);
+        // And without the block the same datagram to port 123 would have gone.
+        let (open, _rx) = setup();
+        open.handle(&udp_from_guest(GUEST_IP.into(), GW_IP.into(), 123, b"what time is it"));
+        assert_eq!(open.0.udp.lock().unwrap().len(), 1);
     }
 
     #[test]
