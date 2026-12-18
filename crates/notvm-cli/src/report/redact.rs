@@ -185,7 +185,9 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--password-stdin"
         | "--gamepad"
         | "--sandbox"
-        | "--no-sandbox" => Takes::Nothing,
+        | "--no-sandbox"
+        | "--setup-screen"
+        | "--no-setup-screen" => Takes::Nothing,
         "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--nic" | "--pointer" | "--guest-layout"
         | "--unicode-input" | "--forward" | "--bridge" | "--host-port" | "--serial-baud" | "--usb" | "--screen"
         | "--dpi" | "--refresh" | "--shortcuts" | "--midr" | "--share-quota" | "--share-file-max" => Takes::Kept,

@@ -363,6 +363,12 @@ impl Screen {
         &self.status
     }
 
+    /// Say something on the bottom line until a key is pressed.
+    pub fn say(&mut self, text: &str) {
+        self.status = text.to_string();
+        self.dirty = true;
+    }
+
     pub fn changed(&self) -> bool {
         self.settings != self.start
     }
@@ -644,13 +650,23 @@ impl Screen {
                     Kind::Edit,
                     "The display adapter a machine that hides it is virtual has. A machine that does not hide it draws on the firmware's screen or --gpu.",
                 ),
-                row(
-                    Id::Nic,
-                    "Network adapter",
-                    s.nic.label().to_string(),
-                    Kind::Edit,
-                    "Intel PCI card, a USB adapter (Windows has a driver for it) or none.",
-                ),
+                if f.hidden {
+                    row(
+                        Id::Nic,
+                        "Network adapter",
+                        format!("{} (hidden mode)", s.nic.label()),
+                        Kind::Info,
+                        "A machine that hides it is virtual has the USB adapter, as a laptop does. It cannot be changed here.",
+                    )
+                } else {
+                    row(
+                        Id::Nic,
+                        "Network adapter",
+                        s.nic.label().to_string(),
+                        Kind::Edit,
+                        "Intel PCI card, a USB adapter (Windows has a driver for it) or none.",
+                    )
+                },
             ],
             Page::Exit => vec![
                 row(
