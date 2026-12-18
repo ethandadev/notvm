@@ -1110,3 +1110,14 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     #expect(machines[0].accent == nil && machines[0].glyph == nil)
     #expect(MachineLook.menuImage(symbol: "server.rack", accent: MachineLook.accent("teal"))?.isTemplate == false)
 }
+
+@Test func aMachineNamedLikeAnOptionIsOnlyEverTheValueOfTitle() {
+    for name in ["-x", "--window", "--share-rw", "-"] {
+        let machine = Machine(name: name, system: .linux, disk: "l.img")
+        let args = arguments(machine)
+        let at = args.firstIndex(of: "--title")!
+        #expect(args[at + 1] == name)
+        // The notvm command line takes the word after --title as its value, whatever it looks like.
+        #expect(at + 1 < args.count)
+    }
+}

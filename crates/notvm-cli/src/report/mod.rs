@@ -93,9 +93,17 @@ struct Made {
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut options = Options::default();
     let mut rest = args.iter();
+    // After `--` every word is a machine, never an option: a machine may be called `-x`.
+    let mut options_end = false;
     while let Some(arg) = rest.next() {
         let mut value = || rest.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
+            "--" if !options_end => options_end = true,
+            machine if options_end => {
+                if options.machine.replace(machine.to_string()).is_some() {
+                    return Err("a report is about one machine".into());
+                }
+            }
             "--help" | "-h" => return Ok(None),
             "--out" => options.out = Some(value()?.into()),
             "--without" => {

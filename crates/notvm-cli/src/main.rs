@@ -969,6 +969,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         // The file's options come first, so that those after it on the command line override them.
         Some("run") => {
+            // `notvm run -- -x`: after `--` the word is the machine's name, whatever it begins with.
+            if arguments.get(1).is_some_and(|a| a == "--") {
+                arguments.remove(1);
+            }
             let path = arguments.get(1).cloned().unwrap_or_else(|| usage());
             // A name, not a file: a machine of the app's library, which the app starts as it would itself.
             if !std::path::Path::new(&path).exists() && !path.contains('/') && !path.ends_with(".toml") {
@@ -2379,6 +2383,20 @@ mod tests {
         let line: Vec<String> =
             ["--kernel", "k", "--bridge", "en0"].iter().chain(more).map(|s| s.to_string()).collect();
         parse_args(line)
+    }
+
+    #[test]
+    fn a_machine_name_that_begins_with_a_dash_is_a_value_and_never_an_option() {
+        let parse = |more: &[&str]| {
+            let line: Vec<String> = ["--kernel", "k"].iter().chain(more).map(|s| s.to_string()).collect();
+            parse_args(line)
+        };
+        for name in ["-x", "--window", "--share", "-", "--", "--sandbox"] {
+            let args = parse(&["--title", name]);
+            assert_eq!(args.title, name);
+            assert!(!args.window && args.share.is_none() && args.sandbox.is_none(), "{name}");
+        }
+        assert_eq!(percent_encode("-x"), "-x", "in a notvm:// address it is part of the path");
     }
 
     #[test]
