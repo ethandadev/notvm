@@ -308,6 +308,9 @@ struct MachineView: View {
                     }
                     .disabled(frozen)
                     Toggle("Start in full screen", isOn: flag(\.fullScreen))
+                    Toggle("Setup screen at start (F2 or Delete)", isOn: Binding(
+                        get: { machine.setupScreen != false },
+                        set: { machine.setupScreen = $0 ? nil : false }))
                     if machine.system != .macos {
                         Toggle("Trackpad as a touchpad (gestures; captures the pointer)", isOn: flag(\.touchpad))
                         Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))

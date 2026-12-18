@@ -10,7 +10,7 @@ use notvm_core::mem::GuestRam;
 use notvm_core::state::{damaged, Reader, Writer};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const GCTL: usize = 0x08;
 const STATESTS: usize = 0x0e;
@@ -71,6 +71,66 @@ pub struct State {
     capture: Option<Stream>,
     /// The machine is being saved: the samples stay where they are.
     frozen: bool,
+    /// A beep the VMM itself plays, before the guest has any sound of its own (see [`Beeper`]).
+    beep: Option<(Vec<u8>, usize)>,
+}
+
+/// The sound of every beep: 48000 samples a second of 16 bits, two channels.
+const BEEP_FORMAT: Format = Format { rate: 48000, channels: 2 };
+
+/// The samples of a beep pattern: a list of (frequency in hertz, length in milliseconds), a frequency of 0 being a
+/// pause. A square wave, as the speaker of a PC made it, not loud.
+pub fn beep_samples(pattern: &[(u32, u32)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for &(hz, ms) in pattern {
+        let frames = (BEEP_FORMAT.rate as u64 * ms as u64 / 1000) as usize;
+        for i in 0..frames {
+            let high = hz != 0 && (i as u64 * hz as u64 * 2 / BEEP_FORMAT.rate as u64).is_multiple_of(2);
+            let value: i16 = if hz == 0 {
+                0
+            } else if high {
+                5000
+            } else {
+                -5000
+            };
+            for _ in 0..BEEP_FORMAT.channels {
+                out.extend(value.to_le_bytes());
+            }
+        }
+    }
+    out
+}
+
+/// A way to make the card beep from the VMM, as a PC does when it has nothing to start from.
+#[derive(Clone)]
+pub struct Beeper(Arc<Mutex<State>>);
+
+impl Beeper {
+    /// Play the pattern (see [`beep_samples`]) through the Mac's output, unless the guest is playing something. It
+    /// returns at once.
+    pub fn play(&self, pattern: &[(u32, u32)]) {
+        let samples = beep_samples(pattern);
+        let length = Duration::from_millis(pattern.iter().map(|&(_, ms)| ms as u64).sum());
+        let thread = {
+            let mut state = self.0.lock().unwrap();
+            if state.playback.running || samples.is_empty() {
+                return;
+            }
+            state.beep = Some((samples, 0));
+            state.playback.thread.clone()
+        };
+        let _ = thread.send(Command::Start(BEEP_FORMAT));
+        let state = self.0.clone();
+        std::thread::spawn(move || {
+            // A little over, for what is on its way out.
+            std::thread::sleep(length + Duration::from_millis(300));
+            let mut state = state.lock().unwrap();
+            state.beep = None;
+            if !state.playback.running {
+                let _ = state.playback.thread.send(Command::Stop);
+            }
+        });
+    }
 }
 
 /// One direction of sound: the stream's place among the descriptors, and where in its buffer list it is.
@@ -111,6 +171,7 @@ impl State {
             playback: Stream::new(capture.is_some() as usize, output),
             capture,
             frozen: false,
+            beep: None,
         };
         state.reset();
         state
@@ -236,6 +297,15 @@ impl State {
     /// Take the next `out.len()` bytes of what is played, silence if nothing is.
     pub fn pull(&mut self, out: &mut [u8]) {
         out.fill(0);
+        if let Some((samples, at)) = &mut self.beep {
+            let n = out.len().min(samples.len() - *at);
+            out[..n].copy_from_slice(&samples[*at..*at + n]);
+            *at += n;
+            if *at >= samples.len() {
+                self.beep = None;
+            }
+            return;
+        }
         let sd = self.playback.at();
         let (mut entry, mut offset) = (self.playback.entry, self.playback.offset);
         if !self.playback.running || self.frozen {
@@ -431,6 +501,11 @@ impl Hda {
         cfg.add_bar64(0, 0x4000);
         Hda { cfg, state }
     }
+
+    /// What makes the card beep, which stays usable after the card is handed to the machine.
+    pub fn beeper(&self) -> Beeper {
+        Beeper(self.state.clone())
+    }
 }
 
 impl PciFunction for Hda {
@@ -470,6 +545,40 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     const BASE: u64 = 0x4000_0000;
+
+    #[test]
+    fn a_beep_is_a_tone_and_a_pause_and_is_played_once() {
+        let samples = beep_samples(&[(1000, 100), (0, 50), (500, 10)]);
+        // 48 samples per millisecond, 4 bytes each.
+        assert_eq!(samples.len(), (100 + 50 + 10) * 48 * 4);
+        let tone = &samples[..100 * 48 * 4];
+        let pause = &samples[100 * 48 * 4..150 * 48 * 4];
+        assert!(tone.iter().any(|&b| b != 0) && pause.iter().all(|&b| b == 0));
+        // One thousand hertz is a thousand turns a second: 48 samples a turn, so the sign changes every 24.
+        let first: Vec<i16> = tone.chunks_exact(4).take(48).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        assert!(first[..24].iter().all(|&v| v == 5000) && first[24..].iter().all(|&v| v == -5000));
+
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 16));
+        let (output, commands) = std::sync::mpsc::channel();
+        let state = Arc::new(Mutex::new(State::new(ram, Box::new(|_| {}), output, None)));
+        let beeper = Beeper(state.clone());
+        beeper.play(&[(1000, 10)]);
+        assert!(matches!(commands.try_recv(), Ok(Command::Start(Format { rate: 48000, channels: 2 }))));
+        let mut out = vec![0; 10 * 48 * 4 + 400];
+        state.lock().unwrap().pull(&mut out);
+        assert!(out[..10 * 48 * 4].iter().any(|&b| b != 0));
+        assert!(out[10 * 48 * 4..].iter().all(|&b| b == 0), "the beep ends, and silence follows");
+        assert!(state.lock().unwrap().beep.is_none());
+        // Once it has run its time the sound is stopped.
+        assert!(matches!(commands.recv_timeout(Duration::from_secs(2)), Ok(Command::Stop)));
+        // A guest that is playing is not talked over.
+        {
+            let mut state = state.lock().unwrap();
+            state.playback.running = true;
+        }
+        beeper.play(&[(1000, 10)]);
+        assert!(state.lock().unwrap().beep.is_none());
+    }
 
     #[test]
     fn a_saved_card_starts_its_sound_again() {

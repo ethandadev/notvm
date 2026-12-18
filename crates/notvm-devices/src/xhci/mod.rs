@@ -131,7 +131,12 @@ struct Inner {
     replugged: Vec<usize>,
     /// The port of the mouse beside a tablet: a port that was free when the tablet was given.
     companion: Option<usize>,
+    /// Who is given the keyboard's keys first, and may keep them from the guest (see [`XhciInput::tap_keys`]).
+    key_tap: Option<KeyTap>,
 }
+
+/// Called with each key (its USB usage code, and whether it went down); true keeps it from the guest.
+pub type KeyTap = Arc<dyn Fn(u8, bool) -> bool + Send + Sync>;
 
 /// A speed as the port status register has it.
 fn portsc_speed(speed: Speed) -> u32 {
@@ -179,6 +184,7 @@ impl Inner {
             busy: 0,
             replugged: Vec::new(),
             companion: None,
+            key_tap: None,
         };
         s.reset();
         s
@@ -1051,7 +1057,18 @@ impl Inner {
 pub struct XhciInput(Arc<Mutex<Inner>>);
 
 impl XhciInput {
+    /// Have `tap` given the keys before the guest, or none (`None`). While it says yes the guest hears of nothing:
+    /// this is how a screen drawn by the VMM before the guest starts is typed on. Keys held down when the tap is
+    /// taken off are let go of, so none stays pressed in the guest.
+    pub fn tap_keys(&self, tap: Option<KeyTap>) {
+        self.0.lock().unwrap().key_tap = tap;
+    }
+
     pub fn key(&self, usage: u8, down: bool) {
+        let tap = self.0.lock().unwrap().key_tap.clone();
+        if tap.is_some_and(|tap| tap(usage, down)) {
+            return;
+        }
         let mut s = self.0.lock().unwrap();
         if let Some(Attached::Hid(d)) = s.devs[0].as_mut() {
             d.key(usage, down);

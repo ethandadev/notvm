@@ -9,6 +9,7 @@ mod password;
 mod privileges;
 mod report;
 mod scorecard;
+mod setup;
 mod snapshot;
 mod stealth;
 mod supervisor;
@@ -187,6 +188,12 @@ struct Args {
     gdb_wait: bool,
     /// Whether to sandbox the process, if `--sandbox` or `--no-sandbox` says; see `confine`.
     sandbox: Option<bool>,
+    /// `--setup-screen` and `--no-setup-screen`: whether the setup screen is shown before the guest starts. Without
+    /// either, it is when the machine has a window.
+    setup_screen: Option<bool>,
+    /// What the setup screen kept for this disk (`<disk>.setup`), and the settings before it was put on.
+    setup_saved: setup::Saved,
+    setup_base: notvm_core::setup::Settings,
 }
 
 /// What a machine that passes for an Arm laptop (`preset` in `--profile`) gets where nothing was asked for: the
@@ -313,7 +320,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse|touchpad] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR [--share-quota <MiB>] [--share-file-max <MiB>]] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse|touchpad] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR [--share-quota <MiB>] [--share-file-max <MiB>]] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox] [--setup-screen | --no-setup-screen]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -601,6 +608,9 @@ fn parse_args(arguments: Vec<String>) -> Args {
         gdb: None,
         gdb_wait: false,
         sandbox: None,
+        setup_screen: None,
+        setup_saved: setup::Saved::default(),
+        setup_base: notvm_core::setup::Settings::default(),
     };
     // Known before the rest is read, so that what `--profile` and `--mac` say goes over the machine's own identity.
     let stealthy = arguments.iter().any(|a| a == "--stealth");
@@ -768,6 +778,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--gdb-wait" => a.gdb_wait = true,
             "--sandbox" => a.sandbox = Some(true),
             "--no-sandbox" => a.sandbox = Some(false),
+            "--setup-screen" => a.setup_screen = Some(true),
+            "--no-setup-screen" => a.setup_screen = Some(false),
             _ => refuse(&k),
         }
     }
@@ -784,6 +796,13 @@ fn parse_args(arguments: Vec<String>) -> Args {
         }
         // A laptop's network is not a desktop card from 2002.
         a.usb_nic = a.usb;
+    }
+    // What the setup screen kept for this disk comes after the command line and the app.
+    a.setup_base = setup::settings_of(&a);
+    if let Some(disk) = a.disk.clone() {
+        a.setup_saved = setup::load(&disk);
+        let saved = a.setup_saved.clone();
+        saved.apply(&mut a);
     }
     if a.gamepad && !a.usb {
         eprintln!("notvm: --gamepad is a USB device, which --no-usb leaves no place for");
@@ -921,6 +940,20 @@ fn nvram_flash(args: &Args) -> Result<Flash, Box<dyn std::error::Error>> {
         Some(p) => Some(open(p, true).map_err(|e| format!("{p}: {e}"))?),
         None => None,
     };
+    // What the setup screen set for the boot order, a one-time boot device and Secure Boot being off goes into the
+    // variables before the firmware reads them.
+    if let Some(file) = &file {
+        match setup::patch_nvram(file, &args.setup_saved) {
+            Ok(done) => notvm_core::debug!("setup", "the firmware's variables: {done:?}"),
+            Err(e) => eprintln!("notvm: cannot put the setup screen's settings into the firmware's variables: {e}"),
+        }
+        // A one-time device is for one start.
+        if args.setup_saved.boot_once.is_some() {
+            if let Some(disk) = &args.disk {
+                setup::forget_boot_once(disk);
+            }
+        }
+    }
     let mem = GuestRam::new(boot::NVRAM_BASE, boot::NVRAM_SIZE as usize);
     let (host, ipa, size) = (mem.host_ptr() as usize, mem.base, mem.size);
     let map = move |readable: bool| {
@@ -1043,6 +1076,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let disk = args.disk.as_deref().map(std::path::Path::new);
     notvm_core::crash::install(env!("NOTVM_VERSION"), disk, std::env::args().collect());
     log_start(&args);
+    if let Some(disk) = args.disk.as_ref().filter(|_| !args.setup_saved.is_empty()) {
+        eprintln!(
+            "notvm: the setup screen's settings apply ({}): {}",
+            setup::path_of(disk).display(),
+            args.setup_saved.summary()
+        );
+    }
     // Before any thread that does the machine's work starts, so that each starts on the right cores.
     notvm_core::cores::configure(args.cores, args.background, args.battery_saver);
     if args.battery_saver {
@@ -1452,9 +1492,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::spawn(move || usb_type(input, &text));
         }
     }
+    // What makes the sound card beep, for the setup screen.
+    let mut beeper = None;
     if args.audio {
         let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_AUDIO_SPI, level));
         let mut audio = Hda::new(ram.clone(), line, args.microphone);
+        beeper = Some(audio.beeper());
         if args.own.is_some_and(|own| own.chipset) {
             // The default is QEMU's.
             audio.config().set_ids(0x8086, 0x51ca, 0x17aa, 0x2315);
@@ -1680,12 +1723,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if confined.is_ok() {
         confine::apply(&args)?;
     }
+    // The setup screen is shown before a machine that starts afresh begins, and over for one that is resumed.
+    let stage = match (&how, &screen, &window_input.0) {
+        (Boot::Fresh { .. }, Some(fb), Some(usb)) => make_stage(&args, fb, usb, beeper),
+        _ => None,
+    };
     if let Some(fb) = screen.filter(|_| args.window) {
         // The window needs the main thread; the VM gets its own.
         let cpus = args.cpus;
         let close_machine = machine.clone();
         let pause_machine = machine.clone();
         std::thread::spawn(move || {
+            if let Some(stage) = stage {
+                stage.run();
+            }
             if let Err(e) = machine.run(cpus, how) {
                 restore_terminal();
                 eprintln!("notvm: {e}");
@@ -1753,11 +1804,71 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
         )?;
     } else {
+        if let Some(stage) = stage {
+            stage.run();
+        }
         machine.run(args.cpus, how)?;
     }
     restore_terminal();
     drop(vm);
     Ok(())
+}
+
+/// The setup screen before the guest starts, with what ends it.
+struct Setup {
+    stage: setup::Stage,
+    usb: notvm_devices::xhci::XhciInput,
+    active: Arc<AtomicBool>,
+}
+
+impl Setup {
+    /// Show the screen until it is over, then give the keyboard back to the guest. If the settings were kept, the
+    /// machine is started again, as a guest's reset does: the supervisor starts a new one, which reads them.
+    fn run(self) {
+        let end = self.stage.run();
+        self.active.store(false, Ordering::SeqCst);
+        self.usb.tap_keys(None);
+        if end == setup::End::Restart {
+            restore_terminal();
+            std::process::exit(notvm_core::machine::RESET_EXIT_CODE);
+        }
+    }
+}
+
+/// The setup screen for this machine, if it is to be shown: asked for with `--setup-screen`, or not turned off with
+/// `--no-setup-screen` and the machine has a window; a machine that starts from firmware, has a screen and a USB
+/// keyboard to type on. The prompt is left out by a machine whose settings say so, but a machine that has nothing to
+/// start from always says so.
+fn make_stage(
+    args: &Args,
+    fb: &Arc<Framebuffer>,
+    usb: &notvm_devices::xhci::XhciInput,
+    beeper: Option<notvm_devices::hda::Beeper>,
+) -> Option<Setup> {
+    if !args.setup_screen.unwrap_or(args.window) || args.firmware.is_none() {
+        return None;
+    }
+    let no_boot = setup::nothing_to_boot(args);
+    if args.setup_saved.delay == Some(0) && !no_boot && args.setup_screen != Some(true) {
+        return None;
+    }
+    let view = setup::view_of(args);
+    let base = setup::base_for(args, &view);
+    let screen = setup::screen_for(args, &view, no_boot, false);
+    let (sender, keys) = channel();
+    let active = Arc::new(AtomicBool::new(true));
+    usb.tap_keys(Some(setup::key_tap(sender, active.clone())));
+    let disk = args.disk.clone();
+    let keep = move |settings: &notvm_core::setup::Settings| {
+        let disk = disk.as_ref().ok_or("the machine has no disk file to keep them beside")?;
+        setup::store(disk, &setup::merge(&base, settings)).map_err(|e| e.to_string())
+    };
+    let beep = beeper.map(|b| Box::new(move |pattern: &[(u32, u32)]| b.play(pattern)) as setup::BeepFn);
+    Some(Setup {
+        stage: setup::Stage { screen, fb: fb.clone(), keys, beep, keep: Box::new(keep) },
+        usb: usb.clone(),
+        active,
+    })
 }
 
 /// What is needed to write the running machine down.

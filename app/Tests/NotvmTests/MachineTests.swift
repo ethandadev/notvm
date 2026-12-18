@@ -247,6 +247,15 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!arguments(machine).contains("--pointer"))
 }
 
+@Test func theSetupScreenIsOnUnlessTurnedOff() {
+    var machine = Machine(name: "l", system: .linux, disk: "l.img")
+    #expect(!arguments(machine).contains("--no-setup-screen"))
+    machine.setupScreen = false
+    #expect(arguments(machine).contains("--no-setup-screen"))
+    machine.setupScreen = nil
+    #expect(!arguments(machine).contains("--no-setup-screen"))
+}
+
 @Test func statusAnswersAreRead() {
     #expect(Control.Status("running 42 /tmp/a disk.img")?.pid == 42)
     #expect(Control.Status("paused 7 /d.img")?.paused == true)

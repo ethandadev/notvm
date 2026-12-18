@@ -86,6 +86,8 @@ struct Machine: Identifiable, Codable, Equatable {
     /// Give the machine a touchpad that is handed the fingers on the Mac's trackpad, so that two-finger scrolling,
     /// pinching and swipes work in it as on a laptop. Taken in place of the mouse's capture.
     var touchpad: Bool?
+    /// Show notvm's own setup screen for two seconds at the start (F2 or Delete opens it). On unless turned off.
+    var setupScreen: Bool?
     var fullScreen: Bool?
     /// Start in immersive mode, over the whole display with the whole keyboard.
     var immersive: Bool?
@@ -302,6 +304,7 @@ struct Machine: Identifiable, Codable, Equatable {
         } else if captureMouse == true {
             args += ["--pointer", "mouse"]
         }
+        if setupScreen == false { args.append("--no-setup-screen") }
         if fullScreen == true { args.append("--fullscreen") }
         if immersive == true { args.append("--immersive") }
         args += window

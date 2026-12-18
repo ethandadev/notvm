@@ -95,6 +95,10 @@ fn profile(args: &Args) -> std::io::Result<Profile> {
         for ending in ["", ".nvram", ".tpm", ".identity"] {
             p.file(&beside(disk, ending), false);
         }
+        // What the setup screen keeps, written when the person saves it (and replaced by a rename).
+        for ending in [crate::setup::ENDING, ".setup.new"] {
+            p.file(&beside(disk, ending), true);
+        }
         // What is written by name while the machine runs: the TPM's state and the suspended machine.
         if !args.disposable {
             for ending in [".tpm", ".tpm-new", ".suspend", ".suspend.partial"] {
