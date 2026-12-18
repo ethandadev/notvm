@@ -163,6 +163,9 @@ struct Machine: Identifiable, Codable, Equatable {
         var usbDevice = ""
         /// More of `notvm`'s options, separated by spaces.
         var options = ""
+        /// Put the machine's process in macOS's sandbox. Optional, so that a list saved by an earlier version still reads:
+        /// only `false` says otherwise, for a machine that a gap in the sandbox's profile stops from working.
+        var sandbox: Bool?
     }
     var developer: Developer?
 
@@ -225,6 +228,22 @@ struct Machine: Identifiable, Codable, Equatable {
         return args
     }
 
+    /// What `notvm` has not been tried with inside the sandbox, and so leaves out of it unless told (see
+    /// `docs/sandbox.md`): the microphone and the camera, which macOS asks permission for, and Vulkan.
+    var hasNotBeenTriedInTheSandbox: Bool {
+        (sound && microphone == true) || (camera == true && hasUSB)
+            || (system != .windows && graphics && acceleration && vulkan == true)
+    }
+
+    /// The window and the 3D acceleration of every machine here run in the sandbox, so that a machine that gets out of its
+    /// virtual hardware finds only the files it was given. `--sandbox` makes that a refusal to start if it cannot be had,
+    /// rather than a quiet run without; it is left off for what has not been tried, which `notvm` leaves out itself.
+    /// A machine that a gap in the profile stops from working has `--no-sandbox`, from its developer settings.
+    var sandboxOption: [String] {
+        if advanced.sandbox == false { return ["--no-sandbox"] }
+        return hasNotBeenTriedInTheSandbox ? [] : ["--sandbox"]
+    }
+
     /// Whether the machine has a network to reach the shared folder over.
     var hasNetwork: Bool {
         offline != true && !(system == .custom && (hardware.network == .none || (hardware.network == .usb && !hardware.usb)))
@@ -270,6 +289,7 @@ struct Machine: Identifiable, Codable, Equatable {
             // Or an installer may run on the serial console while the window shows its boot menu.
             "--no-serial-console",
         ]
+        args += sandboxOption
         if captureMouse == true { args += ["--pointer", "mouse"] }
         if fullScreen == true { args.append("--fullscreen") }
         if immersive == true { args.append("--immersive") }

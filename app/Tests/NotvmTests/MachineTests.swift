@@ -161,6 +161,38 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(old.cores == nil && old.batterySaver == nil)
 }
 
+@Test func aMachinesProcessIsConfinedUnlessItsDeveloperSettingsSayOtherwise() {
+    var machine = Machine(name: "l", system: .linux, disk: "l.img")
+    machine.acceleration = true
+    #expect(arguments(machine).contains("--sandbox") && !arguments(machine).contains("--no-sandbox"))
+    // What has not been tried inside it is left to `notvm`, which leaves it out and says so.
+    machine.microphone = true
+    #expect(!arguments(machine).contains("--sandbox"))
+    machine.microphone = nil
+    machine.camera = true
+    #expect(!arguments(machine).contains("--sandbox"))
+    machine.camera = nil
+    machine.vulkan = true
+    #expect(!arguments(machine).contains("--sandbox"))
+    machine.vulkan = nil
+    #expect(arguments(machine).contains("--sandbox"))
+    // The way out for a machine that the profile stops from working.
+    machine.advanced.sandbox = false
+    #expect(arguments(machine).contains("--no-sandbox") && !arguments(machine).contains("--sandbox"))
+    // Windows has no 3D and no Vulkan, and Mac machines are Apple's own to confine.
+    machine.system = .windows
+    machine.advanced.sandbox = nil
+    #expect(arguments(machine).contains("--sandbox"))
+    #expect(!arguments(Machine(name: "m", system: .macos, disk: "m.img")).contains("--sandbox"))
+    // A machine from an archive starts confined whatever the archive says.
+    var hostile = Machine(name: "h", system: .linux, disk: "h.img")
+    hostile.advanced.sandbox = false
+    #expect(!arguments(hostile.imported()).contains("--no-sandbox"))
+    // A list saved before the setting existed still reads.
+    let old = try? JSONDecoder().decode(Machine.self, from: Data(#"{"id":"\#(UUID().uuidString)","name":"o","system":"Linux","disk":"o.img","cpus":2,"memoryGB":4,"width":1920,"height":1200,"sound":true,"graphics":true,"acceleration":false}"#.utf8))
+    #expect(old?.advanced.sandbox == nil)
+}
+
 @Test func developerOptionsComeLast() {
     var machine = Machine(name: "l", system: .linux, disk: "l.img")
     machine.advanced.forward = "2222:22, 8080:80"

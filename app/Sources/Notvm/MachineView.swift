@@ -501,6 +501,12 @@ struct MachineView: View {
                 Toggle("Debug log", isOn: flag(\.advanced.debugLog))
                     .help("Adds what notvm does to this machine’s log. Settings can turn it on for every machine.")
                     .onChange(of: machine.advanced.debugLog) { library.applyDebugLog(machine) }
+                if machine.system != .macos {
+                    Toggle("Confine the machine’s process (macOS sandbox)", isOn: Binding(
+                        get: { machine.advanced.sandbox != false },
+                        set: { machine.advanced.sandbox = $0 ? nil : false }))
+                        .help("The process that runs the machine can then open only the files the machine was given, so a machine that gets out of its virtual hardware still finds none of yours. Turn it off only for a machine that does not work with it on; dropping a file on the window needs it off.")
+                }
                 TextField("More options", text: $machine.advanced.options, prompt: Text("--no-audio"))
                 // On a line of its own, from the left: beside its name it was a ragged column against the right edge.
                 VStack(alignment: .leading, spacing: 6) {
