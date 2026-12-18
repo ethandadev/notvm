@@ -156,6 +156,7 @@ struct MachineView: View {
                     }
                     Toggle("Start when notvm opens", isOn: flag(\.startWithApp))
                         .disabled(machine.template == true)
+                    quietSettings
                     Toggle("Use as a template", isOn: flag(\.template))
                         .disabled(running)
                     if machine.template == true {
@@ -623,6 +624,20 @@ struct MachineView: View {
         if !machine.hasNetwork { return "Printing goes over the network, which this machine has none of." }
         if machine.hidden { return "Start the machine, then add the printer at the address the Console tab shows." }
         return "In the machine, add a network printer at ipp://10.0.2.2:631/ipp/print"
+    }
+
+    /// A notification when the machine goes quiet. Off until asked for; the Mac only looks at the processor time.
+    @ViewBuilder private var quietSettings: some View {
+        Toggle("Tell me when it goes quiet", isOn: Binding(
+            get: { machine.notifyWhenQuiet != nil },
+            set: { machine.notifyWhenQuiet = $0 ? (machine.notifyWhenQuiet ?? 5) : nil }
+        ))
+        if let minutes = machine.notifyWhenQuiet {
+            ValueStepper(title: "After idle for", shown: String(localized: "\(minutes) min"),
+                         value: Binding(get: { minutes }, set: { machine.notifyWhenQuiet = $0 }), range: 1...120)
+            Text("A notification when the machine has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private func flag(_ key: WritableKeyPath<Machine, Bool?>) -> Binding<Bool> {

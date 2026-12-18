@@ -121,6 +121,9 @@ struct Machine: Identifiable, Codable, Equatable {
     /// earlier version still reads; one that the app does not know is as none.
     var accent: String?
     var glyph: String?
+    /// Tell me with a notification when the machine has been idle this many minutes after being busy, such as when an
+    /// install finishes. Nil is off.
+    var notifyWhenQuiet: Int?
     /// The name to sign in as over SSH, for the command the app offers. Not a secret, and not the Mac's.
     var sshUser: String?
 

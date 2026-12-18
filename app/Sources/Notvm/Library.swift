@@ -991,6 +991,7 @@ final class Library {
         var kept = started
         kept.name = now.name
         kept.notes = now.notes
+        kept.notifyWhenQuiet = now.notifyWhenQuiet
         kept.startWithApp = now.startWithApp
         kept.fullScreen = now.fullScreen
         kept.immersive = now.immersive
@@ -1445,14 +1446,47 @@ final class Library {
         guard Bundle.main.bundleIdentifier != nil, !(NSApp?.isActive ?? true),
               UserDefaults.standard.object(forKey: Settings.notify) as? Bool ?? true,
               let name = machines.first(where: { $0.id == id })?.name else { return }
+        Self.post(title: name, body: String(localized: "The machine has stopped."), id: id.uuidString)
+    }
+
+    nonisolated static func post(title: String, body: String, id: String) {
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard granted else { return }
             let content = UNMutableNotificationContent()
-            content.title = name
-            content.body = String(localized: "The machine has stopped.")
-            center.add(UNNotificationRequest(identifier: id.uuidString, content: content, trigger: nil))
+            content.title = title
+            content.body = body
+            center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
         }
+    }
+
+    /// What each running machine's load looks like, for those that are to be told of or suspended.
+    @ObservationIgnored private var quiet: [UUID: Quiet] = [:]
+    /// Says that a machine has gone quiet; tests catch it.
+    @ObservationIgnored var announceQuiet: @MainActor (Machine) -> Void = { machine in
+        guard Bundle.main.bundleIdentifier != nil, !(NSApp?.isActive ?? true) else { return }
+        post(title: machine.name, body: String(localized: "The machine has gone quiet. Its work may be finished."),
+             id: machine.id.uuidString + ".quiet")
+    }
+
+    /// Look at the processor time of each running machine that is to be told of when it goes quiet: busy for a minute
+    /// or more, then idle for as many minutes as it was set to. Said once, until it is busy again.
+    func watchQuiet(now: Date = .now) {
+        for id in running {
+            guard let machine = machines.first(where: { $0.id == id }), let minutes = machine.notifyWhenQuiet,
+                  statuses[id]?.paused != true, let usage = usage[id] else {
+                quiet[id] = nil
+                continue
+            }
+            var watch = quiet[id] ?? Quiet()
+            watch.add(load: usage.cores / Double(max(1, machine.cpus)), now: now)
+            if watch.finishedWork(after: minutes, now: now) {
+                announceQuiet(machine)
+                watch.rearm()
+            }
+            quiet[id] = watch
+        }
+        for id in quiet.keys where !running.contains(id) { quiet[id] = nil }
     }
 
     /// Make a raw disk bigger. The system inside must then be told to use the room.
@@ -1599,6 +1633,7 @@ final class Library {
                 history[id] = Array(((history[id] ?? []) + [now]).suffix(Self.historyLength))
             }
         }
+        watchQuiet()
         keepAwake(!running.isEmpty && UserDefaults.standard.bool(forKey: Settings.keepAwake))
         ticks += 1
         // No pictures of screens nobody can see: the app's windows may all be covered, by a machine's own for one.

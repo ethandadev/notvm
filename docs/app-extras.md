@@ -12,3 +12,12 @@ more picture just before a suspend). A snapshot made before the machine was ever
 with a dot, so `notvm snapshot list` does not mistake it for a snapshot; deleting a snapshot in the app deletes its
 picture. A picture can show whatever was on the screen: it stays on the Mac beside the disk, and goes with a copied
 folder.
+
+## Tell me when it goes quiet
+
+On a machine's page, **Tell me when it goes quiet** (off by default) sends a macOS notification when the machine has
+been busy for a minute or more and is then idle for the minutes you set: an install that finished, a build that ended.
+The app reads the machine process's processor time once a second and smooths it over about half a minute; busy is a
+quarter of the machine's cores or more, idle is under a twentieth. Said once, then again only after it has been busy.
+It sees the processor only, so a machine that waits on the network or the disk can look idle. A paused machine is
+not watched. The first notification asks the Mac for permission, as the "machine has stopped" one does.
