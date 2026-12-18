@@ -99,7 +99,7 @@ An update is installed only if it is signed by the same developer as your copy, 
 </tr>
 <tr>
 <td valign="top"><b>Smooth on ProMotion</b><br>A Linux machine is told the refresh rate of the screen its window is on, up to 120 Hz.</td>
-<td valign="top"><b>More systems</b><br>Debian, Ubuntu, Fedora, NixOS, FreeBSD and OpenBSD have been booted, as well as Arch and Windows.</td>
+<td valign="top"><b>More systems</b><br>Debian, Ubuntu, Fedora, NixOS, FreeBSD and OpenBSD have been booted, as well as Arch and Windows. <a href="docs/compatibility.md">Apps and games tried in Linux</a>.</td>
 </tr>
 <tr>
 <td valign="top"><b>Feel like a laptop</b><br>Your trackpad as a <a href="docs/touchpad.md">touchpad</a> with scrolling, pinch and swipes, other keyboard layouts, and a <a href="docs/fingerprint.md">fingerprint reader</a> answered by Touch ID.</td>
