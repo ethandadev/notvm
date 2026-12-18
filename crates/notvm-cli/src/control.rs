@@ -134,6 +134,8 @@ pub enum Request {
         dx: i32,
         dy: i32,
     },
+    /// Fingers on the touchpad, as a gesture.
+    Touch(crate::touch::Touch),
     /// Write the screen to a PNG file, no wider than the width if there is one.
     Screenshot {
         path: PathBuf,
@@ -159,7 +161,7 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 26] = [
+pub const VERBS: [&str; 27] = [
     "status",
     "shutdown",
     "stop",
@@ -186,6 +188,7 @@ pub const VERBS: [&str; 26] = [
     "screenshot",
     "record",
     "gamepad",
+    "touch",
 ];
 
 pub fn parse(line: &str) -> Option<Request> {
@@ -236,6 +239,7 @@ pub fn parse(line: &str) -> Option<Request> {
             };
             Request::Gamepad { state: gamepad(held)?, tap }
         }
+        "touch" => Request::Touch(crate::touch::Touch::parse(rest)?),
         "attach" => Request::Attach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "detach" => Request::Detach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "send" => Request::Send(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
@@ -469,6 +473,8 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
        notvm ctl <disk> gamepad [tap] <a b x y lb rb lt rt back start guide l3 r3 up down left right
                                        lx= ly= rx= ry= lt= rt=>... | neutral     (needs --gamepad)
        notvm ctl <disk> push <dx> <dy>                       (push against a screen edge; tablet only)
+       notvm ctl <disk> touch scroll <up|down|left|right> [<mm>] | pinch <in|out> | swipe <way> [<fingers>]
+                            | tap [<fingers>] | click [<fingers>] | move <dx> <dy>   (needs --pointer touchpad)
        notvm ctl <disk> screenshot <file.png> [<widest>]
        notvm ctl <disk> record <file.mp4> [<seconds>] | record stop
        notvm ctl <disk> send <file>                          (needs --helper)

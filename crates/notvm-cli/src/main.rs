@@ -13,6 +13,7 @@ mod snapshot;
 mod stealth;
 mod supervisor;
 mod suspend;
+mod touch;
 
 use notvm_core::boot;
 use notvm_core::bus::Bus;
@@ -94,6 +95,8 @@ struct Args {
     usb: bool,
     /// The pointer is a tablet, which follows the Mac's, rather than a mouse that has to be captured.
     tablet: bool,
+    /// The pointer is a touchpad, which is given the fingers on the Mac's trackpad and moves the guest's own.
+    touchpad: bool,
     /// The network adapter is a USB one rather than the Intel card.
     usb_nic: bool,
     audio: bool,
@@ -310,7 +313,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR [--share-quota <MiB>] [--share-file-max <MiB>]] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse|touchpad] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR [--share-quota <MiB>] [--share-file-max <MiB>]] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -543,6 +546,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         bridge: None,
         usb: true,
         tablet: true,
+        touchpad: false,
         usb_nic: false,
         audio: true,
         microphone: false,
@@ -634,8 +638,9 @@ fn parse_args(arguments: Vec<String>) -> Args {
                 _ => refuse(&k),
             },
             "--pointer" => match val().as_str() {
-                "tablet" => a.tablet = true,
-                "mouse" => a.tablet = false,
+                "tablet" => (a.tablet, a.touchpad) = (true, false),
+                "mouse" => (a.tablet, a.touchpad) = (false, false),
+                "touchpad" => (a.tablet, a.touchpad) = (false, true),
                 _ => refuse(&k),
             },
             "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| refuse(&k))),
@@ -1414,7 +1419,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("no free USB port for another device".into());
             }
         }
-        if args.tablet {
+        if args.touchpad {
+            xhci.use_touchpad();
+        } else if args.tablet {
             xhci.use_tablet();
         }
         if args.own.is_some_and(|own| own.chipset) {
@@ -1972,6 +1979,19 @@ fn actions(
                         return Err("only a tablet has a mouse beside it to push with (--pointer tablet)".into());
                     }
                     push_steps(dx, dy).for_each(|(x, y)| usb.push(x, y));
+                    Ok(())
+                }))?
+            }
+            Request::Touch(touch) => {
+                let usb = usb()?.clone();
+                answer(in_turn(move || {
+                    if !usb.has_touchpad() {
+                        return Err("this machine has no touchpad (--pointer touchpad)".into());
+                    }
+                    for frame in touch.frames() {
+                        usb.touchpad(&frame.fingers, frame.button);
+                        std::thread::sleep(std::time::Duration::from_millis(touch::FRAME_MS * frame.frames));
+                    }
                     Ok(())
                 }))?
             }

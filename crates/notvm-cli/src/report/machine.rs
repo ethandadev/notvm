@@ -553,7 +553,11 @@ fn listed_settings(subject: &Subject, machine: &Listed, redactor: &mut Redactor)
             None => kind(file),
         },
     );
-    let pointer = if entry.flag("captureMouse") { "mouse" } else { "tablet" };
+    let pointer = match (entry.flag("touchpad"), entry.flag("captureMouse")) {
+        (true, _) => "touchpad",
+        (false, true) => "mouse",
+        (false, false) => "tablet",
+    };
     let cores = match entry.text("cores") {
         Some("performance") => "performance",
         Some("efficiency") => "efficiency",
