@@ -951,9 +951,11 @@ it in `~/Library/Logs/notvm/machines`. Help ▸ Show Logs Folder opens `~/Librar
 
 The process that runs a machine confines itself just before the guest runs, so that a guest that breaks out of its
 devices can read and write only what the machine was given: its disks, shared folders and the like, not the rest of
-your files. It is on unless the machine has `--window`, `--camera`, `--microphone` or Vulkan, which have not been tried
-with it (`--sandbox` turns it on for them all the same; `--no-sandbox` off). Where it is not on, notvm says so when it
-starts. [sandbox.md](sandbox.md) lists what is and is not confined.
+your files. It is on, windows and 3D included, unless the machine has `--camera`, `--microphone`, `--bridge` or Vulkan,
+which have not been tried with it (`--sandbox` turns it on for them all the same; `--no-sandbox` off, which is the way
+out for a machine that it stops from working). Where it is not on, notvm says so when it starts. A file dropped on a
+confined machine's window is refused; send it with `notvm ctl <disk> send`. [sandbox.md](sandbox.md) lists what is
+and is not confined, and what to try in a window.
 
 ## Debugging the guest's kernel
 

@@ -6,8 +6,17 @@ your files in reach. So that process puts macOS's sandbox on itself just before 
 it can only open the files the machine was given.
 
 It is on by default, for a machine started with `notvm` or the app, unless the options say otherwise (see
-[What is left out](#what-is-left-out)). `--no-sandbox` turns it off; `--sandbox` turns it on for the machines that are
-left out.
+[What is left out](#what-is-left-out)). That includes a machine with a window (`--window`, which is every machine the
+app runs) and one with 3D (`--gpu`). `--no-sandbox` turns it off, which is the way out for a machine that the profile
+stops from working (in the app: a machine's Advanced tab, For developers, Confine the machine's process); `--sandbox`
+turns it on for the machines that are left out.
+
+**Status of the window path.** The profile for a machine with a window was worked out and tried here with everything
+that can run without putting a window on the screen: the machine's process with 3D, audio, recording and screenshots,
+and a client of the window server, Metal, IOSurface, the clipboard and the keyboard's text input, run under the very
+profile a window machine gets. A window itself has not been opened with the sandbox on. [Try it in a
+window](#try-it-in-a-window) is what to run at the Mac; until it has been, treat the window path as written, not
+proven, and use `--no-sandbox` if a machine misbehaves.
 
 ## How a machine is started
 
@@ -38,7 +47,15 @@ The profile allows everything except these, and so a hostile guest that gets cod
   services, and Spotlight. It cannot signal other processes.
 - **Make a token that widens its own sandbox.** (This is a test, not an afterthought: with the rest allowed, a
   sandboxed process can otherwise grant itself any file.)
-- **Use the clipboard**, unless the machine has `--helper`.
+- **Use the clipboard**, unless the machine has `--helper` or a window.
+- **Read what other programs have set for themselves.** Settings (`defaults`, a program's preferences) are read through
+  the system's preference daemon, which a process may ask about any program's. They hold what a program remembers:
+  recent servers and files, accounts, sometimes tokens. The profile refuses every preference domain but the
+  system-wide ones (`NSGlobalDomain`, `kCFPreferencesAnyApplication`) and, with a window, three that AppKit,
+  the keyboard's text input and CoreGraphics read (`com.apple.universalaccess`, `com.apple.HIToolbox`,
+  `com.apple.coregraphics`). Before this, a confined process could read any of them
+  (`defaults read com.some.app` worked inside it); `crates/notvm-core/tests/sandbox.rs` now checks that it cannot.
+  A domain that is refused reads as empty, as one that is not there.
 
 What it is given, by option. The disk's own files are always read; the lines say what is written.
 
@@ -52,6 +69,7 @@ What it is given, by option. The disk's own files are always read; the lines say
 | `--bridge <interface>` | the sandbox is left off for it (vmnet has not been tried inside), and the machine runs as root |
 | `--screenshot <file>` | that file |
 | `--gpu` | Metal's cache of compiled shaders |
+| `--window` | the clipboard, and the preference domains named above; see [A machine with a window](#a-machine-with-a-window) |
 | always | a temporary directory of its own (not the one every program of yours shares), `~/Library/Logs/notvm` for crash reports, fonts and keyboard layouts, the DNS settings, `/dev/null` and the like |
 
 `--disk`, `--second-disk`, `--usb-image`, `--pcap`, `--serial-socket`, `--serial-device`, `--gdb`, `--nvram` and the
@@ -80,19 +98,103 @@ written under is `<file>.<process>.tmp`.
 A document the guest prints to the PDF printer is shown in Preview by the supervisor, which opens it only if it is a
 PDF or JPEG made in the prints folder, not more than once a second. The sandboxed process cannot start Preview.
 
+## A machine with a window
+
+The window is made after the sandbox is on, by AppKit (through winit), CoreAnimation, Metal and IOSurface, with
+the window server, the Dock, the keyboard's text input and the pasteboard behind them. Because the profile allows
+every Mach service it does not name, what a window needs from the system is allowed already; what it needs from
+files and settings is what the profile has to give, and is the whole of what `--window` adds:
+
+| What | Why |
+| --- | --- |
+| the pasteboard service (`com.apple.pasteboard.1`) | Paste, which runs `pbpaste`, and the picture of the screen put on the clipboard (`osascript`) |
+| the preference domains `com.apple.universalaccess`, `com.apple.HIToolbox`, `com.apple.coregraphics` | read by AppKit and CoreGraphics when the application starts and by the text input when a window takes the keyboard |
+| nothing else | |
+
+How that was found, so that it can be done again for a later macOS: a small client (an `NSApplication` that never
+becomes visible, as a background and as an accessory application, which is the transformation that the window's
+start makes, an `NSWindow` that is never ordered in, a layer showing an IOSurface, a `CAMetalLayer`, a Metal
+compute shader, a display link and the text input, a pasteboard of its own, a power assertion, CoreAudio) was run with
+`sandbox-exec -f` under the profile that `cargo test -p notvm-cli dump_the_profile -- --ignored` writes (set
+`NOTVM_DUMP_SANDBOX` to a file; `NOTVM_DUMP_OPTIONS` names the options, default `--window --gpu`). Everything it did
+worked, and the sandbox's log (`log show --predicate 'eventMessage CONTAINS "Sandbox: <name>"'`) listed what was
+refused: those three preference domains, `~/Library/Autosave Information` (saved window state), `~/Library/Input
+Methods` (the list of input methods, which are run by the system, not the client) and Metal's request to
+issue itself an extension for its compiler cache, none of which stops anything. The machine's own process, with 3D,
+under the profile of a machine without a window (the same but for the clipboard and those three domains), ran with no
+refusal at all.
+
+What the window can still do under the profile, and does not need to be allowed more for: draw, show the framebuffer
+(`CALayer` with an IOSurface from the renderer), take keyboard and mouse input, change screen, go full screen, show the
+Dock and the menu bar, hold a power assertion, record the screen (`record`, which runs in the process and was tried with
+the sandbox on).
+
+What a window machine does differently because of the sandbox:
+
+- **Dropping a file on the window is refused.** AppKit gives the process a path, and nothing gives it the right to
+  read it, so the file could be named but not served to the guest. The window says why (the title) rather than offer a
+  file that cannot be fetched. Send files with `notvm ctl <disk> send <file>` or a shared folder; `send` goes through the
+  supervisor, which makes a token for the one file. With `--no-sandbox`, dropping works as before.
+  A process that could ask for a token for any path it names would not be confined, so there is no way for the window
+  to ask.
+- **Immersive mode** uses an event tap (`CGEventTapCreate`) and a power assertion. Neither is a file or a service the
+  profile refuses, and both need the permissions the app was given in System Settings (Accessibility or Input
+  Monitoring) rather than anything from the sandbox. They are not tried in the sandbox (see the checklist). Note what
+  this means: a permission you give notvm in System Settings is held by the machine's process too, and the sandbox
+  does not narrow it.
+- **The camera and the microphone** are still left out (below).
+
+### Try it in a window
+
+`notvm` with a window is the same program as the one tried without, with the profile above. At the Mac, in a build
+with this change, start a machine from the app (or `notvm --window …` with a disk; the sandbox is on by default). Check
+in the machine's log that it says `sandbox: on` (with Debug log on; the app's Command line shows `--sandbox`), then:
+
+1. The window opens, with the title and the guest's picture, and the Dock icon appears.
+2. Keyboard: type in the guest, hold a key (repeat), use a modifier shortcut (Command-C inside a guest), switch
+   keyboard layouts on the Mac and type again, type an accented character (the text input is what reads
+   `com.apple.HIToolbox`).
+3. Mouse: move (pointer follows, absolute), click, scroll, drag a window in the guest; with Capture the mouse on in
+   the machine's settings, click to capture, Control-Command to release.
+4. Clipboard: turn on Share the clipboard and files; copy on the Mac and paste in the guest (the window's Paste
+   shortcut, and the helper's own), and the other way round. Copy the picture of the screen (the Control-Command-C) and paste it into Preview (File ▸ New from Clipboard): this runs `osascript` and has not been
+   tried inside.
+5. Full screen: the green button, and Start in full screen. Resize the window by its edge: the guest's resolution
+   follows. Move it to another display.
+6. Immersive mode: the shortcut, and Start in immersive mode; it takes the whole display and the whole keyboard, the
+   exit shortcut returns. If macOS asks for a permission the first time, grant it as before. Watch that the display
+   stays awake while it is on.
+7. Sound: play something in the guest (the log shows no refusal). With the microphone or camera on, the machine runs
+   unconfined as before, and `notvm` says so in the log.
+8. Recording and screenshots: `notvm ctl <disk> record out.mp4 5`, `screenshot out.png`, and the app's own buttons.
+9. 3D: a machine with 3D acceleration (`glxinfo -B` in the guest shows `virgl (Apple …)`), then glmark2 or a game, in
+   the window.
+10. Drag a file onto the window: expected to be refused, with the reason in the title bar. Then `notvm ctl <disk> send <file>`.
+11. Pause and resume with the shortcut, close the window (the guest is asked to shut down; close again to cut power).
+12. In Console.app (or `log stream --predicate 'eventMessage CONTAINS "Sandbox: notvm"'`) run while doing all of the
+    above and note any `deny(1)` line: it names what the profile lacks (`file-read-data <path>`, `mach-lookup <name>`,
+    `user-preference-read <domain>`). The profile is built from `crates/notvm-cli/src/confine.rs` and
+    `crates/notvm-core/src/sandbox.rs`; a missing preference domain goes in `WINDOW_PREFERENCES`, a missing folder
+    in `profile`.
+
+If a window machine does not work, `--no-sandbox` (the app: the machine's For developers settings) puts it back as it
+was and is worth reporting with the refusal from step 12.
+
 ## What is left out
 
-- **A machine with `--window`.** Its window, drag and drop, immersive mode, keyboard shortcuts and clipboard go through
-  AppKit and the window server, which could not be tried with the sandbox on without putting a window on the screen
-  while this was built. Dropping a file on the window gives the process a path that nothing has given it, and would be
-  refused. The app runs every machine with a window, so **the app's machines are not sandboxed yet.**
-- **`--camera` and `--microphone`**, whose permission prompts were not tried with it on.
-- **Vulkan** (`NOTVM_VULKAN`), which starts a render server that has a sandbox of its own and has not been run inside
-  this one.
+- **`--camera` and `--microphone`.** Both go through macOS's permission prompts, which belong to the app, and the
+  prompts and the devices (`AVCaptureDevice`, CoreAudio input, the TCC service) were not tried from inside the sandbox.
+  They cannot be given narrowly without being tried: the camera and microphone themselves are not files, so no
+  profile line stands between the process and them except the permission the app was granted. Left out, with the
+  message `notvm: the machine's process is not sandboxed: --camera has not been tried in it`. `--sandbox` turns it on
+  all the same, for trying. A machine of the app with either is run unconfined.
+- **`--bridge`**, whose vmnet connection is made before the sandbox and whose needs afterwards are not known (and the
+  machine runs as root).
+- **Vulkan** (`NOTVM_VULKAN`), which starts a render server that has a sandbox of its own and has not been run
+  inside this one.
 
-For these `notvm` says so when the machine starts (`notvm: the machine's process is not sandboxed: --window has not been
-tried in it`) and carries on as before. `--sandbox` turns it on all the same, for trying. Each is a reason to try them
-with a window, not a limit of the sandbox.
+For these `notvm` says so when the machine starts and carries on as before. Each is a reason to try them, not a
+limit of the sandbox. A machine of the app with 3D (OpenGL) is confined; one with Vulkan is not.
 
 ## What is not confined
 
@@ -108,10 +210,49 @@ has:
 - **Mach and IOKit services that were not named.** Everything not in the lists above is allowed, because a profile of
   everything the frameworks (Hypervisor, Metal, CoreAudio, IOUSB) use could not be made complete and is not kept up
   with by macOS. A service that does something for any caller, and was not one of those named, is a way out; they
-  are named as they are found.
+  are named as they are found. See [Deny by default](#deny-by-default) for why the profile is still a list of what
+  is refused, and what a list of what is allowed would hold.
+- **What the app has been allowed by macOS.** The process of a machine is a child of the app, and macOS's permission
+  prompts (camera, microphone, Accessibility and Input Monitoring for immersive mode, Screen Recording) are tied to
+  the app, not to a profile. A sandboxed process with a permission of the app's can use it. The sandbox does not narrow
+  those.
 - **Whatever the guest can ask of devices it was given**: the shared folder's contents, USB devices, the camera and
   microphone, and the GPU's driver, which with `--gpu` 3D is the Mac's graphics stack.
 - **The kernel.** Nothing here helps against a flaw in the hypervisor or in macOS itself.
+
+## Deny by default
+
+The profile is `(allow default)` followed by what is refused, which is the opposite of how a sandbox is best
+made, and the review of notvm's security called it out (finding 7). Moving to `(deny default)` with an allow list
+was looked at and not done, for a reason that can be measured:
+
+- The measurement. The client described under [A machine with a window](#a-machine-with-a-window) was run with every
+  Mach lookup, IOKit user client, Mach registration and `sysctl` read refused, and each refusal added as an allow until
+  nothing was refused, which took three rounds. It ends in 30 Mach services (among them `com.apple.windowserver.active`,
+  `com.apple.CARenderServer`, `com.apple.pasteboard.1`, `com.apple.audio.audiohald`, `com.apple.iohideventsystem`,
+  `com.apple.dock.server`, `com.apple.window_proxies`, `com.apple.windowmanager.server`,
+  `com.apple.coreservices.launchservicesd`, `com.apple.tccd.system`, the text input's
+  `com.apple.TextInputUI.xpc.CursorUIViewService` and `com.apple.ViewBridgeAuxiliary`), 3 IOKit user clients
+  (`AGXDeviceUserClient`, `IOSurfaceRootUserClient`, `IOHIDParamUserClient`), 3 Mach names to register
+  (`com.apple.axserver`, `com.apple.coredrag`, `com.apple.tsm.portname`) and 11 `sysctl` names. That is for a client
+  that does nothing but make a hidden window and one compute shader.
+- What it leaves out: Hypervisor.framework, the virtual network (`vmnet`), USB (`IOUSBHostDevice` and its dozens of
+  user clients, for a device of any class), the camera and microphone, game controllers, printing, the render server of
+  Vulkan, and everything a real window does while it is used (drag and drop, full screen spaces, the event tap of
+  immersive mode, input methods). Each is a run of its own to find, on each macOS, with a window on the screen for the
+  last of them. A name left out fails quietly (a missing Dock icon, a keyboard layout that does not change) and is
+  noticed only by a person using the feature.
+
+So an allow list built here would cover what was run here, and a gap in the rest would be a machine that does not
+work, found by a user. That is the reason `(allow default)` stays, with every refusal the profile can make
+without breaking a feature it was tried with. What could be done with a window to use, and a Mac to spare: run
+the client above for each feature, take the names from the log, put them in a profile that starts `(deny default)`,
+and ship it behind a setting that `--no-sandbox` can still override.
+
+Refusals added instead, because each could be checked without a window: the other programs' preferences (above),
+which was a real hole (a confined process could read any program's settings), and the existing ones. A few other
+services that act for a caller were tried and found to be no way out: Quick Look's thumbnail service, which is not
+given the file and answers the process with a generic icon.
 
 ## Trying it
 
@@ -131,6 +272,12 @@ has:
   `replug`, `pause`, `resume`, `pressure`, `log`, `fork`, `suspend` and the resume from it, `shutdown` and `stop`;
   `--gpu` with 3D (glmark2 on the Mac's GPU), audio output, the serial socket, a serial device (a pty), `--gdb` on a
   socket, `--stealth --disposable`, a `.ndisk` on a backing disk, `--vm-network`, and an encrypted disk.
-- Not tried: a real USB device, the camera, the microphone, a game controller, `--print-on` to a real printer
-  (`lpstat` and the clipboard tool are tried in the test), `--nested`, Windows and macOS guests, the app, and
-  everything of `--window` above.
+- For the window and 3D, headless, with the profile that `--window --gpu` gives: the machine's process with 3D (`glxinfo`
+  names `virgl (Apple M3 Max)`, glmark2 scores 1353, a screenshot of glmark2's window in the guest), audio output
+  (`aplay` of silence), a recording and `screenshot`, with no refusal in the sandbox's log; and the client described
+  above, with a window that is never shown, which ran all its steps. The preference lockdown is in
+  `crates/notvm-core/tests/sandbox.rs`.
+- Not tried: a window on the screen with the sandbox on (the [checklist](#try-it-in-a-window) is for that), dropping a
+  file on it, immersive mode, the clipboard's picture of the screen, a real USB device, the camera, the microphone, a
+  game controller, `--print-on` to a real printer (`lpstat` and the clipboard tool are tried in the test), `--nested`,
+  Windows and macOS guests, and the app with the sandbox on.

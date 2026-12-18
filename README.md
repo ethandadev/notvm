@@ -161,7 +161,7 @@ The benchmarks are `run.py`, `host.py` and `net.py` in [scripts/bench](scripts/b
 - **Accelerate Windows graphics.** 3D (OpenGL and Vulkan, experimental, off by default) is for Linux only. Use it only with a machine you trust.
 - **Take over your built-in Wi-Fi or Bluetooth.** macOS doesn't allow it; the machine shares your Mac's connection. A USB device can be handed to a machine, which then controls it itself: a real card reader has been tried, a Bluetooth stick has not. A device macOS already drives needs to be ejected first and notvm run with `sudo`.
 - **Use several monitors, or bridge to your network yet.** Both are [planned](docs/monitors-plan.md); the machine sits behind notvm's own NAT.
-- **Confine everything.** The sandbox around a machine's process covers machines without a window; the app's machines are not confined yet. [What it covers](docs/sandbox.md).
+- **Confine everything.** The sandbox around a machine's process covers windows and 3D too, so the app's machines are confined, except those with the camera, the microphone or Vulkan. The window path has not yet been tried in a window. [What it covers](docs/sandbox.md).
 
 ## Getting help
 

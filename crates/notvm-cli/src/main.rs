@@ -1686,7 +1686,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 // The sandbox lets a file's name be looked up but not its contents be read, and nothing gives a
                 // dropped file to the process, so the guest would be offered a file that cannot be served.
                 Some(_) if sandboxed && !confine::readable(&path) => {
-                    "The sandbox keeps the machine out of files it was not given. Send the file with notvm ctl send or the app, or turn the sandbox off"
+                    "The sandbox keeps the machine out of files it was not given. Send the file with notvm ctl send, or turn the sandbox off"
                         .to_string()
                 }
                 Some(helper) => helper.give(&path).unwrap_or_else(|why| why),

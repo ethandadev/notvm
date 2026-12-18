@@ -211,9 +211,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   not been run: they need a nightly compiler and `cargo-fuzz`. Not covered by coverage-guided fuzzing, and nothing was
   run for hours)
 - [ ] Sandboxing the VMM (partly: the process that runs the guest confines itself to the files the machine was given,
-  tried in a Debian guest with disks, shares, USB, network, helper, printing, recording, snapshots and suspend; machines
-  with `--window` (every machine of the app), `--camera`, `--microphone` and Vulkan are left out until tried with it
-  on; see [docs/sandbox.md](docs/sandbox.md))
+  tried in a Debian guest with disks, shares, USB, network, helper, printing, recording, snapshots and suspend, and now
+  with 3D and a window's profile, written, window path not run in a window; machines with `--camera`, `--microphone`,
+  `--bridge` and Vulkan are left out until tried with it on; see [docs/sandbox.md](docs/sandbox.md))
 - [x] Crash reports: a local text file in `~/Library/Logs/notvm` (tried with a forced panic), offered by the app (the alert's button not tried on screen); nothing is sent
 - [x] GDB stub (`--gdb <port>`: registers, memory, software breakpoints, stepping and Ctrl-C, tried with LLDB;
   no hardware breakpoints or watchpoints yet)
@@ -250,4 +250,4 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] Sound in screen recordings
 - [ ] Import UTM (`.utm`) and Parallels (`.pvm`) bundles; needs real exports to test against
 - [ ] x86 Linux programs on an ARM guest by a one-click FEX-Emu or box64 setup
-- [ ] Sandbox the app's own machines: written, with a checklist to run in a window
+- [ ] Sandbox the app's own machines: written, window path not run in a window (the app passes `--sandbox`; a machine's For developers setting turns it off; the checklist in [docs/sandbox.md](docs/sandbox.md#try-it-in-a-window) is for a window)
