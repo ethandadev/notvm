@@ -33,6 +33,15 @@ pub fn decide(args: &Args) -> Result<(), String> {
     }
 }
 
+/// Whether the process can read `path`, a file or a folder (which it cannot, in the sandbox, unless it was given).
+pub fn readable(path: &Path) -> bool {
+    if path.is_dir() {
+        std::fs::read_dir(path).is_ok()
+    } else {
+        std::fs::File::open(path).is_ok()
+    }
+}
+
 /// Say that the machine runs without the sandbox, unless that is what was asked for.
 pub fn say_unconfined(why: &str) {
     if !why.is_empty() {
@@ -194,6 +203,13 @@ mod tests {
         assert!(decide(&args(&["--window", "--no-sandbox"])).unwrap_err().is_empty());
         // Asked for, it is on whatever has not been tried.
         assert!(decide(&args(&["--sandbox", "--camera"])).is_ok());
+    }
+
+    #[test]
+    fn a_file_or_folder_that_cannot_be_opened_is_not_readable() {
+        assert!(readable(Path::new(env!("CARGO_MANIFEST_DIR"))));
+        assert!(readable(&Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")));
+        assert!(!readable(Path::new("/nonexistent/notvm")));
     }
 
     #[test]

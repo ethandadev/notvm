@@ -1666,6 +1666,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(0);
         };
         let dropped = helper.clone();
+        let sandboxed = confined.is_ok();
         // Asked of the machine, which `notvm ctl` may have paused.
         notvm_display::run(
             fb,
@@ -1680,9 +1681,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 pause_machine.paused()
             },
-            move |path| match &dropped {
+            move |path| {
+                match &dropped {
+                // The sandbox lets a file's name be looked up but not its contents be read, and nothing gives a
+                // dropped file to the process, so the guest would be offered a file that cannot be served.
+                Some(_) if sandboxed && !confine::readable(&path) => {
+                    "The sandbox keeps the machine out of files it was not given. Send the file with notvm ctl send or the app, or turn the sandbox off"
+                        .to_string()
+                }
                 Some(helper) => helper.give(&path).unwrap_or_else(|why| why),
                 None => "To drop files in, turn on sharing of the clipboard and files".to_string(),
+            }
             },
         )?;
     } else {
