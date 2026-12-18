@@ -561,6 +561,32 @@ command to run once in the machine that sets the name those drivers report, to t
 pick. It changes the name only, not what the GPU can do, and a tool that lists PCI devices (`lspci`) still shows a
 virtio GPU.
 
+## Starting at another date
+
+```sh
+./target/release/notvm --firmware edk2.fd --disk work.img --clock 2019-03-01T09:30:00Z --block-ntp
+```
+
+`--clock <date>` sets the machine's hardware clock (the PL031, which the firmware's `GetTime` reads too) to an RFC 3339
+date and time, such as `2019-03-01T09:30:00Z` or `2019-03-01T10:30:00+01:00`, or a date alone, which is midnight UTC.
+It can be from 1970 to early 2106. The clock counts on from there (`--clock-run running`, the default) or stays at that
+moment however long the machine runs (`--clock-run frozen`): every start then sees the same time, and the guest's own
+clock still runs on from it once it has read it. With `--local-clock` the date is shown in the Mac's time zone.
+
+The clock starts at the date each time the machine is started; a machine resumed from a suspend carries on with the
+clock it was suspended with, frozen or not, whatever the command line says. The firmware's release date in its SMBIOS
+tables is moved to some months before the date when it would otherwise be later, as no laptop has a firmware from the
+future. What else the machine holds (the files on its disk, the NVMe drive's hours of use) is as it was.
+
+A guest sets its clock over the network as soon as it can, which undoes all of this. `--block-ntp` makes the NAT drop
+what the guest sends to time servers, to any address: NTP and NTS time (UDP 123), NTS key exchange (TCP 4460), the
+Time Protocol of `rdate` (37), Daytime (13) and Roughtime (UDP 2002). notvm warns when `--clock` is given without it.
+It does not stop every way of learning the date: the `Date` of any web server's answer (`htpdate`, `tlsdate`, Windows'
+secure time seeding from TLS), a time server on another port, or an app that asks its own server can still put the
+clock right, so turn the guest's time sync off too. `--block-ntp` cannot go with `--bridge` or `--vm-network`, whose
+traffic does not pass the NAT; `--host-only` already reaches no time server. In the app it is **Start at date**, under
+For developers in a machine's settings, which turns on the blocking with it.
+
 ## Other options
 
 | Option | What it does |

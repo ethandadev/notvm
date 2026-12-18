@@ -144,6 +144,11 @@ struct Args {
     nested: bool,
     /// The hardware clock shows the Mac's local time rather than UTC.
     local_clock: bool,
+    /// The moment the hardware clock starts at, in seconds since 1970 in UTC, and whether it stays there.
+    clock: Option<i64>,
+    clock_frozen: Option<bool>,
+    /// The guest may ask no time server the time.
+    block_ntp: bool,
     /// Devices of the Mac to give the guest, by vendor and product ID.
     usb_devices: Vec<(u16, u16)>,
     /// Where to record the guest's network traffic.
@@ -245,13 +250,35 @@ fn list_usb() -> ! {
     std::process::exit(0);
 }
 
+/// What to say when the clock of `--clock` can be put right over the network: a guest's time service would undo it.
+fn clock_warning(a: &Args) -> Option<String> {
+    let at = a.clock?;
+    if !a.net || a.host_only {
+        return None;
+    }
+    let date = notvm_core::date::format_rfc3339(at);
+    Some(if a.bridge.is_some() || a.vm_network.is_some() {
+        format!(
+            "the clock starts at {date}, but the guest's network does not pass the NAT, which alone can drop time \
+             servers: the guest may set its clock right"
+        )
+    } else if !a.block_ntp {
+        format!(
+            "the clock starts at {date}, but the guest can ask a time server and set it right: --block-ntp drops \
+             what it sends them (or turn time sync off in the guest)"
+        )
+    } else {
+        return None;
+    })
+}
+
 /// Whether `--bridge` can go with the rest of what is asked for. The guest on the Mac's own network has its own address
 /// there and meets the real router, so what the NAT is for (its gateway, its ports, its made-up router) has no place.
 fn check_bridge(a: &Args) -> Result<(), String> {
     let Some(interface) = &a.bridge else { return Ok(()) };
     notvm_net::bridge::validate_name(interface).map_err(|e| format!("--bridge: {e}"))?;
     let gateway = "it is served at the NAT's gateway address, which a bridged guest does not have";
-    let refused: [(bool, &str, String); 9] = [
+    let refused: [(bool, &str, String); 10] = [
         (!a.net, "--no-net", "--bridge is a network, which --no-net leaves out".into()),
         (a.vm_network.is_some(), "--vm-network", "both are a network in place of the usual one".into()),
         (a.host_only, "--host-only", "a bridged guest is on your network, with everything beyond it".into()),
@@ -264,6 +291,7 @@ fn check_bridge(a: &Args) -> Result<(), String> {
         (a.web_share.is_some(), "--web-share", gateway.into()),
         (a.helper, "--helper", gateway.into()),
         (a.printing, "--printing", gateway.into()),
+        (a.block_ntp, "--block-ntp", "a bridged guest's traffic does not pass the NAT that drops it".into()),
         (
             a.stealth.is_some(),
             "--stealth",
@@ -326,7 +354,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--fingerprint [--fingerprint-ctl-only]] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse|touchpad] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR [--share-quota <MiB>] [--share-file-max <MiB>]] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox] [--setup-screen | --no-setup-screen]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--clock <RFC 3339 date> [--clock-run running|frozen]] [--block-ntp] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--fingerprint [--fingerprint-ctl-only]] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse|touchpad] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR [--share-quota <MiB>] [--share-file-max <MiB>]] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox] [--setup-screen | --no-setup-screen]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -581,6 +609,9 @@ fn parse_args(arguments: Vec<String>) -> Args {
         print_open: false,
         nested: false,
         local_clock: false,
+        clock: None,
+        clock_frozen: None,
+        block_ntp: false,
         no_serial_console: false,
         fingerprint: false,
         fingerprint_ctl_only: false,
@@ -690,6 +721,18 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--no-serial-console" => a.no_serial_console = true,
             "--nested" => a.nested = true,
             "--local-clock" => a.local_clock = true,
+            "--clock" => {
+                a.clock = Some(notvm_core::date::parse_rfc3339(&val()).unwrap_or_else(|e| {
+                    eprintln!("notvm: --clock: {e}");
+                    std::process::exit(2)
+                }))
+            }
+            "--clock-run" => match val().as_str() {
+                "running" => a.clock_frozen = Some(false),
+                "frozen" => a.clock_frozen = Some(true),
+                _ => refuse(&k),
+            },
+            "--block-ntp" => a.block_ntp = true,
             "--helper" => a.helper = true,
             "--printing" => a.printing = true,
             "--print-on" => a.print_on = Some(val()),
@@ -859,6 +902,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             (a.printing, "--printing"),
             (a.net_down.is_some(), "--net-down"),
             (a.net_up.is_some(), "--net-up"),
+            (a.block_ntp, "--block-ntp"),
         ];
         if let Some((_, option)) = usual.iter().find(|(given, _)| *given) {
             eprintln!("notvm: --vm-network cannot go with {option}");
@@ -872,6 +916,19 @@ fn parse_args(arguments: Vec<String>) -> Args {
             let of = a.disk.as_ref().and_then(|d| std::fs::canonicalize(d).ok());
             let of = of.map_or_else(|| std::process::id().to_string(), |p| p.to_string_lossy().into_owned());
             a.profile.nic_mac[3..].copy_from_slice(&address_of(&of));
+        }
+    }
+    if a.clock_frozen.is_some() && a.clock.is_none() {
+        eprintln!("notvm: --clock-run says how the clock of --clock goes, which is not given");
+        usage();
+    }
+    if let Some(warning) = clock_warning(&a) {
+        eprintln!("notvm: {warning}");
+    }
+    if let Some(at) = a.clock {
+        // No firmware is released after the day the machine is started on.
+        if let Some(earlier) = notvm_core::date::firmware_date_before(&a.profile.bios_date, at) {
+            a.profile.bios_date = earlier;
         }
     }
     if a.serial_baud.is_some() && a.serial_device.is_none() {
@@ -1299,7 +1356,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let uart = Arc::new(Mutex::new(Pl011::new(32 + boot::UART_SPI)));
     let mut bus = Bus::default();
     bus.add(boot::UART_BASE, 0x1000, uart.clone());
-    let clock = if args.local_clock { Pl031::showing_local_time() } else { Pl031::new() };
+    let mut clock = if args.local_clock { Pl031::showing_local_time() } else { Pl031::new() };
+    if let Some(at) = args.clock {
+        // A resumed machine carries on with the clock it was suspended with, which restoring puts back over this.
+        clock = clock.starting_at(at as u32, args.clock_frozen == Some(true));
+    }
     bus.add(boot::RTC_BASE, 0x1000, Arc::new(Mutex::new(clock)));
     bus.add(
         boot::BATTERY_BASE,
@@ -1383,6 +1444,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if args.host_only {
                 nic.nat().host_only();
             }
+            if args.block_ntp {
+                nic.nat().block_time_sync();
+            }
             nic.nat().limit(args.net_down, args.net_up);
             if let Some(dav) = &web_share {
                 nic.nat().share(dav.clone());
@@ -1428,6 +1492,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
                 if args.host_only {
                     nic.nat().host_only();
+                }
+                if args.block_ntp {
+                    nic.nat().block_time_sync();
                 }
                 nic.nat().limit(args.net_down, args.net_up);
                 if let Some(dav) = &web_share {
@@ -2652,7 +2719,7 @@ mod tests {
     #[test]
     fn a_bridge_refuses_what_only_the_nat_has_and_says_why() {
         type Change = fn(&mut Args);
-        let changes: [(&str, Change); 8] = [
+        let changes: [(&str, Change); 9] = [
             ("--no-net", |a| a.net = false),
             ("--vm-network", |a| a.vm_network = Some("d".into())),
             ("--host-only", |a| a.host_only = true),
@@ -2661,6 +2728,7 @@ mod tests {
             ("--web-share", |a| a.web_share = Some(("/x".into(), true))),
             ("--helper", |a| a.helper = true),
             ("--printing", |a| a.printing = true),
+            ("--block-ntp", |a| a.block_ntp = true),
         ];
         for (option, change) in changes {
             let mut args = bridged(&[]);
@@ -2673,6 +2741,37 @@ mod tests {
         stealthy.stealth = Some(1);
         let said = check_bridge(&stealthy).unwrap_err();
         assert!(said.contains("--stealth") && said.contains("router"), "{said}");
+    }
+
+    #[test]
+    fn a_machine_can_start_at_a_date() {
+        let parse =
+            |more: &[&str]| parse_args(["--kernel", "k"].iter().chain(more).map(|s| s.to_string()).collect::<Vec<_>>());
+        let a = parse(&["--clock", "2019-03-01T09:30:00Z", "--block-ntp"]);
+        assert_eq!((a.clock, a.clock_frozen, a.block_ntp), (Some(1_551_432_600), None, true));
+        assert_eq!(clock_warning(&a), None);
+        // The firmware is made older than the date, and without one it is left as it is.
+        let released = notvm_core::date::parse_smbios(&a.profile.bios_date).unwrap();
+        assert!(released < 1_551_432_600 / 86_400, "{}", a.profile.bios_date);
+        assert_eq!(parse(&[]).profile.bios_date, notvm_core::smbios::HardwareProfile::default().bios_date);
+        assert_eq!(parse(&["--clock", "2019-03-01", "--clock-run", "frozen"]).clock_frozen, Some(true));
+        assert_eq!(parse(&["--clock", "2019-03-01", "--clock-run", "running"]).clock_frozen, Some(false));
+    }
+
+    #[test]
+    fn a_clock_the_network_can_put_right_is_warned_of() {
+        let parse = |more: &[&str]| {
+            parse_args(["--kernel", "k", "--clock", "2019-03-01"].iter().chain(more).map(|s| s.to_string()).collect())
+        };
+        let said = clock_warning(&parse(&[])).unwrap();
+        assert!(said.contains("2019-03-01T00:00:00Z") && said.contains("--block-ntp"), "{said}");
+        // Where nothing can be reached there is nothing to warn of.
+        assert_eq!(clock_warning(&parse(&["--no-net"])), None);
+        assert_eq!(clock_warning(&parse(&["--host-only"])), None);
+        assert_eq!(clock_warning(&parse(&["--block-ntp"])), None);
+        let mut bridged = parse(&[]);
+        bridged.bridge = Some("en0".into());
+        assert!(clock_warning(&bridged).unwrap().contains("does not pass the NAT"));
     }
 
     #[test]
