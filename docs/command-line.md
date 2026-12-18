@@ -309,9 +309,20 @@ com.apple.vm.networking, and notvm has been signed without that entitlement (App
 as root. Run it with sudo: sudo notvm … --bridge en0
 ```
 
-A machine started with `sudo` is root's: so are its disk's side files (`.nvram`, `.tpm`, `.suspend`, the control
-socket), and `notvm ctl <disk> …` for it has to be run with `sudo` too. `chown` them back before running the machine
-without `sudo`. The sandbox is left off for it (`--sandbox` turns it on, which has not been tried with vmnet).
+**Root is kept to a small process.** Started with `sudo` (and `SUDO_UID` set, as `sudo` does), `notvm` starts a
+second `notvm` as root (`notvm __bridge-relay`, internal) which does nothing but vmnet: it starts the interface and
+passes Ethernet frames over a socketpair, a length in front of each, and ends when the socket closes. The process you
+started waits for it to say that vmnet started, then **gives root up** (`initgroups`, `setgid`, `setuid` to the user
+that ran `sudo`, checked afterwards: the ids are the user's and `setuid(0)` fails) before it opens the disk or starts
+the machine. The machine's process, the disk's side files (`.nvram`, `.tpm`, `.suspend`, the control socket) and
+`notvm ctl <disk> …` are therefore the user's, not root's, and an escape from the guest is the user's, not root's:
+only the relay is root, and the only thing in it that comes from the guest is a frame no longer than vmnet's packet
+size, handed to vmnet. Nothing here relies on a vmnet interface working after its process has given up root (Apple
+does not say, and it was not found out), which is why vmnet stays in the process that never gives it up. The relay is
+not sandboxed. A `sudo` without `SUDO_UID` (a real root login) cannot drop anything: it says so and the whole machine
+stays root, as before. A build that holds the entitlement and is not run with `sudo` uses vmnet in the machine's process,
+as before. The sandbox is left off for `--bridge` (`--sandbox` turns it on, which has not been tried with vmnet).
+Files an earlier `sudo` run made as root may need a `chown` back to you.
 
 What is not there, and is refused with a reason when asked for together with `--bridge`: `--forward`, `--host-port`,
 `--web-share`, `--helper` and `--printing` (all of them are served at the NAT's gateway address, which a bridged
@@ -336,9 +347,23 @@ hand out one lease per MAC will give a guest on Wi-Fi nothing new if they cannot
 
 The interface name is checked (letters and digits, at most 15 characters, and one the Mac has: the error lists the
 ones it has), and one machine has one bridge. **Written, not tried against vmnet**: the pieces that do not need it are
-tested (names, refusals, frames through a stand-in for vmnet, the limits and the words for vmnet's refusals); what vmnet
-and a router do with it has not been seen. Without root, the real vmnet was asked (by a unit test) and refused with status 1001, which
-is the message above.
+tested (names, refusals, frames through a stand-in for vmnet, the limits and the words for vmnet's refusals, the relay's
+protocol both ways with a fake vmnet, a frame over the size ending the relay, the choice of the user to become and the
+checks after the drop); what vmnet and a router do with it has not been seen. Without root, the real vmnet was asked (by
+a unit test, and through the relay process by hand) and refused with status 1001, which is the message above.
+
+**Needs a `sudo` run (not done here).** The privilege drop itself, vmnet starting in the relay, and frames flowing
+through it to a router. To try it, on an Ethernet or Wi-Fi interface that is up, from your own account:
+
+```sh
+sudo ./target/release/notvm --kernel … --disk debian.img --bridge en0
+# in another terminal, while it runs: the machine's process is yours, only the relay is root
+ps -o user,pid,command -ax | grep -E 'notvm( |$)|__bridge-relay'
+```
+
+Expect the line `notvm: root is given up: vmnet runs in a process of its own, and the machine runs as <you>`, the
+`notvm __bridge-relay` process owned by `root`, every other `notvm` process owned by you, and the guest getting an
+address from your router (`scripts/lab-vm.sh start --bridge en0` shows it).
 
 ### Between machines
 

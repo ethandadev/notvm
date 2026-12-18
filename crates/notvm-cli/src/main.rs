@@ -6,6 +6,7 @@ mod control;
 mod gdb;
 mod img;
 mod password;
+mod privileges;
 mod report;
 mod scorecard;
 mod snapshot;
@@ -486,7 +487,7 @@ fn forward(nat: &Nat, forwards: &[(u16, u16)]) {
 
 /// Put the adapter's network on the Mac's own network through `link`, held to the speeds asked for and recorded if
 /// `--pcap` says so. What the NAT would serve is not set up: `check_bridge` has refused everything that needs it.
-fn put_on_bridge(nat: &Nat, link: &Arc<notvm_net::bridge::Bridge>, args: &Args, mac: [u8; 6]) -> Result<(), String> {
+fn put_on_bridge(nat: &Nat, link: &Arc<dyn notvm_net::bridge::Link>, args: &Args, mac: [u8; 6]) -> Result<(), String> {
     nat.limit(args.net_down, args.net_up);
     if let Some(path) = &args.pcap {
         capture(nat, path)?;
@@ -939,6 +940,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("report") => report::command(&arguments[1..]),
         Some("scorecard") => scorecard::command(&arguments[1..]),
         Some("completions") => completions::command(&arguments[1..]),
+        // The process that does vmnet's part of `--bridge` as root, started by the one the user ran.
+        Some(privileges::RELAY_COMMAND) => return privileges::relay(&arguments[1..]).map_err(Into::into),
         Some("--version" | "version") => {
             println!("notvm {}", env!("NOTVM_VERSION"));
             return Ok(());
@@ -984,6 +987,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if !sealed && args.password != password::From::Terminal {
         return Err("--password-stdin and --password-keychain are for an encrypted (.nenc) --disk".into());
     }
+    // With --bridge under sudo: vmnet goes to a small process that keeps root, and this one stops being root.
+    privileges::bridge(&args)?;
     let confined = confine::decide(&args);
     // Returns only in the process that runs the VM.
     supervisor::enter(
@@ -1266,9 +1271,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Before the adapter: it is vmnet that says whether the guest may be on the network, and it should be said before
     // anything else is made.
     let bridge = match &args.bridge {
-        Some(interface) if args.net => Some(Arc::new(
-            notvm_net::bridge::Bridge::start(interface).map_err(|e| format!("--bridge {interface}: {e}"))?,
-        )),
+        Some(interface) if args.net => {
+            Some(notvm_net::bridge::attach(interface).map_err(|e| format!("--bridge {interface}: {e}"))?)
+        }
         _ => None,
     };
     if args.net && !args.usb_nic {

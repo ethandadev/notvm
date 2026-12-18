@@ -49,7 +49,7 @@ What it is given, by option. The disk's own files are always read; the lines say
 | `--helper` | the downloads folder (`NOTVM_DOWNLOADS`, else `~/Downloads`) to write, and the clipboard |
 | `--printing` | the folder the prints are saved in; with `--print-on` also the Mac's print service |
 | `--vm-network <dir>` | that folder, and its sockets |
-| `--bridge <interface>` | the sandbox is left off for it (vmnet has not been tried inside), and the machine runs as root |
+| `--bridge <interface>` | the sandbox is left off for it (vmnet has not been tried inside). Under `sudo` only a small relay process (vmnet and nothing else) is root; the machine gives root up first (see "On your network" in command-line.md) |
 | `--screenshot <file>` | that file |
 | `--gpu` | Metal's cache of compiled shaders |
 | always | a temporary directory of its own (not the one every program of yours shares), `~/Library/Logs/notvm` for crash reports, fonts and keyboard layouts, the DNS settings, `/dev/null` and the like |

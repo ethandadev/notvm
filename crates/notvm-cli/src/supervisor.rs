@@ -34,6 +34,13 @@ const DISK_ENV: &str = "NOTVM_DISK_FD";
 /// argument or the environment no one else can read.
 const KEY_ENV: &str = "NOTVM_KEY_FD";
 
+/// Whether this process is a VMM that a supervisor started, as opposed to the one the user started.
+pub fn is_vmm() -> bool {
+    // SAFETY: only reads the parent's id.
+    let parent = unsafe { libc::getppid() };
+    std::env::var(VMM_ENV).ok().and_then(|v| v.parse().ok()) == Some(parent)
+}
+
 /// A pipe holding `key`, its end for reading left open for the next child.
 fn key_pipe(key: &[u8]) -> io::Result<OwnedFd> {
     // Both ends are made to be closed by `exec`.

@@ -6,4 +6,5 @@ pub mod nat;
 pub mod pcap;
 pub mod pkt;
 pub mod printing;
+pub mod relay;
 mod vswitch;
