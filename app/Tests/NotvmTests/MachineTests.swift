@@ -611,6 +611,27 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!arguments(Machine(name: "l", system: .linux, disk: "d")).contains("--local-clock"))
 }
 
+@Test func aMachineCanStartAtADateWithTimeServersBlocked() {
+    var machine = Machine(name: "l", system: .linux, disk: "d")
+    #expect(!arguments(machine).contains("--clock"))
+    machine.advanced.startDate = Date(timeIntervalSince1970: 1_551_432_600)
+    var args = arguments(machine)
+    let at = args.firstIndex(of: "--clock")
+    #expect(at.map { args[$0 + 1] } == "2019-03-01T09:30:00Z")
+    #expect(args.contains("--block-ntp") && !args.contains("--clock-run"))
+    machine.advanced.clockFrozen = true
+    machine.advanced.blockTimeServers = false
+    args = arguments(machine)
+    #expect(args.contains("--clock-run") && args.contains("frozen") && !args.contains("--block-ntp"))
+    // A machine with no network has nothing to block.
+    machine.advanced.blockTimeServers = nil
+    machine.offline = true
+    #expect(!arguments(machine).contains("--block-ntp"))
+    // A list saved before there were dates still reads, with none.
+    let old = try! JSONDecoder().decode(Machine.Developer.self, from: Data(#"{"forward":"","capture":false,"timings":false,"mac":"","usbDevice":"","options":""}"#.utf8))
+    #expect(old.startDate == nil && old.clock == nil)
+}
+
 @Test func usbDevicesAreReadFromTheList() {
     let found = USBDevice.list(from: "1050:0407  Full speed Yubico YubiKey\n0bda:8179  High speed \nno USB devices are plugged in\n")
     #expect(found.map(\.id) == ["1050:0407", "0bda:8179"])

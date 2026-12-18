@@ -191,6 +191,21 @@ struct Machine: Identifiable, Codable, Equatable {
         /// Put the machine's process in macOS's sandbox. Optional, so that a list saved by an earlier version still reads:
         /// only `false` says otherwise, for a machine that a gap in the sandbox's profile stops from working.
         var sandbox: Bool?
+        /// The moment the machine's hardware clock starts at, rather than now. Optional, as are the two below, so that a
+        /// list saved by an earlier version still reads.
+        var startDate: Date?
+        /// The clock stays at `startDate` rather than counting on from it.
+        var clockFrozen: Bool?
+        /// What the machine sends to time servers, which would put the clock right, is dropped. Only `false` lets it out.
+        var blockTimeServers: Bool?
+
+        /// `startDate` as `notvm --clock` takes it.
+        var clock: String? {
+            startDate.map { ISO8601DateFormatter().string(from: $0) }
+        }
+
+        /// The dates the clock can start at: it counts seconds since 1970 in 32 bits.
+        static let startDates = Date(timeIntervalSince1970: 0)...Date(timeIntervalSince1970: TimeInterval(UInt32.max))
     }
     var developer: Developer?
 
@@ -379,6 +394,11 @@ struct Machine: Identifiable, Codable, Equatable {
         if extra.timings { args.append("--timings") }
         if extra.debugLog == true || verbose { args.append("--verbose") }
         if !extra.mac.isEmpty { args += ["--mac", extra.mac] }
+        if let clock = extra.clock {
+            args += ["--clock", clock]
+            if extra.clockFrozen == true { args += ["--clock-run", "frozen"] }
+            if extra.blockTimeServers != false, !args.contains("--no-net") { args.append("--block-ntp") }
+        }
         // Before the developer's own file, which therefore counts over it.
         if let identity { args += ["--profile", identity] }
         if reportsLaptopProcessor { args += ["--midr", "profile"] }

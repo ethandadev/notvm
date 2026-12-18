@@ -503,6 +503,7 @@ struct MachineView: View {
                     .help("Ports added while the machine runs open when you press Return. Removed ones close when it next starts.")
                 TextField("MAC address", text: $machine.advanced.mac, prompt: Text("From the hardware profile"))
                 TextField("USB device", text: $machine.advanced.usbDevice, prompt: Text("vendor:product, as 1050:0407"))
+                startAtDate
                 attachment("Hardware profile", path: machine.advanced.profile, choose: .profile, removal: "Detach") {
                     machine.advanced.profile = nil
                 }
@@ -537,6 +538,28 @@ struct MachineView: View {
                         .disabled(!machine.advanced.capture)
                 }
             }
+        }
+    }
+
+    /// The date the machine's clock starts at, and what keeps the network from putting it right.
+    @ViewBuilder private var startAtDate: some View {
+        Toggle("Start at date", isOn: Binding(
+            get: { machine.advanced.startDate != nil },
+            set: { machine.advanced.startDate = $0 ? machine.advanced.startDate ?? Date() : nil }))
+            .help("The machine’s hardware clock starts at a date of your choosing each time the machine starts, rather than now. A suspended machine carries on with the clock it had.")
+        if let start = machine.advanced.startDate {
+            DatePicker(
+                "Date and time",
+                selection: Binding(get: { start }, set: { machine.advanced.startDate = $0 }),
+                in: Machine.Developer.startDates, displayedComponents: [.date, .hourAndMinute])
+            Toggle("Keep the clock at that moment", isOn: Binding(
+                get: { machine.advanced.clockFrozen == true },
+                set: { machine.advanced.clockFrozen = $0 ? true : nil }))
+                .help("Every start then sees the same time. Once the system has read it, its own clock still runs on.")
+            Toggle("Block time servers", isOn: Binding(
+                get: { machine.advanced.blockTimeServers != false },
+                set: { machine.advanced.blockTimeServers = $0 ? nil : false }))
+                .help("Drops what the machine sends to time servers (NTP, NTS and the like), which would set its clock right. A website’s answer can still tell it the date, so turn time sync off inside the machine too.")
         }
     }
 
