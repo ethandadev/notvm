@@ -13,7 +13,7 @@ use notvm_hv::Gic;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use usb::{HidDevice, Kind, PadState};
+use usb::{Contact, HidDevice, Kind, PadState};
 
 const OP: u64 = 0x20;
 const DB: u64 = 0x1000;
@@ -1082,6 +1082,23 @@ impl XhciInput {
         s.poll_port(port);
     }
 
+    /// Say where the fingers on the touchpad are, and whether its button is down. False if the machine has no
+    /// touchpad.
+    pub fn touchpad(&self, contacts: &[Contact], button: bool) -> bool {
+        let mut s = self.0.lock().unwrap();
+        match s.devs[1].as_mut() {
+            Some(Attached::Hid(d)) if d.kind == Kind::Touchpad => d.touchpad(contacts, button),
+            _ => return false,
+        }
+        s.poll_port(1);
+        true
+    }
+
+    /// Whether the pointer is a touchpad, which is given fingers rather than a place.
+    pub fn has_touchpad(&self) -> bool {
+        matches!(&self.0.lock().unwrap().devs[1], Some(Attached::Hid(d)) if d.kind == Kind::Touchpad)
+    }
+
     /// Say what the gamepad holds. False if the machine has none.
     pub fn gamepad(&self, state: PadState) -> bool {
         let mut s = self.0.lock().unwrap();
@@ -1177,6 +1194,14 @@ impl Xhci {
         if let Some(port) = s.companion {
             s.devs[port] = Some(Attached::Hid(HidDevice::new(Kind::Mouse)));
         }
+        s.reset();
+    }
+
+    /// Give the machine a touchpad in place of the mouse, before the guest starts.
+    pub fn use_touchpad(&mut self) {
+        let mut s = self.inner.lock().unwrap();
+        s.devs[1] = Some(Attached::Hid(HidDevice::new(Kind::Touchpad)));
+        s.companion = None;
         s.reset();
     }
 

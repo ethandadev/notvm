@@ -32,6 +32,107 @@ pub const TABLET_REPORT_DESC: &[u8] = &[
     0xc0, 0xc0,
 ];
 
+/// How many fingers one report of [`TOUCHPAD_REPORT_DESC`] holds, and so how many a touchpad can follow.
+pub const TOUCH_SLOTS: usize = 5;
+/// The far edges of the touchpad's surface: 160 by 100 millimetres, 20 steps to the millimetre.
+pub const TOUCHPAD_WIDTH: u16 = 3200;
+pub const TOUCHPAD_HEIGHT: u16 = 2000;
+/// The bytes of a touchpad's input report (report 1): its number, five fingers of five bytes, the scan time, the
+/// count of fingers and the button.
+const TOUCHPAD_REPORT: usize = 1 + TOUCH_SLOTS * 5 + 2 + 1 + 1;
+/// The most reports kept while the guest reads none.
+const TOUCHPAD_QUEUE: usize = 512;
+
+/// One finger of the touchpad's report: `\[tip switch, confidence, 3 bits of contact ID, padding\]`, X, Y.
+macro_rules! finger {
+    () => {
+        [
+            0x09, 0x22, 0xa1, 0x02, // finger
+            0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x09, 0x42, 0x81, 0x02, // tip switch
+            0x09, 0x47, 0x81, 0x02, // confidence
+            0x75, 0x03, 0x25, 0x04, 0x09, 0x51, 0x81, 0x02, // contact ID
+            0x75, 0x03, 0x81, 0x03, // padding
+            0x05, 0x01, 0x15, 0x00, 0x26, 0x80, 0x0c, 0x75, 0x10, 0x55, 0x0f, 0x65, 0x11, 0x35, 0x00, 0x46, 0xa0, 0x00,
+            0x09, 0x30, 0x81, 0x02, // X, in tenths of a centimetre
+            0x26, 0xd0, 0x07, 0x46, 0x64, 0x00, 0x09, 0x31, 0x81, 0x02, // Y
+            0x05, 0x0d, 0xc0,
+        ]
+    };
+}
+
+/// What Windows calls a Precision Touchpad, which Windows' own driver and Linux's hid-multitouch both take: five
+/// fingers, each with a tip switch, a contact ID and a place, then the scan time, how many fingers there are and the
+/// button of a clickpad (report 1). The features are the largest number of fingers and the kind of pad (report 2),
+/// the mode the system has chosen (report 3) and Windows' "certification" blob (report 0x44), which Linux reads
+/// too and takes as the mark of a touchpad that follows Windows' rules.
+pub const TOUCHPAD_REPORT_DESC: &[u8] = &{
+    const FINGER: [u8; 67] = finger!();
+    const HEAD: [u8; 8] = [0x05, 0x0d, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x01]; // digitizer, touch pad, report 1
+    const TAIL: [u8; 138] = [
+        0x05, 0x0d, 0x55, 0x0c, 0x66, 0x01, 0x10, 0x47, 0xff, 0xff, 0x00, 0x00, 0x27, 0xff, 0xff, 0x00, 0x00, 0x75,
+        0x10, 0x95, 0x01, 0x09, 0x56, 0x81, 0x02, // scan time, in 100 microseconds
+        0x65, 0x00, 0x55, 0x00, 0x45, 0x00, 0x09, 0x54, 0x25, 0x7f, 0x75, 0x08, 0x81, 0x02, // how many fingers
+        0x05, 0x09, 0x09, 0x01, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02, 0x95, 0x07, 0x81, 0x03, // button
+        0x05, 0x0d, 0x85, 0x02, 0x09, 0x55, 0x09, 0x59, 0x75, 0x04, 0x95, 0x02, 0x25, 0x0f, 0xb1,
+        0x02, // report 2
+        0x85, 0x44, 0x06, 0x00, 0xff, 0x09, 0xc5, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x96, 0x00, 0x01, 0xb1,
+        0x02, // the blob
+        0xc0, // end of the touch pad
+        0x05, 0x0d, 0x09, 0x0e, 0xa1, 0x01, 0x85, 0x03, // device configuration, report 3
+        0x09, 0x22, 0xa1, 0x00, 0x09, 0x52, 0x15, 0x00, 0x25, 0x0a, 0x75, 0x08, 0x95, 0x01, 0xb1, 0x02,
+        0xc0, // mode
+        0x09, 0x22, 0xa1, 0x00, 0x09, 0x57, 0x09, 0x58, 0x75, 0x01, 0x95, 0x02, 0x25, 0x01, 0xb1, 0x02, 0x95, 0x06,
+        0xb1, 0x03, 0xc0, // surface switch, button switch
+        0xc0,
+    ];
+    let mut d = [0u8; HEAD.len() + TOUCH_SLOTS * FINGER.len() + TAIL.len()];
+    let mut at = put(&mut d, 0, &HEAD);
+    let mut finger = 0;
+    while finger < TOUCH_SLOTS {
+        at = put(&mut d, at, &FINGER);
+        finger += 1;
+    }
+    put(&mut d, at, &TAIL);
+    d
+};
+
+/// Copy `part` into `to` at `at`, and say where it ends.
+const fn put<const N: usize>(to: &mut [u8; N], at: usize, part: &[u8]) -> usize {
+    let mut i = 0;
+    while i < part.len() {
+        to[at + i] = part[i];
+        i += 1;
+    }
+    at + part.len()
+}
+
+/// Windows' "Device Certification Status" blob, as touchpads' report descriptors in the wild carry it.
+const CERTIFICATION: [u8; 256] = [
+    0xfc, 0x28, 0xfe, 0x84, 0x40, 0xcb, 0x9a, 0x87, 0x0d, 0xbe, 0x57, 0x3c, 0xb6, 0x70, 0x09, 0x88, 0x07, 0x97, 0x2d,
+    0x2b, 0xe3, 0x38, 0x34, 0xb6, 0x6c, 0xed, 0xb0, 0xf7, 0xe5, 0x9c, 0xf6, 0xc2, 0x2e, 0x84, 0x1b, 0xe8, 0xb4, 0x51,
+    0x78, 0x43, 0x1f, 0x28, 0x4b, 0x7c, 0x2d, 0x53, 0xaf, 0xfc, 0x47, 0x70, 0x1b, 0x59, 0x6f, 0x74, 0x43, 0xc4, 0xf3,
+    0x47, 0x18, 0x53, 0x1a, 0xa2, 0xa1, 0x71, 0xc7, 0x95, 0x0e, 0x31, 0x55, 0x21, 0xd3, 0xb5, 0x1e, 0xe9, 0x0c, 0xba,
+    0xec, 0xb8, 0x89, 0x19, 0x3e, 0xb3, 0xaf, 0x75, 0x81, 0x9d, 0x53, 0xb9, 0x41, 0x57, 0xf4, 0x6d, 0x39, 0x25, 0x29,
+    0x7c, 0x87, 0xd9, 0xb4, 0x98, 0x45, 0x7d, 0xa7, 0x26, 0x9c, 0x65, 0x3b, 0x85, 0x68, 0x89, 0xd7, 0x3b, 0xbd, 0xff,
+    0x14, 0x67, 0xf2, 0x2b, 0xf0, 0x2a, 0x41, 0x54, 0xf0, 0xfd, 0x2c, 0x66, 0x7c, 0xf8, 0xc0, 0x8f, 0x33, 0x13, 0x03,
+    0xf1, 0xd3, 0xc1, 0x0b, 0x89, 0xd9, 0x1b, 0x62, 0xcd, 0x51, 0xb7, 0x80, 0xb8, 0xaf, 0x3a, 0x10, 0xc1, 0x8a, 0x5b,
+    0xe8, 0x8a, 0x56, 0xf0, 0x8c, 0xaa, 0xfa, 0x35, 0xe9, 0x42, 0xc4, 0xd8, 0x55, 0xc3, 0x38, 0xcc, 0x2b, 0x53, 0x5c,
+    0x69, 0x52, 0xd5, 0xc8, 0x73, 0x02, 0x38, 0x7c, 0x73, 0xb6, 0x41, 0xe7, 0xff, 0x05, 0xd8, 0x2b, 0x79, 0x9a, 0xe2,
+    0x34, 0x60, 0x8f, 0xa3, 0x32, 0x1f, 0x09, 0x78, 0x62, 0xbc, 0x80, 0xe3, 0x0f, 0xbd, 0x65, 0x20, 0x08, 0x13, 0xc1,
+    0xe2, 0xee, 0x53, 0x2d, 0x86, 0x7e, 0xa7, 0x5a, 0xc5, 0xd3, 0x7d, 0x98, 0xbe, 0x31, 0x48, 0x1f, 0xfb, 0xda, 0xaf,
+    0xa2, 0xa8, 0x6a, 0x89, 0xd6, 0xbf, 0xf2, 0xd3, 0x32, 0x2a, 0x9a, 0xe4, 0xcf, 0x17, 0xb7, 0xb8, 0xf4, 0xe1, 0x33,
+    0x08, 0x24, 0x8b, 0xc4, 0x43, 0xa5, 0xe5, 0x24, 0xc2,
+];
+
+/// A finger on a touchpad: which of [`TOUCH_SLOTS`] it is (0 to 4), and where, from 0 to [`TOUCHPAD_WIDTH`] across
+/// and [`TOUCHPAD_HEIGHT`] down.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Contact {
+    pub id: u8,
+    pub x: u16,
+    pub y: u16,
+}
+
 /// A gamepad as Linux and Windows read one without a driver of its own: fifteen buttons, a hat for the direction
 /// pad, two sticks (X and Y, Rx and Ry) and two triggers (Z and Rz). The buttons are in the order Linux gives them
 /// their names in: A, B, C, X, Y, Z, the shoulders, the triggers, Select, Start, Mode and the two stick presses.
@@ -139,6 +240,8 @@ pub enum Kind {
     Mouse,
     Tablet,
     Gamepad,
+    /// A Precision Touchpad (see [`TOUCHPAD_REPORT_DESC`]).
+    Touchpad,
 }
 
 pub struct HidDevice {
@@ -158,6 +261,15 @@ pub struct HidDevice {
     awaiting_feature: bool,
     /// What a gamepad was last told it holds.
     pad: PadState,
+    /// The fingers on a touchpad, and whether its button is down.
+    touching: Vec<Contact>,
+    pressed: bool,
+    /// What the report last queued was, if it can be replaced by the next: fingers only moving.
+    moving: bool,
+    /// The mode a touchpad's system chose (report 3).
+    mode: [u8; 2],
+    /// When scan times count from.
+    epoch: std::time::Instant,
 }
 
 /// The whole steps in what has been scrolled; what is left over waits for more.
@@ -190,6 +302,11 @@ impl HidDevice {
             left: (0, 0),
             awaiting_feature: false,
             pad: PadState::default(),
+            touching: Vec::new(),
+            pressed: false,
+            moving: false,
+            mode: [0; 2],
+            epoch: std::time::Instant::now(),
         }
     }
 
@@ -198,6 +315,7 @@ impl HidDevice {
         self.multipliers = 0;
         self.left = (0, 0);
         self.awaiting_feature = false;
+        self.mode = [0; 2];
     }
 
     /// Whether the control request being made has data for [`HidDevice::data_out`].
@@ -207,7 +325,13 @@ impl HidDevice {
 
     /// The data of a control request that sends some.
     pub fn data_out(&mut self, data: &[u8]) {
-        if let (true, Some(&report)) = (std::mem::take(&mut self.awaiting_feature), data.first()) {
+        let setting = std::mem::take(&mut self.awaiting_feature);
+        if self.kind == Kind::Touchpad {
+            // Report 3, which starts with its number: the mode, and whether the surface and button are on.
+            if let (true, [3, mode, rest @ ..]) = (setting, data) {
+                self.mode = [*mode, rest.first().copied().unwrap_or(0)];
+            }
+        } else if let (true, Some(&report)) = (setting, data.first()) {
             self.multipliers = report & 0x0f;
         }
     }
@@ -218,6 +342,7 @@ impl HidDevice {
             Kind::Mouse => MOUSE_REPORT_DESC,
             Kind::Tablet => TABLET_REPORT_DESC,
             Kind::Gamepad => GAMEPAD_REPORT_DESC,
+            Kind::Touchpad => TOUCHPAD_REPORT_DESC,
         }
     }
 
@@ -228,11 +353,12 @@ impl HidDevice {
             Kind::Tablet => (0xa09f, 0x0100),
             // pid.codes' number for testing: a real pad's would have systems expect that pad's layout.
             Kind::Gamepad => (0x0001, 0x0100),
+            Kind::Touchpad => (0x0002, 0x0100),
         };
         let vendor: u16 = match self.kind {
             Kind::Keyboard | Kind::Mouse => 0x046d,
             Kind::Tablet => 0x04d9,
-            Kind::Gamepad => 0x1209,
+            Kind::Gamepad | Kind::Touchpad => 0x1209,
         };
         let mut d = vec![18, 1, 0x00, 0x02, 0, 0, 0, 64];
         d.extend_from_slice(&vendor.to_le_bytes());
@@ -255,6 +381,7 @@ impl HidDevice {
             Kind::Mouse => (2, 4, 10),
             Kind::Tablet => (0, 8, 10), // not a boot-protocol device
             Kind::Gamepad => (0, 16, 4),
+            Kind::Touchpad => (0, 64, 4),
         };
         let hid = self.hid_desc();
         let total = 9 + 9 + hid.len() + 7;
@@ -271,9 +398,20 @@ impl HidDevice {
         let (rt, req) = (setup[0], setup[1]);
         let (value, length) =
             (u16::from_le_bytes([setup[2], setup[3]]), u16::from_le_bytes([setup[6], setup[7]]) as usize);
-        // Report type 3, a feature, which only the tablet has.
-        let feature = self.kind == Kind::Tablet && value >> 8 == 3;
+        // Report type 3, a feature, which only the tablet and the touchpad have.
+        let feature = matches!(self.kind, Kind::Tablet | Kind::Touchpad) && value >> 8 == 3;
         self.awaiting_feature = feature && (rt, req) == (0x21, 0x09);
+        if feature && self.kind == Kind::Touchpad && (rt, req) == (0xa1, 0x01) {
+            let mut report = match value as u8 {
+                // The most fingers, and a clickpad: one that is pressed as a whole.
+                2 => vec![2, TOUCH_SLOTS as u8],
+                3 => vec![3, self.mode[0], self.mode[1]],
+                0x44 => [&[0x44][..], &CERTIFICATION].concat(),
+                _ => return Err(()),
+            };
+            report.truncate(length);
+            return Ok(report);
+        }
         if (rt, req) == (0x00, 0x09) {
             self.reset();
         }
@@ -286,13 +424,14 @@ impl HidDevice {
                     1 => string_desc(match self.kind {
                         Kind::Keyboard | Kind::Mouse => "Logitech",
                         Kind::Tablet => "Holtek",
-                        Kind::Gamepad => "notvm",
+                        Kind::Gamepad | Kind::Touchpad => "notvm",
                     }),
                     _ => string_desc(match self.kind {
                         Kind::Keyboard => "USB Keyboard",
                         Kind::Mouse => "USB Optical Mouse",
                         Kind::Tablet => "USB Pointing Device",
                         Kind::Gamepad => "USB Gamepad",
+                        Kind::Touchpad => "USB Precision Touchpad",
                     }),
                 },
                 _ => return Err(()),
@@ -313,6 +452,7 @@ impl HidDevice {
                     Kind::Mouse => 4,
                     Kind::Tablet => 7,
                     Kind::Gamepad => PAD_REPORT,
+                    Kind::Touchpad => TOUCHPAD_REPORT,
                 }
             ], // GET_REPORT
             (0xa1, 0x03) => vec![1],       // GET_PROTOCOL
@@ -341,6 +481,11 @@ impl HidDevice {
         let byte = r.u8()?;
         (self.buttons, self.multipliers) = (byte & 7, byte >> 3 & 0x0f);
         self.position = (r.u16()?, r.u16()?);
+        if self.kind == Kind::Touchpad {
+            // Which fingers the guest thinks are down is not kept, so every one is lifted, and the button.
+            self.touching = (0..TOUCH_SLOTS as u8).map(|id| Contact { id, x: 0, y: 0 }).collect();
+            self.pressed = true;
+        }
         self.release_all();
         Ok(())
     }
@@ -352,6 +497,9 @@ impl HidDevice {
             self.pad = PadState::default();
             self.queue.push_back(self.pad.report().to_vec());
         }
+        if self.kind == Kind::Touchpad {
+            self.touchpad(&[], false);
+        }
         for usage in self.keys.clone() {
             self.key(usage, false);
         }
@@ -362,7 +510,7 @@ impl HidDevice {
         }
         if self.buttons != 0 {
             match self.kind {
-                Kind::Keyboard | Kind::Gamepad => {}
+                Kind::Keyboard | Kind::Gamepad | Kind::Touchpad => {}
                 Kind::Mouse => self.mouse(0, 0, 0, 0),
                 Kind::Tablet => self.pointer(self.position.0, self.position.1, 0, 0, 0),
             }
@@ -423,6 +571,64 @@ impl HidDevice {
     /// Where the pointer was last put.
     pub fn position(&self) -> (u16, u16) {
         self.position
+    }
+
+    /// Touchpad: the fingers on it now, and whether its button is down. A finger that is not among them any more is
+    /// reported lifted, once; nothing is sent if nothing changed. Fingers beyond [`TOUCH_SLOTS`], and ones whose ID is
+    /// beyond them, are left out.
+    pub fn touchpad(&mut self, contacts: &[Contact], button: bool) {
+        let mut now: Vec<Contact> = contacts.iter().filter(|c| usize::from(c.id) < TOUCH_SLOTS).copied().collect();
+        now.sort_by_key(|c| c.id);
+        now.dedup_by_key(|c| c.id);
+        for c in &mut now {
+            (c.x, c.y) = (c.x.min(TOUCHPAD_WIDTH), c.y.min(TOUCHPAD_HEIGHT));
+        }
+        let lifted: Vec<Contact> =
+            self.touching.iter().filter(|old| !now.iter().any(|c| c.id == old.id)).copied().collect();
+        let arrived = now.iter().any(|c| !self.touching.iter().any(|old| old.id == c.id));
+        if now == self.touching && button == self.pressed {
+            return;
+        }
+        let only_moved = lifted.is_empty() && !arrived && button == self.pressed;
+        // While the guest is not taking reports, only where the fingers are now matters.
+        if only_moved && self.moving && self.queue.len() > 1 {
+            self.queue.pop_back();
+        }
+        if lifted.len() + now.len() > TOUCH_SLOTS {
+            // No room for both in one report: the fingers lifted go first.
+            self.push_touchpad(&[], &lifted, button);
+            self.push_touchpad(&now, &[], button);
+        } else {
+            self.push_touchpad(&now, &lifted, button);
+        }
+        self.moving = only_moved;
+        self.touching = now;
+        self.pressed = button;
+    }
+
+    /// Queue a touchpad's report of fingers on it and fingers just lifted.
+    fn push_touchpad(&mut self, down: &[Contact], lifted: &[Contact], button: bool) {
+        let mut report = [0u8; TOUCHPAD_REPORT];
+        report[0] = 1;
+        let all = down.iter().map(|c| (c, true)).chain(lifted.iter().map(|c| (c, false)));
+        let mut count = 0;
+        for (slot, (c, tip)) in all.take(TOUCH_SLOTS).enumerate() {
+            let at = 1 + slot * 5;
+            report[at] = u8::from(tip) | 2 | c.id << 2;
+            report[at + 1..at + 3].copy_from_slice(&c.x.to_le_bytes());
+            report[at + 3..at + 5].copy_from_slice(&c.y.to_le_bytes());
+            count += 1;
+        }
+        let at = 1 + TOUCH_SLOTS * 5;
+        // Tenths of a millisecond, which wrap round as the report says they may.
+        let time = (self.epoch.elapsed().as_micros() / 100) as u16;
+        report[at..at + 2].copy_from_slice(&time.to_le_bytes());
+        report[at + 2] = count;
+        report[at + 3] = u8::from(button);
+        if self.queue.len() >= TOUCHPAD_QUEUE {
+            self.queue.pop_front();
+        }
+        self.queue.push_back(report.to_vec());
     }
 
     /// Gamepad: what is held now. Nothing is sent if that is what was held already.
@@ -513,6 +719,145 @@ mod tests {
         assert_eq!(m.poll_in().unwrap(), vec![1, 127, 0, 0]);
         assert_eq!(m.poll_in().unwrap(), vec![1, 127, 0, 0]);
         assert!(m.poll_in().is_none());
+    }
+
+    /// The bytes of each input report in a report descriptor, by report number (0 if there are none), and whether
+    /// its collections close and its items are whole.
+    fn input_bytes(desc: &[u8]) -> (std::collections::BTreeMap<u8, usize>, bool) {
+        let (mut size, mut count, mut id, mut depth) = (0usize, 0usize, 0u8, 0i32);
+        let mut bits: std::collections::BTreeMap<u8, usize> = Default::default();
+        let mut at = 0;
+        while at < desc.len() {
+            let prefix = desc[at];
+            let len = match prefix & 3 {
+                3 => 4,
+                n => n as usize,
+            };
+            if at + 1 + len > desc.len() {
+                return (bits, false);
+            }
+            let value = desc[at + 1..at + 1 + len].iter().rev().fold(0usize, |v, &b| v << 8 | b as usize);
+            match prefix & !3 {
+                0x74 => size = value,
+                0x94 => count = value,
+                0x84 => id = value as u8,
+                0x80 => *bits.entry(id).or_default() += size * count,
+                0xa0 => depth += 1,
+                0xc0 => depth -= 1,
+                _ => {}
+            }
+            at += 1 + len;
+        }
+        (bits.into_iter().map(|(id, bits)| (id, bits.div_ceil(8))).collect(), depth == 0)
+    }
+
+    #[test]
+    fn the_touchpads_descriptor_is_whole_and_says_how_long_its_reports_are() {
+        let (reports, whole) = input_bytes(TOUCHPAD_REPORT_DESC);
+        assert!(whole);
+        // Report 1 is the one made of fingers; the numbers are not counted in the sizes of their reports.
+        assert_eq!(reports[&1] + 1, TOUCHPAD_REPORT);
+        assert!(TOUCHPAD_REPORT_DESC.len() < 512);
+    }
+
+    fn contact(id: u8, x: u16, y: u16) -> Contact {
+        Contact { id, x, y }
+    }
+
+    #[test]
+    fn a_touchpad_reports_fingers_and_their_lifting() {
+        let mut t = HidDevice::new(Kind::Touchpad);
+        t.touchpad(&[contact(0, 100, 200), contact(1, 3000, 2000)], false);
+        let r = t.poll_in().unwrap();
+        assert_eq!(r.len(), TOUCHPAD_REPORT);
+        assert_eq!(r[0], 1, "report 1");
+        // Tip switch, confidence and the contact's number.
+        assert_eq!(&r[1..6], &[3, 100, 0, 200, 0]);
+        assert_eq!(&r[6..11], &[3 | 1 << 2, 0xb8, 0x0b, 0xd0, 0x07]);
+        assert_eq!(&r[11..26], &[0; 15], "the other slots are empty");
+        assert_eq!((r[28], r[29]), (2, 0), "two fingers, the button up");
+        // The same again says nothing.
+        t.touchpad(&[contact(1, 3000, 2000), contact(0, 100, 200)], false);
+        assert!(!t.has_report());
+        // One finger lifts: it is reported once with its tip up, after the one still down.
+        t.touchpad(&[contact(1, 3000, 2000)], true);
+        let r = t.poll_in().unwrap();
+        assert_eq!(&r[1..3], &[3 | 1 << 2, 0xb8]);
+        assert_eq!(r[6], 2, "tip up, still confident");
+        assert_eq!((r[28], r[29]), (2, 1), "the finger lifted counts, and the button is down");
+        t.touchpad(&[], false);
+        let r = t.poll_in().unwrap();
+        assert_eq!((r[1] & 1, r[28]), (0, 1));
+        assert!(!t.has_report());
+        // Nothing is left to lift.
+        t.touchpad(&[], false);
+        assert!(!t.has_report());
+    }
+
+    #[test]
+    fn unread_finger_motion_is_replaced_but_arrivals_and_lifts_are_not() {
+        let mut t = HidDevice::new(Kind::Touchpad);
+        t.touchpad(&[contact(0, 1, 1)], false);
+        for x in 2..10 {
+            t.touchpad(&[contact(0, x, 1)], false);
+        }
+        t.touchpad(&[contact(0, 10, 1), contact(1, 5, 5)], false);
+        t.touchpad(&[], false);
+        let reports: Vec<_> = std::iter::from_fn(|| t.poll_in()).collect();
+        // Where it began (the guest may be reading that one), the last place the first finger was only moving to, the
+        // second finger's arrival, and the lift.
+        assert_eq!(reports.len(), 4);
+        assert_eq!(reports[0][2], 1);
+        assert_eq!(reports[1][2], 9);
+        assert_eq!(reports[2][1..6], [3, 10, 0, 1, 0]);
+    }
+
+    #[test]
+    fn five_fingers_and_a_sixth_ignored() {
+        let mut t = HidDevice::new(Kind::Touchpad);
+        let fingers: Vec<_> = (0..7).map(|id| contact(id, 10 * u16::from(id), 0)).collect();
+        t.touchpad(&fingers, false);
+        let r = t.poll_in().unwrap();
+        assert_eq!(r[28], 5);
+        // Five down and one lifted need two reports, the lift first.
+        t.touchpad(&[contact(0, 0, 0), contact(1, 10, 0), contact(2, 20, 0), contact(3, 30, 0)], false);
+        t.touchpad(
+            &[contact(0, 0, 0), contact(1, 10, 0), contact(2, 20, 0), contact(3, 30, 0), contact(4, 40, 0)],
+            false,
+        );
+        assert_eq!(std::iter::from_fn(|| t.poll_in()).count(), 2);
+    }
+
+    #[test]
+    fn a_touchpad_answers_for_its_features_and_keeps_the_mode() {
+        let mut t = HidDevice::new(Kind::Touchpad);
+        let get = |t: &mut HidDevice, id: u8| t.control(&[0xa1, 1, id, 3, 0, 0, 0xff, 1], &[]);
+        assert_eq!(get(&mut t, 2).unwrap(), vec![2, 5], "five fingers");
+        let blob = get(&mut t, 0x44).unwrap();
+        assert_eq!((blob.len(), blob[0], blob[1]), (257, 0x44, 0xfc));
+        assert!(get(&mut t, 9).is_err());
+        // The system sets the mode of report 3 (a precision touchpad's) and reads it back.
+        t.control(&[0x21, 9, 3, 3, 0, 0, 3, 0], &[]).unwrap();
+        assert!(t.awaits_data());
+        t.data_out(&[3, 3, 3]);
+        assert_eq!(get(&mut t, 3).unwrap(), vec![3, 3, 3]);
+        // The descriptors the system asks for in the meantime are still given.
+        let descriptor = t.control(&[0x80, 6, 0, 3, 9, 4, 0xff, 0], &[]).unwrap();
+        assert_eq!(descriptor[1], 3);
+        let report = t.control(&[0x81, 6, 0, 0x22, 0, 0, 0xff, 0xff], &[]).unwrap();
+        assert_eq!(report, TOUCHPAD_REPORT_DESC);
+    }
+
+    #[test]
+    fn a_touchpads_fingers_are_lifted_when_the_machine_is_restored() {
+        let mut t = HidDevice::new(Kind::Touchpad);
+        t.touchpad(&[contact(0, 1, 1)], true);
+        let mut w = Writer::default();
+        t.save(&mut w);
+        let mut back = HidDevice::new(Kind::Touchpad);
+        back.restore(&mut Reader::new(&w.0)).unwrap();
+        let last = std::iter::from_fn(|| back.poll_in()).last().unwrap();
+        assert_eq!((last[1] & 1, last[28], last[29]), (0, 5, 0), "nothing held after a restore");
     }
 
     #[test]
