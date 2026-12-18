@@ -1055,7 +1055,8 @@ mod tests {
                 self.ram.write(at + 14, &next.to_le_bytes());
             }
             self.ram.write(AVAIL + 4 + (self.sent % 8) as u64 * 2, &0u16.to_le_bytes());
-            self.sent += 1;
+            // The available ring's index wraps at 16 bits, as a guest's does.
+            self.sent = self.sent.wrapping_add(1);
             self.ram.write(AVAIL + 2, &self.sent.to_le_bytes());
             self.gpu.bar_write(0, NOTIFY, 2, 0);
             assert!(self.irq.recv_timeout(Duration::from_secs(5)).unwrap());
@@ -1165,20 +1166,28 @@ mod tests {
         assert_eq!(le32(&size, 0), 128);
     }
 
-    /// The blob and Vulkan context commands against the real renderer, which `cargo test` does not have:
+    /// The blob and Vulkan context commands against the real renderer. It runs where there is one, and is skipped
+    /// where there is not (an ordinary `cargo test`, which has no libvirglrenderer and no Vulkan driver); where it
+    /// runs it takes under a second. Point it at one with
     /// `NOTVM_VULKAN=1 NOTVM_VIRGL_LIBRARY=$PWD/build/virgl/lib/libvirglrenderer.1.dylib \
-    /// VK_DRIVER_FILES=…/kosmickrisp_mesa_icd.aarch64.json cargo test -p notvm-devices renderer -- --ignored`
+    /// RENDER_SERVER_EXEC_PATH=$PWD/build/virgl/libexec/virgl_render_server \
+    /// VK_DRIVER_FILES=/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json cargo test -p notvm-devices renderer`.
+    /// `NOTVM_FUZZ_SEED` and `NOTVM_FUZZ_COMMANDS` (default 1 and 20000) look further.
     #[test]
-    #[ignore]
     fn survives_anything_with_the_renderer() {
         use crate::fuzz::Rng;
+        let number = |name: &str, usual: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(usual);
+        if std::env::var_os("NOTVM_VIRGL_LIBRARY").is_none() || std::env::var_os("NOTVM_VULKAN").is_none() {
+            eprintln!("skipped: NOTVM_VIRGL_LIBRARY and NOTVM_VULKAN name a renderer to try the commands on");
+            return;
+        }
         let mut t = rig_with(true);
         let (context_create, context_destroy) = (0x200u32, 0x201u32);
         let kinds = [context_create, context_destroy, CMD_UNREF, blob::CMD_CREATE_BLOB, blob::CMD_MAP_BLOB];
         let kinds = [&kinds[..], &[blob::CMD_UNMAP_BLOB, blob::CMD_SET_SCANOUT_BLOB, CMD_FLUSH]].concat();
-        let mut rng = Rng::new(1);
+        let mut rng = Rng::new(number("NOTVM_FUZZ_SEED", 1));
         let (mut blobs, mut contexts, mut scanouts) = (0, 0, 0);
-        for _ in 0..20_000 {
+        for _ in 0..number("NOTVM_FUZZ_COMMANDS", 20_000) {
             let kind = kinds[rng.below(kinds.len() as u64) as usize];
             let mut req = vec![0u8; 24];
             req[..4].copy_from_slice(&kind.to_le_bytes());
