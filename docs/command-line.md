@@ -687,6 +687,24 @@ The guest cannot reach anything outside the folder. Symbolic links it makes are 
 careful following them there. Files appear to belong to user 1000. A Mac's disk usually ignores capitals, so two
 names that differ only in case (Linux source trees have some) cannot both exist in the folder.
 
+**Limits on what the guest writes** (a folder shared to be written to; they do nothing for `--share-ro`):
+
+- `--share-file-max <MiB>`: the longest one file may be made, by writing past its end, by `ftruncate` or by
+  `fallocate`. **Always on, 1 TiB (1048576 MiB) unless you say another**; `0` means no cap. Without it a guest could
+  make a file of any length on the Mac (a sparse file costs nothing until it is filled, and then it can fill the disk);
+  growing a file past the cap is refused with "File too large" (EFBIG), and a write whose end would wrap around is too.
+  A file that was already longer is not cut, and may be written within.
+- `--share-quota <MiB>`: the most the files in the folder may add up to. **No limit unless it is given**, as before.
+  The count is the lengths of the files (a sparse file counts in full, so a huge sparse file is refused at once, and a
+  file with two names counts for both), taken when the machine starts and when the guest mounts again, and kept as the
+  guest writes, truncates, replaces and deletes. A write, `ftruncate` or `fallocate` that would pass it is refused
+  whole with "No space left on device" (ENOSPC); nothing of it is written. `df` in the guest shows the room that is left
+  of the quota when that is less than the Mac's. Changes the Mac makes to the folder while the guest has it mounted are
+  not counted until it mounts again, and a folder of more than 2 million entries is counted as less than it is.
+
+Both go with `--share` only. `--web-share` (WebDAV) is not limited by them, and the app, which shares a folder both
+ways, passes neither: to use a quota, start the machine from the command line.
+
 ## Nested virtualization
 
 `--nested` gives a Linux guest the hypervisor's level (EL2), so that it has `/dev/kvm` and can run virtual machines of

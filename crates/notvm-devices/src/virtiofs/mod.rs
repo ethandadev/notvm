@@ -5,6 +5,8 @@
 mod server;
 mod state;
 
+pub use server::{Limits, FILE_MAX};
+
 use crate::virtio::{Device, VirtioPci, Work};
 use notvm_core::mem::GuestRam;
 use server::Server;
@@ -24,7 +26,18 @@ pub fn new(
     read_only: bool,
     line: Box<dyn Fn(bool) + Send>,
 ) -> std::io::Result<VirtioPci> {
-    let server = Arc::new(Mutex::new(Server::new(root, read_only)?));
+    new_with_limits(ram, root, read_only, Limits::default(), line)
+}
+
+/// As [`new`], with `limits` on how much the guest may grow what it shares (`--share-quota`, `--share-file-max`).
+pub fn new_with_limits(
+    ram: Arc<GuestRam>,
+    root: &Path,
+    read_only: bool,
+    limits: Limits,
+    line: Box<dyn Fn(bool) + Send>,
+) -> std::io::Result<VirtioPci> {
+    let server = Arc::new(Mutex::new(Server::with_limits(root, read_only, limits)?));
     // The mount tag, and one request queue.
     let mut config = vec![0u8; 40];
     config[..TAG.len()].copy_from_slice(TAG.as_bytes());

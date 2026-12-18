@@ -110,6 +110,10 @@ struct Args {
     gamepad: bool,
     /// A folder of the Mac for the guest, and whether it may only be read.
     share: Option<(String, bool)>,
+    /// The most the files of `--share` may add up to, in bytes: `--share-quota <MiB>`. No limit without it.
+    share_quota: Option<u64>,
+    /// The longest one file of `--share` may be made, in bytes: `--share-file-max <MiB>`, 0 for no limit.
+    share_file_max: u64,
     /// A folder served to the guest over its network, and whether only to read.
     web_share: Option<(String, bool)>,
     /// The guest may share the Mac's clipboard and exchange files with it, with a script it gets from the gateway.
@@ -306,7 +310,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR [--share-quota <MiB>] [--share-file-max <MiB>]] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -550,6 +554,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
         camera: false,
         gamepad: false,
         share: None,
+        share_quota: None,
+        share_file_max: virtiofs::FILE_MAX,
         web_share: None,
         helper: false,
         printing: false,
@@ -650,6 +656,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--camera" => a.camera = true,
             "--share" => a.share = Some((val(), false)),
             "--share-ro" => a.share = Some((val(), true)),
+            "--share-quota" => a.share_quota = Some(mebibytes(&val()).unwrap_or_else(|| refuse(&k))),
+            "--share-file-max" => {
+                a.share_file_max = mebibytes(&val()).map_or_else(|| refuse(&k), |v| if v == 0 { u64::MAX } else { v })
+            }
             "--no-usb-display" => a.no_usb_display = true,
             "--no-serial-console" => a.no_serial_console = true,
             "--nested" => a.nested = true,
@@ -828,6 +838,12 @@ fn parse_args(arguments: Vec<String>) -> Args {
         eprintln!("notvm: --refresh is the rate of the screen --gpu gives, which is not given");
         usage();
     }
+    if (a.share_quota.is_some() || a.share_file_max != virtiofs::FILE_MAX) && a.share.is_none() {
+        eprintln!(
+            "notvm: --share-quota and --share-file-max limit what the guest writes into --share, which is not given"
+        );
+        usage();
+    }
     if a.print_open && !a.printing {
         eprintln!("notvm: --print-open goes with --printing");
         usage();
@@ -922,6 +938,11 @@ fn main() {
         eprintln!("notvm: {e}");
         std::process::exit(1);
     }
+}
+
+/// A number of MiB as bytes, or `None` if it is not a number or too big to count in bytes.
+fn mebibytes(text: &str) -> Option<u64> {
+    text.trim().parse::<u64>().ok()?.checked_mul(1 << 20)
 }
 
 /// Whether the files a machine is made from can be read, so that a mistyped name is said at once, by name, before
@@ -1423,7 +1444,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some((dir, read_only)) = &args.share {
         let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_SHARE_SPI, level));
-        match virtiofs::new(ram.clone(), dir.as_ref(), *read_only, line) {
+        let limits = virtiofs::Limits { quota: args.share_quota, file_max: args.share_file_max };
+        match virtiofs::new_with_limits(ram.clone(), dir.as_ref(), *read_only, limits, line) {
             Ok(fs) => host.add(boot::PCIE_SHARE_DEV as u8, Box::new(fs)),
             Err(e) => {
                 eprintln!("[notvm] cannot share {dir}: {e}");
@@ -2357,6 +2379,21 @@ mod tests {
         let line: Vec<String> =
             ["--kernel", "k", "--bridge", "en0"].iter().chain(more).map(|s| s.to_string()).collect();
         parse_args(line)
+    }
+
+    #[test]
+    fn a_share_has_no_quota_unless_asked_and_a_cap_on_one_file() {
+        let parse = |more: &[&str]| {
+            let line: Vec<String> = ["--kernel", "k"].iter().chain(more).map(|s| s.to_string()).collect();
+            parse_args(line)
+        };
+        let plain = parse(&["--share", "/x"]);
+        assert_eq!((plain.share_quota, plain.share_file_max), (None, 1 << 40));
+        let limited = parse(&["--share", "/x", "--share-quota", "512", "--share-file-max", "64"]);
+        assert_eq!((limited.share_quota, limited.share_file_max), (Some(512 << 20), 64 << 20));
+        assert_eq!(parse(&["--share", "/x", "--share-file-max", "0"]).share_file_max, u64::MAX);
+        assert_eq!(mebibytes("18446744073709551615"), None, "too big for bytes");
+        assert_eq!(mebibytes("x"), None);
     }
 
     #[test]

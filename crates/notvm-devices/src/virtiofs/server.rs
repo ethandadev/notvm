@@ -69,6 +69,12 @@ impl From<Error> for Errno {
     }
 }
 
+/// The longest one file may grow to when no other limit is given (1 TiB): a guest that asks for a file of an exabyte
+/// is refused, whatever the Mac would do with the sparse file.
+pub const FILE_MAX: u64 = 1 << 40;
+
+const EFBIG: Errno = Errno(libc::EFBIG);
+const ENOSPC: Errno = Errno(libc::ENOSPC);
 const ENOENT: Errno = Errno(libc::ENOENT);
 const EBADF: Errno = Errno(libc::EBADF);
 const EINVAL: Errno = Errno(libc::EINVAL);
@@ -199,9 +205,29 @@ pub(super) enum Handle {
     Dir(Vec<Entry>),
 }
 
+/// How much the guest may grow what it shares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// The most the files in the folder may add up to in length (`--share-quota`), or no limit.
+    pub quota: Option<u64>,
+    /// The longest one file may be made, by writing, by `ftruncate` or by `fallocate`.
+    pub file_max: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits { quota: None, file_max: FILE_MAX }
+    }
+}
+
 pub struct Server {
     root: OwnedFd,
+    path: std::path::PathBuf,
     read_only: bool,
+    limits: Limits,
+    /// What the files in the folder add up to in length (a sparse file counts whole), where there is a quota: counted
+    /// when the share starts and at each mount, then as the guest grows, shrinks and deletes files.
+    used: u64,
     pub(super) nodes: HashMap<u64, Node>,
     /// (parent, name) to node.
     pub(super) names: HashMap<(u64, Vec<u8>), u64>,
@@ -214,12 +240,20 @@ pub struct Server {
 }
 
 impl Server {
+    #[cfg(test)]
     pub fn new(root: &Path, read_only: bool) -> Result<Server> {
+        Server::with_limits(root, read_only, Limits::default())
+    }
+
+    pub fn with_limits(root: &Path, read_only: bool, limits: Limits) -> Result<Server> {
         let dir = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY).open(root)?;
         raise_file_limit();
-        Ok(Server {
+        let mut server = Server {
             root: dir.into(),
+            path: root.to_path_buf(),
             read_only,
+            limits,
+            used: 0,
             nodes: HashMap::new(),
             names: HashMap::new(),
             handles: HashMap::new(),
@@ -228,7 +262,70 @@ impl Server {
             max_nodes: MAX_NODES,
             max_kept: MAX_KEPT,
             max_listed: MAX_LISTED,
-        })
+        };
+        server.measure();
+        Ok(server)
+    }
+
+    /// Add up the lengths of the files in the folder again, when there is a quota (a symbolic link is not followed,
+    /// and a file with two names counts for both). It stops after [`MAX_NODES`] entries, so a folder with more is
+    /// counted as less than it is: the quota is then easier on the guest, which the documentation says.
+    fn measure(&mut self) {
+        if self.limits.quota.is_none() {
+            return;
+        }
+        let (mut total, mut seen, mut pending) = (0u64, 0usize, vec![self.path.clone()]);
+        while let Some(dir) = pending.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                seen += 1;
+                if seen > MAX_NODES {
+                    self.used = total;
+                    return;
+                }
+                let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue };
+                if meta.is_dir() {
+                    pending.push(entry.path());
+                } else if meta.is_file() {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+        self.used = total;
+    }
+
+    /// Whether a file of `old` bytes may become `new`, which is a growth only if `new` is more: not past the longest
+    /// one file may be, and not past what is left of the quota.
+    fn allow(&self, old: u64, new: u64) -> std::result::Result<(), Errno> {
+        if new <= old {
+            return Ok(());
+        }
+        if new > self.limits.file_max {
+            return Err(EFBIG);
+        }
+        match self.limits.quota {
+            Some(quota) if self.used.saturating_add(new - old) > quota => Err(ENOSPC),
+            _ => Ok(()),
+        }
+    }
+
+    /// A file went from `old` bytes to `new`.
+    fn resized(&mut self, old: u64, new: u64) {
+        if self.limits.quota.is_some() {
+            self.used = self.used.saturating_add(new).saturating_sub(old);
+        }
+    }
+
+    /// The length of the ordinary file `name` in `dir`, if it has no other name; what deleting it gives back. Only asked
+    /// for where there is a quota.
+    fn freed_by_removing(&self, dir: RawFd, name: &CString) -> u64 {
+        if self.limits.quota.is_none() {
+            return 0;
+        }
+        match stat_at(dir, name) {
+            Ok(s) if s.st_mode & libc::S_IFMT == libc::S_IFREG && s.st_nlink == 1 => s.st_size.max(0) as u64,
+            _ => 0,
+        }
     }
 
     /// The guest has unmounted, or started again.
@@ -236,6 +333,8 @@ impl Server {
         self.nodes.clear();
         self.names.clear();
         self.handles.clear();
+        // What the Mac did to the folder meanwhile is counted too.
+        self.measure();
     }
 
     /// Carry out one request. `room` is how much the guest can take back; an empty answer means none is due.
@@ -318,8 +417,11 @@ impl Server {
                 let old = name(body)?.0;
                 let dir = self.directory(node)?;
                 let flags = if opcode == 11 { libc::AT_REMOVEDIR } else { 0 };
+                let old_c = c_string(old)?;
+                let freed = self.freed_by_removing(dir.as_raw_fd(), &old_c);
                 // SAFETY: as above.
-                check(unsafe { libc::unlinkat(dir.as_raw_fd(), c_string(old)?.as_ptr(), flags) })?;
+                check(unsafe { libc::unlinkat(dir.as_raw_fd(), old_c.as_ptr(), flags) })?;
+                self.resized(freed, 0);
                 self.unname(node, old);
                 Ok(Vec::new())
             }
@@ -337,7 +439,9 @@ impl Server {
             }
             14 => {
                 self.room_for_handle()?;
+                let truncated = if le32(body, 0) & L_TRUNC != 0 { self.length_of(node) } else { 0 };
                 let file = self.open(node, le32(body, 0))?;
+                self.resized(truncated, 0);
                 Ok(self.opened(Handle::File(file, node, le32(body, 0))))
             }
             15 => {
@@ -357,7 +461,20 @@ impl Server {
             16 => {
                 let (offset, size) = (le64(body, 8), le32(body, 16) as usize);
                 let data = body.get(40..).and_then(|d| d.get(..size)).ok_or(EINVAL)?;
-                self.file(le64(body, 0))?.write_all_at(data, offset)?;
+                let handle = le64(body, 0);
+                let end = offset.checked_add(size as u64).ok_or(EFBIG)?;
+                // The length now is asked for only where it is compared with something.
+                let old = if self.limits.quota.is_some() || end > self.limits.file_max {
+                    self.file(handle)?.metadata()?.len()
+                } else {
+                    0
+                };
+                self.allow(old, end)?;
+                self.file(handle)?.write_all_at(data, offset)?;
+                if self.limits.quota.is_some() {
+                    let now = self.file(handle)?.metadata()?.len();
+                    self.resized(old, now);
+                }
                 Ok(Bytes::default().u32(size as u32).u32(0).0)
             }
             17 => self.statfs(),
@@ -398,7 +515,10 @@ impl Server {
                 if flags & L_EXCL != 0 {
                     host |= libc::O_EXCL;
                 }
-                let file = File::from(open_at(dir.as_raw_fd(), &c_string(new)?, host, owner(mode))?);
+                let new_c = c_string(new)?;
+                let truncated = if flags & L_TRUNC != 0 { self.freed_by_removing(dir.as_raw_fd(), &new_c) } else { 0 };
+                let file = File::from(open_at(dir.as_raw_fd(), &new_c, host, owner(mode))?);
+                self.resized(truncated, 0);
                 let mut out = self.lookup(node, new)?;
                 let created = le64(&out, 0);
                 out.extend(self.opened(Handle::File(file, created, flags)));
@@ -414,10 +534,13 @@ impl Server {
                 if mode != 0 {
                     return Err(Errno(LINUX_EOPNOTSUPP));
                 }
-                let file = self.file(le64(body, 0))?;
-                let end = offset.checked_add(length).ok_or(EINVAL)?;
-                if file.metadata()?.len() < end {
+                let file = self.file(le64(body, 0))?.try_clone()?;
+                let end = offset.checked_add(length).ok_or(EFBIG)?;
+                let old = file.metadata()?.len();
+                if old < end {
+                    self.allow(old, end)?;
                     file.set_len(end)?;
+                    self.resized(old, file.metadata()?.len());
                 }
                 Ok(Vec::new())
             }
@@ -546,10 +669,13 @@ impl Server {
             2 => libc::RENAME_SWAP,
             _ => return Err(EINVAL),
         };
+        // A file that is replaced is given back.
+        let freed = if flags == 0 { self.freed_by_removing(to_dir.as_raw_fd(), &new_c) } else { 0 };
         // SAFETY: as above.
         check(unsafe {
             libc::renameatx_np(from_dir.as_raw_fd(), old_c.as_ptr(), to_dir.as_raw_fd(), new_c.as_ptr(), host)
         })?;
+        self.resized(freed, 0);
         // Move what the guest knows about along with the files.
         let moved = self.names.remove(&(from, old.to_vec()));
         let replaced = self.names.remove(&(to, new.to_vec()));
@@ -621,6 +747,15 @@ impl Server {
         Bytes::default().u64(id).u64(0).0
     }
 
+    /// The length of the ordinary file at node `id` if it has no other name (what truncating it gives back), where
+    /// there is a quota; 0 otherwise.
+    fn length_of(&self, id: u64) -> u64 {
+        match self.locate(id) {
+            Ok((dir, name)) => self.freed_by_removing(dir.as_raw_fd(), &name),
+            Err(_) => 0,
+        }
+    }
+
     /// Open the ordinary file at node `id` with Linux `flags`.
     pub(super) fn open(&self, id: u64, flags: u32) -> std::result::Result<File, Errno> {
         if self.read_only && (flags & L_ACCESS != 0 || flags & L_TRUNC != 0) {
@@ -664,10 +799,14 @@ impl Server {
         let handle = (valid & FH != 0).then(|| le64(body, 8)).filter(|&h| self.file(h).is_ok());
         let located = self.locate(node);
         if valid & SIZE != 0 {
-            match handle {
-                Some(h) => self.file(h)?.set_len(le64(body, 16))?,
-                None => self.open(node, 1)?.set_len(le64(body, 16))?,
-            }
+            let file = match handle {
+                Some(h) => self.file(h)?.try_clone()?,
+                None => self.open(node, 1)?,
+            };
+            let (old, new) = (file.metadata()?.len(), le64(body, 16));
+            self.allow(old, new)?;
+            file.set_len(new)?;
+            self.resized(old, file.metadata()?.len());
         }
         // Owners are not the guest's to change; saying yes keeps `cp -a` and its like quiet.
         if valid & MODE != 0 {
@@ -734,6 +873,14 @@ impl Server {
         let mut s: libc::statfs = unsafe { std::mem::zeroed() };
         // SAFETY: the descriptor is open and `s` writable.
         check(unsafe { libc::fstatfs(self.root.as_raw_fd(), &mut s) })?;
+        // With a quota the guest is told the room that is left of it, if that is less than the Mac's.
+        if let Some(quota) = self.limits.quota {
+            let size = u64::from(s.f_bsize.max(1));
+            let left = quota.saturating_sub(self.used) / size;
+            s.f_blocks = s.f_blocks.min(quota / size);
+            s.f_bfree = s.f_bfree.min(left);
+            s.f_bavail = s.f_bavail.min(left);
+        }
         let mut out = Bytes::default()
             .u64(s.f_blocks)
             .u64(s.f_bfree)
@@ -1171,6 +1318,185 @@ mod tests {
         assert_eq!(ask(&mut s, 14, kept, &Bytes::default().u32(1).u32(0).0).0, -libc::EROFS);
         assert_eq!(ask(&mut s, 10, ROOT, &named(Bytes::default(), "kept")).0, -libc::EROFS);
         assert!(dir.join("share/kept").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// CREATE a file for reading and writing in the root: its node and handle.
+    fn create(s: &mut Server, name: &str) -> (u64, u64) {
+        let (error, made) = ask(s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), name));
+        assert_eq!(error, 0, "{name}");
+        (le64(&made, 0), le64(&made, 128))
+    }
+
+    fn write(s: &mut Server, file: (u64, u64), offset: u64, data: &[u8]) -> i32 {
+        let mut body = Bytes::default().u64(file.1).u64(offset).u32(data.len() as u32).u32(0).u64(0).u64(0).0;
+        body.extend_from_slice(data);
+        ask(s, 16, file.0, &body).0
+    }
+
+    fn truncate(s: &mut Server, file: (u64, u64), length: u64) -> i32 {
+        // FATTR_SIZE | FATTR_FH
+        let body = Bytes::default().u32(8 | 64).u32(0).u64(file.1).u64(length).0;
+        ask(s, 4, file.0, &body).0
+    }
+
+    fn allocate(s: &mut Server, file: (u64, u64), offset: u64, length: u64) -> i32 {
+        ask(s, 43, file.0, &Bytes::default().u64(file.1).u64(offset).u64(length).u32(0).u32(0).0).0
+    }
+
+    fn limited(dir: &std::path::Path, quota: Option<u64>, file_max: u64) -> Server {
+        Server::with_limits(&dir.join("share"), false, Limits { quota, file_max }).unwrap()
+    }
+
+    #[test]
+    fn with_no_quota_given_a_share_is_as_it_was_but_one_file_is_capped() {
+        let dir = scratch("nocap");
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        assert_eq!(s.limits, Limits { quota: None, file_max: 1 << 40 });
+        let file = create(&mut s, "a");
+        // Plenty of room, as before: a gigabyte sparse, and bytes written deep in it.
+        assert_eq!(truncate(&mut s, file, 1 << 30), 0);
+        assert_eq!(write(&mut s, file, 1 << 30, b"x"), 0);
+        // But not a file of an exabyte, which would have been made sparse on the Mac.
+        assert_eq!(truncate(&mut s, file, 1 << 60), -libc::EFBIG);
+        assert_eq!(truncate(&mut s, file, (1 << 40) + 1), -libc::EFBIG);
+        assert_eq!(write(&mut s, file, 1 << 50, b"x"), -libc::EFBIG);
+        assert_eq!(write(&mut s, file, u64::MAX - 1, b"abc"), -libc::EFBIG, "the end does not wrap");
+        assert_eq!(allocate(&mut s, file, 0, 1 << 41), -libc::EFBIG);
+        assert_eq!(allocate(&mut s, file, u64::MAX, 2), -libc::EFBIG);
+        assert_eq!(std::fs::metadata(dir.join("share/a")).unwrap().len(), (1 << 30) + 1);
+        // At the cap itself is allowed.
+        assert_eq!(truncate(&mut s, file, 1 << 40), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_quota_refuses_the_write_the_truncate_and_the_allocation_that_pass_it() {
+        let dir = scratch("quota");
+        let mut s = limited(&dir, Some(100), FILE_MAX);
+        let a = create(&mut s, "a");
+        assert_eq!(write(&mut s, a, 0, &[1; 60]), 0);
+        // 60 of 100 are used: 40 more fit in this file or another, and not 41.
+        assert_eq!(write(&mut s, a, 60, &[1; 41]), -libc::ENOSPC);
+        assert_eq!(std::fs::metadata(dir.join("share/a")).unwrap().len(), 60, "nothing of it was written");
+        assert_eq!(write(&mut s, a, 60, &[1; 40]), 0);
+        assert_eq!(write(&mut s, a, 0, &[2; 100]), 0, "overwriting what is there takes no room");
+        assert_eq!(write(&mut s, a, 100, b"x"), -libc::ENOSPC);
+        let b = create(&mut s, "b");
+        assert_eq!(write(&mut s, b, 0, b"x"), -libc::ENOSPC);
+        // A sparse file counts in full: a huge truncate or a write far out is refused at once.
+        assert_eq!(truncate(&mut s, b, 1 << 30), -libc::ENOSPC);
+        assert_eq!(write(&mut s, b, 1 << 30, b"x"), -libc::ENOSPC);
+        assert_eq!(allocate(&mut s, b, 0, 101), -libc::ENOSPC);
+        assert_eq!(std::fs::metadata(dir.join("share/b")).unwrap().len(), 0);
+        // Making one shorter gives the room back, to this file or another.
+        assert_eq!(truncate(&mut s, a, 10), 0);
+        assert_eq!(write(&mut s, b, 0, &[3; 90]), 0);
+        assert_eq!(allocate(&mut s, b, 0, 91), -libc::ENOSPC);
+        assert_eq!(truncate(&mut s, b, 90), 0, "the length it has is no growth");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn deleting_replacing_and_truncating_give_room_back_and_a_quota_is_not_got_round() {
+        let dir = scratch("room");
+        std::fs::write(dir.join("share/old"), [9u8; 70]).unwrap();
+        // What was in the folder before counts.
+        let mut s = limited(&dir, Some(100), FILE_MAX);
+        assert_eq!(s.used, 70);
+        let a = create(&mut s, "a");
+        assert_eq!(write(&mut s, a, 0, &[1; 31]), -libc::ENOSPC);
+        assert_eq!(write(&mut s, a, 0, &[1; 30]), 0);
+        // Deleting a file gives its length back, once.
+        assert_eq!(ask(&mut s, 10, ROOT, &named(Bytes::default(), "old")).0, 0);
+        assert_eq!(s.used, 30);
+        let b = create(&mut s, "b");
+        assert_eq!(write(&mut s, b, 0, &[2; 70]), 0);
+        assert_eq!(write(&mut s, b, 70, b"x"), -libc::ENOSPC);
+        // Replacing a file by renaming over it gives its length back.
+        let mut rename = Bytes::default().u64(ROOT).0;
+        rename.extend_from_slice(b"a\0b\0");
+        assert_eq!(ask(&mut s, 12, ROOT, &rename).0, 0);
+        assert_eq!(s.used, 30, "b's 70 went, a's 30 stayed");
+        // Opening a file to truncate it, and creating over one, do too.
+        let c = create(&mut s, "c");
+        assert_eq!(write(&mut s, c, 0, &[3; 70]), 0);
+        assert_eq!(s.used, 100);
+        let c_node = c.0;
+        assert_eq!(ask(&mut s, 14, c_node, &Bytes::default().u32(2 | L_TRUNC).u32(0).0).0, 0);
+        assert_eq!(s.used, 30);
+        let made = ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2 | L_TRUNC).u32(0o644).u64(0), "b"));
+        assert_eq!(made.0, 0);
+        assert_eq!(s.used, 0);
+        // The count is the folder's, as the Mac sees it, when the guest mounts again.
+        std::fs::write(dir.join("share/from-the-mac"), [0u8; 40]).unwrap();
+        s.reset();
+        assert_eq!(s.used, 40);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_guest_is_told_the_room_the_quota_leaves() {
+        let dir = scratch("statfs");
+        let mut s = limited(&dir, Some(1 << 20), FILE_MAX);
+        let a = create(&mut s, "a");
+        assert_eq!(write(&mut s, a, 0, &vec![0; 4096]), 0);
+        let (error, out) = ask(&mut s, 17, ROOT, &[]);
+        assert_eq!(error, 0);
+        let (blocks, free, available, size) = (le64(&out, 0), le64(&out, 8), le64(&out, 16), le32(&out, 40) as u64);
+        assert!(size > 0);
+        assert_eq!(blocks, (1 << 20) / size);
+        assert_eq!((free, available), (((1 << 20) - 4096) / size, ((1 << 20) - 4096) / size));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_read_only_share_has_nothing_to_grow() {
+        let dir = scratch("rolimit");
+        std::fs::write(dir.join("share/kept"), "x").unwrap();
+        let mut s =
+            Server::with_limits(&dir.join("share"), true, Limits { quota: Some(10), file_max: FILE_MAX }).unwrap();
+        let kept = le64(&ask(&mut s, 1, ROOT, &named(Bytes::default(), "kept")).1, 0);
+        let handle = le64(&ask(&mut s, 14, kept, &Bytes::default().u32(0).u32(0).0).1, 0);
+        assert_eq!(write(&mut s, (kept, handle), 0, b"y"), -libc::EROFS);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn survives_anything_the_guest_asks_under_a_quota() {
+        use crate::fuzz::Rng;
+        let dir = scratch("fuzzquota");
+        let mut s = limited(&dir, Some(1 << 20), 1 << 16);
+        let mut rng = Rng::new(5);
+        let names: [&str; 3] = ["a", "b", "c"];
+        for _ in 0..5000 {
+            let name = names[rng.below(3) as usize];
+            let (error, made) = ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), name));
+            if error != 0 {
+                continue;
+            }
+            let file = (le64(&made, 0), le64(&made, 128));
+            let amount = [0, 1, 100, 70_000, 1 << 20, u64::MAX][rng.below(6) as usize];
+            match rng.below(4) {
+                0 => {
+                    write(&mut s, file, amount, b"zz");
+                }
+                1 => {
+                    truncate(&mut s, file, amount);
+                }
+                2 => {
+                    allocate(&mut s, file, 0, amount);
+                }
+                _ => {
+                    ask(&mut s, 10, ROOT, &named(Bytes::default(), name));
+                }
+            }
+            // The count never runs past what is allowed, and is what the folder holds.
+            assert!(s.used <= 3 * (1 << 16), "{}", s.used);
+        }
+        let held: u64 =
+            std::fs::read_dir(dir.join("share")).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();
+        assert!(held <= 3 * (1 << 16), "{held}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

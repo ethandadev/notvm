@@ -188,7 +188,7 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--no-sandbox" => Takes::Nothing,
         "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--nic" | "--pointer" | "--guest-layout"
         | "--unicode-input" | "--forward" | "--bridge" | "--host-port" | "--serial-baud" | "--usb" | "--screen"
-        | "--dpi" | "--refresh" | "--shortcuts" | "--midr" => Takes::Kept,
+        | "--dpi" | "--refresh" | "--shortcuts" | "--midr" | "--share-quota" | "--share-file-max" => Takes::Kept,
         "--kernel" | "--initrd" | "--disk" | "--second-disk" | "--firmware" | "--nvram" | "--serial-socket"
         | "--serial-device" | "--pcap" | "--vm-network" | "--usb-image" | "--screenshot" | "--profile"
         | "--install" => Takes::Path { extension: true },
