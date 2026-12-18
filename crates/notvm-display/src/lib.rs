@@ -63,8 +63,10 @@ struct App<I> {
     /// Pause the guest, or let it run again, and say whether it is now paused.
     on_pause: Box<dyn FnMut() -> bool>,
     window: Option<(Window, Layer)>,
-    /// Take a file dropped on the window, and say what to tell the user about it.
-    on_drop: Box<dyn FnMut(PathBuf) -> String>,
+    /// Take the files dropped on the window together, and say what to tell the user about them.
+    on_drop: Box<dyn FnMut(Vec<PathBuf>) -> String>,
+    /// The files of a drop so far: each comes as an event of its own, all before the loop waits again.
+    dropped: Vec<PathBuf>,
     immersive: Option<Immersive>,
     /// Enter immersive mode once this time has come.
     enter_at: Option<Instant>,
@@ -354,10 +356,7 @@ impl<I: Input> ApplicationHandler for App<I> {
                 self.title = (self.on_close)();
                 self.update_capture();
             }
-            WindowEvent::DroppedFile(path) => {
-                let what = (self.on_drop)(path);
-                self.hint(what);
-            }
+            WindowEvent::DroppedFile(path) => self.dropped.push(path),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 if let Some(code) = mackeys::key_code(event.physical_key) {
                     let typed = match event.key_without_modifiers() {
@@ -437,6 +436,10 @@ impl<I: Input> ApplicationHandler for App<I> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.dropped.is_empty() {
+            let what = (self.on_drop)(std::mem::take(&mut self.dropped));
+            self.hint(what);
+        }
         let now = Instant::now();
         if let Some(fingers) = touches::take() {
             self.input.touches(&fingers.touches, fingers.aspect);
@@ -541,14 +544,14 @@ pub struct Looks {
 
 /// Show `fb` in a window until the process exits, sending keyboard and mouse input to `input`. `on_close` is called
 /// when the user closes the window or presses the shortcut to shut down; if it returns, what it returns becomes the
-/// window's title. `on_pause` is called for the shortcut to pause, and `on_drop` with each file dropped on the window.
+/// window's title. `on_pause` is called for the shortcut to pause, and `on_drop` with the files dropped on the window together.
 pub fn run(
     fb: Arc<Framebuffer>,
     looks: Looks,
     input: impl Input,
     on_close: impl FnMut() -> String + 'static,
     on_pause: impl FnMut() -> bool + 'static,
-    on_drop: impl FnMut(PathBuf) -> String + 'static,
+    on_drop: impl FnMut(Vec<PathBuf>) -> String + 'static,
 ) -> Result<(), String> {
     // No application menu: its shortcuts (Command+Q and friends) belong to the guest.
     let event_loop = EventLoop::builder().with_default_menu(false).build().map_err(|e| e.to_string())?;
@@ -566,6 +569,7 @@ pub fn run(
         input: translator,
         on_pause: Box::new(on_pause),
         on_drop: Box::new(on_drop),
+        dropped: Vec::new(),
         immersive: None,
         // Once the window has had a moment to appear.
         enter_at: looks.immersive.then(|| now + Duration::from_millis(300)),

@@ -186,6 +186,7 @@ notvm ctl disk.img pause                  # and resume
 notvm ctl disk.img suspend                # save it to disk; the next start carries on
 notvm ctl disk.img fork twin.img          # a second machine from this moment (see Snapshots)
 notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
+notvm ctl disk.img usb-stick ~/Photos     # a USB stick made of files and folders
 notvm ctl disk.img record demo.mp4        # film the screen, and record stop
 ```
 
@@ -816,6 +817,32 @@ with a real one. A drive attached this way is gone after the guest restarts, and
 unless the next start gives it with `--usb-image`. Needs a machine with USB. Tried with a Debian 13 guest (a stick it
 formatted and wrote, and a CD); not with Windows.
 
+### A USB stick made of files
+
+```sh
+./target/release/notvm ctl disk.img usb-stick ~/Photos notes.pdf     # read-only
+./target/release/notvm ctl disk.img usb-stick --writable ~/Photos    # the guest may write; it is all thrown away
+./target/release/notvm ctl disk.img usb-stick eject                  # pull out every stick made so
+```
+
+For a guest with nothing installed to take files otherwise. notvm writes a disk image holding the files and folders,
+FAT32 when every file is under 4 GiB and exFAT when one is not (or a folder holds more names than FAT32 has room for),
+with no partition table, and plugs it in as a USB stick. Dropping files on the window of a machine without `--helper`
+does the same (with `--helper` they go to Downloads instead, as above). The image is made in the temporary folder,
+sparse, and is deleted when the stick is pulled out (`usb-stick eject`) or the machine ends, suspended included; one
+left by a machine that was killed is deleted by the next that makes a stick. A writable stick has 10% (at least 64 MiB)
+free for the guest; what it writes is lost with the image.
+
+A link inside a folder is followed to a file within what was given; a link that points out of it is refused, as that
+file was not given. Links to folders, links to nothing, sockets and Finder's `.DS_Store` are left out. Refused: more
+than 256 GiB or 100,000 files and folders, more than the Mac's free space less 1 GiB, names FAT cannot hold
+(`"*/:<>?\|`, a dot or space at the end, over 255 characters), two names in a folder that differ only in case, and
+more than 64 folders deep. A sandboxed machine makes sticks from `ctl` (the files are given to it then), but refuses
+files dropped on its window, as it does for `--helper`.
+
+Tried with macOS's `fsck_msdos -n` and `fsck_exfat -n` on images made by the tests (exFAT with a file past 4 GiB), and
+by reading files back out of the images; not yet in a guest.
+
 ## Snapshots
 
 With the VM shut down, save its disk and go back to it later. A snapshot is instant and takes space only as the two
@@ -1053,7 +1080,8 @@ devices can read and write only what the machine was given: its disks, shared fo
 your files. It is on, windows and 3D included, unless the machine has `--camera`, `--microphone`, `--bridge` or Vulkan,
 which have not been tried with it (`--sandbox` turns it on for them all the same; `--no-sandbox` off, which is the way
 out for a machine that it stops from working). Where it is not on, notvm says so when it starts. A file dropped on a
-confined machine's window is refused; send it with `notvm ctl <disk> send`. [sandbox.md](sandbox.md) lists what is
+confined machine's window is refused; send it with `notvm ctl <disk> send`, or make a USB stick of it with
+`notvm ctl <disk> usb-stick`. [sandbox.md](sandbox.md) lists what is
 and is not confined, and what to try in a window.
 
 ## Debugging the guest's kernel

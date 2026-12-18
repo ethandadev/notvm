@@ -255,7 +255,7 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [x] `notvm scorecard`: the usual virtualization detectors run inside a Linux machine over ssh (`--ssh user@host:port`, or a running machine's disk with `--user`, which asks it to forward a port), as a Markdown or `--json` PASS/FAIL/INFO table with the evidence of each. First results, failures included, for the default machine, `--stealth`, `--stealth --gpu` and the three Arm laptop profiles are in [docs/scorecard.md](docs/scorecard.md)
 - [ ] Scorecard gaps: Windows guests (pafish and al-khaser are run by hand, nothing automated), a machine without ssh (serial only), a run with each laptop profile's own core count, and the raw counter and processor feature registers, which a shell cannot read
 - [ ] Group commit for flushed writes (one barrier for many flushes, acknowledged only after it)
-- [ ] A dropped file made into a USB stick (exFAT above 4 GB) so no guest tool is needed
+- [x] A dropped file made into a USB stick (exFAT above 4 GB) so no guest tool is needed: files dropped on a window without `--helper`, or `notvm ctl <disk> usb-stick <path>...`, become a read-only FAT32 or exFAT stick, deleted when it is pulled out or the machine ends ([docs/command-line.md](docs/command-line.md#a-usb-stick-made-of-files)). Tried with `fsck_msdos` and `fsck_exfat` on the images; not in a guest or a window
 - [ ] Sound in screen recordings
 - [ ] Import UTM (`.utm`) and Parallels (`.pvm`) bundles; needs real exports to test against
 - [ ] x86 Linux programs on an ARM guest by a one-click FEX-Emu or box64 setup

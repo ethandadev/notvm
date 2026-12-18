@@ -45,6 +45,8 @@ fn needs(request: &Request, pid: u32) -> Vec<(PathBuf, bool)> {
         }
         Request::Attach(path) => vec![(path.clone(), true)],
         Request::Send(path) => vec![(path.clone(), false)],
+        // Read to be copied into the stick, which is made in the machine's own temporary folder.
+        Request::UsbStick { paths, .. } => paths.iter().map(|path| (path.clone(), false)).collect(),
         // The disk and the files beside it, and the names they have while they are being copied.
         Request::Fork(to) => ["", ".nvram", ".tpm", ".identity", ".suspend"]
             .iter()
@@ -335,6 +337,8 @@ mod tests {
         let paths = |line: &str| needs(&control::parse(line).unwrap(), 7);
         assert!(paths("shutdown").is_empty() && paths("detach /d/a.img").is_empty());
         assert_eq!(paths("send /d/file"), [("/d/file".into(), false)]);
+        assert_eq!(paths("usb-stick ro /d/a b\t/e"), [("/d/a b".into(), false), ("/e".into(), false)]);
+        assert!(paths("usb-stick eject").is_empty());
         assert_eq!(paths("screenshot 0 /d/s.png"), [("/d/s.png".into(), true), ("/d/s.png.7.tmp".into(), true)]);
         assert_eq!(paths("record 0 /d/r.mp4")[1].0, Path::new("/d/r.mp4.7.part.mp4"));
         let fork: Vec<PathBuf> = paths("fork /d/new.img").into_iter().map(|(path, _)| path).collect();

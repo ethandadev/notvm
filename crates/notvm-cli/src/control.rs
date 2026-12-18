@@ -86,6 +86,13 @@ pub enum Request {
     Attach(PathBuf),
     /// Pull it out again.
     Detach(PathBuf),
+    /// Make a USB stick holding these files and folders, and plug it in; read-only unless `writable`.
+    UsbStick {
+        paths: Vec<PathBuf>,
+        writable: bool,
+    },
+    /// Pull out the USB sticks made so, and throw them away.
+    UsbStickEject,
     /// Hold this on the gamepad; with `tap`, for a moment only.
     Gamepad {
         state: PadState,
@@ -165,7 +172,7 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 29] = [
+pub const VERBS: [&str; 30] = [
     "status",
     "ports",
     "shutdown",
@@ -176,6 +183,7 @@ pub const VERBS: [&str; 29] = [
     "fork",
     "attach",
     "detach",
+    "usb-stick",
     "replug",
     "pressure",
     "immersive",
@@ -248,6 +256,15 @@ pub fn parse(line: &str) -> Option<Request> {
         "finger" if rest == "match" || rest == "nomatch" => Request::Finger(rest == "match"),
         "touch" => Request::Touch(crate::touch::Touch::parse(rest)?),
         "attach" => Request::Attach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
+        // `usb-stick eject`, or `usb-stick ro|rw <path>` with the paths apart by tabs.
+        "usb-stick" => match rest.split_once(' ') {
+            None if rest == "eject" => Request::UsbStickEject,
+            Some((mode, paths)) if mode == "ro" || mode == "rw" => {
+                let paths = paths.split('\t').map(|p| Some(PathBuf::from(p)).filter(|p| p.is_absolute()));
+                Request::UsbStick { paths: paths.collect::<Option<Vec<_>>>()?, writable: mode == "rw" }
+            }
+            _ => return None,
+        },
         "detach" => Request::Detach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "send" => Request::Send(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "move" => match numbers()?[..] {
@@ -461,6 +478,8 @@ pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
         "suspend" => 600,
         "record stop" => 60,
         _ if request.starts_with("fork ") => 600,
+        // The files are copied into the stick before it is answered.
+        _ if request.starts_with("usb-stick ") => 3600,
         _ => 10,
     };
     stream.set_read_timeout(Some(Duration::from_secs(patience)))?;
@@ -497,6 +516,8 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
        notvm ctl <disk> ports                                (the ports forwarded to the guest, one to a line)
        notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
        notvm ctl <disk> attach|detach <image>                (a USB drive, while it runs)
+       notvm ctl <disk> usb-stick [--writable] <file or folder>... | usb-stick eject
+                                                             (a USB stick made of them; FAT32, exFAT past 4 GiB)
        notvm ctl <disk> resize <width>x<height>
        notvm ctl <disk> type <text> | key <ctrl+alt+delete> | move <x> <y>
        notvm ctl <disk> click|doubleclick|rightclick <x> <y>
@@ -531,6 +552,18 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
                 None => 0,
             };
             format!("record {seconds} {}", file.display())
+        }
+        [verb, rest @ ..] if verb == "usb-stick" && rest != ["eject"] => {
+            let (writable, files) = match rest {
+                [flag, files @ ..] if flag == "--writable" => (true, files),
+                files => (false, files),
+            };
+            let files = files.iter().map(|f| std::path::absolute(f).ok()).collect::<Option<Vec<_>>>()?;
+            let files = files.iter().map(|f| f.to_str().filter(|f| !f.contains('\t'))).collect::<Option<Vec<_>>>()?;
+            if files.is_empty() {
+                return None;
+            }
+            format!("usb-stick {} {}", if writable { "rw" } else { "ro" }, files.join("\t"))
         }
         [verb, file] if ["send", "fork", "attach", "detach"].contains(&verb.as_str()) => {
             format!("{verb} {}", std::path::absolute(file).ok()?.display())
@@ -620,6 +653,21 @@ mod tests {
         assert_eq!(parse("fork /tmp/a b.img"), Some(Request::Fork("/tmp/a b.img".into())));
         assert_eq!(parse("fork b.img"), None);
         assert_eq!(parse("attach /tmp/a b.iso"), Some(Request::Attach("/tmp/a b.iso".into())));
+        assert_eq!(parse("usb-stick eject"), Some(Request::UsbStickEject));
+        assert_eq!(
+            parse("usb-stick ro /a b\t/c"),
+            Some(Request::UsbStick { paths: vec!["/a b".into(), "/c".into()], writable: false })
+        );
+        assert_eq!(parse("usb-stick rw /a"), Some(Request::UsbStick { paths: vec!["/a".into()], writable: true }));
+        for refused in ["usb-stick", "usb-stick ro", "usb-stick ro a", "usb-stick xx /a", "usb-stick ro /a\tb"] {
+            assert_eq!(parse(refused), None, "{refused}");
+        }
+        let words = |w: &[&str]| line_for(&w.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!(words(&["usb-stick", "eject"]).as_deref(), Some("usb-stick eject"));
+        assert_eq!(words(&["usb-stick", "/a", "/b c"]).as_deref(), Some("usb-stick ro /a\t/b c"));
+        assert_eq!(words(&["usb-stick", "--writable", "/a"]).as_deref(), Some("usb-stick rw /a"));
+        assert_eq!(words(&["usb-stick"]), None);
+        assert_eq!(words(&["usb-stick", "/a\tb"]), None);
         assert_eq!(parse("detach /tmp/a.img"), Some(Request::Detach("/tmp/a.img".into())));
         assert_eq!(parse("attach a.img"), None);
         assert_eq!(parse("record stop"), Some(Request::RecordStop));
