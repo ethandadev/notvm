@@ -396,15 +396,20 @@ pub fn nothing_to_boot(args: &Args) -> bool {
     !media.into_iter().any(|path| looks_bootable(Path::new(path)))
 }
 
+/// Plays a beep pattern (hertz, milliseconds; 0 hertz is a pause).
+pub type BeepFn = Box<dyn Fn(&[(u32, u32)]) + Send>;
+/// Keeps the settings, or says why not.
+pub type KeepFn = Box<dyn Fn(&Settings) -> Result<(), String> + Send>;
+
 /// The things the stage needs that are not the screen.
 pub struct Stage {
     pub screen: Screen,
     pub fb: Arc<Framebuffer>,
     pub keys: Receiver<Key>,
     /// Plays a beep pattern, if there is a sound card to do it.
-    pub beep: Option<Box<dyn Fn(&[(u32, u32)]) + Send>>,
+    pub beep: Option<BeepFn>,
     /// Keeps the settings (the screen's end), saying why not.
-    pub keep: Box<dyn Fn(&Settings) -> Result<(), String> + Send>,
+    pub keep: KeepFn,
 }
 
 /// How the stage ended.

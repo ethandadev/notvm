@@ -85,7 +85,7 @@ pub fn beep_samples(pattern: &[(u32, u32)]) -> Vec<u8> {
     for &(hz, ms) in pattern {
         let frames = (BEEP_FORMAT.rate as u64 * ms as u64 / 1000) as usize;
         for i in 0..frames {
-            let high = hz != 0 && (i as u64 * hz as u64 * 2 / BEEP_FORMAT.rate as u64) % 2 == 0;
+            let high = hz != 0 && (i as u64 * hz as u64 * 2 / BEEP_FORMAT.rate as u64).is_multiple_of(2);
             let value: i16 = if hz == 0 {
                 0
             } else if high {

@@ -1863,8 +1863,7 @@ fn make_stage(
         let disk = disk.as_ref().ok_or("the machine has no disk file to keep them beside")?;
         setup::store(disk, &setup::merge(&base, settings)).map_err(|e| e.to_string())
     };
-    let beep =
-        beeper.map(|b| Box::new(move |pattern: &[(u32, u32)]| b.play(pattern)) as Box<dyn Fn(&[(u32, u32)]) + Send>);
+    let beep = beeper.map(|b| Box::new(move |pattern: &[(u32, u32)]| b.play(pattern)) as setup::BeepFn);
     Some(Setup {
         stage: setup::Stage { screen, fb: fb.clone(), keys, beep, keep: Box::new(keep) },
         usb: usb.clone(),

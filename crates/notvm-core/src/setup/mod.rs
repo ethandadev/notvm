@@ -694,7 +694,7 @@ impl Screen {
 }
 
 pub fn mem_text(mb: u32) -> String {
-    if mb % 1024 == 0 {
+    if mb.is_multiple_of(1024) {
         format!("{} GiB", mb / 1024)
     } else {
         format!("{mb} MiB")

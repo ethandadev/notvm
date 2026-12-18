@@ -296,7 +296,7 @@ fn hash(pixels: &[u32]) -> u64 {
 fn the_screen_is_drawn_into_pixels_that_do_not_change_by_accident() {
     let (w, h) = (960u32, 600u32);
     let mut pixels = vec![0u32; (w * h) as usize];
-    let mut s = in_setup();
+    let s = in_setup();
     s.draw(&mut pixels, w, h);
     // Scale 2: the grid is 960 by 480 and sits in the middle, 60 pixels down.
     assert_eq!(draw::scale_for(w, h), (2, 0, 60));
@@ -384,7 +384,6 @@ fn the_firmwares_boot_order_follows_the_one_set_and_others_stay_last() {
     assert_eq!(order_of(&mut image), [2, 1, 3, 4]);
     let mut store = Store::open(&mut image).unwrap();
     assert!(uefivars::set_boot_order(&mut store, &[BootDevice::Network, BootDevice::Usb, BootDevice::Disk]).unwrap());
-    drop(store);
     assert_eq!(order_of(&mut image), [3, 2, 1, 4]);
 }
 
@@ -432,7 +431,7 @@ fn a_store_that_is_full_or_not_there_is_refused_and_not_damaged() {
     // Erased flash and a file of anything else hold no store.
     assert!(Store::open(&mut vec![0xffu8; 0x1000]).is_none());
     assert!(Store::open(&mut vec![0u8; 0x1000]).is_none());
-    assert!(Store::open(&mut vec![0u8; 4]).is_none());
+    assert!(Store::open(&mut [0u8; 4]).is_none());
 }
 
 #[test]

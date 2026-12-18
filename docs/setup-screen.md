@@ -39,7 +39,7 @@ changed). The bottom line says what is different from before.
 ## Where the settings go
 
 F10 writes `<disk>.setup` beside the disk (for a machine of the app that is next to its `.nvram` and `.tpm`; the app's
-Library moves, copies and deletes it with the disk). It is the same flat `name = value` syntax as a machine's file:
+Library renames and deletes it with the disk; an exported machine does not carry it). It is the same flat `name = value` syntax as a machine's file:
 
 ```toml
 cpus = 2

@@ -81,7 +81,7 @@ fn what_is_kept_goes_over_the_command_line_and_nothing_else_changes() {
     assert!(!kept.net && kept.no_usb_display);
     // The command line it went over is remembered, to say what is a change.
     assert_eq!((kept.setup_base.cpus, kept.setup_base.mem_mb, kept.setup_base.tpm), (4, 4096, false));
-    assert!(kept.setup_base.secure_boot == false && kept.setup_base.nic == Nic::Intel);
+    assert!(!kept.setup_base.secure_boot && kept.setup_base.nic == Nic::Intel);
     // A disk with no file is as it was; so is a machine under --stealth as to its network adapter.
     let other = args(&["--disk", &disk_in(&dir, "o.img"), "--cpus", "4"]);
     assert_eq!(other.cpus, 4);
@@ -224,11 +224,7 @@ fn a_disk_or_an_image_counts_as_bootable_by_its_start() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-fn stage_of(
-    prompt: u32,
-    no_boot: bool,
-    keep: Box<dyn Fn(&Settings) -> Result<(), String> + Send>,
-) -> (Stage, std::sync::mpsc::Sender<Key>) {
+fn stage_of(prompt: u32, no_boot: bool, keep: KeepFn) -> (Stage, std::sync::mpsc::Sender<Key>) {
     let settings = Settings { prompt_seconds: prompt, cpus: 4, ..Settings::default() };
     let facts = Facts { can_save: true, has_usb: true, ..Facts::default() };
     let screen =
@@ -247,7 +243,14 @@ fn pixel(fb: &Framebuffer, x: usize, y: usize) -> u32 {
 #[test]
 fn the_screen_is_drawn_in_the_framebuffer_typed_on_and_kept() {
     let (kept, was_kept) = channel();
-    let (mut stage, keys) = stage_of(2, false, Box::new(move |s| Ok(kept.send(s.clone()).unwrap())));
+    let (mut stage, keys) = stage_of(
+        2,
+        false,
+        Box::new(move |s| {
+            kept.send(s.clone()).unwrap();
+            Ok(())
+        }),
+    );
     let fb = stage.fb.clone();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let (looked, at) = (seen.clone(), fb.clone());
