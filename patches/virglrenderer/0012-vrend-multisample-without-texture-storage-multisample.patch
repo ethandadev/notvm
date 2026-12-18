@@ -1,0 +1,57 @@
+vrend: multisampling without GL_ARB_texture_storage_multisample
+
+macOS has OpenGL 4.1, which has GL_ARB_texture_storage but not
+GL_ARB_texture_storage_multisample.  vrend_check_texture_multisample only ever
+tried a format that takes glTexStorage with glTexStorage2DMultisample, so there
+it tried none of them: no format could multisample, the guest saw
+GL_MAX_SAMPLES = 1, and Mesa, which needs 4 samples for OpenGL 3.0, offered
+OpenGL 2.1 and no core profile at all.  Try those formats with
+glTexImage2DMultisample instead, and make their multisampled resources with it.
+
+diff --git a/src/vrend/vrend_formats.c b/src/vrend/vrend_formats.c
+index 670b3a4..771cd09 100644
+--- a/src/vrend/vrend_formats.c
++++ b/src/vrend/vrend_formats.c
+@@ -650,8 +650,15 @@ void vrend_check_texture_multisample(struct vrend_format_table *table,
+ {
+    bool is_desktop_gl = epoxy_is_desktop_gl();
+    for (int i = 0; i < VIRGL_FORMAT_MAX_EXTENDED; i++) {
+-      bool function_available =
+-         (table[i].flags & VIRGL_TEXTURE_CAN_TEXTURE_STORAGE) ? enable_storage : is_desktop_gl;
++      /* A format that takes glTexStorage is tried with glTexStorage2DMultisample
++       * when there is one, else (desktop GL without
++       * ARB_texture_storage_multisample, as on macOS) with
++       * glTexImage2DMultisample, as resources of it are then made. Before, it was
++       * not tried at all there, so no format could multisample, GL_MAX_SAMPLES
++       * was 1, and the guest's Mesa offered no OpenGL 3.0 or core profile. */
++      bool use_storage =
++         (table[i].flags & VIRGL_TEXTURE_CAN_TEXTURE_STORAGE) && enable_storage;
++      bool function_available = use_storage || is_desktop_gl;
+ 
+       if (table[i].internalformat != 0 &&
+           !(table[i].flags & VIRGL_TEXTURE_CAN_MULTISAMPLE) &&
+@@ -659,7 +666,7 @@ void vrend_check_texture_multisample(struct vrend_format_table *table,
+          GLuint tex_id;
+          glGenTextures(1, &tex_id);
+          glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, tex_id);
+-         if (table[i].flags & VIRGL_TEXTURE_CAN_TEXTURE_STORAGE) {
++         if (use_storage) {
+             glTexStorage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, 2,
+                                       table[i].internalformat, 32, 32, GL_TRUE);
+          } else {
+diff --git a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
+index 216147c..18e90e3 100644
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -8797,7 +8797,10 @@ static int vrend_resource_alloc_texture(struct vrend_resource *gr,
+       }
+ 
+       if (pr->nr_samples > 1) {
+-         if (format_can_texture_storage) {
++         /* Without ARB_texture_storage_multisample (macOS has GL 4.1, which has
++          * ARB_texture_storage but not this), a format that takes glTexStorage
++          * still gets its samples from glTexImage*Multisample. */
++         if (format_can_texture_storage && has_feature(feat_storage_multisample)) {
+             if (gr->target == GL_TEXTURE_2D_MULTISAMPLE) {
+                glTexStorage2DMultisample(gr->target, pr->nr_samples,
+                                          internalformat, pr->width0, pr->height0,
