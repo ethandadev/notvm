@@ -978,6 +978,25 @@ notvm scorecard --ssh lab@127.0.0.1:2222 -i ~/notvm-lab/key          # a machine
 notvm scorecard disk.img --user lab -i ~/.ssh/id_ed25519 --json      # asks the running machine to forward a port
 ```
 
+## ssh into a machine
+
+`notvm ssh <machine>` runs the Mac's own `/usr/bin/ssh` to 127.0.0.1 on the port the running machine forwards to its
+port 22. Nothing is installed in the guest, which needs only an ssh server. `<machine>` is the name of a machine in the
+app, or a disk (a path, or the file name of a running machine's disk without its extension; `notvm ps` lists them).
+`user@machine` sets the guest's user, and what follows `--` goes to ssh as it is.
+
+```sh
+notvm ssh Debian                       # a machine of the app
+notvm ssh lab@disk.img -- -i ~/key     # the user, and an ssh argument
+notvm ssh Debian -- uptime             # one command
+notvm ctl disk.img ports               # the forwarded ports: 127.0.0.1:2222 -> guest port 22
+```
+
+The port is the first forward to guest port 22 (`--forward 2222:22`, or the app's Set Up SSH). If the machine has none,
+it is asked to open a free one, which lasts until it stops. The host key is kept under a name of the machine's own
+(`HostKeyAlias`), so that one machine's key is not taken for another's on 127.0.0.1. A machine that is not running is
+not started.
+
 ## Reporting a problem
 
 `notvm report` gathers what helps find a bug into a zip in the current folder.

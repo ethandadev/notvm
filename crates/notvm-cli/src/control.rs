@@ -52,7 +52,7 @@ fn first_private(places: &[PathBuf], user: u32) -> io::Result<PathBuf> {
     Err(complaint.unwrap_or_else(|| io::Error::other("there is nowhere for the control socket")))
 }
 
-fn directory() -> io::Result<PathBuf> {
+pub(crate) fn directory() -> io::Result<PathBuf> {
     // SAFETY: always succeeds.
     let user = unsafe { libc::getuid() };
     first_private(&candidates(user), user)

@@ -5,10 +5,11 @@ use crate::control::VERBS;
 use std::path::PathBuf;
 
 /// The first word after `notvm`, with what it does.
-const SUBCOMMANDS: [(&str, &str); 9] = [
+const SUBCOMMANDS: [(&str, &str); 10] = [
     ("run", "start a machine from a file, or one of the app by its name"),
     ("ctl", "ask a running machine to do something"),
     ("ps", "list the machines that are running"),
+    ("ssh", "ssh into a running machine by name, through the port it forwards"),
     ("snapshot", "save and go back to copies of a disk"),
     ("img", "make, convert, import, look at and grow disk images"),
     ("report", "write a report to attach to a bug"),
@@ -243,7 +244,7 @@ fn unescape(text: &str) -> String {
     out
 }
 
-fn library_list() -> Option<PathBuf> {
+pub(crate) fn library_list() -> Option<PathBuf> {
     match std::env::var_os("NOTVM_LIBRARY") {
         Some(library) => Some(PathBuf::from(library).join("machines.json")),
         None => {

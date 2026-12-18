@@ -11,6 +11,7 @@ mod report;
 mod scorecard;
 mod setup;
 mod snapshot;
+mod ssh;
 mod stealth;
 mod supervisor;
 mod suspend;
@@ -332,6 +333,7 @@ fn print_usage() {
     eprintln!("       notvm ps");
     eprintln!("       notvm completions zsh|bash|fish");
     eprintln!("       notvm report [<machine or disk>] [options]");
+    eprintln!("       notvm ssh [<user>@]<machine> [-- <ssh arguments>]");
     eprintln!("       notvm scorecard --ssh <user>@<host>[:<port>] | <disk> --user <name> [options]");
     eprintln!("       notvm --version");
     eprintln!(
@@ -1019,6 +1021,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("img") => img::command(&arguments[1..]),
         Some("report") => report::command(&arguments[1..]),
         Some("scorecard") => scorecard::command(&arguments[1..]),
+        Some("ssh") => ssh::command(&arguments[1..]),
         Some("completions") => completions::command(&arguments[1..]),
         // The process that does vmnet's part of `--bridge` as root, started by the one the user ran.
         Some(privileges::RELAY_COMMAND) => return privileges::relay(&arguments[1..]).map_err(Into::into),
