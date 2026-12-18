@@ -159,12 +159,15 @@ pub struct Actions {
     /// Do what is asked, or say why not.
     pub perform: Box<dyn Fn(Request) -> Result<(), String> + Send + Sync>,
     pub paused: Box<dyn Fn() -> bool + Send + Sync>,
+    /// The ports forwarded in so far, as (port on the Mac's loopback, port in the guest).
+    pub ports: Box<dyn Fn() -> Vec<(u16, u16)> + Send + Sync>,
 }
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 28] = [
+pub const VERBS: [&str; 29] = [
     "status",
+    "ports",
     "shutdown",
     "stop",
     "pause",
@@ -399,6 +402,9 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
         let state = if (actions.paused)() { "paused" } else { "running" };
         return writeln!(out, "{state} {} {}", std::process::id(), disk.display());
     }
+    if line == "ports" {
+        return writeln!(out, "{}", ports_line(&(actions.ports)()));
+    }
     let request = parse(line);
     match &request {
         // The app asks for the picture every other second while it shows it, which would push all else out of the log.
@@ -420,6 +426,25 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
         },
         None => writeln!(out, "unknown request"),
     }
+}
+
+/// The answer to `ports`: the word, then each forward as `<port on the Mac>:<port in the guest>`, apart by spaces.
+pub(crate) fn ports_line(ports: &[(u16, u16)]) -> String {
+    ports.iter().fold("ports".to_string(), |line, (host, guest)| format!("{line} {host}:{guest}"))
+}
+
+/// What `ports_line` says, or None for any other answer (an error, say).
+pub(crate) fn read_ports(answer: &str) -> Option<Vec<(u16, u16)>> {
+    let rest = answer.strip_prefix("ports")?;
+    if !rest.is_empty() && !rest.starts_with(' ') {
+        return None;
+    }
+    rest.split_whitespace()
+        .map(|pair| {
+            let (host, guest) = pair.split_once(':')?;
+            Some((host.parse().ok().filter(|&p| p != 0)?, guest.parse().ok().filter(|&p| p != 0)?))
+        })
+        .collect()
 }
 
 /// `<width>x<height>`
@@ -469,6 +494,7 @@ pub fn list() -> ! {
 }
 
 const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|suspend
+       notvm ctl <disk> ports                                (the ports forwarded to the guest, one to a line)
        notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
        notvm ctl <disk> attach|detach <image>                (a USB drive, while it runs)
        notvm ctl <disk> resize <width>x<height>
@@ -511,7 +537,7 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
         }
         _ => words.join(" "),
     };
-    let known = line == "status" || parse(&line).is_some();
+    let known = line == "status" || line == "ports" || parse(&line).is_some();
     (known && !line.contains('\n') && (line.len() as u64) < LONGEST).then_some(line)
 }
 
@@ -522,6 +548,16 @@ pub fn command(args: &[String]) -> ! {
         std::process::exit(2);
     };
     match socket_of(Path::new(disk)).and_then(|socket| ask(&socket, &request)) {
+        Ok(answer) if read_ports(&answer).is_some() => {
+            let ports = read_ports(&answer).unwrap_or_default();
+            if ports.is_empty() {
+                println!("no ports are forwarded (--forward <host port>:<guest port>, or `ctl forward`)");
+            }
+            for (host, guest) in ports {
+                println!("127.0.0.1:{host} -> guest port {guest}");
+            }
+            std::process::exit(0);
+        }
         Ok(answer) => {
             println!("{answer}");
             let done = answer == "ok" || answer.starts_with("running ") || answer.starts_with("paused ");
@@ -542,6 +578,22 @@ pub fn command(args: &[String]) -> ! {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn ports_are_written_and_read_back() {
+        assert_eq!(ports_line(&[]), "ports");
+        assert_eq!(ports_line(&[(2222, 22), (8080, 80)]), "ports 2222:22 8080:80");
+        assert_eq!(read_ports("ports"), Some(vec![]));
+        assert_eq!(read_ports("ports 2222:22 8080:80"), Some(vec![(2222, 22), (8080, 80)]));
+        assert_eq!(read_ports("portsx 1:2"), None);
+        assert_eq!(read_ports("ok"), None);
+        assert_eq!(read_ports("ports 0:22"), None);
+        assert_eq!(read_ports("ports 22"), None);
+        assert_eq!(read_ports("ports a:b"), None);
+        assert_eq!(read_ports("ports 70000:22"), None);
+        assert_eq!(line_for(&["ports".to_string()]).as_deref(), Some("ports"));
+        assert_eq!(line_for(&["ports".to_string(), "x".to_string()]), None);
+    }
 
     #[test]
     fn requests_are_read_and_nothing_else_is() {
@@ -647,10 +699,12 @@ mod tests {
                 }
             }),
             paused: Box::new(move || paused.lock().unwrap().contains(&Request::Pause)),
+            ports: Box::new(|| vec![(2222, 22), (8080, 80)]),
         };
         listen(&disk, actions, true).unwrap();
         let socket = socket_of(&disk).unwrap();
         assert!(ask(&socket, "status").unwrap().starts_with(&format!("running {} ", std::process::id())));
+        assert_eq!(ask(&socket, "ports").unwrap(), "ports 2222:22 8080:80");
         assert_eq!(ask(&socket, "shutdown").unwrap(), "ok");
         assert_eq!(ask(&socket, "resize 800x600").unwrap(), "ok");
         assert!(ask(&socket, "resize 801x600").unwrap().contains("cannot"));

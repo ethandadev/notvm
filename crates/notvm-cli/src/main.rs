@@ -2022,6 +2022,7 @@ fn actions(
     use control::Request;
     let paused = machine.clone();
     let machine = machine.clone();
+    let listed = nat.clone();
     let perform = move |request| {
         let screen = || screen.as_ref().ok_or("this machine has no screen");
         let usb = || usb.as_ref().ok_or("this machine has no USB keyboard or pointer");
@@ -2163,7 +2164,11 @@ fn actions(
         }
         Ok(())
     };
-    control::Actions { perform: Box::new(perform), paused: Box::new(move || paused.paused()) }
+    control::Actions {
+        perform: Box::new(perform),
+        paused: Box::new(move || paused.paused()),
+        ports: Box::new(move || listed.as_ref().map(Nat::forwards).unwrap_or_default()),
+    }
 }
 
 /// Plug the drive image at `path` into the running machine.
