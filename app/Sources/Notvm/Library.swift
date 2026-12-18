@@ -716,7 +716,7 @@ final class Library {
     }
 
     /// What is kept beside a disk.
-    private static let besideDisk = [".nvram", ".tpm", ".identity", ".suspend", ".snapshots"] + macFiles
+    private static let besideDisk = [".nvram", ".tpm", ".identity", ".setup", ".suspend", ".snapshots"] + macFiles
 
     /// Delete a throwaway machine for good, its disk included: the app made every file of it.
     private func discard(_ machine: Machine) {
