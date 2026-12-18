@@ -237,6 +237,14 @@ private func arguments(_ machine: Machine) -> [String] {
     args = arguments(machine)
     #expect(args.firstIndex(of: "--pointer").map { args[$0 + 1] } == "mouse")
     #expect(args.contains("--fullscreen"))
+    // A touchpad takes the place of the captured mouse, and is not given unless asked for.
+    machine.touchpad = true
+    args = arguments(machine)
+    #expect(args.filter { $0 == "--pointer" }.count == 1)
+    #expect(args.firstIndex(of: "--pointer").map { args[$0 + 1] } == "touchpad")
+    machine.touchpad = false
+    machine.captureMouse = false
+    #expect(!arguments(machine).contains("--pointer"))
 }
 
 @Test func statusAnswersAreRead() {

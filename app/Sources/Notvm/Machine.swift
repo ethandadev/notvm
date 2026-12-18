@@ -83,6 +83,9 @@ struct Machine: Identifiable, Codable, Equatable {
     var returnMemory: Bool?
     /// Give the machine a mouse, which has to be captured, rather than a pointer that follows the Mac's.
     var captureMouse: Bool?
+    /// Give the machine a touchpad that is handed the fingers on the Mac's trackpad, so that two-finger scrolling,
+    /// pinching and swipes work in it as on a laptop. Taken in place of the mouse's capture.
+    var touchpad: Bool?
     var fullScreen: Bool?
     /// Start in immersive mode, over the whole display with the whole keyboard.
     var immersive: Bool?
@@ -294,7 +297,11 @@ struct Machine: Identifiable, Codable, Equatable {
             "--no-serial-console",
         ]
         args += sandboxOption
-        if captureMouse == true { args += ["--pointer", "mouse"] }
+        if touchpad == true {
+            args += ["--pointer", "touchpad"]
+        } else if captureMouse == true {
+            args += ["--pointer", "mouse"]
+        }
         if fullScreen == true { args.append("--fullscreen") }
         if immersive == true { args.append("--immersive") }
         args += window

@@ -81,7 +81,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 ## Input
 
-- [ ] Trackpad gestures: smooth scrolling and pinch to zoom (partly: pinch is Control and the wheel; untried in guests)
+- [ ] Trackpad gestures: smooth scrolling and pinch to zoom (partly: pinch is Control and the wheel; untried in guests). The real thing is the opt-in touchpad below
 - [x] Keyboard layouts: non-US and Unicode input: `--guest-layout` (adds `jp`), `--keys-by-character` (a Mac key types its character on the guest's layout), `--unicode-input ctrl-shift-u` (what the layout lacks, by code, in Linux guests with GTK or IBus). Tried in the Debian lab guest by `ctl type`; not yet with a real foreign Mac keyboard, or with IBus on AZERTY
 - [x] Shortcut remapping: Command as Super or Ctrl (`--command-as-control`)
 - [x] Seamless mouse with an absolute pointer
@@ -231,7 +231,7 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] A screenshot kept with each snapshot, and the snapshot tree shown as pictures
 - [ ] `notvm ssh <machine>` by name, and a port-forwarding table in the app
 - [ ] Remember each machine's window size and position, per monitor
-- [ ] The Mac's trackpad presented to the guest as a Precision Touchpad and a Linux multitouch device (three-finger swipes, pinch)
+- [ ] The Mac's trackpad presented to the guest as a Precision Touchpad and a Linux multitouch device (three-finger swipes, pinch): written (`--pointer touchpad`, app: Trackpad as a touchpad), and the guest side tried in the Debian lab guest, where `libinput` sees a 160x100 mm touchpad and `ctl touch` gives two-finger scroll, pinch, 3- and 4-finger swipes, taps and clicks. Not tried: a real Mac trackpad (the AppKit part is tested only against stand-in objects; checklist in [docs/touchpad.md](docs/touchpad.md)) and Windows
 - [ ] Your own firmware setup screen on F2 (boot order, Secure Boot, CPU count, profile) and POST beep codes
 - [ ] Touch ID as a USB fingerprint reader for `fprintd` and Windows Hello; the guest learns only that the user is present
 - [ ] Laptop hotkeys: the Mac's brightness, volume and mic-mute keys as ACPI hotkey events

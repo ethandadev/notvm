@@ -309,7 +309,9 @@ struct MachineView: View {
                     .disabled(frozen)
                     Toggle("Start in full screen", isOn: flag(\.fullScreen))
                     if machine.system != .macos {
+                        Toggle("Trackpad as a touchpad (gestures; captures the pointer)", isOn: flag(\.touchpad))
                         Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
+                            .disabled(machine.touchpad == true)
                         Group {
                             if machine.system != .windows {
                                 Toggle("Graphics adapter (needed for a desktop)", isOn: $machine.graphics)

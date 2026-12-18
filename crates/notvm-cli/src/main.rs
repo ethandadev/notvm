@@ -789,6 +789,14 @@ fn parse_args(arguments: Vec<String>) -> Args {
         eprintln!("notvm: --gamepad is a USB device, which --no-usb leaves no place for");
         usage();
     }
+    if a.touchpad && !a.usb {
+        eprintln!("notvm: --pointer touchpad is a USB device, which --no-usb leaves no place for");
+        usage();
+    }
+    if a.touchpad && a.stealth.is_some() {
+        eprintln!("notvm: --stealth cannot go with --pointer touchpad, which a guest sees is virtual");
+        std::process::exit(2);
+    }
     if a.gamepad && a.stealth.is_some() {
         eprintln!("notvm: --stealth cannot go with --gamepad, which a guest sees is virtual");
         std::process::exit(2);

@@ -113,6 +113,10 @@ To copy text out, use the [clipboard helper](sharing.md) or the serial console, 
 `--pointer mouse` the guest gets an ordinary mouse instead: click in the window to capture it and press
 Control+Command to release it.
 
+`--pointer touchpad` presents the Mac's trackpad as a laptop's touchpad instead, with two-finger scrolling, pinch and
+swipes done by the guest; see [touchpad.md](touchpad.md). It is off unless asked for (in the app: the machine's settings,
+"Trackpad as a touchpad").
+
 Scrolling with a trackpad is smooth in Linux and Windows: the pointer has a high-resolution wheel, as many mice do (not
 with `--pointer mouse`, which scrolls in notches). Pinching sends Control and the wheel, which zooms in browsers,
 editors and viewers; it does not pinch the guest's desktop as a touch screen would.

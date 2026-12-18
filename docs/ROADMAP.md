@@ -97,6 +97,7 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] Encrypted disks (`.nenc`): AES-256-XTS with CommonCrypto, password-wrapped key, `img create --encrypt`, `import`,
   `passwd` ([encryption.md](encryption.md)); run under a Debian guest (import, boot, write, restart, new password)
 - [x] USB HID gamepad (`--gamepad`, `ctl gamepad`); read by a Debian guest when driven by `ctl`, not yet fed by a real pad
+- [x] USB Precision Touchpad (`--pointer touchpad`, `ctl touch`): libinput in a Debian guest reports two-finger scroll, pinch, 3- and 4-finger swipes, taps and clicks from injected fingers; the Mac trackpad side and Windows are untried ([touchpad.md](touchpad.md))
 - [x] Host-only network, a network between machines (`--vm-network`), the console on a serial device, screen recording,
   drive attach and detach, a snapshot tree and fork; each tried with Debian guests (the serial device with a
   pseudo-terminal)
