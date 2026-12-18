@@ -8,7 +8,7 @@
 #   sh x86-setup.sh remove box64|fex            takes off what apply put on
 #
 # Nothing is fetched except through apt, whose packages are signed:
-#   box64  Debian's own package (Debian 13 has box64 0.3.4 in main; Ubuntu has one in universe on most releases). With
+#   box64  Debian's own package (Debian 13 has box64 0.3.4 in main; Ubuntu's universe has one on recent releases). With
 #          no box64 in the guest's apt sources the script stops: it does not download unsigned binaries.
 #   fex    FEX-Emu's Ubuntu PPA (ppa:fex-emu/fex), whose signing key is pinned here by its fingerprint. Ubuntu only:
 #          FEX is not packaged for Debian, and the PPA's packages are built against Ubuntu's libraries.

@@ -27,6 +27,7 @@ Vulkan). **Works**: did what was asked. **Issue**: worked, with the problem desc
 | gcc, make | 14.2 | any | works | `git clone` and `make -j2` of Lua 5.5: 2.5 s |
 | Rust, Cargo | 1.85 | any | works | a new crate depending on `rand` 0.8, fetched from crates.io and built (debug): 19.5 s |
 | Podman | 5.4.2 | any | works | `podman run --rm docker.io/library/hello-world`, pulled from Docker Hub: 20.5 s, prints "Hello from Docker!" |
+| x86_64 programs (box64) | 0.3.4 | any | issue | `notvm guest x86-setup --yes`: 19 s. Debian's amd64 `hello` and ripgrep run (80 ms for a search of /usr/share/doc); amd64 xz runs at about half native speed with `BOX64_EMULATED_LIBS=liblzma.so.5`, aborts without; amd64 jq does not start (box64's libm lacks symbols). See [x86-programs.md](x86-programs.md) |
 | Firefox ESR | 153.9 | any / `--vulkan` | works | `--headless --screenshot` of https://www.debian.org/: 7.9 s, a correct page. On the guest's display (`--kiosk`), a WebGL 2 page draws |
 | Chromium | 156 | any | works | `--headless --screenshot` of the same page at 1280x800: 12.9 s. Logs D-Bus errors (no session bus over ssh), harmless |
 | Blender | 4.3.2 | `--vulkan` | issue | `blender -b` (no display) loads the default scene and runs Python: 1.4 s. Its window cannot start: it needs OpenGL 4.3, and the guest has 4.1 (macOS's OpenGL stops at 4.1); `--gpu-backend vulkan` refuses Venus because KosmicKrisp has no geometry shaders. Cycles and EEVEE renders were not run (see below) |

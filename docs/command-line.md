@@ -1047,6 +1047,17 @@ notvm scorecard --ssh lab@127.0.0.1:2222 -i ~/notvm-lab/key          # a machine
 notvm scorecard disk.img --user lab -i ~/.ssh/id_ed25519 --json      # asks the running machine to forward a port
 ```
 
+## x86 programs in a guest
+
+`notvm guest x86-setup` installs box64 (or, in an Ubuntu guest, FEX-Emu) in a running arm64 Linux machine over ssh, so
+that x86_64 Linux programs run there by their names. It says what it would do first and changes nothing without a yes
+at the prompt or `--yes`; `--plan`, `--check` and `--remove` do what they say. It takes `--ssh` or a disk with `--user`,
+as `scorecard` does. What it installs, from where, and what was tried: [x86-programs.md](x86-programs.md).
+
+```sh
+notvm guest x86-setup --ssh lab@127.0.0.1:2222 -i ~/notvm-lab/key
+```
+
 ## ssh into a machine
 
 `notvm ssh <machine>` runs the Mac's own `/usr/bin/ssh` to 127.0.0.1 on the port the running machine forwards to its
