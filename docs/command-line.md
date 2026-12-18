@@ -446,6 +446,16 @@ and it is always written to, so it cannot go with `--disposable`.
 same). Then let the system inside use the room, for example with `growpart` and `resize2fs` on Linux, or Disk
 Management on Windows.
 
+### Flushes
+
+The guest's NVMe drive says it has a write cache, so a system asks it to flush whenever something must last (a
+journal's commit, an `fsync`). notvm answers a flush only once everything written before it was asked for has reached
+the Mac's drive, with a barrier (`F_BARRIERFSYNC`, or a full sync on a filesystem without barriers), which for a
+`.ndisk` or an encrypted disk also writes out its table after the data. Flushes that arrive together share one: a
+barrier already under way may have begun before some of their writes, so they wait for the next, and that one answers
+all of them. A flush waits for the writes sent before it, not for earlier flushes. In a test of 128 flushes from 16
+threads at once, that was 16 barriers in place of 128 and about a sixth of the time.
+
 ### Encrypted disks
 
 ```sh

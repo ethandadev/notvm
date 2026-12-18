@@ -1,6 +1,7 @@
 //! NVMe 1.4 controller backed by a disk image (see `image`).
 //!
 //! Single namespace, 512-byte LBAs, PRP transfers, admin + I/O queues, legacy INTx interrupts.
+use crate::group_commit::GroupCommit;
 use crate::image::{self, Image};
 use crate::irqline::Line;
 use crate::msix::{self, Msix};
@@ -9,7 +10,7 @@ use notvm_core::cores::{Follow, Role};
 use notvm_core::mem::GuestRam;
 use notvm_core::state::{damaged, Reader, Writer};
 use notvm_hv::Gic;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -184,8 +185,9 @@ impl Comp {
 #[derive(Default)]
 struct Work {
     waiting: VecDeque<Job>,
-    /// The commands taken and not yet answered, by number: those waiting and those being carried out.
-    open: BTreeSet<u64>,
+    /// The commands taken and not yet answered, by number: those waiting and those being carried out. Each says
+    /// whether it is a flush.
+    open: BTreeMap<u64, bool>,
     next: u64,
     threads: usize,
     closed: bool,
@@ -207,6 +209,8 @@ struct Shared {
     wake: Condvar,
     /// A command has been answered.
     answered: Condvar,
+    /// The flushes of the disk, one barrier for all that arrive while the one before runs.
+    commits: GroupCommit,
 }
 
 impl Shared {
@@ -225,7 +229,7 @@ impl Shared {
                 return Err(job);
             }
         }
-        work.open.insert(job.seq);
+        work.open.insert(job.seq, job.cmd[0] == 0x00);
         work.waiting.push_back(job);
         drop(work);
         self.wake.notify_one();
@@ -277,9 +281,11 @@ impl Shared {
     fn carry_out(&self, job: Job, buffer: &mut Vec<u8>) {
         if job.cmd[0] == 0x00 {
             // Flush: the commands taken before it are done first, as a guest that sent a write and then this
-            // without waiting would take for granted. Those are all in hand, being before it in the line.
+            // without waiting would take for granted. Those are all in hand, being before it in the line. Flushes
+            // before it are not waited for: what they cover was written before this one too, and the barrier this
+            // one waits for (see `GroupCommit`) starts after all of it, so flushes sent together share one.
             let mut work = self.work.lock().unwrap();
-            while work.open.range(..job.seq).next().is_some() {
+            while work.open.range(..job.seq).any(|(_, &flush)| !flush) {
                 work = self.answered.wait(work).unwrap();
             }
         }
@@ -309,11 +315,13 @@ impl Shared {
         }
     }
 
+    /// What was written before this is on the drive once it returns. Flushes asked for at the same time share one
+    /// barrier, which for an `.ndisk` or an encrypted disk also writes out its table, after the data.
     fn flush_disk(&self) -> std::io::Result<()> {
-        match &self.raw {
+        self.commits.flush(|| match &self.raw {
             Some(file) => image::barrier(file),
             None => self.disk.lock().unwrap().flush(),
-        }
+        })
     }
 
     fn discard_disk(&self, off: u64, len: u64) {
@@ -528,6 +536,7 @@ impl Nvme {
             work: Mutex::default(),
             wake: Condvar::new(),
             answered: Condvar::new(),
+            commits: GroupCommit::new(),
         });
         Ok(Nvme {
             cfg,
@@ -1223,7 +1232,10 @@ mod tests {
 
     impl Rig {
         fn new() -> Rig {
-            let disk = tempfile();
+            Rig::on(tempfile().into())
+        }
+
+        fn on(disk: Image) -> Rig {
             let ram = Arc::new(GuestRam::new(BASE, 2 << 20));
             let sent = Arc::new(Mutex::new(Vec::new()));
             let log = sent.clone();
@@ -1389,6 +1401,81 @@ mod tests {
         assert!(done.iter().all(|&(_, status)| status == 0));
     }
 
+    /// Flushes sent together, between writes and from two queues: each is answered after the writes sent before it,
+    /// all are answered well, what was written is there, and no flush needed a barrier of its own.
+    #[test]
+    fn flushes_sent_together_follow_their_writes_and_share_barriers() {
+        let mut rig = Rig::new();
+        let mut order = [Vec::new(), Vec::new(), Vec::new()];
+        for i in 0..90u64 {
+            let q = 1 + (i % 2) as usize;
+            let cid = if i % 3 == 2 { 1000 + i as u16 } else { i as u16 };
+            if cid >= 1000 {
+                rig.put(q, 0x00, cid, 0, 1, 0, 0);
+            } else {
+                rig.ram.write(DATA + i * 512, &[i as u8; 512]);
+                rig.put(q, 0x01, cid, i, 1, 0, DATA + i * 512);
+            }
+            order[q].push(cid);
+        }
+        rig.ring(1);
+        rig.ring(2);
+        let flushes = 30;
+        for (q, sent) in order.iter().enumerate().skip(1) {
+            let done = rig.answered(q);
+            assert_eq!(done.len(), 45);
+            assert!(done.iter().all(|&(_, status)| status == 0));
+            for (at, &flush) in sent.iter().enumerate().filter(|(_, &c)| c >= 1000) {
+                let answered = done.iter().position(|&(c, _)| c == flush).unwrap();
+                for write in sent[..at].iter().filter(|&&c| c < 1000) {
+                    assert!(done[..answered].iter().any(|&(c, _)| c == *write), "flush {flush} before write {write}");
+                }
+            }
+        }
+        assert!(rig.n.shared.commits.barriers() <= flushes);
+        let mut block = [0u8; 512];
+        rig.n.shared.read_disk(&mut block, 88 * 512).unwrap();
+        assert_eq!(block, [88; 512]);
+    }
+
+    /// Flushes of an `.ndisk` that arrive while its barrier is held up are all answered by the one barrier after it,
+    /// which writes the table too: two in all, however many flushes.
+    #[test]
+    fn flushes_that_arrive_during_a_barrier_are_answered_by_the_next_one() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-group-{}.ndisk", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        image::create(&path, 4 << 20, None).unwrap();
+        let open = || Image::open(File::options().read(true).write(true).open(&path).unwrap(), &path).unwrap();
+        let mut rig = Rig::on(open());
+        rig.ram.write(DATA, &[5; 512]);
+        rig.put(1, 0x01, 1, 3, 1, 0, DATA);
+        rig.ring(1);
+        assert_eq!(rig.answered(1).len(), 1);
+        // The disk held, so the first flush's barrier cannot finish while the others arrive.
+        let shared = rig.n.shared.clone();
+        let held = shared.disk.lock().unwrap();
+        for cid in 0..IO_THREADS as u16 {
+            rig.put(1, 0x00, 100 + cid, 0, 1, 0, 0);
+        }
+        rig.ring(1);
+        let begun = Instant::now();
+        while !rig.n.shared.work.lock().unwrap().waiting.is_empty() && begun.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(rig.n.shared.commits.barriers(), 0);
+        drop(held);
+        let done = rig.answered(1);
+        assert_eq!(done.len(), 1 + IO_THREADS);
+        assert!(done.iter().all(|&(_, status)| status == 0));
+        assert_eq!(rig.n.shared.commits.barriers(), 2);
+        // What was written before them is in the file and in its table, for whoever opens it next.
+        let mut back = [0; 512];
+        open().read(&mut back, 3 * 512).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(back, [5; 512]);
+    }
+
     #[test]
     fn forced_unit_access_writes_are_answered_and_on_the_disk() {
         let mut rig = Rig::new();
@@ -1507,7 +1594,7 @@ mod tests {
         shared.recent.store(INLINE_NS + 1, Ordering::Relaxed);
         assert!(!shared.inline(&command(0x02, 8, 0)), "the disk has been slow");
         shared.recent.store(0, Ordering::Relaxed);
-        shared.work.lock().unwrap().open.insert(0);
+        shared.work.lock().unwrap().open.insert(0, false);
         assert!(!shared.inline(&command(0x02, 8, 0)), "something is ahead of it");
         shared.work.lock().unwrap().open.clear();
     }

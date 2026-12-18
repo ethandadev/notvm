@@ -254,7 +254,7 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] ARM laptop profiles (Surface Laptop 7, ThinkPad T14s Gen 6, XPS 13 9345), in progress
 - [x] `notvm scorecard`: the usual virtualization detectors run inside a Linux machine over ssh (`--ssh user@host:port`, or a running machine's disk with `--user`, which asks it to forward a port), as a Markdown or `--json` PASS/FAIL/INFO table with the evidence of each. First results, failures included, for the default machine, `--stealth`, `--stealth --gpu` and the three Arm laptop profiles are in [docs/scorecard.md](docs/scorecard.md)
 - [ ] Scorecard gaps: Windows guests (pafish and al-khaser are run by hand, nothing automated), a machine without ssh (serial only), a run with each laptop profile's own core count, and the raw counter and processor feature registers, which a shell cannot read
-- [ ] Group commit for flushed writes (one barrier for many flushes, acknowledged only after it)
+- [x] Group commit for flushed writes (one barrier for many flushes, acknowledged only after it): NVMe flushes and forced-unit-access writes that arrive while a barrier runs share the next one, for raw, `.ndisk` and encrypted disks (notvm has no virtio-blk); see [command-line.md](docs/command-line.md#flushes)
 - [ ] A dropped file made into a USB stick (exFAT above 4 GB) so no guest tool is needed
 - [ ] Sound in screen recordings
 - [ ] Import UTM (`.utm`) and Parallels (`.pvm`) bundles; needs real exports to test against
