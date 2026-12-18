@@ -1170,3 +1170,20 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
         #expect(at + 1 < args.count)
     }
 }
+
+@Test func aMachinesAnswerToPortsIsRead() {
+    #expect(Control.ports(in: "ports")?.isEmpty == true)
+    let found = Control.ports(in: "ports 2222:22 8080:80")
+    #expect(found?.map(\.host) == [2222, 8080] && found?.map(\.guest) == [22, 80])
+    #expect(Control.ports(in: "ok") == nil)
+    #expect(Control.ports(in: "portsx 1:2") == nil)
+    #expect(Control.ports(in: "ports 0:22") == nil)
+    #expect(Control.ports(in: "ports 22") == nil)
+    #expect(Control.ports(in: "ports 70000:22") == nil)
+}
+
+@Test func theSSHCommandTakesThePortTheMachineReportsWhenItIsGiven() {
+    let machine = Machine(name: "Dev", system: .linux, disk: "/dev/null")
+    let alias = "notvm-" + machine.id.uuidString.prefix(8).lowercased()
+    #expect(machine.sshCommand(port: 2301) == "ssh -p 2301 -o HostKeyAlias=\(alias) 127.0.0.1")
+}

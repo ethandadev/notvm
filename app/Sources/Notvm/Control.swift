@@ -68,6 +68,20 @@ enum Control {
             && found.st_mode & 0o077 == 0
     }
 
+    /// The forwards in a machine's answer to `ports` ("ports 2222:22 8080:80"), as (port of this Mac, port of the
+    /// machine). Nil for any other answer.
+    static func ports(in answer: String) -> [(host: Int, guest: Int)]? {
+        guard answer == "ports" || answer.hasPrefix("ports ") else { return nil }
+        var found: [(host: Int, guest: Int)] = []
+        for pair in answer.dropFirst(5).split(separator: " ") {
+            let numbers = pair.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
+            guard numbers.count == 2, let host = numbers[0], let guest = numbers[1],
+                  (1...65535).contains(host), (1...65535).contains(guest) else { return nil }
+            found.append((host, guest))
+        }
+        return found
+    }
+
     /// Send one request to the machine running `disk`. Nil when none is.
     static func ask(_ disk: String, _ request: String, within milliseconds: Int32 = 200) -> String? {
         guard let real = realpath(disk, nil) else { return nil }

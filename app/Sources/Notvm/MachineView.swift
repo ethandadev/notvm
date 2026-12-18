@@ -131,6 +131,7 @@ struct MachineView: View {
                     LabeledContent("Disk") {
                         Text(machine.disk).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     }
+                    if machine.canForwardPorts { PortsRow(machine: machine, running: running) }
                     if let space = DiskSpace(machine.disk) {
                         LabeledContent("Space", value: space.label)
                         if !running, !suspended {

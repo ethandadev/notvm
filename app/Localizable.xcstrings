@@ -147,6 +147,16 @@
     "--no-audio" : {
 
     },
+    "127.0.0.1:%@ → %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "127.0.0.1:%1$@ → %2$@"
+          }
+        }
+      }
+    },
     "2222:22, 8080:80" : {
 
     },
@@ -1361,6 +1371,9 @@
     "None" : {
 
     },
+    "None forwarded" : {
+
+    },
     "Not Now" : {
 
     },
@@ -1491,6 +1504,9 @@
 
     },
     "Port forwarding" : {
+
+    },
+    "Ports" : {
 
     },
     "Ports added while the machine runs open when you press Return. Removed ones close when it next starts." : {

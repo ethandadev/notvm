@@ -24,8 +24,8 @@ extension Machine {
     /// What is typed to get in: the loopback of this Mac and the port that leads to the machine. The key of the machine
     /// is kept under a name of its own, as every machine is 127.0.0.1 and a port, and the next one would otherwise be
     /// taken for an impostor of this. Nothing is written by the app: ssh itself asks before it remembers a key.
-    func sshCommand() -> String? {
-        guard canForwardPorts, let port = sshPort else { return nil }
+    func sshCommand(port live: Int? = nil) -> String? {
+        guard canForwardPorts, let port = live ?? sshPort else { return nil }
         let alias = "notvm-" + id.uuidString.prefix(8).lowercased()
         let user = sshUser.flatMap { Self.isLoginName($0) ? $0 : nil }
         return "ssh -p \(port) -o HostKeyAlias=\(alias) \(user.map { "\($0)@" } ?? "")127.0.0.1"
