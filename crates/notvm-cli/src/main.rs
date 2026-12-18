@@ -40,6 +40,7 @@ use notvm_devices::tpm::libtpms::Libtpms;
 use notvm_devices::tpm::Tpm;
 use notvm_devices::usb_camera::UsbCamera;
 use notvm_devices::usb_display::UsbDisplay;
+use notvm_devices::usb_fingerprint::{Finger, UsbFingerprint};
 use notvm_devices::usb_net::UsbNet;
 use notvm_devices::virtio_gpu::VirtioGpu;
 use notvm_devices::virtiofs;
@@ -130,6 +131,10 @@ struct Args {
     /// Show each document the guest prints to the PDF printer in Preview. Off unless asked for: it is a guest's file
     /// handed to the Mac's PDF and image code.
     print_open: bool,
+    /// The machine has a fingerprint reader (USB), whose finger is the Mac's Touch ID.
+    fingerprint: bool,
+    /// The reader's fingers come only from `notvm ctl <disk> finger`: Touch ID is never asked for.
+    fingerprint_ctl_only: bool,
     /// A hidden machine is given no USB display adapter: its system draws on the firmware's screen.
     no_usb_display: bool,
     /// The firmware's tables name no serial console, as a laptop's do not, so systems put theirs on the screen.
@@ -320,7 +325,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse|touchpad] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR [--share-quota <MiB>] [--share-file-max <MiB>]] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox] [--setup-screen | --no-setup-screen]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--fingerprint [--fingerprint-ctl-only]] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse|touchpad] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR [--share-quota <MiB>] [--share-file-max <MiB>]] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox] [--setup-screen | --no-setup-screen]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -575,6 +580,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
         nested: false,
         local_clock: false,
         no_serial_console: false,
+        fingerprint: false,
+        fingerprint_ctl_only: false,
         no_usb_display: false,
         usb_devices: Vec::new(),
         usb_images: Vec::new(),
@@ -676,6 +683,8 @@ fn parse_args(arguments: Vec<String>) -> Args {
                 a.share_file_max = mebibytes(&val()).map_or_else(|| refuse(&k), |v| if v == 0 { u64::MAX } else { v })
             }
             "--no-usb-display" => a.no_usb_display = true,
+            "--fingerprint" => a.fingerprint = true,
+            "--fingerprint-ctl-only" => (a.fingerprint, a.fingerprint_ctl_only) = (true, true),
             "--no-serial-console" => a.no_serial_console = true,
             "--nested" => a.nested = true,
             "--local-clock" => a.local_clock = true,
@@ -803,6 +812,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
         a.setup_saved = setup::load(&disk);
         let saved = a.setup_saved.clone();
         saved.apply(&mut a);
+    }
+    if a.fingerprint && !a.usb {
+        eprintln!("notvm: --fingerprint is a USB device, which --no-usb leaves no place for");
+        usage();
     }
     if a.gamepad && !a.usb {
         eprintln!("notvm: --gamepad is a USB device, which --no-usb leaves no place for");
@@ -1396,6 +1409,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Where the window's keyboard and mouse go (nowhere with --no-usb).
     let typing = notvm_display::Typing { layout: args.guest_layout, unicode: args.unicode_input };
     let mut window_input = UsbInput(None, typing);
+    let mut finger: Option<Finger> = None;
     if args.usb {
         let (mut xhci, input) = Xhci::new(ram.clone(), 32 + boot::PCIE_XHCI_SPI);
         if args.net && args.usb_nic {
@@ -1438,6 +1452,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let (Some(seed), Some(fb), false) = (args.stealth, &screen, args.no_usb_display || args.gpu) {
             if !xhci.attach(Arc::new(UsbDisplay::new(fb.clone(), Draw(seed).next() >> 16))) {
                 return Err("no free USB port for the display adapter".into());
+            }
+        }
+        if args.fingerprint {
+            let reader = UsbFingerprint::new(
+                // Its serial number differs from machine to machine and stays the same for one.
+                u32::from_be_bytes(args.profile.nic_mac[2..].try_into().unwrap()),
+                args.disk.as_ref().map(|d| format!("{d}.fingerprint").into()),
+            );
+            if !args.fingerprint_ctl_only {
+                if !notvm_devices::touch_id::LocalAuth::available() {
+                    eprintln!("notvm: Touch ID is not available on this Mac: the guest's reader answers only `notvm ctl <disk> finger`");
+                } else {
+                    reader.finger().set_prompt(notvm_devices::touch_id::prompt(
+                        Arc::new(notvm_devices::touch_id::LocalAuth),
+                        notvm_devices::touch_id::COOLDOWN,
+                    ));
+                }
+            }
+            finger = Some(reader.finger());
+            if !xhci.attach(Arc::new(reader)) {
+                return Err("no free USB port for the fingerprint reader".into());
             }
         }
         if args.camera && !xhci.attach(Arc::new(UsbCamera::new())) {
@@ -1698,6 +1733,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 nat: network.clone(),
                 cable: cable.clone(),
                 own_disks: args.disk.iter().chain(&args.second_disk).map(Into::into).collect(),
+                finger: finger.clone(),
                 sealed,
             },
         );
@@ -1966,6 +2002,8 @@ struct Offers {
     cable: Option<notvm_devices::e1000::Cable>,
     /// The machine's NVMe disks, which are not to be attached a second time as USB drives.
     own_disks: Vec<std::path::PathBuf>,
+    /// The fingerprint reader's fingers, with `--fingerprint`.
+    finger: Option<Finger>,
     /// The disk is encrypted, so the memory is not to be written to a file.
     sealed: bool,
 }
@@ -1980,7 +2018,7 @@ fn actions(
     window: Option<Arc<AtomicU8>>,
     offers: Offers,
 ) -> control::Actions {
-    let Offers { helper, nat, cable, own_disks, sealed } = offers;
+    let Offers { helper, nat, cable, own_disks, finger, sealed } = offers;
     use control::Request;
     let paused = machine.clone();
     let machine = machine.clone();
@@ -2100,6 +2138,10 @@ fn actions(
                     push_steps(dx, dy).for_each(|(x, y)| usb.push(x, y));
                     Ok(())
                 }))?
+            }
+            Request::Finger(matched) => {
+                let finger = finger.as_ref().ok_or("this machine has no fingerprint reader (--fingerprint)")?;
+                finger.touch(matched, notvm_devices::usb_fingerprint::ASK_WAIT)?;
             }
             Request::Touch(touch) => {
                 let usb = usb()?.clone();

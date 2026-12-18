@@ -25,6 +25,8 @@ pub fn decide(args: &Args) -> Result<(), String> {
         // vmnet's connection to the system is made before the sandbox, and what it needs afterwards is not known.
         (args.bridge.is_some(), "--bridge"),
         (args.microphone, "--microphone"),
+        // Touch ID is asked for through the system's prompt too, from the machine's process.
+        (args.fingerprint && !args.fingerprint_ctl_only, "--fingerprint"),
         (std::env::var_os("NOTVM_VULKAN").is_some(), "NOTVM_VULKAN"),
     ];
     match untried.into_iter().find(|(given, _)| *given) {
@@ -95,6 +97,8 @@ fn profile(args: &Args) -> std::io::Result<Profile> {
         for ending in ["", ".nvram", ".tpm", ".identity"] {
             p.file(&beside(disk, ending), false);
         }
+        // The fingerprint reader's templates (names), written when the guest enrols or deletes one.
+        p.file(&beside(disk, ".fingerprint"), true);
         // What the setup screen keeps, written when the person saves it (and replaced by a rename).
         for ending in [crate::setup::ENDING, ".setup.new"] {
             p.file(&beside(disk, ending), true);
