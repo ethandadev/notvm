@@ -133,6 +133,8 @@ struct Inner {
     switch: OnceLock<Box<dyn Wire>>,
     /// Set when the wire is a bridge to the Mac's own network (see [`Nat::bridge`]).
     bridged: OnceLock<()>,
+    /// The ports forwarded in so far, as (host port, guest port), in the order they were opened.
+    forwards: Mutex<Vec<(u16, u16)>>,
     /// How many pings are being waited for.
     pings: AtomicUsize,
     /// The most flows of each kind at once.
@@ -416,6 +418,7 @@ impl Nat {
             host_only: OnceLock::new(),
             switch: OnceLock::new(),
             bridged: OnceLock::new(),
+            forwards: Mutex::new(Vec::new()),
             pings: AtomicUsize::new(0),
             caps,
             #[cfg(test)]
@@ -570,6 +573,7 @@ impl Nat {
         }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, host_port))?;
         let port = listener.local_addr()?.port();
+        self.0.forwards.lock().unwrap().push((port, guest_port));
         let me = self.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -577,6 +581,12 @@ impl Nat {
             }
         });
         Ok(port)
+    }
+
+    /// The ports forwarded in so far, as (port on the Mac's loopback, port in the guest). They stay open until the
+    /// machine ends.
+    pub fn forwards(&self) -> Vec<(u16, u16)> {
+        self.0.forwards.lock().unwrap().clone()
     }
 
     fn send_frame(&self, ethertype: u16, payload: &[u8]) {
@@ -1861,6 +1871,19 @@ mod tests {
         let _client = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let frame = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(frame[..6], GMAC, "the SYN goes to the adapter, not to everyone");
+    }
+
+    #[test]
+    fn forwarded_ports_are_listed_as_opened_with_the_port_in_use() {
+        let (nat, _rx) = setup();
+        assert!(nat.forwards().is_empty());
+        let first = nat.forward(0, 22).unwrap();
+        let second = nat.forward(0, 8080).unwrap();
+        assert_eq!(nat.forwards(), [(first, 22), (second, 8080)]);
+        let (bridged, _rx) = setup();
+        bridged.bridge(Arc::new(FakeLink::default()));
+        assert!(bridged.forward(0, 22).is_err());
+        assert!(bridged.forwards().is_empty(), "a refused forward is not listed");
     }
 
     #[test]
