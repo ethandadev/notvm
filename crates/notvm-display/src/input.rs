@@ -33,6 +33,14 @@ pub trait Input {
     }
     /// The pointer's place (0 to [`POINTER_MAX`] across and down the screen), buttons, wheel and sideways wheel.
     fn pointer(&self, _x: u16, _y: u16, _buttons: u8, _wheel: i16, _pan: i16) {}
+    /// Whether the pointer is a touchpad, which is given the fingers on the Mac's trackpad ([`Input::touch`]) and moves
+    /// by what they do, and not by the Mac's pointer or its scrolling.
+    fn touchpad(&self) -> bool {
+        false
+    }
+    /// The fingers on the touchpad, and whether its button is down. Each is told a place on a pad of
+    /// [`TOUCH_WIDTH`] by [`TOUCH_HEIGHT`].
+    fn touch(&self, _fingers: &[Finger], _button: bool) {}
     /// Relative motion of a second, plain mouse beside an absolute pointer, which the guest sees as the pointer being
     /// pushed against an edge of its screen. Nothing happens if the machine has none.
     fn push(&self, _dx: i8, _dy: i8) {}
@@ -51,6 +59,29 @@ pub trait Input {
 
 /// The far edge of the screen, as an absolute pointer counts.
 pub const POINTER_MAX: u16 = 0x7fff;
+
+/// The size of the touchpad the guest is given, as its places count: 160 by 100 millimetres, 20 steps to each.
+pub const TOUCH_WIDTH: u16 = 3200;
+pub const TOUCH_HEIGHT: u16 = 2000;
+/// At most this many fingers are followed.
+pub const MOST_FINGERS: usize = 5;
+
+/// A finger on the guest's touchpad: which of the five it is, and where.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Finger {
+    pub id: u8,
+    pub x: u16,
+    pub y: u16,
+}
+
+/// A finger on the Mac's trackpad: which it is (the system's name for it, which holds as long as the finger stays
+/// down), and where, from 0 to 1 across and from the top down.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Touch {
+    pub key: u64,
+    pub x: f64,
+    pub y: f64,
+}
 
 /// The parts a notch of the wheel is counted in, so that a trackpad's small movements are not lost.
 pub const NOTCH: f64 = 120.0;
@@ -124,6 +155,9 @@ pub struct Translator<I> {
     motion: (f64, f64),
     scroll: (f64, f64),
     pinch: Option<Pinch>,
+    /// The fingers on the Mac's trackpad that the guest's touchpad has been given, by the Mac's name for each, and
+    /// whether the guest has been told of any.
+    fingers: Vec<(u64, Finger)>,
     /// Where an absolute pointer is.
     position: (u16, u16),
     shortcuts: Shortcuts,
@@ -148,6 +182,7 @@ impl<I: Input> Translator<I> {
             motion: (0.0, 0.0),
             scroll: (0.0, 0.0),
             pinch: None,
+            fingers: Vec::new(),
             position: (0, 0),
             shortcuts: Shortcuts::default(),
             immersive: false,
@@ -204,6 +239,11 @@ impl<I: Input> Translator<I> {
 
     pub fn absolute(&self) -> bool {
         self.sink.absolute()
+    }
+
+    /// Whether the pointer is a touchpad.
+    pub fn touchpad(&self) -> bool {
+        self.sink.touchpad()
     }
 
     /// A key went down or up. `typed` is what the Mac's layout has on it: the shortcuts go by the letters printed on
@@ -406,12 +446,22 @@ impl<I: Input> Translator<I> {
         if buttons != self.buttons {
             self.flush_command(); // e.g. Super+drag
             self.buttons = buttons;
-            self.sink.mouse(0, 0, buttons, 0);
+            if self.sink.touchpad() {
+                // The pad is pressed whichever button the Mac made of it: the guest tells the click's kind by where
+                // the fingers are, as it does for a laptop's.
+                self.sink.touch(&self.told(), buttons != 0);
+            } else {
+                self.sink.mouse(0, 0, buttons, 0);
+            }
         }
         false
     }
 
     pub fn motion(&mut self, dx: f64, dy: f64) {
+        // The Mac's pointer is held where it is: the guest's moves by what the fingers do.
+        if self.sink.touchpad() {
+            return;
+        }
         if self.sink.absolute() {
             // The guest's pointer is where the Mac's is, and an edge of the screen stops it there. The Mac's pointer
             // goes on pushing, which the guest learns of from a second mouse, as many desktops need for their screen
@@ -460,6 +510,10 @@ impl<I: Input> Translator<I> {
     /// Scrolling, in notches of a wheel, fractions and all: positive `steps` scrolls up, positive `sideways` to the
     /// right.
     pub fn scroll(&mut self, sideways: f64, steps: f64) {
+        // The guest has the fingers themselves, and scrolls as it does for a laptop's touchpad.
+        if self.sink.touchpad() {
+            return;
+        }
         let absolute = self.sink.absolute();
         if !self.captured && !absolute {
             return;
@@ -481,7 +535,7 @@ impl<I: Input> Translator<I> {
     /// Two fingers moved apart (positive `magnification`, the part by which the size grows) or together. The guest
     /// gets Control and whole notches of the wheel: finer steps would each count as one in some programs.
     pub fn pinch(&mut self, magnification: f64, phase: TouchPhase) {
-        if !self.captured && !self.sink.absolute() {
+        if self.sink.touchpad() || (!self.captured && !self.sink.absolute()) {
             return;
         }
         let mut pinch = self.pinch.take().unwrap_or_default();
@@ -516,6 +570,57 @@ impl<I: Input> Translator<I> {
         }
     }
 
+    /// What the guest has been told of the fingers.
+    fn told(&self) -> Vec<Finger> {
+        self.fingers.iter().map(|&(_, finger)| finger).collect()
+    }
+
+    /// The fingers now on the Mac's trackpad, whose width is `aspect` times its height. They are the guest's too once
+    /// the mouse is captured, on a pad of the shape of the guest's own, the Mac's in the middle of it or filling it
+    /// where it can: a finger moves the same distance in the guest as on the Mac.
+    pub fn touches(&mut self, touches: &[Touch], aspect: f64) {
+        if !self.sink.touchpad() {
+            return;
+        }
+        let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.6 };
+        let (width, height) = (f64::from(TOUCH_WIDTH), f64::from(TOUCH_HEIGHT));
+        // The size on the guest's pad of a Mac trackpad that fits it, the widest or the tallest it can be.
+        let (across, down) = if aspect >= width / height { (width, width / aspect) } else { (height * aspect, height) };
+        let place = |touch: &Touch| {
+            let at = |n: f64, size: f64, whole: f64| ((whole - size) / 2.0 + n.clamp(0.0, 1.0) * size).round() as u16;
+            (at(touch.x, across, width), at(touch.y, down, height))
+        };
+        let mut now: Vec<(u64, Finger)> = Vec::new();
+        if self.captured {
+            // A finger keeps its number as long as it is down; a new one takes the lowest that is not in use.
+            let mut used: Vec<u8> = self
+                .fingers
+                .iter()
+                .filter(|(key, _)| touches.iter().any(|t| t.key == *key))
+                .map(|(_, f)| f.id)
+                .collect();
+            for touch in touches.iter().filter(|t| t.x.is_finite() && t.y.is_finite()) {
+                if now.len() >= MOST_FINGERS || now.iter().any(|(key, _)| *key == touch.key) {
+                    continue;
+                }
+                let id = match self.fingers.iter().find(|(key, _)| *key == touch.key) {
+                    Some((_, finger)) => finger.id,
+                    None => {
+                        let Some(id) = (0..MOST_FINGERS as u8).find(|id| !used.contains(id)) else { continue };
+                        used.push(id);
+                        id
+                    }
+                };
+                let (x, y) = place(touch);
+                now.push((touch.key, Finger { id, x, y }));
+            }
+        }
+        if now != self.fingers {
+            self.fingers = now;
+            self.sink.touch(&self.told(), self.buttons != 0);
+        }
+    }
+
     /// Let go of everything, so nothing stays pressed in the guest, and free the mouse.
     /// The window came to the front, or went behind another.
     pub fn focus(&mut self, focused: bool) {
@@ -530,7 +635,12 @@ impl<I: Input> Translator<I> {
         self.held.clear();
         self.pending_command = None;
         self.withheld.clear();
-        if std::mem::take(&mut self.buttons) != 0 {
+        let fingers = !std::mem::take(&mut self.fingers).is_empty();
+        if self.sink.touchpad() {
+            if std::mem::take(&mut self.buttons) != 0 || fingers {
+                self.sink.touch(&[], false);
+            }
+        } else if std::mem::take(&mut self.buttons) != 0 {
             if self.sink.absolute() {
                 self.point(self.position, 0, 0);
             } else {
@@ -1097,6 +1207,117 @@ mod tests {
         }
         // A picture of one pixel does not divide by nothing.
         assert_eq!(guest_position((1.0, 1.0), (1.0, 1.0), (0.0, 0.0)), (0, 0));
+    }
+
+    /// A touchpad: the log, and the fingers it is told of.
+    struct Pad<'a>(&'a Log);
+
+    impl Input for Pad<'_> {
+        fn key(&self, usage: u8, down: bool) {
+            self.0 .0.borrow_mut().push(format!("key {usage} {down}"));
+        }
+        fn mouse(&self, _: i8, _: i8, _: u8, _: i16) {
+            panic!("a touchpad is not a mouse");
+        }
+        fn touchpad(&self) -> bool {
+            true
+        }
+        fn touch(&self, fingers: &[Finger], button: bool) {
+            let fingers: Vec<String> = fingers.iter().map(|f| format!("{}@{},{}", f.id, f.x, f.y)).collect();
+            self.0 .0.borrow_mut().push(format!("fingers [{}] {button}", fingers.join(" ")));
+        }
+        fn type_keys(&self, _: Vec<Stroke>) {}
+    }
+
+    fn at(key: u64, x: f64, y: f64) -> Touch {
+        Touch { key, x, y }
+    }
+
+    #[test]
+    fn a_touchpad_is_given_the_fingers_once_the_mouse_is_captured() {
+        let log = Log::default();
+        let mut t = Translator::new(Pad(&log));
+        // The same shape as the guest's pad (1.6): the Mac's fills it.
+        t.touches(&[at(7, 0.5, 0.5)], 1.6);
+        assert!(taken(&log).is_empty(), "before the click that captures the mouse");
+        assert!(t.button(1, true));
+        assert!(taken(&log).is_empty());
+        t.touches(&[at(7, 0.5, 0.5), at(9, 0.0, 1.0)], 1.6);
+        assert_eq!(taken(&log), ["fingers [0@1600,1000 1@0,2000] false"]);
+        // A finger keeps its number while it is down, and moving is told once for each change.
+        t.touches(&[at(9, 0.25, 1.0), at(7, 0.5, 0.5)], 1.6);
+        assert_eq!(taken(&log), ["fingers [1@800,2000 0@1600,1000] false"]);
+        t.touches(&[at(9, 0.25, 1.0), at(7, 0.5, 0.5)], 1.6);
+        assert!(taken(&log).is_empty(), "nothing moved");
+        // The first lifts, and a new one takes its number.
+        t.touches(&[at(9, 0.25, 1.0), at(3, 1.0, 0.0)], 1.6);
+        assert_eq!(taken(&log), ["fingers [1@800,2000 0@3200,0] false"]);
+        t.touches(&[], 1.6);
+        assert_eq!(taken(&log), ["fingers [] false"]);
+    }
+
+    #[test]
+    fn a_trackpad_of_another_shape_keeps_distances_the_same() {
+        let log = Log::default();
+        let mut t = Translator::new(Pad(&log));
+        t.button(1, true);
+        // Squarer than the guest's pad: as tall, and in the middle of its width.
+        t.touches(&[at(1, 0.0, 0.0), at(2, 1.0, 1.0)], 1.0);
+        assert_eq!(taken(&log), ["fingers [0@600,0 1@2600,2000] false"]);
+        // Wider: as wide, and in the middle of its height.
+        t.touches(&[at(1, 0.0, 0.0), at(2, 1.0, 1.0)], 3.2);
+        assert_eq!(taken(&log), ["fingers [0@0,500 1@3200,1500] false"]);
+        // A shape that makes no sense is the guest's own.
+        t.touches(&[at(1, 0.0, 0.0), at(2, 1.0, 1.0)], f64::NAN);
+        assert_eq!(taken(&log), ["fingers [0@0,0 1@3200,2000] false"]);
+    }
+
+    #[test]
+    fn six_fingers_are_five_and_the_pad_is_pressed_by_any_button() {
+        let log = Log::default();
+        let mut t = Translator::new(Pad(&log));
+        t.button(1, true);
+        let six: Vec<Touch> = (0..6).map(|i| at(i, 0.1 * i as f64, 0.5)).collect();
+        t.touches(&six, 1.6);
+        assert_eq!(taken(&log)[0].matches('@').count(), 5);
+        // The Mac's right button, or its left, press the pad all the same; the fingers say which it is.
+        t.button(2, true);
+        assert!(taken(&log)[0].ends_with("] true"));
+        t.button(1, true);
+        t.button(2, false);
+        taken(&log);
+        t.button(1, false);
+        assert!(taken(&log)[0].ends_with("] false"), "only when the last button is up");
+    }
+
+    #[test]
+    fn a_touchpad_has_its_own_motion_scrolling_and_pinching() {
+        let log = Log::default();
+        let mut t = Translator::new(Pad(&log));
+        t.button(1, true);
+        t.motion(10.0, 5.0);
+        t.scroll(1.0, 3.0);
+        t.pinch(0.5, TouchPhase::Started);
+        t.pinch(0.0, TouchPhase::Ended);
+        assert!(taken(&log).is_empty(), "the Mac's own motion, scrolling and zoom are not told");
+    }
+
+    #[test]
+    fn letting_go_lifts_the_fingers_and_the_button() {
+        let log = Log::default();
+        let mut t = Translator::new(Pad(&log));
+        t.button(1, true);
+        t.touches(&[at(1, 0.5, 0.5)], 1.6);
+        t.button(1, true);
+        taken(&log);
+        t.release_all();
+        assert_eq!(taken(&log), ["fingers [] false"]);
+        assert!(!t.captured());
+        t.release_all();
+        assert!(taken(&log).is_empty());
+        // Fingers on the Mac's trackpad while the mouse is free are the Mac's.
+        t.touches(&[at(1, 0.5, 0.5)], 1.6);
+        assert!(taken(&log).is_empty());
     }
 
     /// A tablet with a plain mouse beside it.

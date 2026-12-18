@@ -12,9 +12,10 @@ mod pace;
 pub mod record;
 mod shortcuts;
 mod text;
+mod touches;
 mod vsync;
 
-pub use input::{Input, POINTER_MAX};
+pub use input::{Finger, Input, MOST_FINGERS, POINTER_MAX, TOUCH_HEIGHT, TOUCH_WIDTH};
 pub use shortcuts::{Chord, Shortcuts};
 pub use text::{chord, key_events, keystrokes, Layout, Stroke, Typing};
 
@@ -97,6 +98,8 @@ struct App<I> {
     showing_surface: bool,
     /// The size of the picture on show, for placing the pointer on it.
     picture: (u32, u32),
+    /// Wakes the loop, for the fingers on the trackpad.
+    wake: winit::event_loop::EventLoopProxy<()>,
 }
 
 impl<I: Input> App<I> {
@@ -115,7 +118,12 @@ impl<I: Input> App<I> {
             eprintln!("notvm: cannot capture the mouse: {e}");
         }
         window.set_cursor_visible(!captured);
-        let hint = if captured { "Control+Command releases the mouse" } else { "click to capture the mouse" };
+        let what = if self.input.touchpad() { "trackpad" } else { "mouse" };
+        let hint = if captured {
+            format!("Control+Command releases the {what}")
+        } else {
+            format!("click to capture the {what}")
+        };
         window.set_title(&format!("{} - {hint}", self.title));
     }
 
@@ -323,6 +331,14 @@ impl<I: Input> ApplicationHandler for App<I> {
         }
         // Dead keys and input methods are the Mac's, and the guest is typed what they made.
         window.set_ime_allowed(self.by_character);
+        if self.input.touchpad() {
+            let wake = self.wake.clone();
+            if let Err(e) = touches::install(&window, move || {
+                let _ = wake.send_event(());
+            }) {
+                eprintln!("notvm: the trackpad's fingers cannot be had: {e}");
+            }
+        }
         self.window = Some((window, layer));
         self.pace_to_screen();
         self.update_capture();
@@ -422,6 +438,10 @@ impl<I: Input> ApplicationHandler for App<I> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        if let Some(fingers) = touches::take() {
+            self.input.touches(&fingers.touches, fingers.aspect);
+            self.stir();
+        }
         self.tend(now);
         if let Some((size, _)) = self.resized.filter(|(_, at)| now - *at >= SETTLE) {
             self.resized = None;
@@ -533,8 +553,9 @@ pub fn run(
     // No application menu: its shortcuts (Command+Q and friends) belong to the guest.
     let event_loop = EventLoop::builder().with_default_menu(false).build().map_err(|e| e.to_string())?;
     let wake = event_loop.create_proxy();
+    let proxy = wake.clone();
     fb.listen(Box::new(move || {
-        let _ = wake.send_event(());
+        let _ = proxy.send_event(());
     }));
     let mut translator = Translator::new(input);
     translator.set_shortcuts(looks.shortcuts);
@@ -573,6 +594,7 @@ pub fn run(
         quiet: Quiet::new(now),
         showing_surface: false,
         picture: (0, 0),
+        wake: wake.clone(),
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())
 }

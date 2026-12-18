@@ -2159,6 +2159,18 @@ impl notvm_display::Input for UsbInput {
         }
     }
 
+    fn touchpad(&self) -> bool {
+        self.0.as_ref().is_some_and(|usb| usb.has_touchpad())
+    }
+
+    fn touch(&self, fingers: &[notvm_display::Finger], button: bool) {
+        use notvm_devices::xhci::usb::Contact;
+        if let Some(usb) = &self.0 {
+            let contacts: Vec<Contact> = fingers.iter().map(|f| Contact { id: f.id, x: f.x, y: f.y }).collect();
+            usb.touchpad(&contacts, button);
+        }
+    }
+
     fn typing(&self) -> notvm_display::Typing {
         self.1
     }
