@@ -86,9 +86,11 @@ matters, and see "Limits" for what an emulation can honestly say.
 - The result the finger brings is kept for the `A5` that follows: a match answers with a template, a no-match with
   failure code 0x80 (the driver treats any non-zero result as no match; the recording has no no-match to copy).
 - **Enrolment asks for one finger, not twelve.** The guest wants 12 captures; twelve Touch ID prompts would be absurd.
-  The first capture of an enrolment waits for the Mac's answer, and a failed answer makes the guest ask again (as a
-  poor scan does on a real reader); the rest are answered at once. Enrolling is therefore a single act of presence.
-  No capture ever contains anything: the reader has no image and no template data, only names.
+  fprintd also checks, before it enrols, that the finger is not enrolled yet, which is an ordinary check of a finger.
+  A finger that matched counts for the samples of an enrolment for two minutes (and only for the samples: a check of
+  a finger always waits for a fresh one, whatever came before). So enrolling is one touch: the check's, and the
+  enrolment's samples follow at once. A finger that did not match makes the guest ask again, as a poor scan does. No
+  capture ever contains anything: the reader has no image and no template data, only names.
 - Templates are kept in `<disk>.fingerprint` (names and IDs only), and travel with the disk like the other `<disk>.`
   files; a machine started again still lists them.
 
@@ -120,14 +122,60 @@ stays the same for one.
 
 `--fingerprint` (off by default) adds the reader; `--fingerprint-ctl-only` adds it without ever showing the Touch ID
 prompt, for tests that must not open anything on the Mac. `notvm ctl <disk> finger match` and `finger nomatch` answer
-the guest's request (waiting up to ten seconds for the guest to ask, so a script can start `fprintd-verify` and answer
+the guest's request (waiting up to eight seconds for the guest to ask, so a script can start `fprintd-verify` and answer
 right after). The Mac's prompt is `LAContext` with the policy `deviceOwnerAuthenticationWithBiometrics`, which has no
-password fallback, and the reason "Unlock this machine's fingerprint reader".
+password fallback (the "Enter Password" button is taken away), and the reason "Unlock this machine's fingerprint
+reader". A request that comes within three seconds of a refused prompt is refused without showing one, so a guest that
+asks in a loop cannot cover the screen with prompts; a prompt the guest has given up on, or `ctl` has answered, is taken
+down; one that nobody answers ends after a minute as no match.
 
-How it was tested, and the checklist for what could not be, are at the end of the page.
+`--fingerprint` leaves the machine's process without the sandbox, as `--camera` does, because the system's prompt was
+not tried from inside it (`--sandbox` turns it on all the same). `--fingerprint-ctl-only` is sandboxed: the template
+file is written through the profile, which was tried.
+
+Where it is: the device is `crates/notvm-devices/src/usb_fingerprint.rs`, the Mac's side `touch_id.rs` there, and the
+options and the verb in `crates/notvm-cli/src/main.rs` and `control.rs`.
+
+## Tried
+
+In the Debian 13 lab guest (a clone of the lab disk, with `fprintd` 1.94.5 and `libfprint` 1.94.9 installed in the
+clone only), started with `--fingerprint-ctl-only`, and then thrown away:
+
+- `lsusb` shows `27c6:63ac Shenzhen Goodix Technology Co.,Ltd. Goodix USB2.0 MISC`, at full speed, with the
+  descriptors of the real unit (compared with `lsusb -v`).
+- libfprint opens it (`goodixmoc`, firmware `APP` `01000274`); fprintd lists it as "Goodix MOC Fingerprint Sensor
+  (press)".
+- `fprintd-enroll` waits for a finger, one `ctl finger match` takes it through all 12 stages to `enroll-completed`;
+  `fprintd-list` shows the finger; another finger (`-f left-thumb`) enrols the same way.
+- `fprintd-verify` after `ctl finger match` says `verify-match`, after `ctl finger nomatch` `verify-no-match`.
+- `fprintd-delete` empties the reader (`A7`).
+- Stopping and starting the machine again keeps the enrolled finger (the `<disk>.fingerprint` file, under the sandbox).
+- `ctl finger match` with nothing waiting says so after eight seconds.
+
+The unit tests include frames from the libfprint recording, which the frame code reproduces bit for bit.
+
+Not tried: PAM (`sudo`, a login screen) through `libpam-fprintd`: the lab user has passwordless `sudo`, so PAM never
+asks; suspend of a running machine with the reader; `--stealth`; Windows.
+
+## What you must try at the Mac
+
+The Touch ID prompt could not be tried by whoever wrote this: it needs a finger. The glue around it (one prompt at a
+time, the cool-down, taking a prompt down, the reason string) is tested with a stand-in; the `LAContext` calls
+themselves compile, and `canEvaluatePolicy` is called by a test; nothing else of them has run. A checklist:
+
+1. `notvm --fingerprint --disk disk.img …` (or add `--fingerprint` to a machine's options). If the Mac has no Touch ID,
+   or no finger is enrolled, notvm says so and the reader answers only `ctl finger`.
+2. In the guest, `sudo fprintd-enroll $USER`: the Mac's Touch ID sheet appears once, with "Unlock this machine's
+   fingerprint reader" and no "Enter Password" button; touch the sensor; the guest then goes through its stages by itself.
+3. `fprintd-verify`: the sheet appears; the right finger gives `verify-match`; a finger that is not yours (or Cancel)
+   gives `verify-no-match` and the sheet goes.
+4. Run `fprintd-verify` again at once after a refusal: it must answer `verify-no-match` with no sheet (the cool-down),
+   and after three seconds the sheet comes back.
+5. While the sheet is up, run `notvm ctl disk.img finger match`: the sheet goes and the guest matches.
+6. Lock the Mac's screen, or lock out Touch ID with five wrong fingers, then verify: the guest should get no match, not hang.
+7. With the sandbox on (`--sandbox --fingerprint`), whether the sheet comes at all is the open question.
 
 ## Sources
-
 - libfprint driver `goodixmoc`: `libfprint/drivers/goodixmoc/goodix.c`, `goodix_proto.c`, `goodix_proto.h`
   (<https://gitlab.freedesktop.org/libfprint/libfprint/-/tree/master/libfprint/drivers/goodixmoc>). The project's
   server answers automated clients with a bot check (Anubis); I did not get past it and read the same files from a

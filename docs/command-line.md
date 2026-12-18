@@ -785,6 +785,23 @@ It is a plain HID gamepad. Linux and Windows drive it without installing anythin
 (`/dev/input`); not tried with a game, in Windows or with a real pad. The Mac's side of a controller has only been
 read from one made in software. The app has no switch for it yet.
 
+## A fingerprint reader (Touch ID)
+
+`--fingerprint` gives the machine a USB fingerprint reader, a Goodix match-on-chip one that Linux's fprintd drives with
+the driver it comes with. When the guest asks for a finger, the Mac asks for Touch ID (no password fallback); the guest
+learns only whether it matched. Nothing biometric exists on either side. See [fingerprint.md](fingerprint.md) for how it
+works, what it cannot do (Windows Hello, several users on one reader) and what has been tried.
+
+```sh
+./target/release/notvm --disk disk.img … --fingerprint                  # Touch ID answers
+./target/release/notvm --disk disk.img … --fingerprint-ctl-only        # only the command line answers; no prompt
+./target/release/notvm ctl disk.img finger match                       # the finger the guest waits for matches
+./target/release/notvm ctl disk.img finger nomatch
+```
+
+The reader's templates (names only) are kept in `disk.img.fingerprint`. With `--fingerprint` the machine's process is
+not sandboxed unless `--sandbox` says so. The app has no switch for it yet.
+
 ## USB drives while a machine runs
 
 ```sh

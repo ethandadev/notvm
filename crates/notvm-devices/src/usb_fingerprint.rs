@@ -51,10 +51,12 @@ const CMD_CONFIG: u8 = 0xc0;
 const CMD_VERSION: u8 = 0xd0;
 const CMD_SHIELD: u8 = 0xe0;
 
-/// How long one finger counts for the rest of an enrolment: the guest asks for a dozen, the user is asked once.
+/// How long one finger counts for the samples of an enrolment: the guest asks for a dozen, the user is asked once. A
+/// finger that was just taken for a check counts too: fprintd checks that the finger is not enrolled already, and then
+/// starts to enrol, and that is one visit of the person, not two.
 const ENROLL_TRUST: Duration = Duration::from_secs(120);
 /// How long `finger` on the command line waits for the guest to ask.
-pub const ASK_WAIT: Duration = Duration::from_secs(10);
+pub const ASK_WAIT: Duration = Duration::from_secs(8);
 
 fn crc8(data: &[u8]) -> u8 {
     // The driver's: MSB first with the polynomial 0x1070 << 3 shifted along, the remainder inverted at the end.
@@ -199,7 +201,7 @@ impl State {
         if self.enrolling && !matched {
             return vec![FAILED];
         }
-        if self.enrolling {
+        if matched {
             self.trusted = Some(Instant::now());
         }
         self.matched = Some(matched);
@@ -220,7 +222,6 @@ impl State {
             (CMD_CONFIG, _) => self.answer(cmd0, cmd1, &[OK, 0x14, MAX_TEMPLATES as u8]),
             (CMD_SHIELD, 0) => {
                 self.enrolling = false;
-                self.trusted = None;
                 self.answer(cmd0, cmd1, &[OK, 0, 0, 0]);
             }
             (CMD_SHIELD, _) => self.answer(cmd0, cmd1, &[OK, 0, 0, 0]),
@@ -234,7 +235,6 @@ impl State {
             }
             (CMD_ENROLL_INIT, _) => {
                 self.enrolling = true;
-                self.trusted = None;
                 let id: Vec<u8> = (0..TID).map(|_| self.random()).collect();
                 self.enroll_id.copy_from_slice(&id);
                 let mut p = vec![OK];
@@ -286,7 +286,6 @@ impl State {
             (CMD_IDENTIFY, _) => {
                 let found = self.matched.take();
                 self.enrolling = false;
-                self.trusted = None;
                 match (found, self.templates.last()) {
                     (Some(true), Some(t)) => {
                         // Result, why not (nothing), score, whether it learnt, and the template's bytes.
@@ -498,7 +497,7 @@ pub(crate) fn finger_arrived_for_tests(dev: &UsbFingerprint) -> Option<bool> {
 
 fn unhex(line: &str) -> Option<Vec<u8>> {
     let line = line.trim();
-    if line.len() % 2 != 0 || !line.is_ascii() {
+    if !line.len().is_multiple_of(2) || !line.is_ascii() {
         return None;
     }
     (0..line.len()).step_by(2).map(|i| u8::from_str_radix(&line[i..i + 2], 16).ok()).collect()
@@ -784,6 +783,27 @@ mod tests {
         });
         assert_eq!(outcome, Outcome::Failed);
         assert!(finger.touch(true, Duration::from_millis(10)).is_ok());
+    }
+
+    #[test]
+    fn a_finger_taken_for_the_duplicate_check_also_starts_the_enrolment() {
+        let mut g = Guest::new();
+        let finger = g.dev.finger();
+        // fprintd checks first (no template matches), then enrols.
+        assert_eq!(verify(&mut g, &finger, true), [FAILED]);
+        g.command(CMD_ENROLL_INIT, 0, &[0]);
+        g.send_exact(CMD_CAPTURE, 0, &[0, 0x0f, 0x41]);
+        assert_eq!(g.read(), [OK, CMD_CAPTURE, 0, 1]);
+        // No second finger: the capture is answered at once.
+        assert_eq!(g.read()[..3], [OK, 0x40, 0x64]);
+        // A check that did not match gives no such credit.
+        let mut g = Guest::new();
+        let finger = g.dev.finger();
+        verify(&mut g, &finger, false);
+        g.command(CMD_ENROLL_INIT, 0, &[0]);
+        g.send_exact(CMD_CAPTURE, 0, &[0, 0x0f, 0x41]);
+        g.read();
+        assert!(finger.touch(true, Duration::from_millis(100)).is_ok());
     }
 
     #[test]

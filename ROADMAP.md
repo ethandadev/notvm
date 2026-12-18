@@ -232,6 +232,13 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] `notvm ssh <machine>` by name, and a port-forwarding table in the app
 - [ ] Remember each machine's window size and position, per monitor
 - [ ] The Mac's trackpad presented to the guest as a Precision Touchpad and a Linux multitouch device (three-finger swipes, pinch): written (`--pointer touchpad`, app: Trackpad as a touchpad), and the guest side tried in the Debian lab guest, where `libinput` sees a 160x100 mm touchpad and `ctl touch` gives two-finger scroll, pinch, 3- and 4-finger swipes, taps and clicks. Not tried: a real Mac trackpad (the AppKit part is tested only against stand-in objects; checklist in [docs/touchpad.md](docs/touchpad.md)) and Windows
+- [ ] Touch ID as the guest laptop's fingerprint reader (partly): a Goodix match-on-chip reader (USB 27c6:63ac, the
+  protocol libfprint's `goodixmoc` driver speaks), `--fingerprint` and `notvm ctl … finger match|nomatch`. Tried in the
+  Debian lab guest: `lsusb`, libfprint opens it, `fprintd-enroll`, `-verify`, `-list` and `-delete` work against
+  `ctl finger`. Not tried: the real Touch ID prompt (it needs a finger; written and its glue unit-tested; checklist in
+  [docs/fingerprint.md](docs/fingerprint.md)), PAM logins, suspend, `--stealth`. Limits: the reader cannot tell
+  whose finger it is (one user, one finger works; several do not); Windows Hello will almost certainly not take it
+  (needs the vendor's driver; untried); `--fingerprint` runs the machine unsandboxed like `--camera`; no switch in the app
 - [x] Your own setup screen on F2 or Delete (boot order, boot once, Secure Boot, TPM, CPU count, memory, network and USB display adapters) and a "No bootable device" screen with a POST beep: drawn by notvm into the framebuffer before the guest starts, settings kept in `<disk>.setup`, applied by restarting the machine (`--setup-screen`, `--no-setup-screen`; app: Setup screen at start). Tried headless in the Debian lab guest (`ctl key F2`): CPU count, Secure Boot on and off, TPM off and the boot order in the firmware's variables were seen by the guest after the restart. Not tried: the real window (checklist in [docs/setup-screen.md](docs/setup-screen.md)), hearing the beep, USB or network entries in the boot order (the firmware here does not keep entries for them), Windows. It is not the firmware's own menu, which Esc in the guest still reaches.
 - [ ] Touch ID as a USB fingerprint reader for `fprintd` and Windows Hello; the guest learns only that the user is present
 - [ ] Laptop hotkeys: the Mac's brightness, volume and mic-mute keys as ACPI hotkey events
