@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 
@@ -114,6 +115,33 @@ import Testing
         await library.snapshot("restore", "mine", of: machine)
         #expect(log(of: machine).filter { $0.hasPrefix("save") }.isEmpty)
         #expect(log(of: machine).contains("restore mine"))
+    }
+
+    @MainActor @Test func aSnapshotKeepsTheMachinesLastPictureAndLosesItWhenDeleted() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pictures-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (library, machine) = try library(in: dir)
+        // No picture yet: the snapshot is made without one.
+        await library.snapshot("save", "first", of: machine)
+        #expect(!FileManager.default.fileExists(atPath: SnapshotPictures.file(disk: machine.disk, name: "first").path))
+        #expect(library.snapshotPictures[machine.id]?["first"] == nil)
+
+        // A real PNG as the machine's last picture of its screen.
+        let png = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 3, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.representation(using: .png, properties: [:]))
+        try png.write(to: library.picture(of: machine.id))
+        await library.snapshot("save", "second", of: machine)
+        let kept = SnapshotPictures.file(disk: machine.disk, name: "second")
+        #expect(FileManager.default.fileExists(atPath: kept.path))
+        #expect(library.snapshotPictures[machine.id]?["second"] != nil)
+        // The picture is not a snapshot: the list holds the two names and nothing else.
+        #expect(library.snapshots[machine.id] == ["first", "second"])
+
+        await library.snapshot("delete", "second", of: machine)
+        #expect(!FileManager.default.fileExists(atPath: kept.path))
+        #expect(library.snapshotPictures[machine.id]?["second"] == nil)
     }
 
     @MainActor @Test func restoringTheOldestAutoSnapshotDoesNotPruneItFirst() async throws {

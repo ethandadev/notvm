@@ -228,7 +228,8 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] A live picture of the machine's screen as the Dock icon
 - [ ] Quick Look for `.notvm` files (last screenshot, system, disk size, snapshot count)
 - [ ] Shortcuts and App Intents: start, snapshot and suspend machines from Spotlight and Siri
-- [ ] A screenshot kept with each snapshot, and the snapshot tree shown as pictures
+- [x] A small picture kept with each snapshot and shown beside it in the app (the machine's last picture of its screen, copied when the snapshot is made; see [docs/app-extras.md](docs/app-extras.md)). Tried only in unit tests, not in the running app
+- [ ] The snapshot tree shown as pictures
 - [ ] `notvm ssh <machine>` by name, and a port-forwarding table in the app
 - [ ] Remember each machine's window size and position, per monitor
 - [ ] The Mac's trackpad presented to the guest as a Precision Touchpad and a Linux multitouch device (three-finger swipes, pinch): written (`--pointer touchpad`, app: Trackpad as a touchpad), and the guest side tried in the Debian lab guest, where `libinput` sees a 160x100 mm touchpad and `ctl touch` gives two-finger scroll, pinch, 3- and 4-finger swipes, taps and clicks. Not tried: a real Mac trackpad (the AppKit part is tested only against stand-in objects; checklist in [docs/touchpad.md](docs/touchpad.md)) and Windows

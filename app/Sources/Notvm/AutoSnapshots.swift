@@ -87,9 +87,12 @@ extension Library {
         guard machine.hasControls, !stillLife else { return true }
         let name = AutoSnapshots.name(reason, at: now)
         guard await snapshotTool([machine.disk, "save", name]) != nil else { return false }
+        keepPicture(for: machine, with: name)
         await loadSnapshots(machine)
         for old in AutoSnapshots.toPrune(snapshots[machine.id] ?? [], keep: AutoSnapshots.kept) where old != keeping {
-            _ = await snapshotTool([machine.disk, "delete", old])
+            if await snapshotTool([machine.disk, "delete", old]) != nil {
+                SnapshotPictures.remove(disk: machine.disk, name: old)
+            }
         }
         await loadSnapshots(machine)
         return true

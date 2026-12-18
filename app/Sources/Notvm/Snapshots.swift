@@ -26,7 +26,7 @@ struct SnapshotsView: View {
             }
             ForEach(library.snapshots[machine.id] ?? [], id: \.self) { snapshot in
                 let title = Self.title(of: snapshot)
-                LabeledContent(title) {
+                LabeledContent {
                     if let size = library.snapshotSizes[machine.id]?[snapshot] {
                         Text(DiskSpace.capacity(size)).monospacedDigit().foregroundStyle(.secondary)
                             .help("The most it takes. It shares what the disk has not changed since.")
@@ -37,6 +37,11 @@ struct SnapshotsView: View {
                         .labelStyle(.iconOnly)
                         .help("Delete this snapshot")
                         .accessibilityLabel("Delete snapshot \(title)")
+                } label: {
+                    HStack {
+                        SnapshotThumbnail(image: library.snapshotPictures[machine.id]?[snapshot])
+                        Text(title)
+                    }
                 }
                 .disabled(locked)
             }
@@ -112,5 +117,58 @@ struct SnapshotsView: View {
                 await library.snapshot("save", wanted, of: machine)
             }
         }
+    }
+}
+
+/// A small picture of the machine's screen, as it was when the snapshot was made.
+struct SnapshotThumbnail: View {
+    let image: NSImage?
+
+    var body: some View {
+        if let image {
+            Image(nsImage: image)
+                .resizable().scaledToFit()
+                .frame(width: 64, height: 40)
+                .clipShape(.rect(cornerRadius: 4))
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.separator))
+                .accessibilityLabel("The screen when the snapshot was taken")
+        }
+    }
+}
+
+/// The picture kept beside a snapshot: a PNG in a folder of its own inside the snapshots' folder, whose name starts
+/// with a dot so that `notvm snapshot list` does not take it for a snapshot. It is a copy of the machine's last picture
+/// of its screen; nothing is installed in or asked of the guest.
+enum SnapshotPictures {
+    static func folder(disk: String) -> URL {
+        URL(fileURLWithPath: disk + ".snapshots").appendingPathComponent(".pictures")
+    }
+
+    static func file(disk: String, name: String) -> URL {
+        folder(disk: disk).appendingPathComponent(name + ".png")
+    }
+
+    /// Copy `picture` to be `name`'s. False when there is no picture to copy or it cannot be kept.
+    @discardableResult
+    static func keep(_ picture: URL, disk: String, name: String) -> Bool {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: picture.path) else { return false }
+        let target = file(disk: disk, name: name)
+        do {
+            try manager.createDirectory(at: folder(disk: disk), withIntermediateDirectories: true)
+            try? manager.removeItem(at: target)
+            try manager.copyItem(at: picture, to: target)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    static func image(disk: String, name: String) -> NSImage? {
+        NSImage(contentsOf: file(disk: disk, name: name))
+    }
+
+    static func remove(disk: String, name: String) {
+        try? FileManager.default.removeItem(at: file(disk: disk, name: name))
     }
 }

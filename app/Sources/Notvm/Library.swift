@@ -30,6 +30,8 @@ final class Library {
     private(set) var snapshots: [UUID: [String]] = [:]
     /// What each of them takes of the disk's room, where that can be told.
     private(set) var snapshotSizes: [UUID: [String: Int64]] = [:]
+    /// The small picture kept with each snapshot, where there is one.
+    private(set) var snapshotPictures: [UUID: [String: NSImage]] = [:]
     /// What is being done to a machine's disk, by machine, as its page says it.
     private(set) var activity: [UUID: String] = [:]
     /// The machines whose disks are being worked on, which are not to be touched meanwhile.
@@ -616,6 +618,9 @@ final class Library {
         snapshotSizes[machine.id] = names.reduce(into: [:]) { sizes, name in
             sizes[name] = Self.snapshotSize(of: disk, named: name)
         }
+        snapshotPictures[machine.id] = names.reduce(into: [:]) { pictures, name in
+            pictures[name] = SnapshotPictures.image(disk: disk, name: name)
+        }
     }
 
     /// `verb` is `save`, `restore` or `delete`.
@@ -638,7 +643,9 @@ final class Library {
             if AutoSnapshots.beforeRisk, machine.hasControls, !stillLife { flags.append("--discard-current") }
             if isSuspended(machine) { flags.append("--discard-state") }
         }
-        _ = await snapshotTool([machine.disk, verb, name] + flags)
+        let done = await snapshotTool([machine.disk, verb, name] + flags)
+        if done != nil, verb == "save" { keepPicture(for: machine, with: name) }
+        if done != nil, verb == "delete" { SnapshotPictures.remove(disk: machine.disk, name: name) }
         await loadSnapshots(machine)
         activity[machine.id] = nil
     }
@@ -879,7 +886,7 @@ final class Library {
 
     // MARK: - A running machine's screen and controls
 
-    private func picture(of id: UUID) -> URL {
+    func picture(of id: UUID) -> URL {
         store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).png")
     }
 
@@ -956,6 +963,12 @@ final class Library {
         guard suspending.insert(id).inserted else { return }
         // The answer comes once the machine's memory has been written.
         Task {
+            // The last look at the screen, for the snapshots made while it sleeps.
+            if let machine = machines.first(where: { $0.id == id }), machine.hasControls, !stillLife {
+                let (disk, file) = (machine.disk, picture(of: id))
+                _ = await Task.detached { Control.ask(disk, "screenshot 960 \(file.path)", within: 2000) }.value
+                pictures[id] = NSImage(contentsOf: file)
+            }
             if await ask("suspend", of: id, within: 600_000) {
                 keepLaunchedHardware(of: id)
                 refresh()
@@ -1130,6 +1143,13 @@ final class Library {
             ProcessInfo.processInfo.endActivity(activity)
             awake = nil
         }
+    }
+
+    /// Keep the machine's last picture of its screen with the snapshot just made of its disk. The machine is off by
+    /// then, so this is how its screen looked when it last ran (or was suspended); nothing is asked of the guest.
+    func keepPicture(for machine: Machine, with name: String) {
+        guard !stillLife else { return }
+        SnapshotPictures.keep(picture(of: machine.id), disk: machine.disk, name: name)
     }
 
     /// A snapshot named for the time.
