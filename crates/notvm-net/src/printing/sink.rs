@@ -5,7 +5,7 @@
 use super::{Spool, Ticket};
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -15,13 +15,15 @@ use std::time::{Duration, Instant};
 /// The name of the printer that saves to files, as the guest sees it at `/printers/<name>`.
 pub const PDF_PRINTER: &str = "Preview";
 
-/// What a document is by its first bytes, or `None` if it is neither a PDF nor a JPEG. Nothing is handed on to the
-/// Mac's print system, or saved to be opened, without this saying it is one of the two.
+/// What a document is by its first bytes, or `None` if it is none of a PDF, a JPEG or a PNG. Nothing is handed on to
+/// the Mac's print system, or saved to be opened, without this saying it is one of the three.
 pub fn document_kind(start: &[u8]) -> Option<&'static str> {
     if start.starts_with(b"%PDF-") {
         Some("pdf")
     } else if start.starts_with(&[0xff, 0xd8, 0xff]) {
         Some("jpg")
+    } else if start.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
     } else {
         None
     }
@@ -57,6 +59,8 @@ fn stamp() -> String {
 const MOST_BYTES: u64 = 2 << 30;
 /// The most jobs a machine may save in one run.
 const MOST_JOBS: u32 = 200;
+/// The most one saved document may be. Preview is asked to open nothing larger (see `MOST_OPENED`).
+pub const MOST_JOB_BYTES: u64 = 64 << 20;
 /// How long after Preview was asked to show a job the next one may be: the others are saved all the same.
 const OPEN_EVERY: Duration = Duration::from_secs(5);
 
@@ -98,12 +102,23 @@ pub struct Saver {
     spent: Mutex<Spent>,
     most: (u64, u32),
     every: Duration,
+    /// The most one document may be.
+    most_each: u64,
 }
 
 impl Saver {
-    /// Save into `folder`, which is made when the first job comes. With `open`, Preview shows each one.
+    /// Save into `folder`, which is made (private to the user, 0700) when the first job comes. Only with `open` does
+    /// Preview show each one: that is a guest's document handed to the Mac's PDF and image code, so it is the user's
+    /// choice (`--print-open`), never the default.
     pub fn new(folder: PathBuf, open: bool) -> Saver {
-        Saver { folder, open, spent: Mutex::default(), most: (MOST_BYTES, MOST_JOBS), every: OPEN_EVERY }
+        Saver {
+            folder,
+            open,
+            spent: Mutex::default(),
+            most: (MOST_BYTES, MOST_JOBS),
+            every: OPEN_EVERY,
+            most_each: MOST_JOB_BYTES,
+        }
     }
 
     /// Room for a job of `bytes`, which is taken from what is left, or why there is none.
@@ -144,9 +159,15 @@ impl Saver {
         &self.folder
     }
 
+    /// Whether saved documents are shown in Preview.
+    pub fn opens(&self) -> bool {
+        self.open
+    }
+
     /// A new file in the folder for a document of `title`, like it if the name is taken.
     fn create(&self, title: &str, ending: &str) -> io::Result<(PathBuf, File)> {
-        fs::create_dir_all(&self.folder)?;
+        // A folder that is made here is the user's alone; one that was there keeps the mode it has.
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
         let base = format!("{} {}", stamp(), file_name(title));
         for number in 1..1000 {
             let name = if number == 1 { format!("{base}.{ending}") } else { format!("{base} {number}.{ending}") };
@@ -172,15 +193,22 @@ impl Spool for Saver {
     }
 
     fn describe(&self, _name: &str) -> String {
-        "saved as a PDF on the Mac, in Documents/notvm Prints, and shown in Preview".into()
+        if self.open {
+            "saved as a PDF on the Mac, in Documents/notvm Prints, and shown in Preview".into()
+        } else {
+            "saved as a PDF on the Mac, in Documents/notvm Prints".into()
+        }
     }
 
     fn print(&self, ticket: &Ticket, document: &Path) -> Result<(), String> {
         let mut from = File::open(document).map_err(|e| e.to_string())?;
         let mut start = [0; 8];
         let read = from.read(&mut start).map_err(|e| e.to_string())?;
-        let Some(ending) = document_kind(&start[..read]) else { return Err("not a PDF or a JPEG".into()) };
+        let Some(ending) = document_kind(&start[..read]) else { return Err("not a PDF, a JPEG or a PNG".into()) };
         let length = from.metadata().map_err(|e| e.to_string())?.len();
+        if length > self.most_each {
+            return Err(format!("a document of more than {} MiB is not saved", self.most_each >> 20));
+        }
         self.reserve(length)?;
         let (path, mut file) = self.create(&ticket.title, ending).map_err(|e| e.to_string())?;
         // What is copied is no more than what was counted.
@@ -217,7 +245,8 @@ impl Choice {
 
     /// For a machine called `machine`: saving into its folder of prints, with the Mac's printers beside it. `print_on`
     /// is the Mac printer for the default one: a name `lpstat -e` lists, or "default" for the Mac's default printer.
-    pub fn standard(machine: &str, print_on: Option<&str>) -> Choice {
+    /// `open` has Preview show each saved document (`--print-open`); without it nothing is opened.
+    pub fn standard(machine: &str, print_on: Option<&str>, open: bool) -> Choice {
         let mac: Box<dyn Spool> = Box::new(super::Lp);
         let default_on = match print_on {
             None => None,
@@ -230,8 +259,8 @@ impl Choice {
                 None
             }
         };
-        // `NOTVM_PREVIEW=0` saves without opening anything, for trying this out with no window on the screen.
-        let open = std::env::var_os("NOTVM_PREVIEW").is_none_or(|v| v != "0");
+        // `NOTVM_PREVIEW=0` still turns opening off, whatever was asked.
+        let open = open && std::env::var_os("NOTVM_PREVIEW").is_none_or(|v| v != "0");
         Choice::new(mac, Box::new(Saver::new(Saver::folder_for(machine), open)), default_on)
     }
 }
@@ -279,6 +308,8 @@ mod tests {
         assert_eq!(document_kind(b"%PDF-1.7\n"), Some("pdf"));
         assert_eq!(document_kind(&[0xff, 0xd8, 0xff, 0xe0, 0, 0x10, b'J', b'F', b'I', b'F']), Some("jpg"));
         assert_eq!(document_kind(&[0xff, 0xd8, 0xff, 0xe1]), Some("jpg"), "Exif is a JPEG too");
+        assert_eq!(document_kind(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"), Some("png"));
+        assert_eq!(document_kind(b"\x89PNG\r\n"), None, "a PNG signature is eight bytes");
         for not in [
             &b"%!PS-Adobe-3.0"[..],
             b"<html>",
@@ -300,6 +331,35 @@ mod tests {
         let saver = Saver::new(root.join("Prints"), false);
         let (path, _file) = saver.create("report", "pdf").unwrap();
         assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_folder_for_prints_is_private_when_it_is_made_and_a_big_job_is_refused() {
+        use std::os::unix::fs::MetadataExt;
+        let root = folder("private");
+        let mut saver = Saver::new(root.join("Prints/Machine"), false);
+        let pdf = document(&root, b"%PDF-1.4 the page");
+        saver.print(&ticket(None, "a"), &pdf).unwrap();
+        for dir in [saver.folder().to_path_buf(), root.join("Prints")] {
+            assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700, "{}", dir.display());
+        }
+        let file = fs::read_dir(saver.folder()).unwrap().next().unwrap().unwrap().path();
+        assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, 0o600);
+        saver.most_each = 10;
+        let said = saver.print(&ticket(None, "b"), &pdf).unwrap_err();
+        assert!(said.contains("not saved"), "{said}");
+        assert_eq!(fs::read_dir(saver.folder()).unwrap().count(), 1);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_png_is_saved_as_one() {
+        let root = folder("png");
+        let saver = Saver::new(root.join("Prints"), false);
+        let png = document(&root, b"\x89PNG\r\n\x1a\n....");
+        saver.print(&ticket(None, "pic"), &png).unwrap();
+        assert!(fs::read_dir(saver.folder()).unwrap().next().unwrap().unwrap().path().extension().unwrap() == "png");
         fs::remove_dir_all(&root).unwrap();
     }
 

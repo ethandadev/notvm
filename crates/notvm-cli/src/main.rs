@@ -118,6 +118,9 @@ struct Args {
     /// The Mac's printer the guest's default printer prints on, or "default" for the Mac's own default one; without it
     /// the default printer saves PDFs on the Mac and opens them in Preview.
     print_on: Option<String>,
+    /// Show each document the guest prints to the PDF printer in Preview. Off unless asked for: it is a guest's file
+    /// handed to the Mac's PDF and image code.
+    print_open: bool,
     /// A hidden machine is given no USB display adapter: its system draws on the firmware's screen.
     no_usb_display: bool,
     /// The firmware's tables name no serial console, as a laptop's do not, so systems put theirs on the screen.
@@ -302,7 +305,7 @@ fn log_start(args: &Args) {
 }
 
 fn print_usage() {
-    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox]");
+    eprintln!("usage: notvm --kernel <Image> [--initrd <file>] [--cmdline <str>] [--mem <MiB>] [--cpus <n>] [--disk <raw, .ndisk or .nenc image> [--disposable] [--discard-state] [--password-stdin | --password-keychain <account>]] [--second-disk <raw or .ndisk image>] [--firmware <edk2.fd> [--nvram <file>] [--no-tpm] [--secure-boot]] [--no-net] [--nested] [--local-clock] [--no-serial-console] [--serial-socket <path>] [--serial-device </dev/cu.name> [--serial-baud <rate>]] [--no-usb-display] [--net-down <Mbit/s>] [--net-up <Mbit/s>] [--background] [--cores any|performance|efficiency] [--battery-saver] [--gdb <port or socket path> [--gdb-wait]] [--nic intel|usb] [--pointer tablet|mouse] [--guest-layout us|gb|de|fr|fr-windows|es|es-windows|jp] [--unicode-input ctrl-shift-u|off] [--forward <host port>:<guest port>]... [--host-port <port>]... [--host-only] [--vm-network <directory>] [--bridge <interface>] [--pcap <file>] [--no-usb] [--no-audio] [--microphone] [--camera] [--gamepad] [--share DIR | --share-ro DIR] [--web-share DIR | --web-share-ro DIR] [--helper] [--printing [--print-on <printer>|default] [--print-open]] [--usb <vendor>:<product>|list]... [--usb-image <file>]... [--gpu] [--balloon] [--screen <W>x<H> [--dpi <n>]] [--refresh <50-120>] [--screenshot <file.png>] [--window [--title <name>] [--fullscreen] [--immersive] [--immersive-display <name>] [--fill-notch] [--shortcuts immersive=ctrl+option+return,pause=ctrl+option+p,shutdown=ctrl+option+q] [--command-as-control] [--keys-by-character]] [--timings] [--verbose] [--mac aa:bb:cc:dd:ee:ff] [--profile <file>] [--midr apple|profile] [--stealth] [--sandbox | --no-sandbox]");
     eprintln!("       notvm run <machine file> [options]   or   notvm run <name of a machine in the app>");
     eprintln!("       notvm snapshot <disk> save|restore|delete|duplicate|fork|list|tree …");
     eprintln!("       notvm img create|convert|import|info|grow|passwd ...");
@@ -550,6 +553,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
         helper: false,
         printing: false,
         print_on: None,
+        print_open: false,
         nested: false,
         local_clock: false,
         no_serial_console: false,
@@ -652,6 +656,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
             "--helper" => a.helper = true,
             "--printing" => a.printing = true,
             "--print-on" => a.print_on = Some(val()),
+            "--print-open" => a.print_open = true,
             "--web-share" => a.web_share = Some((val(), false)),
             "--web-share-ro" => a.web_share = Some((val(), true)),
             "--usb" => match val().as_str() {
@@ -820,6 +825,10 @@ fn parse_args(arguments: Vec<String>) -> Args {
     }
     if a.refresh.is_some() && !a.gpu {
         eprintln!("notvm: --refresh is the rate of the screen --gpu gives, which is not given");
+        usage();
+    }
+    if a.print_open && !a.printing {
+        eprintln!("notvm: --print-open goes with --printing");
         usage();
     }
     if a.gdb_wait && a.gdb.is_none() {
@@ -1074,11 +1083,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         true => {
             let at = format!("ipp://{gateway}:{}/ipp/print", notvm_net::printing::PORT);
-            let choice = Choice::standard(&args.title, args.print_on.as_deref());
+            let choice = Choice::standard(&args.title, args.print_on.as_deref(), args.print_open);
             match args.print_on {
                 Some(_) => eprintln!("notvm: the Mac's printer is at {at} in the guest"),
-                None => {
+                None if args.print_open => {
                     eprintln!("notvm: a PDF printer, saved on the Mac and shown in Preview, is at {at} in the guest")
+                }
+                None => {
+                    eprintln!("notvm: a PDF printer, saved on the Mac (not opened), is at {at} in the guest")
                 }
             }
             Some(Printing::start(gateway, Box::new(choice))?)
@@ -2340,6 +2352,18 @@ mod tests {
         let line: Vec<String> =
             ["--kernel", "k", "--bridge", "en0"].iter().chain(more).map(|s| s.to_string()).collect();
         parse_args(line)
+    }
+
+    #[test]
+    fn a_printed_document_is_opened_only_when_asked() {
+        let parse = |more: &[&str]| {
+            let line: Vec<String> = ["--kernel", "k"].iter().chain(more).map(|s| s.to_string()).collect();
+            parse_args(line)
+        };
+        assert!(!parse(&["--printing"]).print_open, "off unless asked for");
+        assert!(!parse(&[]).print_open);
+        let asked = parse(&["--printing", "--print-open"]);
+        assert!(asked.printing && asked.print_open);
     }
 
     #[test]

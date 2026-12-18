@@ -43,6 +43,14 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(!arguments(machine).contains("--printing"))
     machine.printing = true
     #expect(arguments(machine).contains("--printing"))
+    // Saved, not opened, unless the person asked for Preview; and never without printing itself.
+    #expect(!arguments(machine).contains("--print-open"))
+    machine.printingOpens = true
+    #expect(arguments(machine).contains("--print-open"))
+    machine.printing = nil
+    #expect(!arguments(machine).contains("--print-open"))
+    machine.printing = true
+    machine.printingOpens = nil
     machine.offline = true
     #expect(!arguments(machine).contains("--helper"))
 }
@@ -851,6 +859,7 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     hostile.secondDisk = "/Users/victim/disk.img"
     hostile.helper = true
     hostile.printing = true
+    hostile.printingOpens = true
     hostile.microphone = true
     hostile.camera = true
     hostile.stealth = true
@@ -866,6 +875,7 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     #expect(clean.memoryGB <= max(Machine.mostMemoryGB, 2))
     #expect(clean.width >= 640)
     #expect(clean.share == nil && clean.shareWritable == nil && clean.installer == nil && clean.secondDisk == nil)
+    #expect(clean.printingOpens == nil)
     #expect([clean.helper, clean.printing, clean.microphone, clean.camera, clean.stealth, clean.startWithApp,
              clean.throwaway, clean.disposable] == Array(repeating: nil, count: 8))
     #expect(clean.immersion == nil && clean.developer == nil)

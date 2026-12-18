@@ -10,7 +10,7 @@ mod ipp;
 mod raster;
 mod sink;
 
-pub use sink::{document_kind, open_documents_with, show_in_preview, Choice, Saver, PDF_PRINTER};
+pub use sink::{document_kind, open_documents_with, show_in_preview, Choice, Saver, MOST_JOB_BYTES, PDF_PRINTER};
 
 use crate::dav::{line, Body};
 use ipp::{Answer, Request, Value, JOB, PRINTER};
@@ -62,7 +62,7 @@ pub struct Ticket {
 pub trait Spool: Send + Sync {
     /// The names of its printers.
     fn printers(&self) -> Vec<String>;
-    /// Print the file, a PDF or a JPEG, which is removed afterwards.
+    /// Print the file, a PDF, a JPEG or a PNG, which is removed afterwards.
     fn print(&self, ticket: &Ticket, document: &Path) -> Result<(), String>;
     /// The name of the printer at `/ipp/print`.
     fn default_name(&self) -> String {
@@ -77,12 +77,26 @@ pub trait Spool: Send + Sync {
 /// `lp` and `lpstat`.
 pub struct Lp;
 
+/// A job title that is only a title to `lp`: what a guest called its job, cut down to plain characters. Nothing else
+/// of the guest's goes on the command line except the printer (a name the Mac itself listed) and the document's path;
+/// the options are words from fixed lists.
+fn lp_title(title: &str) -> String {
+    let kept: String =
+        title.chars().map(|c| if c.is_alphanumeric() || " -_.()+,&".contains(c) { c } else { '_' }).take(80).collect();
+    let kept = kept.trim().trim_start_matches('-').trim();
+    if kept.is_empty() {
+        "From notvm".into()
+    } else {
+        kept.to_string()
+    }
+}
+
 fn lp_arguments(ticket: &Ticket, document: &Path) -> Vec<String> {
     let mut args = Vec::new();
     if let Some(printer) = &ticket.printer {
         args.extend(["-d".into(), printer.clone()]);
     }
-    args.extend(["-t".into(), ticket.title.clone(), "-n".into(), ticket.copies.to_string()]);
+    args.extend(["-t".into(), lp_title(&ticket.title), "-n".into(), ticket.copies.to_string()]);
     for (name, value) in [("media", ticket.media), ("sides", ticket.sides), ("print-color-mode", ticket.colour)] {
         if let Some(value) = value {
             args.extend(["-o".into(), format!("{name}={value}")]);
@@ -428,7 +442,7 @@ impl Served {
             return Err((0x0408, "the document is larger than 256 MB".into()));
         }
         // Told by what it begins with, whatever it is said to be: the Mac would take other things, as they come. Nothing
-        // that is not a PDF, a JPEG or raster that becomes a PDF goes any further.
+        // that is not a PDF, a JPEG, a PNG or raster that becomes a PDF goes any further.
         let mut start = [0; 12];
         let mut file = File::open(&held.0).map_err(failed)?;
         let read = file.read(&mut start).map_err(failed)?;
@@ -436,7 +450,7 @@ impl Served {
             return self.spool.print(ticket, &held.0).map_err(|e| (0x0500, e));
         }
         if read < 12 || &start != b"RaS2PwgRaste" {
-            return Err((0x040a, "not a PDF, a JPEG or PWG raster".into()));
+            return Err((0x040a, "not a PDF, a JPEG, a PNG or PWG raster".into()));
         }
         let (pdf, out) = temporary().map_err(failed)?;
         let from = File::open(&held.0).map_err(failed)?;
@@ -597,8 +611,8 @@ fn wanted(request: &Request) -> Option<Vec<String>> {
     (!names.is_empty()).then_some(names)
 }
 
-fn formats() -> [&'static str; 4] {
-    ["application/pdf", "image/pwg-raster", "image/jpeg", "application/octet-stream"]
+fn formats() -> [&'static str; 5] {
+    ["application/pdf", "image/pwg-raster", "image/jpeg", "image/png", "application/octet-stream"]
 }
 
 fn respond(to: &mut TcpStream, status: &str, body: &[u8], close: bool) -> io::Result<()> {

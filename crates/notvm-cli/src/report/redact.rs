@@ -170,6 +170,7 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--camera"
         | "--helper"
         | "--printing"
+        | "--print-open"
         | "--gpu"
         | "--balloon"
         | "--window"

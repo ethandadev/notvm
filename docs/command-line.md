@@ -597,8 +597,14 @@ NOTVM_ARGS="--window --printing" ./scripts/run-uefi.sh
 ```
 
 The machine then has a network printer (IPP) at `ipp://10.0.2.2:631/ipp/print`. By default it is a virtual PDF
-printer: each job is saved in `~/Documents/notvm Prints/<machine>/` as `<date and time> <job name>.pdf` (or `.jpg`) and
-opened in Preview, with no printer needed. It is also at `ipp://10.0.2.2:631/printers/Preview`.
+printer: each job is saved in `~/Documents/notvm Prints/<machine>/` as `<date and time> <job name>.pdf` (or `.jpg`,
+`.png`), with no printer needed. The folder is made 0700 and each file 0600, and a document over 64 MiB is not saved.
+It is also at `ipp://10.0.2.2:631/printers/Preview`.
+
+Nothing is opened for you: a document the guest made would go to the Mac's PDF and image code. Add `--print-open`
+(the app's **Open printed documents in Preview**, under the printer setting) to have each saved document shown in
+Preview, at most one in 5 seconds. Machines saved before this option existed keep printing and saving as they did, and
+do not open anything until it is turned on.
 
 To print on paper instead, name a printer of the Mac's, as `lpstat -e` lists it, or `default` for the Mac's own
 default printer:
@@ -625,11 +631,13 @@ or in Settings, **Printers & scanners**, **Add device**, **Add manually**: pick 
 host name, choose the IPP device type, and give the same address.
 
 With `--printing`, anything in the guest can print, as often as it likes; web pages in the guest cannot. The printer
-takes PDF, JPEG and PWG raster, and nothing else of the Mac's print system is at that port. Whatever it takes is
-checked by its first bytes (`%PDF-` or a JPEG's) before it is saved or reaches `lp`; anything else is refused.
+takes PDF, JPEG, PNG and PWG raster, and nothing else of the Mac's print system is at that port. Whatever it takes is
+checked by its first bytes (`%PDF-`, a JPEG's or a PNG's) before it is saved or reaches `lp`; anything else is refused.
+The only words of the guest's on the `lp` command line are the job title (cut down to plain characters, as the value
+after `-t`), a printer name the Mac itself lists, and the path of the file; the options come from fixed lists.
 `--stealth` machines have another gateway address, which `notvm` prints. A Debian guest has saved a PDF this way; a
 Windows guest has not tried it, and nothing has been printed on paper with it. `NOTVM_PREVIEW=0` in notvm's
-environment saves jobs without opening them.
+environment keeps `--print-open` from opening anything.
 
 Without `--printing`, as for any service that listens on the Mac's `localhost`, a program in the guest can still reach
 the Mac's own print server through `10.0.2.2:631` by saying it is asking for `localhost`, and can list the Mac's

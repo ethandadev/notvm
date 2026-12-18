@@ -1382,6 +1382,9 @@
     "Open Microsoft’s page. Under “Select Download”, pick Windows 11 (multi-edition ISO for Arm64), then press Download Now." : {
 
     },
+    "Open printed documents in Preview" : {
+
+    },
     "Open Release Page" : {
 
     },
@@ -1476,6 +1479,9 @@
 
     },
     "Press keys…" : {
+
+    },
+    "Printed documents are saved in Documents ▸ notvm Prints. Opening one hands a file the machine made to this Mac’s PDF and image code, so it is off unless you turn it on." : {
 
     },
     "Processor" : {

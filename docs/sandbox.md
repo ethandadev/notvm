@@ -77,8 +77,9 @@ the process, before the machine is made (a request made after the process has st
 made; one made in the moment before gets no answer), and the temporary name a screenshot is
 written under is `<file>.<process>.tmp`.
 
-A document the guest prints to the PDF printer is shown in Preview by the supervisor, which opens it only if it is a
-PDF or JPEG made in the prints folder, not more than once a second. The sandboxed process cannot start Preview.
+With `--print-open`, a document the guest prints to the PDF printer is shown in Preview by the supervisor, which opens
+it only if it is a regular file in the prints folder, not over 64 MiB, whose first bytes are those of a PDF, JPEG or
+PNG, not more than once a second. Without `--print-open` nothing is opened. The sandboxed process cannot start Preview.
 
 ## What is left out
 
