@@ -992,6 +992,7 @@ final class Library {
         kept.name = now.name
         kept.notes = now.notes
         kept.notifyWhenQuiet = now.notifyWhenQuiet
+        kept.autoSuspend = now.autoSuspend
         kept.startWithApp = now.startWithApp
         kept.fullScreen = now.fullScreen
         kept.immersive = now.immersive
@@ -1469,25 +1470,54 @@ final class Library {
              id: machine.id.uuidString + ".quiet")
     }
 
-    /// Look at the processor time of each running machine that is to be told of when it goes quiet: busy for a minute
-    /// or more, then idle for as many minutes as it was set to. Said once, until it is busy again.
+    /// Whether a window of the machine of process `pid` is on the screen; tests say.
+    @ObservationIgnored var windowVisible: (Int32) -> Bool = { WindowSight.isOnScreen(pid: $0) }
+    /// Suspends a machine that was set to be, and says so; tests catch it.
+    @ObservationIgnored var autoSuspended: @MainActor (Library, Machine, Machine.AutoSuspend) -> Void = { library, machine, rule in
+        library.suspend(machine.id)
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let why = rule.when == .idle ? String(localized: "It was idle for \(rule.minutes) minutes.")
+            : String(localized: "Its window was out of sight for \(rule.minutes) minutes.")
+        post(title: machine.name, body: String(localized: "Suspended. \(why)"), id: machine.id.uuidString + ".suspend")
+    }
+    @ObservationIgnored private var suspendTried: [UUID: Date] = [:]
+    /// How long after an automatic suspend that did not work the next is tried.
+    nonisolated static let suspendRetry: TimeInterval = 300
+
+    /// Look at the processor time and window of each running machine that is to be told of when it goes quiet or
+    /// suspended when it is idle or unseen. Told of: busy for a minute or more, then idle for as many minutes as it was
+    /// set to, said once until it is busy again.
     func watchQuiet(now: Date = .now) {
         for id in running {
-            guard let machine = machines.first(where: { $0.id == id }), let minutes = machine.notifyWhenQuiet,
+            guard let machine = machines.first(where: { $0.id == id }),
+                  machine.notifyWhenQuiet != nil || machine.autoSuspend != nil,
                   statuses[id]?.paused != true, let usage = usage[id] else {
                 quiet[id] = nil
                 continue
             }
             var watch = quiet[id] ?? Quiet()
             watch.add(load: usage.cores / Double(max(1, machine.cpus)), now: now)
-            if watch.finishedWork(after: minutes, now: now) {
+            let rule = machine.hasControls ? machine.autoSuspend : nil
+            if rule?.when == .unseen, let pid = statuses[id]?.pid ?? processes[id]?.processIdentifier {
+                watch.add(windowVisible: windowVisible(pid), now: now)
+            }
+            if let minutes = machine.notifyWhenQuiet, watch.finishedWork(after: minutes, now: now) {
                 announceQuiet(machine)
                 watch.rearm()
             }
             quiet[id] = watch
+            if let rule, !suspending.contains(id), !stillLifeOrBusy(id),
+               rule.when == .idle ? watch.idle(for: rule.minutes, now: now) : watch.unseen(for: rule.minutes, now: now),
+               suspendTried[id].map({ now.timeIntervalSince($0) >= Self.suspendRetry }) ?? true {
+                suspendTried[id] = now
+                autoSuspended(self, machine, rule)
+            }
         }
-        for id in quiet.keys where !running.contains(id) { quiet[id] = nil }
+        for id in quiet.keys where !running.contains(id) { quiet[id] = nil; suspendTried[id] = nil }
     }
+
+    /// Whether something is being done to the machine's disk, which is not the time to suspend it.
+    private func stillLifeOrBusy(_ id: UUID) -> Bool { busy.contains(id) }
 
     /// Make a raw disk bigger. The system inside must then be told to use the room.
     func grow(_ machine: Machine, toGigabytes size: Int) {
@@ -1671,6 +1701,8 @@ extension Library {
     struct Pose {
         var running = false
         var paused = false
+        /// The process it is said to run in; none that exists, unless a test needs one.
+        var pid: Int32 = 0
         /// The last minute of use, oldest first.
         var usage: [Usage] = []
         var since: Date?
@@ -1693,7 +1725,7 @@ extension Library {
         precondition(stillLife, "a library that watches real machines is not posed")
         if pose.running {
             running.insert(id)
-            statuses[id] = Control.Status("\(pose.paused ? "paused" : "running") 0 -")
+            statuses[id] = Control.Status("\(pose.paused ? "paused" : "running") \(pose.pid) -")
             usage[id] = pose.usage.last
             history[id] = pose.usage
             since[id] = pose.since

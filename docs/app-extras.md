@@ -21,3 +21,18 @@ The app reads the machine process's processor time once a second and smooths it 
 quarter of the machine's cores or more, idle is under a twentieth. Said once, then again only after it has been busy.
 It sees the processor only, so a machine that waits on the network or the disk can look idle. A paused machine is
 not watched. The first notification asks the Mac for permission, as the "machine has stopped" one does.
+
+## Suspend by itself
+
+**Suspend by itself** on a machine's page (Linux and Windows machines; never by default) suspends the machine, as
+Suspend does and with a notification saying why, when it has been
+
+- **idle**: the same processor-time reading as above stays idle for the minutes you set, or
+- **out of sight**: none of its windows has been on the screen for those minutes, however busy it is. A window that is
+  closed, minimized, hidden or on another desktop is out of sight. It is the Mac's window list, matched by the machine's
+  process and the processes it started. A machine whose window was never found does not count as out of sight (it
+  would otherwise be suspended at once), so one that opens no window or whose window belongs to another process is
+  never suspended this way. Closing a machine's own window asks the guest to shut down, as before; this is for the
+  windows you only hide.
+
+A try that fails is made again five minutes on. Input (keyboard and mouse) is not looked at, nor the battery.

@@ -626,7 +626,8 @@ struct MachineView: View {
         return "In the machine, add a network printer at ipp://10.0.2.2:631/ipp/print"
     }
 
-    /// A notification when the machine goes quiet. Off until asked for; the Mac only looks at the processor time.
+    /// A notification when the machine goes quiet, and suspending it by itself. Both off until asked for; the Mac only
+    /// looks at the machine's processor time and window.
     @ViewBuilder private var quietSettings: some View {
         Toggle("Tell me when it goes quiet", isOn: Binding(
             get: { machine.notifyWhenQuiet != nil },
@@ -637,6 +638,25 @@ struct MachineView: View {
                          value: Binding(get: { minutes }, set: { machine.notifyWhenQuiet = $0 }), range: 1...120)
             Text("A notification when the machine has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle.")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+        if machine.hasControls {
+            Picker("Suspend by itself", selection: Binding(
+                get: { machine.autoSuspend?.when },
+                set: { machine.autoSuspend = $0.map { Machine.AutoSuspend(when: $0, minutes: machine.autoSuspend?.minutes ?? 15) } }
+            )) {
+                Text("Never").tag(Machine.AutoSuspend.When?.none)
+                Text("When idle").tag(Machine.AutoSuspend.When?.some(.idle))
+                Text("When its window is out of sight").tag(Machine.AutoSuspend.When?.some(.unseen))
+            }
+            if let rule = machine.autoSuspend {
+                ValueStepper(title: "After", shown: String(localized: "\(rule.minutes) min"),
+                             value: Binding(get: { rule.minutes }, set: { machine.autoSuspend?.minutes = $0 }),
+                             range: Machine.AutoSuspend.minutesRange)
+                Text(rule.when == .idle
+                     ? "Suspends the machine when its processor time has stayed idle for this long, whether or not anyone is looking. Its work is kept, as with Suspend."
+                     : "Suspends the machine when none of its windows has been on the screen (closed, minimized, hidden or on another desktop) for this long, however busy it is. A window the app cannot find never counts.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 

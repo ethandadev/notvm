@@ -224,7 +224,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 ## Ideas, not started
 Suggested and not built. Each keeps the rule that nothing is installed in the guest unless the user turns it on.
 - [x] A Mac notification when a machine goes quiet, set per machine and off by default: busy for a minute, then idle for N minutes by processor time alone (disk and network are not looked at, so a machine that waits on the network can look idle; [docs/app-extras.md](docs/app-extras.md)). Tried only in unit tests: real notification delivery, and what a real install looks like
-- [ ] Auto-suspend an idle machine (no input and low CPU for N minutes, or the Mac under 20% battery), set per machine
+- [x] Auto-suspend a machine after N minutes idle (processor time) or with its window out of sight, set per machine and off by default ([docs/app-extras.md](docs/app-extras.md)). Tried only in unit tests: a real window's sight (the window may belong to a helper process, which the app then never finds and so never suspends), a real suspend from it
+- [ ] Auto-suspend on input as well as load (no keyboard or mouse for N minutes), and when the Mac is under 20% battery
 - [ ] A live picture of the machine's screen as the Dock icon
 - [ ] Quick Look for `.notvm` files (last screenshot, system, disk size, snapshot count)
 - [ ] Shortcuts and App Intents: start, snapshot and suspend machines from Spotlight and Siri

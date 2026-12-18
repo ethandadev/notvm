@@ -124,6 +124,19 @@ struct Machine: Identifiable, Codable, Equatable {
     /// Tell me with a notification when the machine has been idle this many minutes after being busy, such as when an
     /// install finishes. Nil is off.
     var notifyWhenQuiet: Int?
+    /// Suspend the machine by itself, when it has been idle or its window out of sight for some minutes. Nil is off.
+    var autoSuspend: AutoSuspend?
+
+    struct AutoSuspend: Codable, Equatable {
+        enum When: String, Codable, CaseIterable, Identifiable {
+            case idle, unseen
+            var id: String { rawValue }
+        }
+        var when = When.idle
+        var minutes = 15
+        static let minutesRange = 1...240
+    }
+
     /// The name to sign in as over SSH, for the command the app offers. Not a secret, and not the Mac's.
     var sshUser: String?
 
