@@ -155,3 +155,43 @@ fn what_a_machine_is_given_for_the_clipboard_and_printing_works() {
     assert!(status.success());
     fs::remove_dir_all(root).unwrap();
 }
+
+const SETTINGS: &str = "NOTVM_SANDBOX_TEST_SETTINGS";
+/// A domain nothing else uses, of a program that is not this one.
+const OTHER_DOMAIN: &str = "com.notvm.sandbox-test-other-program";
+
+/// What a program has set for itself, which the system's preference daemon hands to anyone who asks, is not given to a
+/// confined one, unless the domain is one that every program reads or that the profile names.
+fn settings(allowed: &str) {
+    let mut profile = Profile::default();
+    profile.preferences(allowed);
+    profile.apply().unwrap();
+    let read = |domain: &str, key: &str| {
+        let out = Command::new("/usr/bin/defaults").args(["read", domain, key]).output().unwrap();
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    assert_eq!(read(OTHER_DOMAIN, "key"), None, "another program's settings were read");
+    assert_eq!(read(allowed, "key").as_deref(), Some("named"), "a domain the profile names was refused");
+    assert!(read("NSGlobalDomain", "AppleLocale").is_some(), "the system-wide settings were refused");
+}
+
+#[test]
+fn another_programs_settings_are_not_read_but_the_ones_a_profile_names_are() {
+    if let Some(allowed) = std::env::var_os(SETTINGS) {
+        settings(allowed.to_str().unwrap());
+        return;
+    }
+    let allowed = format!("com.notvm.sandbox-test-named-{}", std::process::id());
+    let defaults = |args: &[&str]| Command::new("/usr/bin/defaults").args(args).status().unwrap().success();
+    assert!(defaults(&["write", OTHER_DOMAIN, "key", "-string", "other"]));
+    assert!(defaults(&["write", &allowed, "key", "-string", "named"]));
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "another_programs_settings_are_not_read_but_the_ones_a_profile_names_are", "--nocapture"])
+        .env(SETTINGS, &allowed)
+        .status()
+        .unwrap();
+    // The two domains made for this are taken away again whatever happened.
+    assert!(defaults(&["delete", OTHER_DOMAIN]));
+    assert!(defaults(&["delete", &allowed]));
+    assert!(status.success());
+}

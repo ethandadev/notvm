@@ -10,7 +10,8 @@ use notvm_net::printing::Saver;
 use std::path::{Path, PathBuf};
 
 /// Whether the machine's process is to be sandboxed, or why it is not. What has not been tried with the sandbox on is
-/// left without it, unless `--sandbox` asks for it.
+/// left without it, unless `--sandbox` asks for it. `--no-sandbox` is the way out of a profile that is missing
+/// something a machine needs.
 pub fn decide(args: &Args) -> Result<(), String> {
     match args.sandbox {
         Some(true) => return Ok(()),
@@ -18,7 +19,8 @@ pub fn decide(args: &Args) -> Result<(), String> {
         None => {}
     }
     let untried = [
-        (args.window, "--window"),
+        // A camera and a microphone are asked for through the system's permission prompts, which belong to the app and
+        // were not tried from inside the sandbox; a window and 3D are, see `docs/sandbox.md`.
         (args.camera, "--camera"),
         // vmnet's connection to the system is made before the sandbox, and what it needs afterwards is not known.
         (args.bridge.is_some(), "--bridge"),
@@ -37,6 +39,9 @@ pub fn say_unconfined(why: &str) {
         eprintln!("notvm: the machine's process is not sandboxed: {why}");
     }
 }
+
+/// The preference domains that AppKit, the keyboard's text input and CoreGraphics read for a program with a window.
+const WINDOW_PREFERENCES: [&str; 3] = ["com.apple.universalaccess", "com.apple.HIToolbox", "com.apple.coregraphics"];
 
 fn beside(disk: &Path, ending: &str) -> PathBuf {
     let mut name = disk.as_os_str().to_owned();
@@ -134,7 +139,13 @@ fn profile(args: &Args) -> std::io::Result<Profile> {
         }
     }
     if args.window {
+        // The clipboard (paste, and the picture of the screen), and what the window system reads for any window: the
+        // settings of accessibility, of the keyboard and of drawing. Measured by running a client of the window server
+        // with every other preference refused (`docs/sandbox.md`).
         p.pasteboard();
+        for domain in WINDOW_PREFERENCES {
+            p.preferences(domain);
+        }
     }
     Ok(p)
 }
@@ -168,7 +179,9 @@ mod tests {
     fn what_has_not_been_tried_is_left_out_with_a_reason() {
         assert!(decide(&args(&[])).is_ok());
         assert!(decide(&args(&["--gpu", "--share", "/x", "--usb", "1:2", "--vm-network", "/y"])).is_ok());
-        for option in ["--window", "--camera", "--microphone"] {
+        // A window and 3D are inside it; a camera and a microphone are not.
+        assert!(decide(&args(&["--window", "--gpu"])).is_ok());
+        for option in ["--camera", "--microphone"] {
             let why = decide(&args(&[option])).unwrap_err();
             assert!(why.contains(option) && why.contains("--sandbox"), "{why}");
         }
@@ -177,8 +190,31 @@ mod tests {
         assert!(why.contains("--bridge") && why.contains("--sandbox"), "{why}");
         assert!(decide(&args(&["--sandbox", "--bridge", "en0"])).is_ok());
         assert!(decide(&args(&["--no-sandbox", "--camera"])).unwrap_err().is_empty());
+        // The way out for a window machine whose profile lacks something.
+        assert!(decide(&args(&["--window", "--no-sandbox"])).unwrap_err().is_empty());
         // Asked for, it is on whatever has not been tried.
         assert!(decide(&args(&["--sandbox", "--camera"])).is_ok());
+    }
+
+    #[test]
+    fn a_window_machine_is_given_the_clipboard_and_the_settings_the_window_system_reads() {
+        let window = profile(&args(&["--window"])).unwrap().source().unwrap();
+        assert!(!window.contains("com.apple.pasteboard.1"));
+        assert!(window.contains("com.apple.HIToolbox") && window.contains("(deny user-preference-read)"));
+        let plain = profile(&args(&["--gpu"])).unwrap().source().unwrap();
+        assert!(plain.contains("(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))"));
+        assert!(!plain.contains("HIToolbox") && plain.contains("NSGlobalDomain"));
+    }
+
+    /// The profile a machine with these options is given, to try with `sandbox-exec -f`:
+    /// `NOTVM_DUMP_SANDBOX=/tmp/profile.sb cargo test -p notvm-cli dump_the_profile -- --ignored`.
+    #[test]
+    #[ignore]
+    fn dump_the_profile() {
+        let file = environment("NOTVM_DUMP_SANDBOX").expect("NOTVM_DUMP_SANDBOX names the file to write");
+        let options = std::env::var("NOTVM_DUMP_OPTIONS").unwrap_or_else(|_| "--window --gpu".into());
+        let options: Vec<&str> = options.split_whitespace().collect();
+        std::fs::write(file, profile(&args(&options)).unwrap().source().unwrap()).unwrap();
     }
 
     #[test]

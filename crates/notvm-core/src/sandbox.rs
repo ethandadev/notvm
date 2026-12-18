@@ -35,6 +35,8 @@ pub struct Profile {
     /// Unix sockets, or directories of them, that may be connected or sent to.
     sockets: Vec<PathBuf>,
     pasteboard: bool,
+    /// Preference domains beyond [`PREFERENCES`] that may be read.
+    domains: Vec<String>,
 }
 
 /// The system's own files, which any program reads to run. Nothing of a user's is here, except what other software
@@ -43,6 +45,11 @@ const SYSTEM: [&str; 8] =
     ["/System", "/usr", "/bin", "/sbin", "/Library", "/Applications", "/opt/homebrew", "/private/var/db"];
 /// Below those: other places the same files are reached from, and what is not the system's after all.
 const NOT_SYSTEM: [&str; 4] = ["/System/Volumes/Data", "/opt/homebrew/var", "/usr/local/var", "/Library/Keychains"];
+
+/// The preference domains (a program's settings, which the system's preference daemon reads for it) that any program may
+/// look at: the system-wide ones, which the frameworks consult for every program. Another program's, by contrast, hold
+/// what that program remembers (recent servers and files, accounts, tokens some of them), so they are not readable.
+const PREFERENCES: [&str; 2] = ["kCFPreferencesAnyApplication", "NSGlobalDomain"];
 
 impl Profile {
     /// Let one file be read, and written if `write`. It need not exist yet.
@@ -65,8 +72,14 @@ impl Profile {
         self.pasteboard = true;
     }
 
+    /// Let the preference domain `name` (`com.apple.HIToolbox`) be read, in addition to the system-wide ones. A domain is
+    /// a program's identifier, and no more of them is to be given than the frameworks the machine uses look at.
+    pub fn preferences(&mut self, name: &str) {
+        self.domains.push(name.to_owned());
+    }
+
     /// The profile in the sandbox's language.
-    fn source(&self) -> io::Result<String> {
+    pub fn source(&self) -> io::Result<String> {
         let mut s = String::from(
             "(version 1)\n(allow default)\n(deny file-read* file-write*)\n(allow file-read-metadata)\n\
              (allow file-read* (literal \"/\") (literal \"/private/etc\") (subpath \"/private/etc\") (literal \"/dev\"))\n\
@@ -100,10 +113,15 @@ impl Profile {
         }
         s.push_str(
             "(deny appleevent-send)\n(deny lsopen)\n(deny job-creation)\n(deny user-preference-write)\n\
-             (deny file-issue-extension)\n(deny signal)\n(allow signal (target self) (target children))\n\
+             (deny user-preference-read)\n(deny file-issue-extension)\n(deny signal)\n(allow signal (target self) (target children))\n\
              (deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\") \
              (global-name \"com.apple.security.agent\") (global-name \"com.apple.security.authhost\") (global-name \"com.apple.metadata.mds\"))\n",
         );
+        // What a program has set for itself is read through the preference daemon, which asks the sandbox; the
+        // daemon answers with nothing for a domain that is refused, as for one that is not there.
+        let domains = PREFERENCES.iter().copied().chain(self.domains.iter().map(String::as_str));
+        let domains = domains.map(quoted_name).collect::<io::Result<Vec<_>>>()?;
+        writeln!(s, "(allow user-preference-read (preference-domain {}))", domains.join(" ")).unwrap();
         if !self.pasteboard {
             s.push_str("(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n");
         }
@@ -163,6 +181,11 @@ fn quoted(path: &Path) -> io::Result<String> {
     let text = text
         .ok_or_else(|| io::Error::other(format!("{} has a name the sandbox's profile cannot hold", path.display())))?;
     Ok(format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")))
+}
+
+/// A name as a string of the sandbox's language.
+fn quoted_name(name: &str) -> io::Result<String> {
+    quoted(Path::new(name))
 }
 
 /// A token with which a sandboxed process may be given `path`, and what is below it. Only a process outside the
