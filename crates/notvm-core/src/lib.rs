@@ -19,6 +19,7 @@ pub mod ramfile;
 pub mod sandbox;
 pub mod setup;
 pub mod smbios;
+pub mod sound;
 pub mod state;
 pub mod surface;
 pub mod tablepack;

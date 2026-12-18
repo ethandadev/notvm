@@ -31,6 +31,7 @@ pub mod usb_disk;
 pub mod usb_display;
 pub mod usb_fingerprint;
 pub mod usb_net;
+pub mod usb_stick;
 pub mod virgl;
 pub mod virtio;
 pub mod virtio_gpu;

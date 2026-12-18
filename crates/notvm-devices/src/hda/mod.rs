@@ -493,6 +493,7 @@ impl Hda {
         let (output, commands) = std::sync::mpsc::channel();
         let (input, recording) = std::sync::mpsc::channel();
         let state = Arc::new(Mutex::new(State::new(ram, line, output, microphone.then_some(input))));
+        notvm_core::sound::card_present();
         coreaudio::spawn(state.clone(), commands);
         if microphone {
             coreaudio::spawn_capture(state.clone(), recording);

@@ -13,6 +13,7 @@ mod setup;
 mod snapshot;
 mod ssh;
 mod stealth;
+mod stick;
 mod supervisor;
 mod suspend;
 mod touch;
@@ -1882,6 +1883,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         };
         let dropped = helper.clone();
         let sandboxed = confined.is_ok();
+        let stick_usb = window_input.0.clone().filter(|_| args.usb);
         // Asked of the machine, which `notvm ctl` may have paused.
         notvm_display::run(
             fb,
@@ -1896,17 +1898,36 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 pause_machine.paused()
             },
-            move |path| {
-                match &dropped {
+            move |paths: Vec<std::path::PathBuf>| {
                 // The sandbox lets a file's name be looked up but not its contents be read, and nothing gives a
                 // dropped file to the process, so the guest would be offered a file that cannot be served.
-                Some(_) if sandboxed && !confine::readable(&path) => {
-                    "The sandbox keeps the machine out of files it was not given. Send the file with notvm ctl send, or turn the sandbox off"
-                        .to_string()
+                let kept_out = sandboxed && !paths.iter().all(|path| confine::readable(path));
+                match (&dropped, &stick_usb) {
+                    (Some(_), _) if kept_out => {
+                        "The sandbox keeps the machine out of files it was not given. Send the file with notvm ctl send, or turn the sandbox off"
+                            .to_string()
+                    }
+                    // Each is given; what is said of the last is shown.
+                    (Some(helper), _) => {
+                        let said: Vec<String> =
+                            paths.iter().map(|path| helper.give(path).unwrap_or_else(|why| why)).collect();
+                        said.into_iter().next_back().unwrap_or_default()
+                    }
+                    // Without the helper, the files go in on a USB stick, which needs nothing in the guest.
+                    (None, Some(_)) if kept_out => {
+                        "The sandbox keeps the machine out of files it was not given. Make a USB stick of them with notvm ctl usb-stick, or turn the sandbox off"
+                            .to_string()
+                    }
+                    (None, Some(usb)) => match stick::plan(&paths, false) {
+                        Ok(planned) => {
+                            let what = format!("Plugging in {}", planned.describe());
+                            stick::make_later(usb.clone(), planned);
+                            what
+                        }
+                        Err(why) => format!("No USB stick: {why}"),
+                    },
+                    (None, None) => "To drop files in, turn on sharing of the clipboard and files".to_string(),
                 }
-                Some(helper) => helper.give(&path).unwrap_or_else(|why| why),
-                None => "To drop files in, turn on sharing of the clipboard and files".to_string(),
-            }
             },
         )?;
     } else {
@@ -2131,9 +2152,9 @@ fn actions(
                 }
                 suspender.as_ref().ok_or("a disposable machine cannot be forked")?.fork(&machine, &to)?;
             }
-            Request::Record { path, seconds } => {
+            Request::Record { path, seconds, sound } => {
                 let length = seconds.map(|s| std::time::Duration::from_secs(s.into()));
-                notvm_display::record::begin(screen()?.clone(), &path, length)?;
+                notvm_display::record::begin(screen()?.clone(), &path, length, sound)?;
             }
             Request::RecordStop => notvm_display::record::end()?,
             Request::Gamepad { state, tap } => {
@@ -2150,7 +2171,12 @@ fn actions(
                 }))?
             }
             Request::Attach(path) => attach(usb()?, &path, &own_disks)?,
-            Request::Detach(path) => detach(usb()?, &path)?,
+            Request::Detach(path) => {
+                detach(usb()?, &path)?;
+                stick::detached(&path);
+            }
+            Request::UsbStick { paths, writable } => stick::make(usb()?, &stick::plan(&paths, writable)?)?,
+            Request::UsbStickEject => stick::eject_all(usb()?)?,
             Request::Forward(host, guest) => {
                 let nat = nat.as_ref().ok_or("this machine has no network")?;
                 nat.forward(host, guest).map_err(|e| format!("cannot forward port {host}: {e}"))?;

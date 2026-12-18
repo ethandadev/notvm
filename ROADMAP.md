@@ -76,8 +76,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Multiple monitors ([what it needs](docs/monitors-plan.md))
 - [ ] High refresh rate: 120 Hz on ProMotion screens (partly: Linux with `--gpu` is told the screen's rate; not yet
   watched in a window)
-- [ ] Screen recording (partly: `notvm ctl <disk> record` writes an MP4, without sound, headless too; tested with
-  made-up pictures, not yet on a running guest; not in the app)
+- [ ] Screen recording (partly: `notvm ctl <disk> record` writes an MP4, with the guest's sound if `--sound`, headless
+  too; tested with made-up pictures and sound; the picture on a running guest, not the sound; not in the app)
 
 ## Input
 
@@ -255,8 +255,8 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [x] `notvm scorecard`: the usual virtualization detectors run inside a Linux machine over ssh (`--ssh user@host:port`, or a running machine's disk with `--user`, which asks it to forward a port), as a Markdown or `--json` PASS/FAIL/INFO table with the evidence of each. First results, failures included, for the default machine, `--stealth`, `--stealth --gpu` and the three Arm laptop profiles are in [docs/scorecard.md](docs/scorecard.md)
 - [ ] Scorecard gaps: Windows guests (pafish and al-khaser are run by hand, nothing automated), a machine without ssh (serial only), a run with each laptop profile's own core count, and the raw counter and processor feature registers, which a shell cannot read
 - [x] Group commit for flushed writes (one barrier for many flushes, acknowledged only after it): NVMe flushes and forced-unit-access writes that arrive while a barrier runs share the next one, for raw, `.ndisk` and encrypted disks (notvm has no virtio-blk); see [command-line.md](docs/command-line.md#flushes)
-- [ ] A dropped file made into a USB stick (exFAT above 4 GB) so no guest tool is needed
-- [ ] Sound in screen recordings
+- [x] A dropped file made into a USB stick (exFAT above 4 GB) so no guest tool is needed: files dropped on a window without `--helper`, or `notvm ctl <disk> usb-stick <path>...`, become a read-only FAT32 or exFAT stick, deleted when it is pulled out or the machine ends ([docs/command-line.md](docs/command-line.md#a-usb-stick-made-of-files)). Tried with `fsck_msdos` and `fsck_exfat` on the images; not in a guest or a window
+- [x] Sound in screen recordings: `notvm ctl <disk> record <file.mp4> --sound` (off unless asked) adds an AAC track of what the guest plays, on the video's clock ([docs/command-line.md](docs/command-line.md#recording-the-screen)). Tried with made-up samples (AVFoundation reads one sound and one video track of the same length), not with a guest
 - [ ] Import UTM (`.utm`) and Parallels (`.pvm`) bundles; needs real exports to test against
 - [ ] x86 Linux programs on an ARM guest by a one-click FEX-Emu or box64 setup
 - [ ] Sandbox the app's own machines: written, window path not run in a window (the app passes `--sandbox`; a machine's For developers setting turns it off; the checklist in [docs/sandbox.md](docs/sandbox.md#try-it-in-a-window) is for a window)

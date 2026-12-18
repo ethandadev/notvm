@@ -86,15 +86,24 @@ pub enum Request {
     Attach(PathBuf),
     /// Pull it out again.
     Detach(PathBuf),
+    /// Make a USB stick holding these files and folders, and plug it in; read-only unless `writable`.
+    UsbStick {
+        paths: Vec<PathBuf>,
+        writable: bool,
+    },
+    /// Pull out the USB sticks made so, and throw them away.
+    UsbStickEject,
     /// Hold this on the gamepad; with `tap`, for a moment only.
     Gamepad {
         state: PadState,
         tap: bool,
     },
-    /// Record the screen into a new MP4 file, for this many seconds if a number is given.
+    /// Record the screen into a new MP4 file, for this many seconds if a number is given, and what the guest plays
+    /// with it if `sound`.
     Record {
         path: PathBuf,
         seconds: Option<u32>,
+        sound: bool,
     },
     /// Finish the recording.
     RecordStop,
@@ -165,7 +174,7 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 29] = [
+pub const VERBS: [&str; 30] = [
     "status",
     "ports",
     "shutdown",
@@ -176,6 +185,7 @@ pub const VERBS: [&str; 29] = [
     "fork",
     "attach",
     "detach",
+    "usb-stick",
     "replug",
     "pressure",
     "immersive",
@@ -228,16 +238,23 @@ pub fn parse(line: &str) -> Option<Request> {
             Request::Forward(host.parse().ok().filter(|&p| p != 0)?, guest.parse().ok()?)
         }
         "fork" => Request::Fork(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
-        // `record stop`, or `record <seconds, or 0 for until stopped> <path>` with the path last as for a screenshot.
-        "record" => match rest.split_once(' ') {
-            None if rest == "stop" => Request::RecordStop,
-            Some((seconds, path)) => {
-                let seconds = seconds.parse::<u32>().ok().filter(|&s| s <= MOST_SECONDS)?;
-                let path = Some(PathBuf::from(path)).filter(|p| p.is_absolute())?;
-                Request::Record { path, seconds: Some(seconds).filter(|&s| s != 0) }
+        // `record stop`, or `record [sound] <seconds, or 0 for until stopped> <path>` with the path last as for a
+        // screenshot.
+        "record" => {
+            let (sound, rest) = match rest.strip_prefix("sound ") {
+                Some(rest) => (true, rest),
+                None => (false, rest),
+            };
+            match rest.split_once(' ') {
+                None if rest == "stop" && !sound => Request::RecordStop,
+                Some((seconds, path)) => {
+                    let seconds = seconds.parse::<u32>().ok().filter(|&s| s <= MOST_SECONDS)?;
+                    let path = Some(PathBuf::from(path)).filter(|p| p.is_absolute())?;
+                    Request::Record { path, seconds: Some(seconds).filter(|&s| s != 0), sound }
+                }
+                None => return None,
             }
-            None => return None,
-        },
+        }
         "gamepad" => {
             let (tap, held) = match rest.strip_prefix("tap ") {
                 Some(held) => (true, held),
@@ -248,6 +265,15 @@ pub fn parse(line: &str) -> Option<Request> {
         "finger" if rest == "match" || rest == "nomatch" => Request::Finger(rest == "match"),
         "touch" => Request::Touch(crate::touch::Touch::parse(rest)?),
         "attach" => Request::Attach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
+        // `usb-stick eject`, or `usb-stick ro|rw <path>` with the paths apart by tabs.
+        "usb-stick" => match rest.split_once(' ') {
+            None if rest == "eject" => Request::UsbStickEject,
+            Some((mode, paths)) if mode == "ro" || mode == "rw" => {
+                let paths = paths.split('\t').map(|p| Some(PathBuf::from(p)).filter(|p| p.is_absolute()));
+                Request::UsbStick { paths: paths.collect::<Option<Vec<_>>>()?, writable: mode == "rw" }
+            }
+            _ => return None,
+        },
         "detach" => Request::Detach(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "send" => Request::Send(Some(PathBuf::from(rest)).filter(|p| p.is_absolute())?),
         "move" => match numbers()?[..] {
@@ -461,6 +487,8 @@ pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
         "suspend" => 600,
         "record stop" => 60,
         _ if request.starts_with("fork ") => 600,
+        // The files are copied into the stick before it is answered.
+        _ if request.starts_with("usb-stick ") => 3600,
         _ => 10,
     };
     stream.set_read_timeout(Some(Duration::from_secs(patience)))?;
@@ -497,6 +525,8 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
        notvm ctl <disk> ports                                (the ports forwarded to the guest, one to a line)
        notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
        notvm ctl <disk> attach|detach <image>                (a USB drive, while it runs)
+       notvm ctl <disk> usb-stick [--writable] <file or folder>... | usb-stick eject
+                                                             (a USB stick made of them; FAT32, exFAT past 4 GiB)
        notvm ctl <disk> resize <width>x<height>
        notvm ctl <disk> type <text> | key <ctrl+alt+delete> | move <x> <y>
        notvm ctl <disk> click|doubleclick|rightclick <x> <y>
@@ -507,7 +537,7 @@ const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|s
                             | tap [<fingers>] | click [<fingers>] | move <dx> <dy>   (needs --pointer touchpad)
        notvm ctl <disk> finger match|nomatch                 (the guest's fingerprint reader; needs --fingerprint)
        notvm ctl <disk> screenshot <file.png> [<widest>]
-       notvm ctl <disk> record <file.mp4> [<seconds>] | record stop
+       notvm ctl <disk> record <file.mp4> [<seconds>] [--sound] | record stop
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
        notvm ctl <disk> log debug|normal
@@ -523,6 +553,12 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
             let width = rest.first().map_or("0", |w| w.as_str());
             format!("screenshot {width} {}", file.display())
         }
+        [verb, rest @ ..] if verb == "record" && rest.iter().any(|w| w == "--sound") => {
+            let rest: Vec<String> = rest.iter().filter(|w| *w != "--sound").cloned().collect();
+            let line = line_for(&[[verb.clone()].as_slice(), &rest].concat())?;
+            let timed = line.strip_prefix("record ").filter(|_| rest.first().is_some_and(|f| f != "stop"))?;
+            format!("record sound {timed}")
+        }
         [verb, file, rest @ ..] if verb == "record" && file != "stop" && rest.len() <= 1 => {
             let file = std::path::absolute(file).ok()?;
             // No number is until stopped; a number given is at least one.
@@ -531,6 +567,18 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
                 None => 0,
             };
             format!("record {seconds} {}", file.display())
+        }
+        [verb, rest @ ..] if verb == "usb-stick" && rest != ["eject"] => {
+            let (writable, files) = match rest {
+                [flag, files @ ..] if flag == "--writable" => (true, files),
+                files => (false, files),
+            };
+            let files = files.iter().map(|f| std::path::absolute(f).ok()).collect::<Option<Vec<_>>>()?;
+            let files = files.iter().map(|f| f.to_str().filter(|f| !f.contains('\t'))).collect::<Option<Vec<_>>>()?;
+            if files.is_empty() {
+                return None;
+            }
+            format!("usb-stick {} {}", if writable { "rw" } else { "ro" }, files.join("\t"))
         }
         [verb, file] if ["send", "fork", "attach", "detach"].contains(&verb.as_str()) => {
             format!("{verb} {}", std::path::absolute(file).ok()?.display())
@@ -620,16 +668,46 @@ mod tests {
         assert_eq!(parse("fork /tmp/a b.img"), Some(Request::Fork("/tmp/a b.img".into())));
         assert_eq!(parse("fork b.img"), None);
         assert_eq!(parse("attach /tmp/a b.iso"), Some(Request::Attach("/tmp/a b.iso".into())));
+        assert_eq!(parse("usb-stick eject"), Some(Request::UsbStickEject));
+        assert_eq!(
+            parse("usb-stick ro /a b\t/c"),
+            Some(Request::UsbStick { paths: vec!["/a b".into(), "/c".into()], writable: false })
+        );
+        assert_eq!(parse("usb-stick rw /a"), Some(Request::UsbStick { paths: vec!["/a".into()], writable: true }));
+        for refused in ["usb-stick", "usb-stick ro", "usb-stick ro a", "usb-stick xx /a", "usb-stick ro /a\tb"] {
+            assert_eq!(parse(refused), None, "{refused}");
+        }
+        let words = |w: &[&str]| line_for(&w.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!(words(&["usb-stick", "eject"]).as_deref(), Some("usb-stick eject"));
+        assert_eq!(words(&["usb-stick", "/a", "/b c"]).as_deref(), Some("usb-stick ro /a\t/b c"));
+        assert_eq!(words(&["usb-stick", "--writable", "/a"]).as_deref(), Some("usb-stick rw /a"));
+        assert_eq!(words(&["usb-stick"]), None);
+        assert_eq!(words(&["usb-stick", "/a\tb"]), None);
         assert_eq!(parse("detach /tmp/a.img"), Some(Request::Detach("/tmp/a.img".into())));
         assert_eq!(parse("attach a.img"), None);
         assert_eq!(parse("record stop"), Some(Request::RecordStop));
         assert_eq!(
             parse("record 0 /tmp/a b.mp4"),
-            Some(Request::Record { path: "/tmp/a b.mp4".into(), seconds: None })
+            Some(Request::Record { path: "/tmp/a b.mp4".into(), seconds: None, sound: false })
         );
+        assert_eq!(
+            parse("record sound 5 /tmp/a.mp4"),
+            Some(Request::Record { path: "/tmp/a.mp4".into(), seconds: Some(5), sound: true })
+        );
+        assert_eq!(parse("record sound stop"), None);
         let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(line_for(&words(&["record", "/tmp/a.mp4", "5"])).as_deref(), Some("record 5 /tmp/a.mp4"));
         assert_eq!(line_for(&words(&["record", "stop"])).as_deref(), Some("record stop"));
+        assert_eq!(
+            line_for(&words(&["record", "/tmp/a.mp4", "--sound"])).as_deref(),
+            Some("record sound 0 /tmp/a.mp4")
+        );
+        assert_eq!(
+            line_for(&words(&["record", "--sound", "/tmp/a.mp4", "5"])).as_deref(),
+            Some("record sound 5 /tmp/a.mp4")
+        );
+        assert_eq!(line_for(&words(&["record", "stop", "--sound"])), None);
+        assert_eq!(line_for(&words(&["record", "--sound"])), None);
         for wrong in
             [&["record"][..], &["record", "a.mp4", "0"], &["record", "a.mp4", "x"], &["record", "a.mp4", "999999"]]
         {

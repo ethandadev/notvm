@@ -288,6 +288,8 @@ pub fn spawn(state: Arc<Mutex<State>>, commands: Receiver<Command>) {
             let frame = channels as usize * 2;
             let mut samples = vec![0; frames * frame];
             state.lock().unwrap().pull(&mut samples);
+            // For a recording of the screen, if one is made with its sound.
+            notvm_core::sound::heard(&samples, rate, channels);
             let millisecond = millisecond(stream.format);
             let mut ring = ring.lock().unwrap();
             ring.extend(samples);

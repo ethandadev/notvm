@@ -186,7 +186,8 @@ notvm ctl disk.img pause                  # and resume
 notvm ctl disk.img suspend                # save it to disk; the next start carries on
 notvm ctl disk.img fork twin.img          # a second machine from this moment (see Snapshots)
 notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
-notvm ctl disk.img record demo.mp4        # film the screen, and record stop
+notvm ctl disk.img usb-stick ~/Photos     # a USB stick made of files and folders
+notvm ctl disk.img record demo.mp4        # film the screen (--sound for its sound), and record stop
 ```
 
 While paused the guest's clock stands still too, so it sees no gap; its time of day is that much behind until it next
@@ -786,16 +787,22 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
 ```sh
 ./target/release/notvm ctl disk.img record demo.mp4       # until "record stop"
 ./target/release/notvm ctl disk.img record demo.mp4 30    # for 30 seconds
+./target/release/notvm ctl disk.img record demo.mp4 --sound   # with what the guest plays
 ./target/release/notvm ctl disk.img record stop
 ```
 
-An H.264 MP4 at up to 30 pictures a second, without sound. It reads the machine's own screen, so it needs no window,
+An H.264 MP4 at up to 30 pictures a second. With `--sound` it has a second track, AAC at 48 kHz stereo, of what the
+guest plays through its sound card, placed by when the card took it from the guest, with silence where nothing plays,
+so that it runs as long as the picture. Sound is off unless asked for: a recording made to show a screen should not
+take in whatever else the guest happens to play, and a machine with `--no-audio` has none (asking is refused). The
+microphone is not in it. It reads the machine's own screen, so it needs no window,
 but the machine needs a screen (`--window`, `--screen` or `--gpu`). The pointer is in it only when the guest draws one
 with a hardware cursor. The video keeps the size the screen had at the start (at most 4096x2304); a screen that changes
 size is scaled into it. An existing file is never written over. While it records, the video is in
 `<file>.<number>.part.mp4`; it gets its name when it is stopped, its time is up or the machine ends. If notvm is
 killed, that part file is left and cannot be played. Tried on a Debian 13 guest with a 2D `--gpu` screen, the guest
-changing its resolution and shutting down while it recorded; not with 3D.
+changing its resolution and shutting down while it recorded; not with 3D. The sound has been tried only with made-up
+samples in the tests (AVFoundation reads back one sound and one video track of the same length), not with a guest.
 
 ## Game controllers
 
@@ -851,6 +858,32 @@ machine, and more drives than there are free USB ports (a few). Eject the drive 
 with a real one. A drive attached this way is gone after the guest restarts, and is not attached again after a suspend
 unless the next start gives it with `--usb-image`. Needs a machine with USB. Tried with a Debian 13 guest (a stick it
 formatted and wrote, and a CD); not with Windows.
+
+### A USB stick made of files
+
+```sh
+./target/release/notvm ctl disk.img usb-stick ~/Photos notes.pdf     # read-only
+./target/release/notvm ctl disk.img usb-stick --writable ~/Photos    # the guest may write; it is all thrown away
+./target/release/notvm ctl disk.img usb-stick eject                  # pull out every stick made so
+```
+
+For a guest with nothing installed to take files otherwise. notvm writes a disk image holding the files and folders,
+FAT32 when every file is under 4 GiB and exFAT when one is not (or a folder holds more names than FAT32 has room for),
+with no partition table, and plugs it in as a USB stick. Dropping files on the window of a machine without `--helper`
+does the same (with `--helper` they go to Downloads instead, as above). The image is made in the temporary folder,
+sparse, and is deleted when the stick is pulled out (`usb-stick eject`) or the machine ends, suspended included; one
+left by a machine that was killed is deleted by the next that makes a stick. A writable stick has 10% (at least 64 MiB)
+free for the guest; what it writes is lost with the image.
+
+A link inside a folder is followed to a file within what was given; a link that points out of it is refused, as that
+file was not given. Links to folders, links to nothing, sockets and Finder's `.DS_Store` are left out. Refused: more
+than 256 GiB or 100,000 files and folders, more than the Mac's free space less 1 GiB, names FAT cannot hold
+(`"*/:<>?\|`, a dot or space at the end, over 255 characters), two names in a folder that differ only in case, and
+more than 64 folders deep. A sandboxed machine makes sticks from `ctl` (the files are given to it then), but refuses
+files dropped on its window, as it does for `--helper`.
+
+Tried with macOS's `fsck_msdos -n` and `fsck_exfat -n` on images made by the tests (exFAT with a file past 4 GiB), and
+by reading files back out of the images; not yet in a guest.
 
 ## Snapshots
 
@@ -1089,7 +1122,8 @@ devices can read and write only what the machine was given: its disks, shared fo
 your files. It is on, windows and 3D included, unless the machine has `--camera`, `--microphone`, `--bridge` or Vulkan,
 which have not been tried with it (`--sandbox` turns it on for them all the same; `--no-sandbox` off, which is the way
 out for a machine that it stops from working). Where it is not on, notvm says so when it starts. A file dropped on a
-confined machine's window is refused; send it with `notvm ctl <disk> send`. [sandbox.md](sandbox.md) lists what is
+confined machine's window is refused; send it with `notvm ctl <disk> send`, or make a USB stick of it with
+`notvm ctl <disk> usb-stick`. [sandbox.md](sandbox.md) lists what is
 and is not confined, and what to try in a window.
 
 ## Debugging the guest's kernel
