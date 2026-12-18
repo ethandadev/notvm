@@ -19,9 +19,6 @@
     "%@ did not answer." : {
 
     },
-    "%@ sent the list of checksums to another server, so it was not used." : {
-
-    },
     "%@ is a folder." : {
 
     },
@@ -51,6 +48,9 @@
       }
     },
     "%@ on disk" : {
+
+    },
+    "%@ sent the list of checksums to another server, so it was not used." : {
 
     },
     "%@ that runs %@." : {
@@ -116,6 +116,9 @@
 
     },
     "%lld cores" : {
+
+    },
+    "%lld min" : {
 
     },
     "%lld of %lld" : {
@@ -222,6 +225,9 @@
     "A machine is running. Shut it down to install, or do it later." : {
 
     },
+    "A notification when the machine has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle." : {
+
+    },
     "A notification while you’re using another app." : {
 
     },
@@ -274,6 +280,12 @@
 
     },
     "Advanced" : {
+
+    },
+    "After" : {
+
+    },
+    "After idle for" : {
 
     },
     "All Machines" : {
@@ -901,7 +913,7 @@
     "Give unused memory back to the Mac (Linux)" : {
 
     },
-    "Gives the machine hardware numbers and a network of its own, in place of the ones every notvm machine shares. Tried only as far as Windows Setup; an installed Windows may ask to be activated again." : {
+    "Gives the machine a network of its own and a USB network card, in place of the ones every notvm machine shares. Machines made now already have hardware numbers of their own; turning this on for an older one changes them, and an installed Windows may ask to be activated again. Tried only as far as Windows Setup." : {
 
     },
     "Go back to “%@”?" : {
@@ -1049,6 +1061,9 @@
     "It thinks it’s an EliteBook." : {
 
     },
+    "It was idle for %lld minutes." : {
+
+    },
     "It was thrown away." : {
 
     },
@@ -1062,6 +1077,9 @@
 
     },
     "Its system’s" : {
+
+    },
+    "Its window was out of sight for %lld minutes." : {
 
     },
     "Join" : {
@@ -1388,9 +1406,6 @@
     "Open Microsoft’s page. Under “Select Download”, pick Windows 11 (multi-edition ISO for Arm64), then press Download Now." : {
 
     },
-    "Open printed documents in Preview" : {
-
-    },
     "Open Release Page" : {
 
     },
@@ -1404,6 +1419,9 @@
 
     },
     "Open notvm when you log in" : {
+
+    },
+    "Open printed documents in Preview" : {
 
     },
     "Open ssh in Terminal" : {
@@ -1577,6 +1595,19 @@
     "Report a Security Problem" : {
 
     },
+    "Report the laptop’s Qualcomm processor ID" : {
+
+    },
+    "Reports a Qualcomm Oryon processor ID with the laptop’s names, tried with Linux. The processor’s feature registers, caches and counter stay the Mac’s. A real %@ has %lld cores and %lld GB; a new machine starts with those, and this one keeps its own." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reports a Qualcomm Oryon processor ID with the laptop’s names, tried with Linux. The processor’s feature registers, caches and counter stay the Mac’s. A real %1$@ has %2$lld cores and %3$lld GB; a new machine starts with those, and this one keeps its own."
+          }
+        }
+      }
+    },
     "Resolution" : {
 
     },
@@ -1696,6 +1727,9 @@
 
     },
     "Settings…" : {
+
+    },
+    "Setup screen at start (F2 or Delete)" : {
 
     },
     "Share the clipboard and files" : {
@@ -1885,6 +1919,9 @@
     "Suspend a machine and everything open in it is kept. Resume it and it’s all still there. Try it." : {
 
     },
+    "Suspend by itself" : {
+
+    },
     "Suspend the machine" : {
 
     },
@@ -1901,6 +1938,9 @@
         }
       }
     },
+    "Suspended. %@" : {
+
+    },
     "Suspended. It isn’t using your Mac’s memory." : {
 
     },
@@ -1908,6 +1948,12 @@
 
     },
     "Suspending…" : {
+
+    },
+    "Suspends the machine when its processor time has stayed idle for this long, whether or not anyone is looking. Its work is kept, as with Suspend." : {
+
+    },
+    "Suspends the machine when none of its windows has been on the screen (closed, minimized, hidden or on another desktop) for this long, however busy it is. A window the app cannot find never counts." : {
 
     },
     "Symbol" : {
@@ -1941,6 +1987,9 @@
 
     },
     "Tell me when a machine stops" : {
+
+    },
+    "Tell me when it goes quiet" : {
 
     },
     "Template · %@ · %lld cores · %lld GB" : {
@@ -1983,6 +2032,9 @@
     "The disk image stays where it is." : {
 
     },
+    "The distributor’s two lists of checksums do not agree about %@, so it was not downloaded." : {
+
+    },
     "The download does not match the release’s checksum. Try again." : {
 
     },
@@ -2008,9 +2060,6 @@
 
     },
     "The download is signed by a different developer, so it was not installed." : {
-
-    },
-    "The distributor’s two lists of checksums do not agree about %@, so it was not downloaded." : {
 
     },
     "The download was damaged, so it was deleted. Try again." : {
@@ -2044,6 +2093,9 @@
     "The machine" : {
 
     },
+    "The machine has gone quiet. Its work may be finished." : {
+
+    },
     "The machine has stopped." : {
 
     },
@@ -2074,6 +2126,9 @@
     "The parts of a machine’s page" : {
 
     },
+    "The process that runs the machine can then open only the files the machine was given, so a machine that gets out of its virtual hardware still finds none of yours. Turn it off only for a machine that does not work with it on; dropping a file on the window needs it off." : {
+
+    },
     "The report could not be made." : {
 
     },
@@ -2081,6 +2136,9 @@
 
     },
     "The screen as it was last seen" : {
+
+    },
+    "The screen when the snapshot was taken" : {
 
     },
     "The update was not installed" : {
@@ -2153,6 +2211,9 @@
 
     },
     "Together they take up to %@. On this Mac’s file system a snapshot shares what the disk has not changed since, so they take less." : {
+
+    },
+    "Trackpad as a touchpad (gestures; captures the pointer)" : {
 
     },
     "Try Again" : {
@@ -2263,6 +2324,12 @@
     "What you did, what you expected, and what happened instead" : {
 
     },
+    "When idle" : {
+
+    },
+    "When its window is out of sight" : {
+
+    },
     "While it is on, anything in the machine can read what you copy on this Mac and add files to Downloads." : {
 
     },
@@ -2285,6 +2352,9 @@
 
     },
     "Windows may ask to be activated again after its hardware changes names." : {
+
+    },
+    "Windows reads the processor’s ID, and this has not been tried with Windows: it may change what Windows installs for the processor. Off, the machine keeps an Apple core’s ID." : {
 
     },
     "Windows, in PowerShell" : {
