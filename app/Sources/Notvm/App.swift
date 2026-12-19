@@ -43,9 +43,25 @@ struct NotvmApp: App {
         SwiftUI.Settings { SettingsView().environment(library) }
         UpdateScene(library: library)
 
-        MenuBarExtra("notvm", systemImage: "notequal", isInserted: $menuBar) {
+        MenuBarExtra(isInserted: $menuBar) {
             MenuBarMenu().environment(library)
+        } label: {
+            MenuBarLabel(running: library.running.count)
         }
+    }
+}
+
+/// The menu bar icon, with the number of machines that run beside it when any do.
+struct MenuBarLabel: View {
+    let running: Int
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "notequal")
+            if running > 0 { Text(running, format: .number).monospacedDigit() }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(running > 0 ? Text("notvm, \(running) running") : Text("notvm"))
     }
 }
 
