@@ -443,7 +443,9 @@ struct ContentView: View {
         }
         ToolbarItem(placement: .navigation) {
             Button("Mac Connections", systemImage: "wifi") { connections.shown.toggle() }
+                .labelStyle(.titleAndIcon)
                 .help("The Mac’s Wi-Fi and Bluetooth, which running machines use")
+                .accessibilityHint("Shows the Mac’s Wi-Fi and Bluetooth, which running machines use")
                 .popover(isPresented: Bindable(connections).shown, arrowEdge: .bottom) { ConnectionsView() }
         }
     }
@@ -451,23 +453,34 @@ struct ContentView: View {
     var body: some View {
         @Bindable var library = library
         let shown = LibraryFilter.filter(library.machines, query: query, state: state(of:))
+        let pinned = shown.filter { $0.pinned == true }
+        let others = shown.filter { $0.pinned != true }
         NavigationSplitView {
             List(selection: $library.page) {
                 Label("All Machines", systemImage: "square.grid.2x2").tag(Page.overview)
                 Label("Get an Installer", systemImage: "arrow.down.circle").tag(Page.installers)
+                if !pinned.isEmpty {
+                    Section("Pinned") {
+                        ForEach(pinned) { machine in
+                            MachineRow(machine: machine, state: state(of: machine))
+                                .tag(Page.machine(machine.id))
+                                .contextMenu { MachineMenu(machine: machine) }
+                        }
+                    }
+                }
                 Section {
                     if filtering && shown.isEmpty {
                         Text("No machines match “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”")
                             .foregroundStyle(.secondary)
                             .selectionDisabled()
                     }
-                    ForEach(shown) { machine in
+                    ForEach(others) { machine in
                         MachineRow(machine: machine, state: state(of: machine))
                             .tag(Page.machine(machine.id))
                             .contextMenu { MachineMenu(machine: machine) }
                     }
                     // The places in a list that is cut short are not those of the whole one.
-                    .onMove(perform: filtering ? nil : { library.move($0, to: $1) })
+                    .onMove(perform: filtering ? nil : { library.moveUnpinned($0, to: $1) })
                 } header: {
                     machinesHeader(shown: shown.count)
                 }
@@ -720,6 +733,8 @@ struct MachineMenu: View {
                 .disabled(busy)
         }
         Divider()
+        Button(machine.pinned == true ? "Unpin" : "Pin") { library.togglePinned(machine.id) }
+            .help(machine.pinned == true ? "Stop listing the machine first" : "List the machine first, here, in All Machines and in the menu bar")
         Button("Rename") { SidebarState.shared.renaming = machine.id }
             .help("Change the machine’s name here in the list")
         // A template is duplicated by making a machine from it, which is offered above.
