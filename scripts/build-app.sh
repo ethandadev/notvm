@@ -15,7 +15,9 @@ fi
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 ./build.sh
-swift build -c release --package-path app
+# The compiler also writes down what the App Intents of the app are, for the metadata made below.
+APPINTENTS_FLAGS="-Xswiftc -emit-const-values -Xswiftc -Xfrontend -Xswiftc -const-gather-protocols-file -Xswiftc -Xfrontend -Xswiftc $ROOT/scripts/appintents-protocols.json"
+swift build -c release --package-path app $APPINTENTS_FLAGS
 # The program that runs macOS machines, also left beside notvm for running from the checkout.
 cp "$(swift build -c release --package-path app --show-bin-path)/notvm-mac" target/release/notvm-mac
 codesign --force --sign - --entitlements app/mac.entitlements target/release/notvm-mac
@@ -33,6 +35,24 @@ xcrun actool app/AppIcon.icon --compile "$APP/Contents/Resources" --app-icon App
 cp app/Resources/Film.mp4 "$APP/Contents/Resources/Film.mp4"
 # The app's strings, in every language the catalog has.
 xcrun xcstringstool compile app/Localizable.xcstrings --output-directory "$APP/Contents/Resources"
+# What Shortcuts and Spotlight read to find the app's actions. Xcode makes it in its own build; swift build does not, so it
+# is made here from what the compiler wrote down. If it fails, the app still builds, without the actions being seen.
+appintents_metadata() (
+    list=$(mktemp -d) || return 1
+    trap 'rm -rf "$list"' EXIT
+    find app/.build -path '*/Notvm.build/Release/*' -name '*.swiftconstvalues' >"$list/const.txt" || return 1
+    [ -s "$list/const.txt" ] || { echo "no constant values from the compiler" >&2; return 1; }
+    ls "$ROOT"/app/Sources/Notvm/*.swift >"$list/sources.txt" || return 1
+    rm -rf "$APP/Contents/Resources/Metadata.appintents"
+    xcrun appintentsmetadataprocessor --output "$APP/Contents/Resources" \
+        --toolchain-dir "$(dirname "$(dirname "$(dirname "$(xcrun -f swiftc)")")")" --module-name Notvm \
+        --sdk-root "$(xcrun --show-sdk-path)" \
+        --xcode-version "$(xcodebuild -version | awk '/Build version/ { print $3 }')" --platform-family macOS \
+        --deployment-target 26.0 --target-triple arm64-apple-macosx26.0 \
+        --source-file-list "$list/sources.txt" --swift-const-vals-list "$list/const.txt" >/dev/null 2>&1 || return 1
+    [ -f "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata" ] || return 1
+)
+appintents_metadata || echo "warning: no App Intents metadata; Shortcuts will not see the app's actions" >&2
 # A checkout's path is for running from the checkout; an app that others are given has no use for it, and it names the
 # user.
 if [ "$IDENTITY" = - ]; then
