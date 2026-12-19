@@ -206,24 +206,39 @@ struct MachineCommands: Commands {
             .disabled(!running || !controls)
         Divider()
         Button("Take Snapshot") {
-            if let machine = selected { Task { await library.takeSnapshot(of: machine) } }
+            if let machine = selected { Task { await library.takeSnapshotAnnounced(of: machine) } }
         }
         .keyboardShortcut("s")
+        .help("Keep the disk as it is now, to go back to")
         .disabled(selected == nil || running || busy || !controls)
         Button(template ? "New Machine from Template" : "Duplicate") {
-            if let machine = selected {
-                Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
-            }
+            if let machine = selected { Task { await library.duplicateAnnounced(machine) } }
         }
         .keyboardShortcut("d")
+        .help("Make another machine with a copy of this one’s disk")
         .disabled(selected == nil || running || busy)
+        Button("Rename") {
+            openWindow(id: "main")
+            SidebarState.shared.renaming = selected?.id
+        }
+        .keyboardShortcut(SidebarState.f2, modifiers: [])
+        .help("Change the machine’s name in the sidebar")
+        .disabled(selected == nil)
+        Button("Export…") { if let selected { library.exportWithPanel(selected) } }
+            .keyboardShortcut("e")
+            .help("Save the machine as one file, which notvm on another Mac can open")
+            .disabled(selected == nil || running || busy)
         Divider()
         Button("Show Disk in Finder") {
             if let selected {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: selected.disk)])
             }
         }
+        .keyboardShortcut("r", modifiers: [.command, .shift])
         .disabled(selected == nil)
+        Button("Copy ssh Command") { if let selected { library.copySSHCommand(of: selected) } }
+            .help("Copy the command that signs in to the machine over ssh")
+            .disabled(selected?.sshCommand() == nil)
         ReportMachineButton(library: library, machine: selected?.id)
         Divider()
         Button("Remove…") {
@@ -648,23 +663,31 @@ struct MachineMenu: View {
         let busy = library.busy.contains(machine.id)
         if running {
             Button("Show Window") { library.showWindow(of: machine.id) }
+                .help("Bring the machine’s window to the front")
             if machine.hasControls {
                 Button(library.statuses[machine.id]?.paused == true ? "Resume" : "Pause") {
                     library.togglePause(machine.id)
                 }
+                .help("Freeze the machine where it is, or let it go on")
             }
             Button("Shut Down") { library.shutDown(machine.id) }
+                .help("Ask the machine to turn itself off")
             if machine.hasControls {
-                Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
+                Button("Suspend") { library.suspend(machine.id) }
+                    .help("Save the machine as it is and stop it, to go on from there next time")
+                    .disabled(machine.disposable == true)
             }
             Button("Force Stop…") { library.stopping = machine.id }
+                .help("Cut the machine’s power, which loses what it has not saved")
         } else if machine.template == true {
             Button("New Machine from Template") {
-                Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+                Task { await library.duplicateAnnounced(machine) }
             }
+            .help("Make a machine of your own from this template")
             .disabled(busy)
         } else {
             Button(library.isSuspended(machine) ? "Resume" : "Start") { library.start(machine) }
+                .help(library.isSuspended(machine) ? "Go on from where the machine was suspended" : "Turn the machine on")
                 .disabled(busy)
         }
         Divider()
@@ -673,17 +696,33 @@ struct MachineMenu: View {
         // A template is duplicated by making a machine from it, which is offered above.
         if machine.template != true {
             Button("Duplicate") {
-                Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+                Task { await library.duplicateAnnounced(machine) }
             }
+            .help("Make another machine with a copy of this one’s disk")
             .disabled(running || busy)
         }
+        if machine.hasControls {
+            Button("Take Snapshot") { Task { await library.takeSnapshotAnnounced(of: machine) } }
+                .help("Keep the disk as it is now, to go back to")
+                .disabled(running || busy)
+        }
+        Button("Export…") { library.exportWithPanel(machine) }
+            .help("Save the machine as one file, which notvm on another Mac can open")
+            .disabled(running || busy)
+        Divider()
         Button("Show Disk in Finder") {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: machine.disk)])
+        }
+        .help("Show the machine’s disk file in the Finder")
+        if machine.sshCommand() != nil {
+            Button("Copy ssh Command") { library.copySSHCommand(of: machine) }
+                .help("Copy the command that signs in to the machine over ssh")
         }
         ReportMachineButton(library: library, machine: machine.id)
         Divider()
         Button("Remove…", role: .destructive) { library.removing = machine }
-            .disabled(running || library.busy.contains(machine.id))
+            .help("Take the machine off the list")
+            .disabled(running || busy)
     }
 }
 
