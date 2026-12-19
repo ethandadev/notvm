@@ -15,9 +15,14 @@ fi
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 ./build.sh
-# The compiler also writes down what the App Intents of the app are, for the metadata made below.
-APPINTENTS_FLAGS="-Xswiftc -emit-const-values -Xswiftc -Xfrontend -Xswiftc -const-gather-protocols-file -Xswiftc -Xfrontend -Xswiftc $ROOT/scripts/appintents-protocols.json"
-swift build -c release --package-path app $APPINTENTS_FLAGS
+# The compiler also writes down what the App Intents of the app are, for the metadata made below. Those flags are an
+# extra: if this compiler will not take them, the app is built without and only lacks the metadata.
+set -- -Xswiftc -emit-const-values -Xswiftc -Xfrontend -Xswiftc -const-gather-protocols-file -Xswiftc -Xfrontend -Xswiftc \
+    "$ROOT/scripts/appintents-protocols.json"
+if ! swift build -c release --package-path app "$@"; then
+    echo "warning: the build with the App Intents flags failed; building again without them" >&2
+    swift build -c release --package-path app
+fi
 # The program that runs macOS machines, also left beside notvm for running from the checkout.
 cp "$(swift build -c release --package-path app --show-bin-path)/notvm-mac" target/release/notvm-mac
 codesign --force --sign - --entitlements app/mac.entitlements target/release/notvm-mac
