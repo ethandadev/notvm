@@ -56,8 +56,6 @@ struct MachineHeader: View {
         // Behind the toolbar too, which has no title or background of its own on this page.
         .background { Glow(machine: machine).ignoresSafeArea(edges: .top) }
         .onAppear { if library.asked == .discardSavedState { discarding = true } }
-        // The page notes each start it sees, for the machine's "last started".
-        .onChange(of: running) { _, now in if now { library.markStarted(machine.id) } }
         .confirmationDialog("Discard the saved state of “\(machine.name)”?", isPresented: $discarding) {
             Button("Discard", role: .destructive) { library.discardSavedState(of: machine) }
         } message: {

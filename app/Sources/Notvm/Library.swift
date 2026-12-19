@@ -1317,6 +1317,7 @@ final class Library {
         inputs[id] = input
         running.insert(id)
         since[id] = .now
+        markStarted(id)
     }
 
     /// The process of a machine started here has ended: it is off.
