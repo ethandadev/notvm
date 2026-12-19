@@ -1,6 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "" : {
+
+    },
+    " " : {
+
+    },
     "%@ (not connected)" : {
 
     },
@@ -93,7 +99,20 @@
         }
       }
     },
+    "%@, %@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$@ · %3$@"
+          }
+        }
+      }
+    },
     "%@, already downloaded" : {
+
+    },
+    "%lld" : {
 
     },
     "%lld GB" : {
@@ -118,6 +137,9 @@
     "%lld cores" : {
 
     },
+    "%lld lines" : {
+
+    },
     "%lld min" : {
 
     },
@@ -127,6 +149,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "%lld of %lld done" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld done"
           }
         }
       }
@@ -226,6 +258,12 @@
     "A laptop with its screen off" : {
 
     },
+    "A macOS machine needs a restore file (.ipsw). Choose one, or pick macOS under Install to download it." : {
+
+    },
+    "A machine called “%@” already exists. You can still use the name." : {
+
+    },
     "A machine has not shut down. Look at its window, or use Force Stop." : {
 
     },
@@ -233,6 +271,12 @@
 
     },
     "A machine is running. Shut it down to install, or do it later." : {
+
+    },
+    "A machine that still has it as its installer will no longer find it. It can be downloaded again." : {
+
+    },
+    "A machine that throws away its changes cannot be suspended, so these do nothing for this one." : {
 
     },
     "A notification when the machine has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle." : {
@@ -245,6 +289,9 @@
 
     },
     "A picture of the machine’s screen" : {
+
+    },
+    "A point to go back to if something goes wrong. Needs the machine shut down." : {
 
     },
     "A port of this Mac, reachable from this Mac only, then leads to port 22 of the machine. The machine needs an SSH server running." : {
@@ -268,10 +315,10 @@
     "A template is not started. Use New Machine from Template to make copies; they take no extra room until they change." : {
 
     },
-    "A throwaway machine starts with an empty disk and a copy of this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Used as a disk instead, the file itself is written to." : {
+    "A throwaway machine starts with an empty disk and a copy of this image in its drive." : {
 
     },
-    "A throwaway machine starts with an empty disk and this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Your file is not changed." : {
+    "A throwaway machine starts with an empty disk and this image in its drive." : {
 
     },
     "A web page or another app asked notvm to %@. If you did not ask for that, choose Don’t Allow. To stop being asked, turn on “Allow links to control machines” in Settings." : {
@@ -286,6 +333,9 @@
     "Add a machine" : {
 
     },
+    "Add a tag" : {
+
+    },
     "Adds what notvm does to this machine’s log. Settings can turn it on for every machine." : {
 
     },
@@ -296,6 +346,9 @@
 
     },
     "After idle for" : {
+
+    },
+    "After no keyboard or mouse use for" : {
 
     },
     "All Machines" : {
@@ -349,6 +402,9 @@
     "Anything not saved inside the machine is lost. This cannot be undone." : {
 
     },
+    "Anything worth remembering about this machine" : {
+
+    },
     "Apple, actually" : {
 
     },
@@ -358,16 +414,22 @@
     "Arch Linux ARM" : {
 
     },
+    "Ask the machine to turn itself off" : {
+
+    },
     "Asking GitHub for the newest release. Nothing else is sent." : {
+
+    },
+    "Asks you to confirm first." : {
+
+    },
+    "At or below" : {
 
     },
     "BIOS" : {
 
     },
     "Back" : {
-
-    },
-    "Battery saver (efficiency cores on battery power)" : {
 
     },
     "Before a restore" : {
@@ -400,6 +462,9 @@
     "Bring an ARM64 Windows 11 image (.iso) and a licence of your own. The machine has what Windows 11 checks for." : {
 
     },
+    "Bring the machine’s window to the front" : {
+
+    },
     "Camera (the machine can see you)" : {
 
     },
@@ -422,6 +487,15 @@
 
     },
     "Capture the mouse (for games and old systems)" : {
+
+    },
+    "Change the machine’s name here in the list" : {
+
+    },
+    "Change the machine’s name in the sidebar" : {
+
+    },
+    "Change the usual in Settings…" : {
 
     },
     "Check Automatically" : {
@@ -457,19 +531,25 @@
     "Choose a File…" : {
 
     },
-    "Choose a macOS restore file (.ipsw), or pick macOS under Install to download it. The disk takes up space on the Mac only as the machine fills it." : {
+    "Choose a macOS restore file (.ipsw), or pick macOS under Install to download it." : {
 
     },
     "Choose a restore image (.ipsw) in the next window. It needs 64 GB of disk." : {
 
     },
-    "Choose an installer file (.iso) made for ARM computers. For Windows, download it from Microsoft first. The disk takes up space on the Mac only as the machine fills it." : {
+    "Choose an installer file (.iso) built for ARM." : {
+
+    },
+    "Choose where to save the film of the screen." : {
 
     },
     "Choose your language, press Confirm, then press the download button that appears. The file is several gigabytes." : {
 
     },
     "Choose…" : {
+
+    },
+    "Clear View" : {
 
     },
     "Close" : {
@@ -544,7 +624,16 @@
     "Copy Version Information" : {
 
     },
+    "Copy and share" : {
+
+    },
     "Copy ssh Command" : {
+
+    },
+    "Copy the command that signs in to the machine over ssh" : {
+
+    },
+    "Copy the disk’s path" : {
 
     },
     "Copy, in the machine (Command acts as Control)" : {
@@ -611,6 +700,9 @@
     "Could not save the list of machines: %@" : {
 
     },
+    "Could not save the log: %@" : {
+
+    },
     "Could not save the picture: %@" : {
 
     },
@@ -620,10 +712,16 @@
     "Create" : {
 
     },
+    "Create downloads it first, then opens the installer in the machine’s window, where you answer its questions." : {
+
+    },
     "Cube" : {
 
     },
     "Custom" : {
+
+    },
+    "Cut the machine’s power, which loses what it has not saved" : {
 
     },
     "Date and time" : {
@@ -641,10 +739,19 @@
     "Delete" : {
 
     },
+    "Delete Download" : {
+
+    },
+    "Delete Download…" : {
+
+    },
     "Delete snapshot %@" : {
 
     },
     "Delete the app’s own snapshots (%lld)…" : {
+
+    },
+    "Delete the download of “%@”?" : {
 
     },
     "Delete the snapshot “%@”?" : {
@@ -654,6 +761,9 @@
 
     },
     "Delete this snapshot" : {
+
+    },
+    "Delete…" : {
 
     },
     "Deleting snapshots…" : {
@@ -680,6 +790,9 @@
     "Discard Saved State…" : {
 
     },
+    "Discard changes when it shuts down" : {
+
+    },
     "Discard the saved state of “%@”?" : {
 
     },
@@ -692,6 +805,9 @@
     "Disk" : {
 
     },
+    "Disk behaviour" : {
+
+    },
     "Disk model" : {
 
     },
@@ -702,6 +818,9 @@
 
     },
     "Disk usage" : {
+
+    },
+    "Dismiss" : {
 
     },
     "Display" : {
@@ -725,9 +844,6 @@
     "Down Arrow" : {
 
     },
-    "Download" : {
-
-    },
     "Download and Install" : {
 
     },
@@ -737,10 +853,13 @@
     "Download limit" : {
 
     },
-    "Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once." : {
+    "Downloaded file" : {
 
     },
-    "Downloaded from each installer’s own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions." : {
+    "Downloaded file of %@" : {
+
+    },
+    "Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once." : {
 
     },
     "Downloading %@" : {
@@ -758,6 +877,9 @@
     "Drop files on the machine’s window to send them. Put files in its “To Mac” folder to get them in Downloads." : {
 
     },
+    "Drop to send to the machine" : {
+
+    },
     "Drops what the machine sends to time servers (NTP, NTS and the like), which would set its clock right. A website’s answer can still tell it the date, so turn time sync off inside the machine too." : {
 
     },
@@ -765,6 +887,9 @@
 
     },
     "Duplicate %@" : {
+
+    },
+    "Duplicate the machine" : {
 
     },
     "Duplicating…" : {
@@ -803,6 +928,9 @@
     "Escape" : {
 
     },
+    "Every choice in Settings goes back to its usual value. Opening at login and the update checks stay as they are. Your machines, snapshots and downloads are not changed." : {
+
+    },
     "Every day" : {
 
     },
@@ -819,6 +947,12 @@
 
     },
     "Experiments" : {
+
+    },
+    "Export the machine as a file" : {
+
+    },
+    "Exported “%@”" : {
 
     },
     "Exporting…" : {
@@ -839,6 +973,18 @@
     "Filled in on GitHub" : {
 
     },
+    "Film the machine’s screen" : {
+
+    },
+    "Filter" : {
+
+    },
+    "Filter installers" : {
+
+    },
+    "Finds the newest version and how large it is. Nothing is downloaded yet." : {
+
+    },
     "Firmware that comes with notvm" : {
 
     },
@@ -846,6 +992,9 @@
 
     },
     "Flame" : {
+
+    },
+    "Follow new messages" : {
 
     },
     "For developers" : {
@@ -878,6 +1027,9 @@
     "Framework" : {
 
     },
+    "Freeze the machine where it is, or let it go on" : {
+
+    },
     "From my own image" : {
 
     },
@@ -905,16 +1057,23 @@
     "General" : {
 
     },
-    "Get %@" : {
-
-    },
     "Get an Installer" : {
 
+    },
+    "Gets %lld cores and %lld GB of memory." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Gets %1$lld cores and %2$lld GB of memory."
+          }
+        }
+      }
     },
     "Getting Windows 11 for ARM" : {
 
     },
-    "Get…" : {
+    "Getting started" : {
 
     },
     "GitHub answered with error %lld." : {
@@ -932,19 +1091,25 @@
     "Give notvm the .iso: choose it in the new machine, or drop it on the notvm window." : {
 
     },
+    "Give the machine a name." : {
+
+    },
     "Give unused memory back to the Mac (Linux)" : {
 
     },
     "Gives the machine a network of its own and a USB network card, in place of the ones every notvm machine shares. Machines made now already have hardware numbers of their own; turning this on for an older one changes them, and an installed Windows may ask to be activated again. Tried only as far as Windows Setup." : {
 
     },
+    "Go back to this snapshot" : {
+
+    },
     "Go back to “%@”?" : {
 
     },
-    "Go to %@" : {
+    "Go on from where the machine was suspended" : {
 
     },
-    "Graphics adapter (needed for a desktop)" : {
+    "Go to %@" : {
 
     },
     "Graphite" : {
@@ -974,7 +1139,16 @@
     "Help ▸ Welcome to notvm brings this back." : {
 
     },
+    "Hide Checklist" : {
+
+    },
     "Hide that it is a virtual machine" : {
+
+    },
+    "Hides it for this machine. It also goes by itself once every step is done." : {
+
+    },
+    "Hides what has been printed so far. The log file keeps it." : {
 
     },
     "Hold two of Control, Option and Command with another key." : {
@@ -987,6 +1161,9 @@
 
     },
     "How to Get Windows 11…" : {
+
+    },
+    "Identity" : {
 
     },
     "If it keeps happening, turn on Debug log on the machine’s Advanced tab and make it happen again first." : {
@@ -1031,6 +1208,12 @@
     "Install and Relaunch" : {
 
     },
+    "Install the system" : {
+
+    },
+    "Installer" : {
+
+    },
     "Installer image" : {
 
     },
@@ -1046,7 +1229,13 @@
     "Issues are public. Look through the files first; delete any you would rather not send." : {
 
     },
+    "It can use the network. When it powers off, it is deleted with everything done in it." : {
+
+    },
     "It is a template. Make a new machine from it, or turn off “Use as a template” to change it." : {
+
+    },
+    "It is already downloaded, so Create starts the installer in the machine’s window, where you answer its questions." : {
 
     },
     "It is already running." : {
@@ -1116,7 +1305,16 @@
     "Keep the clock at that moment" : {
 
     },
+    "Keep the disk as it is now, to go back to" : {
+
+    },
     "Keep the latest" : {
+
+    },
+    "Keeping the Mac awake lets a long job finish. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts." : {
+
+    },
+    "Keeps the view at the newest message. Off, it stays where you scrolled to." : {
 
     },
     "Keyboard" : {
@@ -1137,6 +1335,9 @@
     "Last checked %@" : {
 
     },
+    "Last restored from this snapshot" : {
+
+    },
     "Last screen of %@" : {
 
     },
@@ -1149,6 +1350,9 @@
     "Leave Running" : {
 
     },
+    "Leave it empty to use the suggested name." : {
+
+    },
     "Leaves out the devices that say they are virtual: memory give-back and direct folder mounting. The screen becomes a USB display adapter, and the shared folder stays reachable over the network. With 3D acceleration on, the machine keeps its virtio graphics adapter instead: it is the one thing a guest can still see is virtual." : {
 
     },
@@ -1156,6 +1360,9 @@
 
     },
     "Left out while changes are thrown away." : {
+
+    },
+    "Links" : {
 
     },
     "Links that start, pause or shut down a machine, from a web page or `notvm run`, are otherwise asked about." : {
@@ -1167,19 +1374,43 @@
     "Linux and Windows on your Mac, in a machine that tries not to look like one." : {
 
     },
+    "Linux and others" : {
+
+    },
     "Linux machine" : {
 
     },
     "Linux, in a terminal" : {
 
     },
-    "Look Again" : {
+    "List" : {
+
+    },
+    "Look Up" : {
+
+    },
+    "Look up %@" : {
+
+    },
+    "Look up the installer first." : {
 
     },
     "Looking for a disk to start from…" : {
 
     },
     "Looking for networks…" : {
+
+    },
+    "Looking one up finds the newest version and its size, and downloads nothing. Downloads come from each installer’s own website and are checked for damage. notvm then makes a machine and opens the installer, where you answer its questions." : {
+
+    },
+    "Looking up the newest installer…" : {
+
+    },
+    "Looks only at the Mac’s idle time and battery, about every half minute while notvm is open, and never within two minutes of the machine starting. Its work is kept, as with Suspend." : {
+
+    },
+    "Low priority and efficiency cores slow the machine down in return for leaving the Mac’s fast cores to your other apps." : {
 
     },
     "MAC address" : {
@@ -1192,9 +1423,6 @@
 
     },
     "Mac Connections…" : {
-
-    },
-    "Mac cores to run on" : {
 
     },
     "Machine" : {
@@ -1215,10 +1443,16 @@
     "Machines are running. Shut them down to install, or do it later." : {
 
     },
+    "Machines set to start when notvm opens then start with the Mac." : {
+
+    },
     "Made to try an image: deleted, disk and all, when it powers off. Turning this off keeps the machine, but not what was done before its next start." : {
 
     },
     "Made up" : {
+
+    },
+    "Made “%@”" : {
 
     },
     "Make Report" : {
@@ -1245,6 +1479,9 @@
     "Make a macOS Machine" : {
 
     },
+    "Make a machine of your own from this template" : {
+
+    },
     "Make a new 64 GB second disk" : {
 
     },
@@ -1258,6 +1495,9 @@
 
     },
     "Make an Ubuntu Machine" : {
+
+    },
+    "Make another machine with a copy of this one’s disk" : {
 
     },
     "Make it feel at home." : {
@@ -1323,9 +1563,6 @@
     "Name" : {
 
     },
-    "Name (optional)" : {
-
-    },
     "Network" : {
 
     },
@@ -1356,6 +1593,9 @@
     "New machine from %@" : {
 
     },
+    "New messages appear here. The log keeps everything." : {
+
+    },
     "Newest macOS" : {
 
     },
@@ -1371,7 +1611,13 @@
     "No filter is perfect, and what the system inside printed can name anything. Look through the report before you share it." : {
 
     },
+    "No installer matches “%@”." : {
+
+    },
     "No machine is called \"%@\"." : {
+
+    },
+    "No machines match “%@”" : {
 
     },
     "No matches" : {
@@ -1395,16 +1641,28 @@
     "Not checked yet" : {
 
     },
+    "Not done" : {
+
+    },
     "Notes" : {
 
     },
     "Nothing Yet" : {
 
     },
+    "Nothing here changes what is inside the machine." : {
+
+    },
     "Nothing is taken out of the picture of the screen." : {
 
     },
     "OK" : {
+
+    },
+    "Off" : {
+
+    },
+    "Off, everything done in the machine is kept on its disk." : {
 
     },
     "Offer this Mac’s printers" : {
@@ -1437,6 +1695,9 @@
     "Open Release Page" : {
 
     },
+    "Open Snapshots" : {
+
+    },
     "Open System Settings…" : {
 
     },
@@ -1462,6 +1723,9 @@
 
     },
     "Option" : {
+
+    },
+    "Optional. Forwards a port of this Mac to the machine, so that you can sign in from Terminal." : {
 
     },
     "Orange" : {
@@ -1551,6 +1815,9 @@
     "Put the Disguise Back On" : {
 
     },
+    "Puts every choice in Settings back as it was when notvm was new. Your machines, snapshots and downloads are not changed." : {
+
+    },
     "Quit Anyway" : {
 
     },
@@ -1567,6 +1834,18 @@
 
     },
     "Ready when" : {
+
+    },
+    "Record the Screen with Sound…" : {
+
+    },
+    "Record the Screen…" : {
+
+    },
+    "Record the screen" : {
+
+    },
+    "Recording %@" : {
 
     },
     "Recording, press keys" : {
@@ -1599,13 +1878,25 @@
     "Remove and Move Disk to Trash" : {
 
     },
+    "Remove the tag %@" : {
+
+    },
     "Remove “%@” from the list?" : {
+
+    },
+    "Removed “%@” from the list" : {
 
     },
     "Remove…" : {
 
     },
+    "Rename" : {
+
+    },
     "Rename graphics card" : {
+
+    },
+    "Rename the machine" : {
 
     },
     "Replacing notvm in %@ would need an administrator’s password, which notvm does not ask for. The release page has the latest version." : {
@@ -1639,6 +1930,15 @@
         }
       }
     },
+    "Reset All Settings" : {
+
+    },
+    "Reset All Settings…" : {
+
+    },
+    "Reset all settings?" : {
+
+    },
     "Resolution" : {
 
     },
@@ -1669,7 +1969,7 @@
     "Right Arrow" : {
 
     },
-    "Run quietly (slower, leaves the Mac responsive)" : {
+    "Run at low priority (slower, keeps the Mac responsive)" : {
 
     },
     "Running" : {
@@ -1697,13 +1997,22 @@
     "Safe" : {
 
     },
+    "Save Log As…" : {
+
+    },
     "Save Report…" : {
 
     },
     "Save Screenshot…" : {
 
     },
+    "Save a screenshot of the machine" : {
+
+    },
     "Save the machine as it is and stop it" : {
+
+    },
+    "Save the machine as it is and stop it, to go on from there next time" : {
 
     },
     "Save the machine as one file, which notvm on another Mac can open" : {
@@ -1719,6 +2028,12 @@
 
     },
     "Search actions and machines" : {
+
+    },
+    "Search machines" : {
+
+    },
+    "Search the machines in the sidebar" : {
 
     },
     "Second disk" : {
@@ -1754,6 +2069,9 @@
     "Set Up SSH…" : {
 
     },
+    "Set up SSH" : {
+
+    },
     "Set up SSH to “%@”?" : {
 
     },
@@ -1772,7 +2090,13 @@
     "Shift" : {
 
     },
+    "Show" : {
+
+    },
     "Show %@’s Window" : {
+
+    },
+    "Show All" : {
 
     },
     "Show Capture" : {
@@ -1814,16 +2138,37 @@
     "Show network names" : {
 
     },
+    "Show snapshots as" : {
+
+    },
     "Show the Welcome Again" : {
 
     },
+    "Show the disk in Finder" : {
+
+    },
+    "Show the downloaded file, or delete it to free its room" : {
+
+    },
+    "Show the machine’s disk file in the Finder" : {
+
+    },
+    "Show the machine’s disk in Finder" : {
+
+    },
     "Show the machine’s window" : {
+
+    },
+    "Show the screen larger" : {
 
     },
     "Show the window of %@" : {
 
     },
     "Show what’s underneath" : {
+
+    },
+    "Shows it larger" : {
 
     },
     "Shut Down" : {
@@ -1856,6 +2201,12 @@
     "Shut the machine down" : {
 
     },
+    "Shut the machine down first." : {
+
+    },
+    "Size" : {
+
+    },
     "Skip" : {
 
     },
@@ -1863,6 +2214,9 @@
 
     },
     "Snapshot machines that are off" : {
+
+    },
+    "Snapshot taken of “%@”" : {
 
     },
     "Snapshots" : {
@@ -1913,6 +2267,12 @@
     "Start or resume the machine" : {
 
     },
+    "Start or resume the machine selected in the sidebar" : {
+
+    },
+    "Start the machine and follow its installer. This ticks once its disk holds a system." : {
+
+    },
     "Start the machine, then run the command the Console tab shows." : {
 
     },
@@ -1925,6 +2285,12 @@
     "Started from" : {
 
     },
+    "Startup" : {
+
+    },
+    "Startup and idle" : {
+
+    },
     "Step %lld of %lld" : {
       "localizations" : {
         "en" : {
@@ -1935,10 +2301,22 @@
         }
       }
     },
+    "Stop" : {
+
+    },
+    "Stop Recording the Screen" : {
+
+    },
     "Stop Sharing" : {
 
     },
+    "Stop filming the screen and show the film in the Finder" : {
+
+    },
     "Stopped" : {
+
+    },
+    "Storage and access" : {
 
     },
     "Summary" : {
@@ -1957,6 +2335,12 @@
 
     },
     "Suspend the machine" : {
+
+    },
+    "Suspend when the battery is low" : {
+
+    },
+    "Suspend when this Mac is idle" : {
 
     },
     "Suspended" : {
@@ -2002,10 +2386,22 @@
     "Tab" : {
 
     },
+    "Tags" : {
+
+    },
     "Take Snapshot" : {
 
     },
+    "Take a first snapshot" : {
+
+    },
     "Take a snapshot before restoring one or making a disk bigger" : {
+
+    },
+    "Take a snapshot of the machine" : {
+
+    },
+    "Take the machine off the list" : {
 
     },
     "Taking a snapshot first…" : {
@@ -2026,6 +2422,9 @@
     "Tell me when it goes quiet" : {
 
     },
+    "Template" : {
+
+    },
     "Template · %@ · %lld cores · %lld GB" : {
       "localizations" : {
         "en" : {
@@ -2037,6 +2436,9 @@
       }
     },
     "Terminal" : {
+
+    },
+    "That file name cannot be used for a film." : {
 
     },
     "The Arch Linux ARM installer is made by Archboot, a community project, not by the Arch Linux ARM team." : {
@@ -2057,6 +2459,9 @@
     "The debug log adds what notvm does to each machine’s log, from its next start. Nothing is sent anywhere." : {
 
     },
+    "The disk file is missing. Move it back, or remove this machine." : {
+
+    },
     "The disk image could not be opened. %@" : {
 
     },
@@ -2064,6 +2469,9 @@
 
     },
     "The disk image stays where it is." : {
+
+    },
+    "The disk takes up space on the Mac only as the machine fills it." : {
 
     },
     "The distributor’s two lists of checksums do not agree about %@, so it was not downloaded." : {
@@ -2108,7 +2516,13 @@
     "The image is no longer where it was. Try the distribution’s own page." : {
 
     },
-    "The installer opens in the machine’s window, where you answer its questions." : {
+    "The installer could not be looked up. Try again above." : {
+
+    },
+    "The laptop that new Linux and Windows machines say they are." : {
+
+    },
+    "The last snapshot is %lld days old." : {
 
     },
     "The list of machines at %@ is damaged and could not be moved aside: %@ Changes will not be saved." : {
@@ -2141,6 +2555,16 @@
     },
     "The machine takes the device over while it runs: a security key, a serial adapter, or a Bluetooth or Wi-Fi stick plugged into the Mac. The Mac’s own Wi-Fi and Bluetooth cannot be handed over. macOS keeps some devices for itself." : {
 
+    },
+    "The machine’s disk is almost full: %@ of %@. You can make it bigger on the General tab." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The machine’s disk is almost full: %1$@ of %2$@. You can make it bigger on the General tab."
+          }
+        }
+      }
     },
     "The machine’s hardware clock starts at a date of your choosing each time the machine starts, rather than now. A suspended machine carries on with the clock it had." : {
 
@@ -2199,6 +2623,9 @@
     "ThinkPad X1 Carbon" : {
 
     },
+    "This Mac has only %@ free. A machine’s disk grows as it is used, so it could run out of room." : {
+
+    },
     "This cannot be undone." : {
 
     },
@@ -2211,7 +2638,13 @@
     "This disk is kept on top of another image, which would be left behind. Duplicate the machine with “notvm img convert” first." : {
 
     },
-    "This is a disk from another program. The machine gets a copy of it as its disk, at least as large as chosen above, and your file is not changed." : {
+    "This frees %@. A machine that still has it as its installer will no longer find it. It can be downloaded again." : {
+
+    },
+    "This installer is already downloading. Get an Installer shows how far it is." : {
+
+    },
+    "This is a disk from another program. The machine gets a copy of it, at least as large as the size above, and your file is not changed." : {
 
     },
     "This is for the Linux and Windows machines you make. A macOS machine stays a Mac." : {
@@ -2229,10 +2662,10 @@
     "Three Quarters of This Display" : {
 
     },
-    "Throw away changes at power off" : {
+    "Thrown away" : {
 
     },
-    "Thrown away" : {
+    "Timeline" : {
 
     },
     "Tiny and quick. It starts at a command line." : {
@@ -2271,6 +2704,12 @@
     "Trying %@" : {
 
     },
+    "Turn on “Share the clipboard and files” on its General tab, start it and run the command shown there inside it." : {
+
+    },
+    "Turn the machine on" : {
+
+    },
     "Type Clipboard into Machine" : {
 
     },
@@ -2298,6 +2737,9 @@
     "Unchanged" : {
 
     },
+    "Undo" : {
+
+    },
     "Up Arrow" : {
 
     },
@@ -2319,7 +2761,16 @@
     "Use as a template" : {
 
     },
+    "Use efficiency cores while the Mac is on battery" : {
+
+    },
+    "Use the Usual Numbers" : {
+
+    },
     "Use the space beside the notch" : {
+
+    },
+    "Used as a disk instead, the file itself is written to." : {
 
     },
     "Uses this Mac’s connection, shown as Ethernet. Wi-Fi and Bluetooth are the Mac’s to manage." : {
@@ -2328,7 +2779,16 @@
     "Versions and facts about this Mac are always included. Your home folder, names, this Mac’s serial number, real network addresses, Wi-Fi names and email addresses are taken out. Nothing is sent." : {
 
     },
+    "View Cleared" : {
+
+    },
+    "Virtual graphics card (needed for a desktop)" : {
+
+    },
     "Vulkan (experimental, Linux)" : {
+
+    },
+    "Wait until the machine’s disk is free." : {
 
     },
     "Watch the Film" : {
@@ -2337,7 +2797,13 @@
     "Web" : {
 
     },
+    "Welcome" : {
+
+    },
     "Welcome to notvm" : {
+
+    },
+    "What a new machine gets. The New Machine sheet can change it for one machine, and a machine’s own page can change it later." : {
 
     },
     "What happened" : {
@@ -2367,7 +2833,16 @@
     "When its window is out of sight" : {
 
     },
+    "Where the machine was last restored from" : {
+
+    },
+    "Which of the Mac’s cores to use" : {
+
+    },
     "While it is on, anything in the machine can read what you copy on this Mac and add files to Downloads." : {
+
+    },
+    "While machines run" : {
 
     },
     "Wi-Fi" : {
@@ -2416,6 +2891,12 @@
 
     },
     "You have notvm %@." : {
+
+    },
+    "Your file is not changed." : {
+
+    },
+    "Your own labels for the machine, such as work or testing. Press Return or type a comma to add one." : {
 
     },
     "Zenbook" : {
@@ -2531,6 +3012,9 @@
 
     },
     "·" : {
+
+    },
+    "“%@” cannot take files yet" : {
 
     },
     "“%@” could not do that" : {
