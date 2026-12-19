@@ -4,6 +4,8 @@ import SwiftUI
 struct ScreenPreview: View {
     @Environment(Library.self) private var library
     let machine: Machine
+    /// What to say on the picture of a machine that is not running, as a label and not only a dimmer picture.
+    var badge: MachineState?
     /// What a click does while the machine is off. Without it, the picture is only a picture then.
     var open: (() -> Void)?
 
@@ -49,6 +51,14 @@ struct ScreenPreview: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .glassEffect()
+            } else if let badge, !running, badge != .running, badge != .paused {
+                Label(badge.title, systemImage: badge == .suspended ? "moon.zzz.fill" : "power")
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .glassEffect()
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
         .aspectRatio(CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
@@ -62,6 +72,8 @@ struct ScreenPreview: View {
 struct UsageLine: View {
     @Environment(Library.self) private var library
     let machine: Machine
+    /// Whether a small line of the last half minute goes at the end.
+    var sparkline = false
 
     var body: some View {
         if let usage = library.usage[machine.id] {
@@ -73,6 +85,7 @@ struct UsageLine: View {
                     Label { Text(since, style: .timer) } icon: { Image(systemName: "clock") }
                 }
                 Spacer()
+                if sparkline { UsageSparkline(machine: machine) }
             }
             .font(.callout.monospacedDigit())
             .foregroundStyle(.secondary)
@@ -83,6 +96,18 @@ struct UsageLine: View {
 /// Every machine at a glance.
 struct OverviewView: View {
     @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("overviewSort") private var sort = OverviewSort.library
+    @AppStorage("overviewGroupByState") private var grouped = false
+    /// What is typed in the search field of the overview.
+    @State private var query = ""
+
+    private var filtering: Bool { !LibraryFilter.words(query).isEmpty }
+
+    private func state(of machine: Machine) -> MachineState {
+        MachineState(running: library.running.contains(machine.id), paused: library.statuses[machine.id]?.paused == true,
+                     suspended: library.isSuspended(machine), template: machine.template == true)
+    }
 
     var body: some View {
         Group {
@@ -93,28 +118,82 @@ struct OverviewView: View {
             }
         }
         .navigationTitle("All Machines")
-    }
-
-    private var grid: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 18)], spacing: 18) {
-                ForEach(Array(library.machines.enumerated()), id: \.element.id) { order, machine in
-                    card(machine)
-                        .tilts(by: 5, lift: 1.015, corner: 16, casts: false)
-                        .arrives(order)
+        .toolbar {
+            if !library.machines.isEmpty {
+                ToolbarItem {
+                    Menu("Sort and group", systemImage: "arrow.up.arrow.down") {
+                        Picker("Sort by", selection: $sort) {
+                            ForEach(OverviewSort.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                        Divider()
+                        Toggle("Group by state", isOn: $grouped)
+                    }
+                    .help("Change the order of the machines here")
                 }
             }
-            .padding(20)
         }
     }
 
-    private func card(_ machine: Machine) -> some View {
-        let running = library.running.contains(machine.id)
-        let template = machine.template == true
-        let suspended = library.isSuspended(machine)
-        let busy = library.busy.contains(machine.id)
-        return VStack(alignment: .leading, spacing: 8) {
-            ScreenPreview(machine: machine) { library.page = .machine(machine.id) }
+    private var grid: some View {
+        let found = OverviewOrder.filter(library.machines, query: query, state: state(of:))
+        let groups = OverviewOrder.arrange(found, by: sort, grouped: grouped, state: state(of:))
+        return ScrollView {
+            if found.isEmpty {
+                ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .padding(.top, 60)
+            } else {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(groups) { group in
+                        if let state = group.state {
+                            HStack {
+                                Text(state.title)
+                                Spacer()
+                                Text("\(group.machines.count)").monospacedDigit()
+                            }
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(.isHeader)
+                        }
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 18)], spacing: 18) {
+                            ForEach(Array(group.machines.enumerated()), id: \.element.id) { order, machine in
+                                OverviewCard(machine: machine, state: state(of: machine))
+                                    .tilts(by: 5, lift: 1.015, corner: 16, casts: false)
+                                    .arrives(order)
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+            }
+        }
+        .searchable(text: $query, prompt: "Search machines")
+        .animation(reduceMotion ? nil : .flow, value: groups.flatMap { $0.machines.map(\.id) })
+        // The focus stays in the field, so VoiceOver is told what the search left.
+        .onChange(of: found.count) { _, count in
+            guard filtering else { return }
+            AccessibilityNotification.Announcement(String(localized: "Showing \(count) of \(library.machines.count)")).post()
+        }
+    }
+}
+
+/// One machine of the overview: its screen, what it is doing, and what can be done to it.
+private struct OverviewCard: View {
+    @Environment(Library.self) private var library
+    let machine: Machine
+    let state: MachineState
+    /// What the machine's disk takes on the Mac, once known.
+    @State private var used: Int64?
+
+    private var running: Bool { library.running.contains(machine.id) }
+    private var template: Bool { machine.template == true }
+    private var suspended: Bool { library.isSuspended(machine) }
+    private var busy: Bool { library.busy.contains(machine.id) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ScreenPreview(machine: machine, badge: state) { library.page = .machine(machine.id) }
                 .aspectRatio(16 / 10, contentMode: .fit)
             HStack {
                 if machine.accentColour != nil || machine.glyph != nil {
@@ -126,48 +205,111 @@ struct OverviewView: View {
                     .buttonStyle(.plain)
                     .font(.headline)
                     .lineLimit(1)
-                Spacer()
-                if running {
-                    Button("Shut down \(machine.name)", systemImage: "power") { library.shutDown(machine.id) }
-                        .labelStyle(.iconOnly)
-                        .help("Shut down")
-                } else if template {
-                    Button("New machine from \(machine.name)", systemImage: "plus.square.on.square") {
-                        Task { await library.duplicateAnnounced(machine) }
-                    }
-                    .labelStyle(.iconOnly)
-                    .help("New Machine from Template")
-                    .disabled(busy)
-                } else {
-                    Button(suspended ? "Resume \(machine.name)" : "Start \(machine.name)", systemImage: "play.fill") {
-                        library.start(machine)
-                    }
-                    .labelStyle(.iconOnly)
-                    .help(suspended ? "Resume" : "Start")
-                    .disabled(busy)
+                if machine.pinned == true {
+                    Image(systemName: "pin.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .help("Pinned")
+                        .accessibilityLabel("Pinned")
                 }
+                Spacer()
+                action
             }
             if running, library.usage[machine.id] != nil {
-                UsageLine(machine: machine)
+                UsageLine(machine: machine, sparkline: true)
             } else {
-                summary(of: machine, running: running, template: template, suspended: suspended)
+                summary
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            if let footnote {
+                Text(footnote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            if let tags = machine.tags, !tags.isEmpty {
+                TagChips(tags: tags)
+            }
         }
         .padding(12)
         .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .contextMenu { MachineMenu(machine: machine) }
+        .task(id: machine.disk) { used = DiskSpace(machine.disk)?.used }
+        // A machine that starts or stops has written to its disk.
+        .onChange(of: running) { used = DiskSpace(machine.disk)?.used }
+    }
+
+    @ViewBuilder private var action: some View {
+        if running {
+            Button("Shut down \(machine.name)", systemImage: "power") { library.shutDown(machine.id) }
+                .labelStyle(.iconOnly)
+                .help("Shut down")
+        } else if template {
+            Button("New machine from \(machine.name)", systemImage: "plus.square.on.square") {
+                Task { await library.duplicateAnnounced(machine) }
+            }
+            .labelStyle(.iconOnly)
+            .help("New Machine from Template")
+            .disabled(busy)
+        } else {
+            Button(suspended ? "Resume \(machine.name)" : "Start \(machine.name)", systemImage: "play.fill") {
+                library.start(machine)
+            }
+            .labelStyle(.iconOnly)
+            .help(suspended ? "Resume" : "Start")
+            .disabled(busy)
+        }
     }
 
     /// What a machine is, and what state it is in when that is not plain from its buttons.
-    private func summary(of machine: Machine, running: Bool, template: Bool, suspended: Bool) -> Text {
+    private var summary: Text {
         let (system, cpus, memory) = (machine.system.rawValue, machine.cpus, machine.memoryGB)
         // A macOS machine says nothing of its use, so it is only said to be running.
         if running { return Text("Running · \(system) · \(cpus) cores · \(memory) GB") }
         if template { return Text("Template · \(system) · \(cpus) cores · \(memory) GB") }
         if suspended { return Text("Suspended · \(system) · \(cpus) cores · \(memory) GB") }
         return Text("\(system) · \(cpus) cores · \(memory) GB")
+    }
+
+    /// When the machine was last used, and what its disk takes.
+    private var footnote: String? {
+        let taken = used.map { DiskSpace.format($0) }
+        let last = machine.lastStarted.flatMap { date -> String? in
+            guard !running else { return nil }
+            return String(localized: "Last used \(date.formatted(.relative(presentation: .named)))")
+        }
+        switch (last, taken) {
+        case let (last?, taken?): return String(localized: "\(last) · \(taken) on disk")
+        case let (last?, nil): return last
+        case let (nil, taken?): return String(localized: "\(taken) on disk")
+        default: return nil
+        }
+    }
+}
+
+/// A machine's tags, as small chips.
+private struct TagChips: View {
+    let tags: [String]
+    private let most = 3
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(tags.prefix(most), id: \.self) { chip(Text($0)) }
+            if tags.count > most { chip(Text("+\(tags.count - most)")) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Tags: \(tags.joined(separator: ", "))")
+    }
+
+    private func chip(_ text: Text) -> some View {
+        text
+            .font(.caption2)
+            .lineLimit(1)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(.quaternary, in: .capsule)
     }
 }
 
