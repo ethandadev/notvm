@@ -1,6 +1,6 @@
 # Apps and games in a Linux guest
 
-Tried on 2026-12-18 with notvm 0.8.0 (this checkout, `./build.sh`, `NOTVM_BIN=target/release/notvm`) and
+Tried on 2026-12-18 (and the games, Godot and Wine on 2026-12-19) with notvm 0.8.0 and 0.9.0 (this checkout, `./build.sh`, `NOTVM_BIN=target/release/notvm`) and
 virglrenderer 1.3.0 built by `scripts/build-virgl.sh` with the patches in `patches/virglrenderer` (0012 is new, see
 below). Guest: the Debian 13 lab machine ([lab-vm.md](lab-vm.md)), arm64, kernel 6.12.121, Mesa 25.0.7 for OpenGL and
 26.1.6 (backports) for Vulkan. Host: M3 Max, macOS 26. The guest ran headless, with no window on the Mac.
@@ -30,14 +30,24 @@ Vulkan). **Works**: did what was asked. **Issue**: worked, with the problem desc
 | x86_64 programs (box64) | 0.3.4 | any | issue | `notvm guest x86-setup --yes`: 19 s. Debian's amd64 `hello` and ripgrep run (80 ms for a search of /usr/share/doc); amd64 xz runs at about half native speed with `BOX64_EMULATED_LIBS=liblzma.so.5`, aborts without; amd64 jq does not start (box64's libm lacks symbols). See [x86-programs.md](x86-programs.md) |
 | Firefox ESR | 153.9 | any / `--vulkan` | works | `--headless --screenshot` of https://www.debian.org/: 7.9 s, a correct page. On the guest's display (`--kiosk`), a WebGL 2 page draws |
 | Chromium | 156 | any | works | `--headless --screenshot` of the same page at 1280x800: 12.9 s. Logs D-Bus errors (no session bus over ssh), harmless |
-| Blender | 4.3.2 | `--vulkan` | issue | `blender -b` (no display) loads the default scene and runs Python: 1.4 s. Its window cannot start: it needs OpenGL 4.3, and the guest has 4.1 (macOS's OpenGL stops at 4.1); `--gpu-backend vulkan` refuses Venus because KosmicKrisp has no geometry shaders. Cycles and EEVEE renders were not run (see below) |
+| Blender | 4.3.2 | `--vulkan` | issue | Opens and works with the guest's software OpenGL: `LIBGL_ALWAYS_SOFTWARE=1 blender` (llvmpipe, OpenGL 4.5, slow viewport). On the GPU it cannot: Blender 4 needs OpenGL 4.3 with storage buffers, and macOS's OpenGL 4.1 has none (`MESA_GL_VERSION_OVERRIDE=4.3` gets past the version check, then Blender quits: "0 SSBO binding locations"); its Vulkan backend refuses Venus, which has no geometry shaders. `blender -b` (no display) runs: 1.4 s |
 | glmark2 | 2023.01 | `--vulkan` | works | build, texture, phong and refract scenes off screen, 3 s each: score 1395 (1431 before patch 0012) |
 | vkcube | 1.4.304 | `--vulkan` | works | 600 frames on Venus ("Virtio-GPU Venus (Apple M3 Max)") |
 | vkmark | 2025.01 | `--vulkan` | works | the whole suite at 1280x720 scored 346, run while `apt` was busy in the guest; benchmarks.md has 947 on an idle machine |
 | SuperTuxKart | 1.4 | `--vulkan` | works | the lighthouse profile run: 118 FPS (30 s, 4 vCPUs) and 114 FPS (10 s, 2 vCPUs); it renders through OpenGL ES 3.0 |
 | 0 A.D. | 0.27.0 | `--vulkan` | works | the recorded replay with its Vulkan renderer (`scripts/bench/game-bench.sh vulkan 0ad-vk 1`, 4 vCPUs): 57.5 FPS |
 | OpenArena | 0.8.8 | `--vulkan` | works (started only) | starts in a window on an OpenGL 4.1 core context and draws its intro; not played |
-| Luanti | 5.10 | | not tried | installed, not run |
+| Luanti | 5.10 | `--vulkan` | works (started only) | main menu on OpenGL 4.1 (virgl); 17 FPS without focus, which is Luanti's own `fps_max_unfocused` cap |
+| Godot | 4.8 | `--vulkan` | works | the whole workflow, see below: Forward+ 80 FPS and Mobile 104 FPS on Venus, Compatibility 76 FPS on virgl |
+| Warzone 2100 | 4.5.5 | `--vulkan` | works (started only) | `/usr/games/warzone2100.real --gfxbackend=vulkan`: its 3D menu on "Vulkan 1.4.334 (Virtio-GPU Venus)", about 180 FPS. Debian's `warzone2100` wrapper runs it in bwrap, where it falls back to OpenGL, and fails outright when `XAUTHORITY` is unset (not notvm's) |
+| SuperTux | 0.6.3 | `--vulkan` | works (started only) | menu on virgl. Was black until notvm allowed more than 4096 GPU resources at once (see below) |
+| Neverball | 1.6 | `--vulkan` | works (started only) | menu on OpenGL 4.1 (virgl) |
+| Extreme Tux Racer | 0.8.4 | `--vulkan` | works (started only) | player selection screen on virgl |
+| X-Moto | 0.6.3 | `--vulkan` | works (started only) | profile screen on virgl |
+| Hedgewars | 1.0.2 | `--vulkan` | works (started only) | its menu (Qt) |
+| OpenTTD | 14.1 | `--vulkan` | works (started only) | starts and offers to download its free graphics set (not installed with `--no-install-recommends`) |
+| vkcube | 1.4.304 | `--vulkan` | works | about 280 FPS on Venus (MangoHud's log, 14 s) |
+| Windows programs (Wine) | 10.0 | `--vulkan` | issue | see "Windows programs and DirectX" below |
 | Sound | | | not tried | the lab machine runs with `--no-audio`; a run with the sound card would play through the Mac's speakers |
 
 ### What was fixed
@@ -51,17 +61,60 @@ Vulkan). **Works**: did what was asked. **Issue**: worked, with the problem desc
   that asks for OpenGL 3.3 core (Godot, many newer games, Wine's `wined3d`). The app's bundled library has the patch
   once it is rebuilt with `scripts/build-virgl.sh`; Homebrew's does not.
 
+- **Games with thousands of textures** (`crates/notvm-devices/src/virtio_gpu/accel.rs`). notvm let a guest hold
+  4096 GPU resources at once, and answered "out of memory" past that. SuperTux keeps over 5,000 small textures, so
+  the rest never existed on the Mac and its window stayed black (the log showed `GPU command 0x204 failed (0x1201)`,
+  then virglrenderer's "Illegal resource"). The count is now 65,536; the 2 GiB total in bytes is unchanged and is what
+  bounds the Mac's memory.
+
 ### Not notvm's
 
 - **No NTP.** `systemd-timesyncd` in the guest never synchronised, but the Mac could not reach NTP servers on port 123
   either (this network blocks it). The guest's clock was 0.14 s behind the Mac's after 15 minutes, which is within the
   one second the RTC gives at boot.
+- **Vulkan programs crash as they exit** (Godot): a worker thread jumps into Mesa 25.0's Venus driver after the
+  Vulkan loader unloaded it. lavapipe exits cleanly, and so does Venus with the driver kept loaded:
+  `LD_PRELOAD=/usr/lib/aarch64-linux-gnu/libvulkan_virtio.so`.
 - **Downloads** ran at about 0.5 MB/s in the guest, the same as on the Mac at that moment.
+
+## Godot
+
+Godot 4.8's official arm64 build (`Godot_v4.8-stable_linux.arm64.zip` and the export templates, both checked against
+Godot's SHA512-SUMS), with a small project made for the test: a lit, shadowed cube under a procedural sky, timed over
+600 frames. Every step of a normal workflow worked:
+
+- `--headless --import`
+- running it with each renderer: Forward+ (Venus) 80 FPS, Mobile (Venus) 104 FPS, Compatibility (virgl, OpenGL 4.1)
+  76 FPS, all drawing the same picture
+- the editor (`-e`) on Venus, and Play from the editor
+- `--headless --export-release "Linux"` with the official templates, and the exported game: 102 FPS on Venus
+
+The only problem was the exit crash under "Not notvm's".
+
+## Windows programs and DirectX
+
+Short answer: not yet. Debian's Wine on arm64 runs only ARM64 Windows programs (x86 games need an emulator layer
+that Debian does not package), and Direct3D 10 and 11 need what macOS's graphics lack.
+
+- **Wine hangs at start on this Mac** until the guest boots with `arm64.nobti` on the kernel's command line. Debian's
+  Wine 10 marks its `ntdll.so` as using Branch Target Identification, but `__wine_syscall_dispatcher` has no landing
+  pad, so on a CPU with BTI (the M3 has it, and notvm passes it through) every call into it is an illegal instruction
+  and `wineboot` spins on it. With `arm64.nobti` the prefix is made in 15 s. Not notvm's; any arm64 machine with BTI
+  would do the same.
+- **wined3d over OpenGL** (Wine's own Direct3D): a Direct3D 11 test program (an ARM64 build with llvm-mingw) gets a
+  device, but only at feature level 9_3, because macOS's OpenGL 4.1 lacks what wined3d needs for 10_0 and later. Its
+  shaders then failed in Wine itself ("Failed to parse DXBC" from shaders Wine's own compiler made).
+- **wined3d over Vulkan** (`WINE_D3D_CONFIG=renderer=vulkan`) refuses Venus (`DXGI_ERROR_UNSUPPORTED`), and **DXVK**
+  needs geometry shaders, which Venus does not have (KosmicKrisp, under it, has none, as Metal has none). Debian's
+  DXVK package, built the old Winelib way, did not load into Wine 10 at all.
+
+So older Direct3D 9-class programs built for ARM64 have a chance through wined3d; Direct3D 10/11 games do not, until
+there are geometry shaders on Metal or an OpenGL past 4.1.
 
 ### Not tried
 
 Blender Cycles and EEVEE renders, long game runs and repeated benchmarks (kept out to keep the Mac cool and quiet),
-Luanti, Xonotic (not in Debian 13), sound (`aplay`, `pw-play`), Docker itself (Podman was used), and Firefox or
+Xonotic (not in Debian 13), playing the games past their menus, x86 Windows programs (FEX or box64 with Wine), sound (`aplay`, `pw-play`), Docker itself (Podman was used), and Firefox or
 Chromium with a full desktop session.
 
 ## How to reproduce

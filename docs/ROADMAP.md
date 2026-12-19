@@ -39,6 +39,9 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] 0 A.D.'s Vulkan backend ran out of Vulkan memory: the adapter's window was 256 MiB, now 4 GiB (57 FPS,
   [benchmarks.md](benchmarks.md))
 - [ ] The guest is told of a 28 GiB Vulkan heap but can map 4 GiB of it
+- [x] Games with thousands of textures (SuperTux): the 3D resource count went from 4096 to 65,536
+- [ ] Blender 4 on the GPU and Direct3D 10/11 in Wine: need storage buffers past OpenGL 4.1 (virgl on ANGLE's
+  OpenGL ES 3.1 over Metal might give them) or geometry shaders in KosmicKrisp ([compatibility.md](compatibility.md))
 - [ ] Direct3D on a Linux guest: DXVK 3.2.1 rejects Venus's device (no `geometryShader`, no `fillModeNonSolid`, which the Mac's
   own KosmicKrisp lacks too), VKD3D-Proton 3.2 needs `VK_EXT_transform_feedback`. A DXVK patched to drop the two checks
   rendered a D3D9 and a D3D11 sample on Venus ([directx-on-linux.md](directx-on-linux.md))
