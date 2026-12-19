@@ -13,7 +13,8 @@ Short answer:
 - **Zink in the guest, over Venus, already works, with no host change.** Mesa 26.1's Zink with
   `MESA_GL_VERSION_OVERRIDE=4.3` gives a 4.3 core context on the Mac's GPU. Blender 4.3 opens on it (the OpenGL backend
   reports `zink Vulkan 1.4 (Virtio-GPU Venus (Apple M3 Max) (MESA_KOSMICKRISP))`), and Workbench and EEVEE render the
-  default scene correctly. One fault: the interactive viewport draws the grid, camera and light, but not the cube's faces.
+  default scene correctly. The interactive viewport works too: Solid and Material Preview (EEVEE) draw the cube. Wireframe
+  and X-ray crash Blender, because they compile a geometry shader variant and Venus has no geometry shaders.
 - The one thing that would fix all of this properly is **geometry shaders in KosmicKrisp** (Metal has none, so they would
   be emulated, as Apple's OpenGL and Asahi's driver do). They would unlock DXVK, ANGLE's ES 3.2 (and with it virgl's GLSL
   4.30), and Zink's real OpenGL 4.x.
@@ -66,8 +67,15 @@ Blender, default scene, frame 1, 1920x1080:
 | EEVEE (64 samples) | about 12 s, correct | 30.5 s, correct |
 
 The override makes Zink claim a version whose full rules it cannot keep: custom border colours, wireframe fill and
-anything else it would have checked for. Programs that use those may draw wrongly, and the viewport fault above may be one
-of them (not chased). So this is a recipe to try, not a default.
+anything else it would have checked for. Programs that use those may draw wrongly. So this is a recipe to try, not a
+default.
+
+The interactive viewport (Blender 4.3.2, with the splash screen dismissed): Solid mode draws the cube with its selection
+outline, and Material Preview (EEVEE) draws it too. An earlier note here said the viewport skipped the cube's faces. That
+was wrong: the splash screen was covering the cube. Wireframe and X-ray crash Blender, because they compile a geometry
+shader variant and Venus (KosmicKrisp) has no geometry shaders. Blender also segfaulted once when quitting. Blender's GPU
+debug log (`--debug-gpu`) shows only a `GL_INVALID_ENUM` from `glDisable(GL_RASTERIZER_DISCARD)`, which is harmless (Zink
+has no transform feedback here), and a warning that `smoothLines` is missing.
 
 ### How to try it
 
@@ -89,5 +97,4 @@ MESA_LOADER_DRIVER_OVERRIDE=zink MESA_GL_VERSION_OVERRIDE=4.3 MESA_GLSL_VERSION_
 2. Don't build virgl on ANGLE. Look at it again only if KosmicKrisp gets geometry shaders, and then compare it with Zink.
 3. Follow KosmicKrisp upstream for `geometryShader`, `VK_EXT_custom_border_color` and `fillModeNonSolid`. Each of these
    helps DXVK ([directx-on-linux.md](directx-on-linux.md)) and Zink at once.
-4. A follow-up: find out why Blender's viewport skips mesh faces on Zink. Workbench renders the same mesh, so the cause is
-   likely one draw path, such as an overlay or depth step, and it may be one Zink or Venus bug.
+4. Avoid Wireframe and X-ray in Blender on Zink. Geometry shaders in KosmicKrisp would fix them.
