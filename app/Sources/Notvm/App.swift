@@ -525,6 +525,12 @@ struct Warnings: ViewModifier {
     /// The machine whose power is being asked about.
     private var stopping: Machine? { library.machines.first { $0.id == library.stopping } }
 
+    /// Take it off the list, and for a few seconds offer to put it back.
+    private func removeWithUndo(_ machine: Machine) {
+        guard let removed = library.removeKeepingDisk(machine.id) else { return }
+        Notices.shared.offerUndo(of: removed, in: library)
+    }
+
     func body(content: Content) -> some View {
         content
             .confirmationDialog(
@@ -533,10 +539,10 @@ struct Warnings: ViewModifier {
                 presenting: library.removing
             ) { machine in
                 if library.owns(machine) {
-                    Button("Remove and Keep Disk") { library.remove(machine.id) }
+                    Button("Remove and Keep Disk") { removeWithUndo(machine) }
                     Button("Remove and Move Disk to Trash", role: .destructive) { library.remove(machine.id, trash: true) }
                 } else {
-                    Button("Remove") { library.remove(machine.id) }
+                    Button("Remove") { removeWithUndo(machine) }
                 }
             } message: { machine in
                 Text(library.owns(machine)
@@ -565,9 +571,32 @@ struct Warnings: ViewModifier {
 struct WorkingNotes: View {
     @Environment(Library.self) private var library
     @Environment(\.accessibilityReduceMotion) private var still
+    private let notices = Notices.shared
 
     var body: some View {
         VStack(spacing: 8) {
+            ForEach(notices.items) { notice in
+                HStack(spacing: 10) {
+                    Image(systemName: notice.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(notice.text).lineLimit(1).truncationMode(.middle)
+                    if let action = notice.action {
+                        Button(action.title) { notices.perform(notice) }
+                            .buttonStyle(.link)
+                    }
+                    Button("Dismiss", systemImage: "xmark") { notices.dismiss(notice.id) }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .glassEffect(.regular, in: .capsule)
+                .accessibilityElement(children: .contain)
+                .transition(.rise)
+                .onAppear { AccessibilityNotification.Announcement(notice.text).post() }
+            }
+
             ForEach(Array(library.working.enumerated()), id: \.offset) { _, message in
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -583,6 +612,7 @@ struct WorkingNotes: View {
         .padding(.horizontal, 40)
         .padding(.bottom, 20)
         .animation(still ? nil : .flow, value: library.working)
+        .animation(still ? nil : .flow, value: notices.items.map(\.id))
     }
 }
 
