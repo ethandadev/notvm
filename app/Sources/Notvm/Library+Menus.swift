@@ -38,7 +38,7 @@ extension Library {
         Notices.shared.post(String(localized: "Snapshot taken of “\(machine.name)”"), action: .init(
             title: String(localized: "Show")
         ) { [weak self] in
-            UserDefaults.standard.set(MachineTab.snapshots.rawValue, forKey: "machineTab")
+            MachineTab.show(.snapshots, for: id)
             self?.page = .machine(id)
         })
     }

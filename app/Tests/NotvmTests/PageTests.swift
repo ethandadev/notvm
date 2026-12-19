@@ -64,3 +64,12 @@ import Testing
     #expect(Health.problems(facts) == [.diskMissing])
     #expect(Health.days(since: now.addingTimeInterval(-3 * 86_400 - 60), now: now) == 3)
 }
+
+@Test func showingATabOverridesWhatTheMachineWasLeftOn() throws {
+    let store = try #require(UserDefaults(suiteName: "notvm.tests.show.\(UUID().uuidString)"))
+    let id = UUID()
+    MachineTab.remember(.console, for: id, in: store)
+    MachineTab.show(.snapshots, for: id, in: store)
+    #expect(MachineTab.remembered(for: id, in: store) == .snapshots)
+    #expect(store.string(forKey: "machineTab") == MachineTab.snapshots.rawValue)
+}

@@ -36,6 +36,13 @@ enum MachineTab: String, CaseIterable, Identifiable {
         store.set(kept, forKey: rememberedKey)
     }
 
+    /// Have the page of a machine open on `tab` next time it is shown, whatever it was left on before: what a machine
+    /// remembers is read after the page's own last choice, so both are set.
+    static func show(_ tab: MachineTab, for id: UUID, in store: UserDefaults = .standard) {
+        store.set(tab.rawValue, forKey: "machineTab")
+        remember(tab, for: id, in: store)
+    }
+
     /// The parts the page of `machine` has. Snapshots and the developer options are notvm's own engine's.
     static func tabs(for machine: Machine) -> [MachineTab] {
         machine.system == .macos ? [.general, .hardware, .display, .console] : allCases
