@@ -443,7 +443,9 @@ struct ContentView: View {
         }
         ToolbarItem(placement: .navigation) {
             Button("Mac Connections", systemImage: "wifi") { connections.shown.toggle() }
+                .labelStyle(.titleAndIcon)
                 .help("The Mac’s Wi-Fi and Bluetooth, which running machines use")
+                .accessibilityHint("Shows the Mac’s Wi-Fi and Bluetooth, which running machines use")
                 .popover(isPresented: Bindable(connections).shown, arrowEdge: .bottom) { ConnectionsView() }
         }
     }
