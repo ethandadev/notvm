@@ -57,3 +57,13 @@ private func documentedKeys() throws -> [[String]] {
     #expect(ScreenPreset.presets(host: nil).count == 6)
     #expect(ScreenPreset.aligned(1001, 601) == ScreenSize(width: 1000, height: 600))
 }
+
+@Test func theSheetHasTheMenuShortcutsOfTheApp() {
+    let app = Cheatsheet.inTheApp
+    for keys in [["Command", "S"], ["Command", "D"], ["Command", "E"], ["Command", "F"], ["Shift", "Command", "S"],
+                 ["Shift", "Command", "R"], ["F2"], ["Return"]] {
+        #expect(app.contains { $0.keys == keys }, "\(keys)")
+    }
+    #expect(app.first { $0.keys == ["Return"] }?.glyphs == "↩")
+    #expect(app.first { $0.keys == ["Shift", "Command", "R"] }?.glyphs == "⇧⌘R")
+}

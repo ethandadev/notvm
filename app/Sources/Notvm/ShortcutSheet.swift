@@ -9,7 +9,7 @@ enum Cheatsheet {
         var id: String { keys.joined(separator: "+") }
         /// As a menu writes it: ⌃⌘F.
         var glyphs: String {
-            let marks = ["Control": "⌃", "Option": "⌥", "Shift": "⇧", "Command": "⌘", "Delete": "⌫"]
+            let marks = ["Control": "⌃", "Option": "⌥", "Shift": "⇧", "Command": "⌘", "Delete": "⌫", "Return": "↩"]
             return keys.map { marks[$0] ?? $0 }.joined()
         }
     }
@@ -50,10 +50,18 @@ enum Cheatsheet {
             Row(keys: ["Command", "N"], what: String(localized: "New machine")),
             Row(keys: ["Command", "O"], what: String(localized: "Use an existing disk")),
             Row(keys: ["Command", "K"], what: String(localized: "Command palette")),
+            Row(keys: ["Command", "F"], what: String(localized: "Search the machines in the sidebar")),
+            Row(keys: ["Return"], what: String(localized: "Start or resume the machine selected in the sidebar")),
+            Row(keys: ["F2"], what: String(localized: "Rename the machine")),
             Row(keys: ["Command", "R"], what: String(localized: "Start or resume the machine")),
             Row(keys: ["Command", "."], what: String(localized: "Shut the machine down")),
             Row(keys: ["Command", "P"], what: String(localized: "Pause or resume the machine")),
             Row(keys: ["Option", "Command", "S"], what: String(localized: "Suspend the machine")),
+            Row(keys: ["Command", "S"], what: String(localized: "Take a snapshot of the machine")),
+            Row(keys: ["Command", "D"], what: String(localized: "Duplicate the machine")),
+            Row(keys: ["Command", "E"], what: String(localized: "Export the machine as a file")),
+            Row(keys: ["Shift", "Command", "S"], what: String(localized: "Save a screenshot of the machine")),
+            Row(keys: ["Shift", "Command", "R"], what: String(localized: "Show the machine’s disk in Finder")),
             Row(keys: ["Shift", "Command", "W"], what: String(localized: "Show the machine’s window")),
             Row(keys: ["Shift", "Command", "V"], what: String(localized: "Type the clipboard into the machine")),
             Row(keys: ["Command", "1…6"], what: String(localized: "The parts of a machine’s page")),
@@ -148,7 +156,7 @@ struct ShortcutSheet: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 560)
+        .frame(width: 460, height: 640)
     }
 }
 
