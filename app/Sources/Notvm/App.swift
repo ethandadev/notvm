@@ -13,7 +13,8 @@ struct NotvmApp: App {
     init() {
         let library = Library()
         _library = State(initialValue: library)
-        // Once for the app, at launch: not left to a machine's page, which may never be opened.
+        // The Dock menu gets the library as soon as it exists, not when the window first appears.
+        AppDelegate.launching = library
         library.startWatchingMac()
     }
 
@@ -51,11 +52,18 @@ struct NotvmApp: App {
 /// Asks before quitting leaves machines on their own.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// The library the app made at launch, before any window or delegate callback.
+    static var launching: Library?
     var library: Library? { didSet { dock.library = library } }
     private let dock = DockMenuTarget()
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        if library == nil { library = Self.launching }
+    }
+
     /// Right-clicking the Dock icon: the machines, each with what can be done to it.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        if library == nil { library = Self.launching }
         guard let library, !library.machines.isEmpty else { return nil }
         let entries = DockMenu.entries(library.machines, state: { machine in
             MachineState(running: library.running.contains(machine.id), paused: library.statuses[machine.id]?.paused == true,
