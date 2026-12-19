@@ -30,6 +30,8 @@ private func disk(_ name: String, in folder: URL) throws -> URL {
 
     let back = try #require(library.restore(removed))
     #expect(library.machines.map(\.name) == ["a", "Work", "c"])
+    // The same number, so the ssh host key's name is the same.
+    #expect(back == ids[1])
     let restored = try #require(library.machines.first { $0.id == back })
     #expect(restored.cpus == 3 && restored.memoryGB == 5 && restored.disk == middle.disk)
 }
@@ -81,4 +83,15 @@ private func disk(_ name: String, in folder: URL) throws -> URL {
     #expect(notices.items.map(\.id) == Array(ids.suffix(3)))
     notices.dismiss(ids[4])
     #expect(notices.items.count == 2)
+}
+
+@MainActor @Test func aMachineIsNotListedTwiceWhenPutBack() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let library = library(in: folder)
+    let id = try #require(library.add(disk: disk("a.img", in: folder)))
+    let removed = try #require(library.removeKeepingDisk(id))
+    #expect(library.restore(removed) == id)
+    #expect(library.restore(removed) == nil)
+    #expect(library.machines.count == 1)
 }

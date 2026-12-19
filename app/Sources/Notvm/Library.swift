@@ -294,6 +294,18 @@ final class Library {
         return machine.id
     }
 
+    /// List a machine that was taken off again, exactly as it was and under the same number, at `index` (or the end if
+    /// the list is shorter now). The number matters: ssh keys the machine's host key by it. Not when its number or its
+    /// disk is listed already. What `remove` deleted of it (its screen picture, traffic capture, hardware names, launch
+    /// record and logs) is not brought back; the app makes each of those again when the machine next runs.
+    @discardableResult
+    func reinsert(_ machine: Machine, at index: Int) -> Bool {
+        guard !machines.contains(where: { $0.id == machine.id || $0.disk == machine.disk }) else { return false }
+        machines.insert(machine, at: max(0, min(index, machines.count)))
+        save()
+        return true
+    }
+
     private static let diskEndings = ["img", "raw", "ndisk"]
 
     /// Whether the file is a qcow2 or VMDK disk, which a machine gets a copy of: by its name, or by what it holds

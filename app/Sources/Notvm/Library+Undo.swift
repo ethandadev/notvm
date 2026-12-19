@@ -24,18 +24,12 @@ extension Library {
         return RemovedMachine(machine: machine, index: index)
     }
 
-    /// List a removed machine again, in its place, with the settings it had. It gets a number of its own, since what
-    /// the app kept under the old one went when it was removed. Returns that number.
+    /// List a removed machine again, in its place, as it was and under the same number, so that what is keyed by the
+    /// number (the ssh host key's name) still fits. Returns that number.
     @discardableResult
     func restore(_ removed: RemovedMachine) -> UUID? {
-        guard removed.canBeRestored, let id = add(disk: URL(fileURLWithPath: removed.machine.disk)) else { return nil }
-        var machine = removed.machine
-        machine.id = id
-        update(machine)
-        if let at = machines.firstIndex(where: { $0.id == id }), at != removed.index {
-            move(IndexSet(integer: at), to: min(removed.index, at))
-        }
-        return id
+        guard removed.canBeRestored, reinsert(removed.machine, at: removed.index) else { return nil }
+        return removed.machine.id
     }
 }
 
