@@ -7,6 +7,9 @@
     " " : {
 
     },
+    "%@" : {
+
+    },
     "%@ (not connected)" : {
 
     },
@@ -65,6 +68,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$@ that runs %2$@."
+          }
+        }
+      }
+    },
+    "%@ · %@ on disk" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@ on disk"
           }
         }
       }
@@ -163,6 +176,9 @@
         }
       }
     },
+    "%lld running" : {
+
+    },
     "%lld%% of %lld cores" : {
       "localizations" : {
         "en" : {
@@ -173,7 +189,20 @@
         }
       }
     },
+    "%lld%% of %lld cores · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld%% of %2$lld cores · %3$@"
+          }
+        }
+      }
+    },
     "%lld." : {
+
+    },
+    "+%lld" : {
 
     },
     "--no-audio" : {
@@ -420,6 +449,9 @@
     "Asking GitHub for the newest release. Nothing else is sent." : {
 
     },
+    "Asks a running notvm machine to shut down, as its power button does." : {
+
+    },
     "Asks you to confirm first." : {
 
     },
@@ -450,7 +482,7 @@
     "Bluetooth" : {
 
     },
-    "Bluetooth is off." : {
+    "Bluetooth is off. Turn it on in System Settings to use paired devices." : {
 
     },
     "Bolt" : {
@@ -489,10 +521,16 @@
     "Capture the mouse (for games and old systems)" : {
 
     },
+    "Carries on a suspended notvm machine where it left off." : {
+
+    },
     "Change the machine’s name here in the list" : {
 
     },
     "Change the machine’s name in the sidebar" : {
+
+    },
+    "Change the order of the machines here" : {
 
     },
     "Change the usual in Settings…" : {
@@ -628,6 +666,9 @@
 
     },
     "Copy ssh Command" : {
+
+    },
+    "Copy ssh Command for %@" : {
 
     },
     "Copy the command that signs in to the machine over ssh" : {
@@ -1118,6 +1159,9 @@
     "Green" : {
 
     },
+    "Group by state" : {
+
+    },
     "Grow" : {
 
     },
@@ -1341,6 +1385,12 @@
     "Last screen of %@" : {
 
     },
+    "Last used" : {
+
+    },
+    "Last used %@" : {
+
+    },
     "Later" : {
 
     },
@@ -1386,7 +1436,13 @@
     "List" : {
 
     },
+    "List the machine first, here, in All Machines and in the menu bar" : {
+
+    },
     "Look Up" : {
+
+    },
+    "Look for networks again" : {
 
     },
     "Look up %@" : {
@@ -1623,7 +1679,10 @@
     "No matches" : {
 
     },
-    "No networks found." : {
+    "No networks found. Try looking again." : {
+
+    },
+    "No paired devices. Pair one in System Settings." : {
 
     },
     "No snapshots yet. A snapshot keeps the disk as it is now, so you can go back to it." : {
@@ -1639,6 +1698,9 @@
 
     },
     "Not checked yet" : {
+
+    },
+    "Not connected" : {
 
     },
     "Not done" : {
@@ -1672,6 +1734,9 @@
 
     },
     "Offline" : {
+
+    },
+    "On" : {
 
     },
     "Once a day at most, notvm would ask GitHub for its newest release. It is one anonymous request, and nothing else is sent. Nothing is installed without your say." : {
@@ -1776,7 +1841,16 @@
     "Pick up where you left off." : {
 
     },
+    "Pin" : {
+
+    },
+    "Pin %@" : {
+
+    },
     "Pink" : {
+
+    },
+    "Pinned" : {
 
     },
     "Plays a short film about notvm, with sound" : {
@@ -1806,7 +1880,13 @@
     "Processor" : {
 
     },
+    "Processor and memory use, last half minute" : {
+
+    },
     "Processor cores" : {
+
+    },
+    "Processor use, with memory beneath it, over the last half minute" : {
 
     },
     "Purple" : {
@@ -1948,6 +2028,9 @@
     "Restore %@" : {
 
     },
+    "Restore Last Snapshot…" : {
+
+    },
     "Restore…" : {
 
     },
@@ -1958,6 +2041,12 @@
 
     },
     "Resume %@" : {
+
+    },
+    "Resume Machine" : {
+
+    },
+    "Resuming “%@”." : {
 
     },
     "Return" : {
@@ -1976,6 +2065,9 @@
 
     },
     "Running again, right where you left off." : {
+
+    },
+    "Running first" : {
 
     },
     "Running · %@ · %lld cores · %lld GB" : {
@@ -2016,6 +2108,9 @@
 
     },
     "Save the machine as one file, which notvm on another Mac can open" : {
+
+    },
+    "Saves a running notvm machine beside its disk, so that it can carry on later." : {
 
     },
     "Scan" : {
@@ -2088,6 +2183,9 @@
 
     },
     "Shift" : {
+
+    },
+    "Shortcut %@" : {
 
     },
     "Show" : {
@@ -2168,13 +2266,29 @@
     "Show what’s underneath" : {
 
     },
+    "Showing %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Showing %1$lld of %2$lld"
+          }
+        }
+      }
+    },
     "Shows it larger" : {
+
+    },
+    "Shows the Mac’s Wi-Fi and Bluetooth, which running machines use" : {
 
     },
     "Shut Down" : {
 
     },
     "Shut Down %@" : {
+
+    },
+    "Shut Down Machine" : {
 
     },
     "Shut Down and Quit" : {
@@ -2202,6 +2316,12 @@
 
     },
     "Shut the machine down first." : {
+
+    },
+    "Shutting down “%@”." : {
+
+    },
+    "Sidebar order" : {
 
     },
     "Size" : {
@@ -2234,6 +2354,12 @@
     "Something went wrong" : {
 
     },
+    "Sort and group" : {
+
+    },
+    "Sort by" : {
+
+    },
     "Sound" : {
 
     },
@@ -2247,6 +2373,9 @@
 
     },
     "Start %@" : {
+
+    },
+    "Start Machine" : {
 
     },
     "Start afresh next time, losing what was not saved in the machine" : {
@@ -2285,6 +2414,12 @@
     "Started from" : {
 
     },
+    "Starting “%@”." : {
+
+    },
+    "Starts a notvm machine." : {
+
+    },
     "Startup" : {
 
     },
@@ -2313,6 +2448,9 @@
     "Stop filming the screen and show the film in the Finder" : {
 
     },
+    "Stop listing the machine first" : {
+
+    },
     "Stopped" : {
 
     },
@@ -2326,6 +2464,9 @@
 
     },
     "Suspend %@" : {
+
+    },
+    "Suspend Machine" : {
 
     },
     "Suspend a machine and everything open in it is kept. Resume it and it’s all still there. Try it." : {
@@ -2365,6 +2506,9 @@
     "Suspended. Resume carries on where it was." : {
 
     },
+    "Suspending “%@”." : {
+
+    },
     "Suspending…" : {
 
     },
@@ -2389,7 +2533,13 @@
     "Tags" : {
 
     },
+    "Tags: %@" : {
+
+    },
     "Take Snapshot" : {
+
+    },
+    "Take Snapshot of %@" : {
 
     },
     "Take a first snapshot" : {
@@ -2402,6 +2552,9 @@
 
     },
     "Take the machine off the list" : {
+
+    },
+    "Takes a snapshot of a notvm machine that is off, named for the time." : {
 
     },
     "Taking a snapshot first…" : {
@@ -2611,6 +2764,9 @@
     "Then tell the system inside to use the room (for example with its disk tool)." : {
 
     },
+    "There is no machine called “%@” in notvm." : {
+
+    },
     "There is no release of notvm to compare with." : {
 
     },
@@ -2621,6 +2777,12 @@
 
     },
     "ThinkPad X1 Carbon" : {
+
+    },
+    "This Mac has no Wi-Fi to show." : {
+
+    },
+    "This Mac has no Wi-Fi." : {
 
     },
     "This Mac has only %@ free. A machine’s disk grows as it is used, so it could run out of room." : {
@@ -2683,6 +2845,9 @@
     "Together they take up to %@. On this Mac’s file system a snapshot shares what the disk has not changed since, so they take less." : {
 
     },
+    "Took a snapshot of “%@”." : {
+
+    },
     "Trackpad as a touchpad (gestures; captures the pointer)" : {
 
     },
@@ -2738,6 +2903,15 @@
 
     },
     "Undo" : {
+
+    },
+    "Unnamed device" : {
+
+    },
+    "Unpin" : {
+
+    },
+    "Unpin %@" : {
 
     },
     "Up Arrow" : {
@@ -2848,7 +3022,13 @@
     "Wi-Fi" : {
 
     },
-    "Wi-Fi is off." : {
+    "Wi-Fi and Bluetooth of this Mac" : {
+
+    },
+    "Wi-Fi is off" : {
+
+    },
+    "Wi-Fi is off. Turn it on above to see networks." : {
 
     },
     "Windows" : {
@@ -2881,6 +3061,9 @@
     "Work that is not saved is lost, as on a real computer." : {
 
     },
+    "Working on %@" : {
+
+    },
     "Yellow" : {
 
     },
@@ -2903,6 +3086,9 @@
 
     },
     "Zipping the report." : {
+
+    },
+    "^[%lld result](inflect: true)" : {
 
     },
     "a laptop." : {
@@ -2963,6 +3149,12 @@
     "notvm could not be replaced, and the old copy could not be put back. It is at %@." : {
 
     },
+    "notvm is busy with the disk of “%@”. Try again in a moment." : {
+
+    },
+    "notvm is not open. Open notvm, then run this shortcut again." : {
+
+    },
     "notvm is on a disk that cannot be written to, such as its disk image. Copy it to the Applications folder to update it." : {
 
     },
@@ -2979,6 +3171,9 @@
 
     },
     "notvm version" : {
+
+    },
+    "notvm, %lld running" : {
 
     },
     "notvm’s crash reports" : {
@@ -3014,6 +3209,9 @@
     "·" : {
 
     },
+    "“%@” cannot be suspended. Shut it down instead." : {
+
+    },
     "“%@” cannot take files yet" : {
 
     },
@@ -3023,7 +3221,25 @@
     "“%@” did not answer." : {
 
     },
+    "“%@” has no snapshots yet" : {
+
+    },
+    "“%@” is a template. Make a new machine from it in notvm." : {
+
+    },
+    "“%@” is already running." : {
+
+    },
     "“%@” is not responding" : {
+
+    },
+    "“%@” is not running." : {
+
+    },
+    "“%@” is not suspended. Use Start Machine instead." : {
+
+    },
+    "“%@” is running. Shut it down or suspend it first, then take the snapshot." : {
 
     },
     "“%@” stopped unexpectedly" : {
