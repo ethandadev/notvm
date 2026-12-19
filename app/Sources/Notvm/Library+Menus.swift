@@ -1,0 +1,56 @@
+import AppKit
+
+/// What the menus and the sidebar do to a machine that the page of a machine does with a button of its own.
+extension Library {
+    /// Give a machine another name. A blank one, or the same one, changes nothing; says whether it was changed.
+    @discardableResult
+    func rename(_ id: UUID, to name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, var machine = machines.first(where: { $0.id == id }), machine.name != name else { return false }
+        machine.name = name
+        update(machine)
+        return true
+    }
+
+    /// Ask where to save a machine as one file, and save it there. Afterwards the window says so, with a way to see it.
+    func exportWithPanel(_ machine: Machine) {
+        guard !running.contains(machine.id), !busy.contains(machine.id) else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(machine.name).notvm"
+        panel.allowedContentTypes = [.init(filenameExtension: "notvm") ?? .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            await export(machine, to: url)
+            guard FileManager.default.fileExists(atPath: url.path) else { return }
+            Notices.shared.post(String(localized: "Exported “\(machine.name)”"), action: .init(
+                title: String(localized: "Show")
+            ) { NSWorkspace.shared.activateFileViewerSelecting([url]) })
+        }
+    }
+
+    /// Take a snapshot, and say so when there is one more.
+    func takeSnapshotAnnounced(of machine: Machine) async {
+        if snapshots[machine.id] == nil { await loadSnapshots(machine) }
+        let before = snapshots[machine.id]?.count ?? 0
+        await takeSnapshot(of: machine)
+        guard (snapshots[machine.id]?.count ?? 0) > before else { return }
+        let id = machine.id
+        Notices.shared.post(String(localized: "Snapshot taken of “\(machine.name)”"), action: .init(
+            title: String(localized: "Show")
+        ) { [weak self] in
+            UserDefaults.standard.set(MachineTab.snapshots.rawValue, forKey: "machineTab")
+            self?.page = .machine(id)
+        })
+    }
+
+    /// Duplicate a machine, go to the copy, and say what it is called.
+    @discardableResult
+    func duplicateAnnounced(_ machine: Machine) async -> UUID? {
+        guard let id = await duplicate(machine) else { return nil }
+        page = .machine(id)
+        if let copy = machines.first(where: { $0.id == id }) {
+            Notices.shared.post(String(localized: "Made “\(copy.name)”"), symbol: "doc.on.doc")
+        }
+        return id
+    }
+}

@@ -44,7 +44,18 @@ struct NotvmApp: App {
 /// Asks before quitting leaves machines on their own.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var library: Library?
+    var library: Library? { didSet { dock.library = library } }
+    private let dock = DockMenuTarget()
+
+    /// Right-clicking the Dock icon: the machines, each with what can be done to it.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        guard let library, !library.machines.isEmpty else { return nil }
+        let entries = DockMenu.entries(library.machines, state: { machine in
+            MachineState(running: library.running.contains(machine.id), paused: library.statuses[machine.id]?.paused == true,
+                         suspended: library.isSuspended(machine), template: machine.template == true)
+        }, busy: { library.busy.contains($0.id) })
+        return DockMenu.menu(for: entries, target: dock)
+    }
 
     /// Quitting while a disk is being copied, or an installer fetched.
     static func unfinishedAlert(copying: Bool) -> NSAlert {
@@ -206,24 +217,39 @@ struct MachineCommands: Commands {
             .disabled(!running || !controls)
         Divider()
         Button("Take Snapshot") {
-            if let machine = selected { Task { await library.takeSnapshot(of: machine) } }
+            if let machine = selected { Task { await library.takeSnapshotAnnounced(of: machine) } }
         }
         .keyboardShortcut("s")
+        .help("Keep the disk as it is now, to go back to")
         .disabled(selected == nil || running || busy || !controls)
         Button(template ? "New Machine from Template" : "Duplicate") {
-            if let machine = selected {
-                Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
-            }
+            if let machine = selected { Task { await library.duplicateAnnounced(machine) } }
         }
         .keyboardShortcut("d")
+        .help("Make another machine with a copy of this one’s disk")
         .disabled(selected == nil || running || busy)
+        Button("Rename") {
+            openWindow(id: "main")
+            SidebarState.shared.renaming = selected?.id
+        }
+        .keyboardShortcut(SidebarState.f2, modifiers: [])
+        .help("Change the machine’s name in the sidebar")
+        .disabled(selected == nil)
+        Button("Export…") { if let selected { library.exportWithPanel(selected) } }
+            .keyboardShortcut("e")
+            .help("Save the machine as one file, which notvm on another Mac can open")
+            .disabled(selected == nil || running || busy)
         Divider()
         Button("Show Disk in Finder") {
             if let selected {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: selected.disk)])
             }
         }
+        .keyboardShortcut("r", modifiers: [.command, .shift])
         .disabled(selected == nil)
+        Button("Copy ssh Command") { if let selected { library.copySSHCommand(of: selected) } }
+            .help("Copy the command that signs in to the machine over ssh")
+            .disabled(selected?.sshCommand() == nil)
         ReportMachineButton(library: library, machine: selected?.id)
         Divider()
         Button("Remove…") {
@@ -231,6 +257,89 @@ struct MachineCommands: Commands {
             library.removing = selected
         }
         .disabled(selected == nil || running || busy)
+    }
+}
+
+/// What the sidebar is doing that a menu can ask for too.
+@MainActor
+@Observable
+final class SidebarState {
+    static let shared = SidebarState()
+    /// The machine whose name is being typed in its row.
+    var renaming: UUID?
+
+    /// F2, which a key equivalent has no name for.
+    static let f2 = KeyEquivalent(Character(UnicodeScalar(UInt32(NSF2FunctionKey))!))
+}
+
+/// One machine in the sidebar: its name and how it is, and the name as a field while it is being changed.
+struct MachineRow: View {
+    @Environment(Library.self) private var library
+    let machine: Machine
+    let state: MachineState
+    private let sidebar = SidebarState.shared
+    @State private var draft = ""
+    @FocusState private var typing: Bool
+
+    private var renaming: Bool { sidebar.renaming == machine.id }
+
+    var body: some View {
+        HStack {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    if renaming {
+                        TextField("Name", text: $draft)
+                            .textFieldStyle(.plain)
+                            .focused($typing)
+                            .onSubmit(finish)
+                            .onExitCommand { sidebar.renaming = nil }
+                            .onChange(of: typing) { _, now in if !now && renaming { finish() } }
+                    } else {
+                        Text(machine.name)
+                    }
+                    Text(state.title)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: machine.template == true ? "doc.on.doc" : symbol(machine.system))
+            }
+            Spacer()
+            // A shape as well as a colour tells the states apart; the line under the name says them in words.
+            switch state {
+            case .running, .paused:
+                Image(systemName: state == .paused ? "pause.fill" : "play.fill")
+                    .font(.caption2)
+                    .foregroundStyle(state == .paused ? .orange : .green)
+                    .accessibilityHidden(true)
+            case .suspended:
+                Image(systemName: "moon.zzz.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.indigo)
+                    .accessibilityHidden(true)
+            case .off, .template:
+                EmptyView()
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .help("\(machine.name), \(machine.system.rawValue) · \(state.title)")
+        // Double-clicking a running machine brings its window forward; a single click only selects, as before.
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            if library.running.contains(machine.id) { library.showWindow(of: machine.id) }
+        })
+        .onChange(of: sidebar.renaming, initial: true) { _, now in
+            guard now == machine.id else { return }
+            draft = machine.name
+            // Once the field is in the row, which it is not yet.
+            Task { @MainActor in typing = true }
+        }
+    }
+
+    /// Keep what was typed, if it is a name, and put the row back.
+    private func finish() {
+        guard renaming else { return }
+        library.rename(machine.id, to: draft)
+        sidebar.renaming = nil
     }
 }
 
@@ -269,6 +378,46 @@ struct ContentView: View {
     @State private var makeAfterWelcome = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// What is typed in the sidebar's search field.
+    @State private var query = ""
+
+    private var filtering: Bool { !LibraryFilter.words(query).isEmpty }
+
+    private func state(of machine: Machine) -> MachineState {
+        MachineState(running: library.running.contains(machine.id), paused: library.statuses[machine.id]?.paused == true,
+                     suspended: library.isSuspended(machine), template: machine.template == true)
+    }
+
+    /// The heading of the machines, with how many there are, or how many of them the search leaves.
+    private func machinesHeader(shown: Int) -> some View {
+        HStack {
+            Text("Machines")
+            Spacer()
+            Group {
+                if filtering { Text("\(shown) of \(library.machines.count)") } else { Text("\(library.machines.count)") }
+            }
+            .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Return on a machine in the sidebar: the machine starts, or resumes, or its window comes forward.
+    private func openSelected() -> KeyPress.Result {
+        guard SidebarState.shared.renaming == nil, let machine = library.selected, machine.template != true,
+              !library.busy.contains(machine.id) else { return .ignored }
+        if library.running.contains(machine.id) {
+            library.showWindow(of: machine.id)
+        } else {
+            library.start(machine)
+        }
+        return .handled
+    }
+
+    private func renameSelected() -> KeyPress.Result {
+        guard let machine = library.selected else { return .ignored }
+        SidebarState.shared.renaming = machine.id
+        return .handled
+    }
 
     @ToolbarContentBuilder private var addToolbar: some ToolbarContent {
         ToolbarItem {
@@ -286,36 +435,32 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var library = library
+        let shown = LibraryFilter.filter(library.machines, query: query, state: state(of:))
         NavigationSplitView {
             List(selection: $library.page) {
                 Label("All Machines", systemImage: "square.grid.2x2").tag(Page.overview)
                 Label("Get an Installer", systemImage: "arrow.down.circle").tag(Page.installers)
-                Section("Machines") {
-                    ForEach(library.machines) { machine in
-                        HStack {
-                            Label(machine.name, systemImage: machine.template == true ? "doc.on.doc" : symbol(machine.system))
-                            Spacer()
-                            if library.running.contains(machine.id) {
-                                let paused = library.statuses[machine.id]?.paused == true
-                                // A shape as well as a colour tells the two apart.
-                                Image(systemName: paused ? "pause.fill" : "play.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(paused ? .orange : .green)
-                                    .accessibilityLabel(paused ? "Paused" : "Running")
-                            } else if library.isSuspended(machine) {
-                                Image(systemName: "moon.zzz.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(.indigo)
-                                    .accessibilityLabel("Suspended")
-                            }
-                        }
-                        .tag(Page.machine(machine.id))
-                        .contextMenu { MachineMenu(machine: machine) }
+                Section {
+                    if filtering && shown.isEmpty {
+                        Text("No machines match “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”")
+                            .foregroundStyle(.secondary)
+                            .selectionDisabled()
                     }
-                    .onMove { library.move($0, to: $1) }
+                    ForEach(shown) { machine in
+                        MachineRow(machine: machine, state: state(of: machine))
+                            .tag(Page.machine(machine.id))
+                            .contextMenu { MachineMenu(machine: machine) }
+                    }
+                    // The places in a list that is cut short are not those of the whole one.
+                    .onMove(perform: filtering ? nil : { library.move($0, to: $1) })
+                } header: {
+                    machinesHeader(shown: shown.count)
                 }
             }
-            .animation(.flow, value: library.machines.map(\.id))
+            .searchable(text: $query, placement: .sidebar, prompt: "Search machines")
+            .animation(reduceMotion ? nil : .flow, value: shown.map(\.id))
+            .onKeyPress(.return) { openSelected() }
+            .onKeyPress(SidebarState.f2) { renameSelected() }
             .onDeleteCommand {
                 if let selected = library.selected, !library.running.contains(selected.id) {
                     library.removing = selected
@@ -376,11 +521,14 @@ struct ContentView: View {
                 Button("Use It as a Machine’s Disk") { library.use(disk: image) }
             }
         } message: { image in
-            if image.pathExtension.lowercased() == "iso" {
-                Text("A throwaway machine starts with an empty disk and this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Your file is not changed.")
-            } else {
-                Text("A throwaway machine starts with an empty disk and a copy of this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Used as a disk instead, the file itself is written to.")
-            }
+            let iso = image.pathExtension.lowercased() == "iso"
+            // What the two kinds of image have in common is said once.
+            (iso ? Text("A throwaway machine starts with an empty disk and this image in its drive.")
+                 : Text("A throwaway machine starts with an empty disk and a copy of this image in its drive."))
+                + Text(" ")
+                + Text("It can use the network. When it powers off, it is deleted with everything done in it.")
+                + Text(" ")
+                + (iso ? Text("Your file is not changed.") : Text("Used as a disk instead, the file itself is written to."))
         }
         .fileImporter(isPresented: $library.adding, allowedContentTypes: [.data, .diskImage]) { result in
             guard case .success(let url) = result else { return }
@@ -406,6 +554,12 @@ struct Warnings: ViewModifier {
     /// The machine whose power is being asked about.
     private var stopping: Machine? { library.machines.first { $0.id == library.stopping } }
 
+    /// Take it off the list, and for a few seconds offer to put it back.
+    private func removeWithUndo(_ machine: Machine) {
+        guard let removed = library.removeKeepingDisk(machine.id) else { return }
+        Notices.shared.offerUndo(of: removed, in: library)
+    }
+
     func body(content: Content) -> some View {
         content
             .confirmationDialog(
@@ -414,10 +568,10 @@ struct Warnings: ViewModifier {
                 presenting: library.removing
             ) { machine in
                 if library.owns(machine) {
-                    Button("Remove and Keep Disk") { library.remove(machine.id) }
+                    Button("Remove and Keep Disk") { removeWithUndo(machine) }
                     Button("Remove and Move Disk to Trash", role: .destructive) { library.remove(machine.id, trash: true) }
                 } else {
-                    Button("Remove") { library.remove(machine.id) }
+                    Button("Remove") { removeWithUndo(machine) }
                 }
             } message: { machine in
                 Text(library.owns(machine)
@@ -446,9 +600,32 @@ struct Warnings: ViewModifier {
 struct WorkingNotes: View {
     @Environment(Library.self) private var library
     @Environment(\.accessibilityReduceMotion) private var still
+    private let notices = Notices.shared
 
     var body: some View {
         VStack(spacing: 8) {
+            ForEach(notices.items) { notice in
+                HStack(spacing: 10) {
+                    Image(systemName: notice.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(notice.text).lineLimit(1).truncationMode(.middle)
+                    if let action = notice.action {
+                        Button(action.title) { notices.perform(notice) }
+                            .buttonStyle(.link)
+                    }
+                    Button("Dismiss", systemImage: "xmark") { notices.dismiss(notice.id) }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .glassEffect(.regular, in: .capsule)
+                .accessibilityElement(children: .contain)
+                .transition(.rise)
+                .onAppear { AccessibilityNotification.Announcement(notice.text).post() }
+            }
+
             ForEach(Array(library.working.enumerated()), id: \.offset) { _, message in
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -464,6 +641,7 @@ struct WorkingNotes: View {
         .padding(.horizontal, 40)
         .padding(.bottom, 20)
         .animation(still ? nil : .flow, value: library.working)
+        .animation(still ? nil : .flow, value: notices.items.map(\.id))
     }
 }
 
@@ -499,40 +677,66 @@ struct MachineMenu: View {
         let busy = library.busy.contains(machine.id)
         if running {
             Button("Show Window") { library.showWindow(of: machine.id) }
+                .help("Bring the machine’s window to the front")
             if machine.hasControls {
                 Button(library.statuses[machine.id]?.paused == true ? "Resume" : "Pause") {
                     library.togglePause(machine.id)
                 }
+                .help("Freeze the machine where it is, or let it go on")
             }
             Button("Shut Down") { library.shutDown(machine.id) }
+                .help("Ask the machine to turn itself off")
             if machine.hasControls {
-                Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
+                Button("Suspend") { library.suspend(machine.id) }
+                    .help("Save the machine as it is and stop it, to go on from there next time")
+                    .disabled(machine.disposable == true)
             }
             Button("Force Stop…") { library.stopping = machine.id }
+                .help("Cut the machine’s power, which loses what it has not saved")
         } else if machine.template == true {
             Button("New Machine from Template") {
-                Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+                Task { await library.duplicateAnnounced(machine) }
             }
+            .help("Make a machine of your own from this template")
             .disabled(busy)
         } else {
             Button(library.isSuspended(machine) ? "Resume" : "Start") { library.start(machine) }
+                .help(library.isSuspended(machine) ? "Go on from where the machine was suspended" : "Turn the machine on")
                 .disabled(busy)
         }
         Divider()
+        Button("Rename") { SidebarState.shared.renaming = machine.id }
+            .help("Change the machine’s name here in the list")
         // A template is duplicated by making a machine from it, which is offered above.
         if machine.template != true {
             Button("Duplicate") {
-                Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+                Task { await library.duplicateAnnounced(machine) }
             }
+            .help("Make another machine with a copy of this one’s disk")
             .disabled(running || busy)
         }
+        if machine.hasControls {
+            Button("Take Snapshot") { Task { await library.takeSnapshotAnnounced(of: machine) } }
+                .help("Keep the disk as it is now, to go back to")
+                .disabled(running || busy)
+        }
+        Button("Export…") { library.exportWithPanel(machine) }
+            .help("Save the machine as one file, which notvm on another Mac can open")
+            .disabled(running || busy)
+        Divider()
         Button("Show Disk in Finder") {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: machine.disk)])
+        }
+        .help("Show the machine’s disk file in the Finder")
+        if machine.sshCommand() != nil {
+            Button("Copy ssh Command") { library.copySSHCommand(of: machine) }
+                .help("Copy the command that signs in to the machine over ssh")
         }
         ReportMachineButton(library: library, machine: machine.id)
         Divider()
         Button("Remove…", role: .destructive) { library.removing = machine }
-            .disabled(running || library.busy.contains(machine.id))
+            .help("Take the machine off the list")
+            .disabled(running || busy)
     }
 }
 
