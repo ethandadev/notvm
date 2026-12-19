@@ -342,3 +342,19 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     #expect(Installer.matching("BSD net", in: all).map(\.shortName) == ["FreeBSD", "OpenBSD"])
     #expect(Installer.matching("nothing like it", in: all).isEmpty)
 }
+
+@Test func resettingTheSettingsClearsTheChoicesAndNothingElse() throws {
+    let name = "notvm-reset-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    for key in Settings.resettable { defaults.set("chosen", forKey: key) }
+    for key in [Settings.page, Settings.pane, Settings.onboarded, "lastUpdateCheck", "unrelated"] {
+        defaults.set("kept", forKey: key)
+    }
+    Settings.reset(in: defaults)
+    for key in Settings.resettable { #expect(defaults.object(forKey: key) == nil, "\(key)") }
+    for key in [Settings.page, Settings.pane, Settings.onboarded, "lastUpdateCheck", "unrelated"] {
+        #expect(defaults.string(forKey: key) == "kept", "\(key)")
+    }
+    #expect(Set(Settings.resettable).count == Settings.resettable.count)
+}
