@@ -170,7 +170,7 @@ struct SnapshotsView: View {
         let typed = name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "-")
         let wanted = typed.isEmpty ? suggestion : typed
         name = ""
-        Task { await library.snapshot("save", wanted, of: machine) }
+        Task { await library.takeSnapshotAnnounced(of: machine, named: wanted) }
     }
 }
 

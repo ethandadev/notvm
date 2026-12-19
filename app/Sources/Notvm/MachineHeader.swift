@@ -195,7 +195,7 @@ struct MachineHeader: View {
                 } else {
                     if machine.template == true {
                         Button("New Machine from Template", systemImage: "plus.square.on.square") {
-                            Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+                            Task { await library.duplicateAnnounced(machine) }
                         }
                         .buttonStyle(.glassProminent)
                         .glassEffectID("main", in: glass)

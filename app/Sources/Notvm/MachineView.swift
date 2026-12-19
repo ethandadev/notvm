@@ -241,7 +241,7 @@ struct MachineView: View {
             HStack {
                 Button(machine.template == true ? "New Machine from Template" : "Duplicate",
                        systemImage: "plus.square.on.square") {
-                    Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+                    Task { await library.duplicateAnnounced(machine) }
                 }
                 .disabled(running || library.busy.contains(machine.id))
                 Button("Export…", systemImage: "square.and.arrow.up") { exportMachine() }

@@ -133,7 +133,7 @@ struct OverviewView: View {
                         .help("Shut down")
                 } else if template {
                     Button("New machine from \(machine.name)", systemImage: "plus.square.on.square") {
-                        Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+                        Task { await library.duplicateAnnounced(machine) }
                     }
                     .labelStyle(.iconOnly)
                     .help("New Machine from Template")
@@ -199,8 +199,7 @@ struct MenuBarMenu: View {
                 } else if machine.template == true {
                     Button("New Machine from Template") {
                         Task {
-                            guard let id = await library.duplicate(machine) else { return }
-                            library.page = .machine(id)
+                            guard await library.duplicateAnnounced(machine) != nil else { return }
                             showMainWindow()
                         }
                     }

@@ -198,7 +198,7 @@ struct CommandPalette: View {
                 }
             } else if !library.busy.contains(id) {
                 let duplicate: @MainActor () -> Void = {
-                    Task { if let copy = await library.duplicate(machine) { library.page = .machine(copy) } }
+                    Task { await library.duplicateAnnounced(machine) }
                 }
                 // A template is not started: machines are made from it.
                 if machine.template == true {

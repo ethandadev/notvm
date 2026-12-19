@@ -28,11 +28,11 @@ extension Library {
         }
     }
 
-    /// Take a snapshot, and say so when there is one more.
-    func takeSnapshotAnnounced(of machine: Machine) async {
+    /// Take a snapshot, named `name` or by the date, and say so when there is one more.
+    func takeSnapshotAnnounced(of machine: Machine, named name: String? = nil) async {
         if snapshots[machine.id] == nil { await loadSnapshots(machine) }
         let before = snapshots[machine.id]?.count ?? 0
-        await takeSnapshot(of: machine)
+        if let name { await snapshot("save", name, of: machine) } else { await takeSnapshot(of: machine) }
         guard (snapshots[machine.id]?.count ?? 0) > before else { return }
         let id = machine.id
         Notices.shared.post(String(localized: "Snapshot taken of “\(machine.name)”"), action: .init(
