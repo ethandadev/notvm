@@ -38,8 +38,10 @@ pub(super) struct HostResource {
 }
 
 /// The most resources on the Mac's GPU at once, the most one may come to, and the most all may, in bytes as
-/// [`estimated_bytes`] has them. The guest chooses the sizes, and the GPU's memory is the Mac's.
-const MAX_HOSTED: usize = 4096;
+/// [`estimated_bytes`] has them. The guest chooses the sizes, and the GPU's memory is the Mac's. The count is high
+/// because games keep thousands of small textures: SuperTux holds over 5,000 tiles of 32x32 pixels, and with 4096 its
+/// window stayed black. The byte total is what bounds the Mac's memory.
+const MAX_HOSTED: usize = 65536;
 const MAX_HOSTED_ONE: u128 = 512 << 20;
 const MAX_HOSTED_ALL: u128 = 2 << 30;
 
@@ -542,5 +544,13 @@ mod tests {
         let many: Vec<_> = vec![small; MAX_HOSTED];
         assert_eq!(may_host(&holding(&many), &small), Err(ERR_NO_MEMORY));
         assert_eq!(may_host(&holding(&many[1..]), &small), Ok(()));
+    }
+
+    #[test]
+    fn a_game_may_hold_thousands_of_small_textures() {
+        // SuperTux's tiles: 32x32 each, over 5,000 at once.
+        let tile = texture(32, 32, 1);
+        let tiles = holding(&vec![tile; 10_000]);
+        assert_eq!(may_host(&tiles, &tile), Ok(()));
     }
 }
