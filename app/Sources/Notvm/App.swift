@@ -269,6 +269,28 @@ struct ContentView: View {
     @State private var makeAfterWelcome = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// What is typed in the sidebar's search field.
+    @State private var query = ""
+
+    private var filtering: Bool { !LibraryFilter.words(query).isEmpty }
+
+    private func state(of machine: Machine) -> MachineState {
+        MachineState(running: library.running.contains(machine.id), paused: library.statuses[machine.id]?.paused == true,
+                     suspended: library.isSuspended(machine), template: machine.template == true)
+    }
+
+    /// The heading of the machines, with how many there are, or how many of them the search leaves.
+    private func machinesHeader(shown: Int) -> some View {
+        HStack {
+            Text("Machines")
+            Spacer()
+            Group {
+                if filtering { Text("\(shown) of \(library.machines.count)") } else { Text("\(library.machines.count)") }
+            }
+            .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
 
     @ToolbarContentBuilder private var addToolbar: some ToolbarContent {
         ToolbarItem {
@@ -286,12 +308,18 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var library = library
+        let shown = LibraryFilter.filter(library.machines, query: query, state: state(of:))
         NavigationSplitView {
             List(selection: $library.page) {
                 Label("All Machines", systemImage: "square.grid.2x2").tag(Page.overview)
                 Label("Get an Installer", systemImage: "arrow.down.circle").tag(Page.installers)
-                Section("Machines") {
-                    ForEach(library.machines) { machine in
+                Section {
+                    if filtering && shown.isEmpty {
+                        Text("No machines match “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”")
+                            .foregroundStyle(.secondary)
+                            .selectionDisabled()
+                    }
+                    ForEach(shown) { machine in
                         HStack {
                             Label(machine.name, systemImage: machine.template == true ? "doc.on.doc" : symbol(machine.system))
                             Spacer()
@@ -312,10 +340,14 @@ struct ContentView: View {
                         .tag(Page.machine(machine.id))
                         .contextMenu { MachineMenu(machine: machine) }
                     }
-                    .onMove { library.move($0, to: $1) }
+                    // The places in a list that is cut short are not those of the whole one.
+                    .onMove(perform: filtering ? nil : { library.move($0, to: $1) })
+                } header: {
+                    machinesHeader(shown: shown.count)
                 }
             }
-            .animation(.flow, value: library.machines.map(\.id))
+            .searchable(text: $query, placement: .sidebar, prompt: "Search machines")
+            .animation(reduceMotion ? nil : .flow, value: shown.map(\.id))
             .onDeleteCommand {
                 if let selected = library.selected, !library.running.contains(selected.id) {
                     library.removing = selected
