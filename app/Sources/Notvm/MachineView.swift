@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The parts of a machine's page.
 enum MachineTab: String, CaseIterable, Identifiable {
@@ -21,6 +22,20 @@ enum MachineTab: String, CaseIterable, Identifiable {
         }
     }
 
+    private static let rememberedKey = "machineTabs"
+
+    /// The part of a machine's page that was last open, if one was.
+    static func remembered(for id: UUID, in store: UserDefaults = .standard) -> MachineTab? {
+        (store.dictionary(forKey: rememberedKey) as? [String: String])?[id.uuidString].flatMap(MachineTab.init(rawValue:))
+    }
+
+    static func remember(_ tab: MachineTab, for id: UUID, in store: UserDefaults = .standard) {
+        var kept = (store.dictionary(forKey: rememberedKey) as? [String: String]) ?? [:]
+        guard kept[id.uuidString] != tab.rawValue else { return }
+        kept[id.uuidString] = tab.rawValue
+        store.set(kept, forKey: rememberedKey)
+    }
+
     /// The parts the page of `machine` has. Snapshots and the developer options are notvm's own engine's.
     static func tabs(for machine: Machine) -> [MachineTab] {
         machine.system == .macos ? [.general, .hardware, .display, .console] : allCases
@@ -37,6 +52,12 @@ struct MachineView: View {
     @State private var typed = ""
     @State private var choosing: Choice?
     @State private var growing = false
+    @State private var copiedPath = false
+    @State private var newTag = ""
+    @State private var pageHeight: CGFloat = 0
+    /// What the console view shows after "Clear View": the end of what was there, so that only what follows is shown.
+    @State private var clearedTail = ""
+    @State private var followsConsole = true
 
     private enum Choice { case installer, share, profile, secondDisk }
 
@@ -58,6 +79,7 @@ struct MachineView: View {
             MachineHeader(machine: machine)
             SlidingPicker(values: tabs, selection: $tab) { $0.title }
                 .padding(.horizontal, 20)
+            HealthStrip(machine: machine)
             Form {
                 if running && tab != .console && tab != .snapshots {
                     Label("The machine is running. Changes apply at its next start.", systemImage: "info.circle")
@@ -89,6 +111,7 @@ struct MachineView: View {
             .id(tab)
             .transition(.rise)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
         .fileImporter(
             isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
             allowedContentTypes: choosing == .share ? [.folder] : [.data, .diskImage]
@@ -105,7 +128,13 @@ struct MachineView: View {
         .navigationTitle(machine.name)
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .onAppear { if library.asked == .names { showingNames = true } }
+        .onAppear {
+            if library.asked == .names { showingNames = true }
+            // Each machine opens on the part of its page it was last left on.
+            if let saved = MachineTab.remembered(for: machine.id), tabs.contains(saved) { tab = saved }
+            library.startWatchingMac()
+        }
+        .onChange(of: tab) { _, now in MachineTab.remember(now, for: machine.id) }
         .task {
             // For a picture of the app: the form has to show the bigger size before it can ask about it.
             guard case .grow(let gigabytes) = library.asked else { return }
@@ -121,126 +150,233 @@ struct MachineView: View {
     }
 
     @ViewBuilder private var general: some View {
-                Section("Machine") {
-                    TextField("Name", text: $machine.name)
-                    LookPicker(machine: $machine)
-                    Picker("System", selection: $machine.system) {
-                        ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
+        ChecklistSection(machine: machine) { step in
+            if step == .snapshot { tab = .snapshots }
+        }
+        Section("Identity") {
+            TextField("Name", text: $machine.name)
+            LookPicker(machine: $machine)
+            Picker("System", selection: $machine.system) {
+                ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .disabled(frozen)
+            tagsRow
+            TextField("Notes", text: notes, prompt: Text("Anything worth remembering about this machine"),
+                      axis: .vertical)
+                .lineLimit(1...6)
+        }
+        Section {
+            LabeledContent("Disk") {
+                HStack(spacing: 6) {
+                    Text(machine.disk).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(machine.disk, forType: .string)
+                        copiedPath = true
+                    } label: {
+                        Image(systemName: copiedPath ? "checkmark" : "doc.on.doc").frame(width: 18)
+                            .contentTransition(.symbolEffect(.replace))
                     }
-                    .disabled(frozen)
-                    LabeledContent("Disk") {
-                        Text(machine.disk).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    .buttonStyle(.borderless)
+                    .help("Copy the disk’s path")
+                    .accessibilityLabel("Copy the disk’s path")
+                    .task(id: copiedPath) {
+                        guard copiedPath else { return }
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copiedPath = false
                     }
-                    if machine.canForwardPorts { PortsRow(machine: machine, running: running) }
-                    if let space = DiskSpace(machine.disk) {
-                        LabeledContent("Space", value: space.label)
-                        if !running, !suspended {
-                            let size = biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk
-                            ValueStepper(title: "Make the disk bigger", shown: "\(size) GB",
-                                         value: Binding(get: { size }, set: { biggerDisk = $0 }),
-                                         range: 1...4096, step: 16)
-                            if biggerDisk > Int(space.size >> 30) {
-                                Button("Grow to \(biggerDisk) GB…") { growing = true }
-                                    .confirmationDialog("Make the disk \(biggerDisk) GB?", isPresented: $growing) {
-                                        Button("Grow") {
-                                            let size = biggerDisk
-                                            Task { await library.growSafely(machine, toGigabytes: size) }
-                                            biggerDisk = 0
-                                        }
-                                    } message: {
-                                        Text("A disk cannot be made smaller again.")
-                                    }
-                                Text("Then tell the system inside to use the room (for example with its disk tool).")
-                                    .font(.caption).foregroundStyle(.secondary)
+                    Button { reveal(URL(fileURLWithPath: machine.disk)) } label: {
+                        Image(systemName: "folder")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Show the disk in Finder")
+                    .accessibilityLabel("Show the disk in Finder")
+                }
+            }
+            if let space = DiskSpace(machine.disk) {
+                LabeledContent("Space", value: space.label)
+                if !running, !suspended {
+                    let size = biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk
+                    ValueStepper(title: "Make the disk bigger", shown: "\(size) GB",
+                                 value: Binding(get: { size }, set: { biggerDisk = $0 }),
+                                 range: 1...4096, step: 16)
+                    if biggerDisk > Int(space.size >> 30) {
+                        Button("Grow to \(biggerDisk) GB…") { growing = true }
+                            .confirmationDialog("Make the disk \(biggerDisk) GB?", isPresented: $growing) {
+                                Button("Grow") {
+                                    let size = biggerDisk
+                                    Task { await library.growSafely(machine, toGigabytes: size) }
+                                    biggerDisk = 0
+                                }
+                            } message: {
+                                Text("A disk cannot be made smaller again.")
                             }
-                        }
-                    }
-                    Toggle("Start when notvm opens", isOn: flag(\.startWithApp))
-                        .disabled(machine.template == true)
-                    quietSettings
-                    Toggle("Use as a template", isOn: flag(\.template))
-                        .disabled(running)
-                    if machine.template == true {
-                        Text("A template is not started. Use New Machine from Template to make copies; they take no extra room until they change.")
+                        Text("Then tell the system inside to use the room (for example with its disk tool).")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    TextField("Notes", text: notes, axis: .vertical).lineLimit(1...6)
-                    HStack {
-                        Button(machine.template == true ? "New Machine from Template" : "Duplicate") {
-                            Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
-                        }
+                }
+            }
+            if machine.canForwardPorts { PortsRow(machine: machine, running: running) }
+        } header: {
+            Text("Storage and access")
+        }
+        Section {
+            Toggle("Start when notvm opens", isOn: flag(\.startWithApp))
+                .disabled(machine.template == true)
+            quietSettings
+            Toggle("Use as a template", isOn: flag(\.template))
+                .disabled(running)
+            if machine.template == true {
+                Text("A template is not started. Use New Machine from Template to make copies; they take no extra room until they change.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Startup and idle")
+        } footer: {
+            Text("Nothing here changes what is inside the machine.")
+        }
+        if machine.hasControls { DiskUsageSection(machine: machine) }
+        extras
+        Section {
+            HStack {
+                Button(machine.template == true ? "New Machine from Template" : "Duplicate",
+                       systemImage: "plus.square.on.square") {
+                    Task { if let id = await library.duplicate(machine) { library.page = .machine(id) } }
+                }
+                .disabled(running || library.busy.contains(machine.id))
+                Button("Export…", systemImage: "square.and.arrow.up") { exportMachine() }
+                    .disabled(running || library.busy.contains(machine.id))
+                    .help("Save the machine as one file, which notvm on another Mac can open")
+            }
+        } header: {
+            Text("Copy and share")
+        } footer: {
+            if running { Text("Shut the machine down first.") }
+        }
+        // Apart from the rest, so that it is not reached for by mistake.
+        Section {
+            Button("Remove…", role: .destructive) { library.removing = machine }
+                .disabled(running || library.busy.contains(machine.id))
+        } footer: {
+            Text("Asks you to confirm first.")
+        }
+    }
+
+    /// What the machine is given from outside: images, folders, devices and how its disk behaves.
+    @ViewBuilder private var extras: some View {
+        Section {
+            attachment("Installer image", path: machine.installer, choose: .installer, removal: "Eject") {
+                machine.installer = nil
+            }
+            if machine.system != .macos {
+                attachment("Second disk", path: machine.secondDisk, choose: .secondDisk, removal: "Detach") {
+                    machine.secondDisk = nil
+                }
+                if machine.secondDisk == nil {
+                    Button("Make a new 64 GB second disk") { library.addSecondDisk(to: machine, gigabytes: 64) }
                         .disabled(running || library.busy.contains(machine.id))
-                        Button("Export…") { exportMachine() }
-                            .disabled(running || library.busy.contains(machine.id))
-                            .help("Save the machine as one file, which notvm on another Mac can open")
-                        Button("Remove…", role: .destructive) { library.removing = machine }
-                            .disabled(running || library.busy.contains(machine.id))
+                } else if machine.disposable == true {
+                    Text("Left out while changes are thrown away.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            attachment("Shared folder", path: machine.share, choose: .share, removal: "Stop Sharing") {
+                machine.share = nil
+            }
+            if machine.share != nil {
+                Toggle("The machine may change the folder", isOn: flag(\.shareWritable))
+                shareHelp
+            }
+            // A Mac machine's network is Apple's, where notvm has nothing to answer with.
+            if machine.system != .macos {
+                Toggle("Share the clipboard and files", isOn: flag(\.helper))
+                if machine.helper == true { helperHelp }
+                Toggle("Offer this Mac’s printers", isOn: flag(\.printing))
+                if machine.printing == true {
+                    Text(printerHelp).font(.caption).textSelection(.enabled)
+                    Toggle("Open printed documents in Preview", isOn: flag(\.printingOpens))
+                    Text("Printed documents are saved in Documents ▸ notvm Prints. Opening one hands a file the machine made to this Mac’s PDF and image code, so it is off unless you turn it on.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if machine.hasUSB {
+                Picker("USB device from this Mac", selection: $machine.advanced.usbDevice) {
+                    Text("None").tag("")
+                    ForEach(plugged) { Text($0.name).tag($0.id) }
+                    // Chosen, and not plugged in just now.
+                    if !machine.advanced.usbDevice.isEmpty,
+                       !plugged.contains(where: { $0.id == machine.advanced.usbDevice }) {
+                        Text("\(machine.advanced.usbDevice) (not plugged in)").tag(machine.advanced.usbDevice)
                     }
                 }
-                if machine.hasControls { DiskUsageSection(machine: machine) }
-                Section("Extras") {
-                    attachment("Installer image", path: machine.installer, choose: .installer, removal: "Eject") {
-                        machine.installer = nil
-                    }
-                    if machine.system != .macos {
-                        attachment("Second disk", path: machine.secondDisk, choose: .secondDisk, removal: "Detach") {
-                            machine.secondDisk = nil
-                        }
-                        if machine.secondDisk == nil {
-                            Button("Make a new 64 GB second disk") { library.addSecondDisk(to: machine, gigabytes: 64) }
-                                .disabled(running || library.busy.contains(machine.id))
-                        } else if machine.disposable == true {
-                            Text("Left out while changes are thrown away.").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    attachment("Shared folder", path: machine.share, choose: .share, removal: "Stop Sharing") {
-                        machine.share = nil
-                    }
-                    if machine.share != nil {
-                        Toggle("The machine may change the folder", isOn: flag(\.shareWritable))
-                        shareHelp
-                    }
-                    // A Mac machine's network is Apple's, where notvm has nothing to answer with.
-                    if machine.system != .macos {
-                        Toggle("Share the clipboard and files", isOn: flag(\.helper))
-                        if machine.helper == true { helperHelp }
-                        Toggle("Offer this Mac’s printers", isOn: flag(\.printing))
-                        if machine.printing == true {
-                            Text(printerHelp).font(.caption).textSelection(.enabled)
-                            Toggle("Open printed documents in Preview", isOn: flag(\.printingOpens))
-                            Text("Printed documents are saved in Documents ▸ notvm Prints. Opening one hands a file the machine made to this Mac’s PDF and image code, so it is off unless you turn it on.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    if machine.hasUSB {
-                        Picker("USB device from this Mac", selection: $machine.advanced.usbDevice) {
-                            Text("None").tag("")
-                            ForEach(plugged) { Text($0.name).tag($0.id) }
-                            // Chosen, and not plugged in just now.
-                            if !machine.advanced.usbDevice.isEmpty,
-                               !plugged.contains(where: { $0.id == machine.advanced.usbDevice }) {
-                                Text("\(machine.advanced.usbDevice) (not plugged in)").tag(machine.advanced.usbDevice)
+                .task { plugged = await library.usbDevices() }
+                .help("The machine takes the device over while it runs: a security key, a serial adapter, or a Bluetooth or Wi-Fi stick plugged into the Mac. The Mac’s own Wi-Fi and Bluetooth cannot be handed over. macOS keeps some devices for itself.")
+            }
+        } header: {
+            Text("Extras")
+        }
+        .disabled(frozen)
+        if machine.system != .macos {
+            Section {
+                Toggle("Discard changes when it shuts down", isOn: flag(\.disposable))
+                if machine.isThrowaway {
+                    Text("Made to try an image: deleted, disk and all, when it powers off. Turning this off keeps the machine, but not what was done before its next start.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if machine.disposable == true {
+                    Text("Anything done in the machine is lost when it powers off. The disk stays as it was before it started.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Disk behaviour")
+            } footer: {
+                if machine.disposable != true {
+                    Text("Off, everything done in the machine is kept on its disk.")
+                }
+            }
+            .disabled(frozen)
+        }
+    }
+
+    /// The machine's own labels, as chips that can be taken off, and a field to add one: Return or a comma ends it.
+    private var tagsRow: some View {
+        LabeledContent("Tags") {
+            VStack(alignment: .trailing, spacing: 6) {
+                if let tags = machine.tags, !tags.isEmpty {
+                    Flow(spacing: 6, alignment: .trailing) {
+                        ForEach(tags, id: \.self) { tag in
+                            HStack(spacing: 4) {
+                                Text(tag)
+                                Button {
+                                    machine.tags = Machine.removing(tag: tag, from: machine.tags)
+                                } label: {
+                                    Image(systemName: "xmark").font(.caption2.weight(.bold))
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Remove the tag \(tag)")
                             }
-                        }
-                        .task { plugged = await library.usbDevices() }
-                        .help("The machine takes the device over while it runs: a security key, a serial adapter, or a Bluetooth or Wi-Fi stick plugged into the Mac. The Mac’s own Wi-Fi and Bluetooth cannot be handed over. macOS keeps some devices for itself.")
-                    }
-                    if machine.system != .macos {
-                        Toggle("Throw away changes at power off", isOn: flag(\.disposable))
-                        if machine.isThrowaway {
-                            Text("Made to try an image: deleted, disk and all, when it powers off. Turning this off keeps the machine, but not what was done before its next start.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else if machine.disposable == true {
-                            Text("Anything done in the machine is lost when it powers off. The disk stays as it was before it started.")
-                                .font(.caption).foregroundStyle(.secondary)
+                            .font(.callout)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.quaternary.opacity(0.6), in: .capsule)
                         }
                     }
                 }
-                .disabled(frozen)
+                TextField("Add a tag", text: $newTag, prompt: Text("Add a tag"))
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .onSubmit { addTags() }
+                    .onChange(of: newTag) { _, typed in if typed.contains(",") { addTags() } }
+                    .help("Your own labels for the machine, such as work or testing. Press Return or type a comma to add one.")
+            }
+        }
+    }
+
+    private func addTags() {
+        machine.tags = Machine.adding(tags: newTag, to: machine.tags)
+        newTag = ""
     }
 
     @ViewBuilder private var hardwareTab: some View {
-                Section("Performance") {
+                Section {
                     ValueStepper(title: "Processor cores", shown: String(localized: "\(machine.cpus) of \(cores)"),
                                  value: $machine.cpus, range: 1...cores)
                     ValueStepper(title: "Memory", shown: String(localized: "\(machine.memoryGB) GB of \(memory) GB"),
@@ -249,14 +385,20 @@ struct MachineView: View {
                         Toggle("Give unused memory back to the Mac (Linux)", isOn: flag(\.returnMemory))
                     }
                     if machine.system != .macos {
-                        Toggle("Run quietly (slower, leaves the Mac responsive)", isOn: flag(\.background))
-                        Picker("Mac cores to run on", selection: Binding(
+                        Toggle("Run at low priority (slower, keeps the Mac responsive)", isOn: flag(\.background))
+                        Picker("Which of the Mac’s cores to use", selection: Binding(
                             get: { machine.cores ?? .any },
                             set: { machine.cores = $0 == .any ? nil : $0 }
                         )) {
                             ForEach(Machine.Cores.allCases) { Text($0.label).tag($0) }
                         }
-                        Toggle("Battery saver (efficiency cores on battery power)", isOn: flag(\.batterySaver))
+                        Toggle("Use efficiency cores while the Mac is on battery", isOn: flag(\.batterySaver))
+                    }
+                } header: {
+                    Text("Performance")
+                } footer: {
+                    if machine.system != .macos {
+                        Text("Low priority and efficiency cores slow the machine down in return for leaving the Mac’s fast cores to your other apps.")
                     }
                 }
                 .disabled(frozen)
@@ -319,7 +461,7 @@ struct MachineView: View {
                             .disabled(machine.touchpad == true)
                         Group {
                             if machine.system != .windows {
-                                Toggle("Graphics adapter (needed for a desktop)", isOn: $machine.graphics)
+                                Toggle("Virtual graphics card (needed for a desktop)", isOn: $machine.graphics)
                                 Toggle("3D acceleration (experimental)", isOn: $machine.acceleration)
                                     .disabled(!machine.graphics)
                                 Toggle("Vulkan (experimental, Linux)", isOn: flag(\.vulkan))
@@ -340,57 +482,98 @@ struct MachineView: View {
         Binding { machine.immersiveChoices() } set: { machine.immersion = $0 }
     }
 
+    /// What the console view has room for: the window less the header, the tabs and the controls.
+    private var consoleHeight: CGFloat { max(200, pageHeight - 470) }
+
     @ViewBuilder private var consoleTab: some View {
-                Section {
-                    Group {
-                        if let console = library.consoles[machine.id], !console.isEmpty {
-                            ScrollView {
-                                Text(console)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            // Opens at the end and follows what is printed. A short one starts at the top.
-                            .defaultScrollAnchor(.bottom, for: .initialOffset)
-                            .defaultScrollAnchor(.bottom, for: .sizeChanges)
-                            .defaultScrollAnchor(.top, for: .alignment)
+        let full = library.consoles[machine.id] ?? ""
+        let text = ConsoleText.visible(full, after: clearedTail)
+        Section {
+            Group {
+                if !text.isEmpty {
+                    ScrollView {
+                        Text(text)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    // Opens at the end and follows what is printed, unless that is turned off. A short one starts at
+                    // the top.
+                    .defaultScrollAnchor(.bottom, for: .initialOffset)
+                    .defaultScrollAnchor(followsConsole ? .bottom : nil, for: .sizeChanges)
+                    .defaultScrollAnchor(.top, for: .alignment)
+                } else {
+                    ContentUnavailableView {
+                        if full.isEmpty {
+                            Label("Nothing Yet", systemImage: "terminal")
                         } else {
-                            ContentUnavailableView {
-                                Label("Nothing Yet", systemImage: "terminal")
-                            } description: {
-                                Text(machine.hasControls
-                                    ? "Start-up messages from the machine appear here; its screen is in its own window."
-                                    : "Messages about the machine appear here; its screen is in its own window.")
-                            }
+                            Label("View Cleared", systemImage: "terminal")
+                        }
+                    } description: {
+                        if !full.isEmpty {
+                            Text("New messages appear here. The log keeps everything.")
+                        } else if machine.hasControls {
+                            Text("Start-up messages from the machine appear here; its screen is in its own window.")
+                        } else {
+                            Text("Messages about the machine appear here; its screen is in its own window.")
                         }
                     }
-                    // The full width of the row, or the words with nothing yet would sit to one side of it.
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 260)
-                    // One that is off shows what it printed last time.
-                    .task(id: machine.id) { library.loadConsole(machine.id) }
-                    // A macOS machine reads nothing typed here.
-                    if machine.hasControls {
-                        TextField("Type into the serial console", text: $typed, prompt: Text("Press Return to send"))
-                            .labelsHidden()
-                            .font(.system(.body, design: .monospaced))
-                            .disabled(!library.hasConsole(machine.id))
-                            .onSubmit {
-                                library.type(typed, into: machine.id)
-                                typed = ""
-                            }
-                    }
-                    HStack {
-                        Button("Copy All", systemImage: "doc.on.doc") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(library.consoles[machine.id] ?? "", forType: .string)
-                        }
-                        Button("Show Log in Finder", systemImage: "doc.text.magnifyingglass") {
-                            reveal(library.log(of: machine.id))
-                        }
-                    }
-                    .disabled(library.consoles[machine.id] == nil)
                 }
+            }
+            // The full width of the row, or the words with nothing yet would sit to one side of it.
+            .frame(maxWidth: .infinity)
+            .frame(height: consoleHeight)
+            // One that is off shows what it printed last time.
+            .task(id: machine.id) { library.loadConsole(machine.id) }
+            // A macOS machine reads nothing typed here.
+            if machine.hasControls {
+                TextField("Type into the serial console", text: $typed, prompt: Text("Press Return to send"))
+                    .labelsHidden()
+                    .font(.system(.body, design: .monospaced))
+                    .disabled(!library.hasConsole(machine.id))
+                    .onSubmit {
+                        library.type(typed, into: machine.id)
+                        typed = ""
+                    }
+            }
+            HStack {
+                Toggle("Follow new messages", isOn: $followsConsole)
+                    .help("Keeps the view at the newest message. Off, it stays where you scrolled to.")
+                Spacer()
+                Text("\(ConsoleText.lineCount(text)) lines").foregroundStyle(.secondary).monospacedDigit()
+            }
+            HStack {
+                Button("Clear View", systemImage: "eraser") { clearedTail = ConsoleText.tail(of: full) }
+                    .help("Hides what has been printed so far. The log file keeps it.")
+                    .disabled(text.isEmpty)
+                Button("Copy All", systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                .disabled(text.isEmpty)
+                Button("Save Log As…", systemImage: "square.and.arrow.down") { saveLog() }
+                Button("Show Log in Finder", systemImage: "doc.text.magnifyingglass") {
+                    reveal(library.log(of: machine.id))
+                }
+            }
+            .disabled(library.consoles[machine.id] == nil)
+        }
+    }
+
+    /// Ask where to save a copy of the machine's log, then copy it there.
+    private func saveLog() {
+        let source = library.log(of: machine.id)
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.log, .plainText]
+        panel.nameFieldStringValue = "\(machine.name) \(Date.now.formatted(.iso8601.year().month().day())).log"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            // The panel has already asked about replacing a file that is there.
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            try FileManager.default.copyItem(at: source, to: url)
+        } catch {
+            library.problem = String(localized: "Could not save the log: \(error.localizedDescription)")
+        }
     }
 
     private func speed(_ label: LocalizedStringKey, _ limit: Binding<Int?>) -> some View {
@@ -681,6 +864,45 @@ struct MachineView: View {
                      : "Suspends the machine when none of its windows has been on the screen (closed, minimized, hidden or on another desktop) for this long, however busy it is. A window the app cannot find never counts.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            macSuspendSettings
+        }
+    }
+
+    /// Suspending because of the Mac: nobody has used it for a while, or its battery is low. Off until asked for.
+    @ViewBuilder private var macSuspendSettings: some View {
+        Toggle("Suspend when this Mac is idle", isOn: Binding(
+            get: { machine.macSuspend?.idleMinutes != nil },
+            set: { on in
+                var rule = machine.macSuspend ?? MacSuspend()
+                rule.idleMinutes = on ? (rule.idleMinutes ?? MacSuspend.usualIdle) : nil
+                machine.macSuspend = rule.isOn ? rule : nil
+            }))
+        if let minutes = machine.macSuspend?.idleMinutes {
+            ValueStepper(title: "After no keyboard or mouse use for", shown: String(localized: "\(minutes) min"),
+                         value: Binding(get: { minutes }, set: { machine.macSuspend?.idleMinutes = $0 }),
+                         range: MacSuspend.idleRange, step: 5)
+        }
+        Toggle("Suspend when the battery is low", isOn: Binding(
+            get: { machine.macSuspend?.batteryBelow != nil },
+            set: { on in
+                var rule = machine.macSuspend ?? MacSuspend()
+                rule.batteryBelow = on ? (rule.batteryBelow ?? MacSuspend.usualBattery) : nil
+                machine.macSuspend = rule.isOn ? rule : nil
+            }))
+        if let level = machine.macSuspend?.batteryBelow {
+            ValueStepper(title: "At or below", shown: "\(level)%",
+                         value: Binding(get: { level }, set: { machine.macSuspend?.batteryBelow = $0 }),
+                         range: MacSuspend.batteryRange, step: 5)
+        }
+        if machine.macSuspend?.isOn == true {
+            Group {
+                if machine.disposable == true {
+                    Text("A machine that throws away its changes cannot be suspended, so these do nothing for this one.")
+                } else {
+                    Text("Looks only at the Mac’s idle time and battery, about every half minute while notvm is open, and never within two minutes of the machine starting. Its work is kept, as with Suspend.")
+                }
+            }
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -698,5 +920,50 @@ struct MachineView: View {
         } set: {
             (machine.width, machine.height) = ($0.width, $0.height)
         }
+    }
+}
+
+/// What the console view shows, and how it is cut: the console is the end of a log, and "Clear View" hides what was
+/// there by remembering where it ended.
+enum ConsoleText {
+    private static let tailLength = 300
+
+    /// The last of `full`, enough to find again in what follows it.
+    static func tail(of full: String) -> String { String(full.suffix(tailLength)) }
+
+    /// What came after `tail` in `full`. Everything, where the tail is not there (a new run, or a log that has since
+    /// moved on by more than the view holds).
+    static func visible(_ full: String, after tail: String) -> String {
+        guard !tail.isEmpty else { return full }
+        guard let found = full.range(of: tail, options: .backwards) else { return full }
+        return String(full[found.upperBound...])
+    }
+
+    static func lineCount(_ text: String) -> Int {
+        text.split(whereSeparator: \.isNewline).count
+    }
+}
+
+extension Machine {
+    static let mostTags = 12
+    static let longestTag = 24
+
+    /// `existing` with the tags typed in `text` (separated by commas or line breaks) added: trimmed, cut to a sensible
+    /// length, without repeats (capitals aside) and no more than `mostTags`. Nil when none are left.
+    static func adding(tags text: String, to existing: [String]?) -> [String]? {
+        var found = existing ?? []
+        for piece in text.split(whereSeparator: { ",\n".contains($0) }) {
+            let tag = String(piece.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(longestTag))
+                .trimmingCharacters(in: .whitespaces)
+            guard !tag.isEmpty, found.count < mostTags,
+                  !found.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) else { continue }
+            found.append(tag)
+        }
+        return found.isEmpty ? nil : found
+    }
+
+    static func removing(tag: String, from existing: [String]?) -> [String]? {
+        let left = (existing ?? []).filter { $0 != tag }
+        return left.isEmpty ? nil : left
     }
 }

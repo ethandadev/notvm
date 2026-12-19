@@ -1,0 +1,259 @@
+import SwiftUI
+
+/// The first things to do with a new machine, each ticked from what the app can see of it: the size of its disk, its
+/// forwarded ports and its snapshots. Nothing is asked of the machine itself.
+struct Checklist: Equatable {
+    enum Step: String, CaseIterable, Identifiable {
+        case install, ssh, snapshot
+        var id: String { rawValue }
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .install: "Install the system"
+            case .ssh: "Set up SSH"
+            case .snapshot: "Take a first snapshot"
+            }
+        }
+
+        var hint: LocalizedStringKey {
+            switch self {
+            case .install: "Start the machine and follow its installer. This ticks once its disk holds a system."
+            case .ssh: "Optional. Forwards a port of this Mac to the machine, so that you can sign in from Terminal."
+            case .snapshot: "A point to go back to if something goes wrong. Needs the machine shut down."
+            }
+        }
+    }
+
+    struct Item: Equatable, Identifiable {
+        let step: Step
+        let done: Bool
+        var id: Step { step }
+    }
+
+    /// A disk this big has had a system put on it: an empty one takes next to nothing on the Mac.
+    static let installedFrom: Int64 = 2 << 30
+
+    let items: [Item]
+
+    /// The steps that apply to `machine`. A Mac machine has no snapshots and no SSH forwarding, and a template is never
+    /// started, so those have no list.
+    init(machine: Machine, diskUsed: Int64?, snapshotCount: Int) {
+        guard machine.hasControls, machine.template != true else {
+            items = []
+            return
+        }
+        var found = [Item(step: .install, done: (diskUsed ?? 0) >= Self.installedFrom)]
+        if machine.canForwardPorts { found.append(Item(step: .ssh, done: machine.sshPort != nil)) }
+        found.append(Item(step: .snapshot, done: snapshotCount > 0))
+        items = found
+    }
+
+    var finished: Bool { items.allSatisfy(\.done) }
+    var done: Int { items.filter(\.done).count }
+}
+
+/// The checklist as a section of the page, until it is done or hidden.
+struct ChecklistSection: View {
+    @Environment(Library.self) private var library
+    let machine: Machine
+    /// Takes the person to the part of the page that does a step.
+    let open: (Checklist.Step) -> Void
+    @AppStorage private var hidden: Bool
+    @State private var used: Int64?
+
+    init(machine: Machine, open: @escaping (Checklist.Step) -> Void) {
+        self.machine = machine
+        self.open = open
+        _hidden = AppStorage(wrappedValue: false, "checklistHidden.\(machine.id.uuidString)")
+    }
+
+    var body: some View {
+        let list = Checklist(
+            machine: machine, diskUsed: used, snapshotCount: library.snapshots[machine.id]?.count ?? 0)
+        Group {
+            if !hidden, !list.items.isEmpty, !list.finished {
+                Section {
+                    ForEach(list.items) { item in row(item) }
+                    HStack {
+                        Text("\(list.done) of \(list.items.count) done").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Hide Checklist") { hidden = true }
+                            .buttonStyle(.link)
+                            .help("Hides it for this machine. It also goes by itself once every step is done.")
+                    }
+                    .font(.caption)
+                } header: {
+                    Text("Getting started")
+                }
+            }
+        }
+        .task(id: machine.disk) { used = DiskSpace(machine.disk)?.used }
+        .task(id: library.running.contains(machine.id)) {
+            used = DiskSpace(machine.disk)?.used
+            await library.loadSnapshots(machine)
+        }
+    }
+
+    private func row(_ item: Checklist.Item) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(item.done ? Color.green : Color.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.step.title).strikethrough(item.done, color: .secondary)
+                if !item.done {
+                    Text(item.step.hint).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            if !item.done, item.step == .snapshot {
+                Button("Open Snapshots") { open(.snapshot) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(item.done ? Text("Done") : Text("Not done"))
+    }
+}
+
+/// Things worth a look on a machine's page, from what the app already knows. Each can be dismissed.
+enum Health {
+    enum Kind: String, CaseIterable, Identifiable {
+        case macDiskLow, diskFull, diskMissing, snapshotOld
+        var id: String { rawValue }
+    }
+
+    struct Facts: Equatable {
+        /// What the Mac's disk the machine's disk is on has free.
+        var macFree: Int64?
+        var diskUsed: Int64?
+        var diskSize: Int64?
+        var diskExists = true
+        var newestSnapshot: Date?
+        var now = Date.now
+    }
+
+    /// Below this much free on the Mac, a machine's disk growing could fill it.
+    static let lowFree: Int64 = 10 << 30
+    /// The share of its size at which a disk counts as nearly full.
+    static let nearlyFull = 0.9
+    static let snapshotAgeDays = 30
+
+    static func problems(_ facts: Facts) -> [Kind] {
+        var found: [Kind] = []
+        if !facts.diskExists { return [.diskMissing] }
+        if let free = facts.macFree, free < lowFree { found.append(.macDiskLow) }
+        if let used = facts.diskUsed, let size = facts.diskSize, size > 0, Double(used) / Double(size) >= nearlyFull {
+            found.append(.diskFull)
+        }
+        if let newest = facts.newestSnapshot,
+           facts.now.timeIntervalSince(newest) > Double(snapshotAgeDays) * 86_400 {
+            found.append(.snapshotOld)
+        }
+        return found
+    }
+
+    /// The days since `date`, as the banner says it.
+    static func days(since date: Date, now: Date) -> Int {
+        max(0, Int(now.timeIntervalSince(date) / 86_400))
+    }
+
+    // MARK: Dismissing
+
+    private static func key(_ id: UUID) -> String { "healthDismissed.\(id.uuidString)" }
+
+    static func dismissed(_ id: UUID) -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: key(id)) ?? [])
+    }
+
+    static func dismiss(_ kind: Kind, of id: UUID) {
+        UserDefaults.standard.set(Array(dismissed(id).union([kind.rawValue])).sorted(), forKey: key(id))
+    }
+
+    /// What the Mac's disk under `path` has free, counting what it could free up itself.
+    static func macFree(at path: String) -> Int64? {
+        let url = URL(fileURLWithPath: path)
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage
+    }
+
+    /// The last time a snapshot of the disk was made, from its files.
+    static func newestSnapshot(of disk: String, named names: [String]) -> Date? {
+        let folder = URL(fileURLWithPath: disk + ".snapshots")
+        return names.compactMap { name in
+            if let parsed = AutoSnapshots.parse(name) { return parsed.date }
+            return try? folder.appendingPathComponent(name).resourceValues(forKeys: [.contentModificationDateKey])
+                .contentModificationDate
+        }.max()
+    }
+}
+
+/// Small banners at the top of the page, one for each thing the app noticed that has not been dismissed.
+struct HealthStrip: View {
+    @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var still
+    let machine: Machine
+    @State private var facts = Health.Facts()
+    @State private var gone: Set<String> = []
+
+    var body: some View {
+        let shown = Health.problems(facts).filter { !gone.contains($0.rawValue) }
+        VStack(spacing: 6) {
+            ForEach(shown) { kind in banner(kind) }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, shown.isEmpty ? 0 : 8)
+        .animation(still ? nil : .flow, value: shown)
+        .task(id: machine.id) { gone = Health.dismissed(machine.id) }
+        .task(id: library.running.contains(machine.id)) { await measure() }
+        .onChange(of: library.snapshots[machine.id] ?? []) { Task { await measure() } }
+    }
+
+    private func measure() async {
+        let disk = machine.disk
+        let names = library.snapshots[machine.id] ?? []
+        let found = await Task.detached { () -> Health.Facts in
+            let space = DiskSpace(disk)
+            return Health.Facts(
+                macFree: Health.macFree(at: disk), diskUsed: space?.used, diskSize: space?.size,
+                diskExists: FileManager.default.fileExists(atPath: disk),
+                newestSnapshot: Health.newestSnapshot(of: disk, named: names))
+        }.value
+        if found != facts { facts = found }
+    }
+
+    private func banner(_ kind: Health.Kind) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: kind == .snapshotOld ? "clock.arrow.circlepath" : "exclamationmark.triangle")
+                .foregroundStyle(kind == .snapshotOld ? Color.secondary : Color.orange)
+                .accessibilityHidden(true)
+            Text(message(kind)).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                Health.dismiss(kind, of: machine.id)
+                gone.insert(kind.rawValue)
+            } label: {
+                Image(systemName: "xmark").font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.borderless)
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
+        .accessibilityElement(children: .contain)
+        .transition(.rise)
+    }
+
+    private func message(_ kind: Health.Kind) -> LocalizedStringKey {
+        switch kind {
+        case .macDiskLow:
+            "This Mac has only \(DiskSpace.format(facts.macFree ?? 0)) free. A machine’s disk grows as it is used, so it could run out of room."
+        case .diskFull:
+            "The machine’s disk is almost full: \(DiskSpace.format(facts.diskUsed ?? 0)) of \(DiskSpace.capacity(facts.diskSize ?? 0)). You can make it bigger on the General tab."
+        case .diskMissing:
+            "The disk file is missing. Move it back, or remove this machine."
+        case .snapshotOld:
+            "The last snapshot is \(Health.days(since: facts.newestSnapshot ?? .now, now: .now)) days old."
+        }
+    }
+}
