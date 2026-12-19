@@ -7,6 +7,9 @@ struct MachineHeader: View {
     @State private var discarding = false
     @State private var offeringSSH = false
     @State private var narrow = false
+    @State private var dropping = false
+    private var recordings: Recordings { Recordings.shared }
+    private var recording: Recordings.Take? { running ? recordings.active[machine.id] : nil }
     private var screenWidth: CGFloat { narrow ? 190 : 272 }
     @Namespace private var glass
     @Environment(\.accessibilityReduceMotion) private var still
@@ -35,6 +38,8 @@ struct MachineHeader: View {
         // Behind the toolbar too, which has no title or background of its own on this page.
         .background { Glow(machine: machine).ignoresSafeArea(edges: .top) }
         .onAppear { if library.asked == .discardSavedState { discarding = true } }
+        // The page notes each start it sees, for the machine's "last started".
+        .onChange(of: running) { _, now in if now { library.markStarted(machine.id) } }
         .confirmationDialog("Discard the saved state of “\(machine.name)”?", isPresented: $discarding) {
             Button("Discard", role: .destructive) { library.discardSavedState(of: machine) }
         } message: {
@@ -117,6 +122,17 @@ struct MachineHeader: View {
                     Text("·").accessibilityHidden(true)
                     Text(since, style: .timer).monospacedDigit()
                 }
+                if let recording {
+                    Text("·").accessibilityHidden(true)
+                    Image(systemName: "record.circle.fill")
+                        .foregroundStyle(.red)
+                        .symbolEffect(.pulse, isActive: !still)
+                        .accessibilityHidden(true)
+                    Text("Recording \(recording.since, style: .timer)").monospacedDigit()
+                    Button("Stop") { library.stopRecording(of: machine.id) }
+                        .buttonStyle(.link)
+                        .help("Stop filming the screen and show the film in the Finder")
+                }
             } else {
                 Image(systemName: suspended ? "moon.zzz.fill" : "power")
                     .foregroundStyle(suspended ? Color.indigo : Color.secondary)
@@ -198,6 +214,22 @@ struct MachineHeader: View {
             tool("Send Control-Alt-Delete", "keyboard", disabled: paused) { library.sendControlAltDelete(machine.id) }
             tool("Copy Screenshot", "doc.on.doc") { library.copyScreenshot(of: machine.id) }
             tool("Save Screenshot…", "camera") { library.saveScreenshot(of: machine.id) }
+            if recording != nil {
+                tool("Stop Recording the Screen", "stop.circle") { library.stopRecording(of: machine.id) }
+            } else {
+                Menu {
+                    Button("Record the Screen…") { library.startRecording(of: machine.id, sound: false) }
+                    Button("Record the Screen with Sound…") { library.startRecording(of: machine.id, sound: true) }
+                } label: {
+                    Image(systemName: "record.circle").frame(width: 30, height: 24).contentShape(.rect)
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(paused)
+                .help("Film the machine’s screen")
+                .accessibilityLabel("Record the screen")
+            }
             if machine.canForwardPorts {
                 if machine.sshPort != nil {
                     tool("Copy ssh Command", "doc.on.clipboard") { library.copySSHCommand(of: machine) }
