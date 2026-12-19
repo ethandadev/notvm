@@ -1000,6 +1000,16 @@ final class Library {
               let data = try? Data(contentsOf: launched(id)),
               let started = try? JSONDecoder().decode(Machine.self, from: data) else { return }
         let now = machines[index]
+        let kept = Self.keepingLaunchedHardware(started, now: now)
+        guard kept != now else { return }
+        machines[index] = kept
+        save()
+    }
+
+    /// `now` with the hardware it was started with (`started`) put back. What is not hardware stays as it is now: the
+    /// choices that are not part of a saved state, and what the app noted or the person changed while it ran (its pin,
+    /// tags, Mac rule and when it last started, which the launch record, written just before that, cannot know).
+    nonisolated static func keepingLaunchedHardware(_ started: Machine, now: Machine) -> Machine {
         var kept = started
         kept.name = now.name
         kept.notes = now.notes
@@ -1010,9 +1020,11 @@ final class Library {
         kept.immersive = now.immersive
         kept.immersion = now.immersion
         kept.disk = now.disk
-        guard kept != now else { return }
-        machines[index] = kept
-        save()
+        kept.macSuspend = now.macSuspend
+        kept.lastStarted = now.lastStarted
+        kept.pinned = now.pinned
+        kept.tags = now.tags
+        return kept
     }
 
     static func savedState(of disk: String) -> String { disk + ".suspend" }
