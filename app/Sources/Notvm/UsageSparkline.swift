@@ -63,3 +63,34 @@ private struct SparkShape: Shape {
         return path
     }
 }
+
+extension SparklineData {
+    /// The same two lines as a small template image, for a menu, which draws what it is given and not a view.
+    @MainActor
+    static func menuImage(cpu: [Double], memory: [Double], capacity: Int = 30, size: CGSize = .init(width: 56, height: 14))
+        -> NSImage? {
+        guard cpu.count > 1 else { return nil }
+        let image = NSImage(size: size, flipped: true) { rect in
+            func stroke(_ shares: [Double], alpha: CGFloat, width: CGFloat) {
+                let points = points(shares, capacity: capacity)
+                guard let first = points.first else { return }
+                let inner = rect.insetBy(dx: 1, dy: 1)
+                let path = NSBezierPath()
+                func spot(_ p: CGPoint) -> NSPoint {
+                    NSPoint(x: inner.minX + p.x * inner.width, y: inner.minY + p.y * inner.height)
+                }
+                path.move(to: spot(first))
+                for point in points.dropFirst() { path.line(to: spot(point)) }
+                path.lineWidth = width
+                path.lineJoinStyle = .round
+                NSColor.black.withAlphaComponent(alpha).setStroke()
+                path.stroke()
+            }
+            stroke(memory, alpha: 0.35, width: 1)
+            stroke(cpu, alpha: 1, width: 1.5)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}

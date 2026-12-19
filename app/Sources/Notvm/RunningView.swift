@@ -319,47 +319,21 @@ struct MenuBarMenu: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
 
+    /// The machines, the pinned ones first.
+    private var ordered: [Machine] { library.pinnedMachines + library.unpinnedMachines }
+
     var body: some View {
-        ForEach(library.machines) { machine in
-            let running = library.running.contains(machine.id)
-            let paused = library.statuses[machine.id]?.paused == true
-            let suspended = library.isSuspended(machine)
-            let state = running ? (paused ? "paused" : "running") : suspended ? "suspended" : nil
-            Menu {
-                if running {
-                    Button("Show Window") { library.showWindow(of: machine.id) }
-                    if machine.hasControls {
-                        Button("Enter Immersive Mode") { library.enterImmersive(machine.id) }.disabled(paused)
-                        Button(paused ? "Resume" : "Pause") { library.togglePause(machine.id) }
-                        Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
-                    }
-                    if machine.sshCommand() != nil {
-                        Button("Copy ssh Command") { library.copySSHCommand(of: machine) }
-                        Button("Open ssh in Terminal") { library.openSSH(of: machine) }
-                    }
-                    Button("Shut Down") { library.shutDown(machine.id) }
-                } else if machine.template == true {
-                    Button("New Machine from Template") {
-                        Task {
-                            guard await library.duplicateAnnounced(machine) != nil else { return }
-                            showMainWindow()
-                        }
-                    }
-                    .disabled(library.busy.contains(machine.id))
-                } else {
-                    Button(suspended ? "Resume" : "Start") { library.start(machine) }
-                        .disabled(library.busy.contains(machine.id))
-                }
-            } label: {
-                let title = state.map { "\(machine.name) — \($0)" } ?? machine.name
-                // A machine that was given a look shows it here, where a menu draws an image as it is given.
-                if machine.accentColour != nil || machine.glyph != nil,
-                   let image = MachineLook.menuImage(symbol: machine.symbolName, accent: machine.accentColour) {
-                    Label { Text(title) } icon: { Image(nsImage: image) }
-                } else {
-                    Text(title)
-                }
-            }
+        let count = library.running.count
+        if count > 0 {
+            // A menu has no badge to put on the icon, so the count is the first line.
+            Text("\(count) running")
+            Divider()
+        }
+        if library.pinnedMachines.isEmpty {
+            ForEach(ordered, content: row)
+        } else {
+            Section("Pinned") { ForEach(library.pinnedMachines, content: row) }
+            Section("Machines") { ForEach(library.unpinnedMachines, content: row) }
         }
         Divider()
         Button("Open notvm") { showMainWindow() }
@@ -370,6 +344,81 @@ struct MenuBarMenu: View {
         }
         Divider()
         Button("Quit notvm") { NSApp.terminate(nil) }
+    }
+
+    private func row(_ machine: Machine) -> some View {
+        let running = library.running.contains(machine.id)
+        let paused = library.statuses[machine.id]?.paused == true
+        let suspended = library.isSuspended(machine)
+        let busy = library.busy.contains(machine.id)
+        let state = running ? (paused ? "paused" : "running") : suspended ? "suspended" : nil
+        return Menu {
+            if running {
+                usage(of: machine)
+                Button("Show Window") { library.showWindow(of: machine.id) }
+                if machine.hasControls {
+                    Button("Enter Immersive Mode") { library.enterImmersive(machine.id) }.disabled(paused)
+                    Button(paused ? "Resume" : "Pause") { library.togglePause(machine.id) }
+                    Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
+                    Button("Save Screenshot…") { library.saveScreenshot(of: machine.id) }.disabled(paused)
+                }
+                if machine.sshCommand() != nil {
+                    Button("Copy ssh Command") { library.copySSHCommand(of: machine) }
+                    Button("Open ssh in Terminal") { library.openSSH(of: machine) }
+                }
+                Button("Shut Down") { library.shutDown(machine.id) }
+                // The question is asked in the window of the app, as it is from the sidebar.
+                Button("Force Stop…") {
+                    library.stopping = machine.id
+                    showMainWindow()
+                }
+            } else if machine.template == true {
+                Button("New Machine from Template") {
+                    Task {
+                        guard await library.duplicateAnnounced(machine) != nil else { return }
+                        showMainWindow()
+                    }
+                }
+                .disabled(busy)
+            } else {
+                Button(suspended ? "Resume" : "Start") { library.start(machine) }
+                    .disabled(busy)
+                if machine.hasControls {
+                    Divider()
+                    Button("Take Snapshot") { Task { await library.takeSnapshotAnnounced(of: machine) } }
+                        .disabled(busy)
+                    Button("Restore Last Snapshot…") { Task { await library.restoreLastSnapshot(of: machine) } }
+                        .disabled(busy)
+                }
+            }
+            Divider()
+            Button(machine.pinned == true ? "Unpin" : "Pin") { library.togglePinned(machine.id) }
+        } label: {
+            let title = state.map { "\(machine.name) — \($0)" } ?? machine.name
+            // A machine that was given a look shows it here, where a menu draws an image as it is given.
+            if machine.accentColour != nil || machine.glyph != nil,
+               let image = MachineLook.menuImage(symbol: machine.symbolName, accent: machine.accentColour) {
+                Label { Text(title) } icon: { Image(nsImage: image) }
+            } else {
+                Text(title)
+            }
+        }
+    }
+
+    /// What a running machine uses, and a small line of how that went, as the first line of its menu.
+    @ViewBuilder private func usage(of machine: Machine) -> some View {
+        if let now = library.usage[machine.id] {
+            let shares = SparklineData.shares(of: library.history[machine.id] ?? [], cpus: machine.cpus,
+                                              memoryBytes: UInt64(machine.memoryGB) * 1_073_741_824)
+            let percent = Int((now.cores * 100 / Double(max(1, machine.cpus))).rounded())
+            let text = String(localized: "\(percent)% of \(machine.cpus) cores · \(DiskSpace.capacity(Int64(now.memory)))")
+            if let image = SparklineData.menuImage(cpu: shares.cpu, memory: shares.memory) {
+                Label { Text(text) } icon: { Image(nsImage: image) }
+            } else {
+                Text(text)
+            }
+            Divider()
+        }
     }
 
     private func showMainWindow() {
