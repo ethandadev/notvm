@@ -30,7 +30,7 @@ Vulkan). **Works**: did what was asked. **Issue**: worked, with the problem desc
 | x86_64 programs (box64) | 0.3.4 | any | issue | `notvm guest x86-setup --yes`: 19 s. Debian's amd64 `hello` and ripgrep run (80 ms for a search of /usr/share/doc); amd64 xz runs at about half native speed with `BOX64_EMULATED_LIBS=liblzma.so.5`, aborts without; amd64 jq does not start (box64's libm lacks symbols). See [x86-programs.md](x86-programs.md) |
 | Firefox ESR | 153.9 | any / `--vulkan` | works | `--headless --screenshot` of https://www.debian.org/: 7.9 s, a correct page. On the guest's display (`--kiosk`), a WebGL 2 page draws |
 | Chromium | 156 | any | works | `--headless --screenshot` of the same page at 1280x800: 12.9 s. Logs D-Bus errors (no session bus over ssh), harmless |
-| Blender | 4.3.2 | `--vulkan` | issue | Opens and works with the guest's software OpenGL: `LIBGL_ALWAYS_SOFTWARE=1 blender` (llvmpipe, OpenGL 4.5, slow viewport). On the GPU it cannot: Blender 4 needs OpenGL 4.3 with storage buffers, and macOS's OpenGL 4.1 has none (`MESA_GL_VERSION_OVERRIDE=4.3` gets past the version check, then Blender quits: "0 SSBO binding locations"); its Vulkan backend refuses Venus, which has no geometry shaders. `blender -b` (no display) runs: 1.4 s |
+| Blender | 4.3.2 | `--vulkan` | issue | Opens and works with the guest's software OpenGL: `LIBGL_ALWAYS_SOFTWARE=1 blender` (llvmpipe, OpenGL 4.5, slow viewport). On the GPU it cannot: Blender 4 needs OpenGL 4.3 with storage buffers, and macOS's OpenGL 4.1 has none (`MESA_GL_VERSION_OVERRIDE=4.3` gets past the version check, then Blender quits: "0 SSBO binding locations"); its Vulkan backend refuses Venus, which has no geometry shaders. `blender -b` (no display) runs: 1.4 s. **On the GPU via Zink:** with Mesa 26.1's Zink over Venus and `MESA_GL_VERSION_OVERRIDE=4.3`, Blender opens on the Mac's GPU and EEVEE renders the default scene in about 12 s (30.5 s on llvmpipe); the viewport skips mesh faces. See [gl-on-angle.md](gl-on-angle.md) |
 | glmark2 | 2023.01 | `--vulkan` | works | build, texture, phong and refract scenes off screen, 3 s each: score 1395 (1431 before patch 0012) |
 | vkcube | 1.4.304 | `--vulkan` | works | 600 frames on Venus ("Virtio-GPU Venus (Apple M3 Max)") |
 | vkmark | 2025.01 | `--vulkan` | works | the whole suite at 1280x720 scored 346, run while `apt` was busy in the guest; benchmarks.md has 947 on an idle machine |
@@ -93,7 +93,7 @@ The only problem was the exit crash under "Not notvm's".
 
 ## Windows programs and DirectX
 
-Short answer: not yet. Debian's Wine on arm64 runs only ARM64 Windows programs (x86 games need an emulator layer
+Short answer: not yet with Debian's packages ([directx-on-linux.md](directx-on-linux.md) has a patched DXVK under box64 drawing D3D9 and D3D11). Debian's Wine on arm64 runs only ARM64 Windows programs (x86 games need an emulator layer
 that Debian does not package), and Direct3D 10 and 11 need what macOS's graphics lack.
 
 - **Wine hangs at start on this Mac** until the guest boots with `arm64.nobti` on the kernel's command line. Debian's

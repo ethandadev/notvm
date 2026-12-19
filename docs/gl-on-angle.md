@@ -1,0 +1,93 @@
+# OpenGL past 4.1 in a Linux guest (spike, 19 December 2026)
+
+The question: can a guest get storage buffers (SSBOs) and compute shaders in OpenGL, so that Blender 4 runs on the GPU
+and Wine's wined3d gets past Direct3D feature level 9_3? Today the guest's OpenGL is virgl on macOS's own OpenGL 4.1,
+which has geometry and tessellation shaders but no SSBOs and no compute ([compatibility.md](compatibility.md)).
+
+Short answer:
+
+- **ANGLE on Metal does not help.** It gives OpenGL ES 3.0, with no SSBOs, the same ceiling as macOS's OpenGL.
+- **ANGLE on Vulkan (KosmicKrisp) gives ES 3.1, with 64 SSBO bindings and compute, but no geometry or tessellation
+  shaders.** virglrenderer only gives a guest GLSL 4.x when the host has geometry and tessellation shaders, so virgl on
+  it would trade the guest's OpenGL 4.1 for less. Not worth building.
+- **Zink in the guest, over Venus, already works, with no host change.** Mesa 26.1's Zink with
+  `MESA_GL_VERSION_OVERRIDE=4.3` gives a 4.3 core context on the Mac's GPU. Blender 4.3 opens on it (the OpenGL backend
+  reports `zink Vulkan 1.4 (Virtio-GPU Venus (Apple M3 Max) (MESA_KOSMICKRISP))`), and Workbench and EEVEE render the
+  default scene correctly. One fault: the interactive viewport draws the grid, camera and light, but not the cube's faces.
+- The one thing that would fix all of this properly is **geometry shaders in KosmicKrisp** (Metal has none, so they would
+  be emulated, as Apple's OpenGL and Asahi's driver do). They would unlock DXVK, ANGLE's ES 3.2 (and with it virgl's GLSL
+  4.30), and Zink's real OpenGL 4.x.
+
+## ANGLE: what each backend offers
+
+Measured on the Mac (M3 Max, macOS 26.6.2) with a small EGL program that loads an installed app's ANGLE (Steam's
+Chromium Embedded Framework, ANGLE 2.1.23105). It asks for ES 3.2, then 3.1, then 3.0 on a pbuffer, and reads the limits:
+
+| ANGLE backend | Version | SSBO bindings | Compute | Geometry / tessellation |
+|---|---|---|---|---|
+| Metal | ES 3.0 | none | no | no |
+| OpenGL (macOS's 4.1) | ES 3.0 | none | no | no |
+| Vulkan on MoltenVK | ES 3.1 | 64 | 1024 invocations | no |
+| Vulkan on KosmicKrisp 26.3.1 | ES 3.1 | 64 | 1024 invocations | no |
+
+ANGLE's ES 3.2 needs Vulkan's `geometryShader`, which neither Vulkan driver has.
+
+## Why virgl on ANGLE would be a step back
+
+virglrenderer works out the guest's GLSL level in `vrend_fill_caps_glsl_version` (`src/vrend/vrend_renderer.c`). On an
+ES 3.1 host it starts at 310. It only goes to 400, 410 and 430 (the level that turns on compute for desktop GL) when the
+host has `feat_tessellation`, `feat_geometry_shader` and `feat_gpu_shader5`. An ES 3.1 host without geometry shaders
+stops at 310, below the GLSL 4.10 the guest has now. On top of that, it would mean:
+
+- building ANGLE (a Chromium-style build; an installed app's copy cannot be shipped)
+- patching libepoxy to load ANGLE's EGL and GLES on macOS
+- moving notvm's context code (`crates/notvm-devices/src/virgl.rs`) from CGL to EGL
+- replacing the IOSurface presentation path
+
+That is weeks of work for a worse result, so it was not prototyped.
+
+## Zink over Venus
+
+Zink is Mesa's OpenGL on Vulkan. In the guest it runs on Venus, so its Vulkan calls go to KosmicKrisp on the Mac like any
+other Vulkan program's. Measured in the lab VM ([lab-vm.md](lab-vm.md), `--vulkan --cpus 2 --mem 4096`):
+
+- Debian 13's Mesa 25.0 Zink: OpenGL 2.1 only. It wants `fillModeNonSolid` and `VK_EXT_custom_border_color`.
+- Mesa 26.1.6 (trixie-backports) Zink: still 2.1, now short only `VK_EXT_custom_border_color`. KosmicKrisp does not have
+  it (Metal's border colours are fixed), so Venus cannot pass it on. Zink still exposes `GL_ARB_shader_storage_buffer_object`
+  and `GL_ARB_compute_shader`.
+- With `MESA_GL_VERSION_OVERRIDE=4.3 MESA_GLSL_VERSION_OVERRIDE=430`: `glxinfo -B` shows "Max core profile version:
+  4.3". Blender 4.3.2 opens on the GPU.
+
+Blender, default scene, frame 1, 1920x1080:
+
+| Engine | Zink on Venus (Mac's GPU) | llvmpipe (guest CPU, 2 vCPUs) |
+|---|---|---|
+| Workbench | 2.6 s, correct | not run |
+| EEVEE (64 samples) | about 12 s, correct | 30.5 s, correct |
+
+The override makes Zink claim a version whose full rules it cannot keep: custom border colours, wireframe fill and
+anything else it would have checked for. Programs that use those may draw wrongly, and the viewport fault above may be one
+of them (not chased). So this is a recipe to try, not a default.
+
+### How to try it
+
+In a Debian 13 guest with `notvm` 3D on (`--vulkan`), without replacing the system's Mesa:
+
+```sh
+mkdir -p ~/m261/deb && cd ~/m261/deb
+apt-get download -t trixie-backports libgl1-mesa-dri libglx-mesa0 mesa-libgallium libgbm1
+for d in *.deb; do dpkg -x "$d" ~/m261/root; done
+export LD_LIBRARY_PATH=$HOME/m261/root/usr/lib/aarch64-linux-gnu
+export LIBGL_DRIVERS_PATH=$HOME/m261/root/usr/lib/aarch64-linux-gnu/dri
+MESA_LOADER_DRIVER_OVERRIDE=zink MESA_GL_VERSION_OVERRIDE=4.3 MESA_GLSL_VERSION_OVERRIDE=430 blender
+```
+
+## Recommendation
+
+1. Document the Zink recipe for Blender and other programs that need SSBOs (done here and in
+   [compatibility.md](compatibility.md)). Don't make it a default.
+2. Don't build virgl on ANGLE. Look at it again only if KosmicKrisp gets geometry shaders, and then compare it with Zink.
+3. Follow KosmicKrisp upstream for `geometryShader`, `VK_EXT_custom_border_color` and `fillModeNonSolid`. Each of these
+   helps DXVK ([directx-on-linux.md](directx-on-linux.md)) and Zink at once.
+4. A follow-up: find out why Blender's viewport skips mesh faces on Zink. Workbench renders the same mesh, so the cause is
+   likely one draw path, such as an overlay or depth step, and it may be one Zink or Venus bug.
