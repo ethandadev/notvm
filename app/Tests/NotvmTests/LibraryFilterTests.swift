@@ -45,3 +45,20 @@ private func names(_ query: String, running: Set<String> = []) -> [String] {
     #expect(MachineState(running: false, paused: false, suspended: false, template: false) == .off)
     #expect(MachineState.allCases.allSatisfy { !$0.title.isEmpty })
 }
+
+@MainActor @Test func aMachineIsRenamedByItsNumberAndNeverToNothing() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    setenv("NOTVM_LIBRARY", folder.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    let disk = folder.appendingPathComponent("one.img")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data().write(to: disk)
+    let id = try #require(library.add(disk: disk))
+    #expect(library.rename(id, to: "  Work  "))
+    #expect(library.machines.first?.name == "Work")
+    #expect(!library.rename(id, to: "Work"))
+    #expect(!library.rename(id, to: "   "))
+    #expect(library.machines.first?.name == "Work")
+    #expect(!library.rename(UUID(), to: "Other"))
+}

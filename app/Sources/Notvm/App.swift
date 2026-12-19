@@ -234,6 +234,89 @@ struct MachineCommands: Commands {
     }
 }
 
+/// What the sidebar is doing that a menu can ask for too.
+@MainActor
+@Observable
+final class SidebarState {
+    static let shared = SidebarState()
+    /// The machine whose name is being typed in its row.
+    var renaming: UUID?
+
+    /// F2, which a key equivalent has no name for.
+    static let f2 = KeyEquivalent(Character(UnicodeScalar(UInt32(NSF2FunctionKey))!))
+}
+
+/// One machine in the sidebar: its name and how it is, and the name as a field while it is being changed.
+struct MachineRow: View {
+    @Environment(Library.self) private var library
+    let machine: Machine
+    let state: MachineState
+    private let sidebar = SidebarState.shared
+    @State private var draft = ""
+    @FocusState private var typing: Bool
+
+    private var renaming: Bool { sidebar.renaming == machine.id }
+
+    var body: some View {
+        HStack {
+            Label {
+                VStack(alignment: .leading, spacing: 1) {
+                    if renaming {
+                        TextField("Name", text: $draft)
+                            .textFieldStyle(.plain)
+                            .focused($typing)
+                            .onSubmit(finish)
+                            .onExitCommand { sidebar.renaming = nil }
+                            .onChange(of: typing) { _, now in if !now && renaming { finish() } }
+                    } else {
+                        Text(machine.name)
+                    }
+                    Text(state.title)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: machine.template == true ? "doc.on.doc" : symbol(machine.system))
+            }
+            Spacer()
+            // A shape as well as a colour tells the states apart; the line under the name says them in words.
+            switch state {
+            case .running, .paused:
+                Image(systemName: state == .paused ? "pause.fill" : "play.fill")
+                    .font(.caption2)
+                    .foregroundStyle(state == .paused ? .orange : .green)
+                    .accessibilityHidden(true)
+            case .suspended:
+                Image(systemName: "moon.zzz.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.indigo)
+                    .accessibilityHidden(true)
+            case .off, .template:
+                EmptyView()
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .help("\(machine.name), \(machine.system.rawValue) · \(state.title)")
+        // Double-clicking a running machine brings its window forward; a single click only selects, as before.
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            if library.running.contains(machine.id) { library.showWindow(of: machine.id) }
+        })
+        .onChange(of: sidebar.renaming, initial: true) { _, now in
+            guard now == machine.id else { return }
+            draft = machine.name
+            // Once the field is in the row, which it is not yet.
+            Task { @MainActor in typing = true }
+        }
+    }
+
+    /// Keep what was typed, if it is a name, and put the row back.
+    private func finish() {
+        guard renaming else { return }
+        library.rename(machine.id, to: draft)
+        sidebar.renaming = nil
+    }
+}
+
 /// What the View menu has of the app's own: the parts of the selected machine's page, and the command palette.
 struct ViewMenuItems: View {
     let library: Library
@@ -292,6 +375,24 @@ struct ContentView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Return on a machine in the sidebar: the machine starts, or resumes, or its window comes forward.
+    private func openSelected() -> KeyPress.Result {
+        guard SidebarState.shared.renaming == nil, let machine = library.selected, machine.template != true,
+              !library.busy.contains(machine.id) else { return .ignored }
+        if library.running.contains(machine.id) {
+            library.showWindow(of: machine.id)
+        } else {
+            library.start(machine)
+        }
+        return .handled
+    }
+
+    private func renameSelected() -> KeyPress.Result {
+        guard let machine = library.selected else { return .ignored }
+        SidebarState.shared.renaming = machine.id
+        return .handled
+    }
+
     @ToolbarContentBuilder private var addToolbar: some ToolbarContent {
         ToolbarItem {
             Menu("Add a machine", systemImage: "plus") {
@@ -320,25 +421,9 @@ struct ContentView: View {
                             .selectionDisabled()
                     }
                     ForEach(shown) { machine in
-                        HStack {
-                            Label(machine.name, systemImage: machine.template == true ? "doc.on.doc" : symbol(machine.system))
-                            Spacer()
-                            if library.running.contains(machine.id) {
-                                let paused = library.statuses[machine.id]?.paused == true
-                                // A shape as well as a colour tells the two apart.
-                                Image(systemName: paused ? "pause.fill" : "play.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(paused ? .orange : .green)
-                                    .accessibilityLabel(paused ? "Paused" : "Running")
-                            } else if library.isSuspended(machine) {
-                                Image(systemName: "moon.zzz.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(.indigo)
-                                    .accessibilityLabel("Suspended")
-                            }
-                        }
-                        .tag(Page.machine(machine.id))
-                        .contextMenu { MachineMenu(machine: machine) }
+                        MachineRow(machine: machine, state: state(of: machine))
+                            .tag(Page.machine(machine.id))
+                            .contextMenu { MachineMenu(machine: machine) }
                     }
                     // The places in a list that is cut short are not those of the whole one.
                     .onMove(perform: filtering ? nil : { library.move($0, to: $1) })
@@ -348,6 +433,8 @@ struct ContentView: View {
             }
             .searchable(text: $query, placement: .sidebar, prompt: "Search machines")
             .animation(reduceMotion ? nil : .flow, value: shown.map(\.id))
+            .onKeyPress(.return) { openSelected() }
+            .onKeyPress(SidebarState.f2) { renameSelected() }
             .onDeleteCommand {
                 if let selected = library.selected, !library.running.contains(selected.id) {
                     library.removing = selected
@@ -551,6 +638,8 @@ struct MachineMenu: View {
                 .disabled(busy)
         }
         Divider()
+        Button("Rename") { SidebarState.shared.renaming = machine.id }
+            .help("Change the machine’s name here in the list")
         // A template is duplicated by making a machine from it, which is offered above.
         if machine.template != true {
             Button("Duplicate") {
