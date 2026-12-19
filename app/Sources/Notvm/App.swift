@@ -4,11 +4,18 @@ import UniformTypeIdentifiers
 @main
 struct NotvmApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var library = Library()
+    @State private var library: Library
     @State private var wifi = WiFi()
     @State private var bluetooth = Bluetooth()
     @State private var connections = Connections()
     @AppStorage(Settings.menuBar) private var menuBar = true
+
+    init() {
+        let library = Library()
+        _library = State(initialValue: library)
+        // Once for the app, at launch: not left to a machine's page, which may never be opened.
+        library.startWatchingMac()
+    }
 
     var body: some Scene {
         Window("notvm", id: "main") {
