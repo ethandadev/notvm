@@ -23,6 +23,8 @@ enum Settings {
     static let autoSnapshotsKept = "autoSnapshotsKept"
     /// How often machines that are off are snapshotted: never, daily or weekly. Never until it is chosen.
     static let scheduledSnapshots = "scheduledSnapshots"
+    /// How a machine's snapshots are shown: as a list or a timeline.
+    static let snapshotLayout = "snapshotLayout"
     /// Whether machines keep to the efficiency cores while the Mac runs hot or is in Low Power Mode. On until turned off.
     static let easeOff = "easeOffUnderPressure"
 
