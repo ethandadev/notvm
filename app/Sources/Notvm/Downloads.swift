@@ -92,6 +92,38 @@ final class Downloads {
         states[id] = .fetching(done)
     }
 
+    /// Where the file of a kept download is.
+    nonisolated static func keptFile(_ offer: Offer, in folder: URL) -> URL {
+        folder.appendingPathComponent(offer.file)
+    }
+
+    /// The room a kept download takes, if it is there.
+    nonisolated static func keptBytes(_ offer: Offer, in folder: URL) -> Int64? {
+        let values = try? keptFile(offer, in: folder).resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileSizeKey])
+        return (values?.totalFileAllocatedSize ?? values?.fileSize).map(Int64.init)
+    }
+
+    /// Delete the file of a kept download, to give its room back. A machine made from it still points at the file as its
+    /// installer, so it no longer finds it. Throws if it cannot be
+    /// removed; a file that is already gone is not a problem.
+    nonisolated static func removeKept(_ offer: Offer, in folder: URL) throws {
+        let file = keptFile(offer, in: folder)
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        try FileManager.default.removeItem(at: file)
+    }
+
+    /// Delete the kept file of `installer`, and offer it as one to be fetched again.
+    func deleteKept(_ installer: Installer, into library: Library) {
+        guard tasks[installer.id] == nil, case .offered(let offer) = states[installer.id], offer.kept else { return }
+        do {
+            try Self.removeKept(offer, in: library.installers)
+            states[installer.id] = .offered(
+                Offer(file: offer.file, url: offer.url, checksum: offer.checksum, bytes: offer.bytes, kept: false))
+        } catch {
+            states[installer.id] = .failed(error.localizedDescription)
+        }
+    }
+
     /// Stop looking or fetching, or turn down what was offered.
     func cancel(_ installer: Installer) {
         if let task = tasks[installer.id] {

@@ -7,8 +7,31 @@ struct SnapshotsView: View {
     @State private var name = ""
     @State private var restoring: String?
     @State private var deleting: String?
+    /// When each was made, read from its name or its file.
+    @State private var dates: [String: Date] = [:]
+    @AppStorage(Settings.snapshotLayout) private var layout = Layout.list
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var locked: Bool { library.running.contains(machine.id) || library.busy.contains(machine.id) }
+    enum Layout: String, CaseIterable, Identifiable {
+        case list, timeline
+        var id: String { rawValue }
+    }
+
+    private var running: Bool { library.running.contains(machine.id) }
+    private var locked: Bool { running || library.busy.contains(machine.id) }
+    /// Said as the help of what cannot be done now.
+    private var lockedHelp: LocalizedStringKey {
+        running ? "Shut down the machine to take, restore or delete snapshots." : "Wait until the machine’s disk is free."
+    }
+    private var names: [String] { SnapshotOrder.newestFirst(library.snapshots[machine.id] ?? [], dates: dates) }
+    /// The snapshot last restored, if it is still there.
+    private var restored: String? {
+        UserDefaults.standard.string(forKey: SnapshotOrder.restoredKey(machine.id))
+            .flatMap { names.contains($0) ? $0 : nil }
+    }
+    private var suggestion: String {
+        SnapshotOrder.suggestedName(now: .now, existing: names)
+    }
 
     var body: some View {
         Section("Snapshots") {
@@ -24,43 +47,46 @@ struct SnapshotsView: View {
                 Text("No snapshots yet. A snapshot keeps the disk as it is now, so you can go back to it.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(library.snapshots[machine.id] ?? [], id: \.self) { snapshot in
-                let title = Self.title(of: snapshot)
-                LabeledContent {
-                    if let size = library.snapshotSizes[machine.id]?[snapshot] {
-                        Text(DiskSpace.capacity(size)).monospacedDigit().foregroundStyle(.secondary)
-                            .help("The most it takes. It shares what the disk has not changed since.")
-                    }
-                    Button("Restore…") { restoring = snapshot }
-                        .accessibilityLabel("Restore \(title)")
-                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = snapshot }
-                        .labelStyle(.iconOnly)
-                        .help("Delete this snapshot")
-                        .accessibilityLabel("Delete snapshot \(title)")
-                } label: {
-                    HStack {
-                        SnapshotThumbnail(image: library.snapshotPictures[machine.id]?[snapshot])
-                        Text(title)
-                    }
+            if names.count > 1 {
+                Picker("Show snapshots as", selection: $layout.animation(reduceMotion ? nil : .flow)) {
+                    Text("List").tag(Layout.list)
+                    Text("Timeline").tag(Layout.timeline)
                 }
-                .disabled(locked)
+                .pickerStyle(.segmented)
+                .accessibilityLabel("Show snapshots as")
+            }
+            if layout == .timeline, names.count > 1 {
+                SnapshotTimeline(
+                    names: names, dates: dates, pictures: library.snapshotPictures[machine.id] ?? [:],
+                    restored: restored, locked: locked, restore: { restoring = $0 }, delete: { deleting = $0 })
+            } else {
+                ForEach(names, id: \.self) { snapshot in row(snapshot) }
             }
             if let total = library.snapshotSizes[machine.id].map({ $0.values.reduce(0, +) }), total > 0 {
                 Text("Together they take up to \(DiskSpace.capacity(total)). On this Mac’s file system a snapshot shares what the disk has not changed since, so they take less.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
-                TextField("Name", text: $name, prompt: Text("Name (optional)"))
+                TextField("Name", text: $name, prompt: Text(verbatim: suggestion))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 220)
+                    .frame(maxWidth: 260)
                     .onSubmit(take)
+                    .help("Leave it empty to use the suggested name.")
                 Spacer()
                 Button("Take Snapshot", action: take)
             }
             .disabled(locked)
+            .help(locked ? lockedHelp : "")
         }
         .task { await library.loadSnapshots(machine) }
+        .task(id: library.snapshots[machine.id] ?? []) {
+            let disk = machine.disk
+            let listed = library.snapshots[machine.id] ?? []
+            dates = await Task.detached {
+                listed.reduce(into: [:]) { $0[$1] = SnapshotOrder.date(disk: disk, name: $1) }
+            }.value
+        }
         .onAppear {
             switch library.asked {
             case .restore(let name): restoring = name
@@ -74,6 +100,7 @@ struct SnapshotsView: View {
         ) { [restoring] in
             Button("Restore") {
                 guard let restoring else { return }
+                UserDefaults.standard.set(restoring, forKey: SnapshotOrder.restoredKey(machine.id))
                 Task { await library.snapshot("restore", restoring, of: machine) }
             }
         } message: {
@@ -105,33 +132,76 @@ struct SnapshotsView: View {
         return AutoSnapshots.title(of: snapshot) ?? snapshot
     }
 
-    /// Spaces become dashes; without a name, the time is one.
-    private func take() {
-        guard !locked else { return }
-        let wanted = name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "-")
-        name = ""
-        Task {
-            if wanted.isEmpty {
-                await library.takeSnapshot(of: machine)
-            } else {
-                await library.snapshot("save", wanted, of: machine)
+    /// One snapshot, as a row of the list.
+    private func row(_ snapshot: String) -> some View {
+        let title = Self.title(of: snapshot)
+        let date = dates[snapshot]
+        return LabeledContent {
+            if let size = library.snapshotSizes[machine.id]?[snapshot] {
+                Text(DiskSpace.capacity(size)).monospacedDigit().foregroundStyle(.secondary)
+                    .help("The most it takes. It shares what the disk has not changed since.")
+            }
+            Button("Restore…") { restoring = snapshot }
+                .disabled(locked)
+                .help(locked ? lockedHelp : "Go back to this snapshot")
+                .accessibilityLabel("Restore \(title)")
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = snapshot }
+                .labelStyle(.iconOnly)
+                .disabled(locked)
+                .help(locked ? lockedHelp : "Delete this snapshot")
+                .accessibilityLabel("Delete snapshot \(title)")
+        } label: {
+            HStack {
+                SnapshotThumbnail(image: library.snapshotPictures[machine.id]?[snapshot], title: title)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    if let date {
+                        Text(SnapshotOrder.relative(date)).font(.caption).foregroundStyle(.secondary)
+                            .help(SnapshotOrder.absolute(date))
+                    }
+                }
             }
         }
     }
+
+    /// Spaces become dashes; without a name, the suggested one is used.
+    private func take() {
+        guard !locked else { return }
+        let typed = name.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "-")
+        let wanted = typed.isEmpty ? suggestion : typed
+        name = ""
+        Task { await library.snapshot("save", wanted, of: machine) }
+    }
 }
 
-/// A small picture of the machine's screen, as it was when the snapshot was made.
+/// A small picture of the machine's screen, as it was when the snapshot was made. Pressing it shows it larger.
 struct SnapshotThumbnail: View {
     let image: NSImage?
+    var size = CGSize(width: 64, height: 40)
+    var title = ""
+    @State private var enlarged = false
 
     var body: some View {
         if let image {
-            Image(nsImage: image)
-                .resizable().scaledToFit()
-                .frame(width: 64, height: 40)
-                .clipShape(.rect(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.separator))
-                .accessibilityLabel("The screen when the snapshot was taken")
+            Button { enlarged = true } label: {
+                Image(nsImage: image)
+                    .resizable().scaledToFit()
+                    .frame(width: size.width, height: size.height)
+                    .clipShape(.rect(cornerRadius: 4))
+                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.separator))
+            }
+            .buttonStyle(.plain)
+            .help("Show the screen larger")
+            .accessibilityLabel("The screen when the snapshot was taken")
+            .accessibilityHint("Shows it larger")
+            .popover(isPresented: $enlarged) {
+                VStack(spacing: 8) {
+                    Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 560, maxHeight: 400)
+                        .clipShape(.rect(cornerRadius: 6))
+                    if !title.isEmpty { Text(title).font(.callout).foregroundStyle(.secondary) }
+                }
+                .padding(12)
+            }
         }
     }
 }

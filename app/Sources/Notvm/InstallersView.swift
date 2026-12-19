@@ -3,45 +3,100 @@ import SwiftUI
 /// Where to get an operating system to put in a machine.
 struct InstallersView: View {
     @Environment(Library.self) private var library
+    @State private var query = ""
+    /// The installer whose kept download is being asked about.
+    @State private var deleting: Installer?
+
+    /// More than this many and a field to narrow them down is worth its room.
+    static let filterAbove = 6
+
+    private var everything: [Installer] { Installer.all + [Installer.macos] }
+    private var showsFilter: Bool { everything.count > Self.filterAbove }
+    private var linux: [Installer] { Installer.matching(query, in: Installer.all) }
+    private var mac: [Installer] { Installer.matching(query, in: [Installer.macos]) }
+    /// Windows is not an Installer, so it is found by what it says.
+    private var windows: Bool {
+        let words = query.split(separator: " ").map { $0.lowercased() }
+        return words.allSatisfy { "windows 11 arm64 microsoft".contains($0) }
+    }
 
     var body: some View {
         Form {
-            Section {
-                ForEach(Installer.all) { installer in
-                    row(installer)
-                }
-            } header: {
-                Text("Linux")
-            } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Downloaded from each installer’s own website and checked for damage. notvm then makes a machine and opens the installer, where you answer its questions.")
-                    ForEach(Installer.all.compactMap(\.note), id: \.self) { Text($0) }
+            if showsFilter {
+                Section {
+                    TextField("Filter", text: $query, prompt: Text("Filter installers"))
+                        .labelsHidden()
+                        .accessibilityLabel("Filter installers")
                 }
             }
-            Section {
-                row(Installer.macos)
-            } header: {
-                Text("macOS")
-            } footer: {
-                Text("Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once.")
-            }
-            Section {
-                LabeledContent {
-                    WindowsGuideButton()
-                } label: {
-                    VStack(alignment: .leading) {
-                        Text("Windows 11 (ARM64)")
-                        Text("Microsoft hands this out itself, so you download it in your browser. You need a licence of your own.")
-                            .font(.caption).foregroundStyle(.secondary)
+            if !linux.isEmpty {
+                Section {
+                    ForEach(linux) { installer in
+                        row(installer)
+                    }
+                } header: {
+                    Text("Linux and others")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Looking one up finds the newest version and its size, and downloads nothing. Downloads come from each installer’s own website and are checked for damage. notvm then makes a machine and opens the installer, where you answer its questions.")
+                        ForEach(linux.compactMap(\.note), id: \.self) { Text($0) }
                     }
                 }
-            } header: {
-                Text("Windows")
+            }
+            if !mac.isEmpty {
+                Section {
+                    ForEach(mac) { row($0) }
+                } header: {
+                    Text("macOS")
+                } footer: {
+                    Text("Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once.")
+                }
+            }
+            if windows {
+                Section {
+                    LabeledContent {
+                        WindowsGuideButton()
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text("Windows 11 (ARM64)")
+                                Text("Microsoft hands this out itself, so you download it in your browser. You need a licence of your own.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: symbol(.windows)).foregroundStyle(.secondary).frame(width: 22)
+                        }
+                    }
+                } header: {
+                    Text("Windows")
+                }
+            }
+            if linux.isEmpty && mac.isEmpty && !windows {
+                Section {
+                    Text("No installer matches “\(query)”.").foregroundStyle(.secondary)
+                    Button("Show All") { query = "" }
+                }
             }
         }
         .formStyle(.grouped)
         // The name it has in the sidebar, the command palette and the empty All Machines page.
         .navigationTitle("Get an Installer")
+        .confirmationDialog(
+            "Delete the download of “\(deleting?.shortName ?? "")”?",
+            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
+        ) {
+            Button("Delete Download", role: .destructive) {
+                if let deleting { library.downloads.deleteKept(deleting, into: library) }
+                deleting = nil
+            }
+        } message: {
+            if let deleting, case .offered(let offer) = library.downloads.states[deleting.id],
+               let bytes = Downloads.keptBytes(offer, in: library.installers) {
+                Text("This frees \(bytes.formatted(.byteCount(style: .file))). A machine that still has it as its installer will no longer find it. It can be downloaded again.")
+            } else {
+                Text("A machine that still has it as its installer will no longer find it. It can be downloaded again.")
+            }
+        }
     }
 
     @ViewBuilder
@@ -51,8 +106,9 @@ struct InstallersView: View {
         LabeledContent {
             switch state {
             case nil:
-                Button("Get…") { downloads.find(installer, into: library) }
-                    .accessibilityLabel("Get \(installer.name)")
+                Button("Look Up") { downloads.find(installer, into: library) }
+                    .help("Finds the newest version and how large it is. Nothing is downloaded yet.")
+                    .accessibilityLabel("Look up \(installer.name)")
             case .failed:
                 Button("Try Again") { downloads.find(installer, into: library) }
                     .accessibilityLabel("Try Again for \(installer.name)")
@@ -62,6 +118,7 @@ struct InstallersView: View {
                         downloads.download(installer, into: library)
                     }
                     .accessibilityLabel(offer.kept ? "Install \(installer.name)" : "Download and Install \(installer.name)")
+                    if offer.kept { keptMenu(installer, offer) }
                     cancel(installer)
                 }
             case .finding:
@@ -86,17 +143,46 @@ struct InstallersView: View {
                 }
             }
         } label: {
-            VStack(alignment: .leading) {
-                Text(installer.name)
-                if case .failed(let why) = state {
-                    Text(why).font(.caption).foregroundStyle(.red)
-                } else if case .offered(let offer) = state {
-                    OfferText(offer: offer, fallback: installer.size)
-                } else {
-                    Text(installer.size).font(.caption).foregroundStyle(.secondary)
+            Label {
+                VStack(alignment: .leading) {
+                    Text(installer.name)
+                    if case .failed(let why) = state {
+                        Label(why, systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.red)
+                    } else if case .offered(let offer) = state {
+                        OfferText(offer: offer, fallback: installer.size)
+                    } else {
+                        Text(installer.size).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
+            } icon: {
+                Image(systemName: symbol(installer.system)).foregroundStyle(.secondary).frame(width: 22)
             }
         }
+        .contextMenu {
+            if case .offered(let offer) = state, offer.kept {
+                Button("Show in Finder") { reveal(offer) }
+                Button("Delete Download…", role: .destructive) { deleting = installer }
+            }
+        }
+    }
+
+    /// What can be done with the file of a download that is kept.
+    private func keptMenu(_ installer: Installer, _ offer: Downloads.Offer) -> some View {
+        Menu("Downloaded file", systemImage: "ellipsis.circle") {
+            Button("Show in Finder", systemImage: "folder") { reveal(offer) }
+            Button("Delete Download…", systemImage: "trash", role: .destructive) { deleting = installer }
+        }
+        .labelStyle(.iconOnly)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Show the downloaded file, or delete it to free its room")
+        .accessibilityLabel("Downloaded file of \(installer.name)")
+    }
+
+    private func reveal(_ offer: Downloads.Offer) {
+        NSWorkspace.shared.activateFileViewerSelecting([Downloads.keptFile(offer, in: library.installers)])
     }
 
     private func cancel(_ installer: Installer) -> some View {

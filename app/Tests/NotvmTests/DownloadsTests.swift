@@ -314,3 +314,47 @@ private func blake2bInstaller(at folder: URL) -> Installer {
         }
     }
 }
+
+@Test func aKeptDownloadIsDeletedFromTheInstallersFolderAndNothingElse() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kept-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let other = folder.appendingPathComponent("other.iso")
+    try Data(count: 4096).write(to: other)
+    try Data(count: 8192).write(to: folder.appendingPathComponent("test-1.10.iso"))
+    let offer = Downloads.Offer(
+        file: "test-1.10.iso", url: URL(string: "https://example.org/test-1.10.iso")!, checksum: nil, bytes: 8192,
+        kept: true)
+    #expect((Downloads.keptBytes(offer, in: folder) ?? 0) >= 8192)
+    try Downloads.removeKept(offer, in: folder)
+    #expect(!FileManager.default.fileExists(atPath: Downloads.keptFile(offer, in: folder).path))
+    #expect(FileManager.default.fileExists(atPath: other.path))
+    #expect(Downloads.keptBytes(offer, in: folder) == nil)
+    // Already gone is not a failure.
+    try Downloads.removeKept(offer, in: folder)
+}
+
+@Test func theInstallerListIsNarrowedByTheWordsOfAQuery() {
+    let all = Installer.all + [Installer.macos]
+    #expect(Installer.matching("", in: all) == all)
+    #expect(Installer.matching("  ", in: all) == all)
+    #expect(Installer.matching("debian", in: all).map(\.shortName) == ["Debian"])
+    #expect(Installer.matching("BSD net", in: all).map(\.shortName) == ["FreeBSD", "OpenBSD"])
+    #expect(Installer.matching("nothing like it", in: all).isEmpty)
+}
+
+@Test func resettingTheSettingsClearsTheChoicesAndNothingElse() throws {
+    let name = "notvm-reset-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    for key in Settings.resettable { defaults.set("chosen", forKey: key) }
+    for key in [Settings.page, Settings.pane, Settings.onboarded, "lastUpdateCheck", "unrelated"] {
+        defaults.set("kept", forKey: key)
+    }
+    Settings.reset(in: defaults)
+    for key in Settings.resettable { #expect(defaults.object(forKey: key) == nil, "\(key)") }
+    for key in [Settings.page, Settings.pane, Settings.onboarded, "lastUpdateCheck", "unrelated"] {
+        #expect(defaults.string(forKey: key) == "kept", "\(key)")
+    }
+    #expect(Set(Settings.resettable).count == Settings.resettable.count)
+}

@@ -23,6 +23,8 @@ enum Settings {
     static let autoSnapshotsKept = "autoSnapshotsKept"
     /// How often machines that are off are snapshotted: never, daily or weekly. Never until it is chosen.
     static let scheduledSnapshots = "scheduledSnapshots"
+    /// How a machine's snapshots are shown: as a list or a timeline.
+    static let snapshotLayout = "snapshotLayout"
     /// Whether machines keep to the efficiency cores while the Mac runs hot or is in Low Power Mode. On until turned off.
     static let easeOff = "easeOffUnderPressure"
 
@@ -48,6 +50,19 @@ enum Settings {
     /// that a machine is never given names the app cannot write out.
     static func knownModel(_ id: String?) -> String? {
         Model.all.contains { $0.id == id } ? id : nil
+    }
+
+    /// The settings a person makes, which Reset All Settings puts back. Not where the app last was (the page, the tab),
+    /// that the welcome has been seen, or what is kept for the updates: those are not choices made in the settings.
+    static var resettable: [String] {
+        [menuBar, keepAwake, notify, allowLinks, easeOff, cpus, memory, disk, model, debugLog, autoSnapshots,
+         autoSnapshotsKept, scheduledSnapshots, snapshotLayout, Immersion.commandAsControl, Immersion.display,
+         Immersion.fillNotch]
+    }
+
+    /// Forget what was chosen under `resettable`, so each reads as it did before anything was.
+    static func reset(in defaults: UserDefaults = .standard) {
+        for key in resettable { defaults.removeObject(forKey: key) }
     }
 
     private static func chosen(_ key: String, or usual: Int, in range: ClosedRange<Int>) -> Int {
@@ -78,6 +93,7 @@ struct SettingsView: View {
     @AppStorage(Settings.model) private var model = ""
     @State private var atLogin = SMAppService.mainApp.status
     @State private var loginProblem: String?
+    @State private var resetting = false
 
     var body: some View {
         // Tabs, so that the window is never taller than a screen: a grouped form cannot be made to scroll.
@@ -92,6 +108,11 @@ struct SettingsView: View {
                 page { keyboard }
             }
         }
+        .confirmationDialog("Reset all settings?", isPresented: $resetting) {
+            Button("Reset All Settings", role: .destructive) { Settings.reset() }
+        } message: {
+            Text("Every choice in Settings goes back to its usual value. Opening at login and the update checks stay as they are. Your machines, snapshots and downloads are not changed.")
+        }
     }
 
     /// A tab, as tall as what is on it.
@@ -103,41 +124,78 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var general: some View {
-        Toggle("Open notvm when you log in", isOn: openAtLogin)
-        if atLogin == .requiresApproval {
-            Text("Allow notvm under Login Items in System Settings.").font(.callout).foregroundStyle(.secondary)
+        Section {
+            Toggle("Open notvm when you log in", isOn: openAtLogin)
+            if atLogin == .requiresApproval {
+                Text("Allow notvm under Login Items in System Settings.").font(.callout).foregroundStyle(.secondary)
+            }
+            if let loginProblem {
+                Text(loginProblem).font(.callout).foregroundStyle(.red)
+            }
+            Toggle("Show machines in the menu bar", isOn: $menuBar)
+        } header: {
+            Text("Startup")
+        } footer: {
+            Text("Machines set to start when notvm opens then start with the Mac.")
         }
-        if let loginProblem {
-            Text(loginProblem).font(.callout).foregroundStyle(.red)
+        Section {
+            Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
+            Toggle("Tell me when a machine stops", isOn: $notify)
+            Toggle("Ease machines off when the Mac is hot or in Low Power Mode", isOn: $easeOff)
+        } header: {
+            Text("While machines run")
+        } footer: {
+            Text("Keeping the Mac awake lets a long job finish. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts.")
         }
-        Toggle("Show machines in the menu bar", isOn: $menuBar)
-        Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
-        Toggle("Tell me when a machine stops", isOn: $notify)
-        Toggle("Ease machines off when the Mac is hot or in Low Power Mode", isOn: $easeOff)
-        Toggle("Allow links to control machines", isOn: $allowLinks)
-        Text("Links that start, pause or shut down a machine, from a web page or `notvm run`, are otherwise asked about.")
-            .font(.callout).foregroundStyle(.secondary)
-        Button("Show the Welcome Again") {
-            // The welcome is a sheet on the main window, so there has to be one for it to open on.
-            openWindow(id: "main")
-            library.welcoming = true
+        Section {
+            Toggle("Allow links to control machines", isOn: $allowLinks)
+        } header: {
+            Text("Links")
+        } footer: {
+            Text("Links that start, pause or shut down a machine, from a web page or `notvm run`, are otherwise asked about.")
+        }
+        Section {
+            Button("Show the Welcome Again") {
+                // The welcome is a sheet on the main window, so there has to be one for it to open on.
+                openWindow(id: "main")
+                library.welcoming = true
+            }
+        } header: {
+            Text("Welcome")
         }
         SnapshotSettings()
         HelpSettings()
         UpdateSettings()
+        Section {
+            Button("Reset All Settings…", role: .destructive) { resetting = true }
+        } footer: {
+            Text("Puts every choice in Settings back as it was when notvm was new. Your machines, snapshots and downloads are not changed.")
+        }
     }
 
     @ViewBuilder private var newMachines: some View {
-        ValueStepper(title: "Processor cores", shown: "\(Settings.newCPUs)", value: shown($cpus, Settings.newCPUs),
-                     range: 1...ProcessInfo.processInfo.processorCount)
-        ValueStepper(title: "Memory", shown: "\(Settings.newMemory) GB", value: shown($memory, Settings.newMemory),
-                     range: 2...max(2, Machine.mostMemoryGB), step: 2)
-        ValueStepper(title: "Disk size", shown: "\(Settings.newDisk) GB", value: shown($disk, Settings.newDisk),
-                     range: 16...1024, step: 16)
-        // The same choices as a machine's page has, which can change it for any one machine later.
-        Picker("Laptop model", selection: $model) {
-            Text("ThinkPad X1 Carbon").tag("")
-            ForEach(Model.all) { Text($0.id).tag($0.id) }
+        Section {
+            ValueStepper(title: "Processor cores", shown: "\(Settings.newCPUs)", value: shown($cpus, Settings.newCPUs),
+                         range: 1...ProcessInfo.processInfo.processorCount)
+            ValueStepper(title: "Memory", shown: "\(Settings.newMemory) GB", value: shown($memory, Settings.newMemory),
+                         range: 2...max(2, Machine.mostMemoryGB), step: 2)
+            ValueStepper(title: "Disk size", shown: "\(Settings.newDisk) GB", value: shown($disk, Settings.newDisk),
+                         range: 16...1024, step: 16)
+        } header: {
+            Text("Size")
+        } footer: {
+            Text("What a new machine gets. The New Machine sheet can change it for one machine, and a machine’s own page can change it later.")
+        }
+        Section {
+            // The same choices as a machine's page has, which can change it for any one machine later.
+            Picker("Laptop model", selection: knownModel) {
+                Text("ThinkPad X1 Carbon").tag("")
+                ForEach(Model.all) { Text($0.id).tag($0.id) }
+            }
+        } header: {
+            Text("Identity")
+        } footer: {
+            Text("The laptop that new Linux and Windows machines say they are.")
         }
     }
 
@@ -163,6 +221,12 @@ struct SettingsView: View {
             }
             atLogin = SMAppService.mainApp.status
         }
+    }
+
+    /// The stored laptop, or none (the ThinkPad) when what is stored is not one this version knows, so that the picker
+    /// always has something chosen.
+    private var knownModel: Binding<String> {
+        Binding { Settings.knownModel(model) ?? "" } set: { model = $0 }
     }
 
     /// The stored number, read as what a new machine would get while none has been chosen.

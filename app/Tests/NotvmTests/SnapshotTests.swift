@@ -324,3 +324,56 @@ import Testing
         #expect(library.snapshots[id] == ["before-restore", "mine"] && library.activity[id] == nil)
     }
 }
+
+@Suite struct SnapshotOrderTests {
+    private func day(_ offset: Int) -> Date { Date(timeIntervalSince1970: 1_800_000_000 + Double(offset) * 86_400) }
+
+    @Test func snapshotsAreListedNewestFirstAndThoseWithoutATimeLast() {
+        let dates = ["old": day(0), "new": day(5), "mid": day(2)]
+        #expect(SnapshotOrder.newestFirst(["mid", "unknown", "old", "new"], dates: dates)
+            == ["new", "mid", "old", "unknown"])
+        // The same time is told apart by name, so the order never shuffles.
+        #expect(SnapshotOrder.newestFirst(["b", "a"], dates: ["a": day(1), "b": day(1)]) == ["a", "b"])
+        #expect(SnapshotOrder.newestFirst([], dates: [:]).isEmpty)
+    }
+
+    @Test func theAppsOwnSnapshotsAreDatedByTheirNameAndOthersByTheirFile() throws {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let when = try #require(formatter.date(from: "2026-12-15 10:00:05"))
+        let name = AutoSnapshots.name(.grow, at: when)
+        #expect(SnapshotOrder.date(disk: "/nowhere/d.img", name: name) == when)
+        #expect(SnapshotOrder.date(disk: "/nowhere/d.img", name: "mine") == nil)
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dated-\(UUID().uuidString)")
+        let disk = dir.appendingPathComponent("d.img")
+        try FileManager.default.createDirectory(at: URL(fileURLWithPath: disk.path + ".snapshots"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data(count: 10).write(to: URL(fileURLWithPath: disk.path + ".snapshots/mine"))
+        let made = try #require(SnapshotOrder.date(disk: disk.path, name: "mine"))
+        #expect(abs(made.timeIntervalSinceNow) < 120)
+    }
+
+    @Test func aSuggestedNameIsTheDayAndAWordThatIsNotTaken() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = SnapshotOrder.suggestedName(now: now, existing: [])
+        #expect(first.hasPrefix("2027-") || first.hasPrefix("2026-") || first.hasPrefix("2025-"))
+        #expect(first.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-".contains($0)) })
+        // Stable for the same moment, and different once that name is taken.
+        #expect(SnapshotOrder.suggestedName(now: now, existing: []) == first)
+        let second = SnapshotOrder.suggestedName(now: now, existing: [first])
+        #expect(second != first)
+        // Every word used up: a number keeps it free.
+        let used = SnapshotOrder.words.map { word in first.split(separator: "-").prefix(3).joined(separator: "-") + "-" + word }
+        let last = SnapshotOrder.suggestedName(now: now, existing: used)
+        #expect(!used.contains(last))
+    }
+
+    @Test func timeIsSaidInWordsAndInFull() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let text = SnapshotOrder.relative(now.addingTimeInterval(-7200), now: now)
+        #expect(!text.isEmpty)
+        #expect(!SnapshotOrder.absolute(now).isEmpty)
+    }
+}

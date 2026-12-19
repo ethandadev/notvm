@@ -91,6 +91,17 @@ struct Installer: Identifiable, Equatable, Sendable {
                                  folder: URL(string: "https://updates.cdn-apple.com")!, pattern: "", sums: nil,
                                  size: "about 17 GB, and as much again or more once installed")
 
+    /// Those of `installers` whose name has all the words of `query` in it, in any order and whatever the case. All of
+    /// them for a query of nothing.
+    static func matching(_ query: String, in installers: [Installer]) -> [Installer] {
+        let words = query.split(separator: " ").map { $0.lowercased() }
+        guard !words.isEmpty else { return installers }
+        return installers.filter { installer in
+            let name = installer.name.lowercased()
+            return words.allSatisfy(name.contains)
+        }
+    }
+
     /// Whether `response` came from the host that was asked. A list of checksums that was sent on to another host is
     /// not the distributor's own, so it is not believed; the image itself may be, because it is held to the list.
     static func answeredBy(_ asked: URL?, _ response: URL?) -> Bool {
