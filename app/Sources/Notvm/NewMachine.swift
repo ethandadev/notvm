@@ -4,9 +4,16 @@ import SwiftUI
 struct NewMachineView: View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
     let made: (UUID) -> Void
 
-    @State private var name = "New machine"
+    @State private var name = ""
+    /// The name that was filled in by itself, so that a name the person typed is never replaced.
+    @State private var autoName = ""
+    /// Set once Create has been pressed, so that Return held down does not make two machines.
+    @State private var submitted = false
+    @State private var cpusOverride: Int?
+    @State private var memoryOverride: Int?
     @State private var system = Machine.System.linux
     @State private var gigabytes = Settings.newDisk
     @State private var installer: URL?
@@ -30,8 +37,15 @@ struct NewMachineView: View {
                         ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
                     }
                 }
+                if MachineNaming.isTaken(name, in: library.machines.map(\.name)) {
+                    Label("A machine called “\(name.trimmingCharacters(in: .whitespaces))” already exists. You can still use the name.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 ValueStepper(title: "Disk size", shown: "\(gigabytes) GB", value: $gigabytes, range: 16...1024,
                              step: 16)
+                Text("The disk takes up space on the Mac only as the machine fills it.")
+                    .font(.caption).foregroundStyle(.secondary)
                 if let fetched {
                     download(fetched)
                 } else {
@@ -44,11 +58,11 @@ struct NewMachineView: View {
                     }
                     Group {
                         if existingDisk != nil {
-                            Text("This is a disk from another program. The machine gets a copy of it as its disk, at least as large as chosen above, and your file is not changed.")
+                            Text("This is a disk from another program. The machine gets a copy of it, at least as large as the size above, and your file is not changed.")
                         } else if system == .macos {
-                            Text("Choose a macOS restore file (.ipsw), or pick macOS under Install to download it. The disk takes up space on the Mac only as the machine fills it.")
+                            Text("Choose a macOS restore file (.ipsw), or pick macOS under Install to download it.")
                         } else {
-                            Text("Choose an installer file (.iso) made for ARM computers. For Windows, download it from Microsoft first. The disk takes up space on the Mac only as the machine fills it.")
+                            Text("Choose an installer file (.iso) built for ARM.")
                         }
                     }
                     .font(.caption)
@@ -58,15 +72,25 @@ struct NewMachineView: View {
                 // The sheet has no title of its own.
                 Text("New Machine").font(.title3.bold())
             }
+            if fetched == nil, existingDisk == nil { advanced }
+            if let blocker {
+                Section {
+                    Label(blocker, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
         .formStyle(.grouped)
+        // Scrolls rather than clipping on a small screen.
         .frame(width: 460)
+        .frame(maxHeight: 640)
+        .onChange(of: system) { refreshName() }
         .onAppear {
             system = library.preferredSystem
             // As if picked here: the name, the size of the download and the button all follow.
             if let id = library.takePreferredInstaller() { chosen.wrappedValue = id }
             // The file the welcome was given, for a system that is installed from one.
             if let url = FirstImage.shared.take(), fetched == nil { installer = url }
+            refreshName()
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -74,26 +98,13 @@ struct NewMachineView: View {
                     turnDown()
                     dismiss()
                 }
+                .keyboardShortcut(.cancelAction)
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(fetched == nil ? "Create" : offer?.kept == true ? "Install" : "Download and Install") {
-                    if let fetched {
-                        library.downloads.download(fetched, into: library, name: name, gigabytes: gigabytes)
-                        // Where its progress shows, and where it can be stopped.
-                        library.page = .installers
-                    } else if let existingDisk {
-                        Task {
-                            if let id = await library.importDisk(
-                                existingDisk, name: name, system: system, gigabytes: gigabytes) { made(id) }
-                        }
-                    } else if let id = library.create(
-                        name: name, system: system, gigabytes: gigabytes, installer: installer) {
-                        made(id)
-                    }
-                    dismiss()
-                }
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (fetched != nil && offer == nil)
-                    || lacksRestoreImage)
+                // The same words whatever is chosen; what Create will do is said in the form.
+                Button("Create", action: create)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(blocker != nil || submitted)
             }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.data, .diskImage]) { result in
@@ -117,15 +128,105 @@ struct NewMachineView: View {
     private var chosen: Binding<String?> {
         Binding { fetched?.id } set: { id in
             turnDown()
-            let untouched = name == "New machine" || name == fetched?.shortName
             fetched = (Installer.all + [Installer.macos]).first { $0.id == id }
-            if untouched { name = fetched?.shortName ?? "New machine" }
-            guard let fetched else { return }
+            guard let fetched else {
+                refreshName()
+                return
+            }
             system = fetched.system
+            refreshName()
             // macOS does not install on less.
             if fetched.system == .macos { gigabytes = max(gigabytes, 64) }
             // Asks only what the newest image is called and how large it is.
             if offer == nil { library.downloads.find(fetched, into: library) }
+        }
+    }
+
+    /// What the name is by itself: the installer's, or the system's, made different from the machines there are.
+    private func refreshName() {
+        guard name.trimmingCharacters(in: .whitespaces).isEmpty || name == autoName else { return }
+        autoName = MachineNaming.defaultName(
+            base: fetched?.shortName ?? system.rawValue, existing: library.machines.map(\.name))
+        name = autoName
+    }
+
+    /// Why Create cannot be pressed yet, said under the form.
+    private var blocker: String? {
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { return String(localized: "Give the machine a name.") }
+        if fetched != nil {
+            switch state {
+            case .offered: return nil
+            case .finding: return String(localized: "Looking up the newest installer…")
+            case .failed: return String(localized: "The installer could not be looked up. Try again above.")
+            case .fetching, .checking:
+                return String(localized: "This installer is already downloading. Get an Installer shows how far it is.")
+            case nil: return String(localized: "Look up the installer first.")
+            }
+        }
+        if lacksRestoreImage {
+            return String(localized: "A macOS machine needs a restore file (.ipsw). Choose one, or pick macOS under Install to download it.")
+        }
+        return nil
+    }
+
+    private func create() {
+        guard blocker == nil, !submitted else { return }
+        submitted = true
+        if let fetched {
+            library.downloads.download(fetched, into: library, name: name, gigabytes: gigabytes)
+            // Where its progress shows, and where it can be stopped.
+            library.page = .installers
+        } else if let existingDisk {
+            Task {
+                if let id = await library.importDisk(existingDisk, name: name, system: system, gigabytes: gigabytes) {
+                    made(id)
+                }
+            }
+        } else if let id = library.create(name: name, system: system, gigabytes: gigabytes, installer: installer) {
+            applyOverrides(to: id)
+            made(id)
+        }
+        dismiss()
+    }
+
+    /// The cores and memory chosen under Advanced, set on the machine just made.
+    private func applyOverrides(to id: UUID) {
+        guard cpusOverride != nil || memoryOverride != nil,
+              var machine = library.machines.first(where: { $0.id == id }) else { return }
+        if let cpusOverride { machine.cpus = cpusOverride }
+        if let memoryOverride { machine.memoryGB = memoryOverride }
+        library.update(machine)
+    }
+
+    /// What a machine of this system gets from the settings.
+    private var usual: (cpus: Int, memoryGB: Int) {
+        system == .macos ? (Settings.newCPUs, Settings.newMemory) : Settings.newSize(for: Settings.newModel)
+    }
+
+    private var advanced: some View {
+        Section {
+            DisclosureGroup("Advanced") {
+                ValueStepper(title: "Processor cores", shown: "\(cpusOverride ?? usual.cpus)",
+                             value: Binding { cpusOverride ?? usual.cpus } set: { cpusOverride = $0 },
+                             range: 1...ProcessInfo.processInfo.processorCount)
+                ValueStepper(title: "Memory", shown: "\(memoryOverride ?? usual.memoryGB) GB",
+                             value: Binding { memoryOverride ?? usual.memoryGB } set: { memoryOverride = $0 },
+                             range: 2...max(2, Machine.mostMemoryGB), step: 2)
+                if cpusOverride != nil || memoryOverride != nil {
+                    Button("Use the Usual Numbers") { (cpusOverride, memoryOverride) = (nil, nil) }
+                        .buttonStyle(.link)
+                }
+            }
+            HStack(spacing: 4) {
+                Text("Gets \(cpusOverride ?? usual.cpus) cores and \(memoryOverride ?? usual.memoryGB) GB of memory.")
+                Button("Change the usual in Settings…") {
+                    UserDefaults.standard.set(SettingsView.Pane.newMachines.rawValue, forKey: Settings.pane)
+                    openSettings()
+                    NSApp.activate()
+                }
+                .buttonStyle(.link)
+            }
+            .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -142,9 +243,9 @@ struct NewMachineView: View {
     private func download(_ installer: Installer) -> some View {
         switch state {
         case .offered(let offer):
-            LabeledContent("Download") { OfferText(offer: offer, fallback: installer.size, font: .callout) }
+            LabeledContent("Installer") { OfferText(offer: offer, fallback: installer.size, font: .callout) }
         case .failed(let why):
-            LabeledContent("Download") {
+            LabeledContent("Installer") {
                 Text(why).font(.caption).foregroundStyle(.red)
                 Button("Try Again") { library.downloads.find(installer, into: library) }
             }
@@ -152,14 +253,18 @@ struct NewMachineView: View {
             Text("Already downloading. Get an Installer shows how far it is.")
                 .font(.caption).foregroundStyle(.secondary)
         case .finding:
-            LabeledContent("Download") { ProgressView().controlSize(.small) }
+            LabeledContent("Installer") { ProgressView().controlSize(.small) }
         case nil:
-            LabeledContent("Download") {
-                Button("Look Again") { library.downloads.find(installer, into: library) }
+            LabeledContent("Installer") {
+                Button("Look Up") { library.downloads.find(installer, into: library) }
             }
         }
         VStack(alignment: .leading, spacing: 4) {
-            Text("The installer opens in the machine’s window, where you answer its questions.")
+            if offer?.kept == true {
+                Text("It is already downloaded, so Create starts the installer in the machine’s window, where you answer its questions.")
+            } else {
+                Text("Create downloads it first, then opens the installer in the machine’s window, where you answer its questions.")
+            }
             if let note = installer.note { Text(note) }
         }
         .font(.caption)
