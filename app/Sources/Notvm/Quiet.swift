@@ -122,6 +122,12 @@ struct MacSuspend: Codable, Equatable {
     /// suspend it again at once.
     static let grace: TimeInterval = 120
 
+    /// Whether a suspend may be tried again, `last` being when it was last tried: one that failed is not repeated at
+    /// the next look, half a minute on, which would put the same complaint up over and over.
+    static func mayTry(since last: Date?, now: Date, retry: TimeInterval = Library.suspendRetry) -> Bool {
+        last.map { now.timeIntervalSince($0) >= retry } ?? true
+    }
+
     /// What the Mac is doing, as far as this looks.
     struct Mac: Equatable {
         /// Seconds since the last keyboard or mouse input.
@@ -200,9 +206,13 @@ extension Library {
         let ruled = machines.filter { $0.macSuspend?.isOn == true && $0.hasControls && running.contains($0.id) }
         guard !ruled.isEmpty else { return }
         let state = mac ?? MacSuspend.readMac()
+        macSuspendTried = macSuspendTried.filter { running.contains($0.key) }
         for machine in ruled where !suspending.contains(machine.id) && machine.disposable != true {
             let age = since[machine.id].map { now.timeIntervalSince($0) } ?? .infinity
-            if machine.macSuspend?.reason(for: state, runningFor: age) != nil { suspend(machine.id) }
+            guard machine.macSuspend?.reason(for: state, runningFor: age) != nil,
+                  MacSuspend.mayTry(since: macSuspendTried[machine.id], now: now) else { continue }
+            macSuspendTried[machine.id] = now
+            suspend(machine.id)
         }
     }
 }

@@ -1506,6 +1506,8 @@ final class Library {
         post(title: machine.name, body: String(localized: "Suspended. \(why)"), id: machine.id.uuidString + ".suspend")
     }
     @ObservationIgnored private var suspendTried: [UUID: Date] = [:]
+    /// When each machine was last suspended for the Mac's sake, which a failed one is not tried again straight away.
+    @ObservationIgnored var macSuspendTried: [UUID: Date] = [:]
     /// How long after an automatic suspend that did not work the next is tried.
     nonisolated static let suspendRetry: TimeInterval = 300
 

@@ -258,6 +258,13 @@ import Testing
         #expect(old.macSuspend == nil)
     }
 
+    @Test func aFailedSuspendIsNotTriedAgainAtTheNextLook() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        #expect(MacSuspend.mayTry(since: nil, now: start))
+        #expect(!MacSuspend.mayTry(since: start, now: start.addingTimeInterval(30)))
+        #expect(MacSuspend.mayTry(since: start, now: start.addingTimeInterval(Library.suspendRetry)))
+    }
+
     @Test func theMacCanBeReadAndHasBeenIdleForAWhileOrNot() {
         #expect(MacSuspend.idleSeconds() >= 0)
     }
