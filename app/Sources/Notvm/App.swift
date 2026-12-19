@@ -521,11 +521,14 @@ struct ContentView: View {
                 Button("Use It as a Machine’s Disk") { library.use(disk: image) }
             }
         } message: { image in
-            if image.pathExtension.lowercased() == "iso" {
-                Text("A throwaway machine starts with an empty disk and this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Your file is not changed.")
-            } else {
-                Text("A throwaway machine starts with an empty disk and a copy of this image in its drive, and can use the network. When it powers off, it is deleted with everything done in it. Used as a disk instead, the file itself is written to.")
-            }
+            let iso = image.pathExtension.lowercased() == "iso"
+            // What the two kinds of image have in common is said once.
+            (iso ? Text("A throwaway machine starts with an empty disk and this image in its drive.")
+                 : Text("A throwaway machine starts with an empty disk and a copy of this image in its drive."))
+                + Text(" ")
+                + Text("It can use the network. When it powers off, it is deleted with everything done in it.")
+                + Text(" ")
+                + (iso ? Text("Your file is not changed.") : Text("Used as a disk instead, the file itself is written to."))
         }
         .fileImporter(isPresented: $library.adding, allowedContentTypes: [.data, .diskImage]) { result in
             guard case .success(let url) = result else { return }
