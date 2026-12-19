@@ -137,6 +137,9 @@ struct Machine: Identifiable, Codable, Equatable {
         static let minutesRange = 1...240
     }
 
+    /// Suspend the machine when the Mac itself has sat idle, or its battery runs low. Nil is off.
+    var macSuspend: MacSuspend?
+
     /// When the machine was last started, as far as the app saw it. Optional, so that a list saved by an earlier version
     /// still reads.
     var lastStarted: Date?

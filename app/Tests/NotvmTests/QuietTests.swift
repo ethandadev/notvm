@@ -211,3 +211,54 @@ import Testing
         #expect(back.notifyWhenQuiet == 7)
     }
 }
+
+@Suite struct MacSuspendTests {
+    private let idleRule = MacSuspend(idleMinutes: 30, batteryBelow: nil)
+    private let batteryRule = MacSuspend(idleMinutes: nil, batteryBelow: 20)
+
+    @Test func aMacLeftAloneLongEnoughSuspends() {
+        let mac = MacSuspend.Mac(idleSeconds: 31 * 60, onBattery: false, batteryPercent: nil)
+        #expect(idleRule.reason(for: mac) == .idle)
+        #expect(idleRule.reason(for: .init(idleSeconds: 29 * 60, onBattery: false, batteryPercent: nil)) == nil)
+    }
+
+    @Test func aLowBatterySuspendsOnlyOnBattery() {
+        #expect(batteryRule.reason(for: .init(idleSeconds: 0, onBattery: true, batteryPercent: 20)) == .lowBattery)
+        #expect(batteryRule.reason(for: .init(idleSeconds: 0, onBattery: true, batteryPercent: 21)) == nil)
+        // Plugged in, however low the charge: it is charging.
+        #expect(batteryRule.reason(for: .init(idleSeconds: 0, onBattery: false, batteryPercent: 5)) == nil)
+        // A Mac without a battery has no level to be low.
+        #expect(batteryRule.reason(for: .init(idleSeconds: 0, onBattery: true, batteryPercent: nil)) == nil)
+    }
+
+    @Test func aLowBatteryCountsBeforeIdleness() {
+        let both = MacSuspend(idleMinutes: 10, batteryBelow: 15)
+        #expect(both.reason(for: .init(idleSeconds: 3600, onBattery: true, batteryPercent: 10)) == .lowBattery)
+        #expect(both.reason(for: .init(idleSeconds: 3600, onBattery: true, batteryPercent: 50)) == .idle)
+    }
+
+    @Test func aRuleThatIsOffNeverSuspends() {
+        let off = MacSuspend(idleMinutes: nil, batteryBelow: nil)
+        #expect(!off.isOn)
+        #expect(off.reason(for: .init(idleSeconds: 99_999, onBattery: true, batteryPercent: 1)) == nil)
+    }
+
+    @Test func aMachineJustStartedIsLeftAlone() {
+        let low = MacSuspend.Mac(idleSeconds: 0, onBattery: true, batteryPercent: 5)
+        #expect(batteryRule.reason(for: low, runningFor: 30) == nil)
+        #expect(batteryRule.reason(for: low, runningFor: MacSuspend.grace) == .lowBattery)
+    }
+
+    @Test func theRuleIsKeptWithTheMachineAndAnOldOneHasNone() throws {
+        var machine = Machine(name: "m", system: .linux, disk: "m.img")
+        machine.macSuspend = idleRule
+        let copy = try JSONDecoder().decode(Machine.self, from: JSONEncoder().encode(machine))
+        #expect(copy.macSuspend == idleRule)
+        let old = try JSONDecoder().decode(Machine.self, from: Data(#"{"id":"\#(UUID().uuidString)","name":"o","system":"Linux","disk":"o.img","cpus":2,"memoryGB":4,"width":1920,"height":1200,"sound":true,"graphics":true,"acceleration":false}"#.utf8))
+        #expect(old.macSuspend == nil)
+    }
+
+    @Test func theMacCanBeReadAndHasBeenIdleForAWhileOrNot() {
+        #expect(MacSuspend.idleSeconds() >= 0)
+    }
+}
