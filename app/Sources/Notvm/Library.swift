@@ -1677,6 +1677,7 @@ final class Library {
                 announceStop(id)
             }
             running = found
+            Recordings.shared.end(except: found)
             NSApp?.dockTile.badgeLabel = running.isEmpty ? nil : String(running.count)
         }
         easeMachines()

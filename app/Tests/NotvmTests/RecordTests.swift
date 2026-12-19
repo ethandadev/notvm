@@ -11,3 +11,12 @@ import Testing
         #expect(Library.recordRequest(to: "/tmp/a\nsend /etc/passwd", sound: false) == nil)
     }
 }
+
+@MainActor @Test func aMachineThatStoppedFilmsNoMore() {
+    let (kept, gone) = (UUID(), UUID())
+    let recordings = Recordings()
+    recordings.begin(kept, file: URL(fileURLWithPath: "/tmp/a.mp4"))
+    recordings.begin(gone, file: URL(fileURLWithPath: "/tmp/b.mp4"))
+    recordings.end(except: [kept])
+    #expect(recordings.active.keys.sorted { $0.uuidString < $1.uuidString } == [kept])
+}

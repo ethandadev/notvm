@@ -18,6 +18,9 @@ final class Recordings {
 
     func begin(_ id: UUID, file: URL, at date: Date = .now) { active[id] = Take(since: date, file: file) }
     func end(_ id: UUID) { active[id] = nil }
+    /// A machine that is no longer running films no more: forget the takes of those not in `running`, so that its next
+    /// run does not show a film that is not being made, or refuse to start one.
+    func end(except running: Set<UUID>) { active = active.filter { running.contains($0.key) } }
 }
 
 extension Library {
