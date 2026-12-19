@@ -18,5 +18,7 @@ struct ConnectionsView: View {
             }
         }
         .frame(width: 360, height: 520)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Wi-Fi and Bluetooth of this Mac")
     }
 }

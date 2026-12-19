@@ -1676,6 +1676,7 @@ final class Library {
                 history[id] = Array(((history[id] ?? []) + [now]).suffix(Self.historyLength))
             }
         }
+        refreshDockPicture()
         watchQuiet()
         keepAwake(!running.isEmpty && UserDefaults.standard.bool(forKey: Settings.keepAwake))
         ticks += 1

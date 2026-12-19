@@ -36,3 +36,114 @@ Suspend does and with a notification saying why, when it has been
   windows you only hide.
 
 A try that fails is made again five minutes on. Input (keyboard and mouse) is not looked at, nor the battery.
+
+## Suspend when the Mac is idle or its battery is low
+
+Also on a machine's page, for Linux and Windows machines, off by default:
+
+- **Suspend when this Mac is idle**: suspends the machine when the Mac has had no keyboard or mouse input for the
+  minutes you set (5 to 480; 30 to start with). The time is the system's own idle time.
+- **Suspend when the battery is low**: suspends it while the Mac runs on its battery at or below a percentage (5 to 50;
+  20 to start with).
+
+A low battery counts first. A machine that has run for under two minutes is left alone, so resuming one on a low
+battery does not suspend it again at once. Throwaway machines are never suspended. Tried only in unit tests, not on an
+unplugged Mac.
+
+## Shortcuts, Spotlight and Siri
+
+notvm offers five actions to the Shortcuts app: **Start Machine**, **Shut Down Machine**, **Suspend Machine**,
+**Resume Machine** and **Take Snapshot**. Each takes a machine, picked by name from the list the app has open. Typing a
+name finds the machine called that, then those whose name starts with it, then those that hold it, ignoring capitals
+and accents.
+
+The actions run inside the app, so notvm has to be open: otherwise they say so and do nothing. They also say why
+when they cannot do what was asked (the machine is already running, is a template, is being worked on, or, for a
+snapshot, is running: a snapshot is of a machine that is off). Phrases such as “Shut down Arch in notvm” are given to
+Spotlight and Siri by `NotvmShortcuts`.
+
+The code is in `Intents.swift`. It compiles as part of the Swift package, but App Intents are found by metadata that
+Xcode's build step extracts, and `swift build` does not make it. Until the app is built a way that does, the actions may
+not show in Shortcuts or Spotlight. This is untried in a real Shortcuts window.
+
+## The Dock icon shows the screen
+
+While exactly one machine runs (or, with several, the one whose page is open), the app's Dock icon shows a small
+picture of that machine's screen in a frame, with the count badge on top as before. The picture is asked for at most
+every four seconds, the same way the overview asks for its pictures, and the plain icon comes back when nothing runs.
+
+To turn it off, with no setting for it:
+
+```
+defaults write dev.ethanda.notvm dockPictureOff -bool true
+```
+
+Remove the key (`defaults delete dev.ethanda.notvm dockPictureOff`) to turn it back on. The drawing is tried in unit
+tests; the real Dock is not.
+
+## The sidebar
+
+- **Search**: Command-F, then type. Every word has to be found in the machine's name, its system or its state (“win
+  run” finds the running Windows machine). Capitals and accents do not matter.
+- **Rename**: F2 or Rename in the machine’s menu; Return confirms, Escape cancels. A blank or unchanged name changes nothing.
+- **Start or resume**: Return on the selected machine. Double-click shows its window.
+- **Dock menu**: right-click the Dock icon for each machine, with Start, Resume, Shut Down or Show Window.
+- **Pin and tags**: a machine can be pinned and given tags; the page remembers when it last started.
+- **Undo**: taking a machine off the list keeps its disk, and a notice at the foot of the window offers Undo, which
+  lists it again in its place under the same number.
+- **Notices**: after a snapshot, a copy or an export a notice says so, with a link to see it.
+
+## New machines
+
+The New Machine sheet names itself from the system (“Debian”, then “Debian 2”, and so on up to a free name), says why
+Create is off, and can set cores and memory. A machine's page has a short checklist (install the system, set up SSH,
+take a first snapshot), ticked from what the app can see: the size of the disk, the forwarded ports and the
+snapshots. Nothing is asked of the machine. It goes away once done, or when hidden.
+
+## Snapshots
+
+Snapshots show when they were made, as a list or as a timeline (the choice is remembered). A suggested name is the day
+and a calm word, the first not already taken. A running machine cannot be snapshotted: shut it down or suspend it first.
+
+## Filming, sending files and the machine's menu
+
+- **Film the screen**: from the machine's header, or `notvm ctl <disk> record`; an MP4, with the machine's sound if
+  chosen.
+- **Send files**: drop files or folders on a running machine's header to send them to its Downloads. This needs the
+  guest helper, which is the person's own choice, made on the page; nothing is sent otherwise.
+- **The machine’s menu** (right-click in the sidebar, or the Machine menu) has Start or Resume, Pause, Shut Down,
+  Suspend, Rename, Duplicate, Take Snapshot, Export…, Show Disk in Finder, Copy ssh Command, Report a Problem and
+  Remove…, each with help text.
+
+## Settings
+
+Settings groups its options and ends with **Reset All Settings…**, which asks first and puts back the choices made in
+Settings. It does not forget where the app last was, that the welcome was seen, or what the updates remember.
+
+## Keyboard shortcuts
+
+In the app:
+
+| Keys | What |
+| --- | --- |
+| ⌘N | New machine |
+| ⌘O | Use an existing disk |
+| ⌘K | Command palette |
+| ⌘F | Search the sidebar |
+| Return | Start or resume the selected machine |
+| F2 | Rename the machine |
+| ⌘R | Start or resume the machine |
+| ⌘. | Shut the machine down |
+| ⌘P | Pause or resume |
+| ⌥⌘S | Suspend |
+| ⌘S | Take a snapshot |
+| ⌘D | Duplicate |
+| ⌘E | Export as a file |
+| ⇧⌘S | Save a screenshot |
+| ⇧⌘R | Show the machine's disk in Finder |
+| ⇧⌘W | Show the machine's window |
+| ⇧⌘V | Type the clipboard into the machine |
+| ⌘1 to ⌘6 | The parts of a machine's page |
+| ⌘? | Documentation |
+
+The full list, including the keys inside a machine's window and in immersive mode, is in Help, Keyboard Shortcuts.

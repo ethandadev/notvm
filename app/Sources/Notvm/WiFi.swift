@@ -169,12 +169,17 @@ struct WiFiView: View {
             Section {
                 Toggle("Wi-Fi", isOn: Binding(get: { wifi.on }, set: { wifi.setPower($0) }))
                     .disabled(!wifi.available)
-                LabeledContent("Connected to", value: wifi.current ?? "—")
+                LabeledContent("Connected to", value: connection)
             } footer: {
                 Text("This is your Mac’s Wi-Fi. Running machines use the Mac’s connection and show it as wired Ethernet.")
                     .foregroundStyle(.secondary)
             }
-            if !wifi.namesAllowed {
+            if !wifi.available {
+                Section {
+                    Label("This Mac has no Wi-Fi to show.", systemImage: "wifi.slash")
+                }
+            }
+            if !wifi.namesAllowed, wifi.available {
                 Section {
                     Label("notvm can show network names once macOS lets it see where the Mac is.", systemImage: "location.slash")
                     Button("Show network names") { wifi.askForNames() }
@@ -211,6 +216,8 @@ struct WiFiView: View {
                         Spacer()
                         Button("Scan", systemImage: "arrow.clockwise") { wifi.scan() }
                             .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(wifi.busy || !wifi.on)
+                            .help("Look for networks again")
+                            .accessibilityLabel("Look for networks again")
                     }
                 }
             }
@@ -233,6 +240,7 @@ struct WiFiView: View {
             if let problem = wifi.problem {
                 Section {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .accessibilityAddTraits(.isStaticText)
                     Button("OK") { wifi.problem = nil }
                 }
             }
@@ -250,9 +258,18 @@ struct WiFiView: View {
         joining = nil
     }
 
+    /// What the Mac is joined to, or why it is not.
+    private var connection: String {
+        if let name = wifi.current { return name }
+        return wifi.on ? String(localized: "Not connected") : String(localized: "Wi-Fi is off")
+    }
+
     /// Why there is no network to list.
     private var noNetworks: LocalizedStringKey {
-        if !wifi.on { "Wi-Fi is off." } else if wifi.busy { "Looking for networks…" } else { "No networks found." }
+        if !wifi.available { "This Mac has no Wi-Fi." }
+        else if !wifi.on { "Wi-Fi is off. Turn it on above to see networks." }
+        else if wifi.busy { "Looking for networks…" }
+        else { "No networks found. Try looking again." }
     }
 
     private func strength(_ signal: Int) -> Double {

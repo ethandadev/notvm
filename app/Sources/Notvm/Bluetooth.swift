@@ -44,7 +44,7 @@ final class Bluetooth {
             case kBluetoothDeviceClassMajorComputer: symbol = "laptopcomputer"
             default: symbol = "dot.radiowaves.left.and.right"
             }
-            return Device(id: device.addressString ?? UUID().uuidString, name: device.name ?? "Unnamed",
+            return Device(id: device.addressString ?? UUID().uuidString, name: device.name ?? String(localized: "Unnamed device"),
                           symbol: symbol, connected: device.isConnected(), handle: device)
         }.sorted { ($0.connected ? 0 : 1, $0.name) < ($1.connected ? 0 : 1, $1.name) }
         // A device that was paired more than once is listed once, the connected entry first.
@@ -87,7 +87,7 @@ struct BluetoothView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Bluetooth", value: bluetooth.on ? "On" : "Off")
+                LabeledContent("Bluetooth", value: bluetooth.on ? String(localized: "On") : String(localized: "Off"))
                 Button("Open Bluetooth Settings") { open("x-apple.systempreferences:com.apple.BluetoothSettings") }
             } footer: {
                 Text("A keyboard, mouse or headset connected to the Mac works in running machines through the Mac. "
@@ -102,7 +102,9 @@ struct BluetoothView: View {
             }
             Section("Paired devices") {
                 if bluetooth.devices.isEmpty {
-                    Text(bluetooth.on ? "None" : "Bluetooth is off.").foregroundStyle(.secondary)
+                    Text(bluetooth.on ? "No paired devices. Pair one in System Settings."
+                         : "Bluetooth is off. Turn it on in System Settings to use paired devices.")
+                        .foregroundStyle(.secondary)
                 }
                 ForEach(bluetooth.devices) { device in
                     HStack {
@@ -111,7 +113,7 @@ struct BluetoothView: View {
                         if device.connected { Text("Connected").font(.caption).foregroundStyle(.secondary) }
                         Spacer()
                         if bluetooth.busy.contains(device.id) {
-                            ProgressView().controlSize(.small)
+                            ProgressView().controlSize(.small).accessibilityLabel("Working on \(device.name)")
                         } else {
                             Button(device.connected ? "Disconnect" : "Connect") { bluetooth.toggle(device) }
                                 .disabled(!bluetooth.on)
