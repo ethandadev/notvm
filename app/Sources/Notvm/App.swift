@@ -44,7 +44,18 @@ struct NotvmApp: App {
 /// Asks before quitting leaves machines on their own.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var library: Library?
+    var library: Library? { didSet { dock.library = library } }
+    private let dock = DockMenuTarget()
+
+    /// Right-clicking the Dock icon: the machines, each with what can be done to it.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        guard let library, !library.machines.isEmpty else { return nil }
+        let entries = DockMenu.entries(library.machines, state: { machine in
+            MachineState(running: library.running.contains(machine.id), paused: library.statuses[machine.id]?.paused == true,
+                         suspended: library.isSuspended(machine), template: machine.template == true)
+        }, busy: { library.busy.contains($0.id) })
+        return DockMenu.menu(for: entries, target: dock)
+    }
 
     /// Quitting while a disk is being copied, or an installer fetched.
     static func unfinishedAlert(copying: Bool) -> NSAlert {
