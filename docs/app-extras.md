@@ -62,9 +62,16 @@ when they cannot do what was asked (the machine is already running, is a templat
 snapshot, is running: a snapshot is of a machine that is off). Phrases such as “Shut down Arch in notvm” are given to
 Spotlight and Siri by `NotvmShortcuts`.
 
-The code is in `Intents.swift`. It compiles as part of the Swift package, but App Intents are found by metadata that
-Xcode's build step extracts, and `swift build` does not make it. Until the app is built a way that does, the actions may
-not show in Shortcuts or Spotlight. This is untried in a real Shortcuts window.
+The code is in `Intents.swift`. Shortcuts and Spotlight find App Intents by a `Metadata.appintents` folder in the app's
+Resources, which Xcode's build step makes and `swift build` does not. `scripts/build-app.sh` makes it: it builds with the
+compiler writing down constant values of the intents (`-emit-const-values`, for the protocols in
+`scripts/appintents-protocols.json`) and runs Apple's `appintentsmetadataprocessor` over them into
+`Contents/Resources/Metadata.appintents`, before the app is signed. If that fails the build goes on and prints a warning.
+
+What was tried: the same commands, run by hand on a scratch release build of this checkout, wrote the metadata with the
+five actions and `MachineEntity`, and the phrases of `NotvmShortcuts`. What was not tried: `build-app.sh` itself was
+not run after this change, and no built app has been opened in Shortcuts or Spotlight, so it is not known that they
+list the actions (Shortcuts may also want the app to have been launched once, and to be in `/Applications`).
 
 ## The Dock icon shows the screen
 
