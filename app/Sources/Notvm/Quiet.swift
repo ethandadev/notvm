@@ -1,6 +1,8 @@
 import CoreGraphics
 import Darwin
 import Foundation
+import IOKit
+import IOKit.ps
 
 /// Tells when a running machine has gone quiet, from the processor time it uses and whether its window is in sight.
 /// That is what the Mac already knows of the machine's process: nothing is asked of, or installed in, the guest.
@@ -100,5 +102,107 @@ enum WindowSight {
     static func isOnScreen(pid: Int32) -> Bool {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         return hasWindow(in: list, owners: family(of: pid))
+    }
+}
+
+/// When to suspend a running machine because of the Mac rather than the machine: nobody has used the Mac for a while,
+/// or it is on its battery and the battery is low. Both are off until asked for. The Mac's own idle time and battery
+/// level are all that is looked at.
+struct MacSuspend: Codable, Equatable {
+    /// Suspend after the Mac has had no keyboard or mouse input for this many minutes. Nil is never.
+    var idleMinutes: Int?
+    /// Suspend while on battery power at or below this percentage. Nil is never.
+    var batteryBelow: Int?
+
+    static let idleRange = 5...480
+    static let batteryRange = 5...50
+    static let usualIdle = 30
+    static let usualBattery = 20
+    /// A machine started or resumed on purpose is left alone this long, so that resuming it on a low battery does not
+    /// suspend it again at once.
+    static let grace: TimeInterval = 120
+
+    /// What the Mac is doing, as far as this looks.
+    struct Mac: Equatable {
+        /// Seconds since the last keyboard or mouse input.
+        var idleSeconds: TimeInterval
+        var onBattery: Bool
+        /// The battery's charge, 0 to 100; nil for a Mac without one.
+        var batteryPercent: Int?
+    }
+
+    enum Reason: Equatable { case lowBattery, idle }
+
+    var isOn: Bool { idleMinutes != nil || batteryBelow != nil }
+
+    /// Why the machine should be suspended now, if it should. A low battery counts first: it is the more urgent.
+    /// `runningFor` is how long the machine has been running; one that just started is let be.
+    func reason(for mac: Mac, runningFor: TimeInterval = .infinity) -> Reason? {
+        guard runningFor >= Self.grace else { return nil }
+        if let limit = batteryBelow, mac.onBattery, let level = mac.batteryPercent, level <= limit { return .lowBattery }
+        if let minutes = idleMinutes, mac.idleSeconds >= Double(minutes) * 60 { return .idle }
+        return nil
+    }
+
+    /// Reads the Mac as it is now: the HID system's idle time, and the power sources.
+    static func readMac() -> Mac {
+        var onBattery = false
+        var percent: Int?
+        if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+           let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] {
+            for source in list {
+                guard let description = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                      description[kIOPSTypeKey] as? String == kIOPSInternalBatteryType else { continue }
+                onBattery = description[kIOPSPowerSourceStateKey] as? String == kIOPSBatteryPowerValue
+                if let now = description[kIOPSCurrentCapacityKey] as? Int,
+                   let most = description[kIOPSMaxCapacityKey] as? Int, most > 0 {
+                    percent = min(100, now * 100 / most)
+                }
+            }
+        }
+        return Mac(idleSeconds: idleSeconds(), onBattery: onBattery, batteryPercent: percent)
+    }
+
+    /// Seconds since the last input, from the HID system (`HIDIdleTime`, in nanoseconds). Zero when it cannot be read,
+    /// which counts as in use.
+    static func idleSeconds() -> TimeInterval {
+        let entry = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
+        guard entry != 0 else { return 0 }
+        defer { IOObjectRelease(entry) }
+        var properties: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(entry, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+              let dictionary = properties?.takeRetainedValue() as? [String: Any],
+              let nanoseconds = (dictionary["HIDIdleTime"] as? NSNumber)?.uint64Value else { return 0 }
+        return TimeInterval(nanoseconds) / 1e9
+    }
+}
+
+// MARK: - Suspending for the Mac's sake
+
+/// The one look at the Mac, every half minute, that suspends machines whose rule says to.
+@MainActor private var macWatch: Task<Void, Never>?
+
+extension Library {
+    /// Begin watching the Mac for the machines that ask to be suspended when it is idle or its battery is low. Safe to
+    /// call again: there is only ever one watcher. It looks at nothing while no running machine has a rule.
+    func startWatchingMac() {
+        guard macWatch == nil else { return }
+        macWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                self?.suspendForMac()
+            }
+        }
+    }
+
+    /// Suspend each running machine whose `macSuspend` rule fits the Mac as it is now.
+    func suspendForMac(_ mac: MacSuspend.Mac? = nil, now: Date = .now) {
+        let ruled = machines.filter { $0.macSuspend?.isOn == true && $0.hasControls && running.contains($0.id) }
+        guard !ruled.isEmpty else { return }
+        let state = mac ?? MacSuspend.readMac()
+        for machine in ruled where !suspending.contains(machine.id) && machine.disposable != true {
+            let age = since[machine.id].map { now.timeIntervalSince($0) } ?? .infinity
+            if machine.macSuspend?.reason(for: state, runningFor: age) != nil { suspend(machine.id) }
+        }
     }
 }

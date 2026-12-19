@@ -137,6 +137,17 @@ struct Machine: Identifiable, Codable, Equatable {
         static let minutesRange = 1...240
     }
 
+    /// Suspend the machine when the Mac itself has sat idle, or its battery runs low. Nil is off.
+    var macSuspend: MacSuspend?
+
+    /// When the machine was last started, as far as the app saw it. Optional, so that a list saved by an earlier version
+    /// still reads.
+    var lastStarted: Date?
+    /// Kept at the top of the list. Nil is not.
+    var pinned: Bool?
+    /// The person's own labels for the machine, such as "work" or "testing". Nil is none.
+    var tags: [String]?
+
     /// The name to sign in as over SSH, for the command the app offers. Not a secret, and not the Mac's.
     var sshUser: String?
 

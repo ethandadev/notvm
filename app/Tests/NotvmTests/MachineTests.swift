@@ -1208,3 +1208,15 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     let alias = "notvm-" + machine.id.uuidString.prefix(8).lowercased()
     #expect(machine.sshCommand(port: 2301) == "ssh -p 2301 -o HostKeyAlias=\(alias) 127.0.0.1")
 }
+
+@Test func startedPinnedAndTaggedSurviveASaveAndAnOldFileStillReads() throws {
+    var machine = Machine(name: "Dev", system: .linux, disk: "d.img")
+    machine.lastStarted = Date(timeIntervalSince1970: 1_800_000_000)
+    machine.pinned = true
+    machine.tags = ["work", "testing"]
+    let copy = try JSONDecoder().decode(Machine.self, from: JSONEncoder().encode(machine))
+    #expect(copy == machine)
+    #expect(copy.tags == ["work", "testing"] && copy.pinned == true && copy.lastStarted == machine.lastStarted)
+    let old = try JSONDecoder().decode(Machine.self, from: Data(#"{"id":"\#(UUID().uuidString)","name":"o","system":"Linux","disk":"o.img","cpus":2,"memoryGB":4,"width":1920,"height":1200,"sound":true,"graphics":true,"acceleration":false}"#.utf8))
+    #expect(old.lastStarted == nil && old.pinned == nil && old.tags == nil)
+}
