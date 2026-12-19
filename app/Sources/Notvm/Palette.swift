@@ -34,6 +34,8 @@ private struct Command: Identifiable {
     let id: String
     let title: String
     let symbol: String
+    /// The shortcut of the same thing in the menus, said for the machine they act on.
+    var shortcut: String?
     let run: @MainActor () -> Void
 }
 
@@ -75,6 +77,13 @@ struct CommandPalette: View {
                             close()
                             return .handled
                         }
+                        .accessibilityValue(String(localized: "^[\(shown.count) result](inflect: true)"))
+                    if !query.isEmpty {
+                        Text(String(localized: "^[\(shown.count) result](inflect: true)"))
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .font(.title3)
                 .padding(16)
@@ -120,6 +129,12 @@ struct CommandPalette: View {
                                 Image(systemName: command.symbol).frame(width: 22)
                                 Text(command.title).lineLimit(1)
                                 Spacer()
+                                if let shortcut = command.shortcut {
+                                    Text(shortcut)
+                                        .font(.callout.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityHidden(true)
+                                }
                                 if place == chosen {
                                     Image(systemName: "return").foregroundStyle(.secondary).accessibilityHidden(true)
                                 }
@@ -135,6 +150,7 @@ struct CommandPalette: View {
                             if NSEvent.mouseLocation != rested { chosen = place }
                         }
                         .accessibilityAddTraits(place == chosen ? .isSelected : [])
+                        .accessibilityHint(command.shortcut.map { Text("Shortcut \($0)") } ?? Text(""))
                         .id(command.id)
                     }
                 }
@@ -164,28 +180,36 @@ struct CommandPalette: View {
         withAnimation(still ? nil : .flow) { library.showingPalette = false }
     }
 
-    /// What can be done now: to the selected machine first, then to the others, then to the app.
+    /// What can be done now: to the selected machine first, then to the machines last used, then to the app.
     private var commands: [Command] {
         var commands: [Command] = []
         let selected = library.selected
-        let machines = [selected].compactMap { $0 } + library.machines.filter { $0.id != selected?.id }
+        let machines = RecentMachines.order(library.machines, selected: selected?.id)
         for machine in machines {
             let id = machine.id
-            func add(_ verb: String, _ title: String, _ symbol: String, _ run: @escaping @MainActor () -> Void) {
-                commands.append(Command(id: "\(verb) \(id)", title: title, symbol: symbol, run: run))
+            // The menus' shortcuts are for the machine that is selected.
+            let chosen = id == selected?.id
+            func add(_ verb: String, _ title: String, _ symbol: String, shortcut: String? = nil,
+                     _ run: @escaping @MainActor () -> Void) {
+                commands.append(Command(id: "\(verb) \(id)", title: title, symbol: symbol,
+                                        shortcut: chosen ? shortcut : nil, run: run))
             }
             let name = machine.name
             if library.running.contains(id) {
                 let paused = library.statuses[id]?.paused == true
-                add("window", String(localized: "Show \(name)’s Window"), "macwindow") { library.showWindow(of: id) }
+                add("window", String(localized: "Show \(name)’s Window"), "macwindow", shortcut: "⇧⌘W") {
+                    library.showWindow(of: id)
+                }
                 if machine.hasControls {
                     add("pause", paused ? String(localized: "Resume \(name)") : String(localized: "Pause \(name)"),
-                        paused ? "play.fill" : "pause.fill") { library.togglePause(id) }
+                        paused ? "play.fill" : "pause.fill", shortcut: "⌘P") { library.togglePause(id) }
                     if machine.disposable != true {
-                        add("suspend", String(localized: "Suspend \(name)"), "moon.zzz") { library.suspend(id) }
+                        add("suspend", String(localized: "Suspend \(name)"), "moon.zzz", shortcut: "⌥⌘S") {
+                            library.suspend(id)
+                        }
                     }
                 }
-                add("shutdown", String(localized: "Shut Down \(name)"), "power") { library.shutDown(id) }
+                add("shutdown", String(localized: "Shut Down \(name)"), "power", shortcut: "⌘.") { library.shutDown(id) }
                 add("stop", String(localized: "Force Stop \(name)…"), "xmark.octagon") { library.stopping = id }
                 if machine.hasControls {
                     if !paused {
@@ -205,14 +229,25 @@ struct CommandPalette: View {
                     add("from-template", String(localized: "New Machine from \(name)"), "plus.square.on.square", duplicate)
                 } else {
                     add("start", library.isSuspended(machine) ? String(localized: "Resume \(name)")
-                        : String(localized: "Start \(name)"), "play.fill") { library.start(machine) }
-                    add("duplicate", String(localized: "Duplicate \(name)"), "plus.square.on.square", duplicate)
+                        : String(localized: "Start \(name)"), "play.fill", shortcut: "⌘R") { library.start(machine) }
+                    add("duplicate", String(localized: "Duplicate \(name)"), "plus.square.on.square", shortcut: "⌘D", duplicate)
+                    if machine.hasControls {
+                        add("snapshot", String(localized: "Take Snapshot of \(name)"), "camera", shortcut: "⌘S") {
+                            Task { await library.takeSnapshotAnnounced(of: machine) }
+                        }
+                    }
                 }
+            }
+            add("pin", machine.pinned == true ? String(localized: "Unpin \(name)") : String(localized: "Pin \(name)"),
+                machine.pinned == true ? "pin.slash" : "pin") { library.togglePinned(id) }
+            if machine.sshCommand() != nil {
+                add("ssh", String(localized: "Copy ssh Command for \(name)"), "terminal") { library.copySSHCommand(of: machine) }
             }
             add("open", String(localized: "Go to \(name)"), symbol(machine.system)) { library.page = .machine(id) }
         }
-        func app(_ verb: String, _ title: String, _ symbol: String, _ run: @escaping @MainActor () -> Void) {
-            commands.append(Command(id: verb, title: title, symbol: symbol, run: run))
+        func app(_ verb: String, _ title: String, _ symbol: String, _ shortcut: String? = nil,
+                 _ run: @escaping @MainActor () -> Void) {
+            commands.append(Command(id: verb, title: title, symbol: symbol, shortcut: shortcut, run: run))
         }
         app("new", String(localized: "New Machine…"), "plus") { library.creating = true }
         app("add", String(localized: "Use an Existing Disk…"), "externaldrive.badge.plus") { library.adding = true }
@@ -220,7 +255,7 @@ struct CommandPalette: View {
         app("installers", String(localized: "Get an Installer"), "arrow.down.circle") { library.page = .installers }
         app("wifi", String(localized: "Wi-Fi"), "wifi") { connections?.shown = true }
         app("bluetooth", String(localized: "Bluetooth"), "dot.radiowaves.left.and.right") { connections?.shown = true }
-        app("settings", String(localized: "Settings…"), "gearshape") { openSettings() }
+        app("settings", String(localized: "Settings…"), "gearshape", "⌘,") { openSettings() }
         app("welcome", String(localized: "Welcome to notvm"), "hand.wave") {
             library.welcoming = true
         }
