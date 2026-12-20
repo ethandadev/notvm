@@ -11,7 +11,8 @@ With `--stealth` the adapter is left out unless it is asked for ([below](#stealt
 **New hardware applies to new machines.** The hardware details that 1.0.0 added (the laptop's battery, caches and boot
 status in SMBIOS, the NVMe drive's Samsung identify data and PCI Express link, the xHCI controller's link, the graphics'
 name) are for machines created with 1.0.0 or later. A machine that existed before keeps the 0.9.0 hardware, so that
-Windows' activation and a suspended machine see no change.
+Windows' activation and a suspended machine see no change. The machine's hardware revision decides, and one line opts an
+old machine in ([The hardware revision](#the-hardware-revision)).
 
 ## Hidden by default
 
@@ -42,6 +43,37 @@ has run:
 
 A raw disk made another way, or imported, keeps the default; write the file by hand (a hexadecimal number, then a line
 `default`) to give it the new identity before its first start.
+
+### The hardware revision
+
+Every change to what a guest sees after v0.9.0 (the list at the end of this page) depends on a **hardware revision**
+kept in the machine's `<disk>.identity` file, as a line `hardware 2`:
+
+- No such line, and no file at all, is revision 1: exactly the hardware v0.9.0 showed, to the byte (the tests compare
+  the firmware tables, the NVMe and xHCI configuration space, identify data and registers, and the graphics' names with
+  what a v0.9.0 checkout makes). That is every machine made by 0.8 or 0.9, with or without `--stealth`, and any machine
+  with no file.
+- A machine made by this version (`notvm img create`, the app, a raw disk that nothing has run on) gets `hardware 2`
+  when its file is made.
+- The line is copied with the file: a duplicate, a fork, a snapshot (and a restore), a disk laid on another one and a
+  suspended machine all keep the revision of the machine they came from, and `fork --new-identity` draws new serial
+  numbers and keeps it. A machine suspended by 0.9 and resumed here has no line, so it resumes on the hardware it was
+  suspended with. An older `notvm` reads a file with the line as it read the file before.
+- The revision is given to the NVMe drives, the xHCI controller, the SMBIOS and ACPI tables and the graphics' names of
+  every machine whose file is in force (it has the `default` line, or `--stealth` is given). The line does nothing in a
+  file that is not.
+
+**To give a machine that exists the new hardware**, when its guest can take new hardware (Linux can; Windows may ask
+for its drivers again, or to be activated again), shut it down (a suspended machine keeps the hardware it was suspended
+with, so do not suspend it) and add the line to its file:
+
+```
+printf 'hardware 2\n' >> disk.img.identity
+```
+
+That is the whole step. The machine needs a file with the `default` line (any machine the app made, or a new one made
+by 0.9); one made by `--stealth` alone has to be run with `--stealth` as before, and a machine with no file has no
+identity to show. Delete the line to go back.
 
 Checked with a Debian 13 guest on a `cp -c` copy of the lab machine. Without a file: `/proc/uptime` read 9.7 s a few
 seconds after the boot, the serial numbers, UUID and MAC were the defaults (`PF3K7RQ2`, `S4EVNM0R603821J`,
@@ -176,14 +208,14 @@ Leaks found in the lab guest (Debian 13, UEFI, no `--stealth`), most often check
 8. `--gpu`: the guest's OpenGL and Vulkan name the Mac's GPU ("virgl (Apple M3 Max)", "Virtio-GPU Venus (Apple M3 Max)",
    Vulkan vendor 0x106b) and the PCI function is a virtio-gpu.
 
-What changed, for a machine created with its own identity file (`<disk>.identity`) unless noted, so that a machine that exists
+What changed, for a machine with hardware revision 2 and its own identity file (`<disk>.identity`) unless noted, so that a machine that exists
 keeps its firmware tables to the byte (the default machine's pinned hash did not move):
 
 - SMBIOS: LPDDR5 soldered ("row of chips", 6400 MT/s), no processor socket, the BIOS release taken from the version
   string, three Type 7 caches (the sizes the guest's PPTT gives) that Type 4 points at, a Type 22 battery and a Type 32
   boot status.
 - ACPI: a DSDT whose battery is 57 Wh in mWh with a model (`02DL029`) and serial.
-- NVMe (machines made with 1.0.0; a machine that has run keeps its old drive data): Samsung's subsystem NQN, NVMe 1.3 and the optional admin commands a 970 EVO Plus lists; a
+- NVMe (hardware revision 2; a machine that has run keeps its old drive data): Samsung's subsystem NQN, NVMe 1.3 and the optional admin commands a 970 EVO Plus lists; a
   PCI Express capability (8 GT/s x4) on the drive and (8 GT/s x1) on the xHCI controller.
 - GPU (`--gpu`, with an identity file or a laptop profile): the guest's OpenGL renderer string and Vulkan device name
   are the machine's own graphics (Intel Iris Xe, RPL-P, the PCI ID 8086:a7a1 the `--stealth` display function already
