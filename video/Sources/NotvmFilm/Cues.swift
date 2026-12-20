@@ -116,6 +116,19 @@ enum Cues {
     add(At.app, "hit", gain: 0.8)
     add(At.app + 0.55, "shimmer", dur: 1.1, gain: 0.5)
 
+    // what else it does
+    add(At.palette, "hit", gain: 0.8)
+    add(At.palette + 0.15, "keycap", pan: -0.2, pitch: 0, gain: 0.8)
+    add(At.palette + 0.3, "keycap", pan: 0.2, pitch: 7, gain: 0.8)
+    add(At.palette + 0.45, "shimmer", dur: 0.9, gain: 0.35)
+    add(At.timeline, "hit", gain: 0.8)
+    for i in 0..<4 { add(At.timeline + 0.2 + 0.25 * Double(i), "tile", pan: Double(i - 2) * 0.3, pitch: Double(i * 2), gain: 0.8) }
+    add(At.timeline + 1.2, "tick", pitch: 5, gain: 0.6)
+    add(At.suspend, "hit", gain: 0.8)
+    add(At.suspend + 0.7, "pop", pitch: 5, gain: 0.7)
+    add(At.suspend + 1.2, "pop", pitch: 9, gain: 0.7)
+    add(At.suspend + 1.6, "down", dur: 0.45, gain: 0.45)
+
     // speed
     for (i, t) in [At.reads, At.disk, At.writes].enumerated() {
       add(t, "hit", gain: 0.7)
@@ -163,7 +176,7 @@ enum Cues {
         "aLaptop": At.aLaptop, "drop": At.drop, "inside": At.inside, "custom": At.custom, "command": At.command,
         "none": At.none, "close": At.close, "slam": At.slam, "resume": At.resume, "goAhead": At.goAhead,
         "powerOff": At.powerOff, "snapshot": At.snapshot, "broke": At.broke, "powerOff2": At.powerOff2,
-        "goBack": At.goBack, "boot": At.boot, "clone": At.clone, "keys": At.keys[0], "immersive": At.immersive,
+        "goBack": At.goBack, "boot": At.boot, "clone": At.clone, "keys": At.keys[0], "immersive": At.immersive, "palette": At.palette, "timeline": At.timeline, "suspend": At.suspend,
         "full": At.full, "app": At.app, "reads": At.reads, "writes": At.writes, "slower": At.slower,
         "purpose": At.purpose, "safe": At.safe, "scratch": At.scratch, "rust": At.rust, "bento": At.bento,
         "riser": At.riser, "collapse": At.collapse, "end": At.end, "url": At.url,
