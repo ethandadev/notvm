@@ -204,7 +204,7 @@ brew install virglrenderer
 NOTVM_3D=1 NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 ```
 
-The guest gets OpenGL ES 3.0 (compatibility 2.1), not the latest OpenGL, which is 4.6. In the measurements in
+The guest gets OpenGL 4.1, core and compatibility (before 0.9.0 it was ES 3.0 and compatibility 2.1), not the latest OpenGL, which is 4.6. In the measurements in
 [benchmarks.md](benchmarks.md) it is 2.4 times as fast as the CPU renderer (llvmpipe) in glmark2. 3D also hands
 guest-controlled drawing commands to the Mac's graphics stack, so only use it with a guest you trust. (Vulkan runs in a
 process of its own, in a sandbox; OpenGL does not.)
