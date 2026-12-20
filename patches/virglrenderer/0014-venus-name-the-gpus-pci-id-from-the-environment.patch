@@ -1,0 +1,51 @@
+--- a/src/venus/vkr_physical_device.c	2026-12-20 12:00:02
++++ b/src/venus/vkr_physical_device.c	2026-12-20 12:00:02
+@@ -10,6 +10,7 @@
+ #include "vkr_context.h"
+ #include "vkr_device.h"
+ #include "vkr_instance.h"
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -570,12 +571,19 @@
+ 
+ /* NOTVM_VENUS_DEVICE_NAME: the name the guest sees for the GPU, in place of the Mac's. */
+ static void
+-vkr_override_device_name(char *device_name)
++vkr_override_device_name(VkPhysicalDeviceProperties *props)
+ {
+    const char *name = getenv("NOTVM_VENUS_DEVICE_NAME");
+    if (name && *name) {
+-      memset(device_name, 0, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE);
+-      strncpy(device_name, name, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE - 1);
++      memset(props->deviceName, 0, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE);
++      strncpy(props->deviceName, name, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE - 1);
++   }
++   /* NOTVM_VENUS_PCI_ID: "vendor:device" in hexadecimal, as the GPU's PCI ID */
++   const char *id = getenv("NOTVM_VENUS_PCI_ID");
++   unsigned vendor, device;
++   if (id && sscanf(id, "%x:%x", &vendor, &device) == 2) {
++      props->vendorID = vendor;
++      props->deviceID = device;
+    }
+ }
+ 
+@@ -588,7 +596,7 @@
+       vkr_physical_device_from_handle(args->physicalDevice);
+ 
+    *args->pProperties = physical_dev->properties;
+-   vkr_override_device_name(args->pProperties->deviceName);
++   vkr_override_device_name(args->pProperties);
+ }
+ 
+ static void
+@@ -684,7 +692,7 @@
+ 
+    vn_replace_vkGetPhysicalDeviceProperties2_args_handle(args);
+    vk->GetPhysicalDeviceProperties2(args->physicalDevice, args->pProperties);
+-   vkr_override_device_name(args->pProperties->properties.deviceName);
++   vkr_override_device_name(&args->pProperties->properties);
+ }
+ 
+ static void
