@@ -62,6 +62,16 @@ struct MachineView: View {
     @State private var copiedPath = false
     @State private var newTag = ""
     @State private var pageHeight: CGFloat = 0
+    /// Only to let go of the name field, which the window would otherwise give the keyboard, with its text selected.
+    @FocusState private var nameFocused: Bool
+    private func letGoOfName() async {
+        for _ in 0..<2 {
+            nameFocused = false
+            // SwiftUI may not know of a focus that AppKit gave: the window is told to have none.
+            if let window = NSApp.keyWindow, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+    }
     /// What the console view shows after "Clear View": the end of what was there, so that only what follows is shown.
     @State private var clearedTail = ""
     @State private var followsConsole = true
@@ -164,6 +174,9 @@ struct MachineView: View {
         }
         Section("Identity") {
             TextField("Name", text: $machine.name)
+                .focused($nameFocused)
+                // The first field of a window is given the keyboard as it opens: it is only for a click to do.
+                .task { await letGoOfName() }
             LookPicker(machine: $machine)
             Picker("System", selection: $machine.system) {
                 ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
