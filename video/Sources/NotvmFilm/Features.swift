@@ -16,7 +16,7 @@ enum Features {
     let yaw = yaw0 + 19 * turn * (yaw0 < 0 ? 1 : -1) + 6 * (1 - arrive) * (yaw0 < 0 ? 1 : -1)
     let pitch = 6 - 4.5 * turn
     let s = (base + 0.02 * turn) * mix(0.9, 1, arrive)
-    let centre = V3(960, mix(790, 668, arrive), 0)
+    let centre = V3(960, mix(800, 690, arrive), 0)
     let ux = rotX(rotY(V3(1, 0, 0), yaw), pitch) * s
     let vy = rotX(rotY(V3(0, 1, 0), yaw), pitch) * s
     let face = Face(o: centre - ux * (W / 2) - vy * (H / 2), u: ux, v: vy)
@@ -33,7 +33,7 @@ enum Features {
   /// A headline and the grey line under it, both rising in on `t0`.
   static func heading(_ c: Canvas, _ t: Double, _ t0: Double, _ head: String, _ sub: String, _ ink: RGBA, _ subInk: RGBA) {
     c.word(T(head, 150), at: CGPoint(x: 960, y: 104 - rise(t, t0, 40)), ink, scale: pop(t, t0, from: 1.16, f: 5))
-    c.word(T(sub, 52, .semibold), at: CGPoint(x: 960, y: 196 + rise(t, t0 + 0.05, 24)), subInk, alpha: appear(t, t0 + 0.1, 0.12))
+    c.word(T(sub, 52, .semibold), at: CGPoint(x: 960, y: 218 + rise(t, t0 + 0.05, 24)), subInk, alpha: appear(t, t0 + 0.1, 0.12))
   }
 
   // MARK: Command palette
@@ -41,7 +41,7 @@ enum Features {
   static func palette(_ c: Canvas, _ t: Double) {
     c.background = Pal.paper
     heading(c, t, At.palette, "Press ⌘K.", "Every action, and every machine.", Pal.ink, grey)
-    window(c, t, from: At.palette, length: At.timeline - At.palette, Art.palette, W: 1880, H: 1320, scale: 0.6, yaw: 20)
+    window(c, t, from: At.palette, length: At.timeline - At.palette, Art.palette, W: 1880, H: 1320, scale: 0.57, yaw: 20)
   }
 
   // MARK: Snapshots on a timeline
@@ -52,10 +52,10 @@ enum Features {
     c.background = .black
     c.reveal("Snapshots, on a timeline.", Type.spec(120), at: CGPoint(x: 960, y: 190), t, from: At.timeline - 0.08, stagger: 0.07, .solid(.white))
     let y: CGFloat = 700
-    let xs: [CGFloat] = [330, 650, 970, 1290].map { $0 + 60 }
+    let xs: [CGFloat] = [420, 780, 1140, 1500]
     // the line draws itself from the first point to the last
     let line = E.sineInOut(prog(t, At.timeline + 0.1, 1.1))
-    c.capsule(CGPoint(x: xs[0] - 150, y: y), CGPoint(x: xs[0] - 150 + (xs[3] - xs[0] + 300) * CGFloat(line), y: y), 4, .solid(.white.alpha(0.28)))
+    c.capsule(CGPoint(x: xs[0] - 190, y: y), CGPoint(x: xs[0] - 190 + (xs[3] - xs[0] + 380) * CGFloat(line), y: y), 4, .solid(.white.alpha(0.28)))
     let w: CGFloat = 270, h: CGFloat = 169
     for (i, name) in snapshotNames.enumerated() {
       let t0 = At.timeline + 0.2 + 0.25 * Double(i)
@@ -92,7 +92,7 @@ enum Features {
   static func suspend(_ c: Canvas, _ t: Double) {
     c.background = .white
     heading(c, t, At.suspend, "It sleeps when you do.", "Off until you turn it on.", Pal.ink, grey)
-    let card = CGRect(x: 360, y: 330, width: 1200, height: 560)
+    let card = CGRect(x: 360, y: 350, width: 1200, height: 530)
     let a = appear(t, At.suspend + 0.1, 0.12)
     c.group {
       c.alpha(a)
@@ -117,7 +117,7 @@ enum Features {
         if i == 0 { c.rect(CGRect(x: card.minX + 60, y: y0 + 190, width: card.width - 120, height: 1.5), .solid(.white.alpha(0.12))) }
       }
     }
-    c.word(T("Your Mac’s own idle time and battery level, nothing else.", 44, .semibold), at: CGPoint(x: 960, y: 985 + rise(t, At.suspend + 1.6, 20)),
+    c.word(T("Your Mac’s own idle time and battery level, nothing else.", 44, .semibold), at: CGPoint(x: 960, y: 1000 + rise(t, At.suspend + 1.6, 20)),
            grey, alpha: appear(t, At.suspend + 1.6, 0.12))
   }
 }
