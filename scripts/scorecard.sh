@@ -467,6 +467,17 @@ if have dmidecode; then
     check smbios-agree FAIL "SMBIOS records agree with each other" "$bad"
 fi
 
+# ---------------------------------------------------------------------------------------------- UEFI boot entries
+if [ -d /sys/firmware/efi ]; then
+  ent=$($SUDO efibootmgr 2>/dev/null | grep -E '^Boot[0-9A-F]{4}' | sed 's/^Boot[0-9A-F]*\*\? *//' | cut -c1-40 | tr '\n' '|')
+  fwv=$(dmesg 2>/dev/null | grep -i 'efi: EFI v' | sed 's/^\[[ 0-9.]*\] //' | head -1)
+  if printf '%s %s' "$ent" "$fwv" | grep -qiE 'uiapp|edk|tiano|ovmf|qemu|efi internal shell'; then
+    check efi-boot FAIL "UEFI boot entries and firmware vendor are a vendor's, not EDK II's" "$fwv; entries: $ent"
+  else
+    check efi-boot PASS "UEFI boot entries and firmware vendor are a vendor's, not EDK II's" "$fwv; entries: ${ent:-none}"
+  fi
+fi
+
 # --------------------------------------------------------------------------------------------------------------- timing
 # Reading a PCI config register through sysfs makes the kernel do an MMIO read of the PCIe config window (ECAM), which
 # a virtual machine has to trap and handle in the hypervisor, and costs a physical machine a PCIe round trip. The same
