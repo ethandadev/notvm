@@ -60,6 +60,17 @@ fn beside(disk: &Path, ending: &str) -> PathBuf {
     name.into()
 }
 
+/// The folder to allow for a library, or a Vulkan driver, that an environment variable names: the one two levels up
+/// (`lib/` and its parent, for `lib/libx.dylib`), or, for a folder (a driver can be named by the folder that holds its
+/// manifest and library, as `VK_DRIVER_FILES` allows), that folder itself and no more.
+fn library_folder(path: &Path) -> Option<&Path> {
+    if path.is_dir() {
+        Some(path)
+    } else {
+        path.parent()?.parent()
+    }
+}
+
 fn environment(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
@@ -76,7 +87,7 @@ fn profile(args: &Args) -> std::io::Result<Profile> {
     }
     // Libraries the environment names, for trying renderers built in a checkout.
     for name in ["NOTVM_VIRGL_LIBRARY", "RENDER_SERVER_EXEC_PATH", "VK_DRIVER_FILES"] {
-        if let Some(folder) = environment(name).as_deref().and_then(|path| path.parent()?.parent()) {
+        if let Some(folder) = environment(name).as_deref().and_then(library_folder) {
             p.tree(folder, false);
         }
     }
@@ -211,6 +222,13 @@ mod tests {
         assert!(decide(&args(&["--window", "--no-sandbox"])).unwrap_err().is_empty());
         // Asked for, it is on whatever has not been tried.
         assert!(decide(&args(&["--sandbox", "--camera"])).is_ok());
+    }
+
+    #[test]
+    fn a_named_library_allows_two_levels_up_and_a_named_folder_only_itself() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(library_folder(folder), Some(folder));
+        assert_eq!(library_folder(Path::new("/opt/x/lib/libx.dylib")), Some(Path::new("/opt/x")));
     }
 
     #[test]
