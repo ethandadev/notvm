@@ -1,6 +1,32 @@
 # notvm security review
 
-Branch `security-review`, read-only review of tracked code. Nothing in the repo was changed except this file. No VM was booted, `build-app.sh` was not run, and nothing was posted or pushed.
+## About this review
+
+This is a read-only review of notvm's tracked code, written on 17 December 2026 against the 0.8.0 source (the version
+in `Cargo.toml` that day). It was done without booting a machine, so a finding is **Confirmed** where the behaviour was
+seen in code (and in a run or an in-tree test where it says so), and **Suspected** where it was read from code and not
+triggered. Nothing was exploited end to end. It has not been repeated for the code written since 0.9.0, and it does not
+replace an outside review.
+
+Twenty-one findings are listed in section 1. Fixes were made on 17 and 18 December, and are listed in
+section 1a with the commit for each. Where each stands, as of 1.0.0:
+
+- **Fixed:** 3, 4, 5, 6, 8, 9, 10, 11, 12 and 17.
+- **Partly fixed:**
+  - 1 and 7: the sandbox now covers windows and 3D, but machines with the camera, microphone, `--bridge` or Vulkan are
+    left out, the profile still allows everything it does not deny, and the window path has not been run in a window.
+  - 13: the share quota and the file and download limits are in, but the quota on `--web-share` is not.
+  - 16: the downloads are pinned or checked, but the app's checks are TLS plus the same server's list, and OpenPGP or
+    signify verification inside the app is not done.
+- **Open, by design:** 2, the virgl and Venus renderer. OpenGL is parsed in the machine's own process; Vulkan runs in a
+  render server of its own, in a sandbox. Isolating OpenGL as well is a design decision that has not been made.
+- **Open:** 14 and 15, and the informational 18 to 21. Nothing in them needed a fix, or needs a design choice.
+
+Not reviewed, listed again in section 4: the NVMe, xHCI and passthrough logic line by line, the unsafe blocks beyond a
+sample, the cargo-fuzz targets, the renderer at run time and the C libraries it bundles, and signing and notarization.
+
+The text below is the review as written, with the Fixed section added on 17 and 18 December. File and line numbers refer
+to 0.8.0.
 
 Threat model: a hostile guest OS; a hostile disk, installer or disk-image file the user opens; local attackers on the Mac (control socket, `~/Library/Application Support/notvm`, temp files); the app's updater and download code.
 
