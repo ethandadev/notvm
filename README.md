@@ -23,9 +23,9 @@ Run Linux and Windows on Apple silicon, in a machine that tries not to look like
 
 <br><br>
 
-<a href="https://github.com/ethandadev/notvm/releases/download/v0.5.0/notvm-film.mp4"><img src="docs/images/film.jpg" width="860" alt="Watch the notvm film: a laptop on black under the words It just thinks it is"></a>
+<a href="https://github.com/ethandadev/notvm/releases/download/v1.0.0/notvm-film.mp4"><img src="docs/images/film.jpg" width="860" alt="Watch the notvm film: a laptop on black under the words It just thinks it is"></a>
 
-<a href="https://github.com/ethandadev/notvm/releases/download/v0.5.0/notvm-film.mp4">Watch the film (44 seconds)</a>
+<a href="https://github.com/ethandadev/notvm/releases/download/v1.0.0/notvm-film.mp4">Watch the film (52.5 seconds)</a>
 
 </div>
 
@@ -95,7 +95,7 @@ An update is installed only if it is signed by the same developer as your copy, 
 </tr>
 <tr>
 <td valign="top"><b>Network machines together</b><br>A private network between machines, a host-only one, or no network at all.</td>
-<td valign="top"><b>Record it</b><br>Write the screen to an MP4, without sound, even with no window open.</td>
+<td valign="top"><b>Record it</b><br>Write the screen to an MP4, with the guest's sound if you ask for it, from the machine's header or the command line, even with no window open.</td>
 </tr>
 <tr>
 <td valign="top"><b>Smooth on ProMotion</b><br>A Linux machine is told the refresh rate of the screen its window is on, up to 120 Hz.</td>
@@ -104,6 +104,14 @@ An update is installed only if it is signed by the same developer as your copy, 
 <tr>
 <td valign="top"><b>Feel like a laptop</b><br>Your trackpad as a <a href="docs/touchpad.md">touchpad</a> with scrolling, pinch and swipes, other keyboard layouts, and a <a href="docs/fingerprint.md">fingerprint reader</a> answered by Touch ID.</td>
 <td valign="top"><b>A firmware screen</b><br>Press F2 at start for a <a href="docs/setup-screen.md">setup screen</a> with boot order and Secure Boot. Reviewed for <a href="docs/security-review.md">security</a>.</td>
+</tr>
+<tr>
+<td valign="top"><b>Find your machines</b><br>Search, sort, group and pin machines; a command palette on <kbd>⌘</kbd> <kbd>K</kbd>; a Dock menu; a running count in the menu bar; undo for taking a machine off the list. <a href="docs/app-extras.md">App extras</a></td>
+<td valign="top"><b>Suspend when idle</b><br>Per machine, off by default: suspend when it has been idle, when its window has been out of sight, when the Mac has had no input, or when the battery is low. Tried in tests, not yet on an unplugged Mac.</td>
+</tr>
+<tr>
+<td valign="top"><b>x86 programs in Linux</b><br><code>notvm guest x86-setup</code> installs box64 in a Linux guest, so x86-64 programs start by name, at about half speed in the one program timed. <a href="docs/x86-programs.md">What worked</a></td>
+<td valign="top"><b>See what a detector sees</b><br><code>notvm scorecard</code> runs the usual virtualization checks in a Linux machine and prints what they find, failures included.</td>
 </tr>
 </table>
 
@@ -136,6 +144,8 @@ The last row is slower on purpose. notvm puts a write barrier after each flushed
 
 Since 0.8.0 the disk's commands run on their own threads, so a slow flush no longer stalls the network card and other devices. In a Linux guest, random 4 KiB reads with eight in flight went from 8–28,000 to about 95,000 a second, which is what this Mac's disk does. Those are notvm's own before and after, not a comparison with Apple's; [numbers and caveats](docs/benchmarks.md).
 
+In a Linux guest with 3D, OpenGL got faster in 1.0.0: the Mac's GPU now waits for one context's drawing before the next context's, where the processor used to. glmark2 in the lab machine (2 virtual CPUs, 1280x720) went from a median of 460 to 1049 over three runs each. It swings 10 to 15 percent between runs, so read it as a doubling, not as a figure to the point. [Details](docs/benchmarks.md).
+
 <details>
 <summary>Compared with the Mac itself</summary>
 
@@ -159,9 +169,9 @@ The benchmarks are `run.py`, `host.py` and `net.py` in [scripts/bench](scripts/b
 
 ## What it can't do
 
-- **Hide completely.** Linux passes the usual checks (`systemd-detect-virt` says `none`). New machines hide the Mac's uptime and draw their own serial numbers and chipset IDs by default, and `--stealth` hides more, with a desktop on an emulated USB display adapter and a network of its own. Timing is never quite like real hardware, and 3D is a virtual device that says so (`--stealth --gpu` allows both: a hidden machine whose one visible tell is a virtio-gpu adapter). More in [docs/stealth.md](docs/stealth.md).
-- **Run x86.** ARM guests on Apple silicon only.
-- **Promise much about Windows yet.** Windows 11 installs with TPM and Secure Boot and runs to the desktop. Little beyond that has been tested, and nothing new in 0.8.0 has been tried on it.
+- **Hide completely.** Linux passes the usual checks (`systemd-detect-virt` says `none`). New machines hide the Mac's uptime and draw their own serial numbers and chipset IDs by default, and `--stealth` hides more, with a desktop on an emulated USB display adapter and a network of its own. Timing is never quite like real hardware. With 3D (`--gpu`) a machine made with 1.0.0 gives its graphics a laptop's name instead of the Mac's: on a test machine with the ThinkPad profile OpenGL reports `virgl (Mesa Intel(R) Iris(R) Xe Graphics (RPL-P))` and Vulkan `Virtio-GPU Venus (Mesa Intel(R) Iris(R) Xe Graphics (RPL-P))`. It still shows `virgl` and `Venus`, the virtio PCI ID `1af4:1050`, and a CPU-type device in Vulkan's list, so 3D is a virtual device that a guest can tell. Machines made before 1.0.0 keep the hardware they had, the Mac's GPU name included. More in [docs/stealth.md](docs/stealth.md).
+- **Run x86 systems.** Guests are ARM only, on Apple silicon. x86-64 programs can run inside a Linux guest through box64, slowly and not all of them: in the one case timed it was about half the speed of the same program built for ARM, and of the programs tried, jq did not work and xz needed a setting. See [x86 programs](docs/x86-programs.md).
+- **Promise much about Windows yet.** Windows 11 installs with TPM and Secure Boot and runs to the desktop. Little beyond that has been tested, and none of the newer features (the touchpad, the fingerprint reader, the laptop profiles) has been tried on it.
 - **Accelerate Windows graphics.** 3D (OpenGL and Vulkan, experimental, off by default) is for Linux only. Use it only with a machine you trust.
 - **Take over your built-in Wi-Fi or Bluetooth.** macOS doesn't allow it; the machine shares your Mac's connection. A USB device can be handed to a machine, which then controls it itself: a real card reader has been tried, a Bluetooth stick has not. A device macOS already drives needs to be ejected first and notvm run with `sudo`.
 - **Use several monitors yet.** It's [planned](docs/monitors-plan.md). `--bridge <interface>` puts a machine on your network through macOS's vmnet, but it needs `sudo` and has not been run against a real network.
