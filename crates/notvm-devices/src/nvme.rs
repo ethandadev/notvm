@@ -773,7 +773,7 @@ impl Nvme {
         d[516..520].copy_from_slice(&1u32.to_le_bytes()); // NN
         d[520] = 1 << 2; // ONCS: dataset management
         d[525] = 1; // VWC: there is a volatile write cache, so the guest flushes
-        let nqn = format!("nqn.2014-08.org.nvmexpress:uuid:{}", self.serial);
+        let nqn = subsystem_nqn(&self.model, &self.serial);
         let nqn = nqn.as_bytes();
         d[768..768 + nqn.len()].copy_from_slice(nqn);
         d
@@ -788,6 +788,20 @@ impl Nvme {
         d[26] = 0; // FLBAS
         d[130] = 9; // LBAF0.LBADS = 2^9 = 512
         d
+    }
+}
+
+/// The subsystem NQN. Samsung's drives name theirs `nqn.1994-11.com.samsung:nvme:<model>:M.2:<serial>`, and the
+/// generic `nqn.2014-08.org.nvmexpress:uuid:` form is what the host's tools make for a drive that has none.
+fn subsystem_nqn(model: &str, serial: &str) -> String {
+    match model.strip_prefix("Samsung SSD ") {
+        Some(name) => {
+            // "970 EVO Plus 500GB" is the 970EVOPlus: the capacity is not part of it.
+            let words: Vec<&str> =
+                name.split_whitespace().filter(|w| !w.ends_with("GB") && !w.ends_with("TB")).collect();
+            format!("nqn.1994-11.com.samsung:nvme:{}:M.2:{}", words.concat(), serial)
+        }
+        None => format!("nqn.2014-08.org.nvmexpress:uuid:{serial}"),
     }
 }
 
@@ -996,6 +1010,15 @@ impl PciFunction for Nvme {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_samsung_drive_has_samsungs_subsystem_nqn() {
+        assert_eq!(
+            subsystem_nqn("Samsung SSD 970 EVO Plus 500GB", "S4EVNM0R603821J"),
+            "nqn.1994-11.com.samsung:nvme:970EVOPlus:M.2:S4EVNM0R603821J"
+        );
+        assert_eq!(subsystem_nqn("Some Disk", "X1"), "nqn.2014-08.org.nvmexpress:uuid:X1");
+    }
+
     #[test]
     fn the_health_page_is_that_of_a_used_drive() {
         let read = |page: &[u8], at: usize| u64::from_le_bytes(page[at..at + 8].try_into().unwrap());
