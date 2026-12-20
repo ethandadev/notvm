@@ -55,7 +55,7 @@ current calls `glWaitSync` on the newest fence, so the decoding of the next comm
 | vkmark --present-mode mailbox (score) | 185, 174, 209 (**185**) | 128, 205, 207 (**205**) | within noise |
 | SuperTuxKart, 4 karts, 30 s (average FPS) | 111.9 (1 run) | 111.1 (1 run) | at the cap |
 
-The scores are lower than the table above because it used 4 vCPUs; the two columns here are one machine. glmark2 swings
+The scores are lower than the table above because it used 4 vCPUs; the two columns here are one machine. These runs were all made with the virtual machine under `taskpolicy -b` (efficiency cores); at normal priority glmark2 scores about 2,250, with no full-suite "before" at that priority (see the next section). glmark2 swings
 by 10 to 15% between runs, so only the doubling is a finding. vkmark draws through Vulkan, whose frames reach the screen
 as a texture that Xorg samples: the same profile shows 1,075 of the command thread's 2,374 samples there in
 `glTexSubImage2D`, which Apple's driver spends on rearranging the whole 1280x720 picture into its tiled layout on every
