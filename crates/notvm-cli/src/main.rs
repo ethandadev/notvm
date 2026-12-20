@@ -1473,8 +1473,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
     }
     if let Some(fb) = screen.as_ref().filter(|_| args.gpu) {
-        if let Some(name) = args.profile.gpu_renderer() {
-            notvm_devices::virgl::set_renderer_name(name);
+        if let (Some(name), Some(id)) = (args.profile.gpu_renderer(), args.profile.gpu_pci_id()) {
+            notvm_devices::virgl::set_renderer_name(name, id);
         }
         let gpu = VirtioGpu::new(ram.clone(), fb.clone(), 32 + boot::PCIE_GPU_SPI);
         if let Some(hz) = args.refresh {

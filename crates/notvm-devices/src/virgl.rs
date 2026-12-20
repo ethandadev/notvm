@@ -354,11 +354,13 @@ fn clear_gl_errors() {
 static RENDERER_NAME: OnceLock<String> = OnceLock::new();
 
 /// The name the guest is told its graphics renderer has (`GL_RENDERER` of the virgl driver says `virgl (<name>)`),
-/// in place of the host GPU's: "Apple M3 Max" is a Mac's. Set once, before the guest asks.
-pub fn set_renderer_name(name: &str) {
+/// in place of the host GPU's: "Apple M3 Max" is a Mac's, and so is Vulkan's vendor ID 0x106b, which `pci_id`
+/// (`vendor:device`, hexadecimal) replaces. Set once, before the guest asks.
+pub fn set_renderer_name(name: &str, pci_id: &str) {
     let _ = RENDERER_NAME.set(name.to_string());
     // Venus runs in the render server, which reads the name of the Vulkan device from here when it describes it.
     std::env::set_var("NOTVM_VENUS_DEVICE_NAME", name);
+    std::env::set_var("NOTVM_VENUS_PCI_ID", pci_id);
 }
 
 /// Where `renderer` is in `struct virgl_caps_v2` (virglrenderer 1.3: `offsetof(struct virgl_caps_v2, renderer)`), a
