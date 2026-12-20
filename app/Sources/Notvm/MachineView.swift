@@ -694,7 +694,7 @@ struct MachineView: View {
                     .onSubmit { library.forwardNewPorts(of: machine) }
                     .help("Ports added while the machine runs open when you press Return. Removed ones close when it next starts.")
                 TextField("MAC address", text: $machine.advanced.mac, prompt: Text("From the hardware profile"))
-                TextField("USB device", text: $machine.advanced.usbDevice, prompt: Text("vendor:product, as 1050:0407"))
+                TextField("USB device", text: $machine.advanced.usbDevice, prompt: Text("Vendor and product ID, like 1050:0407"))
                 startAtDate
                 attachment("Hardware profile", path: machine.advanced.profile, choose: .profile, removal: "Detach") {
                     machine.advanced.profile = nil
