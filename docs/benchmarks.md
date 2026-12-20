@@ -38,6 +38,35 @@ One more thing was tried and left out: after finishing work, spinning on the doo
 made no difference to any scene (2,770 and 2,657 against 2,730 and 2,810 frames a second on the synced clear) and costs
 processor time, so it is not in the code.
 
+## Waiting on the GPU, not the CPU, when OpenGL contexts alternate (20 December 2026)
+
+Same lab VM as above (`--vulkan`, 2 vCPUs, 4 GiB, 1280x720, OpenGL on virgl), the Mac idle (load average 3 to 5, nothing
+else running), the baseline binary and the new one booted one after the other, three runs each (SuperTuxKart once).
+
+`sample` of the VM during glmark2 showed the thread that runs the guest's GPU commands busy 74% of the time, and 885 of
+its 2,075 samples inside `glClientWaitSync` called from `Virgl::submit`. Whenever the next drawing came from another
+context than the last (glmark2's, then Xorg's copy of its window, every frame), `submit` waited on the CPU for all earlier
+drawing to finish before it decoded the next command. It now leaves that to the GPU: the callback that makes a context
+current calls `glWaitSync` on the newest fence, so the decoding of the next commands overlaps the drawing.
+
+| Test | Before (each run, median) | After (each run, median) | |
+|---|---|---|---|
+| glmark2 -s 1280x720 (score) | 441, 460, 501 (**460**) | 866, 1056, 1049 (**1049**) | 2.3x |
+| vkmark --present-mode mailbox (score) | 185, 174, 209 (**185**) | 128, 205, 207 (**205**) | within noise |
+| SuperTuxKart, 4 karts, 30 s (average FPS) | 111.9 (1 run) | 111.1 (1 run) | at the cap |
+
+The scores are lower than the table above because it used 4 vCPUs; the two columns here are one machine. glmark2 swings
+by 10 to 15% between runs, so only the doubling is a finding. vkmark draws through Vulkan, whose frames reach the screen
+as a texture that Xorg samples: the same profile shows 1,075 of the command thread's 2,374 samples there in
+`glTexSubImage2D`, which Apple's driver spends on rearranging the whole 1280x720 picture into its tiled layout on every
+frame (`vrend_resource_read_pages`, patch 0009 of virglrenderer). Taking that away needs a change in the library
+(a linear texture or one that shares the pages), not in notvm, and is not done.
+
+Not done: replacing the 100 µs poll of the command thread while Vulkan work is out. Waking on the renderer's
+fence instead is not possible with this library on macOS: the per-context fence descriptor
+(`virgl_renderer_context_get_poll_fd`) exists only with `VIRGL_RENDERER_THREAD_SYNC`, which virglrenderer drops without
+`eventfd`.
+
 ## Against Apple's Virtualization.framework
 
 The same disk, kernel, cores and memory, with `scripts/bench/vzrun.swift` (a 1280×720 virtio-gpu, which Apple offers
