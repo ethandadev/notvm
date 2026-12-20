@@ -443,6 +443,11 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
         t.add(22, &body, &["Front", maker, "3647", "02DL029", "03.01", "LION"]);
     }
 
+    if p.seed.is_some() {
+        // Type 32: the boot status, "no errors detected", which every firmware reports.
+        t.add(32, &[0, 0, 0, 0, 0, 0, 0], &[]);
+    }
+
     // Type 127: end of table.
     t.add(127, &[], &[]);
 
@@ -648,6 +653,7 @@ mod tests {
         let found = parse(&build(&own, 0).1);
         let battery = found.iter().find(|s| s.0 == 22).expect("type 22");
         assert_eq!(battery.1[1], "LGC");
-        assert!(!parse(&build(&HardwareProfile::default(), 0).1).iter().any(|s| s.0 == 22));
+        assert!(found.iter().any(|s| s.0 == 32));
+        assert!(!parse(&build(&HardwareProfile::default(), 0).1).iter().any(|s| s.0 == 22 || s.0 == 32));
     }
 }
