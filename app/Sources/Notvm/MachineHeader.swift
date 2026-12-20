@@ -4,13 +4,15 @@ import SwiftUI
 struct MachineHeader: View {
     @Environment(Library.self) private var library
     let machine: Machine
+    /// In a window that is not tall, the header gives the settings below it room: a smaller screen, and no hardware line.
+    var compact = false
     @State private var discarding = false
     @State private var offeringSSH = false
     @State private var narrow = false
     @State private var dropping = false
     private var recordings: Recordings { Recordings.shared }
     private var recording: Recordings.Take? { running ? recordings.active[machine.id] : nil }
-    private var screenWidth: CGFloat { narrow ? 190 : 272 }
+    private var screenWidth: CGFloat { compact ? (narrow ? 128 : 160) : (narrow ? 190 : 272) }
     @Namespace private var glass
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -29,7 +31,7 @@ struct MachineHeader: View {
             details.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 20)
-        .frame(height: 232)
+        .frame(height: compact ? 160 : 232)
         .onGeometryChange(for: Bool.self) { $0.size.width < 660 } action: { narrow = $0 }
         // Starting, stopping and pausing change what is here: it moves there, and does not jump.
         .animation(still ? nil : .flow, value: running)
@@ -108,7 +110,9 @@ struct MachineHeader: View {
                 status
             }
             // A macOS machine says nothing of its use, so its hardware is shown while it runs too.
-            if running && machine.hasControls {
+            if compact {
+                EmptyView()
+            } else if running && machine.hasControls {
                 Graphs(machine: machine).transition(.rise)
             } else {
                 Specs(machine: machine).transition(.rise)

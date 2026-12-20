@@ -83,10 +83,12 @@ struct MachineView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            MachineHeader(machine: machine)
+            MachineHeader(machine: machine, compact: pageHeight < 780)
             SlidingPicker(values: tabs, selection: $tab) { $0.title }
                 .padding(.horizontal, 20)
             HealthStrip(machine: machine)
+            // Where the settings are cut off as they scroll under the tabs.
+            Divider().padding(.top, 4)
             Form {
                 if running && tab != .console && tab != .snapshots {
                     Label("The machine is running. Changes apply at its next start.", systemImage: "info.circle")
