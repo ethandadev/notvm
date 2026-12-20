@@ -15,7 +15,7 @@ Short answer:
   reports `zink Vulkan 1.4 (Virtio-GPU Venus (Apple M3 Max) (MESA_KOSMICKRISP))`), and Workbench and EEVEE render the
   default scene correctly. The interactive viewport works too: Solid, Material Preview (EEVEE) and Wireframe draw the cube.
   Solid with X-ray aborts, on the selected object's outline (an adjacency primitive that Metal lacks), not on a geometry
-  shader; with "Outline Selected" off it works.
+  shader; with "Outline Selected" off it works. With the opt-in geometry shaders below, the outline is drawn right.
 - The one thing that would fix all of this properly is **geometry shaders in KosmicKrisp** (Metal has none, so they would
   be emulated, as Apple's OpenGL and Asahi's driver do). They would unlock DXVK, ANGLE's ES 3.2 (and with it virgl's GLSL
   4.30), and Zink's real OpenGL 4.x.
@@ -111,6 +111,34 @@ the selected object is drawn in the outline colour (the cube shows its triangle 
 cannot be better; a right outline needs geometry shaders emulated, or KosmicKrisp support. Turning off Overlays >
 "Outline Selected" still gives the cleanest picture. Not re-checked after the patch (the guest hung before the screenshots):
 Wireframe and Material Preview launch and stay alive; glmark2 `build` and `shading` run (14 and 17 FPS).
+
+**Geometry shaders in KosmicKrisp (opt-in, measured 20 December 2026).** [patches/mesa-kosmickrisp](../patches/mesa-kosmickrisp/)
+adds `geometryShader` to Mesa 26.3.2's KosmicKrisp, which has none upstream (it has tessellation, and Mesa's shared
+`poly` lowering that Honeykrisp uses for geometry shaders, but no geometry stage of its own). Metal has no such stage, so
+each draw runs the vertex shader and the geometry shader as compute passes that write an index buffer, then draws from it
+with the geometry shader's vertex part, as Asahi does; the render pass is ended for every such draw (as for tessellation).
+[scripts/build-kosmickrisp.sh](../scripts/build-kosmickrisp.sh) builds it (about 15 minutes at `-j2`, into
+`build/kosmickrisp`, Homebrew untouched). It is used only when `VK_DRIVER_FILES` names the folder it prints; the default is
+still Homebrew's driver. Run it in a checkout's machine (`RENDER_SERVER_EXEC_PATH` the unsigned `build/virgl/libexec`
+server): the app's own render server has the hardened runtime and refuses a library signed by no one it trusts.
+
+- In the guest, `vulkaninfo` shows `geometryShader = true` through Venus (it was false). It is the only line of
+  `vulkaninfo --summary`, the device properties and `glxinfo -B` (plain and with Zink) that changed; the device, driver
+  and version strings are the guest's own Venus ones, not the host's (the custom build's host `driverInfo` is
+  "Mesa 26.3.2 (git-...)", Homebrew's is 26.3.1, and the guest does not see it).
+- **Blender 4.3.2 on Zink, Solid + X-ray + Outline Selected, draws the silhouette only** (the orange outline of the
+  cube's six-sided shape; no triangle diagonals): the screenshot is kept in the lab notes, not in the repository. The patched Zink of the section above is not
+  needed, and not hit: with a real `geometryShader` Zink keeps the adjacency draws and Blender's geometry shader runs.
+  Solid, Material Preview, Wireframe and Wireframe with X-ray still draw and stay alive; `vkcube` and glmark2 (`build`,
+  `texture`, `shading`, `terrain`: 214, 203, 201, 135 FPS) are fine.
+- A host test without a guest, `patches/mesa-kosmickrisp/tests/run.sh`, draws with geometry shaders (static and dynamic
+  output counts, instances, `lines_adjacency`, direct, indexed and indirect draws) and counts pixels: 16 of 16 right, and
+  Metal's API validation (`MTL_DEBUG_LAYER=1`) reports nothing.
+- **Not done:** a geometry shader together with tessellation (the pipeline is refused), transform feedback from a
+  geometry shader and geometry-shader queries, and the render pass is split for every geometry draw (slow for many
+  draws). **Blender's own Vulkan backend (`--gpu-backend vulkan`) now gets past the geometry-shader check but then the
+  render server crashes in `kosmickrisp`'s `kk_image_layout_init` (a null dereference creating an image), which was not
+  looked into.** Not tried: DXVK and ANGLE's ES 3.2 on top of it.
 
 ### How to try it
 
