@@ -79,4 +79,45 @@ enum Features {
     c.word(T("Go back to any of them.", 60, .semibold), at: CGPoint(x: 960, y: 930 + rise(t, At.timeline + 1.2, 24)), Pal.mutedOnDark,
            alpha: appear(t, At.timeline + 1.2, 0.12))
   }
+
+  // MARK: Suspend when the Mac is idle or low on battery
+
+  private static func toggle(_ c: Canvas, _ p: CGPoint, on k: Double) {
+    let r = CGRect(x: p.x - 58, y: p.y - 18, width: 116, height: 68 - 14)
+    let off = RGBA.hex(0x48484a), onc = RGBA.hex(0x30d158)
+    c.rect(r, radius: 27, .solid(.mix(off, onc, k)))
+    c.circle(CGPoint(x: r.minX + 27 + CGFloat(k) * (r.width - 54), y: r.midY), 23, .solid(.white), soft: 1)
+  }
+
+  static func suspend(_ c: Canvas, _ t: Double) {
+    c.background = .white
+    heading(c, t, At.suspend, "It sleeps when you do.", "Off until you turn it on.", Pal.ink, grey)
+    let card = CGRect(x: 360, y: 330, width: 1200, height: 560)
+    let a = appear(t, At.suspend + 0.1, 0.12)
+    c.group {
+      c.alpha(a)
+      c.translate(0, rise(t, At.suspend + 0.1, 50))
+      c.rect(card.offsetBy(dx: 0, dy: 22), radius: 40, n: 2.7, .solid(.rgb(30, 16, 70, 0.22)), soft: 40)
+      c.rect(card, radius: 40, n: 2.7, .solid(.hex(0x1c1c1e)))
+      c.rect(card, radius: 40, n: 2.7, .solid(.white.alpha(0.12)), ring: 1.6)
+      let rows: [(String, String, String, Double)] = [
+        ("Suspend when this Mac is idle", "After no keyboard or mouse use for", "30 min", At.suspend + 0.7),
+        ("Suspend when the battery is low", "At or below", "20%", At.suspend + 1.2),
+      ]
+      for (i, row) in rows.enumerated() {
+        let y0 = card.minY + 50 + CGFloat(i) * 252
+        let k = E.sineInOut(prog(t, row.3, 0.25))
+        c.word(T(row.0, 50, .semibold), at: CGPoint(x: card.minX + 60, y: y0 + 30), .white, align: .left)
+        toggle(c, CGPoint(x: card.maxX - 120, y: y0 + 30), on: k)
+        c.group {
+          c.alpha(k)
+          c.word(T(row.1, 40, .medium), at: CGPoint(x: card.minX + 60, y: y0 + 120), Pal.mutedOnDark, align: .left)
+          c.word(T(row.2, 40, .semibold), at: CGPoint(x: card.maxX - 60, y: y0 + 120), .white, align: .right)
+        }
+        if i == 0 { c.rect(CGRect(x: card.minX + 60, y: y0 + 190, width: card.width - 120, height: 1.5), .solid(.white.alpha(0.12))) }
+      }
+    }
+    c.word(T("Your Mac’s own idle time and battery level, nothing else.", 44, .semibold), at: CGPoint(x: 960, y: 985 + rise(t, At.suspend + 1.6, 20)),
+           grey, alpha: appear(t, At.suspend + 1.6, 0.12))
+  }
 }
