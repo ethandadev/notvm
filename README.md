@@ -144,7 +144,7 @@ The last row is slower on purpose. notvm puts a write barrier after each flushed
 
 Since 0.8.0 the disk's commands run on their own threads, so a slow flush no longer stalls the network card and other devices. In a Linux guest, random 4 KiB reads with eight in flight went from 8–28,000 to about 95,000 a second, which is what this Mac's disk does. Those are notvm's own before and after, not a comparison with Apple's; [numbers and caveats](docs/benchmarks.md).
 
-In a Linux guest with 3D, OpenGL got faster in 1.0.0: the Mac's GPU now waits for one context's drawing before the next context's, where the processor used to. glmark2 in the lab machine (2 virtual CPUs, 1280x720) went from a median of 460 to 1049 over three runs each. It swings 10 to 15 percent between runs, so read it as a doubling, not as a figure to the point. [Details](docs/benchmarks.md).
+In a Linux guest with 3D, OpenGL got faster in 1.0.0: the Mac's GPU now waits for one context's drawing before the next context's, where the processor used to. glmark2 in the lab machine (2 virtual CPUs, 1280x720, on the Mac's efficiency cores) went from a median of 460 to 1049 over three runs each. It swings 10 to 15 percent between runs, so read it as a doubling, not as a figure to the point. Vulkan got faster as well: the Mac's GPU draws a program's finished pictures from the memory they are in, not from a copy, and vkmark (mailbox mode, 1280x720, 2 virtual CPUs, normal priority) went from a median of 907 to 1465 over three runs each. The two figures were taken under different conditions and are not to be compared with each other. [Details](docs/benchmarks.md).
 
 <details>
 <summary>Compared with the Mac itself</summary>
