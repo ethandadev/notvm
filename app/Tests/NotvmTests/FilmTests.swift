@@ -88,7 +88,7 @@ private func silence() throws -> URL {
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
         NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
                                      with: NSNumber(value: true), with: "AXEnhancedUserInterface")
-        let hosting = NSHostingView(rootView: OnboardingView(film: film)
+        let hosting = NSHostingView(rootView: OnboardingView(film: film, opensFilm: false)
             .environment(Library())
             .defaultAppStorage(store))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 540), styleMask: [.titled, .closable],
@@ -122,7 +122,7 @@ private func silence() throws -> URL {
         // SwiftUI describes its controls only once an assistive app asks; this asks as one would.
         NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
                                      with: NSNumber(value: true), with: "AXEnhancedUserInterface")
-        let hosting = NSHostingView(rootView: OnboardingView(film: silent)
+        let hosting = NSHostingView(rootView: OnboardingView(film: silent, opensFilm: false)
             .environment(Library())
             .defaultAppStorage(store))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 540), styleMask: [.titled],

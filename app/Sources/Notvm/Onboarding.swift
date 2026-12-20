@@ -96,11 +96,14 @@ struct OnboardingView: View {
     private let film: URL?
     @State private var screening = FilmScreening()
     private let presetWatching: Bool
+    /// Whether the film opens as the welcome appears, rather than when its button is pressed.
+    private let opensFilm: Bool
 
     init(onMake: @escaping () -> Void = {}, step: Step = .hello, preset: Preset = Preset(),
-         film: URL? = FilmScreening.bundled) {
+         film: URL? = FilmScreening.bundled, opensFilm: Bool = true) {
         self.onMake = onMake
         self.film = film
+        self.opensFilm = opensFilm
         presetWatching = preset.watching
         _step = State(initialValue: step)
         _entering = State(initialValue: step == .hello)
@@ -493,6 +496,7 @@ struct OnboardingView: View {
 
     private func arrive() {
         pointer.touched()
+        if opensFilm, step == .hello, !stillFrame, !presetWatching { watchFilm(playing: FilmScreening.playsByItself(reduceMotion: reduceMotion)) }
         guard step == .hello, entering, !stillFrame else { return }
         if reduceMotion {
             withAnimation(.easeOut(duration: 0.2)) {
@@ -527,10 +531,12 @@ struct OnboardingView: View {
 
     private var filmMotion: Animation { reduceMotion ? .easeInOut(duration: 0.2) : .flow }
 
-    private func watchFilm() {
+    private func watchFilm() { watchFilm(playing: true) }
+
+    private func watchFilm(playing: Bool) {
         guard let film, !zooming, !covering else { return }
         pointer.touched()
-        withAnimation(filmMotion) { screening.start(film) }
+        withAnimation(filmMotion) { screening.start(film, playing: playing) }
     }
 
     private func closeFilm() {
