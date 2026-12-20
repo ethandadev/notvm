@@ -328,9 +328,12 @@ extern "C" fn make_current(_: *mut c_void, _: c_int, context: CglObject) -> c_in
     // SAFETY: as above.
     let result = unsafe { -CGLSetCurrentContext(context) };
     let latest = LATEST.load(Ordering::SeqCst);
-    if result == 0 && !latest.is_null() {
+    // The library lets go of the current context with a null one (`vrend_renderer_fini`), and there is nothing to wait
+    // in then: a GL call with no current context is not allowed.
+    if result == 0 && !context.is_null() && !latest.is_null() {
         // One context does not see another's unfinished work: the GPU, not we, waits for it before this one's.
-        // SAFETY: a fence made by us on a context that shares with this one, and not yet deleted.
+        // SAFETY: a fence made by us on a context that shares with this one (every context the library is given is
+        // made by `create_gl_context` in the share group of `ROOT`), and not yet deleted (`forget_latest`).
         unsafe { glWaitSync(latest, 0, u64::MAX) };
     }
     result
