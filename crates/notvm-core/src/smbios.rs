@@ -133,6 +133,17 @@ impl HardwareProfile {
         }
     }
 
+    /// The vendor and device ID, `vendor:device` in hexadecimal, the graphics report in Vulkan (`vendorID`, `deviceID`):
+    /// Intel's for the display function the ThinkPad lists (8086:a7a1), Qualcomm's for the Arm laptops. None where
+    /// [`HardwareProfile::gpu_renderer`] is.
+    pub fn gpu_pci_id(&self) -> Option<&'static str> {
+        match self.laptop {
+            Some(_) => Some("5143:43052c01"),
+            None if self.seed.is_some() => Some("8086:a7a1"),
+            None => None,
+        }
+    }
+
     /// The same hardware with the machine's number of processors, which the guest sees for itself and would find
     /// SMBIOS to contradict.
     pub fn with_cores(&self, cores: u32) -> HardwareProfile {
