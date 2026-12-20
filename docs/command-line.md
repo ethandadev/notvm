@@ -225,6 +225,22 @@ NOTVM_3D=1 NOTVM_VULKAN=1 NOTVM_VIRGL_LIBRARY=$PWD/build/virgl/lib/libvirglrende
     NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 ```
 
+**Geometry shaders (opt-in).** Homebrew's KosmicKrisp has no `geometryShader` (Metal has no such stage), so a guest's
+Vulkan reports it false. [scripts/build-kosmickrisp.sh](../scripts/build-kosmickrisp.sh) builds Mesa 26.3.2's
+KosmicKrisp with [a patch](../patches/mesa-kosmickrisp/) that emulates geometry shaders with compute, into
+`build/kosmickrisp` (about 15 minutes; Homebrew's Mesa is not touched). Use it by naming the folder it prints, which
+holds the driver and its manifest, for the machine's renderer:
+
+```sh
+./scripts/build-kosmickrisp.sh
+VK_DRIVER_FILES=$PWD/build/kosmickrisp/icd NOTVM_3D=1 NOTVM_VIRGL_LIBRARY=... ./scripts/run-uefi.sh
+```
+
+Leave `VK_DRIVER_FILES` out and the machine uses Homebrew's driver, as before; the app does not carry this one. The
+folder, not the manifest inside it, is what has to be named: the render server's sandbox lets it read that folder.
+`patches/mesa-kosmickrisp/tests/run.sh` checks the driver on the Mac without a guest. See
+[gl-on-angle.md](gl-on-angle.md) for what it gives a guest.
+
 It does not make OpenGL newer, and there is no Vulkan for Windows guests, which have no driver for this adapter.
 Details and what has not been checked are in [docs/vulkan-plan.md](vulkan-plan.md).
 
