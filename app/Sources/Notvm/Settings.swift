@@ -94,18 +94,20 @@ struct SettingsView: View {
     @State private var atLogin = SMAppService.mainApp.status
     @State private var loginProblem: String?
     @State private var resetting = false
+    /// How tall each tab's content is, once seen.
+    @State private var heights: [Pane: CGFloat] = [:]
 
     var body: some View {
         // Tabs, and a form that scrolls, so that the window is never taller than a screen.
         TabView(selection: $pane) {
             Tab("General", systemImage: "gearshape", value: Pane.general) {
-                page { general }
+                page(.general) { general }
             }
             Tab("New Machines", systemImage: "plus.square", value: Pane.newMachines) {
-                page { newMachines }
+                page(.newMachines) { newMachines }
             }
             Tab("Keyboard", systemImage: "keyboard", value: Pane.keyboard) {
-                page { keyboard }
+                page(.keyboard) { keyboard }
             }
         }
         .confirmationDialog("Reset all settings?", isPresented: $resetting) {
@@ -115,12 +117,20 @@ struct SettingsView: View {
         }
     }
 
-    /// A tab: a window of one size, in which what is on it scrolls when it is more than fits.
-    private func page(@ViewBuilder _ content: () -> some View) -> some View {
-        Form(content: content)
-            .formStyle(.grouped)
-            .frame(width: 480, height: 600)
+    /// A tab: a window as tall as what is on it, up to a most, beyond which it scrolls.
+    private func page(_ pane: Pane, @ViewBuilder _ content: () -> some View) -> some View {
+        ScrollView {
+            Form(content: content)
+                .formStyle(.grouped)
+                // The form's own scrolling is off, so that it is as tall as all it holds, which is then measured.
+                .scrollDisabled(true)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[pane] = $0 }
+        }
+        .frame(width: 480, height: min(heights[pane] ?? Self.tallest, Self.tallest))
     }
+
+    private static let tallest: CGFloat = 600
 
     @ViewBuilder private var general: some View {
         Section {
