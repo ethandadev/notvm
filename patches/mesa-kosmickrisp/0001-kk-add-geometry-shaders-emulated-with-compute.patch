@@ -1,0 +1,856 @@
+From ad8211d413332572b4844a7d174f6b7ebe2d2616 Mon Sep 17 00:00:00 2001
+From: notvm <noreply@notvm.invalid>
+Date: Sun, 20 Dec 2026 11:17:41 +0800
+Subject: [PATCH] kk: add geometry shaders, emulated with compute
+
+Against Mesa 26.3.2. Not posted upstream.
+
+Metal has no geometry stage, but KosmicKrisp already emulates
+tessellation with poly (the code shared with Honeykrisp), including the
+heap, the per-draw data and the vertex-shader-as-compute prepass. This
+reuses the same pieces for geometry shaders and exposes geometryShader.
+
+A geometry shader is lowered with poly_nir_lower_gs into
+ - a compute kernel that runs once per input primitive and writes the
+   index buffer of the primitives it emits (or nothing, when the topology
+   is static), and
+ - a vertex shader that runs the original shader again for each emitted
+   vertex and forwards the one it selects to the rasterizer.
+The vertex shader before it runs as compute and writes its outputs to the
+heap (poly_nir_lower_vs_before_gs), as it already does before tessellation.
+
+* kk_shader: compile the GS into the two variants above, keep the kernel in
+  msl_data[COMPUTE] of the GS and of the pipeline's vertex shader (also
+  serialized), run it as a second pre-render compute pipeline, and use the
+  GS output primitive for the render pipeline's topology class.
+  The compute variants poly does not need without transform feedback
+  (count, pre-GS) are dropped.
+* kk_cmd_draw: upload the geometry parameters, launch VS and GS compute
+  grids (direct, or indirect through a new libkk_gs_setup_indirect that
+  also writes Metal's threadgroup counts), then draw what the kernel
+  produced (indexed, or not, as poly_gs_shape says; static 8-bit
+  topologies are widened to 32 bits). A GS draw always unrolls primitive
+  restart, which poly's index fetch does not handle.
+* kk_nir_lower_descriptors: lower load_geometry_param_buffer_poly,
+  load_provoking_last and load_rasterization_stream to the per-draw data.
+* kk_physical_device: geometryShader = true.
+
+Not done: transform feedback and geometry shader pipeline statistics
+(KosmicKrisp has neither), and a geometry shader after tessellation
+(compilation fails with VK_ERROR_INVALID_SHADER_NV). Every draw with a
+geometry shader ends the Metal render pass, as tessellation does.
+
+Tested on Apple M3 Max with a small offscreen program (triangles, with a
+static and a dynamic emit count, geometry shader instancing, and
+lines_adjacency -> line_strip) for vkCmdDraw, DrawIndexed, DrawIndirect and
+DrawIndexedIndirect; pixel counts are as expected and Metal's API
+validation is clean.
+---
+ src/kosmickrisp/libkk/kk_geometry.cl          |  29 ++
+ src/kosmickrisp/vulkan/kk_cmd_buffer.h        |  17 ++
+ src/kosmickrisp/vulkan/kk_cmd_draw.c          | 218 ++++++++++++++-
+ .../vulkan/kk_nir_lower_descriptors.c         |   9 +
+ src/kosmickrisp/vulkan/kk_physical_device.c   |   1 +
+ src/kosmickrisp/vulkan/kk_shader.c            | 257 +++++++++++++-----
+ src/kosmickrisp/vulkan/kk_shader.h            |   9 +
+ 7 files changed, 476 insertions(+), 64 deletions(-)
+
+diff --git a/src/kosmickrisp/libkk/kk_geometry.cl b/src/kosmickrisp/libkk/kk_geometry.cl
+index 010917e..402a1da 100644
+--- a/src/kosmickrisp/libkk/kk_geometry.cl
++++ b/src/kosmickrisp/libkk/kk_geometry.cl
+@@ -42,3 +42,32 @@ libkk_prefix_sum_tess(global struct poly_tess_params *p)
+    desc[3] = 0;                  /* index_bias */
+    desc[4] = 0;                  /* start_instance */
+ }
++
++/* Indirect geometry shader setup. Besides what the shared setup does, this also
++ * writes the VS and GS launches as threadgroup counts (3 words each), the unit
++ * Metal's indirect compute dispatch takes.
++ */
++KERNEL(1)
++libkk_gs_setup_indirect(
++   uint64_t index_buffer, constant uint *draw,
++   global struct poly_vertex_params *vp /* output */,
++   global struct poly_geometry_params *p /* output */,
++   global struct poly_heap *heap, global uint32_t *grids /* output */,
++   uint64_t vs_outputs /* Vertex output mask */,
++   uint32_t index_size_B /* 0 if no index buffer */,
++   uint32_t index_buffer_range_el,
++   uint32_t prim /* Input primitive type, enum mesa_prim */,
++   int is_prefix_summing, uint max_indices, enum poly_gs_shape shape,
++   uint32_t local_size)
++{
++   poly_gs_setup_indirect(index_buffer, draw, vp, p, heap, vs_outputs,
++                          index_size_B, index_buffer_range_el, prim,
++                          is_prefix_summing, max_indices, shape);
++
++   grids[0] = (vp->grid[0] + local_size - 1) / local_size;
++   grids[1] = vp->grid[1];
++   grids[2] = 1;
++   grids[3] = (p->grid[0] + local_size - 1) / local_size;
++   grids[4] = p->grid[1];
++   grids[5] = 1;
++}
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 46dfa33..22189bb 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -87,6 +87,13 @@ struct kk_per_draw_data {
+ 
+    uint64_t base_vertex_addr;
+    uint64_t base_instance_addr;
++
++   /* Address of geometry param buffer if a geometry shader is used, else 0 */
++   uint64_t geometry_params;
++
++   /* Whether the last vertex of a primitive is the provoking one */
++   uint32_t provoking_last;
++   uint32_t pad_;
+ };
+ 
+ struct kk_attachment {
+@@ -181,6 +188,16 @@ struct kk_graphics_state {
+       enum mesa_prim prim;
+    } tess;
+ 
++   /* Geometry shader state, for the draw being set up */
++   struct {
++      /* Threadgroup counts of the VS and GS launches of an indirect draw */
++      struct kk_ptr indirect_ptr;
++      /* Index buffer the emitted primitives are drawn from, if any */
++      uint64_t index_buffer;
++      uint32_t index_count;
++      uint32_t instance_count;
++   } gs;
++
+    /* Needed by vk_command_buffer::dynamic_graphics_state */
+    struct vk_vertex_input_state _dynamic_vi;
+    struct vk_sample_locations_state _dynamic_sl;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 8f627aa..fdd8a92 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1124,6 +1124,8 @@ struct kk_draw_data {
+    } index;
+    uint32_t vertex_offset;
+    enum mtl_primitive_type primitive_type;
++   /* Input primitive */
++   enum mesa_prim prim;
+ };
+ 
+ static uint64_t
+@@ -1173,6 +1175,90 @@ kk_upload_vertex_params(struct kk_cmd_buffer *cmd,
+    return kk_pool_upload(cmd, &params, sizeof(params), 8).gpu;
+ }
+ 
++static uint64_t
++kk_upload_geometry_params(struct kk_cmd_buffer *cmd,
++                          const struct kk_draw_data *draw)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   struct kk_graphics_state *gfx = &cmd->state.gfx;
++   struct kk_shader *gs = cmd->state.shaders[MESA_SHADER_GEOMETRY];
++   const struct poly_gs_info *gsi = &gs->info.gs.info;
++   bool indirect = kk_grid_is_indirect(draw->grid);
++
++   const uint32_t wg_size[3] = {64, 1, 1};
++
++   struct poly_geometry_params params;
++   poly_geometry_params_init(&params, draw->prim, wg_size);
++
++   /* There is no transform feedback and no queries, point everything that is
++    * for them at memory nobody reads. */
++   struct kk_ptr sink = kk_pool_alloc(cmd, 256, 16);
++   if (unlikely(!sink.gpu))
++      return 0;
++   memset(sink.cpu, 0, 256);
++
++   for (unsigned i = 0; i < POLY_MAX_SO_BUFFERS; ++i) {
++      params.xfb_offs_ptrs[i] = sink.gpu;
++      params.xfb_base_original[i] = sink.gpu;
++      params.xfb_size[i] = 0;
++   }
++   for (unsigned i = 0; i < POLY_MAX_VERTEX_STREAMS; ++i) {
++      params.xfb_prims_generated_counter[i] = sink.gpu;
++      params.prims_generated_counter[i] = sink.gpu;
++      params.xfb_overflow[i] = sink.gpu;
++   }
++   params.xfb_any_overflow = sink.gpu;
++
++   /* Counts that are not known when compiling are collected here, while the
++    * indices are written. */
++   params.count_buffer_stride = gsi->count_words * 4;
++   if (params.count_buffer_stride) {
++      struct kk_ptr counts = kk_pool_alloc(cmd, 16, 16);
++      if (unlikely(!counts.gpu))
++         return 0;
++      memset(counts.cpu, 0, 16);
++      params.count_buffer = counts.gpu;
++   }
++
++   gfx->gs.index_buffer = 0;
++
++   if (indirect) {
++      /* The setup kernel allocates from the heap and fills in the rest. */
++      kk_heap(cmd);
++      if (gsi->shape == POLY_GS_SHAPE_DYNAMIC_INDEXED)
++         gfx->gs.index_buffer = dev->heap->gpu + sizeof(struct poly_heap);
++   } else {
++      poly_geometry_params_set_draw(&params, draw->prim, gsi->shape,
++                                    gsi->max_indices, draw->grid.size.x,
++                                    draw->grid.size.y);
++
++      gfx->gs.index_count = params.draw.index_count;
++      gfx->gs.instance_count = params.draw.instance_count;
++
++      if (gsi->shape == POLY_GS_SHAPE_DYNAMIC_INDEXED) {
++         struct kk_ptr indices =
++            kk_pool_alloc(cmd, params.draw.index_count * 4, 4);
++         if (unlikely(!indices.gpu))
++            return 0;
++         params.output_index_buffer = indices.gpu;
++         gfx->gs.index_buffer = indices.gpu;
++      }
++   }
++
++   if (gsi->shape == POLY_GS_SHAPE_STATIC_INDEXED) {
++      /* The topology is in bytes, Metal does not have those. */
++      uint32_t topology[64];
++      assert(gsi->max_indices <= ARRAY_SIZE(topology));
++      for (unsigned i = 0; i < gsi->max_indices; ++i)
++         topology[i] = gsi->topology[i] == 0xff ? UINT32_MAX : gsi->topology[i];
++
++      gfx->gs.index_buffer =
++         kk_pool_upload(cmd, topology, gsi->max_indices * 4, 4).gpu;
++   }
++
++   return kk_pool_upload(cmd, &params, sizeof(params), 8).gpu;
++}
++
+ static void
+ kk_upload_tess_params(struct kk_cmd_buffer *cmd, struct poly_tess_params *out,
+                       const struct kk_draw_data *draw)
+@@ -1634,6 +1720,10 @@ build_per_draw_upload_mask(struct kk_cmd_buffer *cmd)
+       mask |= BITFIELD_BIT(MESA_SHADER_TESS_EVAL);
+    }
+ 
++   /* So will geometry shaders. */
++   if (cmd->state.shaders[MESA_SHADER_GEOMETRY])
++      mask |= BITFIELD_BIT(MESA_SHADER_GEOMETRY);
++
+    struct kk_shader *fragment = cmd->state.shaders[MESA_SHADER_FRAGMENT];
+    if (fragment && fragment->info.uses_per_draw_data) {
+       mask |= BITFIELD_BIT(MESA_SHADER_FRAGMENT);
+@@ -1843,6 +1933,14 @@ requires_unroll(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+    if (data->prim == MESA_PRIM_TRIANGLE_FAN)
+       return true;
+ 
++   /* The geometry shader picks its provoking vertex itself, but cannot handle
++    * primitive restart. */
++   if (cmd->state.shaders[MESA_SHADER_GEOMETRY]) {
++      return requires_unroll_index_promotion(data) ||
++             requires_unroll_robustness(cmd, data) ||
++             (data->restart && data->indexed);
++   }
++
+    /* Check for remaining unroll conditions */
+    return requires_unroll_index_promotion(data) ||
+           requires_unroll_robustness(cmd, data) ||
+@@ -1906,6 +2004,20 @@ kk_upload_per_draw_data(struct kk_cmd_buffer *cmd, uint32_t upload_mask,
+       }
+    }
+ 
++   /* Prepare emulation data for geometry shaders. */
++   bool geom = upload_mask & BITFIELD_BIT(MESA_SHADER_GEOMETRY);
++   if (geom) {
++      gfx->per_draw_data.index_size = draw->index.el_size_B;
++      gfx->per_draw_data.base_vertex_addr = upload_base_vertex(cmd, draw);
++      gfx->per_draw_data.base_instance_addr = upload_base_instance(cmd, draw);
++      gfx->per_draw_data.vertex_params = kk_upload_vertex_params(cmd, draw);
++      gfx->per_draw_data.geometry_params =
++         kk_upload_geometry_params(cmd, draw);
++      gfx->per_draw_data.provoking_last =
++         cmd->vk.dynamic_graphics_state.rs.provoking_vertex ==
++         VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT;
++   }
++
+    struct kk_ptr shader_data_gpu =
+       kk_pool_upload(cmd, &gfx->per_draw_data, sizeof(gfx->per_draw_data), 8u);
+    if (unlikely(!shader_data_gpu.gpu))
+@@ -2016,16 +2128,117 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+    return draw;
+ }
+ 
++static struct kk_draw_data
++kk_launch_gs(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   struct kk_graphics_state *gfx = &cmd->state.gfx;
++   struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
++   struct kk_shader *gs = cmd->state.shaders[MESA_SHADER_GEOMETRY];
++   const struct poly_gs_info *gsi = &gs->info.gs.info;
++   uint64_t geometry_params = gfx->per_draw_data.geometry_params;
++   const uint32_t local_size = 64;
++   struct kk_grid grid_vs, grid_gs;
++
++   if (!geometry_params || !gfx->per_draw_data.vertex_params)
++      return (struct kk_draw_data){.grid = kk_grid_1d(0u)};
++
++   /* Setup grids. The VS runs as (vertices, instances), the GS as (primitives,
++    * instances). */
++   if (kk_grid_is_indirect(draw.grid)) {
++      gfx->gs.indirect_ptr = kk_pool_alloc(cmd, 6 * sizeof(uint32_t), 4);
++      if (unlikely(!gfx->gs.indirect_ptr.gpu))
++         return (struct kk_draw_data){.grid = kk_grid_1d(0u)};
++
++      struct libkk_gs_setup_indirect_args args = {
++         .index_buffer = draw.index.gpu.addr,
++         .draw = draw.grid.addr,
++         .vp = gfx->per_draw_data.vertex_params,
++         .p = geometry_params,
++         .heap = kk_heap(cmd),
++         .grids = gfx->gs.indirect_ptr.gpu,
++         .vs_outputs = vs->info.vs.outputs_written,
++         .prim = draw.prim,
++         .is_prefix_summing = gsi->prefix_sum,
++         .max_indices = gsi->max_indices,
++         .shape = gsi->shape,
++         .local_size = local_size,
++      };
++
++      if (draw.index.el_size_B) {
++         args.index_size_B = draw.index.el_size_B;
++         args.index_buffer_range_el =
++            draw.index.gpu.range / draw.index.el_size_B;
++      }
++
++      libkk_gs_setup_indirect_struct(cmd, kk_grid_1d(1), true, args);
++
++      grid_vs = kk_grid_indirect(gfx->gs.indirect_ptr.gpu);
++      grid_gs =
++         kk_grid_indirect(gfx->gs.indirect_ptr.gpu + 3 * sizeof(uint32_t));
++   } else {
++      grid_vs = kk_grid_2d(draw.grid.size.x, draw.grid.size.y);
++      grid_gs = kk_grid_2d(
++         u_decomposed_prims_for_vertices(draw.prim, draw.grid.size.x),
++         draw.grid.size.y);
++
++      /* Metal validation dislikes empty launches */
++      if (grid_gs.size.x == 0 || grid_gs.size.y == 0)
++         return (struct kk_draw_data){.grid = kk_grid_1d(0u)};
++   }
++
++   /* Launch the vertex shader, then the geometry shader, which writes what the
++    * draw is to read. */
++   mtl_compute_encoder *enc = cs_get_compute(cmd);
++   struct mtl_size local = {local_size, 1, 1};
++   for (unsigned i = 0; i < 2; ++i) {
++      mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH,
++                                       MTL_STAGE_DISPATCH);
++      mtl_compute_set_pipeline_state(enc, vs->pipeline.gfx.pre_render[i]);
++      kk_dispatch_compute(enc, i == 0 ? grid_vs : grid_gs, local);
++   }
++
++   /* ...and then draw it. */
++   struct kk_draw_data out = {
++      .primitive_type = mesa_prim_to_mtl_primitive_type(gsi->mode),
++      .prim = gsi->mode,
++   };
++
++   bool indexed = poly_gs_indexed(gsi->shape);
++   if (indexed) {
++      out.index.el_size_B = 4u;
++      out.index.gpu.addr = gfx->gs.index_buffer;
++      out.index.gpu.range = kk_grid_is_indirect(draw.grid)
++                               ? dev->heap->size_B - sizeof(struct poly_heap)
++                               : gfx->gs.index_count * 4u;
++      if (gsi->shape == POLY_GS_SHAPE_STATIC_INDEXED)
++         out.index.gpu.range = gsi->max_indices * 4u;
++   }
++
++   if (kk_grid_is_indirect(draw.grid)) {
++      out.grid = kk_grid_indirect(geometry_params +
++                                  offsetof(struct poly_geometry_params, draw));
++   } else {
++      out.grid = kk_grid_3d(gfx->gs.index_count, gfx->gs.instance_count, 0u);
++   }
++
++   return out;
++}
++
+ /* Get modifiable per draw data. */
+ static struct kk_draw_data
+ build_draw_data(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+                 uint32_t draw_id)
+ {
+    bool tess = cmd->state.shaders[MESA_SHADER_TESS_EVAL];
++   bool geom = cmd->state.shaders[MESA_SHADER_GEOMETRY];
+    struct kk_draw_data draw = {
+       .index.gpu = data->index_buffer,
+       .index.el_size_B = data->index_buffer_el_size_B,
+-      .primitive_type = tess ? 0u : mesa_prim_to_mtl_primitive_type(data->prim),
++      .primitive_type = (tess || geom)
++                           ? 0u
++                           : mesa_prim_to_mtl_primitive_type(data->prim),
++      .prim = data->prim,
+    };
+ 
+    if (data->indirect) {
+@@ -2071,6 +2284,7 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+       return;
+ 
+    bool tess = cmd->state.shaders[MESA_SHADER_TESS_EVAL];
++   bool geom = cmd->state.shaders[MESA_SHADER_GEOMETRY];
+ 
+    /* Unroll geometry. Skip draw if we fail. */
+    if (requires_unroll(cmd, data) && !kk_unroll_geometry(cmd, data))
+@@ -2084,6 +2298,8 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+ 
+       if (tess)
+          draw_data = kk_launch_tess(cmd, draw_data);
++      else if (geom)
++         draw_data = kk_launch_gs(cmd, draw_data);
+ 
+       /* TODO_KOSMICKRISP Remove this once unroll, tess and any compute does not
+        * split render pass */
+diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+index 050206a..8fc4f2e 100644
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+@@ -823,6 +823,15 @@ lower_poly(struct nir_builder *b, nir_intrinsic_instr *intrin, void *data)
+       return lower_sysval_to_per_draw(b, intrin, tess_params);
+    case nir_intrinsic_load_index_size_poly:
+       return lower_sysval_to_per_draw(b, intrin, index_size);
++   case nir_intrinsic_load_geometry_param_buffer_poly:
++      return lower_sysval_to_per_draw(b, intrin, geometry_params);
++   case nir_intrinsic_load_provoking_last:
++      return lower_sysval_to_per_draw(b, intrin, provoking_last);
++   case nir_intrinsic_load_rasterization_stream:
++      /* Multiple vertex streams need transform feedback, which we lack. */
++      b->cursor = nir_instr_remove(&intrin->instr);
++      nir_def_rewrite_uses(&intrin->def, nir_imm_int(b, 0));
++      return true;
+    case nir_intrinsic_load_first_vertex:
+       /* Lower only compute shaders */
+       if (*(bool *)data) {
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 3251641..925c027 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -257,6 +257,7 @@ kk_get_device_features(
+       .shaderStorageImageWriteWithoutFormat = true,
+       .shaderTessellationAndGeometryPointSize = true,
+       .shaderUniformBufferArrayDynamicIndexing = true,
++      .geometryShader = true,
+       .tessellationShader = true,
+       .textureCompressionASTC_LDR = true,
+       .textureCompressionBC = true,
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index f5dd748..5789289 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -386,12 +386,10 @@ kk_lower_vs_vbo(nir_shader *nir, const struct vk_graphics_pipeline_state *state,
+ 
+ /* Lowering for the stage which ends up as the vertex stage on hardware */
+ static void
+-kk_lower_hw_vs(nir_shader *nir, const struct vk_graphics_pipeline_state *state)
++kk_lower_hw_vs_point(nir_shader *nir,
++                     const struct vk_graphics_pipeline_state *state,
++                     bool is_point)
+ {
+-   bool is_point =
+-      nir->info.stage == MESA_SHADER_TESS_EVAL
+-         ? nir->info.tess.point_mode
+-         : state->ia->primitive_topology == VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+    if (is_point)
+       NIR_PASS(_, nir, msl_ensure_vertex_point_size_output);
+    else
+@@ -409,6 +407,16 @@ kk_lower_hw_vs(nir_shader *nir, const struct vk_graphics_pipeline_state *state)
+    NIR_PASS(_, nir, msl_nir_vs_io_types);
+ }
+ 
++static void
++kk_lower_hw_vs(nir_shader *nir, const struct vk_graphics_pipeline_state *state)
++{
++   bool is_point =
++      nir->info.stage == MESA_SHADER_TESS_EVAL
++         ? nir->info.tess.point_mode
++         : state->ia->primitive_topology == VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
++   kk_lower_hw_vs_point(nir, state, is_point);
++}
++
+ static inline uint8_t
+ kk_get_logical_color_att_index(const struct vk_graphics_pipeline_state *state,
+                                uint8_t i)
+@@ -859,6 +867,17 @@ kk_shader_destroy(struct vk_device *vk_dev, struct kk_shader *shader,
+          ralloc_free((void *)data->entrypoint_name);
+          ralloc_free((void *)data->code);
+       }
++
++      if (shader->info.vs.additional_stages_bits &
++          BITFIELD_BIT(MESA_SHADER_GEOMETRY)) {
++         struct msl_compile_data *data = &shader->msl_data[MESA_SHADER_COMPUTE];
++         ralloc_free((void *)data->entrypoint_name);
++         ralloc_free((void *)data->code);
++      }
++   } else if (shader->info.stage == MESA_SHADER_GEOMETRY) {
++      struct msl_compile_data *data = &shader->msl_data[MESA_SHADER_COMPUTE];
++      ralloc_free((void *)data->entrypoint_name);
++      ralloc_free((void *)data->code);
+    }
+ 
+    struct msl_compile_data *data = &shader->msl_data[shader->info.stage];
+@@ -981,6 +1000,66 @@ kk_nir_lower_vertex_id_zero_base(struct nir_shader *nir)
+    return progress;
+ }
+ 
++/* Geometry shader lowering leaves variables behind, and derefs cannot be
++ * translated to MSL. */
++static void
++kk_lower_gs_vars(nir_shader *nir)
++{
++   NIR_PASS(_, nir, nir_lower_global_vars_to_local);
++   NIR_PASS(_, nir, nir_lower_vars_to_ssa);
++   NIR_PASS(_, nir, nir_lower_vars_to_scratch, 0,
++            glsl_get_natural_size_align_bytes,
++            glsl_get_natural_size_align_bytes);
++}
++
++/* Optimizes the NIR and translates it to MSL, which is stored in data. */
++static void
++kk_nir_to_msl_data(struct kk_physical_device *pdev, nir_shader *nir,
++                   const struct vk_graphics_pipeline_state *state,
++                   struct msl_compile_data *data)
++{
++   NIR_PASS(_, nir, kk_nir_lower_poly);
++
++   msl_optimize_nir(nir);
++   modify_nir_info(nir);
++
++   struct nir_to_msl_options translate_options = {
++      .mem_ctx = NULL,
++      .disabled_workarounds = pdev->settings.disabled_workarounds,
++   };
++   if (nir->info.stage == MESA_SHADER_FRAGMENT) {
++      for (uint32_t i = 0u; i < MAX_DRAW_BUFFERS; ++i) {
++         /* If the attachment is unused, default to 4 to avoid issues with alpha
++          * to coverage with unused attachments. */
++         translate_options.rts_component_count[i] = 4;
++      }
++      for (uint32_t i = 0u; i < state->rp->color_attachment_count; ++i) {
++         uint8_t logical_index = kk_get_logical_color_att_index(state, i);
++         if (logical_index == MESA_VK_ATTACHMENT_UNUSED) {
++            continue;
++         }
++         enum pipe_format format =
++            vk_format_to_pipe_format(state->rp->color_attachment_formats[i]);
++         if (format != PIPE_FORMAT_NONE) {
++            translate_options.rts_component_count[logical_index] =
++               util_format_get_nr_components(format);
++         }
++      }
++   }
++
++   data->code = nir_to_msl(nir, &translate_options);
++   const char *entrypoint_name = nir_shader_get_entrypoint(nir)->function->name;
++
++   /* We need to steal so it doesn't get destroyed with the nir. Needs to happen
++    * after nir_to_msl since that's where we rename the entrypoint.
++    */
++   ralloc_steal(NULL, (void *)entrypoint_name);
++   data->entrypoint_name = (char *)entrypoint_name;
++
++   if (KK_DEBUG(MSL))
++      mesa_logi("%s\n", data->code);
++}
++
+ static VkResult
+ kk_compile_shader(struct kk_device *dev, nir_shader *nir,
+                   struct kk_shader *prev_stage,
+@@ -1016,7 +1095,8 @@ kk_compile_shader(struct kk_device *dev, nir_shader *nir,
+       /* VBO lowering needs to go here otherwise, the linking step removes all
+        * inputs since we read vertex attributes from UBOs. */
+       kk_lower_vs_vbo(nir, state, robustness);
+-      if (nir->info.next_stage == MESA_SHADER_TESS_CTRL) {
++      if (nir->info.next_stage == MESA_SHADER_TESS_CTRL ||
++          nir->info.next_stage == MESA_SHADER_GEOMETRY) {
+          /* TODO_KOSMICKRISP: Poly lowering breaks with vectorized I/O less than
+           * 32-bit, which we support. Lower vertex outputs to scalar. */
+          NIR_PASS(_, nir, nir_lower_io_to_scalar, nir_var_shader_out, NULL,
+@@ -1033,6 +1113,39 @@ kk_compile_shader(struct kk_device *dev, nir_shader *nir,
+           * is taken, since we launch compute, they correctly get translated.
+           * For the non-emulated path we need to subtract base_instance... */
+          NIR_PASS(_, nir, msl_nir_lower_instance_id);
++   } else if (stage == MESA_SHADER_GEOMETRY) {
++      /* TODO_KOSMICKRISP: Poly lowering breaks with vectorized I/O less than
++       * 32-bit, which we support. Lower GS inputs to scalar. */
++      NIR_PASS(_, nir, nir_lower_io_to_scalar, nir_var_shader_in, NULL, NULL);
++
++      /* The geometry shader is split in a compute kernel that decides which
++       * vertices to emit (what is left in nir) and a vertex shader that runs
++       * the original shader again for each of them (rast). The count and
++       * transform feedback kernels are not needed, there is no transform
++       * feedback.
++       */
++      nir_shader *count = NULL, *rast = NULL, *pre_gs = NULL;
++      NIR_PASS(_, nir, poly_nir_lower_gs, &count, &rast, &pre_gs,
++               &shader->info.gs.info);
++      ralloc_free(count);
++      ralloc_free(pre_gs);
++
++      /* The vertex shader needs everything the other vertex shaders get,
++       * except for what only the first geometry stage has to do. */
++      rast->info.io_lowered = true;
++      kk_lower_gs_vars(rast);
++      kk_lower_hw_vs_point(rast, state,
++                           shader->info.gs.info.mode == MESA_PRIM_POINTS);
++      NIR_PASS(_, rast, kk_nir_lower_descriptors, robustness, 0, NULL);
++      kk_nir_to_msl_data(pdev, rast, state, &shader->msl_data[stage]);
++      ralloc_free(rast);
++
++      /* What is left runs as compute, before the draw. */
++      kk_lower_gs_vars(nir);
++      nir->info.stage = MESA_SHADER_COMPUTE;
++      memset(&nir->info.cs, 0, sizeof(nir->info.cs));
++      nir->xfb_info = NULL;
++      stage = MESA_SHADER_COMPUTE;
+    } else if (stage == MESA_SHADER_TESS_CTRL) {
+       /* TODO_KOSMICKRISP: Poly lowering breaks with vectorized I/O less than
+        * 32-bit, which we support. Lower TCS inputs & outputs to scalar. */
+@@ -1066,47 +1179,7 @@ kk_compile_shader(struct kk_device *dev, nir_shader *nir,
+       NIR_PASS(_, nir, poly_nir_lower_tes, true);
+    }
+ 
+-   NIR_PASS(_, nir, kk_nir_lower_poly);
+-
+-   msl_optimize_nir(nir);
+-   modify_nir_info(nir);
+-
+-   struct nir_to_msl_options translate_options = {
+-      .mem_ctx = NULL,
+-      .disabled_workarounds = pdev->settings.disabled_workarounds,
+-   };
+-   if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+-      for (uint32_t i = 0u; i < MAX_DRAW_BUFFERS; ++i) {
+-         /* If the attachment is unused, default to 4 to avoid issues with alpha
+-          * to coverage with unused attachments. */
+-         translate_options.rts_component_count[i] = 4;
+-      }
+-      for (uint32_t i = 0u; i < state->rp->color_attachment_count; ++i) {
+-         uint8_t logical_index = kk_get_logical_color_att_index(state, i);
+-         if (logical_index == MESA_VK_ATTACHMENT_UNUSED) {
+-            continue;
+-         }
+-         enum pipe_format format =
+-            vk_format_to_pipe_format(state->rp->color_attachment_formats[i]);
+-         if (format != PIPE_FORMAT_NONE) {
+-            translate_options.rts_component_count[logical_index] =
+-               util_format_get_nr_components(format);
+-         }
+-      }
+-   }
+-
+-   struct msl_compile_data *data = &shader->msl_data[stage];
+-   data->code = nir_to_msl(nir, &translate_options);
+-   const char *entrypoint_name = nir_shader_get_entrypoint(nir)->function->name;
+-
+-   /* We need to steal so it doesn't get destroyed with the nir. Needs to happen
+-    * after nir_to_msl since that's where we rename the entrypoint.
+-    */
+-   ralloc_steal(NULL, (void *)entrypoint_name);
+-   data->entrypoint_name = (char *)entrypoint_name;
+-
+-   if (KK_DEBUG(MSL))
+-      mesa_logi("%s\n", data->code);
++   kk_nir_to_msl_data(pdev, nir, state, &shader->msl_data[stage]);
+ 
+    ralloc_free(nir);
+ 
+@@ -1335,6 +1408,19 @@ kk_compile_depth_stencil_state(struct kk_device *device,
+ 
+ /* Copies all msl shader data to the vertex and gathers information for pipeline
+  * compilation. */
++static void
++kk_copy_msl_data(struct msl_compile_data *dst,
++                 const struct msl_compile_data *src)
++{
++   uint32_t length = strlen(src->code) + 1u;
++   dst->code = ralloc_size(NULL, length);
++   memcpy(dst->code, src->code, length);
++
++   length = strlen(src->entrypoint_name) + 1;
++   dst->entrypoint_name = ralloc_size(NULL, length);
++   memcpy(dst->entrypoint_name, src->entrypoint_name, length);
++}
++
+ static void
+ gather_graphics_pipeline_create_info(
+    const struct vk_graphics_pipeline_state *state, struct kk_shader **shaders,
+@@ -1392,20 +1478,17 @@ gather_graphics_pipeline_create_info(
+    for (uint32_t i = 1; i < shader_count; ++i) {
+       struct kk_shader *s = shaders[i];
+       mesa_shader_stage stage = s->info.stage;
+-      struct msl_compile_data *src_data = &s->msl_data[stage];
+-      struct msl_compile_data *dst_data = &vs->msl_data[stage];
+-      uint32_t length = strlen(src_data->code) + 1u;
+-      dst_data->code = ralloc_size(NULL, length);
+-      memcpy(dst_data->code, src_data->code, length);
+-
+-      length = strlen(src_data->entrypoint_name) + 1;
+-      dst_data->entrypoint_name = ralloc_size(NULL, length);
+-      memcpy(dst_data->entrypoint_name, src_data->entrypoint_name, length);
++      kk_copy_msl_data(&vs->msl_data[stage], &s->msl_data[stage]);
+ 
+       info->vs.additional_stages_bits |= BITFIELD_BIT(stage);
+ 
+       if (s->info.stage == MESA_SHADER_TESS_CTRL)
+          info->vs.tess_local_thread_size = s->info.tess.tcs_output_patch_size;
++
++      /* The kernel half of a geometry shader */
++      if (s->info.stage == MESA_SHADER_GEOMETRY)
++         kk_copy_msl_data(&vs->msl_data[MESA_SHADER_COMPUTE],
++                          &s->msl_data[MESA_SHADER_COMPUTE]);
+    }
+ 
+    uint8_t topology = state->ia->primitive_topology;
+@@ -1427,6 +1510,23 @@ gather_graphics_pipeline_create_info(
+       }
+    }
+ 
++   if (info->vs.additional_stages_bits & BITFIELD_BIT(MESA_SHADER_GEOMETRY)) {
++      /* The render pipeline draws what the geometry shader emits */
++      const struct kk_shader *gs = shaders[1];
++      switch (gs->info.gs.info.mode) {
++      case MESA_PRIM_POINTS:
++         topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
++         break;
++      case MESA_PRIM_LINES:
++      case MESA_PRIM_LINE_STRIP:
++         topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
++         break;
++      default:
++         topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
++         break;
++      }
++   }
++
+    info->vs.topology =
+       vk_primitive_topology_to_mtl_primitive_topology_class(topology);
+ }
+@@ -1458,6 +1558,17 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+       vs_stage = u_bit_scan(&stages_bits);
+    }
+ 
++   /* The kernel half of a geometry shader runs after the vertex shader. */
++   if (vs->info.vs.additional_stages_bits & BITFIELD_BIT(MESA_SHADER_GEOMETRY)) {
++      assert(pipe->gfx.pre_render_count == 1u);
++      result = kk_compile_compute_pipeline(
++         device, &vs->msl_data[MESA_SHADER_COMPUTE], 64u,
++         &pipe->gfx.pre_render[pipe->gfx.pre_render_count]);
++      if (result != VK_SUCCESS)
++         return VK_ERROR_INVALID_SHADER_NV;
++      pipe->gfx.pre_render_count++;
++   }
++
+    const struct msl_compile_data *vs_data = &vs->msl_data[vs_stage];
+    mtl_library *vertex_library = mtl_new_library(
+       device->mtl_compiler_handle, vs_data->code, pdev->info.msl_version,
+@@ -1551,17 +1662,21 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+    nir_shader *nir_shaders[shader_count + 1u];
+    struct kk_shader *shaders[shader_count + 1u];
+ 
+-   /* Determine if the pipeline contains tessellation stages */
+-   bool tess = false;
++   /* Determine if the pipeline contains tessellation or geometry stages */
++   bool tess = false, geom = false;
+    for (uint32_t i = 0u; i < shader_count; ++i) {
+       const struct vk_shader_compile_info *info = &infos[i];
+       if (info->nir->info.stage == MESA_SHADER_TESS_CTRL ||
+-          info->nir->info.stage == MESA_SHADER_TESS_EVAL) {
++          info->nir->info.stage == MESA_SHADER_TESS_EVAL)
+          tess = true;
+-         break;
+-      }
++      if (info->nir->info.stage == MESA_SHADER_GEOMETRY)
++         geom = true;
+    }
+ 
++   /* Feeding a geometry shader from tessellation is not emulated yet. */
++   if (tess && geom)
++      return VK_ERROR_INVALID_SHADER_NV;
++
+    /* Lower shaders, notably lowering IO. This is a prerequisite for intershader
+     * optimization. */
+    const struct vk_pipeline_robustness_state *vertex_robustness = &rs_none;
+@@ -1570,8 +1685,9 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+       nir_shader *nir = info->nir;
+ 
+       /* For tessellation pipelines, some stages may be emulated in compute */
+-      bool emulated_stage = tess && (nir->info.stage == MESA_SHADER_VERTEX ||
+-                                     nir->info.stage == MESA_SHADER_TESS_CTRL);
++      bool emulated_stage = (tess || geom) &&
++                            (nir->info.stage == MESA_SHADER_VERTEX ||
++                             nir->info.stage == MESA_SHADER_TESS_CTRL);
+ 
+       msl_preprocess_nir_workarounds(nir, pdev->settings.disabled_workarounds);
+       kk_lower_nir(dev, nir, emulated_stage, info->robustness,
+@@ -1684,6 +1800,11 @@ kk_shader_serialize(struct vk_device *vk_dev, const struct vk_shader *vk_shader,
+       u_foreach_bit(stage, shader->info.vs.additional_stages_bits) {
+          kk_msl_serialize(shader, stage, blob);
+       }
++      if (shader->info.vs.additional_stages_bits &
++          BITFIELD_BIT(MESA_SHADER_GEOMETRY))
++         kk_msl_serialize(shader, MESA_SHADER_COMPUTE, blob);
++   } else if (shader->info.stage == MESA_SHADER_GEOMETRY) {
++      kk_msl_serialize(shader, MESA_SHADER_COMPUTE, blob);
+    }
+ 
+    return !blob->out_of_memory;
+@@ -1743,6 +1864,16 @@ kk_deserialize_shader(struct vk_device *vk_dev, struct blob_reader *blob,
+          if (result != VK_SUCCESS)
+             goto fail;
+       }
++      if (shader->info.vs.additional_stages_bits &
++          BITFIELD_BIT(MESA_SHADER_GEOMETRY)) {
++         result = kk_msl_deserialize(blob, MESA_SHADER_COMPUTE, shader);
++         if (result != VK_SUCCESS)
++            goto fail;
++      }
++   } else if (shader->info.stage == MESA_SHADER_GEOMETRY) {
++      result = kk_msl_deserialize(blob, MESA_SHADER_COMPUTE, shader);
++      if (result != VK_SUCCESS)
++         goto fail;
+    }
+ 
+    if (info.stage == MESA_SHADER_COMPUTE) {
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index dc5e060..610cc5b 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -13,6 +13,8 @@
+ 
+ #include "kosmickrisp/bridge/mtl_format.h"
+ 
++#include "poly/nir/poly_nir.h"
++
+ #include "vk_pipeline_cache.h"
+ 
+ #include "vk_shader.h"
+@@ -97,6 +99,13 @@ struct kk_shader_info {
+          struct kk_tess_info info;
+       } tess;
+ 
++      /* A geometry shader is emulated: a compute kernel (msl_data[COMPUTE])
++       * writes the index buffer of the primitives it emits, and a vertex
++       * shader (msl_data[GEOMETRY]) re-runs it for each of their vertices. */
++      struct {
++         struct poly_gs_info info;
++      } gs;
++
+       struct {
+          bool uses_flat_varyings;
+       } fs;
+-- 
+2.54.0 (Apple Git-157)
+
