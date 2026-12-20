@@ -89,6 +89,8 @@ struct HelpSettings: View {
     var body: some View {
         Section {
             Toggle("Debug log for every machine", isOn: $debugLog)
+        } header: {
+            Text("Troubleshooting")
         } footer: {
             Text("The debug log adds what notvm does to each machine’s log, from its next start. Nothing is sent anywhere.")
         }
