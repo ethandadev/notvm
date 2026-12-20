@@ -315,9 +315,25 @@ extern "C" fn destroy_gl_context(_: *mut c_void, context: CglObject) {
     unsafe { CGLDestroyContext(context) };
 }
 
+/// The fence after the guest's drawing submitted last, if it may not have finished. Only the thread that runs the
+/// renderer touches it.
+static LATEST: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Forget `sync`, which is about to be deleted.
+fn forget_latest(sync: Sync) {
+    let _ = LATEST.compare_exchange(sync, std::ptr::null_mut(), Ordering::SeqCst, Ordering::SeqCst);
+}
+
 extern "C" fn make_current(_: *mut c_void, _: c_int, context: CglObject) -> c_int {
     // SAFETY: as above.
-    unsafe { -CGLSetCurrentContext(context) }
+    let result = unsafe { -CGLSetCurrentContext(context) };
+    let latest = LATEST.load(Ordering::SeqCst);
+    if result == 0 && !latest.is_null() {
+        // One context does not see another's unfinished work: the GPU, not we, waits for it before this one's.
+        // SAFETY: a fence made by us on a context that shares with this one, and not yet deleted.
+        unsafe { glWaitSync(latest, 0, u64::MAX) };
+    }
+    result
 }
 
 /// Fences of Vulkan contexts the renderer has reported as finished: context, timeline, fence.
@@ -389,8 +405,6 @@ pub struct Virgl {
     /// How many fences have ever been made, and how many of them are known to have been passed.
     issued: u64,
     passed: u64,
-    /// The context of the drawing submitted last.
-    drawing: u32,
     presenter: Presenter,
     /// Whether Vulkan was asked for and started, and the contexts that speak it.
     vulkan: bool,
@@ -475,7 +489,6 @@ impl Virgl {
                 pending,
                 issued: 0,
                 passed: 0,
-                drawing: 0,
                 presenter,
                 vulkan,
                 venus,
@@ -618,18 +631,16 @@ impl Virgl {
         if self.venus.contains(&context) {
             return unsafe { (self.f.submit_cmd)(commands.as_mut_ptr() as *mut c_void, context as c_int, n) == 0 };
         }
-        // One context does not see another's unfinished work.
-        if context != self.drawing {
-            self.wait();
-            self.drawing = context;
-        }
+        // One context does not see another's unfinished work: `make_current` has the GPU wait for it.
         // What an earlier call of ours left pending (resource creation, transfers, copies) is not the guest's doing.
         clear_gl_errors();
         unsafe {
             let ok = (self.f.submit_cmd)(commands.as_mut_ptr() as *mut c_void, context as c_int, n) == 0;
             // The guest's context is still current. Mark the end of this drawing instead of waiting for it: only
             // those who need to see it do.
-            self.pending.push_back(glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
+            let sync = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            self.pending.push_back(sync);
+            LATEST.store(sync, Ordering::SeqCst);
             self.issued += 1;
             glFlush();
             ok
@@ -786,6 +797,7 @@ impl Virgl {
                 if glClientWaitSync(sync, 0, 0) == GL_TIMEOUT_EXPIRED {
                     return false;
                 }
+                forget_latest(sync);
                 glDeleteSync(sync);
             }
             self.pending.pop_front();
@@ -809,6 +821,7 @@ impl Virgl {
             // SAFETY: a fence made in `submit`, flushed there. Two seconds at the most.
             unsafe {
                 glClientWaitSync(sync, 0, 2_000_000_000);
+                forget_latest(sync);
                 glDeleteSync(sync);
             }
         }
