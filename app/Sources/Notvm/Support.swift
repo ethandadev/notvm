@@ -88,11 +88,19 @@ enum Support {
     @MainActor static func showAbout() {
         let centred = NSMutableParagraphStyle()
         centred.alignment = .center
-        let credits = NSAttributedString(string: versionBlock(), attributes: [
+        // The panel says "Version 0.9.0 (commit)" itself, so the credits leave that line out.
+        let info = Bundle.main.infoDictionary
+        let commit = (info?["NotvmCommit"] as? String).flatMap { $0 == "unknown" ? nil : $0 }
+        let lines = versionBlock().split(separator: "\n", omittingEmptySubsequences: false).dropFirst()
+        let credits = NSAttributedString(string: lines.joined(separator: "\n"), attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
             .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: centred,
         ])
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: credits,
+            .applicationVersion: info?["CFBundleShortVersionString"] as? String ?? "",
+            .version: commit ?? (info?["NotvmCommit"] == nil ? String(localized: "development build") : ""),
+        ])
     }
 }
 
