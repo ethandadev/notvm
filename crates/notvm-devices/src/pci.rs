@@ -106,7 +106,7 @@ impl PciConfig {
         put(0xc, &link.to_le_bytes());
         put(0x12, &(speed as u16 | (width as u16) << 4).to_le_bytes()); // link status: up at full speed
         put(0x24, &0x0000_0012u32.to_le_bytes()); // device capabilities 2: completion timeout ranges, ARI-less
-        put(0x2c, &((1u32 << speed) - 2).to_le_bytes()); // link capabilities 2: the speeds up to this one
+        put(0x2c, &((1u32 << (speed + 1)) - 2).to_le_bytes()); // link capabilities 2: the speeds up to this one
         put(0x32, &(speed as u16).to_le_bytes()); // link status 2
         self.add_capability(0x10, &body);
     }
@@ -435,6 +435,7 @@ mod tests {
         assert_eq!(c.read(at + 2, 2), 2);
         assert_eq!(c.read(at + 0x0c, 4) & 0xff, 0x43); // 8 GT/s, x4
         assert_eq!(c.read(at + 0x12, 2), 0x43);
+        assert_eq!(c.read(at + 0x2c, 4), 0xe, "2.5, 5 and 8 GT/s are supported");
         c.write(at + 0x12, 2, 0xffff);
         assert_eq!(c.read(at + 0x12, 2), 0x43, "read-only");
     }
