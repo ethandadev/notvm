@@ -43,4 +43,40 @@ enum Features {
     heading(c, t, At.palette, "Press ⌘K.", "Every action, and every machine.", Pal.ink, grey)
     window(c, t, from: At.palette, length: At.timeline - At.palette, Art.palette, W: 1880, H: 1320, scale: 0.6, yaw: 20)
   }
+
+  // MARK: Snapshots on a timeline
+
+  static let snapshotNames = ["fresh-install", "before-postgres-17", "before-upgrade", "today"]
+
+  static func timeline(_ c: Canvas, _ t: Double) {
+    c.background = .black
+    c.reveal("Snapshots, on a timeline.", Type.spec(120), at: CGPoint(x: 960, y: 190), t, from: At.timeline - 0.08, stagger: 0.07, .solid(.white))
+    let y: CGFloat = 700
+    let xs: [CGFloat] = [330, 650, 970, 1290].map { $0 + 60 }
+    // the line draws itself from the first point to the last
+    let line = E.sineInOut(prog(t, At.timeline + 0.1, 1.1))
+    c.capsule(CGPoint(x: xs[0] - 150, y: y), CGPoint(x: xs[0] - 150 + (xs[3] - xs[0] + 300) * CGFloat(line), y: y), 4, .solid(.white.alpha(0.28)))
+    let w: CGFloat = 270, h: CGFloat = 169
+    for (i, name) in snapshotNames.enumerated() {
+      let t0 = At.timeline + 0.2 + 0.25 * Double(i)
+      let a = appear(t, t0, 0.1)
+      if a <= 0.001 { continue }
+      let last = i == snapshotNames.count - 1
+      let x = xs[i]
+      c.group {
+        c.alpha(a)
+        let k = pop(t, t0, from: 0.86, f: 4.2, z: 0.7)
+        c.scale(k, about: CGPoint(x: x, y: y))
+        let q = CGRect(x: x - w / 2, y: y - 90 - h, width: w, height: h)
+        c.rect(q.offsetBy(dx: 0, dy: 10), radius: 16, .solid(.black.alpha(0.6)), soft: 14)
+        c.image(Art.linux.tex, q, radius: 16)
+        c.rect(q, radius: 16, .solid(.white.alpha(last ? 0.7 : 0.3)), ring: last ? 3 : 1.5)
+        c.capsule(CGPoint(x: x, y: y - 90), CGPoint(x: x, y: y - 22), 2.5, .solid(.white.alpha(0.3)))
+        c.circle(CGPoint(x: x, y: y), 17, last ? .brand(from: CGPoint(x: x - 17, y: y - 17), to: CGPoint(x: x + 17, y: y + 17)) : .solid(.white))
+        c.word(T(name, 38, .semibold), at: CGPoint(x: x, y: y + 78), last ? .white : Pal.mutedOnDark)
+      }
+    }
+    c.word(T("Go back to any of them.", 60, .semibold), at: CGPoint(x: 960, y: 930 + rise(t, At.timeline + 1.2, 24)), Pal.mutedOnDark,
+           alpha: appear(t, At.timeline + 1.2, 0.12))
+  }
 }
