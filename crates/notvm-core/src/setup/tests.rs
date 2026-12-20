@@ -352,7 +352,14 @@ fn store_with_entries() -> Vec<u8> {
 
 fn order_of(image: &mut [u8]) -> Vec<u16> {
     let store = Store::open(image).unwrap();
-    store.get("BootOrder", &GLOBAL).unwrap().chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()
+    store
+        .get("BootOrder", &GLOBAL)
+        .unwrap()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect()
 }
 
 #[test]
