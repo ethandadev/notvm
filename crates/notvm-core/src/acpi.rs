@@ -6,6 +6,9 @@ use crate::boot;
 use crate::topology::{mpidr, Cache, CLUSTER_CPUS, L1D, L1I, L2};
 
 const DSDT_AML: &[u8] = include_bytes!("../acpi/dsdt.aml");
+/// The same DSDT with a ThinkPad X1 Carbon's 57 Wh battery, in mWh, for a machine with an identity of its own: the
+/// plain one reports 49.5 Ah at 11.5 V (570 Wh), which no laptop has.
+const DSDT_OWN_AML: &[u8] = include_bytes!("../acpi/dsdt-thinkpad-x1-carbon-11.aml");
 const TPM_AML: &[u8] = include_bytes!("../acpi/tpm.aml");
 const OEM_ID: &[u8; 6] = b"LENOVO";
 const OEM_TABLE_ID: &[u8; 8] = b"TP-N3H  ";
@@ -258,6 +261,13 @@ pub fn tables(cpus: u32, tpm: bool) -> Vec<Vec<u8>> {
 /// header and its battery in the DSDT. A machine with no laptop gets exactly what [`tables`] makes.
 pub fn tables_for(cpus: u32, tpm: bool, profile: &crate::smbios::HardwareProfile) -> Vec<Vec<u8>> {
     let mut all = tables(cpus, tpm);
+    if profile.laptop.is_none() && profile.seed.is_some() {
+        for t in &mut all {
+            if t.starts_with(b"DSDT") {
+                *t = finish(DSDT_OWN_AML.to_vec());
+            }
+        }
+    }
     if let Some(laptop) = profile.laptop {
         for t in &mut all {
             if t.starts_with(b"DSDT") {
@@ -482,5 +492,20 @@ mod tests {
             assert!(!log.contains("Error"), "{name}: {log}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_machine_with_an_identity_has_a_57_wh_battery_and_the_others_keep_theirs() {
+        let dsdt = |p: &crate::smbios::HardwareProfile| {
+            tables_for(4, false, p).into_iter().find(|t| t.starts_with(b"DSDT")).unwrap()
+        };
+        let plain = crate::smbios::HardwareProfile::default();
+        assert_eq!(dsdt(&plain), finish(DSDT_AML.to_vec()));
+        let mut own = plain.clone();
+        own.personalize(9);
+        let own_dsdt = dsdt(&own);
+        assert_eq!(&own_dsdt[10..16], &dsdt(&plain)[10..16], "the same OEM ID");
+        assert_eq!(own_dsdt.iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0);
+        assert!(own_dsdt.windows(7).any(|w| w == b"02DL029"));
     }
 }
