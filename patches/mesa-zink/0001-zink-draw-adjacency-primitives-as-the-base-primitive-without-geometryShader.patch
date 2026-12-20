@@ -1,0 +1,277 @@
+From: notvm <noreply@notvm.invalid>
+Subject: [PATCH] zink, util/indices: draw adjacency primitives as the base primitive without geometryShader
+
+Against Mesa 26.1.6. Not posted upstream.
+
+Zink advertised every primitive type, adjacency ones included, even when
+the Vulkan device lacks the geometryShader feature. Vulkan forbids the
+*_WITH_ADJACENCY topologies then
+(VUID-VkPipelineInputAssemblyStateCreateInfo-topology-00429), and the
+validation layer says so. On a driver that implements them as nothing
+(Venus over KosmicKrisp/Metal, which has no adjacency primitive types)
+the draw is an invalid MTLPrimitiveType, the queue reports device lost
+and the program aborts. Blender 4.3 hits this with Solid + X-ray +
+Overlays > Outline Selected, when run on a GL 4.3 context made with
+MESA_GL_VERSION_OVERRIDE.
+
+OpenGL allows an adjacency primitive without a geometry shader: the
+adjacency vertices are unused and the base primitive is drawn.
+
+* zink: leave the four adjacency modes out of supported_prim_modes (and
+  of the restart modes) when geometryShader is missing.
+* util/indices: a hw_mask without the adjacency list type now converts
+  the adjacency primitive to LINES / TRIANGLES, dropping the adjacency
+  vertices, for both the translator (indexed, and with indirect draws
+  through u_primconvert) and the generator. Drivers that list the
+  adjacency types see no change.
+
+Tested on Zink over Venus: glDrawArrays, glDrawElements and
+glDrawElementsIndirect of all four adjacency modes compare pixel-identical
+to the same base primitives drawn on the right indices.
+---
+--- a/src/gallium/auxiliary/indices/u_indices_gen.py
++++ b/src/gallium/auxiliary/indices/u_indices_gen.py
+@@ -52,6 +52,9 @@
+        'tristripadj')
+ 
+ OUT_TRIS, OUT_QUADS = 'tris', 'quads'
++# Adjacency primitives drawn without a geometry shader: only the base primitive remains.
++OUT_NOADJ = 'noadj'
++ADJPRIMS = ('linesadj', 'linestripadj', 'trisadj', 'tristripadj')
+ 
+ LONGPRIMS=('MESA_PRIM_POINTS',
+            'MESA_PRIM_LINES',
+@@ -96,7 +99,10 @@
+ static u_translate_func translate_quads[IN_COUNT][OUT_COUNT][PV_COUNT][PV_COUNT][PR_COUNT][PRIM_COUNT];
+ static u_generate_func  generate_quads[OUT_COUNT][PV_COUNT][PV_COUNT][PRIM_COUNT];
+ 
++static u_translate_func translate_noadj[IN_COUNT][OUT_COUNT][PV_COUNT][PV_COUNT][PR_COUNT][PRIM_COUNT];
++static u_generate_func  generate_noadj[OUT_COUNT][PV_COUNT][PV_COUNT][PRIM_COUNT];
+ 
++
+ ''')
+ 
+ def vert( intype, outtype, v0 ):
+@@ -326,33 +332,56 @@
+     postamble(f)
+ 
+ 
+-def linesadj(f: 'T.TextIO', intype, outtype, inpv, outpv, pr):
+-    preamble(f, intype, outtype, inpv, outpv, pr, out_prim=OUT_TRIS, prim='linesadj')
+-    f.write('  for (i = start, j = 0; j < out_nr; j+=4, i+=4) {\n')
+-    do_lineadj(f, intype, outtype, 'out+j',  'i+0', 'i+1', 'i+2', 'i+3', inpv, outpv )
++def linesadj(f: 'T.TextIO', intype, outtype, inpv, outpv, pr, out_prim=OUT_TRIS):
++    preamble(f, intype, outtype, inpv, outpv, pr, out_prim=out_prim, prim='linesadj')
++    if out_prim == OUT_NOADJ:
++        f.write('  for (i = start, j = 0; j < out_nr; j+=2, i+=4) {\n')
++        do_line(f, intype, outtype, 'out+j',  'i+1', 'i+2', inpv, outpv )
++    else:
++        f.write('  for (i = start, j = 0; j < out_nr; j+=4, i+=4) {\n')
++        do_lineadj(f, intype, outtype, 'out+j',  'i+0', 'i+1', 'i+2', 'i+3', inpv, outpv )
+     f.write('  }\n')
+     postamble(f)
+ 
+ 
+-def linestripadj(f: 'T.TextIO', intype, outtype, inpv, outpv, pr):
+-    preamble(f, intype, outtype, inpv, outpv, pr, out_prim=OUT_TRIS, prim='linestripadj')
+-    f.write('  for (i = start, j = 0; j < out_nr; j+=4, i++) {\n')
+-    do_lineadj(f, intype, outtype, 'out+j',  'i+0', 'i+1', 'i+2', 'i+3', inpv, outpv )
++def linestripadj(f: 'T.TextIO', intype, outtype, inpv, outpv, pr, out_prim=OUT_TRIS):
++    preamble(f, intype, outtype, inpv, outpv, pr, out_prim=out_prim, prim='linestripadj')
++    if out_prim == OUT_NOADJ:
++        f.write('  for (i = start, j = 0; j < out_nr; j+=2, i++) {\n')
++        do_line(f, intype, outtype, 'out+j',  'i+1', 'i+2', inpv, outpv )
++    else:
++        f.write('  for (i = start, j = 0; j < out_nr; j+=4, i++) {\n')
++        do_lineadj(f, intype, outtype, 'out+j',  'i+0', 'i+1', 'i+2', 'i+3', inpv, outpv )
+     f.write('  }\n')
+     postamble(f)
+ 
+ 
+-def trisadj(f: 'T.TextIO', intype, outtype, inpv, outpv, pr):
+-    preamble(f, intype, outtype, inpv, outpv, pr, out_prim=OUT_TRIS, prim='trisadj')
+-    f.write('  for (i = start, j = 0; j < out_nr; j+=6, i+=6) {\n')
+-    do_triadj(f, intype, outtype, 'out+j',  'i+0', 'i+1', 'i+2', 'i+3',
+-              'i+4', 'i+5', inpv, outpv )
++def trisadj(f: 'T.TextIO', intype, outtype, inpv, outpv, pr, out_prim=OUT_TRIS):
++    preamble(f, intype, outtype, inpv, outpv, pr, out_prim=out_prim, prim='trisadj')
++    if out_prim == OUT_NOADJ:
++        f.write('  for (i = start, j = 0; j < out_nr; j+=3, i+=6) {\n')
++        do_tri(f, intype, outtype, 'out+j',  'i+0', 'i+2', 'i+4', inpv, outpv )
++    else:
++        f.write('  for (i = start, j = 0; j < out_nr; j+=6, i+=6) {\n')
++        do_triadj(f, intype, outtype, 'out+j',  'i+0', 'i+1', 'i+2', 'i+3',
++                  'i+4', 'i+5', inpv, outpv )
+     f.write('  }\n')
+     postamble(f)
+ 
+ 
+-def tristripadj(f: 'T.TextIO', intype, outtype, inpv, outpv, pr):
+-    preamble(f, intype, outtype, inpv, outpv, pr, out_prim=OUT_TRIS, prim='tristripadj')
++def tristripadj(f: 'T.TextIO', intype, outtype, inpv, outpv, pr, out_prim=OUT_TRIS):
++    preamble(f, intype, outtype, inpv, outpv, pr, out_prim=out_prim, prim='tristripadj')
++    if out_prim == OUT_NOADJ:
++        # The even vertices make a triangle strip, the odd ones are adjacency.
++        f.write('  for (i = start, j = 0; j < out_nr; i+=2, j+=3) {\n')
++        f.write('    unsigned odd = (j / 3) & 1;\n')
++        if inpv == FIRST:
++            do_tri(f, intype, outtype, 'out+j',  'i', 'i+2+2*odd', 'i+4-2*odd', inpv, outpv )
++        else:
++            do_tri(f, intype, outtype, 'out+j',  'i+2*odd', 'i+2-2*odd', 'i+4', inpv, outpv )
++        f.write('  }\n')
++        postamble(f)
++        return
+     f.write('  for (i = start, j = 0; j < out_nr; i+=2, j+=6) {\n')
+     f.write('    if (i % 4 == 0) {\n')
+     f.write('      /* even triangle */\n')
+@@ -394,12 +423,24 @@
+         quads(f, intype, outtype, inpv, outpv, pr, OUT_QUADS)
+         quadstrip(f, intype, outtype, inpv, outpv, pr, OUT_QUADS)
+ 
++    for intype, outtype, inpv, outpv, pr in itertools.product(
++            INTYPES, OUTTYPES, [FIRST, LAST], [FIRST, LAST], [PRDISABLE, PRENABLE]):
++        if pr == PRENABLE and intype == GENERATE:
++            continue
++        linesadj(f, intype, outtype, inpv, outpv, pr, OUT_NOADJ)
++        linestripadj(f, intype, outtype, inpv, outpv, pr, OUT_NOADJ)
++        trisadj(f, intype, outtype, inpv, outpv, pr, OUT_NOADJ)
++        tristripadj(f, intype, outtype, inpv, outpv, pr, OUT_NOADJ)
++
+ def init(f: 'T.TextIO', intype, outtype, inpv, outpv, pr, prim, out_prim=OUT_TRIS):
+     generate_name = 'generate'
+     translate_name = 'translate'
+     if out_prim == OUT_QUADS:
+         generate_name = 'generate_quads'
+         translate_name = 'translate_quads'
++    elif out_prim == OUT_NOADJ:
++        generate_name = 'generate_noadj'
++        translate_name = 'translate_noadj'
+ 
+     if intype == GENERATE:
+         f.write(f'{generate_name}[' +
+@@ -428,6 +469,10 @@
+             INTYPES, OUTTYPES, PVS, PVS, PRS, ['quads', 'quadstrip']):
+         init(f,intype, outtype, inpv, outpv, pr, prim, OUT_QUADS)
+ 
++    for intype, outtype, inpv, outpv, pr, prim in itertools.product(
++            INTYPES, OUTTYPES, PVS, PVS, PRS, ADJPRIMS):
++        init(f,intype, outtype, inpv, outpv, pr, prim, OUT_NOADJ)
++
+ def emit_init(f: 'T.TextIO'):
+     f.write('void u_index_init( void )\n')
+     f.write('{\n')
+--- a/src/gallium/auxiliary/indices/u_indices.c
++++ b/src/gallium/auxiliary/indices/u_indices.c
+@@ -39,6 +39,27 @@
+    }
+ }
+ 
++/**
++ * Without a geometry shader the adjacency vertices of an adjacency primitive
++ * are not used, and what is drawn is the base primitive (GL does this, and
++ * D3D does not). So a driver that does not list the adjacency list primitive
++ * as supported gets the base primitive.
++ */
++static bool
++drops_adjacency(unsigned hw_mask, enum mesa_prim prim)
++{
++   switch (prim) {
++   case MESA_PRIM_LINES_ADJACENCY:
++   case MESA_PRIM_LINE_STRIP_ADJACENCY:
++      return !(hw_mask & BITFIELD_BIT(MESA_PRIM_LINES_ADJACENCY));
++   case MESA_PRIM_TRIANGLES_ADJACENCY:
++   case MESA_PRIM_TRIANGLE_STRIP_ADJACENCY:
++      return !(hw_mask & BITFIELD_BIT(MESA_PRIM_TRIANGLES_ADJACENCY));
++   default:
++      return false;
++   }
++}
++
+ enum mesa_prim
+ u_index_prim_type_convert(unsigned hw_mask, enum mesa_prim prim, bool pv_matches)
+ {
+@@ -65,10 +86,10 @@
+       return MESA_PRIM_TRIANGLES;
+    case MESA_PRIM_LINES_ADJACENCY:
+    case MESA_PRIM_LINE_STRIP_ADJACENCY:
+-      return MESA_PRIM_LINES_ADJACENCY;
++      return drops_adjacency(hw_mask, prim) ? MESA_PRIM_LINES : MESA_PRIM_LINES_ADJACENCY;
+    case MESA_PRIM_TRIANGLES_ADJACENCY:
+    case MESA_PRIM_TRIANGLE_STRIP_ADJACENCY:
+-      return MESA_PRIM_TRIANGLES_ADJACENCY;
++      return drops_adjacency(hw_mask, prim) ? MESA_PRIM_TRIANGLES : MESA_PRIM_TRIANGLES_ADJACENCY;
+    case MESA_PRIM_PATCHES:
+       return MESA_PRIM_PATCHES;
+    default:
+@@ -145,7 +166,8 @@
+       return U_TRANSLATE_MEMCPY;
+    }
+    *out_prim = u_index_prim_type_convert(hw_mask, prim, in_pv == out_pv);
+-   *out_translate = (*out_prim == MESA_PRIM_QUADS ? translate_quads : translate)
++   *out_translate = (*out_prim == MESA_PRIM_QUADS ? translate_quads :
++                     drops_adjacency(hw_mask, prim) ? translate_noadj : translate)
+       [in_idx][out_idx][in_pv][out_pv][prim_restart][prim];
+    *out_nr = u_index_count_converted_indices(hw_mask, in_pv == out_pv, prim, nr);
+ 
+@@ -181,13 +203,13 @@
+    case MESA_PRIM_POLYGON:
+       return (nr - 2) * 3;
+    case MESA_PRIM_LINES_ADJACENCY:
+-      return nr;
++      return drops_adjacency(hw_mask, prim) ? nr / 2 : nr;
+    case MESA_PRIM_LINE_STRIP_ADJACENCY:
+-      return (nr - 3) * 4;
++      return drops_adjacency(hw_mask, prim) ? (nr - 3) * 2 : (nr - 3) * 4;
+    case MESA_PRIM_TRIANGLES_ADJACENCY:
+-      return nr;
++      return drops_adjacency(hw_mask, prim) ? nr / 2 : nr;
+    case MESA_PRIM_TRIANGLE_STRIP_ADJACENCY:
+-      return ((nr - 4) / 2) * 6;
++      return drops_adjacency(hw_mask, prim) ? ((nr - 4) / 2) * 3 : ((nr - 4) / 2) * 6;
+    default:
+       assert(0);
+       break;
+@@ -246,7 +268,8 @@
+          [out_idx][in_pv][out_pv][MESA_PRIM_POINTS];
+       return U_GENERATE_LINEAR;
+    }
+-   *out_generate = (*out_prim == MESA_PRIM_QUADS ? generate_quads : generate)
++   *out_generate = (*out_prim == MESA_PRIM_QUADS ? generate_quads :
++                    drops_adjacency(hw_mask, prim) ? generate_noadj : generate)
+       [out_idx][in_pv][out_pv][prim];
+    return prim == MESA_PRIM_LINE_LOOP ? U_GENERATE_ONE_OFF : U_GENERATE_REUSABLE;
+ }
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -732,6 +732,14 @@
+    caps->multi_draw_indirect_partial_stride = false;
+    caps->anisotropic_filter = screen->info.feats.features.samplerAnisotropy;
+    caps->emulate_nonfixed_primitive_restart = !screen->info.have_EXT_primitive_restart_index;
++   /* The adjacency topologies are only valid with the geometryShader feature
++    * (VUID-VkPipelineInputAssemblyStateCreateInfo-topology-00429). Without it
++    * they are left to the state tracker, which draws the base primitive.
++    */
++   const uint32_t adjacency_modes = BITFIELD_BIT(MESA_PRIM_LINES_ADJACENCY) |
++                                    BITFIELD_BIT(MESA_PRIM_LINE_STRIP_ADJACENCY) |
++                                    BITFIELD_BIT(MESA_PRIM_TRIANGLES_ADJACENCY) |
++                                    BITFIELD_BIT(MESA_PRIM_TRIANGLE_STRIP_ADJACENCY);
+    {
+       uint32_t modes = BITFIELD_BIT(MESA_PRIM_LINE_STRIP) |
+          BITFIELD_BIT(MESA_PRIM_TRIANGLE_STRIP) |
+@@ -748,12 +756,16 @@
+          if (screen->info.list_restart_feats.primitiveTopologyPatchListRestart)
+             modes |= BITFIELD_BIT(MESA_PRIM_PATCHES);
+       }
++      if (!screen->info.feats.features.geometryShader)
++         modes &= ~adjacency_modes;
+       caps->supported_prim_modes_with_restart = modes;
+    }
+    {
+       uint32_t modes = BITFIELD_MASK(MESA_PRIM_COUNT);
+       if (!screen->have_triangle_fans || !screen->info.feats.features.geometryShader)
+          modes &= ~BITFIELD_BIT(MESA_PRIM_QUADS);
++      if (!screen->info.feats.features.geometryShader)
++         modes &= ~adjacency_modes;
+       modes &= ~BITFIELD_BIT(MESA_PRIM_QUAD_STRIP);
+       modes &= ~BITFIELD_BIT(MESA_PRIM_POLYGON);
+       modes &= ~BITFIELD_BIT(MESA_PRIM_LINE_LOOP);
