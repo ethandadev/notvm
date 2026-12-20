@@ -7,6 +7,9 @@
 #                                                `xcrun notarytool store-credentials name`
 #   HARDENED=1                                   the hardened runtime without a certificate, to try it out
 set -e
+# What was asked for is kept here, because `set --` below takes over the arguments.
+WANT_DMG=
+if [ "$1" = --dmg ]; then WANT_DMG=1; fi
 IDENTITY=${SIGN_IDENTITY:--}
 if [ -n "$NOTARY_PROFILE" ] && [ "$IDENTITY" = - ]; then
     echo "NOTARY_PROFILE needs SIGN_IDENTITY: Apple only notarizes what a Developer ID signed" >&2
@@ -186,7 +189,7 @@ fi
 sign "" app/App.entitlements "$APP"
 echo "built $APP"
 # `--dmg` also makes a disk image to install from.
-if [ "$1" = --dmg ]; then
+if [ -n "$WANT_DMG" ]; then
     rm -f build/notvm.dmg
     ./scripts/make-dmg.sh "$APP" build/notvm.dmg
     echo "built build/notvm.dmg"
