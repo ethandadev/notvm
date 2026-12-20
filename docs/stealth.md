@@ -2,10 +2,16 @@
 
 Goal: the guest should look like a real arm64 machine. This is a best-effort target, not a guarantee.
 
-The `--gpu` display adapter is virtio, which any guest can recognise (PCI vendor 1af4). It cannot be disguised: a
-guest's stock driver finds it by that number, and under any other it would not drive it. It is a deliberate trade-off
-for a working desktop. The shared folder (`--share`) and the memory balloon (`--balloon`) are virtio too.
+The `--gpu` display adapter is virtio, which any guest can recognise (PCI vendor 1af4). Its PCI ID cannot be disguised:
+a guest's stock driver finds it by that number, and under any other it would not drive it. The names that the guest's
+OpenGL and Vulkan report for the graphics can be set, and are for machines made with 1.0.0 ([below](#stealth-with-3d)).
+The adapter is a deliberate trade-off for a working desktop. The shared folder (`--share`) and the memory balloon (`--balloon`) are virtio too.
 With `--stealth` the adapter is left out unless it is asked for ([below](#stealth-with-3d)).
+
+**New hardware applies to new machines.** The hardware details that 1.0.0 added (the laptop's battery, caches and boot
+status in SMBIOS, the NVMe drive's Samsung identify data and PCI Express link, the xHCI controller's link, the graphics'
+name) are for machines created with 1.0.0 or later. A machine that existed before keeps the 0.9.0 hardware, so that
+Windows' activation and a suspended machine see no change.
 
 ## Hidden by default
 
@@ -78,6 +84,20 @@ working one), and the guest's screen is drawn by the virtio adapter. Names, SMBI
 the USB and audio IDs, the network and its router, and the missing hypervisor flags are as without `--gpu`.
 `--share` and `--balloon` are still refused.
 
+**The graphics' name.** A machine created with 1.0.0 or later does not tell its guest the name of the Mac's GPU. notvm gives the virgl library the name in the capability set
+it hands the guest, and gives the Venus render server a name and a PCI vendor and device ID in its environment
+(`NOTVM_VENUS_DEVICE_NAME`, `NOTVM_VENUS_PCI_ID`, read by `patches/virglrenderer/0013` and `0014`, which
+`scripts/build-virgl.sh` applies). The default ThinkPad is given `Mesa Intel(R) Iris(R) Xe Graphics (RPL-P)` and PCI ID
+8086:a7a1, the display function that `--stealth` already lists. The Arm laptop profiles are given an Adreno name and
+Qualcomm's ID in the code (`smbios.rs`); those were not read back in a guest.
+
+Checked in a guest, with the default ThinkPad: the names reach the guest, so the environment passes through the render
+server's sandbox, and guest Mesa works with them: `glxinfo` reports `virgl (Mesa Intel(R) Iris(R) Xe Graphics (RPL-P))`
+and `vulkaninfo` reports `Virtio-GPU Venus (Mesa Intel(R) Iris(R) Xe Graphics (RPL-P))`, `vkcube` and `glmark2` run.
+Not read back: the Vulkan vendor and device ID that the patch sets, which were not part of that check. A machine that
+existed before 1.0.0 keeps the 0.9.0 hardware and its GPU name; see [Which machines get the serial numbers, the host bridge
+and the chipset IDs](#hidden-by-default).
+
 What a guest can still see because of the adapter, and what cannot be changed:
 
 - **PCI 1af4:1050**, class VGA (030000), `lspci -nn` and `/sys/bus/pci/devices`. Checked with Arch (kernel 7.3) under
@@ -90,9 +110,11 @@ What a guest can still see because of the adapter, and what cannot be changed:
   like the rest of the machine's, and nothing in the driver checks them. Nothing more can safely be changed.
 - **The kernel's own messages and the DRM device**: `virtio_gpu` and `[drm] features: +virgl ...` in `dmesg`, the module
   name in `lsmod`, `/sys/class/drm/card0/device/driver` pointing at `virtio_gpu`.
-- **The OpenGL and Vulkan names**: Mesa reports `virgl (Apple M3 Max)` and `Virtio-GPU Venus (Apple M3 Max)`, which
-  come from the guest's own drivers. A guest can rename them with Mesa's overrides (`force_vk_devicename`), which is
-  inside the guest and so not something notvm does for it. The Apple GPU's name also tells the Mac.
+- **What is left of the OpenGL and Vulkan names.** The name of the graphics is set from outside the guest, for a machine
+  made with 1.0.0 (below). The words around it are Mesa's own and are not changed: OpenGL says `virgl (...)` and Vulkan
+  says `Virtio-GPU Venus (...)` with `driverName` `venus`, and Vulkan also lists a CPU-type device (the guest's software
+  renderer). A machine made before 1.0.0 keeps what it had: `virgl (Apple M3 Max)` and `Virtio-GPU Venus (Apple M3 Max)`,
+  which also tell the Mac.
 - **Frame timing**: a 3D frame has a round trip to the Mac's GPU of about a millisecond, which a precise test can tell
   from a real graphics card's.
 - The virtio adapter's interrupt and memory window sit where `/proc/iomem` and `/proc/interrupts` show a virtio device.
@@ -154,14 +176,14 @@ Leaks found in the lab guest (Debian 13, UEFI, no `--stealth`), most often check
 8. `--gpu`: the guest's OpenGL and Vulkan name the Mac's GPU ("virgl (Apple M3 Max)", "Virtio-GPU Venus (Apple M3 Max)",
    Vulkan vendor 0x106b) and the PCI function is a virtio-gpu.
 
-What changed, for a machine with its own identity file (`<disk>.identity`) unless noted, so that a machine that exists
+What changed, for a machine created with its own identity file (`<disk>.identity`) unless noted, so that a machine that exists
 keeps its firmware tables to the byte (the default machine's pinned hash did not move):
 
 - SMBIOS: LPDDR5 soldered ("row of chips", 6400 MT/s), no processor socket, the BIOS release taken from the version
   string, three Type 7 caches (the sizes the guest's PPTT gives) that Type 4 points at, a Type 22 battery and a Type 32
   boot status.
 - ACPI: a DSDT whose battery is 57 Wh in mWh with a model (`02DL029`) and serial.
-- NVMe (every machine): Samsung's subsystem NQN, NVMe 1.3 and the optional admin commands a 970 EVO Plus lists; a
+- NVMe (machines made with 1.0.0; a machine that has run keeps its old drive data): Samsung's subsystem NQN, NVMe 1.3 and the optional admin commands a 970 EVO Plus lists; a
   PCI Express capability (8 GT/s x4) on the drive and (8 GT/s x1) on the xHCI controller.
 - GPU (`--gpu`, with an identity file or a laptop profile): the guest's OpenGL renderer string and Vulkan device name
   are the machine's own graphics (Intel Iris Xe, RPL-P, the PCI ID 8086:a7a1 the `--stealth` display function already
@@ -189,14 +211,17 @@ lspci: 00:04.0 VGA compatible controller [0300]: Red Hat, Inc. Virtio 1.0 GPU [1
 glmark2 --off-screen build: 939 (before, 2 vCPUs)
 ```
 
-After: **not measured end to end.** The lab machine was held by another run for the whole of this session's second half
-(port 2222 stayed taken), and two attempts to start mine reached that machine instead, so those numbers are not
-recorded. What is verified is the part that does not need a guest: the virgl2 capability set's renderer field is at
-offset 696 of `struct virgl_caps_v2` (`offsetof` compiled against virglrenderer 1.3.0's `virgl_hw.h`) and a unit test
-rewrites it; the Venus patches apply to the patched 1.3.0 tree and the render server built with them compiled. Whether
-guest Mesa, `glmark2` and `vkcube` behave the same with the new names, and whether the render server passes the
-environment through its sandbox, still has to be checked (`scripts/lab-vm.sh start --vulkan` on a machine with an
-identity file, then `glxinfo -B` and `vulkaninfo --summary`).
+After: measured later the same day in a guest, on a machine made with the new hardware (the default ThinkPad): the names
+reach the guest. `glxinfo -B` reports `virgl (Mesa Intel(R) Iris(R) Xe Graphics (RPL-P))` and `vulkaninfo --summary`
+`Virtio-GPU Venus (Mesa Intel(R) Iris(R) Xe Graphics (RPL-P))`; guest Mesa works with them, and `vkcube` and `glmark2` run.
+The `glmark2` score of that run is not recorded here: the same day the GPU's waiting between contexts was changed, and
+[benchmarks.md](benchmarks.md) has the before and after of that. What stays: `virgl` and `Venus` in the names, PCI
+1af4:1050, and a CPU-type device in Vulkan's list.
+
+**The scorecard has not been rerun since the last PCI Express and NVMe fixes.** The 24 / 9 / 8 above was taken before the
+PCI Express capability's speed list (8 GT/s listed among the speeds it supports) and the NVMe `VS` register (1.3, as
+identify says) were fixed, and no scorecard has been run on a machine with them. `pcie-cap` and `nvme-id` may read
+differently now, and the other checks are those of that run.
 
 ### Residual tells this audit left
 
@@ -210,8 +235,9 @@ identity file, then `glxinfo -B` and `vulkaninfo --summary`).
   reader as a laptop has.
 - **Intel parts under an Apple processor** and the Intel 82540EM network card in a laptop: unchanged, see above.
 - **GPU**: PCI 1af4:1050, `virtio_gpu`, `virtio-pci` in `dmesg`, capset IDs 1, 2 and 4 (the guest asks for them by number)
-  and the virgl and Venus driver names ("virgl (...)", "Virtio-GPU Venus (...)", `driverName = venus`) are all the
-  guest's own and cannot be set from here. The Vulkan device and driver UUIDs still come from the Mac's driver.
+  and the words of the virgl and Venus driver names ("virgl (...)", "Virtio-GPU Venus (...)", `driverName = venus`) are
+  the guest's own and cannot be set from here; the name inside the brackets is set ([above](#stealth-with-3d)). A CPU-type
+  device in Vulkan's list is the guest's software renderer. The Vulkan device and driver UUIDs still come from the Mac's driver.
 - **virtio-mmio instead of PCI was not tried**: notvm has no virtio-mmio transport (the GPU is its own PCI function with
   its own register interface), so it would take a new transport, a memory window and interrupt, and a DSDT/SSDT entry
   `LNRO0005`. Linux would then show `/sys/bus/virtio/devices/virtio0`, `virtio_mmio` in `dmesg` and `lsmod`, and an
