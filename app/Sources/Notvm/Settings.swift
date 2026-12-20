@@ -96,7 +96,7 @@ struct SettingsView: View {
     @State private var resetting = false
 
     var body: some View {
-        // Tabs, so that the window is never taller than a screen: a grouped form cannot be made to scroll.
+        // Tabs, and a form that scrolls, so that the window is never taller than a screen.
         TabView(selection: $pane) {
             Tab("General", systemImage: "gearshape", value: Pane.general) {
                 page { general }
@@ -115,12 +115,11 @@ struct SettingsView: View {
         }
     }
 
-    /// A tab, as tall as what is on it.
+    /// A tab: a window of one size, in which what is on it scrolls when it is more than fits.
     private func page(@ViewBuilder _ content: () -> some View) -> some View {
         Form(content: content)
             .formStyle(.grouped)
-            .frame(width: 480)
-            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 480, height: 600)
     }
 
     @ViewBuilder private var general: some View {
