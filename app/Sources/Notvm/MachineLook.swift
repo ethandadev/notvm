@@ -93,7 +93,7 @@ struct LookPicker: View {
             }
         }
         Picker("Symbol", selection: Binding { MachineLook.glyph(machine.glyph) ?? "" } set: { machine.glyph = $0.isEmpty ? nil : $0 }) {
-            Label("Its system’s", systemImage: symbol(machine.system)).tag("")
+            Label("Match the system", systemImage: symbol(machine.system)).tag("")
             ForEach(MachineLook.glyphs, id: \.name) { glyph in
                 Label { Text(glyph.label) } icon: { Image(systemName: glyph.name) }.tag(glyph.name)
             }
