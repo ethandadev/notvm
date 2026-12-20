@@ -131,7 +131,7 @@ struct CommandPalette: View {
                             run(shown)
                         } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: command.symbol).frame(width: 22)
+                                Image(systemName: command.symbol).frame(width: 22).accessibilityHidden(true)
                                 Text(command.title).lineLimit(1)
                                 Spacer()
                                 if let shortcut = command.shortcut {

@@ -250,6 +250,9 @@ private struct OverviewCard: View {
         }
         .padding(12)
         .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        // One card to move through, named for the machine and what it is doing, with its buttons inside.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(machine.name), \(state.title)")
         .contextMenu { MachineMenu(machine: machine) }
         .task(id: machine.disk) { used = DiskSpace(machine.disk)?.used }
         // A machine that starts or stops has written to its disk.
