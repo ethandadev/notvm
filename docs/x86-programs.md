@@ -6,7 +6,8 @@ machine over ssh and registers it with the kernel's binfmt_misc, so that an x86_
 any other. Nothing is installed in a guest unless you run this and say yes.
 
 Written 2026-12-18. Tried with box64 in the Debian 13 lab machine ([lab-vm.md](lab-vm.md)); FEX was not tried (see
-the end).
+the end). **Version: notvm 0.8.0** (a build of the checkout that day), with box64 0.3.4. The results have not been rerun
+with 0.9.0 or 1.0.0 or with a newer box64, and the timings are single runs.
 
 ```sh
 notvm guest x86-setup --ssh lab@127.0.0.1:2222 -i ~/notvm-lab/key            # says what it would do, then asks
