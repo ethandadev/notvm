@@ -439,6 +439,20 @@ if [ -d /sys/firmware/acpi/tables ]; then
   fi
 fi
 
+# ------------------------------------------------------------------------------------------ SMBIOS structure coverage
+# A laptop's firmware describes its caches (7), battery (22) and boot status (32) as well as the board and chip.
+if have dmidecode; then
+  types=$($SUDO dmidecode 2>/dev/null | sed -n 's/^Handle [^,]*, DMI type \([0-9]*\),.*/\1/p' | sort -n | uniq | tr '\n' ' ')
+  if [ -z "$types" ]; then
+    check smbios-types INFO "SMBIOS has the structures a laptop's firmware has" "unreadable"
+  else
+    miss=""
+    for t in 7 22 32; do case " $types" in *" $t "*) ;; *) miss="$miss$t " ;; esac; done
+    [ -z "$miss" ] && check smbios-types PASS "SMBIOS has the structures a laptop's firmware has" "types: $types" ||
+      check smbios-types FAIL "SMBIOS has the structures a laptop's firmware has" "missing types: $miss(7 cache, 22 battery, 32 boot status); present: $types"
+  fi
+fi
+
 # --------------------------------------------------------------------------------------------------------------- timing
 # Reading a PCI config register through sysfs makes the kernel do an MMIO read of the PCIe config window (ECAM), which
 # a virtual machine has to trap and handle in the hypervisor, and costs a physical machine a PCIe round trip. The same
