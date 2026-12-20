@@ -1194,6 +1194,7 @@ impl Xhci {
     pub fn with_irq(ram: Arc<GuestRam>, irq: Box<dyn Fn(bool) + Send>) -> (Xhci, XhciInput) {
         let mut cfg = PciConfig::new(0x8086, 0x1e31, 0x0c0330, 0x8086, 0x7270, 1);
         cfg.add_bar64(0, 0x10000);
+        cfg.add_pcie_endpoint(3, 1); // a PCIe 3.0 x1 controller, as an Intel PCH's are
         let inner = Arc::new(Mutex::new(Inner::new(ram, irq)));
         inner.lock().unwrap().me = Arc::downgrade(&inner);
         (Xhci { cfg, inner: inner.clone() }, XhciInput(inner))
