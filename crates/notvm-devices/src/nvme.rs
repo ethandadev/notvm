@@ -517,6 +517,7 @@ impl Nvme {
         let mut cfg = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
         cfg.add_bar64(0, 0x4000);
         cfg.add_msix(MAX_QUEUES as u16, 0, MSIX_TABLE as u32, MSIX_PENDING as u32);
+        cfg.add_pcie_endpoint(3, 4); // a 970 EVO Plus is a PCIe 3.0 x4 drive
         let comp = Comp {
             cqs: [Cq::default(); MAX_QUEUES],
             intms: 0,
