@@ -8,9 +8,16 @@ enum Cheatsheet {
         let what: String
         var id: String { keys.joined(separator: "+") }
         /// As a menu writes it: ⌃⌘F.
-        var glyphs: String {
+        var glyphs: String { caps.joined() }
+        /// The same, a cap to a key: a chord written out as one string, such as "⌃⌥P", is told apart into its keys.
+        var caps: [String] {
             let marks = ["Control": "⌃", "Option": "⌥", "Shift": "⇧", "Command": "⌘", "Delete": "⌫", "Return": "↩"]
-            return keys.map { marks[$0] ?? $0 }.joined()
+            let modifiers = Set("⌃⌥⇧⌘")
+            return keys.flatMap { key -> [String] in
+                if let mark = marks[key] { return [mark] }
+                if key.count > 1, let first = key.first, modifiers.contains(first) { return key.map(String.init) }
+                return [key]
+            }
         }
     }
 
@@ -24,10 +31,10 @@ enum Cheatsheet {
     /// docs/command-line.md, which a test keeps the same.
     static var inTheWindow: [Row] {
         [
-            Row(keys: ["Command", "V"], what: String(localized: "Types the Mac’s clipboard into the machine")),
-            Row(keys: ["Control", "Command", "F"], what: String(localized: "Full screen, and back")),
-            Row(keys: ["Control", "Command", "C"], what: String(localized: "Copies a picture of the screen to the clipboard")),
-            Row(keys: ["Control", "Command", "Delete"], what: String(localized: "Sends Control-Alt-Delete")),
+            Row(keys: ["Command", "V"], what: String(localized: "Type the Mac’s clipboard into the machine")),
+            Row(keys: ["Control", "Command", "F"], what: String(localized: "Enter or leave full screen")),
+            Row(keys: ["Control", "Command", "C"], what: String(localized: "Copy a picture of the screen")),
+            Row(keys: ["Control", "Command", "Delete"], what: String(localized: "Send Control-Alt-Delete")),
         ]
     }
 
@@ -37,8 +44,8 @@ enum Cheatsheet {
             let shortcut = choices.shortcut(purpose)
             let what = switch purpose {
             case .immersive: String(localized: "Enter or leave immersive mode")
-            case .pause: String(localized: "Pause or resume")
-            case .shutdown: String(localized: "Shut down")
+            case .pause: String(localized: "Pause or resume the machine")
+            case .shutdown: String(localized: "Shut down the machine")
             }
             return Row(keys: [shortcut.label], what: what)
         }
@@ -47,14 +54,14 @@ enum Cheatsheet {
     /// The menu shortcuts of the app, which are those of `App.swift` and `HelpMenu.swift`.
     static var inTheApp: [Row] {
         [
-            Row(keys: ["Command", "N"], what: String(localized: "New machine")),
+            Row(keys: ["Command", "N"], what: String(localized: "Create a new machine")),
             Row(keys: ["Command", "O"], what: String(localized: "Use an existing disk")),
-            Row(keys: ["Command", "K"], what: String(localized: "Command palette")),
+            Row(keys: ["Command", "K"], what: String(localized: "Open the command palette")),
             Row(keys: ["Command", "F"], what: String(localized: "Search the machines in the sidebar")),
-            Row(keys: ["Return"], what: String(localized: "Start or resume the machine selected in the sidebar")),
-            Row(keys: ["F2"], what: String(localized: "Rename the machine")),
+            Row(keys: ["Return"], what: String(localized: "Start or resume the selected machine")),
+            Row(keys: ["F2"], what: String(localized: "Rename the selected machine")),
             Row(keys: ["Command", "R"], what: String(localized: "Start or resume the machine")),
-            Row(keys: ["Command", "."], what: String(localized: "Shut the machine down")),
+            Row(keys: ["Command", "."], what: String(localized: "Shut down the machine")),
             Row(keys: ["Command", "P"], what: String(localized: "Pause or resume the machine")),
             Row(keys: ["Option", "Command", "S"], what: String(localized: "Suspend the machine")),
             Row(keys: ["Command", "S"], what: String(localized: "Take a snapshot of the machine")),
@@ -64,14 +71,14 @@ enum Cheatsheet {
             Row(keys: ["Shift", "Command", "R"], what: String(localized: "Show the machine’s disk in Finder")),
             Row(keys: ["Shift", "Command", "W"], what: String(localized: "Show the machine’s window")),
             Row(keys: ["Shift", "Command", "V"], what: String(localized: "Type the clipboard into the machine")),
-            Row(keys: ["Command", "1…6"], what: String(localized: "The parts of a machine’s page")),
+            Row(keys: ["Command", "1…6"], what: String(localized: "Go to a part of a machine’s page")),
         ]
     }
 
     static func groups(for choices: ImmersiveChoices = ImmersiveChoices(), commandAsControl: Bool) -> [Group] {
         var window = inTheWindow
         if commandAsControl {
-            window.append(Row(keys: ["Command", "C"], what: String(localized: "Copy, in the machine (Command acts as Control)")))
+            window.append(Row(keys: ["Command", "C"], what: String(localized: "Copy inside the machine (Command acts as Control)")))
         }
         return [
             Group(title: String(localized: "In a machine’s window"), rows: window),
@@ -146,8 +153,18 @@ struct ShortcutSheet: View {
                 Section(group.title) {
                     ForEach(group.rows) { row in
                         LabeledContent {
-                            Text(row.glyphs).monospaced()
-                                .accessibilityLabel(row.keys.joined(separator: " "))
+                            HStack(spacing: 3) {
+                                ForEach(Array(row.caps.enumerated()), id: \.offset) { _, cap in
+                                    Text(cap)
+                                        .font(.system(.callout, design: .rounded, weight: .medium))
+                                        .frame(minWidth: 22)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 2)
+                                        .background(.quaternary.opacity(0.7), in: .rect(cornerRadius: 6))
+                                }
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(row.keys.joined(separator: " "))
                         } label: {
                             Text(row.what)
                         }

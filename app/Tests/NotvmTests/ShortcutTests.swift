@@ -67,3 +67,10 @@ private func documentedKeys() throws -> [[String]] {
     #expect(app.first { $0.keys == ["Return"] }?.glyphs == "↩")
     #expect(app.first { $0.keys == ["Shift", "Command", "R"] }?.glyphs == "⇧⌘R")
 }
+
+@Test func aChordIsToldApartIntoItsKeys() {
+    #expect(Cheatsheet.Row(keys: ["Control", "Command", "F"], what: "x").caps == ["⌃", "⌘", "F"])
+    #expect(Cheatsheet.Row(keys: ["⌃⌥P"], what: "x").caps == ["⌃", "⌥", "P"])
+    #expect(Cheatsheet.Row(keys: ["F2"], what: "x").caps == ["F2"])
+    #expect(Cheatsheet.Row(keys: ["Command", "1…6"], what: "x").glyphs == "⌘1…6")
+}
