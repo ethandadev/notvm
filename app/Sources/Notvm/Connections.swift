@@ -17,7 +17,7 @@ struct ConnectionsView: View {
                 BluetoothView(compact: true)
             }
         }
-        .frame(width: 360, height: 520)
+        .frame(width: 440, height: 580)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Wi-Fi and Bluetooth of this Mac")
     }

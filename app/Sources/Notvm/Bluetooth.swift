@@ -109,13 +109,17 @@ struct BluetoothView: View {
                 ForEach(bluetooth.devices) { device in
                     HStack {
                         Image(systemName: device.symbol).frame(width: 22).accessibilityHidden(true)
-                        Text(device.name)
-                        if device.connected { Text("Connected").font(.caption).foregroundStyle(.secondary) }
-                        Spacer()
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(device.name).lineLimit(1).truncationMode(.tail)
+                            if device.connected { Text("Connected").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        .help(device.name)
+                        Spacer(minLength: 8)
                         if bluetooth.busy.contains(device.id) {
                             ProgressView().controlSize(.small).accessibilityLabel("Working on \(device.name)")
                         } else {
                             Button(device.connected ? "Disconnect" : "Connect") { bluetooth.toggle(device) }
+                                .fixedSize()
                                 .disabled(!bluetooth.on)
                                 .accessibilityLabel(device.connected ? "Disconnect \(device.name)" : "Connect \(device.name)")
                         }

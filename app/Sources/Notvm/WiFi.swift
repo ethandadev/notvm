@@ -169,7 +169,7 @@ struct WiFiView: View {
             Section {
                 Toggle("Wi-Fi", isOn: Binding(get: { wifi.on }, set: { wifi.setPower($0) }))
                     .disabled(!wifi.available)
-                LabeledContent("Connected to", value: connection)
+                Text(connection).foregroundStyle(.secondary)
             } footer: {
                 Text("This is your Mac’s Wi-Fi. Running machines use the Mac’s connection and show it as wired Ethernet.")
                     .foregroundStyle(.secondary)
@@ -260,8 +260,8 @@ struct WiFiView: View {
 
     /// What the Mac is joined to, or why it is not.
     private var connection: String {
-        if let name = wifi.current { return name }
-        return wifi.on ? String(localized: "Not connected") : String(localized: "Wi-Fi is off")
+        if let name = wifi.current { return String(localized: "Wi-Fi: \(name)") }
+        return wifi.on ? String(localized: "Not connected to Wi-Fi") : String(localized: "Wi-Fi is off")
     }
 
     /// Why there is no network to list.
