@@ -171,3 +171,11 @@ private func silence() throws -> URL {
         #expect(left.currentItem == nil && left.rate == 0, "the film played on after the welcome closed")
     }
 }
+
+@Test @MainActor func theFilmCanWaitOnItsFirstFrame() throws {
+    let screening = FilmScreening()
+    screening.start(silent, playing: false)
+    let player = try #require(screening.player)
+    #expect(player.rate == 0 && player.currentItem != nil)
+    screening.stop()
+}

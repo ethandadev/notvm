@@ -14,12 +14,13 @@ final class FilmScreening {
 
     private(set) var player: AVPlayer?
 
-    /// Plays `url` from its beginning, with its sound.
-    func start(_ url: URL) {
+    /// Plays `url` from its beginning, with its sound; or, with `playing` false, holds it on its first frame, for the
+    /// player's own Play button to start.
+    func start(_ url: URL, playing: Bool = true) {
         stop()
         let player = AVPlayer(url: url)
         self.player = player
-        player.play()
+        if playing { player.play() }
     }
 
     /// Silences the film at once and lets its player go.
