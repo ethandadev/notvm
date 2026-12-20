@@ -853,14 +853,14 @@ struct MachineView: View {
     /// A notification when the machine goes quiet, and suspending it by itself. Both off until asked for; the Mac only
     /// looks at the machine's processor time and window.
     @ViewBuilder private var quietSettings: some View {
-        Toggle("Tell me when it goes quiet", isOn: Binding(
+        Toggle("Tell me when it finishes working", isOn: Binding(
             get: { machine.notifyWhenQuiet != nil },
             set: { machine.notifyWhenQuiet = $0 ? (machine.notifyWhenQuiet ?? 5) : nil }
         ))
         if let minutes = machine.notifyWhenQuiet {
             ValueStepper(title: "After idle for", shown: String(localized: "\(minutes) min"),
                          value: Binding(get: { minutes }, set: { machine.notifyWhenQuiet = $0 }), range: 1...120)
-            Text("A notification when the machine has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle.")
+            Text("A notification while the machine keeps running, once it has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         if machine.hasControls {

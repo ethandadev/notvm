@@ -149,12 +149,12 @@ struct SettingsView: View {
         }
         Section {
             Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
-            Toggle("Tell me when a machine stops", isOn: $notify)
+            Toggle("Tell me when a machine stops running", isOn: $notify)
             Toggle("Ease machines off when the Mac is hot or in Low Power Mode", isOn: $easeOff)
         } header: {
             Text("While machines run")
         } footer: {
-            Text("Keeping the Mac awake lets a long job finish. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts.")
+            Text("Keeping the Mac awake lets a long job finish. A notification when a machine stops running, whether it shut down or ended, comes only while you are in another app. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts.")
         }
         Section {
             Toggle("Allow links to control machines", isOn: $allowLinks)
