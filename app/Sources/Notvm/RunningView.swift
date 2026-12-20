@@ -8,6 +8,8 @@ struct ScreenPreview: View {
     var badge: MachineState?
     /// What a click does while the machine is off. Without it, the picture is only a picture then.
     var open: (() -> Void)?
+    /// Whether a picture-less screen says the machine's name. Off where the name is written right beside it.
+    var named = true
 
     private var running: Bool { library.running.contains(machine.id) }
     private var paused: Bool { library.statuses[machine.id]?.paused == true }
@@ -48,7 +50,7 @@ struct ScreenPreview: View {
                     .aspectRatio(contentMode: .fit)
                     .opacity(running && !paused ? 1 : 0.45)
                 .transition(.opacity)
-            } else {
+            } else if named {
                 // At the top, clear of the start button in the middle and the state badge at the bottom.
                 HStack(spacing: 6) {
                     Image(systemName: machine.symbolName).font(.title3)

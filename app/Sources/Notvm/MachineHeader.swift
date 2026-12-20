@@ -73,7 +73,8 @@ struct MachineHeader: View {
     }
 
     private var screen: some View {
-        ScreenPreview(machine: machine)
+        // The name is beside the screen, and the play button would cover it in a small one.
+        ScreenPreview(machine: machine, named: false)
             .overlay {
                 if !running, machine.template != true {
                     Button {
