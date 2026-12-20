@@ -170,7 +170,7 @@ acpi laptop-surface-laptop-7 cpus8 tpmtrue 7 DSDT 1247 2b5b971b051308e73fd2064b7
 acpi laptop-surface-laptop-7 cpus8 tpmtrue 8 TPM2 52 c4652bad394efcb97787ba2ffb7bb6e0
 acpi laptop-surface-laptop-7 cpus8 tpmtrue 9 SSDT 118 9c7adcd5f658f9b11241c942a63678d4
 smbios own-laptop-surface-laptop-7 entry 24 815479fb1967c3bb7bf2b8abc6125a22
-smbios own-laptop-surface-laptop-7 table 957 f5f6b0815a1632e8858cd11a2d107379
+smbios own-laptop-surface-laptop-7 table 957 799b02c0051e42282055fe6756cab699
 gpu own-laptop-surface-laptop-7 Some("Adreno X1-45") Some("5143:43052c01")
 acpi own-laptop-surface-laptop-7 cpus1 tpmfalse 0 FACP 276 e716f4650d8ae2a3b40402b87935df9a
 acpi own-laptop-surface-laptop-7 cpus1 tpmfalse 1 APIC 188 5282789ecb3ad653e0ce112547702776
@@ -284,7 +284,7 @@ acpi laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 7 DSDT 1241 a1a3da3c6527b539b195f6
 acpi laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 8 TPM2 52 b7c5965046f84eb16bcf79de59bc630c
 acpi laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 9 SSDT 118 f69c798d402798cf1430576a15be4d56
 smbios own-laptop-thinkpad-t14s-gen-6 entry 24 aa01c9aab35e3fc3016a3073c08cc3c6
-smbios own-laptop-thinkpad-t14s-gen-6 table 835 e90b5aeda959f7a62d8705aa9d717567
+smbios own-laptop-thinkpad-t14s-gen-6 table 835 82330bb4da487ac6e9050494a6972f47
 gpu own-laptop-thinkpad-t14s-gen-6 Some("Adreno X1-85") Some("5143:43052c01")
 acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmfalse 0 FACP 276 420bc5f083fd3fed25655e80e1cadcb8
 acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmfalse 1 APIC 188 29c43d7378beb67710e272dea13d3f0e
@@ -398,7 +398,7 @@ acpi laptop-dell-xps-13-9345 cpus8 tpmtrue 7 DSDT 1242 c6bb44e6d45f2bd1040a21f63
 acpi laptop-dell-xps-13-9345 cpus8 tpmtrue 8 TPM2 52 feb02dd649cfec0d290aec41ebc7c3f0
 acpi laptop-dell-xps-13-9345 cpus8 tpmtrue 9 SSDT 118 986da245170909611deb1d72e5f76988
 smbios own-laptop-dell-xps-13-9345 entry 24 ade40030da3c6e1be3594551900c720a
-smbios own-laptop-dell-xps-13-9345 table 736 4b66ca8d754c75ea700ef211cb0810b9
+smbios own-laptop-dell-xps-13-9345 table 736 76792d2335ca64ca7d604f8958de4559
 gpu own-laptop-dell-xps-13-9345 Some("Adreno X1-85") Some("5143:43052c01")
 acpi own-laptop-dell-xps-13-9345 cpus1 tpmfalse 0 FACP 276 ed6e1bc3832ce17f85dad0487423bdfa
 acpi own-laptop-dell-xps-13-9345 cpus1 tpmfalse 1 APIC 188 b4244c867e91cedb05aff93e976f1b3a

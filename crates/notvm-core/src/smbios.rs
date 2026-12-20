@@ -122,7 +122,8 @@ impl HardwareProfile {
     /// v0.9.0 showed to the byte.
     pub fn set_hardware(&mut self, revision: u32) {
         self.hardware = revision;
-        if self.has_own_hardware() {
+        // A laptop that was applied has its own memory and socket, which this does not touch.
+        if self.has_own_hardware() && self.laptop.is_none() {
             // A current thin-and-light laptop's memory is LPDDR5 soldered next to the processor ("row of chips"), not
             // LPDDR4 in a SODIMM, which no laptop has; and its processor is not in a socket ("none").
             self.memory_type = 0x23;
