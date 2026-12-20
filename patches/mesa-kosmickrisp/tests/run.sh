@@ -2,12 +2,12 @@
 # Draws with a geometry shader on the Mac's KosmicKrisp and counts pixels (green is from the geometry shader). Needs
 # glslangValidator and the Vulkan loader (brew install glslang vulkan-loader vulkan-headers). Run from any folder:
 #   VK_DRIVER_FILES=<folder from scripts/build-kosmickrisp.sh> patches/mesa-kosmickrisp/tests/run.sh
-# Every line must print green=1352 (triangle tests) or green=52 (line test); there are 13.
+# Every line must print green=1352 (triangle tests), green=52 (line test) or green=624 (quad test); there are 16.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d)
 cd "$W"
-for f in vert vert_adj frag gs_tri gs_dyn gs_adj gs_inst; do
+for f in vert vert_adj frag gs_tri gs_dyn gs_adj gs_inst gs_outline; do
   case $f in vert*) s=vert;; frag) s=frag;; *) s=geom;; esac
   glslangValidator -V -S $s "$HERE/$f.glsl" -o "$f.spv" >/dev/null
 done
@@ -28,6 +28,9 @@ vert_adj.spv gs_adj.spv adj draw
 vert_adj.spv gs_adj.spv adj idx
 vert_adj.spv gs_adj.spv adj ind
 vert.spv gs_inst.spv tri draw
+vert_adj.spv gs_outline.spv adj draw
+vert_adj.spv gs_outline.spv adj idx
+vert_adj.spv gs_outline.spv adj ind
 LIST
 echo "== instanced, dynamic count"
 INST=3 ./gstest vert.spv gs_dyn.spv tri inst
