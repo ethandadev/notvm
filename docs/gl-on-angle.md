@@ -13,8 +13,9 @@ Short answer:
 - **Zink in the guest, over Venus, already works, with no host change.** Mesa 26.1's Zink with
   `MESA_GL_VERSION_OVERRIDE=4.3` gives a 4.3 core context on the Mac's GPU. Blender 4.3 opens on it (the OpenGL backend
   reports `zink Vulkan 1.4 (Virtio-GPU Venus (Apple M3 Max) (MESA_KOSMICKRISP))`), and Workbench and EEVEE render the
-  default scene correctly. The interactive viewport works too: Solid and Material Preview (EEVEE) draw the cube. Wireframe
-  and X-ray crash Blender, because they compile a geometry shader variant and Venus has no geometry shaders.
+  default scene correctly. The interactive viewport works too: Solid, Material Preview (EEVEE) and Wireframe draw the cube.
+  Solid with X-ray aborts, on the selected object's outline (an adjacency primitive that Metal lacks), not on a geometry
+  shader; with "Outline Selected" off it works.
 - The one thing that would fix all of this properly is **geometry shaders in KosmicKrisp** (Metal has none, so they would
   be emulated, as Apple's OpenGL and Asahi's driver do). They would unlock DXVK, ANGLE's ES 3.2 (and with it virgl's GLSL
   4.30), and Zink's real OpenGL 4.x.
