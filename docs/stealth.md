@@ -94,7 +94,7 @@ Qualcomm's ID in the code (`smbios.rs`); those were not read back in a guest.
 Checked in a guest, with the default ThinkPad: the names reach the guest, so the environment passes through the render
 server's sandbox, and guest Mesa works with them: `glxinfo` reports `virgl (Mesa Intel(R) Iris(R) Xe Graphics (RPL-P))`
 and `vulkaninfo` reports `Virtio-GPU Venus (Mesa Intel(R) Iris(R) Xe Graphics (RPL-P))`, `vkcube` and `glmark2` run.
-Not read back: the Vulkan vendor and device ID that the patch sets, which were not part of that check. A machine that
+The Vulkan vendor and device ID were read too, with the Intel ThinkPad profile: `vendorID` 0x8086, `deviceID` 0xa7a1. The Adreno names and Qualcomm ID of the Arm laptop profiles were not read back. A machine that
 existed before 1.0.0 keeps the 0.9.0 hardware and its GPU name; see [Which machines get the serial numbers, the host bridge
 and the chipset IDs](#hidden-by-default).
 
