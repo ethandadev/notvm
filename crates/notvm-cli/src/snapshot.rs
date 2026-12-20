@@ -564,7 +564,7 @@ mod tests {
         fs::write(&disk, "a disk").unwrap();
         fs::write(beside(&disk, "tpm"), "keys").unwrap();
         fs::write(beside(&disk, "nvram"), "variables").unwrap();
-        fs::write(beside(&disk, "identity"), "0000000000000001\n").unwrap();
+        fs::write(beside(&disk, "identity"), "0000000000000001\ndefault\nhardware 2\n").unwrap();
         crate::suspend::write(&disk, &shape(), &processors(), &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
         // A copy made later than the disk was written: the time goes with it, or the state would not be accepted.
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -579,6 +579,9 @@ mod tests {
         assert!(!fork(&disk, &fresh, true).unwrap());
         assert!(!crate::suspend::file_of(&fresh).exists());
         assert_ne!(fs::read(beside(&fresh, "identity")).unwrap(), fs::read(beside(&disk, "identity")).unwrap());
+        // The hardware it was made with stays: its system has the drivers for it.
+        let kept = crate::stealth::parse(&fs::read_to_string(beside(&fresh, "identity")).unwrap()).unwrap();
+        assert_eq!((kept.marked, kept.hardware), (true, notvm_core::hardware::V1_0));
         assert_eq!(fs::read(beside(&fresh, "tpm")).unwrap(), b"keys");
         // Nothing is written over, and what is there of another machine stays.
         assert!(fork(&disk, &twin, false).is_err());

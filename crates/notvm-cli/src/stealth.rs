@@ -20,6 +20,10 @@ fn random() -> u64 {
 /// machine that is shown them only with `--stealth`, as it always was.
 const MARK: &str = "default";
 
+/// The key of the line that names the hardware revision (see `notvm_core::hardware`), after the seed. A file without
+/// one (every file made before this line existed) is a machine with the hardware v0.9.0 showed.
+const HARDWARE: &str = "hardware";
+
 /// What a machine is shown that is its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Own {
@@ -27,6 +31,16 @@ pub struct Own {
     pub seed: u64,
     /// Whether it also has the Intel host bridge and display function and the chipset's USB and audio IDs.
     pub chipset: bool,
+    /// The hardware revision it is shown (`notvm_core::hardware`).
+    pub hardware: u32,
+}
+
+/// What the text of an identity file says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Written {
+    pub seed: u64,
+    pub marked: bool,
+    pub hardware: u32,
 }
 
 fn file_of(disk: &Path) -> std::path::PathBuf {
@@ -35,11 +49,25 @@ fn file_of(disk: &Path) -> std::path::PathBuf {
     name.into()
 }
 
-/// The seed in the text of an identity file, and whether it carries the mark.
-pub fn parse(text: &str) -> Option<(u64, bool)> {
+/// The seed in the text of an identity file, whether it carries the mark, and its hardware revision: the number on
+/// the line `hardware <n>`, [`notvm_core::hardware::V0_9`] where there is none or it is not a number, and no more than
+/// the newest this version knows.
+pub fn parse(text: &str) -> Option<Written> {
     let mut lines = text.lines();
     let seed = u64::from_str_radix(lines.next()?.trim(), 16).ok()?;
-    Some((seed, lines.any(|line| line.trim() == MARK)))
+    let (mut marked, mut hardware) = (false, None);
+    for line in lines {
+        let line = line.trim();
+        marked |= line == MARK;
+        if hardware.is_none() {
+            hardware = line.strip_prefix(HARDWARE).filter(|rest| rest.starts_with(char::is_whitespace)).map(|rest| {
+                rest.trim()
+                    .parse::<u32>()
+                    .map_or(notvm_core::hardware::V0_9, |n| n.clamp(1, notvm_core::hardware::CURRENT))
+            });
+        }
+    }
+    Some(Written { seed, marked, hardware: hardware.unwrap_or(notvm_core::hardware::V0_9) })
 }
 
 /// Whether nothing has ever run on `disk`: no state kept beside it, and a plain raw image with nothing written. Only
@@ -75,7 +103,7 @@ fn is_new(disk: &Path) -> bool {
 /// One that is there already is left as it is.
 pub fn mark_new(disk: &Path) -> io::Result<()> {
     match File::options().write(true).create_new(true).open(file_of(disk)) {
-        Ok(mut file) => writeln!(file, "{:016x}\n{MARK}", random()),
+        Ok(mut file) => writeln!(file, "{:016x}\n{MARK}\n{HARDWARE} {}", random(), notvm_core::hardware::CURRENT),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(e) => Err(e),
     }
@@ -87,19 +115,26 @@ pub fn mark_new(disk: &Path) -> io::Result<()> {
 /// which gets its file now. Every other disk gets `None`, and so the fixed default identity it has always had.
 pub fn identity(disk: Option<&Path>, stealth: bool) -> io::Result<Option<Own>> {
     let Some(disk) = disk.filter(|d| d.is_file()) else {
-        return Ok(stealth.then(|| Own { seed: random(), chipset: true }));
+        // Nothing kept, so nothing to keep as it was: the hardware of this version.
+        return Ok(stealth.then(|| Own { seed: random(), chipset: true, hardware: notvm_core::hardware::CURRENT }));
     };
     let name = file_of(disk);
     let damaged = || io::Error::other(format!("{} is damaged", name.display()));
     match fs::read_to_string(&name) {
         Ok(text) => match parse(&text) {
-            Some((seed, marked)) => Ok((stealth || marked).then_some(Own { seed, chipset: stealth || marked })),
+            Some(w) => Ok((stealth || w.marked).then_some(Own {
+                seed: w.seed,
+                chipset: stealth || w.marked,
+                hardware: w.hardware,
+            })),
             None if stealth || text.lines().any(|line| line.trim() == MARK) => Err(damaged()),
             None => Ok(None),
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             if stealth {
-                return seed_unmarked(&name).map(|seed| Some(Own { seed, chipset: true }));
+                // A machine that has run, or one nothing says is new: the hardware v0.9.0 showed.
+                return seed_unmarked(&name)
+                    .map(|seed| Some(Own { seed, chipset: true, hardware: notvm_core::hardware::V0_9 }));
             }
             if !is_new(disk) {
                 return Ok(None);
@@ -109,7 +144,7 @@ pub fn identity(disk: Option<&Path>, stealth: bool) -> io::Result<Option<Own>> {
                 return Ok(None);
             }
             let text = fs::read_to_string(&name)?;
-            parse(&text).map(|(seed, _)| Some(Own { seed, chipset: true })).ok_or_else(damaged)
+            parse(&text).map(|w| Some(Own { seed: w.seed, chipset: true, hardware: w.hardware })).ok_or_else(damaged)
         }
         Err(e) => Err(e),
     }
@@ -124,25 +159,29 @@ fn seed_unmarked(name: &Path) -> io::Result<u64> {
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             let text = fs::read_to_string(name)?;
-            parse(&text).map(|(seed, _)| seed).ok_or_else(|| io::Error::other(format!("{} is damaged", name.display())))
+            parse(&text).map(|w| w.seed).ok_or_else(|| io::Error::other(format!("{} is damaged", name.display())))
         }
         Err(e) => Err(e),
     }
 }
 
 /// Give the machine on `disk` another identity, if it has one of its own: a copy that boots afresh is not to say it
-/// is the machine it was copied from. What it is shown besides the serial numbers (the mark) stays.
+/// is the machine it was copied from. What it is shown besides the serial numbers (the mark, the hardware) stays.
 pub fn renew(disk: &Path) -> io::Result<()> {
     let name = file_of(disk);
-    let marked = match fs::read_to_string(&name) {
-        Ok(text) => parse(&text).is_some_and(|(_, marked)| marked),
+    let kept = match fs::read_to_string(&name) {
+        Ok(text) => parse(&text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
     let mut file = File::options().write(true).truncate(true).open(&name)?;
     writeln!(file, "{:016x}", random())?;
-    if marked {
+    if kept.is_some_and(|w| w.marked) {
         writeln!(file, "{MARK}")?;
+    }
+    // The same hardware: the system on the disk has its drivers for it.
+    if let Some(w) = kept.filter(|w| w.hardware > notvm_core::hardware::V0_9) {
+        writeln!(file, "{HARDWARE} {}", w.hardware)?;
     }
     Ok(())
 }
@@ -257,7 +296,10 @@ mod tests {
         file.set_len(1 << 30).unwrap();
         let first = identity(Some(&disk), false).unwrap().expect("a disk nothing has run on is a new machine");
         assert!(first.chipset);
-        assert_eq!(parse(&fs::read_to_string(identity_of(&disk)).unwrap()), Some((first.seed, true)));
+        assert_eq!(
+            parse(&fs::read_to_string(identity_of(&disk)).unwrap()),
+            Some(Written { seed: first.seed, marked: true, hardware: notvm_core::hardware::CURRENT })
+        );
         // Written to now, and started again: the same machine, whether or not it is asked to be hidden.
         fs::write(&disk, vec![1; 4096]).unwrap();
         assert_eq!(identity(Some(&disk), false).unwrap(), Some(first));
@@ -280,7 +322,10 @@ mod tests {
         // As every file was made before the mark: a seed and nothing else.
         fs::write(identity_of(&disk), "00000000000000ab\n").unwrap();
         assert_eq!(identity(Some(&disk), false).unwrap(), None);
-        assert_eq!(identity(Some(&disk), true).unwrap(), Some(Own { seed: 0xab, chipset: true }));
+        assert_eq!(
+            identity(Some(&disk), true).unwrap(),
+            Some(Own { seed: 0xab, chipset: true, hardware: notvm_core::hardware::V0_9 })
+        );
         assert_eq!(fs::read_to_string(identity_of(&disk)).unwrap(), "00000000000000ab\n");
         // A damaged file is only a complaint where it is used.
         fs::write(identity_of(&disk), "not a number").unwrap();
@@ -298,9 +343,84 @@ mod tests {
         renew(&plain).unwrap();
         let (m, p) =
             (fs::read_to_string(identity_of(&marked)).unwrap(), fs::read_to_string(identity_of(&plain)).unwrap());
-        assert!(matches!(parse(&m), Some((seed, true)) if seed != 1));
-        assert!(matches!(parse(&p), Some((seed, false)) if seed != 1));
+        assert!(matches!(parse(&m), Some(Written { seed, marked: true, .. }) if seed != 1));
+        assert!(matches!(parse(&p), Some(Written { seed, marked: false, .. }) if seed != 1));
         renew(&dir.join("none.img")).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_hardware_revision_is_a_line_of_the_file_and_a_missing_one_is_what_v0_9_0_showed() {
+        use notvm_core::hardware::{CURRENT, V0_9, V1_0};
+        let of = |text: &str| parse(text).unwrap().hardware;
+        // Every file made before the line existed.
+        assert_eq!(of("00000000000000ab\n"), V0_9);
+        assert_eq!(of("00000000000000ab\ndefault\n"), V0_9);
+        assert_eq!(of("00000000000000ab\ndefault\nhardware 2\n"), V1_0);
+        assert_eq!(of("00000000000000ab\nhardware 2"), V1_0);
+        assert_eq!(of("00000000000000ab\n\nhardware   2  \ndefault\n"), V1_0);
+        // Opting in by appending to a file that has no end of line works too.
+        assert_eq!(of("00000000000000ab\ndefault\n\nhardware 2\n"), V1_0);
+        // A newer version's number is the newest this one has; anything that is not a number, or is 0, the oldest.
+        assert_eq!(of("00000000000000ab\nhardware 99\n"), CURRENT);
+        assert_eq!(of("00000000000000ab\nhardware x\n"), V0_9);
+        assert_eq!(of("00000000000000ab\nhardware 0\n"), V0_9);
+        assert_eq!(of("00000000000000ab\nhardware\n"), V0_9);
+        assert_eq!(of("00000000000000ab\nhardware2\n"), V0_9);
+        // What a version without the line reads of one with it: the seed and the mark, as they were.
+        assert_eq!(parse("00000000000000ab\ndefault\nhardware 2\n").map(|w| (w.seed, w.marked)), Some((0xab, true)));
+    }
+
+    #[test]
+    fn a_machine_has_the_hardware_its_file_says_and_the_old_ones_that_of_v0_9_0() {
+        use notvm_core::hardware::{CURRENT, V0_9};
+        let dir = folder("hardware");
+        let disk = |name: &str, text: Option<&str>| {
+            let disk = dir.join(name);
+            fs::write(&disk, "data").unwrap();
+            if let Some(text) = text {
+                fs::write(identity_of(&disk), text).unwrap();
+            }
+            disk
+        };
+        let hardware = |disk: &Path, stealth| identity(Some(disk), stealth).unwrap().map(|own| own.hardware);
+        // No file: no identity at all, and the same with --stealth, which makes a file of the old kind.
+        let none = disk("none.img", None);
+        assert_eq!(hardware(&none, false), None);
+        assert_eq!(hardware(&none, true), Some(V0_9));
+        assert_eq!(fs::read_to_string(identity_of(&none)).unwrap().lines().count(), 1);
+        // Made by 0.8 with --stealth, by 0.9 as a new machine, and by this one.
+        assert_eq!(hardware(&disk("a.img", Some("00000000000000ab\n")), true), Some(V0_9));
+        assert_eq!(hardware(&disk("b.img", Some("00000000000000ab\ndefault\n")), false), Some(V0_9));
+        assert_eq!(hardware(&disk("c.img", Some("00000000000000ab\ndefault\nhardware 2\n")), false), Some(CURRENT));
+        // A machine the file of which only says --stealth is not shown it without, whatever the revision.
+        assert_eq!(hardware(&disk("d.img", Some("00000000000000ab\nhardware 2\n")), false), None);
+        // A new disk gets the newest, and so does a machine with nothing kept.
+        let made = disk("made.img", None);
+        mark_new(&made).unwrap();
+        assert_eq!(hardware(&made, false), Some(CURRENT));
+        assert_eq!(identity(None, true).unwrap().map(|own| own.hardware), Some(CURRENT));
+        let new = dir.join("new.img");
+        File::create(&new).unwrap().set_len(1 << 30).unwrap();
+        assert_eq!(hardware(&new, false), Some(CURRENT));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_identity_keeps_the_hardware_of_the_machine() {
+        let dir = folder("renew-hardware");
+        let (new, old) = (dir.join("n.img"), dir.join("o.img"));
+        fs::write(identity_of(&new), "0000000000000001\ndefault\nhardware 2\n").unwrap();
+        fs::write(identity_of(&old), "0000000000000001\ndefault\n").unwrap();
+        renew(&new).unwrap();
+        renew(&old).unwrap();
+        let (n, o) = (
+            parse(&fs::read_to_string(identity_of(&new)).unwrap()),
+            parse(&fs::read_to_string(identity_of(&old)).unwrap()),
+        );
+        assert_eq!(n.map(|w| w.hardware), Some(notvm_core::hardware::V1_0));
+        assert_eq!(o.map(|w| w.hardware), Some(notvm_core::hardware::V0_9));
+        assert!(!fs::read_to_string(identity_of(&old)).unwrap().contains(HARDWARE));
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -345,7 +345,9 @@ mod tests {
         let (plain, over) = (dir.join("a.ndisk"), dir.join("b.ndisk"));
         create(&plain, Some(1 << 20), None).unwrap();
         let text = fs::read_to_string(dir.join("a.ndisk.identity")).unwrap();
-        assert!(matches!(crate::stealth::parse(&text), Some((_, true))));
+        assert!(
+            matches!(crate::stealth::parse(&text), Some(w) if w.marked && w.hardware == notvm_core::hardware::CURRENT)
+        );
         create(&over, Some(1 << 20), Some(&plain)).unwrap();
         // It carries what is underneath it, which is the same machine, so it has the same identity.
         assert_eq!(fs::read(dir.join("b.ndisk.identity")).unwrap(), fs::read(dir.join("a.ndisk.identity")).unwrap());

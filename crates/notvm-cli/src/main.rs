@@ -666,6 +666,7 @@ fn parse_args(arguments: Vec<String>) -> Args {
     });
     if let Some(own) = a.own {
         a.profile.personalize(own.seed);
+        a.profile.set_hardware(own.hardware);
         a.stealth = stealthy.then_some(own.seed);
     }
     let mut it = arguments.into_iter();
@@ -1392,7 +1393,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut host = PciHost::default();
     if let Some(path) = &args.disk {
         let file = supervisor::inherited_disk()?;
-        let nvme = Nvme::new(
+        let mut nvme = Nvme::new(
             ram.clone(),
             Image::open_with(file, path.as_ref(), key.as_ref()).map_err(|e| format!("{path}: {e}"))?,
             32 + boot::PCIE_NVME_SPI,
@@ -1401,6 +1402,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             &args.profile.disk_serial,
             args.profile.disk_bytes,
         )?;
+        nvme.set_hardware(args.profile.hardware);
         host.add(boot::PCIE_NVME_DEV as u8, Box::new(nvme));
     }
     if let Some(path) = &args.second_disk {
@@ -1408,7 +1410,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Err("--second-disk and --disposable: the second disk would be changed for good".into());
         }
         let file = snapshot::open_locked(path.as_ref()).map_err(|e| format!("{path}: {e}"))?;
-        let nvme = Nvme::new(
+        let mut nvme = Nvme::new(
             ram.clone(),
             Image::open(file, path.as_ref()).map_err(|e| format!("{path}: {e}"))?,
             32 + boot::PCIE_NVME2_SPI,
@@ -1417,6 +1419,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             &second_serial(&args.profile.disk_serial),
             0,
         )?;
+        nvme.set_hardware(args.profile.hardware);
         host.add(boot::PCIE_NVME2_DEV as u8, Box::new(nvme));
     }
     if args.own.is_some_and(|own| own.chipset) {
@@ -1488,6 +1491,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut finger: Option<Finger> = None;
     if args.usb {
         let (mut xhci, input) = Xhci::new(ram.clone(), 32 + boot::PCIE_XHCI_SPI);
+        xhci.set_hardware(args.profile.hardware);
         if args.net && args.usb_nic {
             let nic = UsbNet::new(usb_mac(args.profile.nic_mac));
             if let Some(seed) = args.stealth {
@@ -2688,6 +2692,39 @@ mod tests {
         let plain = parse_args(["--kernel", "k"].map(String::from).to_vec());
         assert_eq!((plain.cpus, plain.mem_mb), (1, 2048));
         assert_eq!(plain.profile.ram_bytes, notvm_core::smbios::HardwareProfile::default().ram_bytes);
+    }
+
+    #[test]
+    fn the_hardware_a_machine_is_shown_is_the_revision_beside_its_disk() {
+        use notvm_core::hardware::{CURRENT, V0_9};
+        let dir = std::env::temp_dir().join(format!("notvm-revision-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let machine = |name: &str, identity: Option<&str>, more: &[&str]| {
+            let disk = dir.join(name);
+            std::fs::write(&disk, "data").unwrap();
+            if let Some(text) = identity {
+                std::fs::write(dir.join(format!("{name}.identity")), text).unwrap();
+            }
+            let mut line = vec!["--kernel", "k", "--disk", disk.to_str().unwrap()];
+            line.extend_from_slice(more);
+            parse_args(line.into_iter().map(String::from).collect())
+        };
+        // Nothing beside the disk: v0.9.0's hardware, and no identity either.
+        let none = machine("none.img", None, &[]);
+        assert_eq!((none.profile.hardware, none.own), (V0_9, None));
+        assert!(!none.profile.has_own_hardware());
+        // Files of 0.8 (--stealth) and of 0.9 (the mark): the same as then.
+        let eight = machine("eight.img", Some("00000000000000ab\n"), &["--stealth"]);
+        assert_eq!((eight.profile.hardware, eight.profile.has_own_hardware()), (V0_9, false));
+        let nine = machine("nine.img", Some("00000000000000ab\ndefault\n"), &[]);
+        assert_eq!((nine.profile.hardware, nine.profile.has_own_hardware()), (V0_9, false));
+        assert_eq!(nine.profile.gpu_renderer(), None);
+        // One made now, and one that was given the line.
+        let now = machine("now.img", Some("00000000000000ab\ndefault\nhardware 2\n"), &[]);
+        assert_eq!((now.profile.hardware, now.profile.has_own_hardware()), (CURRENT, true));
+        assert!(now.profile.gpu_renderer().is_some());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn bridged(more: &[&str]) -> Args {

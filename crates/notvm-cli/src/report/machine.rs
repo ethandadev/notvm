@@ -102,7 +102,7 @@ pub fn resolve(argument: &str, machines: &[Listed]) -> Result<Subject, String> {
 fn seed_of(disk: &Path) -> Option<u64> {
     let mut file = OsString::from(disk);
     file.push(".identity");
-    crate::stealth::parse(&std::fs::read_to_string(file).ok()?).map(|(seed, _)| seed)
+    crate::stealth::parse(&std::fs::read_to_string(file).ok()?).map(|w| w.seed)
 }
 
 /// The serial numbers and addresses a hardware profile gives, as `--profile` reads it.
