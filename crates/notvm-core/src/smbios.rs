@@ -423,6 +423,26 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
     body.extend_from_slice(&u64::to_le_bytes(0x8_0000_0000 + p.ram_bytes - 1));
     t.add(19, &body, &[]);
 
+    if p.seed.is_some() {
+        // Type 22: the battery the ACPI battery reports (the profile's, or the ThinkPad's 57 Wh), as a laptop's
+        // firmware describes it. Without it a laptop has a battery in ACPI and none in SMBIOS.
+        let (maker, mwh) = match p.laptop {
+            Some(l) => (l.battery.manufacturer, l.battery.design_mwh),
+            None => ("LGC", 57000),
+        };
+        let mut body = vec![1, 2, 0, 3, 4, 0x06]; // location, maker, date (see below), serial, name, Li-ion
+        body.extend_from_slice(&u16le((mwh / 10).min(0xffff) as u16)); // design capacity, in units of 10 mWh
+        body.extend_from_slice(&u16le(11520)); // design voltage
+        body.push(5); // SBDS version
+        body.push(0xff); // maximum error: unknown
+        body.extend_from_slice(&u16le(0x3647)); // SBDS serial number
+        body.extend_from_slice(&u16le((43 << 9) | (6 << 5) | 11)); // SBDS manufacture date: 11 June 2023
+        body.push(6); // SBDS chemistry
+        body.push(10); // design capacity multiplier: units of 10 mWh
+        body.extend_from_slice(&u32le(0));
+        t.add(22, &body, &["Front", maker, "3647", "02DL029", "03.01", "LION"]);
+    }
+
     // Type 127: end of table.
     t.add(127, &[], &[]);
 
@@ -619,5 +639,15 @@ mod tests {
         let mut own = HardwareProfile::default();
         own.personalize(5);
         assert_eq!(types(&own).iter().filter(|t| **t == 7).count(), 3);
+    }
+
+    #[test]
+    fn a_machine_with_an_identity_has_a_battery_in_smbios() {
+        let mut own = HardwareProfile::default();
+        own.personalize(5);
+        let found = parse(&build(&own, 0).1);
+        let battery = found.iter().find(|s| s.0 == 22).expect("type 22");
+        assert_eq!(battery.1[1], "LGC");
+        assert!(!parse(&build(&HardwareProfile::default(), 0).1).iter().any(|s| s.0 == 22));
     }
 }
