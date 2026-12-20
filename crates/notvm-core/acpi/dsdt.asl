@@ -4,6 +4,18 @@
  * a DSDT of their own (in mWh, as a real laptop's battery is; the one every other machine has says mAh): scripts/build-dsdt.sh compiles this file once as it is (dsdt.aml, every machine without a
  * profile) and once per `-D BATTERY_<NAME>`. The values of a profile are the ones in its entry in laptops.rs, which a
  * test checks against the compiled bytes. */
+#ifdef BATTERY_THINKPAD_X1_CARBON_11
+#define BAT_UNIT Zero
+#define BAT_WARN 2850
+#define BAT_LOW 1140
+#define BAT_DESIGN 57000
+#define BAT_FULL 55290
+#define BAT_MV 11520
+#define BAT_SERIAL "3647"
+#define BAT_MODEL "02DL029"
+#define BAT_TYPE "LION"
+#define BAT_MAKER "LGC"
+#endif
 #ifdef BATTERY_SURFACE_LAPTOP_7
 #define BAT_UNIT Zero
 #define BAT_WARN 2700
@@ -36,6 +48,9 @@
 #define BAT_SERIAL "0001"
 #define BAT_TYPE "Li-ion"
 #define BAT_MAKER "DELL"
+#endif
+#ifndef BAT_MODEL
+#define BAT_MODEL "BAT0"
 #endif
 #ifndef BAT_DESIGN
 #define BAT_UNIT One
@@ -120,7 +135,7 @@ DefinitionBlock ("", "DSDT", 2, "LENOVO", "TP-N3H  ", 0x00000001)
             {
                 Return (Package ()
                 {
-                    BAT_UNIT, BAT_DESIGN, BAT_FULL, One, BAT_MV, BAT_WARN, BAT_LOW, 100, 50, "BAT0", BAT_SERIAL, BAT_TYPE, BAT_MAKER
+                    BAT_UNIT, BAT_DESIGN, BAT_FULL, One, BAT_MV, BAT_WARN, BAT_LOW, 100, 50, BAT_MODEL, BAT_SERIAL, BAT_TYPE, BAT_MAKER
                 })
             }
             Method (_BST, 0, Serialized)
