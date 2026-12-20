@@ -233,8 +233,12 @@ holds the driver and its manifest, for the machine's renderer:
 
 ```sh
 ./scripts/build-kosmickrisp.sh
-VK_DRIVER_FILES=$PWD/build/kosmickrisp/icd NOTVM_3D=1 NOTVM_VIRGL_LIBRARY=... ./scripts/run-uefi.sh
+VK_DRIVER_FILES=$PWD/build/kosmickrisp/icd RENDER_SERVER_EXEC_PATH=$PWD/build/virgl/libexec/virgl_render_server \
+  scripts/lab-vm.sh start --vulkan
 ```
+
+(Run it from a checkout's render server, as above: the app's own is signed with the hardened runtime, which refuses a
+driver that nobody signed.)
 
 Leave `VK_DRIVER_FILES` out and the machine uses Homebrew's driver, as before; the app does not carry this one. The
 folder, not the manifest inside it, is what has to be named: the render server's sandbox lets it read that folder.
