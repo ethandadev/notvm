@@ -266,6 +266,14 @@ fn u32le(v: u32) -> [u8; 4] {
     v.to_le_bytes()
 }
 
+/// The `major.minor` in a BIOS version string such as `N3XET52W (1.27 )`.
+fn release_of(version: &str) -> Option<(u8, u8)> {
+    let inner = version.split('(').nth(1)?;
+    let (major, rest) = inner.split_once('.')?;
+    let minor: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    Some((major.trim().parse().ok()?, minor.parse().ok()?))
+}
+
 /// Build the entry point and structure table. `table_addr` is where the table will live in guest memory.
 /// Returns `(entry_point, table)`.
 pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
@@ -278,7 +286,11 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
     b.push(0xff); // ROM size: see extended field
     b.extend_from_slice(&u64::to_le_bytes(0x0000_0000_0800_0990)); // characteristics: PCI, upgradeable, shadow, boot from CD, selectable boot
     b.extend_from_slice(&[0x03, 0x0c]); // ext char bytes: ACPI, USB legacy, UEFI spec
-    b.extend_from_slice(&[1, 50, 1, 50]); // BIOS and EC release
+                                        // BIOS and EC release. A machine with an identity of its own says the release its version string does
+                                        // ("N3XET52W (1.27 )" is 1.27); the ones that have run keep 1.50 as they were.
+    let release = if p.seed.is_some() { release_of(&p.bios_version) } else { None };
+    let (major, minor) = release.unwrap_or((1, 50));
+    b.extend_from_slice(&[major, minor, 1, 50]);
     b.extend_from_slice(&u16le(32)); // extended ROM size 32 MB
     t.add(0, &b, &[&p.bios_vendor, &p.bios_version, &p.bios_date]);
 
@@ -558,5 +570,19 @@ mod tests {
             }
             i = j + 2;
         }
+    }
+
+    #[test]
+    fn the_bios_release_follows_the_version_string_only_with_an_identity() {
+        assert_eq!(release_of("N3XET52W (1.27 )"), Some((1, 27)));
+        assert_eq!(release_of("175.327.235"), None);
+        let release = |p: &HardwareProfile| {
+            let table = build(p, 0).1;
+            [table[0x14], table[0x15]]
+        };
+        assert_eq!(release(&HardwareProfile::default()), [1, 50]);
+        let mut own = HardwareProfile::default();
+        own.personalize(5);
+        assert_eq!(release(&own), [1, 27]);
     }
 }
