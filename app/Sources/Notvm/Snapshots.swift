@@ -67,10 +67,10 @@ struct SnapshotsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
-                TextField("Name", text: $name, prompt: Text(verbatim: suggestion))
+                TextField("Name", text: $name, prompt: Text("Optional name, like \(suggestion)"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 260)
+                    .frame(maxWidth: 320)
                     .onSubmit(take)
                     .help("Leave it empty to use the suggested name.")
                 Spacer()
