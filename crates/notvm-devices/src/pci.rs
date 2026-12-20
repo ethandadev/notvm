@@ -93,6 +93,24 @@ impl PciConfig {
         self.msix = Some(self.add_capability(0x11, &body));
     }
 
+    /// Append a PCI Express capability (version 2, an endpoint) for a link of `speed` (1 to 4: 2.5 to 16 GT/s) and
+    /// `width` lanes, which is what `lspci -vv` shows as `LnkCap` and `LnkSta`. Every register is read-only here: the
+    /// link is as fast as it says, always.
+    pub fn add_pcie_endpoint(&mut self, speed: u8, width: u8) {
+        let link = speed as u32 | (width as u32) << 4 | 0b11 << 10; // speed, width, ASPM L0s and L1
+        let mut body = vec![0u8; 0x3a];
+        let mut put = |at: usize, v: &[u8]| body[at - 2..at - 2 + v.len()].copy_from_slice(v);
+        put(2, &0x0002u16.to_le_bytes()); // version 2, endpoint
+        put(4, &0x0000_8001u32.to_le_bytes()); // device capabilities: 256-byte payload, role-based error reporting
+        put(8, &0x2010u16.to_le_bytes()); // device control
+        put(0xc, &link.to_le_bytes());
+        put(0x12, &(speed as u16 | (width as u16) << 4).to_le_bytes()); // link status: up at full speed
+        put(0x24, &0x0000_0012u32.to_le_bytes()); // device capabilities 2: completion timeout ranges, ARI-less
+        put(0x2c, &((1u32 << speed) - 2).to_le_bytes()); // link capabilities 2: the speeds up to this one
+        put(0x32, &(speed as u16).to_le_bytes()); // link status 2
+        self.add_capability(0x10, &body);
+    }
+
     /// Whether the driver has turned MSI-X on, and whether it has masked the whole function.
     pub fn msix_state(&self) -> msix::State {
         let control = self.msix.map_or(0, |at| self.data[at + 3]);
@@ -406,6 +424,19 @@ mod tests {
         c.write(second + 2, 2, 0xffff);
         assert_eq!(c.read(second + 2, 2), 0xc00f);
         assert!(c.msix_state().enabled && c.msix_state().masked);
+    }
+
+    #[test]
+    fn a_pcie_capability_reports_the_link() {
+        let mut c = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
+        c.add_pcie_endpoint(3, 4);
+        let at = c.read(0x34, 1) as usize;
+        assert_eq!(c.read(at, 1), 0x10);
+        assert_eq!(c.read(at + 2, 2), 2);
+        assert_eq!(c.read(at + 0x0c, 4) & 0xff, 0x43); // 8 GT/s, x4
+        assert_eq!(c.read(at + 0x12, 2), 0x43);
+        c.write(at + 0x12, 2, 0xffff);
+        assert_eq!(c.read(at + 0x12, 2), 0x43, "read-only");
     }
 
     #[test]
