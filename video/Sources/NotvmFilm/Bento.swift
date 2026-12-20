@@ -20,7 +20,7 @@ enum Bento {
     (cell(2, 0), resume),
     (cell(0, 0, 2), systems),
     (cell(4, 1), reads),
-    (cell(5, 1), disk),
+    (cell(5, 1), palette),
     (cell(4, 2, 2), immersive),
     (cell(2, 3), rust),
     (cell(3, 3, 3), free),
@@ -85,11 +85,14 @@ enum Bento {
     c.laptop(state)
   }
 
-  /// The app's welcome, as it first opens.
+  /// The app's All Machines page, as it is today.
   static func app(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
-    let w = r.width - 40, h = w * Art.welcome.size.height / Art.welcome.size.width
-    c.image(Art.welcome.tex, CGRect(x: r.minX + 20, y: r.minY + 20, width: w, height: h), radius: 22)
-    label(c, "A real Mac app.", r, r.maxY - 26, size: 36, .white)
+    let w = r.width - 40
+    let h = r.height - 96
+    let full = w * Art.overview.size.height / Art.overview.size.width
+    c.image(Art.overview.tex, CGRect(x: r.minX + 20, y: r.minY + 20, width: w, height: h), radius: 22,
+            crop: CGRect(x: 0, y: 0, width: 1, height: h / full))
+    label(c, "A real Mac app.", r, r.maxY - 28, size: 36, .white)
   }
 
   static func systems(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
@@ -122,9 +125,9 @@ enum Bento {
     label(c, "one at a time", r, r.maxY - 36, size: 30)
   }
 
-  static func disk(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
-    big(c, "8.2", 112, CGPoint(x: r.midX, y: r.midY - 34))
-    label(c, "GB/s from disk", r, r.maxY - 46, size: 32)
+  static func palette(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
+    big(c, "⌘K", 112, CGPoint(x: r.midX, y: r.midY - 34))
+    label(c, "Command palette", r, r.maxY - 46, size: 30)
   }
 
   static func immersive(_ c: Canvas, _ r: CGRect, _ u: Double, _ ft: Double) {
@@ -156,6 +159,6 @@ enum Bento {
       c.image(Art.linux.tex, q, radius: 12)
       c.rect(q, radius: 12, .solid(.white.alpha(0.35)), ring: 1.5)
     }
-    label(c, "Snapshots and clones", r, r.maxY - 30, size: 36, .white)
+    label(c, "Snapshots and a timeline", r, r.maxY - 30, size: 34, .white)
   }
 }
