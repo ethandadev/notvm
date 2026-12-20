@@ -66,6 +66,9 @@ struct MachineView: View {
     /// A click on the Name field still gives it focus.
     private enum Focus { case page }
     @FocusState private var focus: Focus?
+    /// The tab whose page has had the keyboard and let go of it. The page is a place for the keyboard to start and not a
+    /// stop of the Tab key, so it stops being focusable once the keyboard has moved on to a field.
+    @State private var pageLeft: MachineTab?
     /// What the console view shows after "Clear View": the end of what was there, so that only what follows is shown.
     @State private var clearedTail = ""
     @State private var followsConsole = true
@@ -120,10 +123,11 @@ struct MachineView: View {
                 }
             }
             .formStyle(.grouped)
-            .focusable()
+            .focusable(pageLeft != tab)
             .focusEffectDisabled()
             .focused($focus, equals: .page)
             .defaultFocus($focus, .page)
+            .onChange(of: focus) { old, new in if old == .page, new != .page { pageLeft = tab } }
             // Each section is a view of its own, so that one rises in as the other leaves.
             .id(tab)
             .transition(.rise)
