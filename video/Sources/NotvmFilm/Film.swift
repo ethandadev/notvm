@@ -22,6 +22,8 @@ enum At {
   static let keys = [23.0, 23.25, 23.5], press = 23.75, immersive = 24.0, zoomFrom = 24.12, full = 24.5, cmdTab = 24.75
   // the app
   static let app = 25.5
+  // what else it does
+  static let palette = 28.5, timeline = 31.0, suspend = 33.5
   // speed
   static let reads = 28.0, disk = 29.0, writes = 30.0, slower = 31.0, purpose = 31.5, safe = 32.0
   // made
