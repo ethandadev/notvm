@@ -453,6 +453,20 @@ if have dmidecode; then
   fi
 fi
 
+# ----------------------------------------------------------------------------------- SMBIOS agrees with itself
+if have dmidecode; then
+  dd_=$($SUDO dmidecode -t 0 -t 17 2>/dev/null)
+  bad=""
+  ver=$(printf '%s\n' "$dd_" | sed -n 's/^[[:space:]]*Version: .*(\([0-9]*\.[0-9]*\)[ )].*/\1/p' | head -1)
+  rev=$(printf '%s\n' "$dd_" | sed -n 's/^[[:space:]]*BIOS Revision: //p' | head -1)
+  [ -n "$ver" ] && [ -n "$rev" ] && [ "$ver" != "$rev" ] && bad="$bad BIOS version string says $ver, BIOS Revision says $rev;"
+  mt=$(printf '%s\n' "$dd_" | sed -n 's/^[[:space:]]*Type: //p' | grep -E 'DDR|LPDDR' | head -1)
+  ff=$(printf '%s\n' "$dd_" | sed -n 's/^[[:space:]]*Form Factor: //p' | head -1)
+  case "$mt/$ff" in LPDDR*/*DIMM*) bad="$bad memory is $mt in a $ff (LPDDR is soldered);" ;; esac
+  [ -z "$bad" ] && check smbios-agree PASS "SMBIOS records agree with each other" "BIOS ${ver:-?}/${rev:-?}; memory ${mt:-?} $ff" ||
+    check smbios-agree FAIL "SMBIOS records agree with each other" "$bad"
+fi
+
 # --------------------------------------------------------------------------------------------------------------- timing
 # Reading a PCI config register through sysfs makes the kernel do an MMIO read of the PCIe config window (ECAM), which
 # a virtual machine has to trap and handle in the hypervisor, and costs a physical machine a PCIe round trip. The same
