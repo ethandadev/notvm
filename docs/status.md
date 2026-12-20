@@ -25,8 +25,9 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 
 ## Stage C: KDE Plasma and fast GPU
 - [x] virtio-gpu 2D (`--gpu`): KDE Plasma 6.8 (Wayland) logs in and runs, rendered by the guest's CPU
-- [x] 3D (`NOTVM_3D=1`, or "3D acceleration" in the app): OpenGL ES 3.0 (compatibility 2.1) through virglrenderer; KWin
-  reports `virgl (Apple M3 Max)`. Experimental and off by default, for Linux
+- [x] 3D (`NOTVM_3D=1`, or "3D acceleration" in the app): OpenGL 4.1 (core and compatibility; it was ES 3.0 and compatibility 2.1 before 0.9.0) through virglrenderer; KWin
+  reports `virgl (Apple M3 Max)` on a machine that existed before 1.0.0, and a laptop's graphics name on a new one
+  ([stealth.md](stealth.md#stealth-with-3d)). Experimental and off by default, for Linux
 - [x] Vulkan 1.4 for Linux through Mesa's Venus and KosmicKrisp: blob resources, a sandboxed render server, carried in the app
   (`NOTVM_VULKAN=1`, "Vulkan" in the app). Experimental; not yet tried on a Mac that never had Homebrew ([vulkan-plan.md](vulkan-plan.md))
 - [x] Measured with real programs in the lab VM (December 16, [benchmarks.md](benchmarks.md)): glmark2 505 (llvmpipe) against

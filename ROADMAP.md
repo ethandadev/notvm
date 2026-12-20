@@ -1,7 +1,8 @@
 # Roadmap
 
 What is wanted, beyond what the [README](README.md) says works today. Ticked items are done; "partly" means usable but
-not finished. What has been built, stage by stage, is in [docs/ROADMAP.md](docs/ROADMAP.md).
+not finished. What has been built, stage by stage, is in [docs/status.md](docs/status.md); where the two differ in detail,
+the status page is the one to check, as it is kept to what a test or a run showed.
 
 ## To do first: graphics that are good, not experimental
 
@@ -68,7 +69,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 ## Graphics and display
 
-- [ ] 3D acceleration: guest OpenGL and Vulkan drawn by the Mac's GPU (partly: Linux only, OpenGL ES 3.0 and Vulkan 1.4)
+- [ ] 3D acceleration: guest OpenGL and Vulkan drawn by the Mac's GPU (partly: Linux only, OpenGL 4.1 and Vulkan 1.4)
 - [ ] Metal renderer for the VM window
 - [ ] Dynamic resolution: the guest screen resizes with the window (partly: Linux with `--gpu`)
 - [ ] Retina support: sharp text with proper scaling (partly: Linux; the guest is told the display's density)
@@ -77,7 +78,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] High refresh rate: 120 Hz on ProMotion screens (partly: Linux with `--gpu` is told the screen's rate; not yet
   watched in a window)
 - [ ] Screen recording (partly: `notvm ctl <disk> record` writes an MP4, with the guest's sound if `--sound`, headless
-  too; tested with made-up pictures and sound; the picture on a running guest, not the sound; not in the app)
+  too; tested with made-up pictures and sound; the picture on a running guest, not the sound; also from a machine's header in the app, which has not been tried by hand)
 
 ## Input
 
@@ -251,7 +252,7 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] A lid animation on suspend and resume (not with Reduce Motion)
 - [ ] Send a machine to another Mac: suspend, copy over the network, resume
 - [x] Boot a machine at a chosen date and time: `--clock <RFC 3339 date>` (`--clock-run running|frozen`) sets the hardware clock, which the firmware reads too, moves the SMBIOS firmware date before it and lasts through a suspend; `--block-ntp` drops what the guest sends time servers, and notvm warns without it (web servers' `Date` can still tell it). Not yet tried in a guest
-- [ ] ARM laptop profiles (Surface Laptop 7, ThinkPad T14s Gen 6, XPS 13 9345), in progress
+- [ ] ARM laptop profiles (Surface Laptop 7, ThinkPad T14s Gen 6, XPS 13 9345): partly. The SMBIOS and ACPI names, the battery and memory, and the Oryon MIDR are done and were tried in Linux ([docs/stealth.md](docs/stealth.md#arm-laptop-profiles)); the PCI, USB and audio IDs stay Intel's, and Windows is untried
 - [x] `notvm scorecard`: the usual virtualization detectors run inside a Linux machine over ssh (`--ssh user@host:port`, or a running machine's disk with `--user`, which asks it to forward a port), as a Markdown or `--json` PASS/FAIL/INFO table with the evidence of each. First results, failures included, for the default machine, `--stealth`, `--stealth --gpu` and the three Arm laptop profiles are in [docs/scorecard.md](docs/scorecard.md)
 - [ ] Scorecard gaps: Windows guests (pafish and al-khaser are run by hand, nothing automated), a machine without ssh (serial only), a run with each laptop profile's own core count, and the raw counter and processor feature registers, which a shell cannot read
 - [x] Group commit for flushed writes (one barrier for many flushes, acknowledged only after it): NVMe flushes and forced-unit-access writes that arrive while a barrier runs share the next one, for raw, `.ndisk` and encrypted disks (notvm has no virtio-blk); see [command-line.md](docs/command-line.md#flushes)

@@ -189,6 +189,6 @@ that you look through and attach yourself; nothing is sent for you. Then
 - [Building from source](docs/developing.md)
 - [Command line](docs/command-line.md)
 - [How it works](docs/architecture.md)
-- [Roadmap](ROADMAP.md) and [contributing](CONTRIBUTING.md)
+- [Roadmap](ROADMAP.md), [status](docs/status.md) and [contributing](CONTRIBUTING.md)
 
 MIT licence. Third-party notices are in [NOTICE.md](NOTICE.md).
