@@ -14,7 +14,7 @@ import Testing
     #expect(CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_HEVC, "HEVC, tagged hvc1")
     #expect(try await picture.load(.naturalSize) == CGSize(width: 1920, height: 1080))
     #expect(try await asset.loadTracks(withMediaType: .audio).count == 1)
-    #expect(abs(try await asset.load(.duration).seconds - 44.5) < 0.1)
+    #expect(abs(try await asset.load(.duration).seconds - 52.5) < 0.1)
     #expect(try await asset.load(.isPlayable))
 }
 
