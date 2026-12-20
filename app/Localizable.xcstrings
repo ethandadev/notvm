@@ -614,9 +614,6 @@
     "Command key acts as Control" : {
 
     },
-    "Command palette" : {
-
-    },
     "Confine the machine’s process (macOS sandbox)" : {
 
     },
@@ -629,9 +626,6 @@
     "Connected" : {
 
     },
-    "Connected to" : {
-
-    },
     "Console" : {
 
     },
@@ -642,9 +636,6 @@
 
     },
     "Control" : {
-
-    },
-    "Copies a picture of the screen to the clipboard" : {
 
     },
     "Copy All" : {
@@ -662,7 +653,13 @@
     "Copy Version Information" : {
 
     },
+    "Copy a picture of the screen" : {
+
+    },
     "Copy and share" : {
+
+    },
+    "Copy inside the machine (Command acts as Control)" : {
 
     },
     "Copy ssh Command" : {
@@ -675,9 +672,6 @@
 
     },
     "Copy the disk’s path" : {
-
-    },
-    "Copy, in the machine (Command acts as Control)" : {
 
     },
     "Copying %@…" : {
@@ -751,6 +745,9 @@
 
     },
     "Create" : {
+
+    },
+    "Create a new machine" : {
 
     },
     "Create downloads it first, then opens the installer in the machine’s window, where you answer its questions." : {
@@ -963,6 +960,9 @@
     "Enter Immersive Mode. %@ brings the Mac back." : {
 
     },
+    "Enter or leave full screen" : {
+
+    },
     "Enter or leave immersive mode" : {
 
     },
@@ -1080,9 +1080,6 @@
     "From the model" : {
 
     },
-    "Full screen, and back" : {
-
-    },
     "GPU" : {
 
     },
@@ -1151,6 +1148,9 @@
 
     },
     "Go to %@" : {
+
+    },
+    "Go to a part of a machine’s page" : {
 
     },
     "Graphite" : {
@@ -1329,9 +1329,6 @@
 
     },
     "Its disk file is missing: %@. Move the file back, or remove this machine." : {
-
-    },
-    "Its system’s" : {
 
     },
     "Its window was out of sight for %lld minutes." : {
@@ -1580,6 +1577,9 @@
     "Making the report. Reading the Mac’s log can take half a minute." : {
 
     },
+    "Match the system" : {
+
+    },
     "Memory" : {
 
     },
@@ -1700,7 +1700,7 @@
     "Not checked yet" : {
 
     },
-    "Not connected" : {
+    "Not connected to Wi-Fi" : {
 
     },
     "Not done" : {
@@ -1709,13 +1709,13 @@
     "Notes" : {
 
     },
-    "Nothing Yet" : {
-
-    },
     "Nothing here changes what is inside the machine." : {
 
     },
     "Nothing is taken out of the picture of the screen." : {
+
+    },
+    "Nothing yet" : {
 
     },
     "OK" : {
@@ -1781,6 +1781,9 @@
     "Open ssh in Terminal" : {
 
     },
+    "Open the command palette" : {
+
+    },
     "Opening %@…" : {
 
     },
@@ -1788,6 +1791,9 @@
 
     },
     "Option" : {
+
+    },
+    "Optional name, like %@" : {
 
     },
     "Optional. Forwards a port of this Mac to the machine, so that you can sign in from Terminal." : {
@@ -1976,7 +1982,7 @@
     "Rename graphics card" : {
 
     },
-    "Rename the machine" : {
+    "Rename the selected machine" : {
 
     },
     "Replacing notvm in %@ would need an administrator’s password, which notvm does not ask for. The release page has the latest version." : {
@@ -2149,9 +2155,6 @@
     "Send Control-Alt-Delete" : {
 
     },
-    "Sends Control-Alt-Delete" : {
-
-    },
     "Serial console (what the system inside printed)" : {
 
     },
@@ -2306,13 +2309,13 @@
     "Shut down %@" : {
 
     },
+    "Shut down the machine" : {
+
+    },
     "Shut down the machine to delete snapshots." : {
 
     },
     "Shut down the machine to take, restore or delete snapshots." : {
-
-    },
-    "Shut the machine down" : {
 
     },
     "Shut the machine down first." : {
@@ -2396,7 +2399,7 @@
     "Start or resume the machine" : {
 
     },
-    "Start or resume the machine selected in the sidebar" : {
+    "Start or resume the selected machine" : {
 
     },
     "Start the machine and follow its installer. This ticks once its disk holds a system." : {
@@ -2737,9 +2740,6 @@
     "The one the window is on" : {
 
     },
-    "The parts of a machine’s page" : {
-
-    },
     "The process that runs the machine can then open only the files the machine was given, so a machine that gets out of its virtual hardware still finds none of yours. Turn it off only for a machine that does not work with it on; dropping a file on the window needs it off." : {
 
     },
@@ -2851,6 +2851,9 @@
     "Trackpad as a touchpad (gestures; captures the pointer)" : {
 
     },
+    "Troubleshooting" : {
+
+    },
     "Try Again" : {
 
     },
@@ -2881,10 +2884,10 @@
     "Type into the serial console" : {
 
     },
-    "Type the clipboard into the machine" : {
+    "Type the Mac’s clipboard into the machine" : {
 
     },
-    "Types the Mac’s clipboard into the machine" : {
+    "Type the clipboard into the machine" : {
 
     },
     "USB device" : {
@@ -2950,10 +2953,13 @@
     "Uses this Mac’s connection, shown as Ethernet. Wi-Fi and Bluetooth are the Mac’s to manage." : {
 
     },
+    "Vendor and product ID, like 1050:0407" : {
+
+    },
     "Versions and facts about this Mac are always included. Your home folder, names, this Mac’s serial number, real network addresses, Wi-Fi names and email addresses are taken out. Nothing is sent." : {
 
     },
-    "View Cleared" : {
+    "View cleared" : {
 
     },
     "Virtual graphics card (needed for a desktop)" : {
@@ -3031,6 +3037,9 @@
     "Wi-Fi is off. Turn it on above to see networks." : {
 
     },
+    "Wi-Fi: %@" : {
+
+    },
     "Windows" : {
 
     },
@@ -3095,6 +3104,9 @@
 
     },
     "a system you choose" : {
+
+    },
+    "development build" : {
 
     },
     "macOS" : {
@@ -3198,9 +3210,6 @@
 
     },
     "up to %@" : {
-
-    },
-    "vendor:product, as 1050:0407" : {
 
     },
     "you are." : {
