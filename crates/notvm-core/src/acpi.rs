@@ -261,7 +261,7 @@ pub fn tables(cpus: u32, tpm: bool) -> Vec<Vec<u8>> {
 /// header and its battery in the DSDT. A machine with no laptop gets exactly what [`tables`] makes.
 pub fn tables_for(cpus: u32, tpm: bool, profile: &crate::smbios::HardwareProfile) -> Vec<Vec<u8>> {
     let mut all = tables(cpus, tpm);
-    if profile.laptop.is_none() && profile.seed.is_some() {
+    if profile.laptop.is_none() && profile.has_own_hardware() {
         for t in &mut all {
             if t.starts_with(b"DSDT") {
                 *t = finish(DSDT_OWN_AML.to_vec());
@@ -503,6 +503,7 @@ mod tests {
         assert_eq!(dsdt(&plain), finish(DSDT_AML.to_vec()));
         let mut own = plain.clone();
         own.personalize(9);
+        own.set_hardware(crate::hardware::V1_0);
         let own_dsdt = dsdt(&own);
         assert_eq!(&own_dsdt[10..16], &dsdt(&plain)[10..16], "the same OEM ID");
         assert_eq!(own_dsdt.iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0);

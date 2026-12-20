@@ -47,6 +47,8 @@ pub struct HardwareProfile {
     pub laptop: Option<&'static crate::laptops::Laptop>,
     /// What `personalize` was given, for what a profile draws afterwards.
     pub(crate) seed: Option<u64>,
+    /// The hardware revision (see [`crate::hardware`]): what changed since v0.9.0 is shown only from the next one.
+    pub hardware: u32,
 }
 
 impl Default for HardwareProfile {
@@ -89,6 +91,7 @@ impl Default for HardwareProfile {
             chassis_height: 1,
             laptop: None,
             seed: None,
+            hardware: crate::hardware::V0_9,
         }
     }
 }
@@ -112,19 +115,37 @@ impl HardwareProfile {
         let own = draw.next().to_le_bytes();
         // TP-Link's, as the USB adapter says it is.
         self.nic_mac = [0x50, 0xc7, 0xbf, own[0], own[1], own[2]];
-        // A current thin-and-light laptop's memory is LPDDR5 soldered next to the processor ("row of chips"), not
-        // LPDDR4 in a SODIMM, which no laptop has; and its processor is not in a socket ("none").
-        self.memory_type = 0x23;
-        self.memory_form = 0x0b;
-        self.memory_mhz = 6400;
-        self.memory_mv = 1050;
-        self.cpu_upgrade = 0x06;
+    }
+
+    /// Show the hardware of this revision (see [`crate::hardware`]). Call it after [`HardwareProfile::personalize`]
+    /// and before a laptop is applied. Revision [`crate::hardware::V0_9`], which a profile starts with, is what
+    /// v0.9.0 showed to the byte.
+    pub fn set_hardware(&mut self, revision: u32) {
+        self.hardware = revision;
+        if self.has_own_hardware() {
+            // A current thin-and-light laptop's memory is LPDDR5 soldered next to the processor ("row of chips"), not
+            // LPDDR4 in a SODIMM, which no laptop has; and its processor is not in a socket ("none").
+            self.memory_type = 0x23;
+            self.memory_form = 0x0b;
+            self.memory_mhz = 6400;
+            self.memory_mv = 1050;
+            self.cpu_upgrade = 0x06;
+        }
+    }
+
+    /// Whether the machine has an identity of its own and the hardware revision that describes it as a laptop: the
+    /// SMBIOS caches, battery and boot status, the BIOS release, the battery in ACPI and the graphics' names.
+    pub fn has_own_hardware(&self) -> bool {
+        self.seed.is_some() && self.hardware >= crate::hardware::V1_0
     }
 
     /// What the machine's graphics are called, as a laptop of this kind's own driver names them: what the guest's
     /// OpenGL says its renderer is. Without one the host's own name (an Apple GPU's) is let through, as it always
     /// was for a machine that has run.
     pub fn gpu_renderer(&self) -> Option<&'static str> {
+        if self.hardware < crate::hardware::V1_0 {
+            return None;
+        }
         match self.laptop {
             Some(l) if l.cpu_version.contains("X1E") => Some("Adreno X1-85"),
             Some(_) => Some("Adreno X1-45"),
@@ -137,6 +158,7 @@ impl HardwareProfile {
     /// Intel's for the display function the ThinkPad lists (8086:a7a1), Qualcomm's for the Arm laptops. None where
     /// [`HardwareProfile::gpu_renderer`] is.
     pub fn gpu_pci_id(&self) -> Option<&'static str> {
+        self.gpu_renderer()?;
         match self.laptop {
             Some(_) => Some("5143:43052c01"),
             None if self.seed.is_some() => Some("8086:a7a1"),
@@ -311,7 +333,7 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
     b.extend_from_slice(&[0x03, 0x0c]); // ext char bytes: ACPI, USB legacy, UEFI spec
                                         // BIOS and EC release. A machine with an identity of its own says the release its version string does
                                         // ("N3XET52W (1.27 )" is 1.27); the ones that have run keep 1.50 as they were.
-    let release = if p.seed.is_some() { release_of(&p.bios_version) } else { None };
+    let release = if p.has_own_hardware() { release_of(&p.bios_version) } else { None };
     let (major, minor) = release.unwrap_or((1, 50));
     b.extend_from_slice(&[major, minor, 1, 50]);
     b.extend_from_slice(&u16le(32)); // extended ROM size 32 MB
@@ -349,7 +371,7 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
 
     // Type 7: the caches (the sizes topology.rs tells the guest), for a machine with an identity of its own. Every
     // laptop's firmware lists them and Type 4 points at them.
-    let (l1, l2) = if p.seed.is_some() {
+    let (l1, l2) = if p.has_own_hardware() {
         use crate::topology::{L1D, L1I, L2};
         let mut cache = |name: &str, level: u16, c: &crate::topology::Cache, kind: u8, assoc: u8| {
             let kb = c.size >> 10;
@@ -446,7 +468,7 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
     body.extend_from_slice(&u64::to_le_bytes(0x8_0000_0000 + p.ram_bytes - 1));
     t.add(19, &body, &[]);
 
-    if p.seed.is_some() {
+    if p.has_own_hardware() {
         // Type 22: the battery the ACPI battery reports (the profile's, or the ThinkPad's 57 Wh), as a laptop's
         // firmware describes it. Without it a laptop has a battery in ACPI and none in SMBIOS.
         let (maker, mwh) = match p.laptop {
@@ -466,7 +488,7 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
         t.add(22, &body, &["Front", maker, "3647", "02DL029", "03.01", "LION"]);
     }
 
-    if p.seed.is_some() {
+    if p.has_own_hardware() {
         // Type 32: the boot status, "no errors detected", which every firmware reports.
         t.add(32, &[0, 0, 0, 0, 0, 0, 0], &[]);
     }
@@ -657,6 +679,7 @@ mod tests {
         assert_eq!(release(&HardwareProfile::default()), [1, 50]);
         let mut own = HardwareProfile::default();
         own.personalize(5);
+        own.set_hardware(crate::hardware::V1_0);
         assert_eq!(release(&own), [1, 27]);
     }
 
@@ -666,6 +689,7 @@ mod tests {
         assert!(!types(&HardwareProfile::default()).contains(&7));
         let mut own = HardwareProfile::default();
         own.personalize(5);
+        own.set_hardware(crate::hardware::V1_0);
         assert_eq!(types(&own).iter().filter(|t| **t == 7).count(), 3);
     }
 
@@ -673,6 +697,7 @@ mod tests {
     fn a_machine_with_an_identity_has_a_battery_in_smbios() {
         let mut own = HardwareProfile::default();
         own.personalize(5);
+        own.set_hardware(crate::hardware::V1_0);
         let found = parse(&build(&own, 0).1);
         let battery = found.iter().find(|s| s.0 == 22).expect("type 22");
         assert_eq!(battery.1[1], "LGC");
@@ -685,6 +710,7 @@ mod tests {
         let mut p = HardwareProfile::default();
         assert_eq!(p.gpu_renderer(), None);
         p.personalize(5);
+        p.set_hardware(crate::hardware::V1_0);
         assert!(p.gpu_renderer().unwrap().contains("Intel"));
     }
 }

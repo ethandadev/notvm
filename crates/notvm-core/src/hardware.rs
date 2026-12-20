@@ -1,0 +1,16 @@
+//! The hardware revision of a machine: which generation of virtual hardware a guest is shown.
+//!
+//! A guest ties itself to its hardware (Windows' activation, its drivers), so a machine that exists keeps what it was
+//! given. Everything a guest can see that was changed after v0.9.0 depends on the machine's revision, kept beside its
+//! disk in `<disk>.identity` (a line `hardware 2`). A machine without the line, and one without a file, has
+//! [`V0_9`]: exactly what v0.9.0 showed.
+
+/// What v0.9.0 and every earlier version showed, and what a machine with no revision stored has.
+pub const V0_9: u32 = 1;
+/// What a machine made by this version is shown: the PCI Express capabilities, the NVMe 1.3 identity and Samsung's
+/// NQN, and, for a machine with an identity of its own, the laptop's SMBIOS types, battery, memory and graphics names.
+pub const V1_0: u32 = 2;
+/// The newest revision this version knows.
+pub const CURRENT: u32 = V1_0;
+
+const _: () = assert!(V0_9 < V1_0 && V0_9 >= 1 && CURRENT == V1_0);
