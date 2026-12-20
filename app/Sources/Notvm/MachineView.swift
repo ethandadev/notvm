@@ -343,7 +343,7 @@ struct MachineView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Disk behaviour")
+                Text("Disk behavior")
             } footer: {
                 if machine.disposable != true {
                     Text("Off, everything done in the machine is kept on its disk.")

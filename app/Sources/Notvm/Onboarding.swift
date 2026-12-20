@@ -887,7 +887,7 @@ extension OnboardingView {
             String(localized: "Any ARM64 Linux installer (.iso) works. You choose it in the next window.")
         case (.windows, _):
             String(localized: """
-                Bring an ARM64 Windows 11 image (.iso) and a licence of your own. The machine has what Windows 11 \
+                Bring an ARM64 Windows 11 image (.iso) and a license of your own. The machine has what Windows 11 \
                 checks for.
                 """)
         case (.macos, .newestMac):

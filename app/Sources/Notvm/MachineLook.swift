@@ -86,7 +86,7 @@ struct LookPicker: View {
     @Binding var machine: Machine
 
     var body: some View {
-        LabeledContent("Colour") {
+        LabeledContent("Color") {
             HStack(spacing: 6) {
                 swatch(nil)
                 ForEach(MachineLook.accents) { swatch($0) }
@@ -119,7 +119,7 @@ struct LookPicker: View {
             .overlay { if chosen && accent == nil { Circle().strokeBorder(Color.primary, lineWidth: 2) } }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(accent.map { Text($0.label) } ?? Text("No colour"))
+        .accessibilityLabel(accent.map { Text($0.label) } ?? Text("No color"))
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }

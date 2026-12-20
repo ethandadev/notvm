@@ -60,7 +60,7 @@ struct InstallersView: View {
                         Label {
                             VStack(alignment: .leading) {
                                 Text("Windows 11 (ARM64)")
-                                Text("Microsoft hands this out itself, so you download it in your browser. You need a licence of your own.")
+                                Text("Microsoft hands this out itself, so you download it in your browser. You need a license of your own.")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         } icon: {
