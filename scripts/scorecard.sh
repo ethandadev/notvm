@@ -521,6 +521,22 @@ if have lsusb; then
     check usb-desc FAIL "no virtual-machine strings in USB descriptors (lsusb -v)" "$ud"
 fi
 
+# --------------------------------------------------------------------------------------- a laptop's own hardware
+cf=$(ls -d /sys/devices/system/cpu/cpu0/cpufreq 2>/dev/null)
+[ -n "$cf" ] && check cpufreq PASS "the processors have frequency scaling (cpufreq)" "$cf" ||
+  check cpufreq FAIL "the processors have frequency scaling (cpufreq)" "no /sys/devices/system/cpu/cpu0/cpufreq; lscpu shows no CPU max MHz"
+have_hw=""
+ls /sys/class/backlight/* >/dev/null 2>&1 && have_hw="$have_hw backlight"
+for n in /sys/class/net/*/wireless; do [ -e "$n" ] && have_hw="$have_hw wifi" && break; done
+ls /sys/class/bluetooth/* >/dev/null 2>&1 && have_hw="$have_hw bluetooth"
+ls /dev/video* >/dev/null 2>&1 && have_hw="$have_hw camera"
+[ -s /proc/asound/cards ] && grep -qv 'no soundcards' /proc/asound/cards && have_hw="$have_hw audio"
+if [ -n "$laptop" ] && [ -z "$have_hw" ]; then
+  check laptop-hw FAIL "a laptop has a screen backlight, Wi-Fi, Bluetooth, a camera or sound" "chassis type $chassis claims a laptop and none of the five is there"
+else
+  check laptop-hw INFO "a laptop has a screen backlight, Wi-Fi, Bluetooth, a camera or sound" "present:${have_hw:- none}; chassis ${chassis:-unknown}"
+fi
+
 # --------------------------------------------------------------------------------------------------------------- timing
 # Reading a PCI config register through sysfs makes the kernel do an MMIO read of the PCIe config window (ECAM), which
 # a virtual machine has to trap and handle in the hypervisor, and costs a physical machine a PCIe round trip. The same
