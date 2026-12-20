@@ -147,8 +147,13 @@ struct CommandPalette: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .contentShape(.rect)
-                            .background(place == chosen ? Color.accentColor.opacity(0.18) : .clear,
+                            .background(place == chosen ? Color.accentColor.opacity(0.30) : .clear,
                                         in: .rect(cornerRadius: 10))
+                            .overlay {
+                                if place == chosen {
+                                    RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1)
+                                }
+                            }
                         }
                         .buttonStyle(.plain)
                         .onContinuousHover { _ in
@@ -160,9 +165,18 @@ struct CommandPalette: View {
                     }
                 }
                 .padding(8)
+                // Room to scroll the last row clear of the fade.
+                .padding(.bottom, 14)
+            }
+            // The list fades out at its bottom edge rather than being cut off.
+            .mask(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                }
             }
             // As tall as what it lists, up to nine rows or so.
-            .frame(height: min(CGFloat(shown.count) * 36 + 16, 340))
+            .frame(height: min(CGFloat(shown.count) * 36 + 30, 340))
             .onChange(of: chosen) { _, place in
                 if shown.indices.contains(place) { scroll.scrollTo(shown[place].id) }
             }
@@ -254,6 +268,8 @@ struct CommandPalette: View {
                  _ run: @escaping @MainActor () -> Void) {
             commands.append(Command(id: verb, title: title, symbol: symbol, shortcut: shortcut, run: run))
         }
+        // Going to a machine is what the palette is most used for, so those come before the actions.
+        commands = commands.filter { $0.id.hasPrefix("open ") } + commands.filter { !$0.id.hasPrefix("open ") }
         app("new", String(localized: "New Machine…"), "plus") { library.creating = true }
         app("add", String(localized: "Use an Existing Disk…"), "externaldrive.badge.plus") { library.adding = true }
         app("all", String(localized: "All Machines"), "square.grid.2x2") { library.page = .overview }
