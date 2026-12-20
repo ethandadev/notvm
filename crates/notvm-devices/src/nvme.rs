@@ -1,4 +1,4 @@
-//! NVMe 1.3 controller backed by a disk image (see `image`).
+//! NVMe 1.3 controller (1.4 for a machine with the hardware of v0.9.0) backed by a disk image (see `image`).
 //!
 //! Single namespace, 512-byte LBAs, PRP transfers, admin + I/O queues, legacy INTx interrupts.
 use crate::group_commit::GroupCommit;
@@ -488,6 +488,8 @@ pub struct Nvme {
     sqs: [Sq; MAX_QUEUES],
     /// Room for the data of a command carried out by the processor.
     scratch: Vec<u8>,
+    /// The hardware revision shown (`notvm_core::hardware`).
+    hardware: u32,
 }
 
 impl Drop for Nvme {
@@ -499,6 +501,26 @@ impl Drop for Nvme {
 }
 
 impl Nvme {
+    /// Show the hardware of this revision (`notvm_core::hardware`). From [`notvm_core::hardware::V1_0`] the drive is a
+    /// PCIe 3.0 x4 endpoint that says NVMe 1.3, lists the optional admin commands a 970 EVO Plus does and has
+    /// Samsung's subsystem NQN. Before it, it is exactly what v0.9.0 was: no PCI Express capability, NVMe 1.4, no
+    /// optional admin commands and the generic NQN.
+    pub fn set_hardware(&mut self, revision: u32) {
+        if revision >= notvm_core::hardware::V1_0 && self.hardware < notvm_core::hardware::V1_0 {
+            self.cfg.add_pcie_endpoint(3, 4);
+        }
+        self.hardware = revision;
+    }
+
+    /// The version identify and the VS register report.
+    fn version(&self) -> u32 {
+        if self.hardware >= notvm_core::hardware::V1_0 {
+            0x0001_0300 // NVMe 1.3, the 970 EVO Plus's
+        } else {
+            0x0001_0400
+        }
+    }
+
     /// `nominal_bytes` is the capacity reported to the guest. It may exceed the backing file: the file stays sparse,
     /// unwritten blocks read as zeros and writes extend it.
     pub fn new(
@@ -517,7 +539,6 @@ impl Nvme {
         let mut cfg = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
         cfg.add_bar64(0, 0x4000);
         cfg.add_msix(MAX_QUEUES as u16, 0, MSIX_TABLE as u32, MSIX_PENDING as u32);
-        cfg.add_pcie_endpoint(3, 4); // a 970 EVO Plus is a PCIe 3.0 x4 drive
         let comp = Comp {
             cqs: [Cq::default(); MAX_QUEUES],
             intms: 0,
@@ -552,6 +573,7 @@ impl Nvme {
             acq: 0,
             sqs: [Sq::default(); MAX_QUEUES],
             scratch: Vec::new(),
+            hardware: notvm_core::hardware::V0_9,
         })
     }
 
@@ -765,8 +787,11 @@ impl Nvme {
         d[73..76].copy_from_slice(&[0x38, 0x25, 0x00]); // Samsung's number with the IEEE
         d[77] = MDTS;
         d[78..80].copy_from_slice(&1u16.to_le_bytes()); // controller id
-        d[80..84].copy_from_slice(&0x0001_0300u32.to_le_bytes()); // NVMe 1.3, the 970 EVO Plus's
-        d[256..258].copy_from_slice(&0x0017u16.to_le_bytes()); // OACS: security, format, firmware, self-test, as the 970 EVO Plus says
+        d[80..84].copy_from_slice(&self.version().to_le_bytes());
+        if self.hardware >= notvm_core::hardware::V1_0 {
+            // OACS: security, format, firmware, self-test, as the 970 EVO Plus says.
+            d[256..258].copy_from_slice(&0x0017u16.to_le_bytes());
+        }
         d[259] = 3; // AERL
         d[262] = 63; // ELPE
         d[263] = 0; // NPSS
@@ -775,7 +800,11 @@ impl Nvme {
         d[516..520].copy_from_slice(&1u32.to_le_bytes()); // NN
         d[520] = 1 << 2; // ONCS: dataset management
         d[525] = 1; // VWC: there is a volatile write cache, so the guest flushes
-        let nqn = subsystem_nqn(&self.model, &self.serial);
+        let nqn = if self.hardware >= notvm_core::hardware::V1_0 {
+            subsystem_nqn(&self.model, &self.serial)
+        } else {
+            format!("nqn.2014-08.org.nvmexpress:uuid:{}", self.serial)
+        };
         let nqn = nqn.as_bytes();
         d[768..768 + nqn.len()].copy_from_slice(nqn);
         d
@@ -832,7 +861,7 @@ impl PciFunction for Nvme {
             | 1 << 37; // CSS: NVM command set
         let (reg, base): (u64, u64) = match off {
             0x00..=0x07 => (cap, 0x00),
-            0x08..=0x0b => (0x0001_0300, 0x08), // the version identify reports
+            0x08..=0x0b => (self.version() as u64, 0x08), // the version identify reports
             0x0c..=0x13 => (self.shared.comp.lock().unwrap().intms as u64, off & !3),
             0x14..=0x17 => (self.cc as u64, 0x14),
             0x1c..=0x1f => (self.csts as u64, 0x1c),
@@ -1789,5 +1818,84 @@ mod tests {
             }
         }
         std::fs::remove_file(&path).unwrap();
+    }
+}
+
+/// What the drive shows per hardware revision (`notvm_core::hardware`): `tests/fixtures/nvme_v0_9.txt` was made by
+/// running this on a checkout of the v0.9.0 tag (the `set_hardware` line left out), `nvme_v1_0.txt` is what a machine
+/// made now is shown. `NOTVM_DUMP_HARDWARE=1 cargo test -p notvm-devices revision -- --nocapture` makes the lines.
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Two 64-bit FNV hashes and the length.
+    fn digest(bytes: &[u8]) -> String {
+        let (mut a, mut b) = (0xcbf2_9ce4_8422_2325u64, 0x8422_2325_cbf2_9ce4u64);
+        for &byte in bytes {
+            a = (a ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            b = b.wrapping_mul(0x0000_0100_0000_01b3) ^ u64::from(byte);
+        }
+        format!("{} {a:016x}{b:016x}", bytes.len())
+    }
+
+    fn lines(hardware: u32) -> String {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-revision-{}-{hardware}", std::process::id()));
+        let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let (model, serial) = ("Samsung SSD 970 EVO Plus 500GB", "S4EVNM0R603821J");
+        let mut n = Nvme::new(ram, disk, 40, |_, _| (), model, serial, 500_107_862_016).unwrap();
+        n.set_hardware(hardware);
+        let mut out = String::new();
+        let config: Vec<u8> = (0..256).map(|at| n.config().read(at, 1) as u8).collect();
+        out += &format!("nvme config {}\n", hex(&config));
+        let registers: Vec<u8> =
+            (0..0x40).step_by(4).flat_map(|at| (n.bar_read(0, at, 4) as u32).to_le_bytes()).collect();
+        out += &format!("nvme registers {}\n", hex(&registers));
+        out += &format!("nvme identify-controller {}\n", digest(&n.identify_ctrl()));
+        out += &format!("nvme identify-namespace {}\n", digest(&n.identify_ns()));
+        let ctrl = n.identify_ctrl();
+        out += &format!("nvme version {} oacs {}\n", hex(&ctrl[80..84]), hex(&ctrl[256..258]));
+        out += &format!("nvme nqn {}\n", String::from_utf8_lossy(&ctrl[768..1024]).trim_end_matches('\0'));
+        out
+    }
+
+    fn check(hardware: u32, fixture: &str) {
+        let made = lines(hardware);
+        if std::env::var_os("NOTVM_DUMP_HARDWARE").is_some() {
+            made.lines().for_each(|line| println!("fixture {line}"));
+        }
+        assert_eq!(made, fixture, "revision {hardware}");
+    }
+
+    #[test]
+    fn a_drive_without_a_revision_is_what_v0_9_0_was() {
+        check(notvm_core::hardware::V0_9, include_str!("../tests/fixtures/nvme_v0_9.txt"));
+    }
+
+    #[test]
+    fn a_drive_of_the_current_revision_has_the_new_identity_and_link() {
+        check(notvm_core::hardware::V1_0, include_str!("../tests/fixtures/nvme_v1_0.txt"));
+    }
+
+    #[test]
+    fn the_revision_is_the_default_and_can_be_set_once_more_without_a_second_capability() {
+        let (old, new) = (lines(notvm_core::hardware::V0_9), lines(notvm_core::hardware::V1_0));
+        assert_ne!(old, new);
+        let path = std::env::temp_dir().join(format!("notvm-nvme-revision-twice-{}", std::process::id()));
+        let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let mut n =
+            Nvme::new(ram, disk, 40, |_, _| (), "Samsung SSD 970 EVO Plus 500GB", "S4EVNM0R603821J", 1 << 30).unwrap();
+        n.set_hardware(notvm_core::hardware::V1_0);
+        let once: Vec<u8> = (0..256).map(|at| n.config().read(at, 1) as u8).collect();
+        n.set_hardware(notvm_core::hardware::V1_0);
+        let twice: Vec<u8> = (0..256).map(|at| n.config().read(at, 1) as u8).collect();
+        assert_eq!(once, twice);
     }
 }

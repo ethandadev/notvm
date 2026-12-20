@@ -1184,6 +1184,8 @@ impl XhciInput {
 pub struct Xhci {
     cfg: PciConfig,
     inner: Arc<Mutex<Inner>>,
+    /// Whether the PCI Express capability has been added (see [`Xhci::set_hardware`]).
+    pcie: bool,
 }
 
 impl Xhci {
@@ -1191,13 +1193,21 @@ impl Xhci {
         Self::with_irq(ram, Box::new(move |level| Gic::set_spi(intid, level)))
     }
 
+    /// Show the hardware of this revision (`notvm_core::hardware`): from [`notvm_core::hardware::V1_0`] the controller
+    /// is a PCIe 3.0 x1 endpoint, as an Intel PCH's are, and before it has no PCI Express capability, as v0.9.0 had.
+    pub fn set_hardware(&mut self, revision: u32) {
+        if revision >= notvm_core::hardware::V1_0 && !self.pcie {
+            self.cfg.add_pcie_endpoint(3, 1);
+            self.pcie = true;
+        }
+    }
+
     pub fn with_irq(ram: Arc<GuestRam>, irq: Box<dyn Fn(bool) + Send>) -> (Xhci, XhciInput) {
         let mut cfg = PciConfig::new(0x8086, 0x1e31, 0x0c0330, 0x8086, 0x7270, 1);
         cfg.add_bar64(0, 0x10000);
-        cfg.add_pcie_endpoint(3, 1); // a PCIe 3.0 x1 controller, as an Intel PCH's are
         let inner = Arc::new(Mutex::new(Inner::new(ram, irq)));
         inner.lock().unwrap().me = Arc::downgrade(&inner);
-        (Xhci { cfg, inner: inner.clone() }, XhciInput(inner))
+        (Xhci { cfg, inner: inner.clone(), pcie: false }, XhciInput(inner))
     }
 }
 
@@ -2244,5 +2254,41 @@ mod tests {
         let taken = (0..USB2_PORTS as u64).map(|i| input.plug(Arc::new(Drive(100 + i)))).filter(Result::is_ok).count();
         assert_eq!(taken, USB2_PORTS - 2);
         assert!(input.plug(Arc::new(Drive(200))).unwrap_err().contains("free"));
+    }
+}
+
+/// What the controller shows per hardware revision (`notvm_core::hardware`); see `nvme.rs` for how the fixtures were
+/// made.
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+
+    fn lines(hardware: u32) -> String {
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let (mut x, _input) = Xhci::with_irq(ram, Box::new(|_| {}));
+        x.set_hardware(hardware);
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let config: Vec<u8> = (0..256).map(|at| x.config().read(at, 1) as u8).collect();
+        let registers: Vec<u8> =
+            (0..0x40).step_by(4).flat_map(|at| (x.bar_read(0, at, 4) as u32).to_le_bytes()).collect();
+        format!("xhci config {}\nxhci registers {}\n", hex(&config), hex(&registers))
+    }
+
+    fn check(hardware: u32, fixture: &str) {
+        let made = lines(hardware);
+        if std::env::var_os("NOTVM_DUMP_HARDWARE").is_some() {
+            made.lines().for_each(|line| println!("fixture {line}"));
+        }
+        assert_eq!(made, fixture, "revision {hardware}");
+    }
+
+    #[test]
+    fn a_controller_without_a_revision_is_what_v0_9_0_was() {
+        check(notvm_core::hardware::V0_9, include_str!("../../tests/fixtures/xhci_v0_9.txt"));
+    }
+
+    #[test]
+    fn a_controller_of_the_current_revision_is_a_pcie_endpoint() {
+        check(notvm_core::hardware::V1_0, include_str!("../../tests/fixtures/xhci_v1_0.txt"));
     }
 }
