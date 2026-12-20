@@ -112,6 +112,42 @@ private func silence() throws -> URL {
         #expect(player.rate == 0, "the film played on after its window closed")
     }
 
+    @Test func theFilmStartsWhenTheWelcomeAppearsAndEscapeClosesIt() async throws {
+        let film = try silence()
+        defer { try? FileManager.default.removeItem(at: film) }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("film-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        setenv("NOTVM_LIBRARY", scratch.path, 1)
+        let suite = "notvm-film-\(UUID().uuidString)"
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+                                     with: NSNumber(value: true), with: "AXEnhancedUserInterface")
+        let hosting = NSHostingView(rootView: OnboardingView(film: film)
+            .environment(Library())
+            .defaultAppStorage(store))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 540), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer { window.contentView = NSView() }
+        hosting.layoutSubtreeIfNeeded()
+        try await settle()
+
+        let shown = try #require(players(in: hosting).first, "the film did not start by itself")
+        let player = try #require(shown.player)
+        // Under Reduce Motion it waits on its first frame instead.
+        let playing = FilmScreening.playsByItself(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        #expect((player.rate == 1) == playing)
+
+        try type("\u{1b}", code: 53, in: window)
+        try await settle()
+        #expect(players(in: hosting).isEmpty, "Escape did not close the film")
+        #expect(player.currentItem == nil)
+        #expect(!store.bool(forKey: Settings.onboarded), "Escape closed the welcome too")
+        #expect(press("Watch the Film", in: hosting), "the welcome is not under the film")
+    }
+
     @Test func escapeClosesTheFilmAndNotTheWelcome() async throws {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("film-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
