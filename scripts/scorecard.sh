@@ -478,6 +478,19 @@ if [ -d /sys/firmware/efi ]; then
   fi
 fi
 
+# --------------------------------------------------------------------------------------------- NVMe identify data
+if have nvme && [ -e /dev/nvme0 ]; then
+  idc=$($SUDO nvme id-ctrl /dev/nvme0 2>/dev/null)
+  f_() { printf '%s\n' "$idc" | sed -n "s/^$1 *: *//p" | head -1 | sed 's/ *$//'; }
+  mn=$(f_ mn); oacs=$(f_ oacs); npss=$(f_ npss); nqn=$(f_ subnqn)
+  bad=""
+  case "$mn" in Samsung*) case "$nqn" in nqn.1994-11.com.samsung*) ;; *) bad="$bad subsystem NQN '$nqn' is not Samsung's;" ;; esac ;; esac
+  printf '%s' "$nqn" | grep -qiE "$VM_WORDS" && bad="$bad NQN names a virtual maker;"
+  [ "${oacs:-0}" = 0 ] && [ "${npss:-0}" = 0 ] && bad="$bad oacs=0 and npss=0 (a real drive reports admin commands and power states);"
+  [ -z "$bad" ] && check nvme-id PASS "NVMe identify data looks like the drive it names" "$mn oacs=$oacs npss=$npss $nqn" ||
+    check nvme-id FAIL "NVMe identify data looks like the drive it names" "$mn:$bad"
+fi
+
 # --------------------------------------------------------------------------------------------------------------- timing
 # Reading a PCI config register through sysfs makes the kernel do an MMIO read of the PCIe config window (ECAM), which
 # a virtual machine has to trap and handle in the hypervisor, and costs a physical machine a PCIe round trip. The same
