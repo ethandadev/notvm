@@ -34,3 +34,9 @@ import Testing
     #expect(points.map(\.y) == [0.5, 1])
     #expect(SparklineData.points([], capacity: 5).isEmpty)
 }
+
+@Test func theLineIsSpokenAsTheNewestShareOfEach() {
+    #expect(SparklineData.spoken(cpu: [0.1, 0.5], memory: [0.9, 0.25]) == "Processor 50 percent, memory 25 percent")
+    #expect(SparklineData.spoken(cpu: [3], memory: [-1]) == "Processor 100 percent, memory 0 percent")
+    #expect(SparklineData.spoken(cpu: [], memory: []).isEmpty)
+}

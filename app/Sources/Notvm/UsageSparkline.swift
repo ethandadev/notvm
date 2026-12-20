@@ -22,6 +22,13 @@ enum SparklineData {
         }
     }
 
+    /// What the line says in words, from the newest sample of each: the share of the processors, and of the memory.
+    static func spoken(cpu: [Double], memory: [Double]) -> String {
+        guard let cores = cpu.last, let held = memory.last else { return "" }
+        let percent = { (share: Double) in Int((clamp(share) * 100).rounded()) }
+        return String(localized: "Processor \(percent(cores)) percent, memory \(percent(held)) percent")
+    }
+
     private static func clamp(_ value: Double) -> Double { min(1, max(0, value.isFinite ? value : 0)) }
 }
 
@@ -42,6 +49,7 @@ struct UsageSparkline: View {
             .frame(width: 64, height: 18)
             .accessibilityElement()
             .accessibilityLabel("Processor and memory use, last half minute")
+            .accessibilityValue(SparklineData.spoken(cpu: shares.cpu, memory: shares.memory))
             .help("Processor use, with memory beneath it, over the last half minute")
         }
     }
