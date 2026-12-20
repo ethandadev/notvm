@@ -764,7 +764,8 @@ impl Nvme {
         d[73..76].copy_from_slice(&[0x38, 0x25, 0x00]); // Samsung's number with the IEEE
         d[77] = MDTS;
         d[78..80].copy_from_slice(&1u16.to_le_bytes()); // controller id
-        d[80..84].copy_from_slice(&0x0001_0400u32.to_le_bytes()); // NVMe 1.4
+        d[80..84].copy_from_slice(&0x0001_0300u32.to_le_bytes()); // NVMe 1.3, the 970 EVO Plus's
+        d[256..258].copy_from_slice(&0x0017u16.to_le_bytes()); // OACS: security, format, firmware, self-test, as the 970 EVO Plus says
         d[259] = 3; // AERL
         d[262] = 63; // ELPE
         d[263] = 0; // NPSS
