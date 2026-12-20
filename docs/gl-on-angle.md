@@ -116,4 +116,5 @@ MESA_LOADER_DRIVER_OVERRIDE=zink MESA_GL_VERSION_OVERRIDE=4.3 MESA_GLSL_VERSION_
 2. Don't build virgl on ANGLE. Look at it again only if KosmicKrisp gets geometry shaders, and then compare it with Zink.
 3. Follow KosmicKrisp upstream for `geometryShader`, `VK_EXT_custom_border_color` and `fillModeNonSolid`. Each of these
    helps DXVK ([directx-on-linux.md](directx-on-linux.md)) and Zink at once.
-4. Avoid Wireframe and X-ray in Blender on Zink. Geometry shaders in KosmicKrisp would fix them.
+4. In Blender on Zink, turn off "Outline Selected" before using Solid X-ray. KosmicKrisp mapping or emulating
+   adjacency topologies (or geometry shaders) would fix it.
