@@ -514,6 +514,13 @@ if have lspci; then
     check pcie-cap FAIL "NVMe, USB, display and audio controllers have a PCI Express capability" "$(printf '%s' "$noexp" | tr '\n' '|')"
 fi
 
+# ---------------------------------------------------------------------------------------- USB descriptor strings
+if have lsusb; then
+  ud=$($SUDO lsusb -v 2>/dev/null | grep -E 'iManufacturer|iProduct|iSerial' | grep -iE 'qemu|virtual|vmware|vbox|innotek|bochs|virtio|notvm|hvf')
+  [ -z "$ud" ] && check usb-desc PASS "no virtual-machine strings in USB descriptors (lsusb -v)" "none" ||
+    check usb-desc FAIL "no virtual-machine strings in USB descriptors (lsusb -v)" "$ud"
+fi
+
 # --------------------------------------------------------------------------------------------------------------- timing
 # Reading a PCI config register through sysfs makes the kernel do an MMIO read of the PCIe config window (ECAM), which
 # a virtual machine has to trap and handle in the hypervisor, and costs a physical machine a PCIe round trip. The same
