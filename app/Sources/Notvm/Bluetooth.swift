@@ -1,3 +1,4 @@
+import CoreBluetooth
 import IOBluetooth
 import Observation
 import SwiftUI
@@ -16,6 +17,8 @@ final class Bluetooth {
     }
 
     private(set) var on = false
+    /// macOS has been told, in Privacy settings, that notvm may not use Bluetooth. It then lists no device.
+    private(set) var refused = false
     private(set) var devices: [Device] = []
     private(set) var busy: Set<String> = []
     var problem: String?
@@ -24,15 +27,19 @@ final class Bluetooth {
     @ObservationIgnored var stillLife = false
 
     /// Show these, for a picture of the app.
-    func pose(on: Bool, devices: [(name: String, symbol: String, connected: Bool)], busy: Set<String> = []) {
+    func pose(on: Bool, devices: [(name: String, symbol: String, connected: Bool)], busy: Set<String> = [],
+              refused: Bool = false) {
         stillLife = true
         self.on = on
+        self.refused = refused
         self.devices = devices.map { Device(id: $0.name, name: $0.name, symbol: $0.symbol, connected: $0.connected, handle: nil) }
         self.busy = busy
     }
 
     func refresh() {
         guard !stillLife else { return }
+        // Asking for the state only reads it: the question to the user is put by the first use of Bluetooth.
+        refused = CBManager.authorization == .denied || CBManager.authorization == .restricted
         on = IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateON
         let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
         devices = paired.map { device in
@@ -94,6 +101,15 @@ struct BluetoothView: View {
                     + "Pair new ones in System Settings.")
                     .foregroundStyle(.secondary)
             }
+            if bluetooth.refused {
+                Section {
+                    Label("macOS doesn’t let notvm use Bluetooth, so no paired devices are listed. Turn notvm on in Privacy & Security, Bluetooth.",
+                          systemImage: "exclamationmark.triangle.fill")
+                    Button("Open Bluetooth Privacy Settings") {
+                        open("x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth")
+                    }
+                }
+            }
             if let problem = bluetooth.problem {
                 Section {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
@@ -101,7 +117,7 @@ struct BluetoothView: View {
                 }
             }
             Section("Paired devices") {
-                if bluetooth.devices.isEmpty {
+                if bluetooth.devices.isEmpty, !bluetooth.refused {
                     Text(bluetooth.on ? "No paired devices. Pair one in System Settings."
                          : "Bluetooth is off. Turn it on in System Settings to use paired devices.")
                         .foregroundStyle(.secondary)

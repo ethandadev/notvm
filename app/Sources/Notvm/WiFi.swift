@@ -181,8 +181,14 @@ struct WiFiView: View {
             }
             if !wifi.namesAllowed, wifi.available {
                 Section {
-                    Label("notvm can show network names once macOS lets it see where the Mac is.", systemImage: "location.slash")
-                    Button("Show network names") { wifi.askForNames() }
+                    if wifi.canAsk {
+                        Label("notvm can show network names once macOS lets it see where the Mac is.", systemImage: "location.slash")
+                        Button("Show network names") { wifi.askForNames() }
+                    } else {
+                        Label("Location is off for notvm, and macOS shows network names only to apps that may see where the Mac is. Turn notvm on in Privacy & Security, Location Services.",
+                              systemImage: "location.slash")
+                        Button("Open Location Settings") { wifi.askForNames() }
+                    }
                 }
             }
             // Without leave to see the names there is nothing to list, and the section above says why.
