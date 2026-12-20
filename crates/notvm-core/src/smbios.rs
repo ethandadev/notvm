@@ -324,6 +324,30 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
     body.push(4); // SKU string
     t.add(3, &body, &[&p.system_manufacturer, "None", &p.chassis_serial, "Not Available"][..]);
 
+    // Type 7: the caches (the sizes topology.rs tells the guest), for a machine with an identity of its own. Every
+    // laptop's firmware lists them and Type 4 points at them.
+    let (l1, l2) = if p.seed.is_some() {
+        use crate::topology::{L1D, L1I, L2};
+        let mut cache = |name: &str, level: u16, c: &crate::topology::Cache, kind: u8, assoc: u8| {
+            let kb = c.size >> 10;
+            let mut body = vec![1];
+            body.extend_from_slice(&u16le(0x0180 | (level - 1))); // enabled, write back, internal
+            body.extend_from_slice(&u16le(kb as u16)); // maximum size, then installed size
+            body.extend_from_slice(&u16le(kb as u16));
+            body.extend_from_slice(&u16le(0x0002)); // supported SRAM type: unknown
+            body.extend_from_slice(&u16le(0x0002)); // current SRAM type: unknown
+            body.extend_from_slice(&[0, if level == 2 { 5 } else { 3 }, kind, assoc]); // speed, ECC, type, ways
+            body.extend_from_slice(&u32le(kb));
+            body.extend_from_slice(&u32le(kb));
+            t.add(7, &body, &[name])
+        };
+        let l1 = cache("L1 Data Cache", 1, &L1D, 4, 7);
+        cache("L1 Instruction Cache", 1, &L1I, 3, 2);
+        (l1, cache("L2 Cache", 2, &L2, 5, 8))
+    } else {
+        (0xffff, 0xffff)
+    };
+
     // Type 4: processor.
     let mut body = vec![1, 0x03, 0xfe]; // socket, central processor, family: see family 2
     body.push(2); // manufacturer
@@ -335,7 +359,9 @@ pub fn build(p: &HardwareProfile, table_addr: u64) -> (Vec<u8>, Vec<u8>) {
     body.extend_from_slice(&u16le(p.cpu_max_mhz));
     body.push(0x41); // status: populated, enabled
     body.push(p.cpu_upgrade); // upgrade: 0x2b (a socket) unless a profile says none
-    body.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff]); // cache handles unused
+    body.extend_from_slice(&u16le(l1)); // cache handles: L1, L2 and none for L3 (0xffff when there are none)
+    body.extend_from_slice(&u16le(l2));
+    body.extend_from_slice(&u16le(0xffff));
     body.push(0); // serial
     body.push(0); // asset
     body.push(0); // part
@@ -584,5 +610,14 @@ mod tests {
         let mut own = HardwareProfile::default();
         own.personalize(5);
         assert_eq!(release(&own), [1, 27]);
+    }
+
+    #[test]
+    fn a_machine_with_an_identity_lists_its_caches_and_the_processor_points_at_them() {
+        let types = |p: &HardwareProfile| parse(&build(p, 0).1).iter().map(|s| s.0).collect::<Vec<_>>();
+        assert!(!types(&HardwareProfile::default()).contains(&7));
+        let mut own = HardwareProfile::default();
+        own.personalize(5);
+        assert_eq!(types(&own).iter().filter(|t| **t == 7).count(), 3);
     }
 }
