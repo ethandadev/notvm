@@ -25,14 +25,14 @@ enum At {
   // what else it does
   static let palette = 28.5, timeline = 31.0, suspend = 33.5
   // speed
-  static let reads = 28.0, disk = 29.0, writes = 30.0, slower = 31.0, purpose = 31.5, safe = 32.0
+  static let reads = 36.0, disk = 37.0, writes = 38.0, slower = 39.0, purpose = 39.5, safe = 40.0
   // made
-  static let scratch = 33.5, words = [33.5, 33.75, 34.0], rust = 34.5, free = 35.0, openSource = 35.5
+  static let scratch = 41.5, words = [41.5, 41.75, 42.0], rust = 42.5, free = 43.0, openSource = 43.5
   // everything
-  static let bento = 36.0, tileStep = 0.125, bentoSweep = 38.0, riser = 39.0, collapse = 39.5
+  static let bento = 44.0, tileStep = 0.125, bentoSweep = 46.0, riser = 47.0, collapse = 47.5
   // end
-  static let end = 40.0, wordmark = 40.5, brew = 41.0, brewFrom = 41.08, brewTo = 42.1, url = 42.25, iconSweep = 43.0
-  static let finishTime = 44.5
+  static let end = 48.0, wordmark = 48.5, brew = 49.0, brewFrom = 49.08, brewTo = 50.1, url = 50.25, iconSweep = 51.0
+  static let finishTime = 52.5
 }
 
 enum Film {
@@ -41,7 +41,7 @@ enum Film {
   /// Hard cuts. Motion blur never reaches across one.
   static let cuts: [Double] = [0, At.isWord, At.not, At.aLaptop, At.drop, At.linux, At.windows, At.silicon, At.inside]
     + Array(At.names.dropFirst()) + [At.custom, At.command, At.none, At.close, At.resume, At.goAhead, At.breakIt, At.powerOff,
-      At.broke, At.powerOff2, At.goBack, At.boot, At.clone, At.keys[0], At.immersive, At.app, At.reads, At.disk, At.writes, At.slower, At.purpose, At.safe,
+      At.broke, At.powerOff2, At.goBack, At.boot, At.clone, At.keys[0], At.immersive, At.app, At.palette, At.timeline, At.suspend, At.reads, At.disk, At.writes, At.slower, At.purpose, At.safe,
       At.scratch, At.rust, At.free, At.openSource, At.bento, At.end, 1000]
 
   /// What is held on screen, each with a slow push-in of 1.00 to 1.03 from its first frame to its
@@ -49,7 +49,7 @@ enum Film {
   static let holds: [(Double, Double)] = {
     let edges: [Double] = [0, At.isWord, At.not, At.aLaptop, At.drop, At.linux, At.windows, At.silicon, At.inside, At.custom,
                            At.command, At.none, At.close, At.resume, At.goAhead, At.powerOff, At.clone, At.keys[0], At.immersive,
-                           At.app, At.reads, At.disk, At.writes, At.slower, At.purpose, At.safe, At.scratch, At.rust, At.free,
+                           At.app, At.palette, At.timeline, At.suspend, At.reads, At.disk, At.writes, At.slower, At.purpose, At.safe, At.scratch, At.rust, At.free,
                            At.openSource, At.bento, At.end, At.finishTime]
     return zip(edges, edges.dropFirst()).map { ($0, $1) }
   }()
@@ -78,7 +78,10 @@ enum Film {
     case ..<At.goAhead: Lid.draw(c, t, ft)
     case ..<At.keys[0]: Snapshots.draw(c, t, ft)
     case ..<At.app: Immersive.draw(c, t, ft)
-    case ..<At.reads: AppShot.draw(c, t, ft)
+    case ..<At.palette: AppShot.draw(c, t, ft)
+    case ..<At.timeline: Features.palette(c, t)
+    case ..<At.suspend: Features.timeline(c, t)
+    case ..<At.reads: Features.suspend(c, t)
     case ..<At.scratch: Speed.draw(c, t, ft)
     case ..<At.bento: Made.draw(c, t, ft)
     case ..<At.end: Bento.draw(c, t, ft)
