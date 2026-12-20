@@ -59,13 +59,86 @@ The scores are lower than the table above because it used 4 vCPUs; the two colum
 by 10 to 15% between runs, so only the doubling is a finding. vkmark draws through Vulkan, whose frames reach the screen
 as a texture that Xorg samples: the same profile shows 1,075 of the command thread's 2,374 samples there in
 `glTexSubImage2D`, which Apple's driver spends on rearranging the whole 1280x720 picture into its tiled layout on every
-frame (`vrend_resource_read_pages`, patch 0009 of virglrenderer). Taking that away needs a change in the library
-(a linear texture or one that shares the pages), not in notvm, and is not done.
+frame (`vrend_resource_read_pages`, patch 0009 of virglrenderer). That is fixed by patch 0015, below. The vkmark figures
+in this table (128 to 207) were taken with the virtual machine started under `taskpolicy -b`, which runs it on the
+efficiency cores: see the next section for why they are not comparable with the 947 further down.
 
 Not done: replacing the 100 µs poll of the command thread while Vulkan work is out. Waking on the renderer's
 fence instead is not possible with this library on macOS: the per-context fence descriptor
 (`virgl_renderer_context_get_poll_fd`) exists only with `VIRGL_RENDERER_THREAD_SYNC`, which virglrenderer drops without
 `eventfd`.
+
+## Not copying Vulkan's pictures into OpenGL textures (20 December 2026)
+
+**Why 205 and 947 differ.** The 205 (and the 128 to 207 above) is the same machine as 947, started under
+`taskpolicy -b`, which the project asks of every benchmark so that the Mac stays quiet: at normal priority the same
+library, binary and disk give 905 to 913 with 2 vCPUs. At `taskpolicy -b` they give 201 to 205. So the old figure was
+never a regression of 947; it was the same code on the efficiency cores. Both columns below are given at both priorities.
+
+**Cause, confirmed.** `sample` of the VM during `vkmark -b cube` (normal priority): the thread that runs the guest's GPU
+commands had 2,250 of its 3,813 samples (59%) in `glTexSubImage2D`, called from `vrend_resource_read_pages`, and the
+top of those stacks is `agxsTwiddleAddressCommon`: Apple's driver re-tiling the frame on the CPU. (At `-b`: 1,432 of
+2,763, 52%.) Each Vulkan frame reaches Xorg as pages of GPU memory that the VMM has mapped, and patch 0009 filled the
+texture Xorg samples from them with a full upload, once for each lot of commands that used the picture.
+
+**What was tried.** A small C program on the same GL context type (Apple M3 Max, OpenGL 4.1 core), 1280x720 BGRA,
+uploading from pages mapped from a Mach memory entry as the VMM does, then drawing from the texture:
+
+| Way to get the pages into a texture | One frame | Notes |
+|---|---|---|
+| `glTexSubImage2D` (what 0009 does) | 0.83 ms | the CPU re-tiles 3.5 MiB |
+| `GL_APPLE_client_storage` and `GL_STORAGE_SHARED_APPLE` | 0.07 ms, but **stale** | the driver snapshots at first use: 1,999 of 2,000 later changes did not show |
+| the same, refreshed with `glTexSubImage2D` before each use | 0.84 ms | the refresh is a copy again |
+| an IOSurface over the pages (`IOSurfaceAddress`), bound with `CGLTexImageIOSurface2D`, copied by the GPU into the texture | **0.12 ms**, always fresh | |
+
+Presenting a full-screen blob straight to the window does not apply: Xorg composites the frame into its own screen
+whatever the program does, so there is no blob to hand over. Uploading only what changed needs a scan of the pages as
+slow as the upload, and the texture is already filled only when a frame is drawn (frames nobody draws cost nothing).
+
+**What patch 0015 does.** When a picture in mapped pages is 4 bytes a pixel BGRA (`B8G8R8A8` or `B8G8R8X8`), it makes an
+IOSurface whose memory is those pages (the surface's base address must equal the pages and its pitch the picture's, or
+it is dropped) and a rectangle texture of that; when the picture is used it copies it into the picture's ordinary
+texture with `glBlitFramebuffer`, so shaders and everything else see the same texture as before. What it needs:
+the pages start on a page boundary (16 KiB here; they do, being a Mach mapping), the row pitch is a multiple of 16 bytes,
+and the pitch times the height, rounded up to a page, fits in the pages. Anything else (other formats, other pitches, a
+conditional-render query active, no IOSurface, or `VREND_PAGES_UPLOAD` set in the environment) uploads as before.
+Synchronisation is unchanged in kind: the copy is queued in the same GPU stream at the same point where the upload was,
+once for each lot of commands; the guest still orders Vulkan's finished frame before the commands that use it. What
+changed is that the pages are read when the GPU runs the copy, a moment after the command thread decodes it, not at
+decode time. A Vulkan program that rewrote the same buffer within that moment would show; the guest's swapchain frees a
+buffer only after a round trip through Xorg, which is far longer, and none was seen (below).
+
+Same lab VM, 2 vCPUs, 4 GiB, 1280x720, `--vulkan`, the same `notvm` binary, the two libraries built from the same source
+(patch 0015 left out for "before"), one boot each, three runs of vkmark in a row, glmark2 and SuperTuxKart once, the Mac
+otherwise idle (load average 2 to 4 before each run; 5 to 6 at the start of the first `-b` run). Medians.
+
+| Test | Priority | Before: patches to 0014 | After: with 0015 | |
+|---|---|---|---|---|
+| vkmark --present-mode mailbox (score) | normal | 913, 907, 905 (**907**) | 1466, 1465, 1465 (**1465**) | 1.62x |
+| vkmark --present-mode mailbox (score) | `taskpolicy -b` | 205, 201, 202 (**202**) | 280, 259, 260 (**260**) | 1.29x |
+| glmark2 -s 1280x720 (score) | normal | 2254 (1 run) | 2259 (1 run) | same |
+| SuperTuxKart, 4 karts, 30 s (average FPS) | normal | 118.4 (1 run) | 118.3 (1 run) | at the cap |
+
+Profile of the command thread during `vkmark -b cube`, normal priority, 5 s: before, 2,250 of 3,813 samples in
+`vrend_resource_read_pages`; after, 73 of 3,703 (the copy), the rest waiting for the GPU (`glClientWaitSync`) or for
+work. The thread is no longer the limit: what is left at `-b` is the guest's two vCPUs on efficiency cores. At normal
+priority vkmark is now at about 0.68 ms a frame. glmark2 and SuperTuxKart draw in OpenGL, whose pictures are not in
+mapped pages, so they are the same within noise, as they should be. (The 1,049 of the section above was taken at `-b`; at normal
+priority glmark2 scores about 2,250.)
+
+Pictures, before and after (guest screenshots, `scripts/lab-vm.sh shot`): the desktop, `vkcube`, `vkmark` (desktop and
+cube scenes), `glxgears` and `glmark2` each look the same with both libraries, with the right colours (teal and grey
+cube, a blue ring, a red, green and blue set of gears) and no swapped channels; `vkcube` resized while running to
+900x700, 320x240, 333x201 (a row pitch that is not a multiple of 16, so uploaded), 1001x601 and 640x480 showed a whole
+new picture each time and no leftover of the old size; two screenshots of a stopped `vkcube` are byte for byte the
+same; eight screenshots in a row of a running one each show a whole cube. Screenshots one second apart cannot show a
+tear that lasts a frame; none was seen, and that is all this shows. With `VREND_PAGES_UPLOAD=1` the new library runs
+vkmark's cube scene at 935 against 1,473 without, which is the old path's speed, so the fallback works.
+
+Not checked: which of the resizes above used the surface and which uploaded (no counter was added); 0 A.D. or
+Blender, which also draw into Vulkan swapchains; a window shown on the Mac (`--window`), where the presenter's own copy
+into the layer's IOSurface runs as well; the `IOSurfaceAddress` property is not documented by Apple, so a later macOS
+may refuse it, in which case the library quietly uploads as before.
 
 ## Against Apple's Virtualization.framework
 

@@ -1,0 +1,253 @@
+vrend: draw pictures from pages without uploading them on macOS
+
+Filling a picture's texture from its pages with glTexSubImage2D makes Apple's driver
+rearrange every pixel on the CPU into the GPU's layout, which for the frames of a
+Vulkan program (the whole screen, each frame) was most of what the command thread did.
+Where the pictures are 4 bytes a pixel in the order the GPU stores them, an IOSurface is
+made over the pages themselves and the GPU copies from it into the picture's texture,
+when the picture is used and once for each lot of commands as before.  The surface is
+only used if it really covers the pages (same address, same row pitch); otherwise, and
+for other formats or with VREND_PAGES_UPLOAD set, the pages are uploaded as before.
+
+diff -ruN a/src/meson.build b/src/meson.build
+--- a/src/meson.build	2026-12-20 18:33:34
++++ b/src/meson.build	2026-12-20 18:34:03
+@@ -195,6 +195,11 @@
+    virgl_depends += [glx_dep]
+ endif
+ 
++if host_machine.system() == 'darwin'
++   virgl_sources += files('vrend/vrend_apple_pages.c')
++   virgl_depends += [dependency('appleframeworks', modules : ['OpenGL', 'IOSurface', 'CoreFoundation'])]
++endif
++
+ if with_venus
+    virgl_sources += venus_sources
+    if host_machine.system() == 'darwin'
+diff -ruN a/src/vrend/vrend_apple_pages.c b/src/vrend/vrend_apple_pages.c
+--- a/src/vrend/vrend_apple_pages.c	1970-01-01 08:00:00
++++ b/src/vrend/vrend_apple_pages.c	2026-12-20 18:34:03
+@@ -0,0 +1,76 @@
++/* Pictures kept in pages the embedder mapped, shown to the GPU without a copy.
++ *
++ * Uploading such a picture with glTexSubImage2D makes the driver rearrange every
++ * pixel into the GPU's tiled layout on the CPU, which for a frame of a Vulkan
++ * program costs more than drawing it.  An IOSurface can be made over the same pages
++ * instead, and the GPU copies from it into the texture the picture is drawn from.
++ * Nothing here is used unless all of it works; the caller then uploads as before.
++ */
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <mach/mach.h>
++#include <CoreFoundation/CoreFoundation.h>
++#include <IOSurface/IOSurface.h>
++#include <OpenGL/OpenGL.h>
++#include <OpenGL/CGLIOSurface.h>
++
++#include "vrend_apple_pages.h"
++
++static void put(CFMutableDictionaryRef dict, CFStringRef key, int64_t value)
++{
++   CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt64Type, &value);
++   CFDictionarySetValue(dict, key, number);
++   CFRelease(number);
++}
++
++void *vrend_apple_pages_surface(const void *pages, uint64_t available,
++                                uint32_t width, uint32_t height, uint32_t stride)
++{
++   const uintptr_t page = vm_page_size;
++   if (!pages || (uintptr_t)pages % page || stride % 16 || !width || !height)
++      return NULL;
++
++   const uint64_t size = (uint64_t)stride * height;
++   const uint64_t whole = (size + page - 1) / page * page;
++   if (whole > available)
++      return NULL;
++
++   CFMutableDictionaryRef dict = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
++                                                           &kCFTypeDictionaryValueCallBacks);
++   if (!dict)
++      return NULL;
++   put(dict, kIOSurfaceWidth, width);
++   put(dict, kIOSurfaceHeight, height);
++   put(dict, kIOSurfaceBytesPerElement, 4);
++   put(dict, kIOSurfaceBytesPerRow, stride);
++   put(dict, kIOSurfaceAllocSize, whole);
++   put(dict, kIOSurfacePixelFormat, 0x42475241); /* 'BGRA' */
++   /* the memory the surface is made of is ours */
++   put(dict, CFSTR("IOSurfaceAddress"), (int64_t)(uintptr_t)pages);
++
++   IOSurfaceRef surface = IOSurfaceCreate(dict);
++   CFRelease(dict);
++   if (!surface)
++      return NULL;
++   /* Only if it really is these pages, as wide as the picture's rows are far apart. */
++   if (IOSurfaceGetBaseAddress(surface) != pages || IOSurfaceGetBytesPerRow(surface) != stride ||
++       IOSurfaceGetWidth(surface) != width || IOSurfaceGetHeight(surface) != height) {
++      CFRelease(surface);
++      return NULL;
++   }
++   return (void *)surface;
++}
++
++bool vrend_apple_pages_bind(void *surface, uint32_t width, uint32_t height)
++{
++   /* GL_TEXTURE_RECTANGLE, GL_RGBA, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV */
++   return CGLTexImageIOSurface2D(CGLGetCurrentContext(), 0x84F5, 0x1908, width, height, 0x80E1, 0x8367,
++                                 (IOSurfaceRef)surface, 0) == kCGLNoError;
++}
++
++void vrend_apple_pages_release(void *surface)
++{
++   if (surface)
++      CFRelease((IOSurfaceRef)surface);
++}
+diff -ruN a/src/vrend/vrend_apple_pages.h b/src/vrend/vrend_apple_pages.h
+--- a/src/vrend/vrend_apple_pages.h	1970-01-01 08:00:00
++++ b/src/vrend/vrend_apple_pages.h	2026-12-20 18:34:03
+@@ -0,0 +1,14 @@
++#ifndef VREND_APPLE_PAGES_H
++#define VREND_APPLE_PAGES_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++/* An IOSurface over `pages` (4 bytes a pixel, BGRA, `stride` bytes a row), or NULL if it cannot be made so. */
++void *vrend_apple_pages_surface(const void *pages, uint64_t available,
++                                uint32_t width, uint32_t height, uint32_t stride);
++/* Make the texture bound to GL_TEXTURE_RECTANGLE the surface, in the current context. */
++bool vrend_apple_pages_bind(void *surface, uint32_t width, uint32_t height);
++void vrend_apple_pages_release(void *surface);
++
++#endif
+diff -ruN a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
+--- a/src/vrend/vrend_renderer.c	2026-12-20 18:33:34
++++ b/src/vrend/vrend_renderer.c	2026-12-20 18:34:03
+@@ -52,6 +52,9 @@
+ #include "vrend_blitter.h"
+ #include "vrend_debug.h"
+ #include "vrend_winsys.h"
++#ifdef __APPLE__
++#include "vrend_apple_pages.h"
++#endif
+ #include "vrend_blitter.h"
+ 
+ #include "virgl_util.h"
+@@ -5255,6 +5258,46 @@
+    pages_epoch++;
+ }
+ 
++#ifdef __APPLE__
++/* Copy a shared picture from the IOSurface over its pages into its texture, on the GPU. False if it was not done. */
++static bool vrend_resource_copy_pages(struct vrend_resource *res)
++{
++   struct vrend_context *ctx = vrend_state.current_ctx;
++   if (!res->pages_rect || !ctx || !ctx->sub || ctx->sub->cond_render_q_id)
++      return false;
++   struct vrend_sub_context *sub = ctx->sub;
++
++   GLint read = 0, draw = 0;
++   glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
++   glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
++   const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
++   const GLboolean discard = glIsEnabled(GL_RASTERIZER_DISCARD);
++
++   glBindFramebuffer(GL_READ_FRAMEBUFFER, sub->blit_fb_ids[0]);
++   glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE, res->pages_rect, 0);
++   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sub->blit_fb_ids[1]);
++   glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, res->gl_id, 0);
++   if (scissor)
++      glDisable(GL_SCISSOR_TEST);
++   if (discard)
++      glDisable(GL_RASTERIZER_DISCARD);
++
++   glBlitFramebuffer(0, 0, res->base.width0, res->base.height0,
++                     0, 0, res->base.width0, res->base.height0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++
++   if (discard)
++      glEnable(GL_RASTERIZER_DISCARD);
++   if (scissor)
++      glEnable(GL_SCISSOR_TEST);
++   glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
++   glBindFramebuffer(GL_READ_FRAMEBUFFER, sub->blit_fb_ids[0]);
++   glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE, 0, 0);
++   glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
++   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
++   return true;
++}
++#endif
++
+ /* Fill a shared picture's texture from its pages, once for each lot of commands. */
+ static void vrend_resource_read_pages(struct vrend_resource *res)
+ {
+@@ -5262,6 +5305,11 @@
+       return;
+    res->pages_read = pages_epoch;
+ 
++#ifdef __APPLE__
++   if (vrend_resource_copy_pages(res))
++      return;
++#endif
++
+    const struct vrend_format_table *format = &tex_conv_table[res->base.format];
+    GLint bound = 0, row_length = 0, alignment = 0, buffer = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+@@ -8977,6 +9025,11 @@
+    if (res->rbo_id) {
+       glDeleteRenderbuffers(1, &res->rbo_id);
+    }
++#ifdef __APPLE__
++   if (res->pages_rect)
++      glDeleteTextures(1, &res->pages_rect);
++   vrend_apple_pages_release(res->pages_surface);
++#endif
+    if (res->pages_release)
+       res->pages_release(res->pages_opaque);
+ 
+@@ -13579,6 +13632,31 @@
+       return NULL;
+    }
+ 
++#ifdef __APPLE__
++   /* With 4 bytes a pixel in the order the GPU's own layout reads, the pages need no upload at all. Set
++    * VREND_PAGES_UPLOAD to draw from a copy as before. */
++   if ((args->format == VIRGL_FORMAT_B8G8R8A8_UNORM || args->format == VIRGL_FORMAT_B8G8R8X8_UNORM) &&
++       !getenv("VREND_PAGES_UPLOAD")) {
++      void *surface = vrend_apple_pages_surface((const uint8_t *)res->pages + offset, res->pages_size - offset,
++                                                width, height, stride);
++      if (surface) {
++         GLint bound = 0;
++         GLuint rect = 0;
++         glGetIntegerv(GL_TEXTURE_BINDING_RECTANGLE, &bound);
++         glGenTextures(1, &rect);
++         glBindTexture(GL_TEXTURE_RECTANGLE, rect);
++         const bool bound_ok = vrend_apple_pages_bind(surface, width, height);
++         glBindTexture(GL_TEXTURE_RECTANGLE, bound);
++         if (bound_ok) {
++            gr->pages_surface = surface;
++            gr->pages_rect = rect;
++         } else {
++            glDeleteTextures(1, &rect);
++            vrend_apple_pages_release(surface);
++         }
++      }
++   }
++#endif
+    gr->pages = (const uint8_t *)res->pages + offset;
+    gr->pages_stride = stride;
+    gr->pages_release = res->pages_release;
+diff -ruN a/src/vrend/vrend_renderer.h b/src/vrend/vrend_renderer.h
+--- a/src/vrend/vrend_renderer.h	2026-12-20 18:33:34
++++ b/src/vrend/vrend_renderer.h	2026-12-20 18:34:03
+@@ -123,6 +123,9 @@
+    uint64_t pages_read;
+    void (*pages_release)(void *opaque);
+    void *pages_opaque;
++   /* The same pages as an IOSurface, and a rectangle texture of that: the GPU copies from there. */
++   void *pages_surface;
++   GLuint pages_rect;
+ };
+ 
+ #define VIRGL_TEXTURE_NEED_SWIZZLE        (1 << 0)
