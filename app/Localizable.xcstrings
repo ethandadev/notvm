@@ -10,6 +10,9 @@
     "%@" : {
 
     },
+    "%@ (experimental)" : {
+
+    },
     "%@ (not connected)" : {
 
     },
@@ -287,6 +290,12 @@
     "A laptop with its screen off" : {
 
     },
+    "A macOS machine hasn’t been tested yet, so installing it may not work." : {
+
+    },
+    "A macOS machine hasn’t been tested yet, so installing it may not work. Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once." : {
+
+    },
     "A macOS machine needs a restore file (.ipsw). Choose one, or pick macOS under Install to download it." : {
 
     },
@@ -308,7 +317,7 @@
     "A machine that throws away its changes cannot be suspended, so these do nothing for this one." : {
 
     },
-    "A notification when the machine has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle." : {
+    "A notification while the machine keeps running, once it has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle." : {
 
     },
     "A notification while you’re using another app." : {
@@ -491,7 +500,7 @@
     "Boot timings and exit counts" : {
 
     },
-    "Bring an ARM64 Windows 11 image (.iso) and a licence of your own. The machine has what Windows 11 checks for." : {
+    "Bring an ARM64 Windows 11 image (.iso) and a license of your own. The machine has what Windows 11 checks for." : {
 
     },
     "Bring the machine’s window to the front" : {
@@ -602,7 +611,7 @@
     "Collect Diagnostics…" : {
 
     },
-    "Colour" : {
+    "Color" : {
 
     },
     "Command" : {
@@ -716,7 +725,7 @@
     "Could not move the disk to the Trash: %@" : {
 
     },
-    "Could not reach GitHub. %@" : {
+    "Could not reach GitHub. %@ Check the internet connection, then try again." : {
 
     },
     "Could not read the list of machines at %@: %@ Changes will not be saved until notvm can read it. Check the file’s permissions, then open notvm again." : {
@@ -843,7 +852,7 @@
     "Disk" : {
 
     },
-    "Disk behaviour" : {
+    "Disk behavior" : {
 
     },
     "Disk model" : {
@@ -895,9 +904,6 @@
 
     },
     "Downloaded file of %@" : {
-
-    },
-    "Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once." : {
 
     },
     "Downloading %@" : {
@@ -1352,7 +1358,7 @@
     "Keep the latest" : {
 
     },
-    "Keeping the Mac awake lets a long job finish. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts." : {
+    "Keeping the Mac awake lets a long job finish. A notification when a machine stops running, whether it shut down or ended, comes only while you are in another app. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts." : {
 
     },
     "Keeps the view at the newest message. Off, it stays where you scrolled to." : {
@@ -1434,6 +1440,9 @@
 
     },
     "List the machine first, here, in All Machines and in the menu bar" : {
+
+    },
+    "Location is off for notvm, and macOS shows network names only to apps that may see where the Mac is. Turn notvm on in Privacy & Security, Location Services." : {
 
     },
     "Look Up" : {
@@ -1595,7 +1604,7 @@
     "Microphone (the machine can hear you)" : {
 
     },
-    "Microsoft hands this out itself, so you download it in your browser. You need a licence of your own." : {
+    "Microsoft hands this out itself, so you download it in your browser. You need a license of your own." : {
 
     },
     "Mint" : {
@@ -1661,7 +1670,10 @@
     "No Windows file yet?" : {
 
     },
-    "No colour" : {
+    "No action or machine matches that. Try fewer or different words." : {
+
+    },
+    "No color" : {
 
     },
     "No filter is perfect, and what the system inside printed can name anything. Look through the report before you share it." : {
@@ -1748,7 +1760,13 @@
     "Open %@" : {
 
     },
+    "Open Bluetooth Privacy Settings" : {
+
+    },
     "Open Bluetooth Settings" : {
+
+    },
+    "Open Location Settings" : {
 
     },
     "Open Microsoft’s Page" : {
@@ -1885,6 +1903,16 @@
     },
     "Processor" : {
 
+    },
+    "Processor %lld percent, memory %lld percent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Processor %1$lld percent, memory %2$lld percent"
+          }
+        }
+      }
     },
     "Processor and memory use, last half minute" : {
 
@@ -2572,10 +2600,10 @@
     "Teal" : {
 
     },
-    "Tell me when a machine stops" : {
+    "Tell me when a machine stops running" : {
 
     },
-    "Tell me when it goes quiet" : {
+    "Tell me when it finishes working" : {
 
     },
     "Template" : {
@@ -2601,6 +2629,9 @@
 
     },
     "The Console tab on its page says why." : {
+
+    },
+    "The Mac isn’t reaching the internet. Check the connection, then try again." : {
 
     },
     "The Mac’s Wi-Fi and Bluetooth, which running machines use" : {
@@ -3112,10 +3143,16 @@
     "macOS" : {
 
     },
+    "macOS (experimental)" : {
+
+    },
     "macOS crash reports for notvm" : {
 
     },
     "macOS does not accept the download as notarized by Apple, so it was not installed." : {
+
+    },
+    "macOS doesn’t let notvm use Bluetooth, so no paired devices are listed. Turn notvm on in Privacy & Security, Bluetooth." : {
 
     },
     "macOS is running notvm from a temporary copy. Move notvm to the Applications folder and open it from there to update it." : {
