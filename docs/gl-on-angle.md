@@ -94,7 +94,23 @@ Blender's own Vulkan backend (`blender --gpu-backend vulkan`) does not help: 4.3
 [geometry shaders]") and falls back to llvmpipe. There is no newer Blender for arm64 Linux from Blender's own site, and
 Debian 13 has only 4.3.2; the host cannot offer `geometryShader` either (KosmicKrisp 26.3.1 and MoltenVK both lack it).
 
-Workaround to try (opt-in, in Blender): turn off Overlays > "Outline Selected" before using X-ray.
+**Fixed in a patched Zink (opt-in).** The Vulkan validation layer (`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`)
+names the draw: `VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY and geometryShader feature was not enabled`
+(VUID-VkPipelineInputAssemblyStateCreateInfo-topology-00429). The pipeline has only a vertex and a fragment stage: Blender
+links a geometry shader for the outline (it picks it because the context says 4.3), but Mesa drops a geometry shader the
+driver cannot run, so what reaches Vulkan is an adjacency draw with no geometry shader. OpenGL draws that as the base
+primitive. [patches/mesa-zink](../patches/mesa-zink/) makes Zink (Mesa 26.1.6) leave the adjacency modes out of
+`supported_prim_modes` when `geometryShader` is missing, and teaches `util/indices` to turn them into lines or triangles
+without the adjacency vertices (also for indirect draws). Build it in the guest with
+[scripts/build-zink-guest.sh](../scripts/build-zink-guest.sh) (about 40 minutes on 2 vCPUs, into `~/m261z`, nothing
+system-wide). A test that draws all four adjacency modes with `glDrawArrays`, `glDrawElements` and
+`glDrawElementsIndirect` against the same base primitives is pixel-identical
+([adjacency-test.c](../patches/mesa-zink/adjacency-test.c)). With it, Blender Solid + X-ray + Outline Selected no longer
+aborts. **But the outline is wrong:** the silhouette test lives in the geometry shader that is dropped, so every edge of
+the selected object is drawn in the outline colour (the cube shows its triangle diagonals). Without a geometry shader that
+cannot be better; a right outline needs geometry shaders emulated, or KosmicKrisp support. Turning off Overlays >
+"Outline Selected" still gives the cleanest picture. Not re-checked after the patch (the guest hung before the screenshots):
+Wireframe and Material Preview launch and stay alive; glmark2 `build` and `shading` run (14 and 17 FPS).
 
 ### How to try it
 
@@ -116,5 +132,5 @@ MESA_LOADER_DRIVER_OVERRIDE=zink MESA_GL_VERSION_OVERRIDE=4.3 MESA_GLSL_VERSION_
 2. Don't build virgl on ANGLE. Look at it again only if KosmicKrisp gets geometry shaders, and then compare it with Zink.
 3. Follow KosmicKrisp upstream for `geometryShader`, `VK_EXT_custom_border_color` and `fillModeNonSolid`. Each of these
    helps DXVK ([directx-on-linux.md](directx-on-linux.md)) and Zink at once.
-4. In Blender on Zink, turn off "Outline Selected" before using Solid X-ray. KosmicKrisp mapping or emulating
-   adjacency topologies (or geometry shaders) would fix it.
+4. In Blender on Zink, use the patched Zink above (no abort, but a wrong outline) or turn off "Outline Selected" before
+   using Solid X-ray. Geometry shaders (emulated, or from KosmicKrisp) would give the right outline.
