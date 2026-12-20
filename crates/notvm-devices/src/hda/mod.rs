@@ -556,7 +556,8 @@ mod tests {
         let pause = &samples[100 * 48 * 4..150 * 48 * 4];
         assert!(tone.iter().any(|&b| b != 0) && pause.iter().all(|&b| b == 0));
         // One thousand hertz is a thousand turns a second: 48 samples a turn, so the sign changes every 24.
-        let first: Vec<i16> = tone.chunks_exact(4).take(48).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        let first: Vec<i16> =
+            tone.as_chunks::<4>().0.iter().take(48).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
         assert!(first[..24].iter().all(|&v| v == 5000) && first[24..].iter().all(|&v| v == -5000));
 
         let ram = Arc::new(GuestRam::new(BASE, 1 << 16));
