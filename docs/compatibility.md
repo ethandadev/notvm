@@ -1,5 +1,11 @@
 # Apps and games in a Linux guest
 
+**Versions.** The first apps (18 December 2026) were run with notvm 0.8.0 and with the 0.9.0 checkout, before the release.
+The games, Godot, Wine and Blender (19 December) and the Zink runs (20 December) were run with builds of the checkout
+after 0.9.0 was released; it still reported 0.9.0, as the version number had not been changed, so those are the code
+that became 1.0.0, not 0.9.0 as released. Nothing here has been rerun on a 1.0.0 build, and the tables below keep the
+results as they were found.
+
 Tried on 2026-12-18 (and the games, Godot and Wine on 2026-12-19) with notvm 0.8.0 and 0.9.0 (this checkout, `./build.sh`, `NOTVM_BIN=target/release/notvm`) and
 virglrenderer 1.3.0 built by `scripts/build-virgl.sh` with the patches in `patches/virglrenderer` (0012 is new, see
 below). Guest: the Debian 13 lab machine ([lab-vm.md](lab-vm.md)), arm64, kernel 6.12.121, Mesa 25.0.7 for OpenGL and
