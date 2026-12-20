@@ -3,6 +3,7 @@ name = "notvm-hv"
 description = "Safe Rust bindings to Apple's Hypervisor.framework (arm64)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

@@ -3,6 +3,7 @@ name = "notvm-cli"
 description = "The notvm command line"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

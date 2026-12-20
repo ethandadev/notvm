@@ -4,7 +4,7 @@ Building notvm from source. To just use it, [download the app](https://github.co
 
 ## You need
 
-An Apple silicon Mac (M1 or newer), macOS 15 or later (26 or later for the app), Rust 1.80 or later and Xcode.
+An Apple silicon Mac (M1 or newer), macOS 15 or later (26 or later for the app), Rust 1.89 or later and Xcode.
 
 ## The command-line program
 

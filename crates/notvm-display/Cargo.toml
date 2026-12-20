@@ -3,6 +3,7 @@ name = "notvm-display"
 description = "The notvm window: shows the guest framebuffer"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

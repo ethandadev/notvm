@@ -3,6 +3,7 @@ name = "notvm-net"
 description = "notvm user-mode NAT: Ethernet/ARP/DHCP/ICMP/UDP/TCP proxy to the host network"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
