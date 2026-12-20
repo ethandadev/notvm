@@ -309,7 +309,7 @@ struct OnboardingView: View {
             return asleep
                 ? LaptopPose(opening: 0, pitch: -28, yaw: -20, width: 280, x: 360, y: 126, lift: -10)
                 : LaptopPose(width: 280, x: 360, y: 218)
-        case .habits: return LaptopPose(width: 164, x: 360, y: 206)
+        case .habits: return LaptopPose(width: 186, x: 360, y: 210)
         case .ready:
             let resting = LaptopPose(width: 240, x: 360, y: 318)
             guard zooming else { return resting }

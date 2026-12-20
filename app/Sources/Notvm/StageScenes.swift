@@ -13,7 +13,7 @@ struct MockMenuBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How wide the bar is, and how tall.
-    static let width = 660.0
+    static let width = 636.0
     static let height = 24.0
     /// How far in from the bar's ends a menu or a notification stops, as on a real screen.
     static let inset = 8.0
