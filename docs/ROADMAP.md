@@ -41,7 +41,10 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [ ] The guest is told of a 28 GiB Vulkan heap but can map 4 GiB of it
 - [x] Games with thousands of textures (SuperTux): the 3D resource count went from 4096 to 65,536
 - [ ] Blender 4 on the GPU and Direct3D 10/11 in Wine: OpenGL past 4.1 needs geometry shaders in KosmicKrisp; virgl on
-  ANGLE would give the guest less, and Zink with a 4.3 override already runs Blender, viewport included (Wireframe works; Solid X-ray aborts on the selection outline's adjacency draw unless "Outline Selected" is off) ([gl-on-angle.md](gl-on-angle.md))
+  ANGLE would give the guest less, and Zink with a 4.3 override already runs Blender, viewport included. With the opt-in
+  patched KosmicKrisp (geometry shaders emulated with compute, `scripts/build-kosmickrisp.sh`) Solid X-ray with Outline
+  Selected draws the silhouette right; on stock Homebrew it still needs "Outline Selected" off. Not upstream, and Blender's own
+  Vulkan backend then crashes the render server in `kk_image_layout_init` ([gl-on-angle.md](gl-on-angle.md))
 - [ ] Direct3D on a Linux guest: DXVK 3.2.1 rejects Venus's device (no `geometryShader`, no `fillModeNonSolid`, which the Mac's
   own KosmicKrisp lacks too), VKD3D-Proton 3.2 needs `VK_EXT_transform_feedback`. A DXVK patched to drop the two checks
   rendered a D3D9 and a D3D11 sample on Venus ([directx-on-linux.md](directx-on-linux.md))
