@@ -505,6 +505,15 @@ else
   check tpm FAIL "a TPM 2.0 is present and is not a software TPM" "no /sys/class/tpm/tpm0 (every Windows 11 laptop has one)"
 fi
 
+# ------------------------------------------------------------------------------------- PCI Express capabilities
+# NVMe and xHCI controllers are PCI Express devices: lspci -vv shows an Express capability with a link speed.
+if have lspci; then
+  vv=$($SUDO lspci -vv 2>/dev/null)
+  noexp=$(printf '%s\n' "$vv" | awk '/^[0-9a-f]+:[0-9a-f.]+ /{ if (dev != "" && want && !ex) print dev; dev=$0; want=($0 ~ /Non-Volatile|USB controller|Network controller|VGA|Audio/); ex=0 } /Capabilities: \[[0-9a-f]+\] Express/{ex=1} END{ if (dev != "" && want && !ex) print dev }' | cut -c1-70)
+  [ -z "$noexp" ] && check pcie-cap PASS "NVMe, USB, display and audio controllers have a PCI Express capability" "all have one" ||
+    check pcie-cap FAIL "NVMe, USB, display and audio controllers have a PCI Express capability" "$(printf '%s' "$noexp" | tr '\n' '|')"
+fi
+
 # --------------------------------------------------------------------------------------------------------------- timing
 # Reading a PCI config register through sysfs makes the kernel do an MMIO read of the PCIe config window (ECAM), which
 # a virtual machine has to trap and handle in the hypervisor, and costs a physical machine a PCIe round trip. The same
