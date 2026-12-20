@@ -121,6 +121,18 @@ impl HardwareProfile {
         self.cpu_upgrade = 0x06;
     }
 
+    /// What the machine's graphics are called, as a laptop of this kind's own driver names them: what the guest's
+    /// OpenGL says its renderer is. Without one the host's own name (an Apple GPU's) is let through, as it always
+    /// was for a machine that has run.
+    pub fn gpu_renderer(&self) -> Option<&'static str> {
+        match self.laptop {
+            Some(l) if l.cpu_version.contains("X1E") => Some("Adreno X1-85"),
+            Some(_) => Some("Adreno X1-45"),
+            None if self.seed.is_some() => Some("Mesa Intel(R) Iris(R) Xe Graphics (RPL-P)"),
+            None => None,
+        }
+    }
+
     /// The same hardware with the machine's number of processors, which the guest sees for itself and would find
     /// SMBIOS to contradict.
     pub fn with_cores(&self, cores: u32) -> HardwareProfile {
@@ -655,5 +667,13 @@ mod tests {
         assert_eq!(battery.1[1], "LGC");
         assert!(found.iter().any(|s| s.0 == 32));
         assert!(!parse(&build(&HardwareProfile::default(), 0).1).iter().any(|s| s.0 == 22 || s.0 == 32));
+    }
+
+    #[test]
+    fn the_graphics_are_named_for_the_machine_when_it_has_an_identity() {
+        let mut p = HardwareProfile::default();
+        assert_eq!(p.gpu_renderer(), None);
+        p.personalize(5);
+        assert!(p.gpu_renderer().unwrap().contains("Intel"));
     }
 }
