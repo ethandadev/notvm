@@ -421,6 +421,24 @@ done
 [ -z "$disk_ev" ] && { disk_verdict=INFO; disk_ev="no disk"; }
 check disk "$disk_verdict" "the disk has a real model and serial, and the size its name says" "$disk_ev"
 
+# ------------------------------------------------------------------------------------- the strings in every ACPI table
+# The OEM IDs are checked above; the bodies (AML device and method names, strings) hold names too.
+if [ -d /sys/firmware/acpi/tables ]; then
+  aml_hit=""; aml_n=0
+  for f in $($SUDO find /sys/firmware/acpi/tables -type f 2>/dev/null); do
+    aml_n=$((aml_n + 1))
+    h=$($SUDO cat "$f" 2>/dev/null | tr -c '[:print:]' '\n' | grep -E '.{4,}' | grep -iE 'qemu|bochs|bxpc|vbox|vmw|xen|prls|apple|notvm|kvm|virt|armltd|ovmf|edk|tianocore|hvf|hyper-v|lnro' | head -2 | tr '\n' ' ')
+    [ -n "$h" ] && aml_hit="$aml_hit$(basename "$f"): $h;"
+  done
+  if [ "$aml_n" = 0 ]; then
+    check acpi-aml INFO "no virtual-machine names inside the ACPI tables" "tables unreadable (needs root)"
+  elif [ -n "$aml_hit" ]; then
+    check acpi-aml FAIL "no virtual-machine names inside the ACPI tables" "$aml_hit"
+  else
+    check acpi-aml PASS "no virtual-machine names inside the ACPI tables" "$aml_n tables, strings searched"
+  fi
+fi
+
 # --------------------------------------------------------------------------------------------------------------- timing
 # Reading a PCI config register through sysfs makes the kernel do an MMIO read of the PCIe config window (ECAM), which
 # a virtual machine has to trap and handle in the hypervisor, and costs a physical machine a PCIe round trip. The same
