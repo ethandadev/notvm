@@ -94,7 +94,7 @@ struct CommandPalette: View {
                 .padding(16)
                 Divider()
                 if shown.isEmpty {
-                    Text("No matches")
+                    Text("No action or machine matches that. Try fewer or different words.")
                         .foregroundStyle(.secondary)
                         .padding(24)
                 } else {

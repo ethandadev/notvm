@@ -135,7 +135,7 @@ enum UpdateError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .offline(let why): String(localized: "Could not reach GitHub. \(why)")
+        case .offline(let why): String(localized: "Could not reach GitHub. \(why) Check the internet connection, then try again.")
         case .rateLimited: String(localized: "GitHub is not answering more requests from this network for now. Try again later.")
         case .noRelease: String(localized: "There is no release of notvm to compare with.")
         case .badAnswer: String(localized: "GitHub’s answer about the newest release could not be read.")

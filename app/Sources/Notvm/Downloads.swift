@@ -80,10 +80,23 @@ final class Downloads {
                 if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
                     states[installer.id] = nil
                 } else {
-                    states[installer.id] = .failed(error.localizedDescription)
+                    states[installer.id] = .failed(Self.words(of: error))
                 }
             }
         }
+    }
+
+    /// What is said of a transfer that failed. A lost connection says what to do next, in place of the system's words.
+    nonisolated static func words(of error: Error) -> String {
+        if let error = error as? URLError {
+            switch error.code {
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff, .timedOut,
+                 .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+                return String(localized: "The Mac isn’t reaching the internet. Check the connection, then try again.")
+            default: break
+            }
+        }
+        return error.localizedDescription
     }
 
     /// Note how far a download has got, unless word of it arrives after the download is over.
