@@ -169,7 +169,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   and the lock all PCI devices share (cached 4 KiB reads while a thread of the guest writes synchronously: 7.7-10.7k a
   second before, 57-65k after; cold random 4 KiB reads at a depth of 8: 8-28k before, 95k after, where the Mac's disk does
   about 100k). A small read or write on a disk that has been quick is still done on the spot. Measured in the lab VM
-  with 2 vCPUs ([benchmarks.md](docs/benchmarks.md#disk-and-network-input-and-output)). Not done, because the
+  with 2 vCPUs ([benchmarks.md](docs/benchmarks.md#disk-and-network-input-and-output-17-december-2026)). Not done, because the
   measurements did not ask for it: threads for the network card, the shared folder or the USB devices
 - [x] Multiqueue I/O: the NVMe controller offers 15 I/O queue pairs, each with its own MSI-X vector (Linux made two for
   two vCPUs), and their commands now run side by side; before, they took turns at one lock. The Intel NIC has one queue
