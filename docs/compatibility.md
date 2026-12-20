@@ -50,6 +50,21 @@ Vulkan). **Works**: did what was asked. **Issue**: worked, with the problem desc
 | Windows programs (Wine) | 10.0 | `--vulkan` | issue | see "Windows programs and DirectX" below |
 | Sound | | | not tried | the lab machine runs with `--no-audio`; a run with the sound card would play through the Mac's speakers |
 
+### Games on Zink instead of virgl (opt-in, 20 December 2026)
+
+Same lab machine, with `~/zink.sh` from [gl-on-angle.md](gl-on-angle.md) (Mesa 26.1.6 Zink over Venus,
+`MESA_GL_VERSION_OVERRIDE=4.3`). One short run each, 2 vCPUs; virgl numbers from the same boot.
+
+| App | virgl | Zink on Venus |
+|---|---|---|
+| glmark2 (build, texture, shading, bump, off screen, 2 s each) | score 862 | score 177 |
+| SuperTuxKart 1.4 (lighthouse, `--profile-time=10`) | 114 FPS (OpenGL ES 3.0) | 62 FPS; it sees only OpenGL ES 2.0 ("OpenGL version is too old", its legacy renderer); `MESA_GLES_VERSION_OVERRIDE=3.2` gives 57 FPS |
+| Luanti 5.10 | OpenGL 4.1 | starts, "Using renderer: OpenGL 4.3" |
+| 0 A.D. 0.27 | works | the renderer starts (`InitRenderer`); not played |
+| Xonotic | not in Debian 13 | not installable from the repos |
+
+So Zink is the way for programs that need OpenGL 4.3, but for everything that runs on virgl, virgl is 2 to 5 times faster.
+
 ### What was fixed
 
 - **OpenGL 3 and 4 in the guest** (`patches/virglrenderer/0012`). The guest used to get OpenGL 2.1 (compatibility) and
