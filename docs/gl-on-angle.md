@@ -71,12 +71,30 @@ The override makes Zink claim a version whose full rules it cannot keep: custom 
 anything else it would have checked for. Programs that use those may draw wrongly. So this is a recipe to try, not a
 default.
 
-The interactive viewport (Blender 4.3.2, with the splash screen dismissed): Solid mode draws the cube with its selection
-outline, and Material Preview (EEVEE) draws it too. An earlier note here said the viewport skipped the cube's faces. That
-was wrong: the splash screen was covering the cube. Wireframe and X-ray crash Blender, because they compile a geometry
-shader variant and Venus (KosmicKrisp) has no geometry shaders. Blender also segfaulted once when quitting. Blender's GPU
-debug log (`--debug-gpu`) shows only a `GL_INVALID_ENUM` from `glDisable(GL_RASTERIZER_DISCARD)`, which is harmless (Zink
-has no transform feedback here), and a warning that `smoothLines` is missing.
+The interactive viewport (Blender 4.3.2, with the splash screen dismissed, switching the shading from a script): Solid
+and Material Preview (EEVEE) draw the cube. An earlier note here said Wireframe and X-ray crash Blender because they
+compile a geometry shader variant. Measured again on 20 December 2026, that was wrong in two ways:
+
+- **Wireframe works**, and so does Wireframe with X-ray (the cube's edges are drawn, with and without X-ray).
+- **Solid with X-ray aborts, but not for want of a geometry shader.** Blender dies in `abort()` inside Venus, because the
+  Mac's GPU queue reports device lost (`vkQueueSubmit resulted in CS error`, `vkDeviceWaitIdle failed(-4)` in the render
+  server's log). Starting the machine with `MTL_DEBUG_LAYER=1` shows why: Metal's validation says "Draw Indexed
+  Primitives Indirect Validation: primitiveType is not a valid MTLPrimitiveType". KosmicKrisp is given an indirect
+  indexed draw with a primitive type that Metal does not have, which is a `*_WITH_ADJACENCY` topology (Metal has no
+  adjacency primitives; Vulkan allows them only with `geometryShader`, but Zink does not check). The draw comes from the
+  selected object's **outline**, which Blender draws in X-ray: with `overlay.show_outline_selected` off, or with all
+  overlays off, Solid + X-ray draws the translucent cube correctly. Only the outline is lost.
+- Not the cause: the `smoothLines` warning, `GL_INVALID_ENUM` from `glDisable(GL_RASTERIZER_DISCARD)` (harmless, Zink has
+  no transform feedback here), or `ZINK_DEBUG=norp,nobgc,compact,nodynamic,noopt` and
+  `--debug-gpu-force-workarounds` (all still abort). Workbench's own X-ray (a render with `show_xray`) works.
+
+Blender also segfaulted once when quitting.
+
+Blender's own Vulkan backend (`blender --gpu-backend vulkan`) does not help: 4.3 refuses Venus ("Missing features are
+[geometry shaders]") and falls back to llvmpipe. There is no newer Blender for arm64 Linux from Blender's own site, and
+Debian 13 has only 4.3.2; the host cannot offer `geometryShader` either (KosmicKrisp 26.3.1 and MoltenVK both lack it).
+
+Workaround to try (opt-in, in Blender): turn off Overlays > "Outline Selected" before using X-ray.
 
 ### How to try it
 
