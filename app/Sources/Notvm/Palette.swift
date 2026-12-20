@@ -20,6 +20,11 @@ enum PaletteSearch {
         return ranked.sorted { ($0.rank, $0.place) < ($1.rank, $1.place) }.map(\.place)
     }
 
+    /// "1 result", "3 results": an attributed string, because the inflection is markdown that a plain String keeps as typed.
+    static func resultCount(_ count: Int) -> AttributedString {
+        AttributedString(localized: "^[\(count) result](inflect: true)")
+    }
+
     /// Words as they are compared: lower case, without accents, and with "Wi-Fi" as one.
     private static func words(_ text: String) -> [String] {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
@@ -77,9 +82,9 @@ struct CommandPalette: View {
                             close()
                             return .handled
                         }
-                        .accessibilityValue(String(localized: "^[\(shown.count) result](inflect: true)"))
+                        .accessibilityValue(Text(PaletteSearch.resultCount(shown.count)))
                     if !query.isEmpty {
-                        Text(String(localized: "^[\(shown.count) result](inflect: true)"))
+                        Text(PaletteSearch.resultCount(shown.count))
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .accessibilityHidden(true)

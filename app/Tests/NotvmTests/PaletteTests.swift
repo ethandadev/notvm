@@ -31,3 +31,8 @@ private func found(_ query: String) -> [String] {
 @Test func caseAndPunctuationDoNotMatter() {
     #expect(found("WIFI") == ["Wi-Fi"])
 }
+
+@Test func theResultCountIsInflectedNotShownAsMarkdown() {
+    #expect(String(PaletteSearch.resultCount(1).characters) == "1 result")
+    #expect(String(PaletteSearch.resultCount(3).characters) == "3 results")
+}
