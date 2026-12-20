@@ -409,8 +409,8 @@ struct ContentView: View {
     @State private var makeAfterWelcome = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// What is typed in the sidebar's search field.
-    @State private var query = ""
+    /// What is typed in the sidebar's search field, which the overview filters by too.
+    private var query: String { library.machineQuery }
 
     private var filtering: Bool { !LibraryFilter.words(query).isEmpty }
 
@@ -501,7 +501,7 @@ struct ContentView: View {
                     machinesHeader(shown: shown.count)
                 }
             }
-            .searchable(text: $query, placement: .sidebar, prompt: "Search machines")
+            .searchable(text: $library.machineQuery, placement: .sidebar, prompt: "Search machines")
             .animation(reduceMotion ? nil : .flow, value: shown.map(\.id))
             .onKeyPress(.return) { openSelected() }
             .onKeyPress(SidebarState.f2) { renameSelected() }

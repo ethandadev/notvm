@@ -85,6 +85,8 @@ final class Library {
     var removing: Machine?
     var stopping: UUID?
     var showingPalette = false
+    /// What is typed in the sidebar's search field. The overview filters its machines by it too.
+    var machineQuery = ""
     /// An installer image dropped on the window, waiting to be told what to do with it.
     var trying: URL?
     /// How many times running each throwaway machine has not been found.

@@ -99,8 +99,8 @@ struct OverviewView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("overviewSort") private var sort = OverviewSort.library
     @AppStorage("overviewGroupByState") private var grouped = false
-    /// What is typed in the search field of the overview.
-    @State private var query = ""
+    /// What is typed in the sidebar's search field: the overview has none of its own.
+    private var query: String { library.machineQuery }
 
     private var filtering: Bool { !LibraryFilter.words(query).isEmpty }
 
@@ -168,7 +168,6 @@ struct OverviewView: View {
                 .padding(20)
             }
         }
-        .searchable(text: $query, prompt: "Search machines")
         .animation(reduceMotion ? nil : .flow, value: groups.flatMap { $0.machines.map(\.id) })
         // The focus stays in the field, so VoiceOver is told what the search left.
         .onChange(of: found.count) { _, count in
