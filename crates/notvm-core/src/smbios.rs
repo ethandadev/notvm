@@ -112,6 +112,13 @@ impl HardwareProfile {
         let own = draw.next().to_le_bytes();
         // TP-Link's, as the USB adapter says it is.
         self.nic_mac = [0x50, 0xc7, 0xbf, own[0], own[1], own[2]];
+        // A current thin-and-light laptop's memory is LPDDR5 soldered next to the processor ("row of chips"), not
+        // LPDDR4 in a SODIMM, which no laptop has; and its processor is not in a socket ("none").
+        self.memory_type = 0x23;
+        self.memory_form = 0x0b;
+        self.memory_mhz = 6400;
+        self.memory_mv = 1050;
+        self.cpu_upgrade = 0x06;
     }
 
     /// The same hardware with the machine's number of processors, which the guest sees for itself and would find
