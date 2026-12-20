@@ -112,7 +112,8 @@ struct MachineHeader: View {
             }
             // A macOS machine says nothing of its use, so its hardware is shown while it runs too.
             if compact {
-                EmptyView()
+                // One small line, so that the hardware is seen in a window of the usual size too.
+                if !(running && machine.hasControls) { Specs(machine: machine, line: true) }
             } else if running && machine.hasControls {
                 Graphs(machine: machine).transition(.rise)
             } else {
@@ -278,9 +279,35 @@ struct MachineHeader: View {
 /// The hardware of a machine that is off, at a glance.
 private struct Specs: View {
     let machine: Machine
+    /// Plain text on a single line, for a header with little height.
+    var line = false
 
     var body: some View {
         let space = DiskSpace(machine.disk)
+        if line {
+            HStack(spacing: 6) {
+                Text("\(machine.cpus) cores")
+                Text("·").accessibilityHidden(true)
+                Text("\(machine.memoryGB) GB memory")
+                Text("·").accessibilityHidden(true)
+                Text("\(String(machine.width)) × \(String(machine.height))")
+                if let space {
+                    Text("·").accessibilityHidden(true)
+                    Text("\(DiskSpace.format(space.used)) on disk")
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .accessibilityElement(children: .combine)
+            .transition(.rise)
+        } else {
+            chips(space)
+        }
+    }
+
+    @ViewBuilder private func chips(_ space: DiskSpace?) -> some View {
         let first = Group {
             chip("cpu", "\(machine.cpus) cores")
             chip("memorychip", "\(machine.memoryGB) GB memory")
