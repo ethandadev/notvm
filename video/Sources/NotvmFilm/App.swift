@@ -14,8 +14,8 @@ enum AppShot {
 
     let yaw = -23 + 19 * turn + 6 * (1 - arrive)
     let pitch = 7 - 5.5 * turn
-    let s = (0.75 + 0.027 * turn) * mix(0.9, 1, arrive)
-    let centre = V3(960, mix(790, 668, arrive), 0)
+    let s = (0.715 + 0.027 * turn) * mix(0.9, 1, arrive)
+    let centre = V3(960, mix(800, 690, arrive), 0)
     let ux = rotX(rotY(V3(1, 0, 0), yaw), pitch) * s
     let vy = rotX(rotY(V3(0, 1, 0), yaw), pitch) * s
     let face = Face(o: centre - ux * (W / 2) - vy * (H / 2), u: ux, v: vy)
@@ -36,7 +36,7 @@ enum AppShot {
     }
 
     c.word(T("A real Mac app.", 150), at: CGPoint(x: 960, y: 104 - rise(t, At.app, 40)), Pal.ink, scale: pop(t, At.app, from: 1.16, f: 5))
-    c.word(T("Pin your machines. Watch their load.", 52, .semibold), at: CGPoint(x: 960, y: 196 + rise(t, At.app + 0.05, 24)), Pal.muted,
+    c.word(T("Pin your machines. Watch their load.", 52, .semibold), at: CGPoint(x: 960, y: 218 + rise(t, At.app + 0.05, 24)), Pal.muted,
            alpha: appear(t, At.app + 0.1, 0.12))
   }
 }
