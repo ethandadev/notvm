@@ -458,6 +458,17 @@ mod tests {
             "mac-oui",
             "disk",
             "timing-mmio",
+            "acpi-aml",
+            "smbios-types",
+            "smbios-agree",
+            "efi-boot",
+            "nvme-id",
+            "tpm",
+            "pcie-cap",
+            "usb-desc",
+            "cpufreq",
+            "laptop-hw",
+            "identity",
         ] {
             assert!(SCRIPT.contains(&format!("check {id} ")), "{id}");
         }
