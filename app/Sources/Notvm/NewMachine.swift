@@ -30,12 +30,20 @@ struct NewMachineView: View {
                 TextField("Name", text: $name)
                 Picker("Install", selection: chosen) {
                     Text("From my own image").tag(String?.none)
-                    ForEach(Installer.all + [Installer.macos]) { Text($0.name).tag(String?.some($0.id)) }
+                    ForEach(Installer.all + [Installer.macos]) {
+                        Text($0.system == .macos ? "\($0.name) (experimental)" : "\($0.name)").tag(String?.some($0.id))
+                    }
                 }
                 if fetched == nil {
                     Picker("System", selection: $system) {
-                        ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(Machine.System.allCases) {
+                            Text($0 == .macos ? "macOS (experimental)" : "\($0.rawValue)").tag($0)
+                        }
                     }
+                }
+                if (fetched?.system ?? system) == .macos {
+                    Text("A macOS machine hasn’t been tested yet, so installing it may not work.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 if MachineNaming.isTaken(name, in: library.machines.map(\.name)) {
                     Label("A machine called “\(name.trimmingCharacters(in: .whitespaces))” already exists. You can still use the name.",

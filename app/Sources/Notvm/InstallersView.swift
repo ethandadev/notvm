@@ -47,9 +47,9 @@ struct InstallersView: View {
                 Section {
                     ForEach(mac) { row($0) }
                 } header: {
-                    Text("macOS")
+                    Text("macOS (experimental)")
                 } footer: {
-                    Text("Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once.")
+                    Text("A macOS machine hasn’t been tested yet, so installing it may not work. Downloaded from Apple, and installed when the new machine starts, which takes a while. Apple allows two macOS machines to run at once.")
                 }
             }
             if windows {
