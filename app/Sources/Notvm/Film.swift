@@ -14,6 +14,10 @@ final class FilmScreening {
 
     private(set) var player: AVPlayer?
 
+    /// Whether the welcome starts the film by itself: it does, with its sound, unless Reduce Motion is on, when it
+    /// waits on its first frame for a press of Play.
+    nonisolated static func playsByItself(reduceMotion: Bool) -> Bool { !reduceMotion }
+
     /// Plays `url` from its beginning, with its sound; or, with `playing` false, holds it on its first frame, for the
     /// player's own Play button to start.
     func start(_ url: URL, playing: Bool = true) {

@@ -179,3 +179,8 @@ private func silence() throws -> URL {
     #expect(player.rate == 0 && player.currentItem != nil)
     screening.stop()
 }
+
+@Test func reduceMotionKeepsTheFilmFromStartingByItself() {
+    #expect(FilmScreening.playsByItself(reduceMotion: false))
+    #expect(!FilmScreening.playsByItself(reduceMotion: true))
+}
