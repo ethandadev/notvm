@@ -12,6 +12,7 @@ use std::marker::PhantomData;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const LIBRARY: (&str, &str) =
@@ -350,6 +351,26 @@ fn clear_gl_errors() {
     }
 }
 
+static RENDERER_NAME: OnceLock<String> = OnceLock::new();
+
+/// The name the guest is told its graphics renderer has (`GL_RENDERER` of the virgl driver says `virgl (<name>)`),
+/// in place of the host GPU's: "Apple M3 Max" is a Mac's. Set once, before the guest asks.
+pub fn set_renderer_name(name: &str) {
+    let _ = RENDERER_NAME.set(name.to_string());
+}
+
+/// Where `renderer` is in `struct virgl_caps_v2` (virglrenderer 1.3: `offsetof(struct virgl_caps_v2, renderer)`), a
+/// 64-byte field.
+const RENDERER_OFFSET: usize = 696;
+
+/// Overwrite the renderer string of a virgl2 capability set. A set too short to hold the field is left alone.
+fn rename_renderer(caps: &mut [u8], name: &str) {
+    let Some(field) = caps.get_mut(RENDERER_OFFSET..RENDERER_OFFSET + 64) else { return };
+    field.fill(0);
+    let n = name.len().min(63);
+    field[..n].copy_from_slice(&name.as_bytes()[..n]);
+}
+
 pub struct Virgl {
     f: Functions,
     /// Only in the build of the library from this repository, which can draw from mapped memory.
@@ -469,7 +490,8 @@ impl Virgl {
         self.venus.clear();
     }
 
-    /// Version and contents of capability set `set` (1 = virgl, 2 = virgl2).
+    /// Version and contents of capability set `set` (1 = virgl, 2 = virgl2). The renderer's name in set 2 is the one
+    /// given to [`set_renderer_name`], if any, not the Mac's.
     pub fn caps(&mut self, set: u32) -> (u32, Vec<u8>) {
         let (mut version, mut size) = (0, 0);
         unsafe { (self.f.get_cap_set)(set, &mut version, &mut size) };
@@ -478,6 +500,11 @@ impl Virgl {
             unsafe { (self.f.fill_caps)(set, version, data.as_mut_ptr() as *mut c_void) };
         }
         clear_gl_errors();
+        if set == 2 {
+            if let Some(name) = RENDERER_NAME.get() {
+                rename_renderer(&mut data, name);
+            }
+        }
         (version, data)
     }
 
@@ -877,6 +904,18 @@ impl Virgl {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_renderer_name_replaces_the_hosts_in_a_virgl2_capability_set() {
+        let mut caps = vec![0xAAu8; 1408];
+        caps[RENDERER_OFFSET..RENDERER_OFFSET + 12].copy_from_slice(b"Apple M3 Max");
+        caps[RENDERER_OFFSET + 12..RENDERER_OFFSET + 64].fill(0);
+        rename_renderer(&mut caps, "Adreno X1-85");
+        assert_eq!(&caps[RENDERER_OFFSET..RENDERER_OFFSET + 13], b"Adreno X1-85\0");
+        assert_eq!(caps[RENDERER_OFFSET - 1], 0xAA);
+        assert_eq!(caps[RENDERER_OFFSET + 64], 0xAA);
+        rename_renderer(&mut caps[..100], "x"); // too short: nothing happens, nothing panics
+    }
+
     use super::*;
 
     #[test]
