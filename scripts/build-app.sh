@@ -14,6 +14,8 @@ if [ -n "$NOTARY_PROFILE" ] && [ "$IDENTITY" = - ]; then
 fi
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
+# With SIGN_IDENTITY and NOTARY_PROFILE both set, a part that is missing stops the build, where otherwise it is warned of.
+. scripts/release-checks.sh
 ./build.sh
 # The compiler also writes down what the App Intents of the app are, for the metadata made below. Those flags are an
 # extra: if this compiler will not take them, the app is built without and only lacks the metadata.
@@ -57,7 +59,7 @@ appintents_metadata() (
         --source-file-list "$list/sources.txt" --swift-const-vals-list "$list/const.txt" >/dev/null 2>&1 || return 1
     [ -f "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata" ] || return 1
 )
-appintents_metadata || echo "warning: no App Intents metadata; Shortcuts will not see the app's actions" >&2
+appintents_metadata || shortfall "no App Intents metadata; Shortcuts will not see the app's actions"
 # A checkout's path is for running from the checkout; an app that others are given has no use for it, and it names the
 # user.
 if [ "$IDENTITY" = - ]; then
@@ -103,7 +105,7 @@ require() {
     if [ -f "$1" ]; then
         bundle "$1"
     else
-        echo "warning: $1 is missing; the app will not have it" >&2
+        shortfall "$1 is missing; the app will not have it"
         return 1
     fi
 }
@@ -117,6 +119,9 @@ rm -rf "$APP/Contents/Resources/vulkan"
 LOADER=${VULKAN_LOADER:-/opt/homebrew/lib/libvulkan.1.dylib}
 [ -f "$LOADER" ] || LOADER=/usr/local/lib/libvulkan.1.dylib
 DRIVER=/opt/homebrew/opt/mesa/lib/libvulkan_kosmickrisp.dylib
+# A renderer that is older than a patch does not have it.
+stale=$(newer_than build/virgl/lib/libvirglrenderer.1.dylib patches/virglrenderer/*.patch | tr '\n' ' ')
+[ -z "$stale" ] || shortfall "build/virgl is older than ${stale% }; run scripts/build-virgl.sh"
 if [ -f build/virgl/lib/libvirglrenderer.1.dylib ] && [ -f "$LOADER" ] && [ -f "$DRIVER" ]; then
     bundle build/virgl/lib/libvirglrenderer.1.dylib
     bundle "$LOADER"
@@ -126,7 +131,7 @@ if [ -f build/virgl/lib/libvirglrenderer.1.dylib ] && [ -f "$LOADER" ] && [ -f "
     printf '{"file_format_version": "1.0.1", "ICD": {"api_version": "1.4.0", "library_path": "%s"}}\n' \
         ../../Frameworks/libvulkan_kosmickrisp.dylib >"$APP/Contents/Resources/vulkan/kosmickrisp.json"
 else
-    echo "warning: no Vulkan in this build (run scripts/build-virgl.sh; brew install mesa)" >&2
+    shortfall "no Vulkan in this build (run scripts/build-virgl.sh; brew install mesa)"
     require /opt/homebrew/opt/virglrenderer/lib/libvirglrenderer.1.dylib || true
 fi
 # Nothing in the app may still point outside it, or it would work only on a Mac that has Homebrew.
@@ -176,7 +181,7 @@ sign app/mac.entitlements app/mac.entitlements "$APP/Contents/Helpers/notvm-mac"
 if [ -f artifacts/notvm-efi.fd ]; then
     cp artifacts/notvm-efi.fd "$APP/Contents/Resources/notvm-efi.fd"
 else
-    echo "warning: artifacts/notvm-efi.fd is missing (scripts/build-firmware.sh); the app will not start machines"
+    shortfall "artifacts/notvm-efi.fd is missing (scripts/build-firmware.sh); the app will not start machines"
 fi
 sign "" app/App.entitlements "$APP"
 echo "built $APP"
