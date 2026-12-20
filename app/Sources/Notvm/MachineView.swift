@@ -514,9 +514,9 @@ struct MachineView: View {
                 } else {
                     ContentUnavailableView {
                         if full.isEmpty {
-                            Label("Nothing Yet", systemImage: "terminal")
+                            Label("Nothing yet", systemImage: "terminal")
                         } else {
-                            Label("View Cleared", systemImage: "terminal")
+                            Label("View cleared", systemImage: "terminal")
                         }
                     } description: {
                         if !full.isEmpty {
