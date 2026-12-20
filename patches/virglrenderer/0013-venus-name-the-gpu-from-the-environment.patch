@@ -1,0 +1,46 @@
+--- a/src/venus/vkr_physical_device.c	2026-12-20 11:40:07
++++ b/src/venus/vkr_physical_device.c	2026-12-20 11:40:16
+@@ -10,6 +10,8 @@
+ #include "vkr_context.h"
+ #include "vkr_device.h"
+ #include "vkr_instance.h"
++#include <stdlib.h>
++#include <string.h>
+ 
+ #ifdef HAVE_LINUX_UDMABUF_H
+ #include <fcntl.h>
+@@ -566,7 +568,18 @@
+    vk->GetPhysicalDeviceFeatures(args->physicalDevice, args->pFeatures);
+ }
+ 
++/* NOTVM_VENUS_DEVICE_NAME: the name the guest sees for the GPU, in place of the Mac's. */
+ static void
++vkr_override_device_name(char *device_name)
++{
++   const char *name = getenv("NOTVM_VENUS_DEVICE_NAME");
++   if (name && *name) {
++      memset(device_name, 0, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE);
++      strncpy(device_name, name, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE - 1);
++   }
++}
++
++static void
+ vkr_dispatch_vkGetPhysicalDeviceProperties(
+    UNUSED struct vn_dispatch_context *dispatch,
+    struct vn_command_vkGetPhysicalDeviceProperties *args)
+@@ -575,6 +588,7 @@
+       vkr_physical_device_from_handle(args->physicalDevice);
+ 
+    *args->pProperties = physical_dev->properties;
++   vkr_override_device_name(args->pProperties->deviceName);
+ }
+ 
+ static void
+@@ -670,6 +684,7 @@
+ 
+    vn_replace_vkGetPhysicalDeviceProperties2_args_handle(args);
+    vk->GetPhysicalDeviceProperties2(args->physicalDevice, args->pProperties);
++   vkr_override_device_name(args->pProperties->properties.deviceName);
+ }
+ 
+ static void
