@@ -1,4 +1,4 @@
-//! NVMe 1.4 controller backed by a disk image (see `image`).
+//! NVMe 1.3 controller backed by a disk image (see `image`).
 //!
 //! Single namespace, 512-byte LBAs, PRP transfers, admin + I/O queues, legacy INTx interrupts.
 use crate::group_commit::GroupCommit;
@@ -832,7 +832,7 @@ impl PciFunction for Nvme {
             | 1 << 37; // CSS: NVM command set
         let (reg, base): (u64, u64) = match off {
             0x00..=0x07 => (cap, 0x00),
-            0x08..=0x0b => (0x0001_0400, 0x08),
+            0x08..=0x0b => (0x0001_0300, 0x08), // the version identify reports
             0x0c..=0x13 => (self.shared.comp.lock().unwrap().intms as u64, off & !3),
             0x14..=0x17 => (self.cc as u64, 0x14),
             0x1c..=0x1f => (self.csts as u64, 0x1c),
