@@ -491,6 +491,20 @@ if have nvme && [ -e /dev/nvme0 ]; then
     check nvme-id FAIL "NVMe identify data looks like the drive it names" "$mn:$bad"
 fi
 
+# ----------------------------------------------------------------------------------------------------------- TPM
+if [ -d /sys/class/tpm/tpm0 ]; then
+  tv=$(cat /sys/class/tpm/tpm0/tpm_version_major 2>/dev/null)
+  mfr=""
+  have tpm2_getcap && mfr=$($SUDO tpm2_getcap properties-fixed 2>/dev/null | grep -A1 'TPM2_PT_MANUFACTURER' | grep value | head -1)
+  if printf '%s' "$mfr" | grep -qE 'IBM|SW  |QEMU'; then
+    check tpm FAIL "a TPM 2.0 is present and is not a software TPM" "tpm0 v$tv $mfr"
+  else
+    check tpm PASS "a TPM 2.0 is present and is not a software TPM" "tpm0 v$tv ${mfr:-(manufacturer not read: apt install tpm2-tools)}"
+  fi
+else
+  check tpm FAIL "a TPM 2.0 is present and is not a software TPM" "no /sys/class/tpm/tpm0 (every Windows 11 laptop has one)"
+fi
+
 # --------------------------------------------------------------------------------------------------------------- timing
 # Reading a PCI config register through sysfs makes the kernel do an MMIO read of the PCIe config window (ECAM), which
 # a virtual machine has to trap and handle in the hypervisor, and costs a physical machine a PCIe round trip. The same
