@@ -33,7 +33,15 @@ struct ScreenPreview: View {
 
     private var screen: some View {
         ZStack {
-            Color.black
+            if library.pictures[machine.id] == nil {
+                // No picture yet: the machine's own colour, dimly, rather than a black box.
+                let tint = machine.accentColour?.colour ?? Color.gray
+                LinearGradient(colors: [tint.opacity(0.45), tint.opacity(0.12)], startPoint: .topLeading,
+                               endPoint: .bottomTrailing)
+                    .background(Color(white: 0.1))
+            } else {
+                Color.black
+            }
             if let picture = library.pictures[machine.id] {
                 Image(nsImage: picture)
                     .resizable()
@@ -41,9 +49,15 @@ struct ScreenPreview: View {
                     .opacity(running && !paused ? 1 : 0.45)
                 .transition(.opacity)
             } else {
-                Image(systemName: symbol(machine.system))
-                    .font(.system(size: 34))
-                    .foregroundStyle(.white.opacity(0.35))
+                // At the top, clear of the start button in the middle and the state badge at the bottom.
+                HStack(spacing: 6) {
+                    Image(systemName: machine.symbolName).font(.title3)
+                    Text(machine.name).font(.callout.weight(.medium)).lineLimit(1)
+                }
+                .foregroundStyle(.white.opacity(0.7))
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .accessibilityHidden(true)
             }
             if paused {
                 Label("Paused", systemImage: "pause.fill")
