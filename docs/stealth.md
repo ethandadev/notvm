@@ -127,6 +127,96 @@ ACPI OEM IDs and the EFI vendor.
 ACPI tables and more) in a running machine and prints a PASS/FAIL table; [scorecard.md](scorecard.md) has the dated
 results for the default machine, `--stealth`, `--stealth --gpu` and the three Arm laptop profiles, failures included.
 
+## Audit of 2026-12-20
+
+`scripts/scorecard.sh` (`notvm scorecard`) gained eleven checks: `acpi-aml` (names inside the ACPI tables, not only their
+headers), `smbios-types` (cache, battery and boot-status structures), `smbios-agree` (BIOS revision against the version
+string, memory type against form factor), `efi-boot` (EDK II's boot entry and firmware vendor), `nvme-id` (the identify
+data and subsystem NQN against the drive named), `tpm`, `pcie-cap` (a PCI Express capability on NVMe, USB, display and
+audio controllers), `usb-desc` (`lsusb -v` strings), `cpufreq`, `laptop-hw` (backlight, Wi-Fi, Bluetooth, camera, sound)
+and `identity` (placeholder or shared-default serials). They are not tuned: new failures are left in.
+
+Leaks found in the lab guest (Debian 13, UEFI, no `--stealth`), most often checked first:
+
+1. `kvm [1]: HYP mode not available` in `dmesg`. Unchanged, see [Known residual tells](#known-residual-tells).
+2. The fixed default identity (`PF3K7RQ2`, `S4EVNM0R603821J`, MAC `00:1b:21:3a:5c:7e`) on every machine that has run
+   before: a detector that knows notvm needs no other test. A machine with its own identity file has its own.
+3. The battery: a default machine reported 49.5 Ah at 11.5 V (570 Wh, `charge_full_design=49500000`), model `BAT0`,
+   serial `0001`. Fixed for machines with their own identity (below).
+4. SMBIOS held nine structure types, none of the cache (7), battery (22) or boot status (32) that every laptop has; the
+   BIOS revision said 1.50 against a version string of 1.27; the memory was LPDDR4 in a SODIMM; the processor sat in an
+   Intel server socket.
+5. `efibootmgr` listed `UiApp`, EDK II's own boot entry name. Not fixed (firmware rebuild, see below).
+6. The NVMe drive's subsystem NQN was the generic `nqn.2014-08.org.nvmexpress:uuid:<serial>` (Samsung's are
+   `nqn.1994-11.com.samsung:nvme:970EVOPlus:M.2:<serial>`), and `id-ctrl` had `oacs 0`, `npss 0`; `lspci -vv` showed no
+   PCI Express capability and no link speed on NVMe or xHCI.
+7. No cpufreq, backlight, Wi-Fi, Bluetooth, camera or sound card, on a machine that claims to be a laptop.
+8. `--gpu`: the guest's OpenGL and Vulkan name the Mac's GPU ("virgl (Apple M3 Max)", "Virtio-GPU Venus (Apple M3 Max)",
+   Vulkan vendor 0x106b) and the PCI function is a virtio-gpu.
+
+What changed, for a machine with its own identity file (`<disk>.identity`) unless noted, so that a machine that exists
+keeps its firmware tables to the byte (the default machine's pinned hash did not move):
+
+- SMBIOS: LPDDR5 soldered ("row of chips", 6400 MT/s), no processor socket, the BIOS release taken from the version
+  string, three Type 7 caches (the sizes the guest's PPTT gives) that Type 4 points at, a Type 22 battery and a Type 32
+  boot status.
+- ACPI: a DSDT whose battery is 57 Wh in mWh with a model (`02DL029`) and serial.
+- NVMe (every machine): Samsung's subsystem NQN, NVMe 1.3 and the optional admin commands a 970 EVO Plus lists; a
+  PCI Express capability (8 GT/s x4) on the drive and (8 GT/s x1) on the xHCI controller.
+- GPU (`--gpu`, with an identity file or a laptop profile): the guest's OpenGL renderer string and Vulkan device name
+  are the machine's own graphics (Intel Iris Xe, RPL-P, the PCI ID 8086:a7a1 the `--stealth` display function already
+  carries; or an Adreno for the Arm laptops) and Vulkan's vendor and device ID follow. The Vulkan names need
+  `patches/virglrenderer/0013` and `0014`, which `scripts/build-virgl.sh` applies, and a render server built with them.
+
+Measured (lab machine, 2 vCPUs, UEFI, same disk image; before is the commit before this audit with the 11 new checks
+run against it, after is a machine with its own identity file):
+
+| | before | after |
+|---|---|---|
+| scorecard PASS / FAIL / INFO | 20 / 14 / 8 | 24 / 9 / 8 |
+| newly passing | | `smbios-socket`, `smbios-types`, `smbios-agree`, `nvme-id`, `identity` |
+
+Failing after: `dmidecode` (the processor says Apple), `cores-plausible`, `product-arch` (an Intel ThinkPad with an Apple
+processor), `dmesg` (the HYP line), `disk` (a 500 GB name on the lab's 40 GB disk), `efi-boot`, `cpufreq`, `laptop-hw`
+and, until the xHCI capability, `pcie-cap`.
+
+GPU strings, before (`--vulkan`, default machine, `glxinfo -B` and `vulkaninfo --summary` in the lab guest):
+
+```
+OpenGL renderer string: virgl (Apple M3 Max)        Device: virgl (Apple M3 Max) (0x1010)
+GPU0: vendorID 0x106b, deviceID 0x0064, deviceName Virtio-GPU Venus (Apple M3 Max), driverName venus
+lspci: 00:04.0 VGA compatible controller [0300]: Red Hat, Inc. Virtio 1.0 GPU [1af4:1050], subsystem 17aa:2315
+glmark2 --off-screen build: 939 (before, 2 vCPUs)
+```
+
+After: **not measured end to end.** The lab machine was held by another run for the whole of this session's second half
+(port 2222 stayed taken), and two attempts to start mine reached that machine instead, so those numbers are not
+recorded. What is verified is the part that does not need a guest: the virgl2 capability set's renderer field is at
+offset 696 of `struct virgl_caps_v2` (`offsetof` compiled against virglrenderer 1.3.0's `virgl_hw.h`) and a unit test
+rewrites it; the Venus patches apply to the patched 1.3.0 tree and the render server built with them compiled. Whether
+guest Mesa, `glmark2` and `vkcube` behave the same with the new names, and whether the render server passes the
+environment through its sandbox, still has to be checked (`scripts/lab-vm.sh start --vulkan` on a machine with an
+identity file, then `glxinfo -B` and `vulkaninfo --summary`).
+
+### Residual tells this audit left
+
+- **EDK II's `UiApp` boot entry**: comes from the platform boot manager in `firmware/`; renaming it needs an EDK II rebuild.
+- **cpufreq**: real laptops have `/sys/devices/system/cpu/cpu0/cpufreq` (CPPC in ACPI); the DSDT has no `_CPC`.
+- **No Wi-Fi, Bluetooth, camera, backlight or sound** on a laptop; adding devices a guest then loads firmware for would
+  fill `dmesg` with failures, which is a worse tell.
+- **ACPI**: no IORT, DBG2, FPDT or BGRT, which an Arm laptop's firmware has. The MSI controller is a GICv2m on a GICv3
+  machine; a Snapdragon laptop uses an ITS. Every table carries the same creator revision.
+- **USB**: a Logitech keyboard and two mice are the only devices; no webcam, no Bluetooth controller, no fingerprint
+  reader as a laptop has.
+- **Intel parts under an Apple processor** and the Intel 82540EM network card in a laptop: unchanged, see above.
+- **GPU**: PCI 1af4:1050, `virtio_gpu`, `virtio-pci` in `dmesg`, capset IDs 1, 2 and 4 (the guest asks for them by number)
+  and the virgl and Venus driver names ("virgl (...)", "Virtio-GPU Venus (...)", `driverName = venus`) are all the
+  guest's own and cannot be set from here. The Vulkan device and driver UUIDs still come from the Mac's driver.
+- **virtio-mmio instead of PCI was not tried**: notvm has no virtio-mmio transport (the GPU is its own PCI function with
+  its own register interface), so it would take a new transport, a memory window and interrupt, and a DSDT/SSDT entry
+  `LNRO0005`. Linux would then show `/sys/bus/virtio/devices/virtio0`, `virtio_mmio` in `dmesg` and `lsmod`, and an
+  `LNRO0005` entry in `/proc/iomem`, so it would trade one tell for others; Windows has no virtio-mmio driver.
+
 ## Shared folders on any system
 
 `--web-share <dir>` (or `--web-share-ro`) serves a folder to the guest at `http://10.0.2.2/`, or the router's address
