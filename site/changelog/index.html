@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>notvm changelog: release notes for every version | notvm</title>
+<meta name="description" content="What changed in each notvm release, from 0.1.0 to 0.9.0, copied from the release notes on GitHub.">
+<link rel="canonical" href="https://notvm.ethandadev.com/changelog/">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta name="theme-color" content="#f5f5f7">
+<meta name="author" content="ethandadev">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="alternate" type="application/atom+xml" title="notvm releases" href="/feed.xml">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="notvm">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://notvm.ethandadev.com/changelog/">
+<meta property="og:title" content="notvm changelog: release notes for every version | notvm">
+<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 0.9.0, copied from the release notes on GitHub.">
+<meta property="og:image" content="https://notvm.ethandadev.com/img/social.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="notvm changelog: release notes for every version | notvm">
+<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 0.9.0, copied from the release notes on GitHub.">
+<meta name="twitter:image" content="https://notvm.ethandadev.com/img/social.png">
+<meta name="twitter:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/pages.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://notvm.ethandadev.com/"},{"@type":"ListItem","position":2,"name":"Changelog","item":"https://notvm.ethandadev.com/changelog/"}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 0.9.0, copied from the release notes on GitHub.","inLanguage":"en","dateModified":"2026-12-18","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
+</head>
+<body class="inner">
+<header class="bar glass"><a class="name" href="/"><img src="/img/icon-64.png" alt="" width="26" height="26">notvm</a><nav><a href="/install/">Install</a><a href="/#guides">Guides</a><a href="/compare/">Compare</a><a href="/docs/">Docs</a><a href="https://github.com/ethandadev/notvm" rel="noopener">GitHub</a><a class="star" href="https://github.com/ethandadev/notvm" rel="noopener" aria-label="Star notvm on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true" width="14" height="14"><path d="m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Star on GitHub</span></a></nav></header>
+<main class="doc wrap">
+<div class="crumbs" role="navigation" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Changelog</li></ol></div>
+<article>
+<h1>notvm changelog</h1>
+<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 0.9.0.</p>
+<p class="fine">Newest first. These are the release notes as published on GitHub, from 0.9.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<section class="release" id="v0.9.0"><h2>notvm 0.9.0</h2><p class="fine"><time datetime="2026-12-18">18 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.9.0" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
+<h3>Feels like a real laptop</h3>
+<ul>
+<li>Your Mac trackpad as a Precision Touchpad in the guest: two-finger scroll, pinch, swipes, tap to click (<code>--pointer touchpad</code>, or &quot;Trackpad as a touchpad&quot; in the app).</li>
+<li>A fingerprint reader answered by Touch ID (<code>--fingerprint</code>). Works with fprintd in Linux guests.</li>
+<li>A firmware setup screen: press F2 at start for boot order, Secure Boot and hardware info.</li>
+<li>Profiles of three real Arm laptops (Surface Laptop 7, ThinkPad T14s Gen 6, Dell XPS 13 9345) whose firmware tables agree with each other.</li>
+<li>Keyboard layouts beyond US: type by character, Unicode input, a Japanese layout.</li>
+</ul>
+<h3>Easier to use</h3>
+<ul>
+<li><code>notvm ssh &lt;machine&gt;</code> and a Ports row in the app with a copy-able ssh command.</li>
+<li>Drop files on a machine window to plug them in as a USB stick (FAT32, or exFAT for files over 4 GB).</li>
+<li>Screen recordings can include sound (<code>notvm ctl &lt;disk&gt; record out.mp4 --sound</code>).</li>
+<li>Snapshot thumbnails, an optional notification when a busy machine goes quiet, and optional auto-suspend.</li>
+<li>Start a machine at a chosen date (<code>--clock</code>), with time servers blocked (<code>--block-ntp</code>).</li>
+<li><code>notvm guest x86-setup</code> installs box64 in a Linux guest to run x86 programs.</li>
+<li><code>notvm scorecard</code> runs virtualization detectors in a guest and prints what they still see.</li>
+</ul>
+<h3>Faster and safer</h3>
+<ul>
+<li>Disk flushes that arrive together share one sync.</li>
+<li>OpenGL 4.1 core in Linux guests with 3D (was 2.1), so apps that need OpenGL 3.3+ start.</li>
+<li>Bridged networking (<code>--bridge en0</code>, needs sudo) through a small root helper; the machine itself drops root.</li>
+<li>Linux and Windows machines started by the app run inside the macOS sandbox by default.</li>
+<li>A security review with 21 findings, most fixed: see docs/security-review.md.</li>
+</ul>
+<p>Apps and games tried: docs/compatibility.md.</p>
+<p>Not yet tried on real hardware: the touchpad with a real trackpad in Windows, the Touch ID prompt, bridged networking, and the app&#x27;s sandboxed window path. The docs for each have a short checklist.</p></section>
+<section class="release" id="v0.8.0"><h2>notvm 0.8.0</h2><p class="fine"><time datetime="2026-12-17">17 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.8.0" rel="noopener">Release page on GitHub</a></p><h3>notvm 0.8.0</h3>
+<p>Disk speed, a sandbox around the machine, hiding the Mac by default, and more systems and disk formats. Nothing here has been tried on Windows unless it says so.</p>
+<h3>Hidden by default</h3>
+<ul>
+<li>A new machine&#x27;s counter starts at zero, so a guest no longer sees how long your Mac has been up. Every fresh boot does this; a resume carries on.</li>
+<li>New disks get serial numbers, UUID and MAC address of their own, and the chipset IDs of a Lenovo laptop. <strong>Existing machines keep their old identity exactly</strong>, so Windows activation is not disturbed.</li>
+<li><code>--stealth</code> still adds the rest (USB display and network adapters, a 192.168 network, a router as first hop).</li>
+</ul>
+<h3>Disk speed</h3>
+<ul>
+<li>NVMe commands now run on threads. A slow flush no longer stalls the network card and everything else. Random 4 KiB reads with 8 in flight: about 8-28k a second before, 95k after; large reads about 3-4 GB/s before, 6 GB/s after. A guest&#x27;s files survived a reboot, a killed machine, suspend and resume, a snapshot restore and a fork of a running machine, with clean disk checks.</li>
+</ul>
+<h3>Safer</h3>
+<ul>
+<li>The process that runs a machine now confines itself with macOS&#x27;s sandbox, for machines without a window (the app&#x27;s machines are <strong>not</strong> confined yet). It is refused files it was not given. <code>--sandbox</code> and <code>--no-sandbox</code> choose. See docs/sandbox.md for what is not confined.</li>
+<li>About 6.5 minutes of random-input testing of the device code and disk readers found no crashes or hangs.</li>
+</ul>
+<h3>Display</h3>
+<ul>
+<li>A Linux guest with <code>--gpu</code> is told the refresh rate of the Mac screen its window is on, so 120 Hz works without 3D (<code>--refresh</code> fixes it). A 3D guest on a 60 Hz screen now gets 60. Not watched in a real window yet.</li>
+<li>Multiple monitors are not built; docs/monitors-plan.md says what they need.</li>
+</ul>
+<h3>Disks and systems</h3>
+<ul>
+<li><code>notvm img import</code> reads zstd-compressed qcow2 and backing files (qcow2 and VMDK chains), checked only against hand-built images and real zstd output.</li>
+<li>FreeBSD and OpenBSD installers are in the app. Debian, Ubuntu, Fedora, NixOS, FreeBSD and OpenBSD were booted in a guest; see docs/command-line.md for how far each got.</li>
+<li>A connection reset by a server now reaches the guest as a reset, not a clean close.</li>
+<li>New: steps for getting Windows 11 for ARM in the welcome, Get an Installer and New Machine.</li>
+</ul>
+<h3>Known</h3>
+<ul>
+<li>A disk shows the guest 500 GB whatever size you chose, as before.</li>
+<li>Not tried: real USB, Bluetooth, serial and controller hardware, a VPN, bridged networking, Windows 3D, a second Mac.</li>
+</ul></section>
+<section class="release" id="v0.7.0"><h2>notvm 0.7.0</h2><p class="fine"><time datetime="2026-12-16">16 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.7.0" rel="noopener">Release page on GitHub</a></p><h3>notvm 0.7.0</h3>
+<p>Fixes found by running things for real in a Linux guest. <strong>If you use the guest helper with 0.6.x, update:</strong> notvm could crash a few seconds after start.</p>
+<h3>Clipboard, files and printer</h3>
+<ul>
+<li>Fixed a crash with <code>--helper</code> and a Linux guest (the Mac&#x27;s pasteboard was used from several threads at once).</li>
+<li>Dropping files and folders onto a Linux guest now works; they arrive in Downloads.</li>
+<li>The virtual printer is added on Debian.</li>
+<li><code>uninstall</code> now stops everything it started.</li>
+</ul>
+<h3>Suspend and resume</h3>
+<ul>
+<li>Forwarded ports such as SSH answer about 2 seconds after resume, instead of about 25.</li>
+<li>A suspended machine with Vulkan on that was saved by an older notvm cannot be resumed: shut it down before updating.</li>
+</ul>
+<h3>3D (still experimental, off by default)</h3>
+<ul>
+<li>Vulkan has a 4 GiB memory window (was 256 MiB), so 0 A.D.&#x27;s Vulkan backend runs. A guest can hold at most 4 GiB of Vulkan blobs.</li>
+</ul>
+<h3>Stealth and timing</h3>
+<ul>
+<li>Reading the physical counter in a guest returned zero; it now returns the counter.</li>
+<li>With <code>--stealth</code>, the guest&#x27;s counter starts at zero, so it no longer shows how long your Mac has been up.</li>
+</ul>
+<h3>Also</h3>
+<ul>
+<li>If the machine&#x27;s process crashes, notvm now says so.</li>
+<li>Docs brought up to date, including seven command-line options that were missing.</li>
+<li>Game figures, including Luanti, in docs/benchmarks.md.</li>
+</ul>
+<p>Known: after a resume the guest&#x27;s clock is behind by the time it was suspended until it syncs, and a Mac copy can take about 40 seconds to arrive. On Debian with Openbox the helper needs <code>python3-xdg</code> to start at sign-in. Not tried: the helper on Windows or KDE in this round.</p></section>
+<section class="release" id="v0.6.4"><h2>notvm 0.6.4</h2><p class="fine"><time datetime="2026-12-16">16 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.6.4" rel="noopener">Release page on GitHub</a></p><h3>notvm 0.6.4</h3>
+<p>3D graphics fixes for Linux guests, smoother pictures, and more protection against a misbehaving guest.</p>
+<h3>3D graphics (still experimental, off by default)</h3>
+<ul>
+<li>The screen no longer stays black with 3D or Vulkan turned on.</li>
+<li>Fixed a hang where every OpenGL program in the guest stopped working until a reboot. The hang was intermittent; the cause found (2-byte values shared with the guest being copied one byte at a time) affected every device.</li>
+<li>SuperTuxKart draws its ground and kart bodies again, and no longer loses draws to shaders that failed to compile. Checked on one track.</li>
+<li>The GPU command thread waits on the GPU instead of polling (a few percent to about 17% faster in the benchmarks).</li>
+<li><code>--stealth</code> can now be combined with <code>--gpu</code>. The graphics adapter still shows as virtio-gpu.</li>
+</ul>
+<h3>Window</h3>
+<ul>
+<li>Pictures are timed to the screen&#x27;s refresh, at most one per refresh. <code>NOTVM_VSYNC=0</code> switches back. Not yet checked by eye.</li>
+</ul>
+<h3>Machines</h3>
+<ul>
+<li>Up to as many virtual CPUs as the Mac allows (64 on an M3 Max), up from 16. Tested with Linux, not with Windows.</li>
+<li>The guest&#x27;s hardware information now reports the real number of CPUs (it always said 4). Existing machines will see a different value.</li>
+<li>A paused machine no longer has stalled network connections cut after ten minutes.</li>
+</ul>
+<h3>Hardening</h3>
+<ul>
+<li>Bounded what a guest can make notvm hold: shared folder files and listings, device notification queues, USB, audio, and network buffers.</li>
+</ul>
+<h3>Documentation</h3>
+<ul>
+<li>New game benchmarks (docs/benchmarks.md) and a look at running DirectX games on a Linux guest (docs/directx-on-linux.md): DXVK and VKD3D-Proton need Vulkan features Apple&#x27;s driver does not offer.</li>
+</ul>
+<p>Known: SuperTuxKart&#x27;s start frame looks bluer than with CPU rendering; 0 A.D.&#x27;s Vulkan backend runs out of memory; Vulkan mode and KDE Plasma were not retested with the patched renderer.</p></section>
+<section class="release" id="v0.6.3"><h2>notvm 0.6.3</h2><p class="fine"><time datetime="2026-12-15">15 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.6.3" rel="noopener">Release page on GitHub</a></p><h3>notvm 0.6.3</h3>
+<p>A big quality-of-life and hardening release.</p>
+<h3>Immersive mode</h3>
+<ul>
+<li>The pointer now reaches the very last pixel of the screen, and the Mac cursor no longer stalls at an edge.</li>
+<li>A small second mouse (alongside the tablet) lets the guest see pushes against an edge, so KDE Plasma screen edges, hot corners and edge tiling have something to react to. Not yet confirmed on Plasma 6.</li>
+</ul>
+<h3>Sharing the clipboard, files and printer</h3>
+<ul>
+<li>One line inside the guest installs the helper so it starts at every login (<code>... | sh -s install</code>, and <code>uninstall</code> removes it). See docs/sharing.md.</li>
+<li>A copy on the Mac reaches a Linux guest in under a second. Password-manager copies are never sent.</li>
+<li>A new virtual printer saves each job as a PDF in ~/Documents/notvm Prints and opens it in Preview.</li>
+<li>Nothing runs inside the guest unless you turn it on.</li>
+</ul>
+<h3>App</h3>
+<ul>
+<li>Wi-Fi and Bluetooth left the sidebar for a toolbar popover.</li>
+<li>Onboarding fixes: no more made-up benchmark claim, a readable Arch caveat, a way to get a Windows image, notifications asked only when you turn them on, Skip keeps your choice.</li>
+<li>One-click SSH (copy the command or open Terminal), per-machine colour and symbol, a keyboard shortcut sheet, window size presets, automatic snapshots before a restore or disk grow, scheduled snapshots, thermal and Low Power Mode awareness, a disk usage view, and <code>notvm completions zsh|bash|fish</code>.</li>
+</ul>
+<h3>Security</h3>
+<ul>
+<li>The guest can no longer reach the Mac&#x27;s own localhost, loopback or LAN addresses through the NAT. Pass <code>--host-port &lt;port&gt;</code> to open one. The built-in sharing, file drop and printing still work.</li>
+<li>Hardened the e1000 network card, NAT flow limits, virtiofs (handles and symlinks), the IPP printer parser, 3D allocations, NVMe, disk-image backing names, and saved-state restore.</li>
+<li>Importing a machine archive no longer trusts its settings, and rejects disks that are not plain files.</li>
+<li>notvm:// links ask before controlling a machine unless you allow them in Settings.</li>
+<li>The gdb stub can listen on a private Unix socket.</li>
+</ul>
+<p>Known: the edge and hot-corner fixes, the guest install line and the virtual printer are unit-tested but have not been tried in a real Plasma, Linux or Windows guest. An untrusted .ndisk can still name an absolute host file as its backing file (documented).</p></section>
+<section class="release" id="v0.6.2"><h2>notvm 0.6.2</h2><p class="fine"><time datetime="2026-12-14">14 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.6.2" rel="noopener">Release page on GitHub</a></p><p>notvm 0.6.2 fixes immersive mode on large and Retina displays: a black strip, and a Linux login screen that never started. Immersive mode is now set up for each machine.</p>
+<h3>Install or upgrade</h3>
+<p>You need a Mac with Apple silicon running macOS 26 or later.</p>
+<ul>
+<li><strong>From 0.6.0 or 0.6.1:</strong> choose <strong>notvm ▸ Check for Updates…</strong>. Shut your machines down first.</li>
+<li><strong>Download:</strong> open <code>notvm-0.6.2.dmg</code> below and drag notvm into Applications, replacing the old copy. Quit the old one first.</li>
+<li><strong>Homebrew:</strong> <code>brew update &amp;&amp; brew upgrade --cask notvm</code>, or for a first install <code>brew install --cask ethandadev/tap/notvm</code>.</li>
+</ul>
+<p>Your machines, disks, snapshots and settings stay as they are. The app is signed with a Developer ID and notarized by Apple.</p>
+<h3>Fixed</h3>
+<ul>
+<li><strong>SDDM did not start when a machine began in immersive mode.</strong> The virtual monitor said it took a pixel clock of 700 MHz at most, then asked for a mode that needed more, such as a Retina display at 120 Hz. The guest dropped the mode and stopped at the text login. The monitor now states a range that covers the mode. Sizes too fast for it to state, such as 6016×3384 at 120 Hz, are now offered at 60 Hz.</li>
+<li><strong>A black bar along the bottom in immersive mode</strong> on a display with a notch. The unused strip is now at the top, beside the notch.</li>
+</ul>
+<h3>New</h3>
+<ul>
+<li><strong>Use the space beside the notch</strong> in immersive mode (<code>--fill-notch</code>). What the machine draws behind the notch itself cannot be seen.</li>
+<li><strong>Immersive mode settings for each machine</strong>, on its <strong>Display</strong> page: the display to use, the space beside the notch, and the three shortcuts. A machine keeps what you had set for the whole app until you change it.</li>
+</ul>
+<h3>Good to know</h3>
+<ul>
+<li>macOS window managers such as Rectangle can take ⌃⌥↩ before notvm sees it. Change the shortcut on the machine&#x27;s Display page, or in the window manager.</li>
+</ul>
+<h3>Known problems</h3>
+<ul>
+<li>With 3D acceleration on, the Archboot installer&#x27;s console can stop updating after a renderer error (<code>kmscon … END_TRANSFERS</code> in the machine&#x27;s log). Restart the machine, and turn off <strong>3D acceleration</strong> for it if this happens again. The cause is not known yet.</li>
+<li>With 3D acceleration on, a screen resized during early boot can stay black until you move the mouse.</li>
+</ul>
+<h3>What was tested, and what was not</h3>
+<p><strong>Tested on an M3 Max</strong>, with the built-in display&#x27;s size and larger:</p>
+<ul>
+<li>An Arch Linux ARM machine with KDE Plasma reached the SDDM login screen at 1920×1200, 3456×2160, 4112×2656, 5120×2880 and 6016×3384, resized while it booted.</li>
+<li>The Rust and app test suites.</li>
+</ul>
+<p><strong>Not tested:</strong> an external display, Windows at these sizes, and Intel or older Apple silicon Macs.</p></section>
+<section class="release" id="v0.6.1"><h2>notvm 0.6.1</h2><p class="fine"><time datetime="2026-12-14">14 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.6.1" rel="noopener">Release page on GitHub</a></p><p>notvm 0.6.1 fixes a screen that could go black after it changed size, and pasting that dropped characters. It also adds an Arch Linux installer and a proper install window for the disk image.</p>
+<h3>Install or upgrade</h3>
+<p>You need a Mac with Apple silicon running macOS 26 or later.</p>
+<ul>
+<li><strong>From 0.6.0:</strong> choose <strong>notvm ▸ Check for Updates…</strong>. Shut your machines down first.</li>
+<li><strong>Download:</strong> open <code>notvm-0.6.1.dmg</code> below and drag notvm into Applications, replacing the old copy. Quit the old one first.</li>
+<li><strong>Homebrew:</strong> <code>brew install --cask ethandadev/tap/notvm</code>, or <code>brew update &amp;&amp; brew upgrade --cask notvm</code>.</li>
+</ul>
+<p>Your machines, disks, snapshots and settings stay as they are. The app is signed with a Developer ID and notarized by Apple.</p>
+<h3>Fixed</h3>
+<ul>
+<li><strong>Black screen after a size change, with 3D acceleration on.</strong> Entering immersive mode, going full screen or resizing the window could leave the screen black, with copies of the pointer piling up on it. notvm was drawing new frames into ones it had already thrown away.</li>
+<li><strong>Paste dropped characters.</strong> Pasted text was typed 1 ms per character, so a guest that was busy for a moment lost whole runs: <code>pacman -Syu plasma-meta … pipewire-pulse</code> could arrive as <code>pacman -Sre-pulse</code>. It now types at 10 ms per character. The same applies to <code>notvm ctl type</code>. A very large paste is slower: the 16 KiB maximum takes about three minutes. Keys and clicks you send during a paste arrive after it.</li>
+</ul>
+<h3>New</h3>
+<ul>
+<li><strong>Arch Linux ARM in Get an Installer</strong>, and as a choice in the welcome. It is the Archboot installer, made by a community project and not by the Arch Linux ARM team. The download is checked against Archboot&#x27;s published BLAKE2b checksum.</li>
+<li><strong>A laid-out install window</strong> when you open the disk image, with the app, an arrow and Applications.</li>
+</ul>
+<h3>Known problems</h3>
+<ul>
+<li>With 3D acceleration on, the Archboot installer&#x27;s console can stop updating after a renderer error (<code>kmscon … END_TRANSFERS</code> in the machine&#x27;s log). Restart the machine, and turn off <strong>3D acceleration</strong> for it if this happens again. The cause is not known yet.</li>
+<li>With 3D acceleration on, a screen resized during early boot can stay black until you move the mouse.</li>
+</ul>
+<h3>What was tested, and what was not</h3>
+<h3>Tested on an M3 Max</h3>
+<ul>
+<li>341 Rust tests and 197 app tests pass.</li>
+<li>Both fixes, on headless machines booted from the Archboot installer, using <code>notvm ctl</code> to resize and type.</li>
+</ul>
+<h3>Not yet tried</h3>
+<ul>
+<li>Immersive mode and ⌘V in a real window with these fixes.</li>
+<li>A whole Arch installation, and clicking through its download in the running app.</li>
+<li>The disk image&#x27;s window in Finder in Dark Mode.</li>
+<li>Updating to this version from inside 0.6.0.</li>
+</ul></section>
+<section class="release" id="v0.6.0"><h2>notvm 0.6.0</h2><p class="fine"><time datetime="2026-12-14">14 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.6.0" rel="noopener">Release page on GitHub</a></p><p>notvm 0.6.0 is about using it day to day: the app can now update itself, you can report a bug in two clicks without sending anything private, and nearly every screen has been reworked.</p>
+<p><strong>Contents:</strong> [Install or upgrade](#install-or-upgrade) · [Updates from inside the app](#updates-from-inside-the-app) · [Bug reports and diagnostics](#bug-reports-and-diagnostics) · [Debug logging](#debug-logging) · [The app, screen by screen](#the-app-screen-by-screen) · [The film](#the-film) · [Command line](#command-line) · [For developers](#for-developers) · [What was tested, and what was not](#what-was-tested-and-what-was-not)</p>
+<h3>Install or upgrade</h3>
+<p>You need a Mac with Apple silicon running macOS 26 or later.</p>
+<p><strong>This one upgrade is by hand.</strong> Version 0.5.0 has no updater, so it can&#x27;t offer you 0.6.0. From 0.6.0 on, the app can.</p>
+<ul>
+<li><strong>Download:</strong> open <code>notvm-0.6.0.dmg</code> below and drag notvm into Applications, replacing the old copy. Quit the old one first.</li>
+<li><strong>Homebrew, new install:</strong> <code>brew install --cask ethandadev/tap/notvm</code></li>
+<li><strong>Homebrew, upgrade:</strong> <code>brew update &amp;&amp; brew upgrade --cask notvm</code></li>
+</ul>
+<p>Your machines, disks, snapshots and settings stay as they are. The app is signed with a Developer ID and notarized by Apple.</p>
+<h3>Updates from inside the app</h3>
+<ul>
+<li><strong>Check now:</strong> choose <strong>notvm ▸ Check for Updates…</strong>, or use <strong>Check Now</strong> in <strong>Settings ▸ General</strong>.</li>
+<li><strong>Automatic checks</strong> are off until you say yes. The app asks once, on a launch after the welcome. After that it looks at most once a day. Change your mind in Settings.</li>
+<li><strong>What is sent:</strong> one anonymous request to GitHub for the newest release. Nothing about you, your Mac or your machines.</li>
+<li><strong>What you see:</strong> the new version and its release notes, with <strong>Install and Relaunch</strong>, <strong>Later</strong> and <strong>Skip This Version</strong>. You can cancel a download.</li>
+<li><strong>What is checked before anything is replaced:</strong> the download&#x27;s size and checksum, the disk image&#x27;s signature, and then the app inside it. That app must be signed by the same developer as your copy, carry the same identifier, pass Apple&#x27;s notarization check, and be newer than both the running copy and the one on disk.</li>
+<li><strong>If something fails,</strong> your old copy stays where it was. When an update succeeds, the old copy goes to the Trash.</li>
+<li><strong>It won&#x27;t interrupt your work:</strong> it refuses to install while a machine is running or a disk operation or download is under way, and it stops no processes.</li>
+<li><strong>When it can&#x27;t update a copy,</strong> it offers the download page. This covers a copy you built yourself, one run from a read-only or temporary location, one in a folder that needs an administrator&#x27;s password, and a release that needs a newer macOS than yours.</li>
+</ul>
+<p>If you installed with Homebrew, updating from the app is fine.</p>
+<h3>Bug reports and diagnostics</h3>
+<h3>In the app</h3>
+<ul>
+<li><strong>Help ▸ Report a Bug…</strong> opens a sheet: say what happened, choose what to include, and make the report. ⌘Return makes it.</li>
+<li><strong>Right-click a machine</strong>, or use the Machine menu, and choose <strong>Report a Problem with This Machine…</strong> to include that machine.</li>
+<li>When a machine stops with an error, the message now offers <strong>Report a Bug…</strong>, and <strong>Show Crash Report</strong> when notvm saved one.</li>
+<li>The Help menu also has <strong>Collect Diagnostics…</strong>, <strong>Show Logs Folder</strong>, <strong>Copy Version Information</strong>, <strong>Report a Security Problem</strong>, <strong>Documentation</strong> and <strong>Release Notes</strong>.</li>
+</ul>
+<p><strong>Nothing is sent for you.</strong> The report is a zip on your Mac. You look through it, then attach it to a GitHub issue yourself.</p>
+<h3>What a report holds</h3>
+<p>Versions and facts about your Mac, the machine&#x27;s settings, the end of its log (with its serial console), notvm&#x27;s crash reports and macOS&#x27;s reports about notvm, and the last hour of macOS log lines about it.</p>
+<h3>What is taken out first</h3>
+<p>Your home folder, your name, the names of the Mac, its machines and disks, the Mac&#x27;s serial number and hardware ID, public IP addresses, MAC addresses, Wi-Fi names, email addresses, the kernel command line and the paths of the machine&#x27;s files.</p>
+<p>No filter is perfect, so look before you share. Very short or common names (such as <code>test</code> or <code>debian</code>) are left in, as are some paths outside your home folder. A screenshot, if you choose to add one, is a picture and nothing is removed from it.</p>
+<h3>From the command line</h3>
+<p>```sh</p>
+<p>notvm report                                       # notvm and this Mac</p>
+<p>notvm report Debian --out ~/Desktop/report.zip     # and one of the app&#x27;s machines, by name, id or disk</p>
+<p>notvm report disk.img --log run.log                # a machine started from the command line, with its output</p>
+<p>```</p>
+<p>| Option | What it does |</p>
+<p>|---|---|</p>
+<p>| <code>--without settings,log,serial,crashes,system-crashes,system-log</code> | Leaves parts out. <code>serial</code> drops what the system inside printed and keeps notvm&#x27;s own lines. |</p>
+<p>| <code>--with-screenshot</code> | Adds a picture of the machine&#x27;s screen. |</p>
+<p>| <code>--hide-made-up</code> | Also hides the serial numbers and MAC addresses notvm invented. |</p>
+<p>| <code>--title</code>, <code>--description</code>, <code>--description-file</code> | Say what happened. |</p>
+<p>| <code>--issue-url</code> | Prints the address of a bug report with the form filled in. Nothing from the log goes into that address. |</p>
+<p>A report can take half a minute, mostly to read macOS&#x27;s log.</p>
+<h3>On GitHub</h3>
+<p>There are new forms for <a href="https://github.com/ethandadev/notvm/issues/new?template=bug_report.yml" rel="noopener">bug reports</a> and <a href="https://github.com/ethandadev/notvm/issues/new?template=feature_request.yml" rel="noopener">feature requests</a>, a <a href="https://github.com/ethandadev/notvm/blob/main/SUPPORT.md" rel="noopener">help page</a> and a <a href="https://github.com/ethandadev/notvm/blob/main/SECURITY.md" rel="noopener">security policy</a>.</p>
+<h3>Debug logging</h3>
+<ul>
+<li>Turn on <strong>Debug log</strong> for one machine on its <strong>Advanced</strong> tab, or for every machine in <strong>Settings</strong>.</li>
+<li>From the command line, use <code>--verbose</code> or <code>NOTVM_LOG=debug</code>. Switch a running machine with <code>notvm ctl &lt;disk&gt; log debug</code> and <code>log normal</code>. It stays that way when the system inside restarts.</li>
+<li>Debug lines cover how the machine started, processor power calls, pauses and suspends, control requests and network failures. They name no files or addresses and hold nothing you typed or copied.</li>
+</ul>
+<p>The app keeps each machine&#x27;s log, and the one before it, in <code>~/Library/Logs/notvm/machines</code>.</p>
+<h3>The app, screen by screen</h3>
+<p>Every screen outside the welcome was drawn in light and dark, reviewed for design, wording and Mac conventions, and fixed.</p>
+<h3>Your machines</h3>
+<ul>
+<li>An empty <strong>All Machines</strong> page now offers to make a machine, use a disk you have, or get an installer. It used to be blank.</li>
+<li>Templates offer <strong>New Machine</strong> instead of a Start button that only produced an error.</li>
+<li>macOS machines only offer controls that work for them.</li>
+<li>A suspended machine has its own mark in the sidebar, so it no longer looks switched off.</li>
+</ul>
+<h3>A machine&#x27;s page</h3>
+<ul>
+<li>A calmer header with the name written once. It stays readable in light mode over a dark screen.</li>
+<li>Settings read from the left in plain words, and the chosen tab is visible in dark mode.</li>
+<li><strong>⌘1 to ⌘6</strong> open General, Hardware, Display, Snapshots, Console and Advanced, also listed in the View menu.</li>
+<li>The long command line on Advanced is no longer squeezed against the right edge.</li>
+<li>The actions that only disconnect something are now named <strong>Eject</strong>, <strong>Detach</strong> and <strong>Stop Sharing</strong>, so they don&#x27;t read like deleting the machine.</li>
+</ul>
+<h3>Snapshots, Wi-Fi and Bluetooth</h3>
+<ul>
+<li>Empty or greyed-out lists say why.</li>
+<li>Snapshots that can&#x27;t be read (for example, on an unplugged drive) are no longer reported as &quot;No snapshots yet&quot;.</li>
+</ul>
+<h3>Questions, errors and waiting</h3>
+<ul>
+<li>Errors say what went wrong and what to do, in plain words.</li>
+<li>Before something is lost, the question says what. Force Stop on a throwaway machine now says the machine is deleted too.</li>
+<li>Slow jobs, such as importing a machine or copying a disk, say what they&#x27;re doing, and the app won&#x27;t quit in the middle of them.</li>
+</ul>
+<h3>Elsewhere</h3>
+<ul>
+<li><strong>Settings</strong> is split into tabs, so it fits a small screen.</li>
+<li><strong>New Machine</strong> has a title and says what it needs.</li>
+<li>The command palette (<strong>⌘K</strong>) dims the whole window and names things the way the menus do.</li>
+<li>Disk and memory sizes agree with each other, so a 64 GB disk says 64 GB.</li>
+<li>Better VoiceOver labels on repeated buttons, the palette and shortcuts.</li>
+</ul>
+<h3>The film</h3>
+<p>The welcome&#x27;s first step has a new <strong>Watch the Film</strong> button. The film is 44 seconds, plays inside the welcome, and starts with sound only when you click. Press Escape or Done to close it. See the welcome again with <strong>Help ▸ Welcome to notvm</strong>.</p>
+<p>You can also <a href="https://github.com/ethandadev/notvm/releases/download/v0.5.0/notvm-film.mp4" rel="noopener">watch it here</a>.</p>
+<h3>Command line</h3>
+<p>The <code>notvm</code> command (installed by Homebrew, or found in <code>notvm.app/Contents/Helpers</code>) gains:</p>
+<ul>
+<li><code>notvm report</code>, described above.</li>
+<li><code>notvm --version</code>, which prints the version and the commit it was built from.</li>
+<li><code>--verbose</code> and <code>notvm ctl &lt;disk&gt; log debug|normal</code>.</li>
+</ul>
+<h3>For developers</h3>
+<ul>
+<li>Updating needs a release tagged <code>v&lt;version&gt;</code> with an asset named <code>notvm-&lt;version&gt;.dmg</code>, signed by the same team and notarized. See <a href="https://github.com/ethandadev/notvm/blob/main/docs/developing.md#updating" rel="noopener">developing</a>. The updater uses no third-party code.</li>
+<li>The app and the command line record the commit they were built from.</li>
+<li>The app has 186 tests, including ones that draw its screens with made-up machines without showing a window.</li>
+</ul>
+<h3>What was tested, and what was not</h3>
+<h3>Tested on an M3 Max before release</h3>
+<ul>
+<li>340 Rust tests and 186 app tests pass.</li>
+<li>A copy of an Arch Linux disk booted headless to its login prompt in 9.4 seconds, answered status and stopped cleanly.</li>
+<li>The released disk image passes the updater&#x27;s own checks and replaces an older copy in a scratch folder.</li>
+</ul>
+<h3>Not yet tried</h3>
+<ul>
+<li>The updater in a running app: the real quit and relaunch, and replacing a copy in Applications. If an update misbehaves, download the <code>.dmg</code> by hand and please report it.</li>
+<li>The film&#x27;s playback inside the welcome, VoiceOver, keyboard focus and the real toolbar. The screens were checked from drawn pictures.</li>
+<li>Carried over from 0.5.0: the battery saver on a Mac running on battery, and Windows over IPv6.</li>
+</ul>
+<h3>Checksum</h3>
+<p>```</p>
+<p>SHA-256  635156219cb47268309f7349e920efbe41fbe6f3165ec963dbe7ef7184728f3a  notvm-0.6.0.dmg</p>
+<p>```</p>
+<p><strong>All changes:</strong> <a href="https://github.com/ethandadev/notvm/compare/v0.5.0...v0.6.0" rel="noopener">v0.5.0...v0.6.0</a></p></section>
+<section class="release" id="v0.5.0"><h2>notvm 0.5.0</h2><p class="fine"><time datetime="2026-12-13">13 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.5.0" rel="noopener">Release page on GitHub</a></p><h3>New</h3>
+<ul>
+<li>A new welcome the first time the app opens: six short steps around a drawn laptop that show what notvm does and set up your first machine.</li>
+<li>New Machine lets you pick a system, shows its size, then fetches the installer and starts it. Drop an installer on the window to try it in a throwaway machine.</li>
+<li>Templates: keep a machine as a template and make new ones from it.</li>
+<li>Export a machine as one <code>.notvm</code> file and open it on another Mac.</li>
+<li>A second disk for a machine, and <code>.ndisk</code> disks can be made bigger from the app or the command line.</li>
+<li>Pick which of your Mac&#x27;s cores a machine uses (efficiency, performance or any), and a battery saver that keeps it on the efficiency cores while the Mac is on battery. The battery switch is unit-tested but has not yet been tried on an unplugged Mac.</li>
+<li>IPv6: a machine gets its own address on a private network and, if your Mac has IPv6, goes out through it. Over IPv6 a machine can&#x27;t reach your Mac&#x27;s own services; over IPv4 it still can.</li>
+<li>Crash reports: if notvm itself stops with an error, it saves a report in <code>~/Library/Logs/notvm</code> and the app offers to show it. Nothing is sent.</li>
+<li>With the optional Linux helper script: copy and paste text and pictures, send files and drop folders on the window, and see the machine&#x27;s notifications on the Mac.</li>
+<li>Machines can print to your Mac&#x27;s printers (<code>--printing</code>).</li>
+<li>Typing works on non-US keyboard layouts, including European and Japanese Mac keyboards. Command can act as Control in the machine.</li>
+<li>Smooth scrolling, pinch to zoom, and a screen as dense as the Mac&#x27;s so desktops draw sharply.</li>
+<li>Open a forwarded port while a machine runs, start an app machine with <code>notvm run &lt;name&gt;</code>, and open notvm at login.</li>
+<li>For developers: <code>--gdb &lt;port&gt;</code> lets LLDB or GDB stop and step a machine&#x27;s kernel; only your Mac can connect. Tried with LLDB.</li>
+</ul>
+<h3>Fixes</h3>
+<ul>
+<li>A Linux machine&#x27;s clock is set again after the Mac sleeps.</li>
+<li>Four faults in the USB controller, found by fuzzing, are fixed: a machine could make notvm reach past the machine&#x27;s memory or loop for ever.</li>
+<li>The flash could be read one past its end.</li>
+<li>Many smaller fixes to the welcome&#x27;s layout, contrast and Reduce Motion behaviour.</li>
+</ul>
+<h3>Not yet tried</h3>
+<ul>
+<li>The battery saver on a Mac running on battery, Windows over IPv6, and the Show Crash Report button on screen.</li>
+</ul></section>
+<section class="release" id="v0.4.0"><h2>notvm 0.4.0</h2><p class="fine"><time datetime="2026-12-13">13 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.4.0" rel="noopener">Release page on GitHub</a></p><h3>New</h3>
+<ul>
+<li>Suspend a running machine and resume it later with everything still open, 3D machines and shared folders included.</li>
+<li>Immersive mode: a machine gets your whole screen and keyboard.</li>
+<li>A rebuilt app: the live screen at the top of each machine, tabs, graphs and a command palette on ⌘K.</li>
+<li>A switch to hide that a machine is virtual: hardware numbers and a home network of its own, and for Linux a desktop on an emulated USB display adapter. Tried with Linux; with Windows only as far as its installer.</li>
+<li>macOS machines, on Apple&#x27;s Virtualization framework. New and not yet proven: no macOS has been installed with it in testing.</li>
+<li>Share a folder with any system, Windows included, as a web folder. Windows limits files from one to 50 MB unless you raise that setting.</li>
+<li>Hand a USB device on your Mac to a machine, picked from a list (not yet tried with real hardware).</li>
+<li>Pick your Mac&#x27;s own resolution for a machine&#x27;s screen. Windows now shows the right time.</li>
+</ul>
+<h3>More systems start</h3>
+<ul>
+<li>Alpine 3.25&#x27;s installer stopped at &quot;cannot allocate memory for memory map&quot;. Machines now have some memory at a low address, and it starts.</li>
+<li>FreeBSD 15.0 could not read its installer from the USB drive and stopped at <code>mountroot&gt;</code>. Two faults in the USB controller, now fixed.</li>
+<li>openSUSE Tumbleweed&#x27;s installer ran out of sight on the serial console while the window showed the boot menu. It now opens in the window. The app&#x27;s Console tab no longer gets a machine&#x27;s boot messages while it has a window.</li>
+<li>Also checked as far as their installers: Debian 13.8, Fedora 45, Rocky 10.3 and Windows 11 ARM.</li>
+</ul>
+<h3>Network fixes</h3>
+<ul>
+<li>Connections could hang for good after heavy traffic.</li>
+<li>A slow upload could freeze the whole machine.</li>
+<li>One server that stopped reading could stall all of a machine&#x27;s network for up to 30 seconds.</li>
+<li>A failed write lost data without saying; the connection is now reset.</li>
+<li>Downloads are faster, from about 1.0 to 1.8 GB/s in testing.</li>
+</ul>
+<h3>Disk and data fixes</h3>
+<ul>
+<li>Creating or converting a disk could remove or overwrite another machine&#x27;s TPM and UEFI settings.</li>
+<li>Force Stop, Ctrl-A x or a crashed processor could lose what a <code>.ndisk</code> disk had not yet written out.</li>
+<li>A <code>.ndisk</code> used as a USB stick gave the machine the file&#x27;s container instead of the disk.</li>
+<li>A USB drive could be written past the blocks a command named.</li>
+<li>A snapshot on a full disk could be left half written, yet listed and restorable.</li>
+<li>A conversion that stopped half way could be taken for a finished disk.</li>
+<li>The TPM&#x27;s state is now written safely before the old one is replaced, and a failed flush is reported.</li>
+<li>A half-made throwaway copy is now removed.</li>
+<li>The disk stays locked while a machine restarts.</li>
+</ul>
+<h3>Stability fixes</h3>
+<ul>
+<li>Rarely, a disk or USB request could be seen by the machine before it was complete.</li>
+<li>An answer from before a device reset could be written into the new session&#x27;s memory.</li>
+<li>A broken USB request list could make the controller loop for ever.</li>
+</ul>
+<h3>App fixes</h3>
+<ul>
+<li>A machine list that could not be read could be overwritten.</li>
+<li>Installer downloads showed only a small spinner, and leaving the page lost track of them. They now show progress.</li>
+<li>Deleting a snapshot and growing a disk took one click. They now ask first.</li>
+<li>Quitting during a copy now warns you, and busy machines can&#x27;t be removed or have their disks grown.</li>
+<li>A machine that stopped while the app waited to quit went unnoticed.</li>
+<li>A machine that did not answer gave no message, and Force Stop could fail to work.</li>
+<li>When a machine stopped on its own, the app now says why in plain words.</li>
+<li>Force Stop was reported as an error, and did not work from the menu with the window closed.</li>
+<li>A refused Shut Down and Quit now says so.</li>
+<li><code>notvm://</code> links did nothing if the app was not already open.</li>
+<li>New machines could be given more than your Mac can spare.</li>
+<li>The same disk image could be attached twice, or a file that was not a raw image.</li>
+<li>Screenshots could not replace a file on another drive.</li>
+<li>A failed picture save lost the old picture.</li>
+<li>Problems and questions now bring the window back.</li>
+<li>The app reopens on the page you left, and Delete and the menu bar now work on disks.</li>
+</ul>
+<h3>Command line and script fixes</h3>
+<ul>
+<li>Error messages now name the file, and a mistyped option or disk is called out. A mistyped disk no longer leaves stray files.</li>
+<li>A crafted download archive could run commands on your Mac while being converted.</li>
+<li>The Arch script could replace a disk you already had.</li>
+</ul>
+<p>Faults found and fixed in this release&#x27;s new features while they were being built are not listed.</p>
+<h3>Known limits</h3>
+<ul>
+<li>3D is experimental, off by default and for Linux only. Making it good is next.</li>
+<li>A hidden machine can still be told from real hardware by timing, and by 3D if it is on.</li>
+<li>ARM systems only: no x86, so no Windows XP.</li>
+<li>Not yet tried on a Mac that never had Homebrew.</li>
+</ul>
+<p>Developer ID signed and notarized. Needs macOS 26 on Apple silicon.</p></section>
+<section class="release" id="v0.3.0"><h2>notvm 0.3.0</h2><p class="fine"><time datetime="2026-12-12">12 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.3.0" rel="noopener">Release page on GitHub</a></p><h3>New</h3>
+<ul>
+<li>Microphone and webcam: the guest can use the Mac&#x27;s microphone and camera. Both are off unless you turn them on for a machine.</li>
+<li>Names: choose a machine&#x27;s laptop model and hardware names in the app. For the graphics card name in Linux, the app copies a command to run once in the guest.</li>
+<li>Network limits: cap a machine&#x27;s download and upload speed, take it offline, or run it quietly at low priority.</li>
+<li>Vulkan windows now reach the Linux desktop without a copy inside the guest. The Mac still copies each frame once.</li>
+<li>The Vulkan process now runs in a macOS sandbox. OpenGL does not.</li>
+<li>The app checks the Fedora installer it downloads against Fedora&#x27;s checksum (the check used to fail to apply).</li>
+</ul>
+<p><strong>How fast it is</strong> (M3 Max, 4 cores, on battery): computing on the CPU and GPU runs at 92 to 99% of the Mac itself; random memory access is at 74%, and waiting on many tiny GPU jobs at 46%. Details are in the README.</p>
+<h3>Known limits</h3>
+<ul>
+<li>Vulkan is experimental, off by default, and for Linux guests. Its frame rate varied widely between test runs.</li>
+<li>Programs in the guest still see &quot;Virtio-GPU Venus&quot; or &quot;virgl&quot; unless you rename them, and the device underneath is still virtio, so software can tell it is a virtual machine.</li>
+<li>The microphone and camera have only been tried with test sources, not with a real call.</li>
+<li>Not yet tried on a Mac that never had Homebrew.</li>
+</ul>
+<p>Developer ID signed and notarized. Needs macOS 26 on Apple silicon.</p></section>
+<section class="release" id="v0.2.0"><h2>notvm 0.2.0</h2><p class="fine"><time datetime="2026-12-12">12 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.2.0" rel="noopener">Release page on GitHub</a></p><ul>
+<li>Vulkan in Linux guests (experimental, off by default): turn on &quot;3D acceleration&quot; and &quot;Vulkan&quot; for a machine, and install the guest&#x27;s driver (on Arch, <code>vulkan-virtio</code>). The guest&#x27;s Vulkan 1.4 runs on the Mac&#x27;s GPU, and the app carries what it needs for that.</li>
+<li>OpenGL is unchanged (ES 3.0, compatibility 2.1).</li>
+<li>notvm is under the MIT licence.</li>
+</ul>
+<p>Known limits of the Vulkan support: frames are likely copied through the CPU on the way to the screen (not checked), the process that runs the guest&#x27;s graphics commands is not sandboxed yet (use it only with a guest you trust), programs in the guest see &quot;Virtio-GPU Venus&quot;, which says it is a virtual machine, and it has not been tried on a Mac without Homebrew.</p>
+<p>Developer ID signed and notarized.</p></section>
+<section class="release" id="v0.1.1"><h2>notvm 0.1.1</h2><p class="fine"><time datetime="2026-12-12">12 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.1.1" rel="noopener">Release page on GitHub</a></p><ul>
+<li>Faster disk: the virtual NVMe drive takes transfers of 1 MiB, so large reads run 37% faster than Virtualization.framework (8.2 vs 6.0 GB/s) and large writes match it. Table in the README, measured again.</li>
+<li>notvm:// addresses: <code>open notvm://start/Debian</code> (also stop, pause, show).</li>
+<li>The benchmark script signs its own copy of the build.</li>
+</ul>
+<p>Developer ID signed and notarized.</p></section>
+<section class="release" id="v0.1.0"><h2>notvm 0.1.0</h2><p class="fine"><time datetime="2026-12-12">12 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.1.0" rel="noopener">Release page on GitHub</a></p><p>First release. A from-scratch arm64 VMM on Hypervisor.framework (no QEMU, no Virtualization.framework) with a SwiftUI app.</p>
+<ul>
+<li>Boots Linux (UEFI/ACPI, NVMe, xHCI, TPM 2.0), seamless tablet pointer, pause/resume, snapshots, grow disk</li>
+<li>App: library, live previews, menu bar, welcome, one-click installer download with checksum check (Debian, Ubuntu, Fedora)</li>
+<li>Bundles its own libtpms, libusb and virglrenderer</li>
+<li>Developer ID signed and notarized; Apple silicon, macOS 15+</li>
+</ul>
+<p>Not yet: Windows 3D, GPU acceleration is experimental. See NOTICE.md for bundled library licences.</p></section>
+</article>
+<section class="related"><h2>Related pages</h2><ul><li><a href="/install/"><b>Install</b><span>The download, Homebrew, and the first run.</span></a></li><li><a href="/docs/"><b>Docs</b><span>Every documentation page, with a one-line summary.</span></a></li></ul></section><section class="cta"><h2>Try it</h2><p>notvm is free and open source. <a href="/install/">Install notvm</a> from a download or with Homebrew, then read <a href="/docs/">the docs</a>. If it is useful to you, a <a href="https://github.com/ethandadev/notvm" rel="noopener">star on GitHub</a> helps other people find it.</p><p><a class="button" href="https://github.com/ethandadev/notvm/releases/latest" rel="noopener">Download notvm for macOS</a></p></section>
+</main>
+<footer class="wrap sitefoot"><div class="cols"><div><h2>Guides</h2><ul><li><a href="/debian-on-mac/">Debian</a></li><li><a href="/ubuntu-on-apple-silicon/">Ubuntu</a></li><li><a href="/fedora-on-apple-silicon/">Fedora</a></li><li><a href="/arch-linux-arm-on-mac/">Arch Linux ARM</a></li><li><a href="/alpine-linux-on-mac/">Alpine</a></li><li><a href="/freebsd-openbsd-on-apple-silicon/">FreeBSD and OpenBSD</a></li><li><a href="/windows-11-arm-on-mac/">Windows 11 ARM</a></li></ul></div><div><h2>How it works</h2><ul><li><a href="/3d-graphics/">3D graphics</a></li><li><a href="/snapshots-and-suspend/">Snapshots and suspend</a></li><li><a href="/realistic-hardware/">Realistic hardware</a></li><li><a href="/x86-programs-on-arm-linux/">x86 programs</a></li><li><a href="/networking/">Networking</a></li><li><a href="/command-line/">Command line</a></li></ul></div><div><h2>Compare</h2><ul><li><a href="/compare/">All comparisons</a></li><li><a href="/compare/utm/">notvm and UTM</a></li><li><a href="/compare/parallels/">notvm and Parallels</a></li><li><a href="/compare/vmware-fusion/">notvm and VMware Fusion</a></li><li><a href="/compare/apple-virtualization-framework/">notvm and Apple’s framework</a></li></ul></div><div><h2>Project</h2><ul><li><a href="/install/">Install</a></li><li><a href="/docs/">Docs</a></li><li><a href="/changelog/">Changelog</a></li><li><a href="/feed.xml">Release feed</a></li><li><a href="https://github.com/ethandadev/notvm">Source on GitHub</a></li><li><a href="https://github.com/ethandadev/notvm/releases">Releases</a></li></ul></div></div><p>The <a href="https://github.com/ethandadev/notvm" rel="noopener">source code</a> is MIT licensed. Made by <a href="https://github.com/ethandadev" rel="noopener">ethandadev</a>.</p><p class="fine">Something wrong? <a href="https://github.com/ethandadev/notvm/issues/new?template=bug_report.yml" rel="noopener">Report a bug</a> or <a href="https://github.com/ethandadev/notvm/blob/main/SUPPORT.md" rel="noopener">get help</a>. A security problem? <a href="https://github.com/ethandadev/notvm/security/policy" rel="noopener">Report it privately</a>.</p></footer>
+</body>
+</html>
