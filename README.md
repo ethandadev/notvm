@@ -12,8 +12,11 @@ Run Linux and Windows on Apple silicon, in a machine that tries not to look like
 ![macOS 26](https://img.shields.io/badge/macOS-26-1c1650)
 ![Apple silicon](https://img.shields.io/badge/Apple-silicon-1c1650)
 ![MIT licence](https://img.shields.io/badge/licence-MIT-ff7a59)
+[![GitHub stars](https://img.shields.io/github/stars/ethandadev/notvm?style=flat&color=6d4aff)](https://github.com/ethandadev/notvm/stargazers)
 
 ### [Download for macOS](https://github.com/ethandadev/notvm/releases/latest)
+
+If notvm is useful to you, a [star on GitHub](https://github.com/ethandadev/notvm) helps other people find it.
 
 [Getting started](#getting-started) &nbsp; [Features](#what-you-can-do-with-it) &nbsp; [Speed](#speed) &nbsp; [Limits](#what-it-cant-do) &nbsp; [Help](#getting-help) &nbsp; [Developers](#for-developers)
 
