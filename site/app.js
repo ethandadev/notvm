@@ -348,3 +348,13 @@ if (calm) {
   };
   requestAnimationFrame(frame);
 }
+
+// The star count, if GitHub will tell us: one plain request from your browser, nothing sent, nothing kept.
+fetch('https://api.github.com/repos/ethandadev/notvm', { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit', referrerPolicy: 'no-referrer' })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((repo) => {
+    const stars = repo && repo.stargazers_count;
+    if (!Number.isInteger(stars)) return;
+    for (const count of $$('.star .count')) count.textContent = stars.toLocaleString('en');
+  })
+  .catch(() => {});
