@@ -1,0 +1,14 @@
+{
+  "name": "notvm",
+  "short_name": "notvm",
+  "description": "A free, open-source virtual machine for Macs with Apple silicon that runs Linux and Windows 11 ARM and tries to look like a real laptop.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "browser",
+  "background_color": "#f5f5f7",
+  "theme_color": "#f5f5f7",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-256.png", "sizes": "256x256", "type": "image/png" }
+  ]
+}

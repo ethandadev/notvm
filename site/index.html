@@ -3,49 +3,75 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>notvm: it thinks it's a laptop</title>
-<meta name="description" content="Run Linux and Windows on your Mac, in a virtual machine that tries not to look like one. Free and open source.">
-<link rel="icon" href="img/icon.png">
-<meta property="og:title" content="notvm: it thinks it's a laptop">
-<meta property="og:description" content="Run Linux and Windows on your Mac, in a virtual machine that tries not to look like one.">
-<meta property="og:image" content="https://notvm.ethandadev.com/img/app.png">
+<title>notvm: free virtual machine for Mac, Linux and Windows 11 ARM</title>
+<meta name="description" content="Run Linux and Windows 11 ARM on a Mac with Apple silicon. notvm is a free, open-source virtual machine that tries to look like a real laptop.">
+<link rel="canonical" href="https://notvm.ethandadev.com/">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta name="theme-color" content="#f5f5f7">
+<meta name="author" content="ethandadev">
+<link rel="icon" href="favicon.ico" sizes="48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="alternate" type="application/atom+xml" title="notvm releases" href="feed.xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="notvm">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://notvm.ethandadev.com/">
+<meta property="og:title" content="notvm: free virtual machine for Mac, Linux and Windows 11 ARM">
+<meta property="og:description" content="Run Linux and Windows 11 ARM on a Mac with Apple silicon. A free, open-source virtual machine that tries to look like a real laptop.">
+<meta property="og:image" content="https://notvm.ethandadev.com/img/social.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="notvm: free virtual machine for Mac, Linux and Windows 11 ARM">
+<meta name="twitter:description" content="Run Linux and Windows 11 ARM on a Mac with Apple silicon. A free, open-source virtual machine that tries to look like a real laptop.">
+<meta name="twitter:image" content="https://notvm.ethandadev.com/img/social.png">
+<meta name="twitter:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
+<link rel="preload" as="image" href="img/linux-desktop.webp" type="image/webp" fetchpriority="high">
 <link rel="stylesheet" href="style.css">
 <script>document.documentElement.className = 'js';</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","@id":"https://notvm.ethandadev.com/#app","name":"notvm","alternateName":"notvm virtual machine for Mac","description":"A free, open-source virtual machine for Macs with Apple silicon that runs ARM Linux and Windows 11 guests and tries to look like real laptop hardware to the system inside.","url":"https://notvm.ethandadev.com/","applicationCategory":"DeveloperApplication","operatingSystem":"macOS 26","softwareVersion":"0.9.0","downloadUrl":"https://github.com/ethandadev/notvm/releases","installUrl":"https://github.com/ethandadev/notvm/releases/latest","license":"https://github.com/ethandadev/notvm/blob/main/LICENSE","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"screenshot":[{"@type":"ImageObject","contentUrl":"https://notvm.ethandadev.com/img/app.png","caption":"The notvm app running a Linux machine"},{"@type":"ImageObject","contentUrl":"https://notvm.ethandadev.com/img/linux-desktop.jpg","caption":"A Linux desktop running in notvm"},{"@type":"ImageObject","contentUrl":"https://notvm.ethandadev.com/img/windows-desktop.jpg","caption":"The Windows 11 desktop running in notvm"}],"image":"https://notvm.ethandadev.com/img/social.png","sameAs":["https://github.com/ethandadev/notvm"],"codeRepository":"https://github.com/ethandadev/notvm","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","@id":"https://notvm.ethandadev.com/#site","name":"notvm","url":"https://notvm.ethandadev.com/","inLanguage":"en","publisher":{"@id":"https://notvm.ethandadev.com/#author"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Person","@id":"https://notvm.ethandadev.com/#author","name":"ethandadev","url":"https://github.com/ethandadev","sameAs":["https://github.com/ethandadev"]}</script>
 </head>
 <body>
 <header class="bar glass" data-bezel="18" data-strength="34" data-blur="14">
-  <a class="name" href="#top"><img src="img/icon.png" alt="" width="26" height="26">notvm</a>
+  <a class="name" href="#top"><img src="img/icon-64.png" alt="" width="26" height="26">notvm</a>
   <nav class="glide">
     <a href="#disguise">The disguise</a>
     <a href="#features">Features</a>
     <a href="#speed">Speed</a>
-    <a href="https://github.com/ethandadev/notvm">GitHub</a>
+    <a href="https://github.com/ethandadev/notvm" rel="noopener">GitHub</a>
   </nav>
 </header>
 
 <main id="top">
   <section class="hero">
     <canvas class="aurora" aria-hidden="true"></canvas>
-    <h1><span><i>It thinks it&rsquo;s</i></span><span><i>a laptop.</i></span></h1>
-    <p class="lede rise">Linux and Windows on your Mac, in a virtual machine that tries not to look like one.</p>
-    <p class="rise"><a class="button magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
-    <p class="fine rise">Free and open source. macOS 26 on Apple silicon.</p>
+    <h1><span><i>It thinks it&rsquo;s</i></span> <span><i>a laptop.</i></span></h1>
+    <p class="lede rise">A free virtual machine for Mac. Run Linux and Windows 11 on Apple silicon, in a machine that tries not to look like one.</p>
+    <p class="rise"><a class="button magnet" href="https://github.com/ethandadev/notvm/releases/latest" rel="noopener">Download notvm for macOS</a></p>
+    <p class="fine rise">Free and open source (MIT). For Macs with Apple silicon on macOS 26.</p>
 
     <div class="stage">
         <div class="mac">
           <div class="lid">
             <div class="front"><div class="screen">
-          <img src="img/linux-desktop.jpg" alt="A Linux desktop running in notvm">
+          <picture><source srcset="img/linux-desktop.webp" type="image/webp"><img src="img/linux-desktop.jpg" alt="A Linux desktop running in notvm, a virtual machine on a Mac" width="1280" height="800" fetchpriority="high"></picture>
           <div class="glare"></div></div></div>
-            <div class="back"><img src="img/icon.png" alt=""></div>
+            <div class="back"><img src="img/icon-64.png" alt="" width="64" height="64"></div>
           </div>
         </div>
     </div>
     <div class="switch dock glass" data-bezel="20" data-strength="44" data-blur="3" role="group" aria-label="What the laptop is showing">
       <span class="pill" aria-hidden="true"></span>
-      <button aria-pressed="true" data-shot="linux-desktop.jpg" data-alt="A Linux desktop running in notvm">Linux</button>
-      <button aria-pressed="false" data-shot="windows-desktop.jpg" data-alt="The Windows 11 desktop running in notvm">Windows</button>
-      <button aria-pressed="false" data-shot="app.png" data-alt="The notvm app">The app</button>
+      <button aria-pressed="true" data-shot="linux-desktop.webp" data-alt="A Linux desktop running in notvm">Linux</button>
+      <button aria-pressed="false" data-shot="windows-desktop.webp" data-alt="The Windows 11 desktop running in notvm">Windows</button>
+      <button aria-pressed="false" data-shot="app.webp" data-alt="The notvm app, showing a running Linux machine">The app</button>
     </div>
   </section>
 
@@ -59,9 +85,9 @@
         <div class="mac">
           <div class="lid">
             <div class="front"><div class="screen">
-          <img src="img/linux-desktop.jpg" alt="A Linux desktop running in notvm" loading="lazy">
-          <img class="second" src="img/windows-desktop.jpg" alt="The Windows 11 desktop running in notvm" loading="lazy"></div></div>
-            <div class="back"><img src="img/icon.png" alt=""></div>
+          <picture><source srcset="img/linux-desktop.webp" type="image/webp"><img src="img/linux-desktop.jpg" alt="A Linux desktop running in notvm" width="1280" height="800" loading="lazy"></picture>
+          <picture><source srcset="img/windows-desktop.webp" type="image/webp"><img class="second" src="img/windows-desktop.jpg" alt="The Windows 11 desktop running in notvm" width="1280" height="800" loading="lazy"></picture></div></div>
+            <div class="back"><img src="img/icon-64.png" alt="" width="64" height="64"></div>
           </div>
         </div>
       </div>
@@ -146,7 +172,7 @@
       <li class="reveal tilt" style="--tint: #5856d6"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14Z"/><path pathLength="1" d="m20 20-4-4"/></svg><h3>Find your machines</h3><p>Search, sort, group and pin them, press &#8984;K for a command palette, and undo taking one off the list.</p></li>
       <li class="reveal tilt" style="--tint: #34c759"><svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="M7 7h10v10H7Z"/><path pathLength="1" d="M10 3v4m4-4v4m-4 10v4m4-4v4M3 10h4m-4 4h4m10-4h4m-4 4h4"/></svg><h3>Run x86 programs in Linux</h3><p>One command installs box64 in a Linux machine so x86-64 programs start by name. Slower than native, and not every program works.</p></li>
     </ul>
-    <p class="fine">From the command line, <code>--gdb</code> lets LLDB or GDB step through a machine&rsquo;s kernel; only your Mac can connect. Over IPv6 a machine can&rsquo;t reach your Mac&rsquo;s own services; over IPv4 it still can. Pasting pictures needs <code>wl-clipboard</code> or <code>xclip</code> inside. <a href="https://github.com/ethandadev/notvm/blob/main/docs/command-line.md">The details</a></p>
+    <p class="fine">From the command line, <code>--gdb</code> lets LLDB or GDB step through a machine&rsquo;s kernel; only your Mac can connect. Over IPv6 a machine can&rsquo;t reach your Mac&rsquo;s own services; over IPv4 it still can. Pasting pictures needs <code>wl-clipboard</code> or <code>xclip</code> inside. <a href="https://github.com/ethandadev/notvm/blob/main/docs/command-line.md" rel="noopener">The command-line docs have the details</a></p>
   </section>
 
   <section class="wrap nap">
@@ -156,8 +182,8 @@
         <div class="mac">
           <div class="lid">
             <div class="front"><div class="screen">
-          <img src="img/windows-desktop.jpg" alt="A running Windows machine" loading="lazy"></div></div>
-            <div class="back"><img src="img/icon.png" alt=""></div>
+          <picture><source srcset="img/windows-desktop.webp" type="image/webp"><img src="img/windows-desktop.jpg" alt="A running Windows 11 machine in notvm" width="1280" height="800" loading="lazy"></picture></div></div>
+            <div class="back"><img src="img/icon-64.png" alt="" width="64" height="64"></div>
           </div>
         </div>
     </div>
@@ -174,8 +200,8 @@
       <button aria-pressed="true" data-chart="apple">Next to Apple&rsquo;s virtualization</button>
       <button aria-pressed="false" data-chart="mac">Next to the Mac itself</button>
     </div>
-    <div class="chart reveal" id="chart"></div>
-    <p class="fine">4 cores and 4 GiB, median of three runs. Flushed writes are slower on purpose, so files survive if the Mac crashes. <a href="https://github.com/ethandadev/notvm#speed">All the numbers</a></p>
+    <div class="chart reveal" id="chart"><table class="plain"><caption>notvm next to Apple&rsquo;s Virtualization.framework, the same Linux on the same M3 Max</caption><thead><tr><th>Test</th><th>notvm</th><th>Apple</th></tr></thead><tbody><tr><td>Start to login prompt</td><td>6.9 s</td><td>7.0 s</td></tr><tr><td>SHA-256, one core</td><td>2,916 MB/s</td><td>2,949 MB/s</td></tr><tr><td>AES-256-GCM, four cores</td><td>28.0 GB/s</td><td>27.8 GB/s</td></tr><tr><td>Python loop</td><td>1.28 s</td><td>1.29 s</td></tr><tr><td>2000 process starts</td><td>0.47 s</td><td>0.48 s</td></tr><tr><td>Disk write, 1 GiB</td><td>1.7 GB/s</td><td>1.7 GB/s</td></tr><tr><td>Disk read, 1 GiB</td><td>8.2 GB/s</td><td>6.0 GB/s</td></tr><tr><td>4 KiB disk reads, one at a time</td><td>118,000 /s</td><td>23,000 /s</td></tr><tr><td>4 KiB disk writes, each flushed</td><td>1,700 /s</td><td>6,700 /s</td></tr></tbody></table></div>
+    <p class="fine">4 cores and 4 GiB, median of three runs. Flushed writes are slower on purpose, so files survive if the Mac crashes. <a href="https://github.com/ethandadev/notvm#speed" rel="noopener">See all the benchmark numbers</a></p>
   </section>
 
   <section class="wrap steps">
@@ -185,7 +211,7 @@
       <li class="reveal tilt"><h3>Pick a system</h3><p>Get Debian, Ubuntu, Fedora, Alpine, Arch, FreeBSD or OpenBSD from inside the app, or bring your own Windows 11 ARM.</p></li>
       <li class="reveal tilt"><h3>Press Start</h3><p>Your new laptop is booting.</p></li>
     </ol>
-    <p class="reveal"><a class="button magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
+    <p class="reveal"><a class="button magnet" href="https://github.com/ethandadev/notvm/releases/latest" rel="noopener">Download notvm for macOS</a></p>
     <p class="fine reveal">Or with Homebrew: <code>brew install --cask ethandadev/tap/notvm</code>. That also puts the <code>notvm</code> command on your path.</p>
   </section>
 
@@ -203,17 +229,17 @@
     <canvas class="aurora" data-strong aria-hidden="true"></canvas>
     <div class="pane glass reveal" data-bezel="44" data-strength="70" data-blur="10">
       <h2>Give your Mac<br>a second laptop.</h2>
-      <p><a class="button light magnet" href="https://github.com/ethandadev/notvm/releases/latest">Download for macOS</a></p>
+      <p><a class="button light magnet" href="https://github.com/ethandadev/notvm/releases/latest" rel="noopener">Download notvm for macOS</a></p>
     </div>
   </section>
 </main>
 
 <footer class="wrap">
-  <p><a href="https://github.com/ethandadev/notvm">Source code</a>, MIT licence. Made by <a href="https://github.com/ethandadev">ethandadev</a>.</p>
-  <p class="fine">Something wrong? <a href="https://github.com/ethandadev/notvm/issues/new?template=bug_report.yml">Report a bug</a> or <a href="https://github.com/ethandadev/notvm/blob/main/SUPPORT.md">get help</a>. A security problem? <a href="https://github.com/ethandadev/notvm/security/policy">Report it privately</a>.</p>
+  <p><a href="https://github.com/ethandadev/notvm" rel="noopener">Source code</a>, MIT licence. Made by <a href="https://github.com/ethandadev" rel="noopener">ethandadev</a>.</p>
+  <p class="fine">Something wrong? <a href="https://github.com/ethandadev/notvm/issues/new?template=bug_report.yml" rel="noopener">Report a bug</a> or <a href="https://github.com/ethandadev/notvm/blob/main/SUPPORT.md" rel="noopener">get help</a>. A security problem? <a href="https://github.com/ethandadev/notvm/security/policy" rel="noopener">Report it privately</a>.</p>
 </footer>
-<script src="glass.js"></script>
-<script src="app.js"></script>
-<script src="story.js"></script>
+<script src="glass.js" defer></script>
+<script src="app.js" defer></script>
+<script src="story.js" defer></script>
 </body>
 </html>
