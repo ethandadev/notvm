@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://notvm.ethandadev.com/sitemap.xml

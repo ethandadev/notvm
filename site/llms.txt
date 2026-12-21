@@ -1,0 +1,43 @@
+# notvm
+
+> notvm is a free, open-source (MIT) virtual machine app for Macs with Apple silicon (M1 or newer, macOS 26). It runs ARM Linux, FreeBSD, OpenBSD and Windows 11 ARM guests and tries to look like real laptop hardware to the system inside. Nothing is installed in the guest. It is written in Rust on Apple's Hypervisor.framework, with a SwiftUI app. Latest release: 0.9.0. Source: https://github.com/ethandadev/notvm.
+
+Facts and limits: guests are ARM only (no x86 systems; x86-64 Linux programs can run slowly through box64). Windows 11 installs and runs to the desktop but little beyond that has been tested, and Windows has no graphics acceleration. 3D is experimental, off by default and Linux only. notvm does not hide completely; the project publishes a scorecard with its failures left in.
+
+## Main pages
+- [Home](https://notvm.ethandadev.com/): what notvm is and what it does
+- [Install](https://notvm.ethandadev.com/install/): the download or Homebrew, and the first run
+
+## Guides: running a system on a Mac with Apple silicon
+- [Run Debian on a Mac](https://notvm.ethandadev.com/debian-on-mac/): How to run Debian (ARM) on an M-series Mac with notvm, a free virtual machine: the steps, what has been tried, and what has not.
+- [Run Ubuntu on Apple silicon](https://notvm.ethandadev.com/ubuntu-on-apple-silicon/): How to run Ubuntu Server (ARM) on a Mac with Apple silicon using notvm, a free virtual machine: steps, what has been tried, and the limits.
+- [Run Fedora on an M-series Mac](https://notvm.ethandadev.com/fedora-on-apple-silicon/): How to run Fedora Server (ARM) on a Mac with an M1 or newer chip using notvm, a free virtual machine: steps, results and limits.
+- [Run Arch Linux ARM on a Mac](https://notvm.ethandadev.com/arch-linux-arm-on-mac/): How to run Arch Linux ARM, with a KDE Plasma desktop, on a Mac with Apple silicon using notvm, a free virtual machine.
+- [Run Alpine Linux on a Mac](https://notvm.ethandadev.com/alpine-linux-on-mac/): How to run Alpine Linux (ARM) on a Mac with Apple silicon using notvm, a free virtual machine, and what the project has and has not tested.
+- [Run FreeBSD and OpenBSD on Apple silicon](https://notvm.ethandadev.com/freebsd-openbsd-on-apple-silicon/): How to run FreeBSD and OpenBSD (ARM) on a Mac with Apple silicon using notvm, a free virtual machine: steps, results, and the one setting OpenBSD needs.
+- [Run Windows 11 ARM on a Mac](https://notvm.ethandadev.com/windows-11-arm-on-mac/): How to run Windows 11 ARM on a Mac with Apple silicon using notvm, a free virtual machine: what you need to bring, what works, and what does not.
+
+## How it works
+- [3D graphics in a Linux virtual machine on a Mac](https://notvm.ethandadev.com/3d-graphics/): What notvm’s experimental 3D does on a Mac: OpenGL and Vulkan for Linux guests, the benchmark figures with their conditions, and the limits.
+- [Suspend, snapshots and clones](https://notvm.ethandadev.com/snapshots-and-suspend/): How notvm suspends a running virtual machine and resumes it later, takes disk snapshots, forks machines and exports them: what is saved and what is lost.
+- [A virtual machine that looks like a real laptop](https://notvm.ethandadev.com/realistic-hardware/): What notvm makes a guest see (a laptop’s names, serial numbers, firmware and battery), what the scorecard still finds, and its failures, left in.
+- [x86 programs in an ARM Linux virtual machine](https://notvm.ethandadev.com/x86-programs-on-arm-linux/): notvm guests are ARM only, but x86-64 Linux programs can run in them through box64 or FEX: how to set it up, what ran, what did not, and how slow it is.
+- [Networking and port forwarding](https://notvm.ethandadev.com/networking/): How a notvm machine gets its network: NAT with port forwarding and IPv6, host-only, bridged through vmnet, and private networks between machines.
+- [The notvm command line](https://notvm.ethandadev.com/command-line/): What the notvm command can do from a terminal: start machines, control them while they run, snapshot, fork, record the screen, ssh in and run the scorecard.
+
+## Comparisons (written from the project's own facts, limits included)
+- [notvm next to UTM, Parallels and VMware Fusion](https://notvm.ethandadev.com/compare/): A fair comparison of notvm with UTM, Parallels Desktop, VMware Fusion and Apple’s Virtualization framework for running Linux and Windows on Apple silicon.
+- [notvm and UTM](https://notvm.ethandadev.com/compare/utm/): notvm and UTM compared fairly: both are free and open source, but UTM emulates x86 and many other systems with QEMU and notvm is ARM only and aims to look like a laptop.
+- [notvm and Parallels Desktop](https://notvm.ethandadev.com/compare/parallels/): notvm compared fairly with Parallels Desktop: notvm is free, open source and ARM only; Parallels is a commercial product with more mature Windows support.
+- [notvm and VMware Fusion](https://notvm.ethandadev.com/compare/vmware-fusion/): notvm compared fairly with VMware Fusion on Apple silicon: free and open source and ARM only, against an established product with broader guest support.
+- [notvm and Apple’s Virtualization framework](https://notvm.ethandadev.com/compare/apple-virtualization-framework/): notvm’s own engine next to Apple’s Virtualization framework on the same Mac: the measured figures with their conditions, and what each can do.
+
+## Reference
+- [Docs index](https://notvm.ethandadev.com/docs/): every page of the project's documentation, with a summary
+- [Changelog](https://notvm.ethandadev.com/changelog/): release notes, 0.1.0 to 0.9.0
+- [Release feed](https://notvm.ethandadev.com/feed.xml): Atom
+- [Sitemap](https://notvm.ethandadev.com/sitemap.xml)
+
+## Optional
+- [Source code and README](https://github.com/ethandadev/notvm)
+- [Releases](https://github.com/ethandadev/notvm/releases)
