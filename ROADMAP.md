@@ -261,3 +261,20 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] Import UTM (`.utm`) and Parallels (`.pvm`) bundles; needs real exports to test against
 - [x] x86 Linux programs on an ARM guest by a one-click FEX-Emu or box64 setup: `notvm guest x86-setup --ssh user@host:port [--engine box64|fex] [--rootfs]` says what it would install, asks (or `--yes`), and installs box64 from the distribution's archive or FEX-Emu from its Ubuntu PPA (key pinned), registered with binfmt_misc; `--check`, `--remove`. box64 tried in the Debian 13 lab machine (`hello`, ripgrep and xz amd64 run; jq does not), FEX not tried; no app button yet. See [docs/x86-programs.md](docs/x86-programs.md)
 - [ ] Sandbox the app's own machines: written, window path not run in a window (the app passes `--sandbox`; a machine's For developers setting turns it off; the checklist in [docs/sandbox.md](docs/sandbox.md#try-it-in-a-window) is for a window)
+
+## Small things, after 1.0.0
+Little changes to the app, none needed for 1.0.0. Each keeps the rule that nothing is installed in the guest unless the user turns it on.
+- [ ] The guest's IP address in a running machine's header, with a Copy button (the Ports row shows only the Mac's side of each forward)
+- [ ] Disk use on each card as used against full size, "12 GB of 64 GB" (the card says only what the disk takes now)
+- [ ] A "Take Snapshot" button beside the "last snapshot is N days old" hint (the hint is there; the button is not)
+- [ ] The low-space warning also before a snapshot, a copy or an install, naming the space needed (the warning now shows only on the machine's page)
+- [ ] Dropping an `.iso` on the Dock icon opens New Machine with it filled in (dropping one on the window already offers a throwaway machine; the Dock icon takes no files)
+- [ ] Copy Screenshot in the Machine menu, with a shortcut (the machine's header and the command palette have it; the menu bar does not)
+- [ ] Rename a snapshot, or give it a short note
+- [ ] A mute button in a running machine's header for its sound (the Sound switch is in settings and applies at the next start)
+- [ ] Shut down later: in a set time, or when the machine finishes working
+- [ ] Copy machine details as text for bug reports: the system, cores, memory, notvm version and Mac model (Help's Copy Version Information has the version and the Mac, not the machine)
+- [ ] Search in the Console tab
+- [ ] A one-time hint of which keys release the mouse, the first time a window captures it
+- [ ] A display scale choice: Fit, 100% and 200% (Screen Size sets the guest's resolution, not how it is scaled to the window)
+- [ ] A small dot on the menu bar icon while a machine is working hard
