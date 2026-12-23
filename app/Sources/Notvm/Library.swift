@@ -450,8 +450,10 @@ final class Library {
         guard !busy.contains(machine.id) else { return }
         try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
         var file = disks.appendingPathComponent("\(machine.name) data.ndisk")
-        for n in 2... where FileManager.default.fileExists(atPath: file.path) {
+        var n = 2
+        while FileManager.default.fileExists(atPath: file.path) {
             file = disks.appendingPathComponent("\(machine.name) data \(n).ndisk")
+            n += 1
         }
         activity[machine.id] = String(localized: "Making disk…")
         Task {
