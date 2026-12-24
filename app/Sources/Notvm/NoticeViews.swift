@@ -58,7 +58,7 @@ struct NoticeRow: View {
 
 /// The system's sheet of places to send a file to, which keeps the notice that offered it while it is open.
 @MainActor
-final class ShareSheet: NSObject, NSSharingServicePickerDelegate {
+final class ShareSheet: NSObject, @preconcurrency NSSharingServicePickerDelegate {
     weak var anchor: NSView?
     private var notice: UUID?
     /// The files handed to a service, which may still be reading them after their notice has gone.
