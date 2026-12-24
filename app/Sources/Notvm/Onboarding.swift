@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 @preconcurrency import UserNotifications
 
@@ -99,6 +100,8 @@ struct OnboardingView: View {
     @State private var screening = FilmScreening()
     /// The installer the last step asked about, so that leaving calls that off again.
     @State private var lookedUp: Installer?
+    /// While a file is dragged over the welcome.
+    @State private var dropping = false
     private let presetWatching: Bool
     /// Whether the film opens as the welcome appears, rather than when its button is pressed.
     private let opensFilm: Bool
@@ -245,6 +248,20 @@ struct OnboardingView: View {
                 entry = .power
                 step = request.to
             }
+        }
+        .overlay {
+            if dropping {
+                DropHighlight(words: String(localized: "Drop to install from this file")).transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .flow, value: dropping)
+        .dropDestination(for: URL.self) { urls, _ in take(urls) } isTargeted: {
+            dropping = $0 && !watching && !zooming && !covering
+        }
+        // The film ends by itself, back to the welcome it was watched from.
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)
+            .receive(on: RunLoop.main)) { ended in
+            if let item = ended.object as? AVPlayerItem, item === screening.player?.currentItem { closeFilm() }
         }
         .onAppear(perform: arrive)
         .onDisappear(perform: leave)
@@ -469,6 +486,32 @@ struct OnboardingView: View {
         withAnimation(reduceMotion ? nil : .flow) { setPick(fetched) }
     }
 
+    /// What can be dropped on the welcome to make a machine of: an installer, or another program's disk.
+    static let droppable: Set<String> = ["iso", "ipsw", "img", "qcow2", "vmdk"]
+
+    /// The first of `urls` the welcome can take, and the system its name says it is.
+    static func dropped(_ urls: [URL]) -> (file: URL, system: Machine.System)? {
+        guard let file = urls.first(where: { $0.isFileURL && droppable.contains($0.pathExtension.lowercased()) })
+        else { return nil }
+        return (file, .guess(from: file.lastPathComponent))
+    }
+
+    /// A file dropped on the welcome is what the machine is made from, which the last step then shows.
+    private func take(_ urls: [URL]) -> Bool {
+        guard !watching, !zooming, !covering, let found = Self.dropped(urls) else { return false }
+        pointer.touched()
+        image = found.file
+        withAnimation(reduceMotion ? nil : .flow) {
+            library.preferredSystem = found.system
+            setPick(.ownImage)
+        }
+        if step != .ready {
+            forward = true
+            request = Request(to: .ready)
+        }
+        return true
+    }
+
     private func setPick(_ new: Pick) {
         pick = new
         library.preferredInstaller = new.installer?.id
@@ -603,7 +646,8 @@ struct OnboardingView: View {
 
     private func arrive() {
         pointer.touched()
-        if opensFilm, step == .hello, !stillFrame, !presetWatching { watchFilm(playing: FilmScreening.playsByItself(reduceMotion: reduceMotion)) }
+        // By itself only the first time: later openings offer it.
+        if opensFilm, !onboarded, step == .hello, !stillFrame, !presetWatching { watchFilm(playing: FilmScreening.playsByItself(reduceMotion: reduceMotion)) }
         guard step == .hello, entering, !stillFrame else { return }
         if reduceMotion {
             withAnimation(.easeOut(duration: 0.2)) {

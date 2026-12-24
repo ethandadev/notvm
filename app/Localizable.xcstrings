@@ -1041,6 +1041,9 @@
     "Drop files on this machine’s page in notvm to send them. Put files in its “To Mac” folder to get them in Downloads." : {
 
     },
+    "Drop to install from this file" : {
+
+    },
     "Drop to send to “%@”" : {
 
     },
@@ -2706,6 +2709,9 @@
 
     },
     "Starts a notvm machine." : {
+
+    },
+    "Starts with a copy of the disk in “%@”." : {
 
     },
     "Startup" : {

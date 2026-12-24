@@ -27,7 +27,9 @@ struct MachinePageDrop: ViewModifier {
                 return true
             } isTargeted: { dropping = $0 && takes }
             .overlay {
-                if dropping { DropHighlight(name: machine.name).transition(.opacity) }
+                if dropping {
+                    DropHighlight(words: String(localized: "Drop to send to “\(machine.name)”")).transition(.opacity)
+                }
             }
             .animation(still ? nil : .flow, value: dropping)
             .confirmationDialog(
@@ -43,15 +45,16 @@ struct MachinePageDrop: ViewModifier {
     }
 }
 
-/// The dashed outline over a page that dragged files would go into.
+/// The dashed outline over what dragged files would go into.
 struct DropHighlight: View {
-    let name: String
+    /// What letting go of them does.
+    let words: String
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 14).fill(.tint.opacity(0.08))
             RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [6]))
-            Label("Drop to send to “\(name)”", systemImage: "arrow.down.doc")
+            Label(words, systemImage: "arrow.down.doc")
                 .font(.headline)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)

@@ -22,10 +22,10 @@ import Testing
 private let silent = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("no-film-\(UUID().uuidString).mp4")
 
 /// Half a minute of silence, for a test that needs the film truly playing.
-private func silence() throws -> URL {
+private func silence(seconds: Int = 30) throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("silence-\(UUID().uuidString).wav")
     let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
-    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 240_000))
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(8000 * seconds)))
     buffer.frameLength = buffer.frameCapacity
     try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
     return url
@@ -161,6 +161,38 @@ private func silence() throws -> URL {
         #expect(player.currentItem == nil)
         #expect(!store.bool(forKey: Settings.onboarded), "Escape closed the welcome too")
         #expect(try await pressWhenThere("Watch the Film", in: hosting), "the welcome is not under the film")
+    }
+
+    @Test func theFilmClosesByItselfAtItsEndAndDoesNotStartTheNextTime() async throws {
+        let film = try silence(seconds: 1)
+        defer { try? FileManager.default.removeItem(at: film) }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("film-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        setenv("NOTVM_LIBRARY", scratch.path, 1)
+        let suite = "notvm-film-\(UUID().uuidString)"
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+                                     with: NSNumber(value: true), with: "AXEnhancedUserInterface")
+        // The welcome has been through once, so the film waits to be asked for.
+        store.set(true, forKey: Settings.onboarded)
+        let hosting = NSHostingView(rootView: OnboardingView(film: film)
+            .environment(Library())
+            .defaultAppStorage(store))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 540), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer { window.contentView = NSView() }
+        hosting.layoutSubtreeIfNeeded()
+        try await settle()
+        #expect(players(in: hosting).isEmpty, "the film started by itself a second time")
+
+        #expect(try await pressWhenThere("Watch the Film", in: hosting))
+        try await eventually { !players(in: hosting).isEmpty }
+        #expect(!players(in: hosting).isEmpty)
+        try await eventually { players(in: hosting).isEmpty }
+        #expect(players(in: hosting).isEmpty, "the film stayed on its last frame")
     }
 
     @Test func escapeClosesTheFilmAndNotTheWelcome() async throws {

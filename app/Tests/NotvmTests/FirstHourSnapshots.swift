@@ -106,4 +106,13 @@ struct FirstHourSnapshots {
             FirstImage.shared.url = URL(fileURLWithPath: "/tmp/ubuntu-24.04-live-server-amd64.iso")
         }
     }
+
+    @Test func theWelcomeUnderADraggedFile() async throws {
+        let (library, scratch) = try library()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        try await draw("welcome-drop", width: 720, height: 540, OnboardingView(step: .system, film: nil)
+            .overlay { DropHighlight(words: "Drop to install from this file") }
+            .environment(library)
+            .environment(\.stillFrame, true))
+    }
 }

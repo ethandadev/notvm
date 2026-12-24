@@ -164,7 +164,7 @@ func dropPictures() async throws {
     keep.library.stillLife = true
     for (scheme, mode) in [(ColorScheme.light, "light"), (.dark, "dark")] {
         let view = MachineView(machine: machine)
-            .overlay { DropHighlight(name: machine.name) }
+            .overlay { DropHighlight(words: "Drop to send to “\(machine.name)”") }
             .environment(keep.library)
             .frame(width: 700, height: 700, alignment: .top)
             .background(Color(nsColor: .windowBackgroundColor))

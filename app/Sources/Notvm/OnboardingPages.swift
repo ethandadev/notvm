@@ -313,6 +313,15 @@ struct ReadyPage: View {
     var installer: Installer?
     var readiness = OnboardingView.Readiness.form
     var changeDetails: () -> Void = {}
+    /// What is said of the chosen file. Another program's disk is copied rather than installed from.
+    static func fileWords(_ file: URL?) -> String {
+        guard let file else { return String(localized: "Installs from an image file of your own.") }
+        if ["qcow2", "vmdk"].contains(file.pathExtension.lowercased()) {
+            return String(localized: "Starts with a copy of the disk in “\(file.lastPathComponent)”.")
+        }
+        return String(localized: "Installing from “\(file.lastPathComponent)”.")
+    }
+
     private var offered: Bool { if case .offered = readiness { !needsFile } else { false } }
     private var intel: Bool { needsFile && file.map { IntelImage.looks(like: $0.lastPathComponent) } == true }
     @Environment(\.colorScheme) private var scheme
@@ -329,8 +338,7 @@ struct ReadyPage: View {
                 .unblurs(delay: 0.25)
             if needsFile {
                 VStack(spacing: 6) {
-                    Text(file == nil ? "Installs from an image file of your own."
-                         : "Installing from “\(file?.lastPathComponent ?? "")”.")
+                    Text(Self.fileWords(file))
                         .font(.system(size: 14))
                         .lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(Ink.muted(scheme))

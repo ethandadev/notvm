@@ -112,3 +112,22 @@ extension Downloads.Offer {
         }
     }
 }
+
+@Test @MainActor func aFileDroppedOnTheWelcomeIsTakenByItsKindAndItsName() {
+    func dropped(_ names: [String]) -> (String, Machine.System)? {
+        OnboardingView.dropped(names.map { URL(fileURLWithPath: "/tmp/\($0)") })
+            .map { ($0.file.lastPathComponent, $0.system) }
+    }
+    #expect(dropped(["Win11_Arm64.iso"])?.1 == .windows)
+    #expect(dropped(["notes.txt", "debian-13-arm64.ISO"])?.0 == "debian-13-arm64.ISO")
+    #expect(dropped(["UniversalMac_26_Restore.ipsw"])?.1 == .macos)
+    #expect(dropped(["miniroot80.img"])?.1 == .custom)
+    #expect(dropped(["cloud.qcow2"])?.1 == .linux)
+    #expect(dropped(["old.vmdk"]) != nil)
+    #expect(dropped(["notes.txt", "a.zip"]) == nil)
+    #expect(OnboardingView.dropped([URL(string: "https://example.org/a.iso")!]) == nil)
+    // Every system takes an image of the user's own, which is what a drop picks.
+    for system in Machine.System.allCases { #expect(Pick.choices(for: system).contains(.ownImage)) }
+    #expect(ReadyPage.fileWords(URL(fileURLWithPath: "/tmp/a.iso")) == "Installing from “a.iso”.")
+    #expect(ReadyPage.fileWords(URL(fileURLWithPath: "/tmp/a.qcow2")) == "Starts with a copy of the disk in “a.qcow2”.")
+}
