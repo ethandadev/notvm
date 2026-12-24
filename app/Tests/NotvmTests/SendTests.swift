@@ -135,6 +135,8 @@ func dropPictures() async throws {
     let keep = try Keep("drop")
     let machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path)
     try keep.add(machine)
+    // A second machine of the same name, so that the warning under the name field is in the picture too.
+    try keep.add(Machine(name: "Debian", system: .linux, disk: try keep.file("b.img").path))
     keep.library.stillLife = true
     for (scheme, mode) in [(ColorScheme.light, "light"), (.dark, "dark")] {
         let view = MachineView(machine: machine)
