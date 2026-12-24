@@ -118,6 +118,9 @@ final class Library {
     private var processes: [UUID: Process] = [:]
     /// Which machines are already running is only known after this.
     @ObservationIgnored private var firstLook: Task<Void, Never>?
+    /// Wait until the machines that were running when the app opened are known.
+    func looked() async { await firstLook?.value }
+
     /// Machines whose power was cut on purpose, which is not an error.
     @ObservationIgnored private var forced: Set<UUID> = []
     /// Whether each machine this run of the app started was given the helper's server.
@@ -1845,9 +1848,7 @@ final class Library {
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard granted else { return }
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = body
+            let content = NotificationRoute.content(title: title, body: body, id: id)
             center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
         }
     }

@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UserNotifications
 
 @main
 struct NotvmApp: App {
@@ -75,6 +76,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         if library == nil { library = Self.launching }
+        // Before launching ends, so that the click that opened the app is heard. A program on its own has no centre.
+        if Bundle.main.bundleIdentifier != nil {
+            let center = UNUserNotificationCenter.current()
+            center.delegate = self
+            center.setNotificationCategories(NotificationRoute.categories)
+        }
     }
 
     /// Right-clicking the Dock icon: the machines, each with what can be done to it.
