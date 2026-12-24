@@ -1605,7 +1605,7 @@ final class Library {
             return
         }
         let process = Process()
-        let input = Pipe()
+        let input = Self.machineInput()
         process.executableURL = program(for: machine)
         // Where relative paths among a machine's options are looked for.
         process.currentDirectoryURL = store.deletingLastPathComponent()
@@ -1764,6 +1764,14 @@ final class Library {
                 notResponding(machine.name)
             }
         }
+    }
+
+    /// The pipe a machine started here is typed into through. A machine that has died no longer reads it, and writing
+    /// to it then must be an error that is passed over, not a signal that ends the app.
+    nonisolated static func machineInput() -> Pipe {
+        let pipe = Pipe()
+        _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        return pipe
     }
 
     private func send(_ keys: String, to id: UUID) {
