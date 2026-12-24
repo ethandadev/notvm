@@ -1281,6 +1281,8 @@ final class Library {
     private(set) var suspending: Set<UUID> = []
     /// The machine Suspend All is saving now, by name, which the foot of the window says.
     var suspendingAllAt: String?
+    /// The round of Suspend All under way, which anyone else who asks for one waits for.
+    @ObservationIgnored var suspendingAll: Task<[String], Never>?
 
     /// Save a running machine beside its disk and end it; the next start carries on from there. `saved` is told once
     /// that has worked.

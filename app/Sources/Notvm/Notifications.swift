@@ -5,6 +5,12 @@ import UserNotifications
 enum NotificationRoute {
     /// The key under which a notification carries the id of its machine.
     static let machineKey = "machine"
+    /// The notification about the machines Suspend All left running.
+    static let suspendAllID = "suspend-all"
+
+    /// Whether the notification posted under `id` is shown though the app is the one in front, which the system does
+    /// not do unless told. These are posted only when the window is not on the screen to say it.
+    static func shownInFront(_ id: String) -> Bool { id == suspendAllID || id.hasSuffix(".snapshot") }
 
     enum Action: String { case start, resume, suspend, showWindow }
 
@@ -117,6 +123,11 @@ extension Library {
 }
 
 extension AppDelegate: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done(NotificationRoute.shownInFront(notification.request.identifier) ? [.banner, .list] : [])
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse,
                                             withCompletionHandler done: @escaping () -> Void) {

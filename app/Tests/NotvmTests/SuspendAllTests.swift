@@ -26,6 +26,7 @@ private final class Three {
             (machine.id, try #require(Control.Status("running \(4242 + place) \(machine.disk)")))
         }))
         keep.library.stillLife = true
+        keep.library.mainWindowShown = { true }
         keep.library.control = { [weak self] disk, request, _ in
             guard let self, request == "suspend" else { return "ok" }
             let name = URL(fileURLWithPath: disk).lastPathComponent
@@ -58,6 +59,30 @@ private final class Three {
         #expect(three.asked == ["0.img", "1.img"])
         #expect(three.keep.library.problem == "Still running: One. No room for the saved state.")
         #expect(three.keep.library.problemTitle == "Not every machine was suspended")
+    }
+
+    @Test func aSecondAskingWaitsForTheRoundUnderWay() async throws {
+        let three = try Three("twice")
+        three.refusing = ["0.img"]
+        async let first = three.keep.library.suspendAll()
+        while three.asked.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        // As Suspend and Quit does: the answer is that of the round, once it is over.
+        let second = await three.keep.library.suspendAll()
+        #expect(second == ["One"])
+        #expect(three.asked == ["0.img", "1.img"])
+        #expect(await first == ["One"])
+    }
+
+    @Test func whatIsLeftRunningIsToldWhereItCanBeSeen() async throws {
+        let three = try Three("unseen")
+        var told: [String] = []
+        three.keep.library.mainWindowShown = { false }
+        three.keep.library.notify = { _, body, id in told.append("\(id): \(body)") }
+        await three.keep.library.suspendAll()
+        #expect(told == ["suspend-all: Left running, as they cannot be suspended: Scratch."])
+        #expect(NotificationRoute.shownInFront(NotificationRoute.suspendAllID))
+        #expect(NotificationRoute.shownInFront(UUID().uuidString + ".snapshot"))
+        #expect(!NotificationRoute.shownInFront(UUID().uuidString))
     }
 
     @Test func quittingOffersToSuspendOnlyWhenEveryMachineCan() {

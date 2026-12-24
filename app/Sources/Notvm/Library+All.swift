@@ -13,7 +13,15 @@ extension Library {
     /// that cannot be are left running and named. Returns the names of those that should have been saved and were not.
     @discardableResult
     func suspendAll() async -> [String] {
-        guard suspendingAllAt == nil else { return runningMachines.map(\.name) }
+        // Quit's "Suspend and Quit" may come while one started from a menu is still going.
+        if let suspendingAll { return await suspendingAll.value }
+        let round = Task { await suspendInTurn() }
+        suspendingAll = round
+        defer { suspendingAll = nil }
+        return await round.value
+    }
+
+    private func suspendInTurn() async -> [String] {
         let found = runningMachines
         let left = found.filter { !Self.canSuspend($0) }.map(\.name)
         var failed: [String] = []
@@ -30,8 +38,11 @@ extension Library {
         suspendingAllAt = nil
         if !left.isEmpty {
             let names = left.formatted(.list(type: .and))
-            Notices.shared.post(String(localized: "Left running, as they cannot be suspended: \(names)."),
-                                symbol: "exclamationmark.triangle", lasting: Notices.withAction)
+            let said = String(localized: "Left running, as they cannot be suspended: \(names).")
+            // Asked for from the menu bar or the Dock, with no window to read it in.
+            if !notifyIfUnseen(String(localized: "Suspend All"), said, id: NotificationRoute.suspendAllID) {
+                Notices.shared.post(said, symbol: "exclamationmark.triangle", lasting: Notices.withAction)
+            }
         }
         if !failed.isEmpty {
             let names = failed.formatted(.list(type: .and))

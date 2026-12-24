@@ -57,7 +57,7 @@ extension Library {
         guard (snapshots[machine.id]?.count ?? 0) > before else { return }
         let id = machine.id
         let said = String(localized: "Snapshot taken of “\(machine.name)”")
-        if fromMenuBar, notifyIfUnseen(machine, said, id: "\(id.uuidString).snapshot") { return }
+        if fromMenuBar, notifyIfUnseen(machine.name, said, id: "\(id.uuidString).snapshot") { return }
         Notices.shared.post(said, action: .init(
             title: String(localized: "Show")
         ) { [weak self] in
@@ -66,13 +66,13 @@ extension Library {
         })
     }
 
-    /// Say `text` of a machine in a notification, when notifications are wanted and the main window, where the notice
+    /// Say `text` under `title` in a notification, when notifications are wanted and the main window, where the notice
     /// would be, is not on the screen. False leaves it to the notice.
-    private func notifyIfUnseen(_ machine: Machine, _ text: String, id: String) -> Bool {
+    func notifyIfUnseen(_ title: String, _ text: String, id: String) -> Bool {
         guard UserDefaults.standard.object(forKey: Settings.notify) as? Bool ?? true, !mainWindowShown() else {
             return false
         }
-        notify(machine.name, text, id)
+        notify(title, text, id)
         return true
     }
 
