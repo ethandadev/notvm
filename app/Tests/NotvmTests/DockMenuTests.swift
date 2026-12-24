@@ -53,3 +53,16 @@ private let machines = [
     #expect(titles([entry("A", .running), entry("B", .paused)])
         == ["A", "B", "Suspend All", "Shut Down All", "New Machine…"])
 }
+
+@MainActor @Test func aMachineGivenALookHasItInTheDockMenu() {
+    var looked = Machine(name: "Lab", system: .linux, disk: "lab.img")
+    (looked.accent, looked.glyph) = ("teal", "flask")
+    let plain = Machine(name: "Plain", system: .linux, disk: "plain.img")
+    let entries = DockMenu.entries([looked, plain], state: { _ in .off }, busy: { _ in false })
+    #expect(entries.map(\.symbol) == ["flask", nil])
+    #expect(entries.map(\.accent) == ["teal", nil])
+    let items = DockMenu.menu(for: entries, target: DockMenuTarget()).items.filter { !$0.isSeparatorItem }
+    #expect(items[0].image != nil)
+    #expect(items[0].image?.isTemplate == false)
+    #expect(items[1].image == nil)
+}

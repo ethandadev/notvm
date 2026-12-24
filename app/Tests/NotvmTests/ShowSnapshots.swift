@@ -1,0 +1,71 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import Notvm
+
+/// Pictures, in light and dark, of what is there to be shown off. Drawn only when NOTVM_SHOW_SNAPSHOTS names a folder to
+/// put them in. Drawn in the process, so glass, blur and some system controls may be missing or plain:
+///
+///     NOTVM_SHOW_SNAPSHOTS=/tmp/show swift test --filter showPictures
+@MainActor
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NOTVM_SHOW_SNAPSHOTS"]?.isEmpty == false))
+func showPictures() async throws {
+    let pictures = try Pictures(ProcessInfo.processInfo.environment["NOTVM_SHOW_SNAPSHOTS"]!)
+    let keep = try Keep("show")
+    keep.library.stillLife = true
+    var machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path)
+    (machine.accent, machine.glyph) = ("teal", "flask")
+    try keep.add(machine)
+    let plain = try keep.add(Machine(name: "Windows 11", system: .windows, disk: try keep.file("b.img").path))
+
+    try await pictures.draw("sidebar", 240, 130) {
+        List {
+            MachineRow(machine: machine, state: .running)
+            MachineRow(machine: plain, state: .off)
+        }
+        .listStyle(.sidebar)
+        .environment(keep.library)
+    }
+}
+
+/// Draws views in a window that is never shown, and writes each as a picture in both appearances.
+@MainActor
+struct Pictures {
+    let out: URL
+
+    init(_ folder: String) throws {
+        out = URL(fileURLWithPath: folder)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    }
+
+    func draw(_ name: String, _ width: CGFloat, _ height: CGFloat, @ViewBuilder _ view: () -> some View) async throws {
+        for (appearance, mode) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+            NSApplication.shared.appearance = NSAppearance(named: appearance)
+            let host = NSHostingView(rootView: view()
+                .frame(width: width, height: height, alignment: .top)
+                .background(Color(nsColor: .windowBackgroundColor)))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: appearance)
+            window.contentView = host
+            try await Task.sleep(for: .milliseconds(600))
+            host.layoutSubtreeIfNeeded()
+            let picture = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: picture)
+            // On the window's color: what is a material is not drawn here.
+            let backed = NSImage(size: host.bounds.size, flipped: false) { bounds in
+                host.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor.windowBackgroundColor.setFill()
+                    bounds.fill()
+                }
+                return picture.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                                    hints: nil)
+            }
+            let flat = try #require(backed.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+            try #require(flat.representation(using: .png, properties: [:]))
+                .write(to: out.appendingPathComponent("\(name)-\(mode).png"))
+        }
+        NSApplication.shared.appearance = nil
+    }
+}

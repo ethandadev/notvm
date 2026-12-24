@@ -403,6 +403,7 @@ struct MachineRow: View {
     @FocusState private var typing: Bool
 
     private var renaming: Bool { sidebar.renaming == machine.id }
+    private var icon: String { machine.template == true ? "doc.on.doc" : machine.symbolName }
 
     var body: some View {
         HStack {
@@ -423,7 +424,12 @@ struct MachineRow: View {
                         .foregroundStyle(.secondary)
                 }
             } icon: {
-                Image(systemName: machine.template == true ? "doc.on.doc" : symbol(machine.system))
+                // The selected row draws its symbol itself, so that it can be read on the highlight.
+                if let colour = machine.accentColour?.colour, library.page != .machine(machine.id) {
+                    Image(systemName: icon).foregroundStyle(colour)
+                } else {
+                    Image(systemName: icon)
+                }
             }
             Spacer()
             // A shape as well as a colour tells the states apart; the line under the name says them in words.

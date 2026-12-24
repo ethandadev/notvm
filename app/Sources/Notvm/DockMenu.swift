@@ -25,6 +25,9 @@ enum DockMenu {
         let title: String
         let state: MachineState
         let actions: [Action]
+        /// The symbol and colour the person gave the machine, where they gave either.
+        var symbol: String?
+        var accent: String?
     }
 
     /// One entry for each machine that can be started or shut down, the pinned ones first as everywhere. A template is
@@ -45,7 +48,9 @@ enum DockMenu {
             case .suspended: busy(machine) ? [] : [.resume]
             case .off, .template: busy(machine) ? [] : [.start]
             }
-            return Entry(id: machine.id, title: machine.name, state: state, actions: actions)
+            let looked = machine.accentColour != nil || MachineLook.glyph(machine.glyph) != nil
+            return Entry(id: machine.id, title: machine.name, state: state, actions: actions,
+                         symbol: looked ? machine.symbolName : nil, accent: machine.accentColour?.id)
         }
     }
 
@@ -68,6 +73,9 @@ enum DockMenu {
                 submenu.addItem(step)
             }
             item.submenu = submenu
+            if let symbol = entry.symbol {
+                item.image = MachineLook.menuImage(symbol: symbol, accent: MachineLook.accent(entry.accent))
+            }
             menu.addItem(item)
         }
         func add(_ title: String, _ action: Selector) {
