@@ -65,6 +65,12 @@ struct ReportMachineButton: View {
 /// with an error. Any other message has only the usual OK.
 @MainActor @ViewBuilder func problemActions(_ library: Library) -> some View {
     let machine = library.problemMachine, crash = library.crashReport, kept = library.problemKept
+    if let resume = library.problemResume {
+        Button("Use the Settings It Was Suspended With") {
+            // Once the message has gone, so that a second one can come up.
+            Task { @MainActor in library.resumeAsSuspended(resume) }
+        }
+    }
     if let machine {
         Button("Report a Bug…") {
             // Once the message has gone, so that the sheet can come up.

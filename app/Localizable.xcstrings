@@ -314,6 +314,9 @@
     "A machine is running. Shut it down to install, or do it later." : {
 
     },
+    "A machine is still being suspended" : {
+
+    },
     "A machine that still has it as its installer will no longer find it. It can be downloaded again." : {
 
     },
@@ -1969,6 +1972,9 @@
     "Quitting now can leave a copy that is not listed, or a machine that is half restored." : {
 
     },
+    "Quitting now can leave changed settings that do not fit its saved state." : {
+
+    },
     "Quitting stops it, and it starts from the beginning next time." : {
 
     },
@@ -3019,6 +3025,9 @@
 
     },
     "Use efficiency cores while the Mac is on battery" : {
+
+    },
+    "Use the Settings It Was Suspended With" : {
 
     },
     "Use the Usual Numbers" : {

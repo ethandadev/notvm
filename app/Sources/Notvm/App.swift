@@ -101,6 +101,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return alert
     }
 
+    /// Quitting while a machine is being written out to be carried on later.
+    static func suspendingAlert() -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "A machine is still being suspended")
+        alert.informativeText = String(localized: "Quitting now can leave changed settings that do not fit its saved state.")
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Quit Anyway"))
+        return alert
+    }
+
     /// Quitting while machines are running.
     static func runningAlert(count: Int) -> NSAlert {
         let alert = NSAlert()
@@ -128,6 +138,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if Self.unfinishedAlert(copying: copying).runModal() == .alertFirstButtonReturn {
                 return .terminateCancel
             }
+        }
+        if !library.suspending.isEmpty, Self.suspendingAlert().runModal() == .alertFirstButtonReturn {
+            return .terminateCancel
         }
         guard !library.running.isEmpty else { return .terminateNow }
         let alert = Self.runningAlert(count: library.running.count)

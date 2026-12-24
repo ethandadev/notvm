@@ -45,7 +45,7 @@ final class Library {
             // What was kept of a thrown-away machine goes with a message that is replaced. One dismissed may be on its
             // way to the report, which clears up after itself.
             if problem != nil { discardKept(problemKept) }
-            (problemMachine, problemKept) = (nil, nil)
+            (problemMachine, problemKept, problemResume) = (nil, nil, nil)
             guard let problem else { return }
             // Read with: log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
             // The words can hold file names, which the system keeps out of the log unless it is asked for them.
@@ -62,6 +62,9 @@ final class Library {
     /// away, what was kept of it for that. Set them after `problem`, which clears them.
     var problemMachine: UUID?
     var problemKept: URL?
+    /// The machine of `problem` when it could not carry on from its saved state with the settings it has now, so that
+    /// the ones it was suspended with can be offered. Set it after `problem`, which clears it.
+    var problemResume: UUID?
     private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "library")
     /// Brings the main window back, which is where problems and questions are shown.
     @ObservationIgnored var showMainWindow: (() -> Void)?
@@ -1192,15 +1195,41 @@ final class Library {
         store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).launched.json")
     }
 
+    /// Keep the launch record in step with how a run ended. A run that suspended the machine leaves its settings as that
+    /// run had them, and one that left no saved state leaves no record to be applied to a later one. A saved state from
+    /// before this run is a resume that failed, which changes nothing by itself.
+    private func settleLaunchRecord(of id: UUID) {
+        guard let machine = machines.first(where: { $0.id == id }), machine.disposable != true else { return }
+        let state = Self.savedState(of: machine.disk)
+        if let written = (try? FileManager.default.attributesOfItem(atPath: state))?[.modificationDate] as? Date {
+            if let started = since[id], written >= started { keepLaunchedHardware(of: id) }
+        } else if FileManager.default.fileExists(atPath: machine.disk), !Self.inUse(machine.disk) {
+            // Not while something holds the disk: a machine that is slow to answer is still running, and may yet be
+            // suspended. Nor with the disk out of reach, where a saved state could not be seen.
+            try? FileManager.default.removeItem(at: launched(id))
+        }
+    }
+
+    /// `machine` with the hardware of its launch record put back, when that is not what it has now.
+    private func asLaunched(_ machine: Machine) -> Machine? {
+        guard let data = try? Data(contentsOf: launched(machine.id)),
+              let started = try? JSONDecoder().decode(Machine.self, from: data) else { return nil }
+        let kept = Self.keepingLaunchedHardware(started, now: machine)
+        return kept == machine ? nil : kept
+    }
+
+    /// Put back the hardware a suspended machine was started with, and start it, so that it carries on.
+    func resumeAsSuspended(_ id: UUID) {
+        keepLaunchedHardware(of: id)
+        guard let machine = machines.first(where: { $0.id == id }) else { return }
+        _ = launch(self, machine)
+    }
+
     /// Settings changed while the machine ran do not fit its saved state, which only the hardware it was started
     /// with can carry on from: put that hardware back.
     private func keepLaunchedHardware(of id: UUID) {
         guard let index = machines.firstIndex(where: { $0.id == id }),
-              let data = try? Data(contentsOf: launched(id)),
-              let started = try? JSONDecoder().decode(Machine.self, from: data) else { return }
-        let now = machines[index]
-        let kept = Self.keepingLaunchedHardware(started, now: now)
-        guard kept != now else { return }
+              let kept = asLaunched(machines[index]) else { return }
         machines[index] = kept
         save()
     }
@@ -1564,12 +1593,19 @@ final class Library {
         // Before a throwaway machine goes, and its console and log with it.
         let report = failed ? Self.crashReport(in: consoles[id] ?? "", folder: crashFolder) : nil
         let kept = failed && thrownAway ? machine.flatMap { keepForReport($0) } : nil
-        if let machine, thrownAway { discard(machine) }
+        if let machine, thrownAway { discard(machine) } else { settleLaunchRecord(of: id) }
+        // Only a resume that failed leaves a saved state that other settings would fit.
+        var resume = false
+        if failed, !thrownAway, let machine, machine.disposable != true,
+           FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)) {
+            resume = asLaunched(machine) != nil
+        }
         guard failed else { return }
         let words = Self.stopped(machine?.name ?? String(localized: "The machine"), why: why, report: report != nil,
                                  thrownAway: thrownAway)
         alert(words.title, words.message)
         (crashReport, problemMachine, problemKept) = (report, id, kept)
+        if resume { problemResume = id }
     }
 
     /// What is said of a machine that stopped with an error, from the reason it gave and whether it left a report.
@@ -1855,7 +1891,8 @@ final class Library {
         apply(found)
     }
 
-    private func apply(_ asked: [UUID: Control.Status]) {
+    /// Take in who answered. Tests call it with answers of their own.
+    func apply(_ asked: [UUID: Control.Status]) {
         // Machines started here are known from their processes; the others answer on their sockets. One that is slow
         // to answer is not taken for a stopped one.
         var answers = asked
@@ -1876,6 +1913,7 @@ final class Library {
         if running != found {
             for id in found.subtracting(running) { since[id] = .now }
             for id in running.subtracting(found) {
+                settleLaunchRecord(of: id)
                 since[id] = nil
                 usage[id] = nil
                 history[id] = nil

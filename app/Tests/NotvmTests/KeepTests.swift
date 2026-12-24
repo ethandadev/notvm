@@ -291,3 +291,72 @@ final class Keep {
     #expect(kept("cpus = -1\n") == nil)
     #expect(kept("") == nil)
 }
+
+/// A machine posed as running for a minute, with a record of having been started with one processor more than it now
+/// says, as when its settings were changed while it ran.
+@MainActor private func posedRun(_ keep: Keep) throws -> Machine {
+    var machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path)
+    machine.cpus = 2
+    try keep.add(machine)
+    var started = machine
+    started.cpus = 3
+    try JSONEncoder().encode(started).write(to: record(keep, machine))
+    keep.library.stillLife = true
+    keep.library.launch = { _, _ in true }
+    keep.library.pose(machine.id, Library.Pose(running: true, since: Date(timeIntervalSinceNow: -60)))
+    return machine
+}
+
+@MainActor private func record(_ keep: Keep, _ machine: Machine) -> URL {
+    keep.library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json")
+}
+
+@MainActor @Test func aRunThatSuspendsKeepsItsHardware() throws {
+    let keep = try Keep("sleep")
+    let machine = try posedRun(keep)
+    try keep.file("a.img.suspend")
+    keep.library.ended(machine.id, status: 0)
+    #expect(keep.listed(machine)?.cpus == 3)
+    #expect(Library.exists(record(keep, machine)))
+}
+
+@MainActor @Test func aMachineSuspendedFromTheCommandLineKeepsItsHardwareToo() throws {
+    let keep = try Keep("ctl")
+    let machine = try posedRun(keep)
+    try keep.file("a.img.suspend")
+    // Two answers missed: it has stopped, and no process of the app's said so.
+    keep.library.apply([:])
+    keep.library.apply([:])
+    #expect(!keep.library.running.contains(machine.id))
+    #expect(keep.listed(machine)?.cpus == 3)
+}
+
+@MainActor @Test func aRunThatEndsWithoutASavedStateDropsItsRecord() throws {
+    let keep = try Keep("off")
+    let machine = try posedRun(keep)
+    // Held, as by a machine too busy to answer: not yet.
+    let held = open(machine.disk, O_RDONLY)
+    #expect(flock(held, LOCK_EX) == 0)
+    keep.library.ended(machine.id, status: 0)
+    #expect(Library.exists(record(keep, machine)))
+    close(held)
+    keep.library.ended(machine.id, status: 0)
+    #expect(!Library.exists(record(keep, machine)))
+    #expect(keep.listed(machine)?.cpus == 2)
+}
+
+@MainActor @Test func aResumeThatFailsOffersTheOldSettingsAndAppliesNoneByItself() throws {
+    let keep = try Keep("resume")
+    let machine = try posedRun(keep)
+    let state = try keep.file("a.img.suspend")
+    // Saved before this run began.
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)],
+                                          ofItemAtPath: state.path)
+    keep.library.ended(machine.id, status: 1)
+    #expect(keep.listed(machine)?.cpus == 2)
+    #expect(keep.library.problemResume == machine.id)
+    keep.library.resumeAsSuspended(machine.id)
+    #expect(keep.listed(machine)?.cpus == 3)
+    keep.library.problem = "something else"
+    #expect(keep.library.problemResume == nil)
+}
