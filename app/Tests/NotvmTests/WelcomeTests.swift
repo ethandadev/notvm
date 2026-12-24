@@ -148,3 +148,10 @@ extension Downloads.Offer {
     #expect(ReadyPage.fileWords(URL(fileURLWithPath: "/tmp/a.iso")) == "Installing from “a.iso”.")
     #expect(ReadyPage.fileWords(URL(fileURLWithPath: "/tmp/a.qcow2")) == "Starts with a copy of the disk in “a.qcow2”.")
 }
+
+@Test @MainActor func aCloudImageCalledARawDiskIsSaidToBeCopied() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("cloud-\(UUID().uuidString).img")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data([0x51, 0x46, 0x49, 0xfb, 0, 0, 0, 3]).write(to: file)
+    #expect(ReadyPage.fileWords(file) == "Starts with a copy of the disk in “\(file.lastPathComponent)”.")
+}

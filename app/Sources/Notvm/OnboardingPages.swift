@@ -316,7 +316,8 @@ struct ReadyPage: View {
     /// What is said of the chosen file. Another program's disk is copied rather than installed from.
     static func fileWords(_ file: URL?) -> String {
         guard let file else { return String(localized: "Installs from an image file of your own.") }
-        if ["qcow2", "vmdk"].contains(file.pathExtension.lowercased()) {
+        // Cloud images are often qcow2 under the name of a raw disk, so what the file holds counts too.
+        if Library.isForeign(file) {
             return String(localized: "Starts with a copy of the disk in “\(file.lastPathComponent)”.")
         }
         return String(localized: "Installing from “\(file.lastPathComponent)”.")
