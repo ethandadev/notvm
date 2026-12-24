@@ -4,6 +4,7 @@ import SwiftUI
 /// The names under which the app keeps its own settings.
 enum Settings {
     static let menuBar = "showInMenuBar"
+    static let startInMenuBar = "startInMenuBar"
     static let keepAwake = "keepAwake"
     static let page = "page"
     /// The tab of the settings window last looked at.
@@ -55,7 +56,7 @@ enum Settings {
     /// The settings a person makes, which Reset All Settings puts back. Not where the app last was (the page, the tab),
     /// that the welcome has been seen, or what is kept for the updates: those are not choices made in the settings.
     static var resettable: [String] {
-        [menuBar, keepAwake, notify, allowLinks, easeOff, cpus, memory, disk, model, debugLog, autoSnapshots,
+        [menuBar, startInMenuBar, keepAwake, notify, allowLinks, easeOff, cpus, memory, disk, model, debugLog, autoSnapshots,
          autoSnapshotsKept, scheduledSnapshots, snapshotLayout, Immersion.commandAsControl, Immersion.display,
          Immersion.fillNotch]
     }
@@ -82,6 +83,7 @@ struct SettingsView: View {
     @Environment(Library.self) private var library
     @Environment(\.openWindow) private var openWindow
     @AppStorage(Settings.menuBar) private var menuBar = true
+    @AppStorage(Settings.startInMenuBar) private var startInMenuBar = false
     @AppStorage(Immersion.commandAsControl) private var commandAsControl = false
     @AppStorage(Settings.keepAwake) private var keepAwake = false
     @AppStorage(Settings.notify) private var notify = true
@@ -141,6 +143,11 @@ struct SettingsView: View {
             if let loginProblem {
                 Text(loginProblem).font(.callout).foregroundStyle(.red)
             }
+            Toggle(isOn: $startInMenuBar) {
+                Text("Start in the menu bar")
+                Text("No window opens when notvm starts at login. Needs the menu bar item.")
+            }
+            .disabled(!menuBar)
             Toggle("Show machines in the menu bar", isOn: $menuBar)
         } header: {
             Text("Startup")

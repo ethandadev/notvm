@@ -85,6 +85,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Whether the main window is put away as the app opens: only at login, when that was chosen, and when there is a
+    /// menu bar item to bring it back from. Not before the welcome has been seen, which is on that window.
+    nonisolated static func startsInMenuBar(atLogin: Bool, defaults: UserDefaults) -> Bool {
+        atLogin && defaults.bool(forKey: Settings.startInMenuBar) && defaults.bool(forKey: Settings.onboarded)
+            && defaults.object(forKey: Settings.menuBar) as? Bool != false
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // The event that opened the app says whether it was opened as a login item.
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let atLogin = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        guard Self.startsInMenuBar(atLogin: atLogin, defaults: .standard) else { return }
+        for window in NSApp.windows where window.identifier?.rawValue.hasPrefix("main") == true {
+            // One asking something stays.
+            if window.attachedSheet == nil { window.close() }
+        }
+    }
+
     /// Right-clicking the Dock icon: the machines, each with what can be done to it.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         if library == nil { library = Self.launching }
