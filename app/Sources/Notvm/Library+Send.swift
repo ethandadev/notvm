@@ -110,7 +110,9 @@ extension Library {
             title: String(localized: "Eject")) { [weak self] in
                 Task {
                     let answer = await ask(disk, "usb-stick eject", 10_000)
-                    if answer != "ok" { self?.alert(cannot, answer.map(Self.sentence) ?? silent) }
+                    // A machine that has stopped since took its stick with it.
+                    guard answer != "ok", self?.running.contains(id) == true else { return }
+                    self?.alert(String(localized: "“\(name)” could not do that"), answer.map(Self.sentence) ?? silent)
                 }
             })
         leftOut(files.count - paths.count)

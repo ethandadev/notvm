@@ -84,6 +84,18 @@ private final class Running {
         #expect(running.keep.library.working.isEmpty)
     }
 
+    @Test func anEjectThatFailsDoesNotSayThatFilesCannotBeTaken() async throws {
+        let running = try Running("eject")
+        running.answers["helper"] = "helper off"
+        await running.deliver([try running.keep.file("stuck.txt")])
+        let notice = try #require(Notices.shared.items.last { $0.text.contains("stuck.txt") })
+        running.answers["usb-stick"] = "no USB stick was made for this machine"
+        Notices.shared.perform(notice)
+        for _ in 0..<100 where running.keep.library.problem == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(running.keep.library.problem == "No USB stick was made for this machine.")
+        #expect(running.keep.library.problemTitle == "“\(running.machine.name)” could not do that")
+    }
+
     @Test func withSticksOffOnlyTheHelperTakesFiles() async throws {
         let running = try Running("off")
         let file = try running.keep.file("kept.txt")
