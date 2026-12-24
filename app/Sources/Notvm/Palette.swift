@@ -235,6 +235,11 @@ struct CommandPalette: View {
                         }
                     }
                 }
+                if library.canEjectSticks(id) {
+                    add("eject", String(localized: "Eject USB Sticks of \(name)"), "eject") {
+                        Task { await library.ejectSticks(id) }
+                    }
+                }
                 add("shutdown", String(localized: "Shut Down \(name)"), "power", shortcut: "⌘.") { library.shutDown(id) }
                 add("stop", String(localized: "Force Stop \(name)…"), "xmark.octagon") { library.stopping = id }
                 if machine.hasControls {

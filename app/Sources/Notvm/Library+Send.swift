@@ -2,8 +2,8 @@ import AppKit
 import Foundation
 
 extension Library {
-    /// Whether files may go into a running machine on a USB stick, which needs nothing inside it. Not yet tried in a
-    /// real guest: false turns the path off, and only the helper takes files then.
+    /// Whether files may go into a running machine on a USB stick, which needs nothing inside it: false turns the path
+    /// off, and only the helper takes files then.
     nonisolated static let sticksForFiles = true
     /// What `notvm` calls every stick it makes of files (`stick.rs`).
     nonisolated static let stickName = "NOTVM"
@@ -62,7 +62,7 @@ extension Library {
             for (sent, path) in paths.enumerated() {
                 let answer = await ask(disk, "send \(path)", 10_000)
                 guard answer == "ok" else {
-                    let why = answer.map(Self.sentence) ?? silent
+                    let why = answer.map { Self.complaint($0) } ?? silent
                     alert(cannot, sent == 0 ? why
                         : why + " " + String(localized: "Sent before that: \(sent) of \(paths.count)."))
                     return
@@ -98,20 +98,62 @@ extension Library {
         // As long as `notvm ctl` waits: a large folder takes a while to copy into the stick.
         let answer = await ask(disk, request, 3_600_000)
         finished(note)
-        guard answer == "ok" else {
-            alert(cannot, answer.map(Self.sentence) ?? silent)
+        // As `make` in `stick.rs` says it, when every port is taken.
+        if answer == "no USB port is free" {
+            alert(cannot, String(localized:
+                "There is no room for another USB stick. Eject the ones in the machine first. Ejecting inside the machine is not enough."))
+            sticksMayBeIn.insert(id)
+            problemEject = id
             return
         }
-        Notices.shared.post(Self.stickNotice(paths), symbol: "externaldrive", action: .init(
+        guard answer == "ok" else {
+            alert(cannot, answer.map { Self.complaint($0) } ?? silent)
+            return
+        }
+        sticksMayBeIn.insert(id)
+        Notices.shared.post(Self.stickNotice(paths, system: machine.system), symbol: "externaldrive", action: .init(
             title: String(localized: "Eject")) { [weak self] in
-                Task {
-                    let answer = await ask(disk, "usb-stick eject", 10_000)
-                    // A machine that has stopped since took its stick with it.
-                    guard answer != "ok", self?.running.contains(id) == true else { return }
-                    self?.alert(String(localized: "“\(name)” could not do that"), answer.map(Self.sentence) ?? silent)
-                }
+                Task { await self?.ejectSticks(id, ask: ask) }
             })
         leftOut(files.count - paths.count)
+    }
+
+    /// What ejecting does, which is more than the last stick.
+    static var ejectHelp: String {
+        String(localized: "Pull out every USB stick of files at once. Suspending the machine does that too.")
+    }
+
+    /// Whether to offer pulling the USB sticks of files out of a machine: the app put one in during this run, or the
+    /// machine was running already when the app was opened, and may have one from before.
+    func canEjectSticks(_ id: UUID) -> Bool {
+        running.contains(id) && sticksMayBeIn.contains(id) && !suspending.contains(id)
+    }
+
+    /// Note the machines found running as the app opens, which may hold a stick an earlier run of it put there.
+    func noteRunningAtLaunch() { sticksMayBeIn.formUnion(running) }
+
+    /// Pull every USB stick of files out of a running machine.
+    func ejectSticks(_ id: UUID, ask: ((String, String, Int32) async -> String?)? = nil) async {
+        guard let machine = machines.first(where: { $0.id == id }), running.contains(id) else { return }
+        let answer = await (ask ?? control)(machine.disk, "usb-stick eject", 10_000)
+        if answer == "ok" {
+            sticksMayBeIn.remove(id)
+            Notices.shared.post(String(localized: "Ejected the USB sticks"), symbol: "eject")
+            return
+        }
+        // A machine that has stopped since took its sticks with it.
+        guard running.contains(id) else { return }
+        // As `eject_all` in `stick.rs` says it: there is nothing to offer any more.
+        if answer == "no USB stick was made for this machine" { sticksMayBeIn.remove(id) }
+        alert(String(localized: "“\(machine.name)” could not do that"),
+              answer.map { Self.complaint($0) } ?? String(localized: "It is not responding. Try again, or use Force Stop."))
+    }
+
+    /// A complaint of the machine about files, as a sentence: the home folder written "~", and without the number the
+    /// system gives an error.
+    nonisolated static func complaint(_ answer: String, home: String = NSHomeDirectory()) -> String {
+        sentence(answer.replacingOccurrences(of: home + "/", with: "~/")
+            .replacingOccurrences(of: " \\(os error [0-9]+\\)", with: "", options: .regularExpression))
     }
 
     private func leftOut(_ count: Int) {
@@ -136,8 +178,15 @@ extension Library {
             : String(localized: "Sending \(paths.count) files to Downloads")
     }
 
-    /// What is said when `paths` are on a stick that is plugged into the machine.
-    nonisolated static func stickNotice(_ paths: [String]) -> String {
+    /// What is said when `paths` are on a stick that is plugged into the machine. Nothing tells whether the system
+    /// inside has noticed it, and some Linux desktops wait to be asked to open it.
+    nonisolated static func stickNotice(_ paths: [String], system: Machine.System) -> String {
+        let put = stickContents(paths)
+        guard system != .windows else { return put }
+        return put + ". " + String(localized: "Some Linux desktops need you to open it yourself.")
+    }
+
+    nonisolated private static func stickContents(_ paths: [String]) -> String {
         if paths.count == 1 {
             let file = (paths[0] as NSString).lastPathComponent
             return String(localized: "Put “\(file)” on a USB stick named \(stickName) in the machine")

@@ -76,7 +76,7 @@ private final class Running {
         }
         #expect(!running.asked.contains { $0.hasPrefix("send ") })
         let notice = try #require(Notices.shared.items.last {
-            $0.text == "Put 2 items on a USB stick named NOTVM in the machine"
+            $0.text == "Put 2 items on a USB stick named NOTVM in the machine. Some Linux desktops need you to open it yourself."
         })
         Notices.shared.perform(notice)
         for _ in 0..<100 where running.asked.last != "usb-stick eject" { try await Task.sleep(for: .milliseconds(10)) }
@@ -94,6 +94,56 @@ private final class Running {
         for _ in 0..<100 where running.keep.library.problem == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(running.keep.library.problem == "No USB stick was made for this machine.")
         #expect(running.keep.library.problemTitle == "“\(running.machine.name)” could not do that")
+    }
+
+    @Test func ejectingIsOfferedOnlyWhileAStickMayBeInTheMachine() async throws {
+        let running = try Running("offer")
+        let id = running.machine.id
+        #expect(!running.keep.library.canEjectSticks(id))
+        running.answers["helper"] = "helper off"
+        await running.deliver([try running.keep.file("one.txt")])
+        #expect(running.keep.library.canEjectSticks(id))
+        await running.keep.library.ejectSticks(id) { _, request, _ in running.ask(request) }
+        #expect(running.asked.last == "usb-stick eject")
+        #expect(running.said("Ejected the USB sticks"))
+        #expect(!running.keep.library.canEjectSticks(id))
+    }
+
+    @Test func aMachineFoundRunningAtLaunchMayHoldOneUntilItStops() async throws {
+        let running = try Running("found")
+        let id = running.machine.id
+        running.keep.library.noteRunningAtLaunch()
+        #expect(running.keep.library.canEjectSticks(id))
+        // It has to miss two answers before it counts as stopped.
+        running.keep.library.apply([:])
+        running.keep.library.apply([:])
+        #expect(!running.keep.library.canEjectSticks(id))
+        running.keep.library.apply([id: try #require(Control.Status("running 4243 \(running.machine.disk)"))])
+        #expect(!running.keep.library.canEjectSticks(id))
+    }
+
+    @Test func aFullMachineOffersToEject() async throws {
+        let running = try Running("ports")
+        running.answers["helper"] = "helper off"
+        running.answers["usb-stick"] = "no USB port is free"
+        await running.deliver([try running.keep.file("fourth.txt")])
+        #expect(running.keep.library.problem
+            == "There is no room for another USB stick. Eject the ones in the machine first. Ejecting inside the machine is not enough.")
+        #expect(running.keep.library.problemEject == running.machine.id)
+        #expect(running.keep.library.canEjectSticks(running.machine.id))
+        // The offer goes with the message it was made with.
+        running.keep.library.problem = "Something else."
+        #expect(running.keep.library.problemEject == nil)
+    }
+
+    @Test func aWindowsMachineIsNotToldOfLinuxDesktops() {
+        #expect(Library.stickNotice(["/tmp/a.txt"], system: .windows) == "Put “a.txt” on a USB stick named NOTVM in the machine")
+    }
+
+    @Test func aComplaintAboutAFileReadsAsASentence() {
+        let said = Library.complaint("cannot make the stick: /Users/someone/Desktop/locked.txt: Permission denied (os error 13)",
+                                     home: "/Users/someone")
+        #expect(said == "Cannot make the stick: ~/Desktop/locked.txt: Permission denied.")
     }
 
     @Test func withSticksOffOnlyTheHelperTakesFiles() async throws {

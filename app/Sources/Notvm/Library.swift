@@ -45,7 +45,7 @@ final class Library {
             // What was kept of a thrown-away machine goes with a message that is replaced. One dismissed may be on its
             // way to the report, which clears up after itself.
             if problem != nil { discardKept(problemKept) }
-            (problemMachine, problemKept, problemResume) = (nil, nil, nil)
+            (problemMachine, problemKept, problemResume, problemEject) = (nil, nil, nil, nil)
             guard let problem else { return }
             problemsRaised += 1
             // Read with: log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
@@ -68,6 +68,11 @@ final class Library {
     /// The machine of `problem` when it could not carry on from its saved state with the settings it has now, so that
     /// the ones it was suspended with can be offered. Set it after `problem`, which clears it.
     var problemResume: UUID?
+    /// The machine of `problem` when it has no room for another USB stick, so that ejecting them can be offered. Set it
+    /// after `problem`, which clears it.
+    var problemEject: UUID?
+    /// The machines that may hold a USB stick of files, as far as this run of the app knows.
+    var sticksMayBeIn: Set<UUID> = []
     private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "library")
     /// Whether the main window is on the screen, for what is said only there; tests say.
     @ObservationIgnored var mainWindowShown: @MainActor () -> Bool = {
@@ -185,6 +190,7 @@ final class Library {
         }
         firstLook = Task {
             await poll()
+            noteRunningAtLaunch()
             for machine in machines where machine.startWithApp == true && !running.contains(machine.id) {
                 start(machine)
             }
@@ -2070,6 +2076,7 @@ final class Library {
             for id in found.subtracting(running) { since[id] = .now }
             for id in running.subtracting(found) {
                 settleLaunchRecord(of: id)
+                sticksMayBeIn.remove(id)
                 since[id] = nil
                 usage[id] = nil
                 history[id] = nil

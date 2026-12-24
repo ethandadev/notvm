@@ -262,6 +262,9 @@ struct MachineCommands: Commands {
         }
         .help("Send files of this Mac into the machine")
         .disabled(!running || !controls || paused)
+        Button("Eject USB Sticks") { if let selected { Task { await library.ejectSticks(selected.id) } } }
+            .help(Library.ejectHelp)
+            .disabled(!(selected.map { library.canEjectSticks($0.id) } ?? false))
         Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
             .disabled(!running || !controls || paused)
         Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
@@ -691,7 +694,8 @@ struct WorkingNotes: View {
             ForEach(notices.items) { notice in
                 HStack(spacing: 10) {
                     Image(systemName: notice.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(notice.text).lineLimit(2).truncationMode(.middle)
+                    // In full: some say what to do next, which must not be cut out of the middle.
+                    Text(notice.text).lineLimit(3).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
                     if let action = notice.action {
                         Button(action.title) { notices.perform(notice) }
                             .buttonStyle(.link)

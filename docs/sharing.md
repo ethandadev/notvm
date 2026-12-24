@@ -152,8 +152,12 @@ sleep of the Mac has not been tried.
 
 ### A USB stick made of files
 
-Without the helper, files can go in on a [USB stick made of them](command-line.md#a-usb-stick-made-of-files). In the lab
-machine on December 24, started headless with `--sandbox` and `--gpu` (no 3D, no window), with `notvm ctl … usb-stick`:
+Without the helper, files can go in on a [USB stick made of them](command-line.md#a-usb-stick-made-of-files). The
+app makes one for files dropped on a machine's page, and Eject USB Sticks (Machine menu, command palette, the page's
+Storage and access) pulls them all out.
+
+In the lab machine on December 24, started headless with `--sandbox` and `--gpu` (no 3D, no window), with
+`notvm ctl … usb-stick`:
 
 - The guest saw a disk each time (`lsblk`: a SanDisk Cruzer Blade, one vfat or exfat volume labelled `NOTVM`, no
   partition table), read-only unless `--writable`. **Nothing mounted or showed it by itself**: this Openbox desktop has no

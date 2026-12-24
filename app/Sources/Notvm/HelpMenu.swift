@@ -71,6 +71,10 @@ struct ReportMachineButton: View {
             Task { @MainActor in library.resumeAsSuspended(resume) }
         }
     }
+    if let eject = library.problemEject {
+        Button("Eject USB Sticks") { Task { await library.ejectSticks(eject) } }
+        Button("Cancel", role: .cancel) {}
+    }
     if let machine {
         Button("Report a Bug…") {
             // Once the message has gone, so that the sheet can come up.

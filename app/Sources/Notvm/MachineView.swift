@@ -255,6 +255,12 @@ struct MachineView: View {
                     }
                 }
             }
+            if library.canEjectSticks(machine.id) {
+                LabeledContent("USB sticks of files") {
+                    Button("Eject USB Sticks") { Task { await library.ejectSticks(machine.id) } }
+                        .help(Library.ejectHelp)
+                }
+            }
             if machine.canForwardPorts { PortsRow(machine: machine, running: running) }
         } header: {
             Text("Storage and access")
