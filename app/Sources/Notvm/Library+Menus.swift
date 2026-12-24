@@ -49,7 +49,15 @@ extension Library {
         guard let id = await duplicate(machine) else { return nil }
         page = .machine(id)
         if let copy = machines.first(where: { $0.id == id }) {
-            Notices.shared.post(String(localized: "Made “\(copy.name)”"), symbol: "doc.on.doc")
+            if let second = machine.secondDisk, copy.secondDisk == nil {
+                // Longer to read than a plain notice, so it stays as long as one with a button.
+                let text = FileManager.default.fileExists(atPath: second)
+                    ? String(localized: "Made “\(copy.name)” without its second disk, which is outside notvm’s library")
+                    : String(localized: "Made “\(copy.name)” without its second disk, which is missing")
+                Notices.shared.post(text, symbol: "exclamationmark.triangle", lasting: Notices.withAction)
+            } else {
+                Notices.shared.post(String(localized: "Made “\(copy.name)”"), symbol: "doc.on.doc")
+            }
         }
         return id
     }

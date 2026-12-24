@@ -1517,6 +1517,12 @@
     "Made “%@”" : {
 
     },
+    "Made “%@” without its second disk, which is missing" : {
+
+    },
+    "Made “%@” without its second disk, which is outside notvm’s library" : {
+
+    },
     "Make Report" : {
 
     },
@@ -2844,6 +2850,9 @@
 
     },
     "This is your Mac’s Wi-Fi. Running machines use the Mac’s connection and show it as wired Ethernet." : {
+
+    },
+    "This second disk is also used by %@." : {
 
     },
     "This throwaway machine, its disk and everything done in it will be deleted." : {

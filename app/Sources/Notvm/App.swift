@@ -651,7 +651,7 @@ struct WorkingNotes: View {
             ForEach(notices.items) { notice in
                 HStack(spacing: 10) {
                     Image(systemName: notice.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(notice.text).lineLimit(1).truncationMode(.middle)
+                    Text(notice.text).lineLimit(2).truncationMode(.middle)
                     if let action = notice.action {
                         Button(action.title) { notices.perform(notice) }
                             .buttonStyle(.link)

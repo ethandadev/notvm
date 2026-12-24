@@ -303,6 +303,11 @@ struct MachineView: View {
                 attachment("Second disk", path: machine.secondDisk, choose: .secondDisk, removal: "Detach") {
                     machine.secondDisk = nil
                 }
+                let others = library.alsoUsingSecondDisk(of: machine)
+                if !others.isEmpty {
+                    let names = others.map { "“\($0.name)”" }.formatted(.list(type: .and))
+                    Text("This second disk is also used by \(names).").font(.caption).foregroundStyle(.secondary)
+                }
                 if machine.secondDisk == nil {
                     Button("Make a new 64 GB second disk") { library.addSecondDisk(to: machine, gigabytes: 64) }
                         .disabled(running || library.busy.contains(machine.id))

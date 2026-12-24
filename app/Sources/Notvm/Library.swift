@@ -449,12 +449,7 @@ final class Library {
     func addSecondDisk(to machine: Machine, gigabytes: Int) {
         guard !busy.contains(machine.id) else { return }
         try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
-        var file = disks.appendingPathComponent("\(machine.name) data.ndisk")
-        var n = 2
-        while FileManager.default.fileExists(atPath: file.path) {
-            file = disks.appendingPathComponent("\(machine.name) data \(n).ndisk")
-            n += 1
-        }
+        let file = freeDataDisk(for: machine.name, ending: "ndisk")
         activity[machine.id] = String(localized: "Making disk…")
         Task {
             defer { activity[machine.id] = nil }
@@ -463,6 +458,43 @@ final class Library {
             changed.secondDisk = file.path
             update(changed)
         }
+    }
+
+    /// A name in the library's disk folder for the second disk of the machine called `name`, with nothing there yet.
+    private func freeDataDisk(for name: String, ending: String) -> URL {
+        // A machine's name may hold what a file's cannot, and a leading dot would hide the disk.
+        var plain = name.replacingOccurrences(of: "/", with: "-")
+        while plain.hasPrefix(".") { plain.removeFirst() }
+        func file(_ base: String) -> URL {
+            disks.appendingPathComponent(ending.isEmpty ? base : "\(base).\(ending)")
+        }
+        var found = file("\(plain) data")
+        var n = 2
+        while Self.exists(found) {
+            found = file("\(plain) data \(n)")
+            n += 1
+        }
+        return found
+    }
+
+    /// Whether the file is one of those in the library's disk folder, not merely a link there to one elsewhere.
+    private func isInDisks(_ path: String) -> Bool {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().deletingLastPathComponent().path
+            == disks.resolvingSymlinksInPath().path
+    }
+
+    /// The other machines that have `machine`'s second disk, as their disk or their second one.
+    func alsoUsingSecondDisk(of machine: Machine) -> [Machine] {
+        guard let second = machine.secondDisk else { return [] }
+        let path = Self.standardized(second)
+        return machines.filter { other in
+            other.id != machine.id
+                && [other.disk, other.secondDisk].contains { $0.map(Self.standardized) == path }
+        }
+    }
+
+    private static func standardized(_ path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.path
     }
 
     /// Run `notvm snapshot`, which knows what belongs to a machine: its disk, UEFI variables and TPM.
@@ -666,7 +698,9 @@ final class Library {
         activity[machine.id] = nil
     }
 
-    /// A second machine with a copy of this one's disk. On APFS the copy takes no time and no space at first.
+    /// A second machine with a copy of this one's disk. On APFS the copy takes no time and no space at first. A second
+    /// disk that the library keeps is copied too; one from elsewhere is left out, as it could be any size and on any
+    /// drive. When anything cannot be copied, nothing that was made is left and nothing is listed.
     func duplicate(_ machine: Machine) async -> UUID? {
         guard !running.contains(machine.id), activity[machine.id] == nil else { return nil }
         activity[machine.id] = String(localized: "Duplicating…")
@@ -683,33 +717,66 @@ final class Library {
         }
         // A copy is made to be kept.
         if twin.isThrowaway { (twin.throwaway, twin.disposable) = (nil, nil) }
+        twin.secondDisk = nil
         // The kind of a disk is told by its name, so the copy keeps the ending.
         let kind = URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" ? "ndisk" : "img"
         twin.disk = disks.appendingPathComponent("\(twin.id.uuidString).\(kind)").path
         try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
-        if machine.system == .macos {
-            let (from, to) = (machine.disk, twin.disk)
-            let failed: String? = await Task.detached {
-                do {
-                    // Copies on an APFS volume share their room until one is written to.
-                    for suffix in [""] + Self.macFiles where FileManager.default.fileExists(atPath: from + suffix) {
-                        try FileManager.default.copyItem(atPath: from + suffix, toPath: to + suffix)
-                    }
-                    return nil
-                } catch {
-                    return error.localizedDescription
-                }
-            }.value
-            if let failed {
-                problem = failed
+
+        /// What this call may make, which is all that a failure takes away again.
+        var made: [String] = []
+        func claim(_ disk: String) {
+            made += ([""] + Self.besideDisk).map { disk + $0 }.filter { !Self.exists(URL(fileURLWithPath: $0)) }
+        }
+        func undo() {
+            for path in made { try? FileManager.default.removeItem(atPath: path) }
+        }
+        claim(twin.disk)
+        guard await copyDisk(machine.disk, to: twin.disk, of: machine.system) else {
+            undo()
+            return nil
+        }
+        if let second = machine.secondDisk, FileManager.default.fileExists(atPath: second), isInDisks(second) {
+            let copy = freeDataDisk(for: twin.name, ending: URL(fileURLWithPath: second).pathExtension).path
+            claim(copy)
+            guard await copyDisk(second, to: copy, of: machine.system) else {
+                undo()
                 return nil
             }
-        } else {
-            guard await snapshotTool([machine.disk, "duplicate", twin.disk]) != nil else { return nil }
+            twin.secondDisk = copy
+        }
+        // What the setup screen of the machine was told goes with it, which `notvm snapshot` does not know of.
+        let setup = machine.disk + ".setup"
+        if machine.system != .macos, FileManager.default.fileExists(atPath: setup) {
+            do {
+                try FileManager.default.copyItem(atPath: setup, toPath: twin.disk + ".setup")
+            } catch {
+                problem = error.localizedDescription
+                undo()
+                return nil
+            }
         }
         machines.append(twin)
         save()
         return twin.id
+    }
+
+    /// Copy a disk and what belongs to it to `to`, where there is nothing yet. False, with the problem said, if not.
+    private func copyDisk(_ from: String, to: String, of system: Machine.System) async -> Bool {
+        guard system == .macos else { return await snapshotTool([from, "duplicate", to]) != nil }
+        let failed: String? = await Task.detached {
+            do {
+                // Copies on an APFS volume share their room until one is written to.
+                for suffix in [""] + Self.macFiles where FileManager.default.fileExists(atPath: from + suffix) {
+                    try FileManager.default.copyItem(atPath: from + suffix, toPath: to + suffix)
+                }
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }.value
+        if let failed { problem = failed }
+        return failed == nil
     }
 
     /// Take a machine off the list. Its disk stays where it is, unless the app made it and `trash` is asked for.
@@ -1195,7 +1262,11 @@ final class Library {
 
     /// The program and firmware inside the app, or those of a checkout when there are none (`swift run`), or when
     /// `NOTVM_ROOT` asks for them.
-    var binary: URL { bundled("Contents/Helpers/notvm") ?? root.appendingPathComponent("target/release/notvm") }
+    var binary: URL {
+        binaryOverride ?? bundled("Contents/Helpers/notvm") ?? root.appendingPathComponent("target/release/notvm")
+    }
+    /// Tests give a program of their own, which stands in for `notvm`.
+    @ObservationIgnored var binaryOverride: URL?
     /// Whether the programs come from a checkout being worked on, whose owner can build them, rather than from inside a
     /// copy of the app that was given out.
     var fromCheckout: Bool {
