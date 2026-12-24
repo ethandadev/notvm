@@ -50,6 +50,21 @@ func showPictures() async throws {
     try await pictures.draw("snapshots-running", 600, 290) {
         Form { SnapshotsView(machine: machine) }.formStyle(.grouped).environment(keep.library)
     }
+    var ported = machine
+    ported.advanced.forward = "2222:22, 8080:80"
+    ported.sshUser = "ada lovelace"
+    try await pictures.draw("ports-running", 600, 290) {
+        Form {
+            Section("Storage and access") {
+                PortsRow(machine: .constant(ported), running: true,
+                         posed: [.init(host: 2222, guest: 22), .init(host: 8080, guest: 80), .init(host: 4000, guest: 443)])
+            }
+        }
+        .formStyle(.grouped).environment(keep.library)
+    }
+    try await pictures.draw("add-port", 300, 190) {
+        AddPortForm(forward: "2222:22", live: nil, add: { _ in }, host: "2222", guest: "80")
+    }
 }
 
 /// Draws views in a window that is never shown, and writes each as a picture in both appearances.

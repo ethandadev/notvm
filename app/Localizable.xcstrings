@@ -259,16 +259,6 @@
     "--no-audio" : {
 
     },
-    "127.0.0.1:%@ → %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "127.0.0.1:%1$@ → %2$@"
-          }
-        }
-      }
-    },
     "2222:22, 8080:80" : {
 
     },
@@ -425,7 +415,16 @@
     "About notvm" : {
 
     },
+    "Add" : {
+
+    },
+    "Add Port…" : {
+
+    },
     "Add a machine" : {
+
+    },
+    "Add a port" : {
 
     },
     "Add a tag" : {
@@ -510,6 +509,9 @@
 
     },
     "Arch Linux ARM" : {
+
+    },
+    "As you sign in to the machine" : {
 
     },
     "Ask every running machine to turn itself off" : {
@@ -681,6 +683,9 @@
 
     },
     "Close" : {
+
+    },
+    "Closes at the next start" : {
 
     },
     "Closes the film" : {
@@ -1218,9 +1223,6 @@
     "For experienced users: Arch Linux ARM through Archboot, a community installer. It starts at a command line." : {
 
     },
-    "For the ssh command, as you sign in to the machine" : {
-
-    },
     "Force Stop" : {
 
     },
@@ -1328,6 +1330,9 @@
 
     },
     "Go to a part of a machine’s page" : {
+
+    },
+    "Goes into the ssh command, so that it signs in under this name" : {
 
     },
     "Graphite" : {
@@ -1601,6 +1606,9 @@
     "Later" : {
 
     },
+    "Lead a port of this Mac to a port of the machine" : {
+
+    },
     "Leaf" : {
 
     },
@@ -1614,6 +1622,9 @@
 
     },
     "Left Arrow" : {
+
+    },
+    "Left out of the ssh command: a user name has only letters, digits, dots, dashes and underscores." : {
 
     },
     "Left out while changes are thrown away." : {
@@ -2009,6 +2020,9 @@
     "Only the names it reports change, not the hardware. New Linux and Windows machines start with these; change them on a machine’s Hardware tab." : {
 
     },
+    "Only this Mac can reach it." : {
+
+    },
     "Open %@" : {
 
     },
@@ -2042,10 +2056,16 @@
     "Open an Issue on GitHub" : {
 
     },
+    "Open in Browser" : {
+
+    },
     "Open notvm" : {
 
     },
     "Open notvm when you log in" : {
+
+    },
+    "Open port %@ in the browser" : {
 
     },
     "Open printed documents in Preview" : {
@@ -2157,13 +2177,28 @@
     "Plays a short film about notvm, with sound" : {
 
     },
+    "Port %@ of this Mac is already forwarded." : {
+
+    },
+    "Port %@ of this Mac is still open until the next start." : {
+
+    },
     "Port forwarding" : {
+
+    },
+    "Port in the machine" : {
+
+    },
+    "Port of this Mac" : {
 
     },
     "Ports" : {
 
     },
     "Ports added while the machine runs open when you press Return. Removed ones close when it next starts." : {
+
+    },
+    "Ports are numbers from 1 to 65535." : {
 
     },
     "Power" : {
@@ -2309,6 +2344,9 @@
 
     },
     "Remove and Move Disk to Trash" : {
+
+    },
+    "Remove the forwarding of port %@" : {
 
     },
     "Remove the tag %@" : {
@@ -2965,6 +3003,9 @@
     "Stop filming the screen and show the film in the Finder" : {
 
     },
+    "Stop forwarding this port" : {
+
+    },
     "Stop listing the machine first" : {
 
     },
@@ -3090,6 +3131,9 @@
 
     },
     "Takes a snapshot of a notvm machine that is off, named for the time." : {
+
+    },
+    "Takes effect at the next start." : {
 
     },
     "Taking a snapshot first…" : {
