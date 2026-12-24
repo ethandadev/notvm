@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 /// Set for a sandboxed child to the descriptor of its channel to the supervisor.
 const BROKER_ENV: &str = "NOTVM_BROKER_FD";
 
+/// The name of a machine's temporary folder, before its supervisor's process number.
+const TEMPORARY: &str = "notvm-vmm-";
+
 /// The most often a document is shown.
 const SHOW_EVERY: Duration = Duration::from_secs(1);
 
@@ -85,7 +88,8 @@ pub struct Broker {
 impl Broker {
     /// Prepare for sandboxed children of the machine called `name` on `disk`.
     pub fn start(disk: Option<&Path>, disposable: bool, name: &str) -> io::Result<Broker> {
-        let temporary = std::env::temp_dir().join(format!("notvm-vmm-{}", std::process::id()));
+        sweep(&std::env::temp_dir());
+        let temporary = std::env::temp_dir().join(format!("{TEMPORARY}{}", std::process::id()));
         match std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(&temporary) {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
             _ => {}
@@ -143,6 +147,24 @@ impl Broker {
                 line.clear();
             }
         });
+    }
+}
+
+/// Take away the temporary folders of supervisors that were killed, and with them what their machines had there,
+/// such as the image of a USB stick. A sandboxed machine sees only its own folder, so it cannot do this itself.
+fn sweep(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let pid = name.to_str().and_then(|n| n.strip_prefix(TEMPORARY)).and_then(|n| n.parse::<libc::pid_t>().ok());
+        let Some(pid) = pid.filter(|&pid| pid > 0) else { continue };
+        // SAFETY: signal 0 only asks whether the process is there.
+        let gone =
+            unsafe { libc::kill(pid, 0) } == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        // Not through a link, which is no folder of ours.
+        if gone && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -385,6 +407,24 @@ mod tests {
         BufReader::new(client).read_line(&mut answer).unwrap();
         assert_eq!(answer, "ok\n");
         passing.join().unwrap().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_folders_of_killed_machines_are_taken_away() {
+        let dir = std::env::temp_dir().join(format!("notvm-sweep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        // Above any process number macOS gives. Nothing is started for one that has ended: a test's program holds the
+        // other tests' locks for a moment.
+        let dead = dir.join(format!("{TEMPORARY}{}", libc::pid_t::MAX));
+        let live = dir.join(format!("{TEMPORARY}{}", std::process::id()));
+        let other = dir.join(format!("{TEMPORARY}x"));
+        for folder in [&dead, &live, &other] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("notvm-usb-stick-1-1.img"), "stick").unwrap();
+        }
+        sweep(&dir);
+        assert!(!dead.exists() && live.exists() && other.exists());
         fs::remove_dir_all(dir).unwrap();
     }
 
