@@ -22,6 +22,8 @@ struct OnboardingSnapshots {
         var settings: [String: Any] = [:]
         /// The film the first step offers; only the app's own copy has one.
         var film: URL?
+        /// How far the download of the pick has got.
+        var download: Downloads.State?
     }
 
     /// The film as the checkout has it, before it is put into the app.
@@ -55,7 +57,12 @@ struct OnboardingSnapshots {
         Shot(name: "11-habits-menu-bar", step: .habits, preset: .init(peeking: true)),
         Shot(name: "12-habits-awake-and-told", step: .habits, preset: .init(banner: true),
              settings: [Settings.keepAwake: true]),
-        Shot(name: "13-ready", step: .ready, settings: [Settings.model: "ASUS Zenbook 14"]),
+        Shot(name: "13-ready", step: .ready, settings: [Settings.model: "ASUS Zenbook 14"],
+             download: .offered(offer(742_000_000))),
+        Shot(name: "13-ready-looking", step: .ready, download: .finding),
+        Shot(name: "13-ready-kept", step: .ready, download: .offered(offer(742_000_000, kept: true))),
+        Shot(name: "13-ready-no-room", step: .ready, download: .offered(offer(40_000_000_000))),
+        Shot(name: "13-ready-offline", step: .ready, download: .failed("The Mac isn’t reaching the internet.")),
         Shot(name: "14-ready-windows", step: .ready, system: .windows, installer: nil),
         Shot(name: "14-ready-intel", step: .ready,
              preset: .init(image: URL(fileURLWithPath: "/tmp/Win11_English_x64.iso")), system: .windows, installer: nil),
@@ -76,6 +83,11 @@ struct OnboardingSnapshots {
              system: .windows, installer: nil),
     ]
 
+    nonisolated static func offer(_ bytes: Int64, kept: Bool = false) -> Downloads.Offer {
+        Downloads.Offer(file: "debian-13.2.0-arm64-netinst.iso", url: Installer.all[0].folder, checksum: nil,
+                        bytes: bytes, kept: kept)
+    }
+
     @Test func renderEveryStep() throws {
         let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["NOTVM_SNAPSHOTS"] ?? "")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -84,6 +96,9 @@ struct OnboardingSnapshots {
         defer { try? FileManager.default.removeItem(at: scratch) }
         setenv("NOTVM_LIBRARY", scratch.path, 1)
         let library = Library()
+        library.downloads.freeBytes = { _ in 20_000_000_000 }
+        library.downloads.showInDock = { _ in }
+        library.downloads.measure(library)
         let suite = "notvm-snapshots-\(UUID().uuidString)"
         let store = try #require(UserDefaults(suiteName: suite))
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
@@ -92,6 +107,8 @@ struct OnboardingSnapshots {
             for scheme in [ColorScheme.light, .dark] {
                 library.preferredSystem = shot.system
                 library.preferredInstaller = shot.installer
+                for installer in Installer.all { library.downloads.pose(installer, nil) }
+                if let download = shot.download { library.downloads.pose(Installer.all[0], download) }
                 for key in [Settings.model, Settings.menuBar, Settings.keepAwake, Settings.notify] {
                     store.removeObject(forKey: key)
                 }

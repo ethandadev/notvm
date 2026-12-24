@@ -309,6 +309,11 @@ struct ReadyPage: View {
     var choose: () -> Void = {}
     /// Goes to an image that fits, from the warning under one built for Intel.
     var getARM64: () -> Void = {}
+    /// For a system notvm downloads: what is being fetched and how far asking about it has got.
+    var installer: Installer?
+    var readiness = OnboardingView.Readiness.form
+    var changeDetails: () -> Void = {}
+    private var offered: Bool { if case .offered = readiness { !needsFile } else { false } }
     private var intel: Bool { needsFile && file.map { IntelImage.looks(like: $0.lastPathComponent) } == true }
     @Environment(\.colorScheme) private var scheme
 
@@ -348,14 +353,25 @@ struct ReadyPage: View {
                 }
                 .frame(maxWidth: 480)
                 .unblurs(delay: 0.33)
+            } else if let installer, case .offered(let offer, _) = readiness {
+                VStack(spacing: 6) {
+                    OfferText(offer: offer, fallback: installer.size, font: .system(size: 14))
+                        .lineLimit(1).truncationMode(.middle)
+                    RoomNote(installer: installer, offer: offer)
+                    Button("Change Details…", action: changeDetails)
+                        .welcomeButton(.link)
+                        .accessibilityHint("Opens New Machine, to choose the name, the disk size and more")
+                }
+                .frame(maxWidth: 480)
+                .unblurs(delay: 0.33)
             } else {
                 Text("Make it now, or drop an installer on the window whenever you like.")
                     .font(.system(size: 14))
                     .foregroundStyle(Ink.muted(scheme))
                     .unblurs(delay: 0.33)
             }
-            // The warning takes this line's room, above the laptop.
-            if !intel {
+            // The warning, and what is said of a download, take this line's room above the laptop.
+            if !intel && !offered {
                 Text("Help ▸ Welcome to notvm brings this back.")
                     .font(.callout)
                     .foregroundStyle(Ink.muted(scheme))

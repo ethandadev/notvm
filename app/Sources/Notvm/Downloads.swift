@@ -138,6 +138,9 @@ final class Downloads {
         DownloadRoom.shortfall(bytes: offer.bytes, kept: offer.kept, macos: installer.system == .macos, free: macFree)
     }
 
+    /// Stands in for asking the distributors what they have; tests answer for them.
+    @ObservationIgnored var lookUp: (@MainActor (Installer) async throws -> Offer)?
+
     /// Where a download says that it ended; tests give it their own.
     @ObservationIgnored var notices = Notices.shared
 
@@ -352,6 +355,7 @@ final class Downloads {
     }
 
     private func offer(_ installer: Installer, with macBinary: URL, into folder: URL) async throws -> Offer {
+        if let lookUp { return try await lookUp(installer) }
         let url: URL
         var wanted: Installer.Checksum?
         if installer.system == .macos {

@@ -97,6 +97,8 @@ struct OnboardingView: View {
     /// The film the first step offers, if the app carries one.
     private let film: URL?
     @State private var screening = FilmScreening()
+    /// The installer the last step asked about, so that leaving calls that off again.
+    @State private var lookedUp: Installer?
     private let presetWatching: Bool
     /// Whether the film opens as the welcome appears, rather than when its button is pressed.
     private let opensFilm: Bool
@@ -144,7 +146,40 @@ struct OnboardingView: View {
     private var system: Machine.System { library.preferredSystem }
     /// Whether the machine is installed from a file of the user's own, which the welcome has to be given before it makes one.
     private var needsFile: Bool { currentPick.installer == nil }
-    private var canMake: Bool { !needsFile || image != nil || presetPrimary != nil }
+    private var canMake: Bool {
+        if presetPrimary != nil { return true }
+        return switch readiness {
+        case .form: !needsFile || image != nil
+        case .looking: false
+        case .offered(_, let fits): fits
+        case .coming: true
+        }
+    }
+
+    /// What the last step's button does.
+    enum Readiness: Equatable {
+        /// Opens New Machine: for an image of the user's own, and when the download could not be looked up.
+        case form
+        /// Waits to hear how large the download is.
+        case looking
+        /// Downloads what was found and makes the machine, if it fits.
+        case offered(Downloads.Offer, fits: Bool)
+        /// Goes to the download that is already coming.
+        case coming
+    }
+
+    private var readiness: Readiness {
+        guard let installer = currentPick.installer else { return .form }
+        return switch library.downloads.states[installer.id] {
+        case nil, .finding: .looking
+        case .offered(let offer): .offered(offer, fits: library.downloads.shortfall(of: offer, for: installer) == nil)
+        case .fetching, .checking: .coming
+        case .failed: .form
+        }
+    }
+
+    /// The installer to ask about: the pick's, once the last step shows.
+    private var asking: Installer? { step == .ready ? currentPick.installer : nil }
     private var currentPick: Pick {
         pick ?? Pick(installerID: library.preferredInstaller, system: system) ?? Pick.standard(for: system)
     }
@@ -213,6 +248,10 @@ struct OnboardingView: View {
         }
         .onAppear(perform: arrive)
         .onDisappear(perform: leave)
+        .task(id: asking?.id) { lookUp() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            library.downloads.measure(library)
+        }
     }
 
     /// The aurora, behind, is the backdrop's. Here: the laptop and what plays around it.
@@ -253,7 +292,8 @@ struct OnboardingView: View {
                        notify: habit(.notify, $notify), peeking: peeking, banner: banner, machine: Self.machineName(system: system, pick: currentPick))
         case .ready:
             ReadyPage(summary: Self.summary(chip: model, system: system, pick: currentPick), needsFile: needsFile,
-                      file: image, windows: system == .windows, choose: { choosingImage = true }, getARM64: getARM64)
+                      file: image, windows: system == .windows, choose: { choosingImage = true }, getARM64: getARM64,
+                      installer: currentPick.installer, readiness: readiness, changeDetails: make)
         }
     }
 
@@ -286,7 +326,7 @@ struct OnboardingView: View {
     private var primaryTitle: String {
         switch step {
         case .hello: String(localized: "Show Me")
-        case .ready: presetPrimary ?? Self.primaryTitle(system: system, pick: currentPick)
+        case .ready: presetPrimary ?? Self.readyTitle(readiness, system: system, pick: currentPick)
         default: String(localized: "Continue")
         }
     }
@@ -449,7 +489,13 @@ struct OnboardingView: View {
 
     private func primary() {
         switch step {
-        case .ready: make()
+        case .ready:
+            switch readiness {
+            case .form: make()
+            case .looking: break
+            case .offered: makeNow()
+            case .coming: showDownload()
+            }
         default: go(by: 1)
         }
     }
@@ -468,21 +514,71 @@ struct OnboardingView: View {
         // Skipping keeps what was chosen: the system as it was picked, and the installer once the second step has been
         // seen, so that an empty library offers to go on with it.
         if step.rawValue > Step.system.rawValue || pick != nil { library.preferredInstaller = currentPick.installer?.id }
+        forgetLookUp()
         dismiss()
+    }
+
+    /// Ask how large the pick's download is, for the last step's button. Nothing of it is fetched.
+    private func lookUp() {
+        if lookedUp != asking { forgetLookUp() }
+        guard let installer = asking, !stillFrame else { return }
+        let downloads = library.downloads
+        downloads.measure(library)
+        switch downloads.states[installer.id] {
+        case nil: break
+        // Asked again on coming back, unless it was a download that failed, which keeps its own card.
+        case .failed where downloads.asked[installer.id] == nil: break
+        default: return
+        }
+        lookedUp = installer
+        downloads.find(installer, into: library)
+    }
+
+    /// Call off what the last step asked, and take back what it was answered.
+    private func forgetLookUp() {
+        guard let installer = lookedUp else { return }
+        lookedUp = nil
+        switch library.downloads.states[installer.id] {
+        case .finding, .offered: library.downloads.cancel(installer)
+        default: break
+        }
+    }
+
+    /// The machine the button names, made with the usual settings once its download is in, which All Machines shows.
+    private func makeNow() {
+        guard !zooming, !covering, let installer = currentPick.installer else { return }
+        onboarded = true
+        library.preferredInstaller = nil
+        lookedUp = nil
+        library.page = .overview
+        library.downloads.download(installer, into: library)
+        zoom(then: {})
+    }
+
+    private func showDownload() {
+        library.page = .overview
+        close()
     }
 
     /// The screen fills the welcome, and the New Machine form takes its place.
     private func make() {
         guard !zooming, !covering else { return }
         onboarded = true
+        // The form takes over the offer.
+        lookedUp = nil
         // Written here as well as as it is picked, so that the form makes what is shown even when the second step
         // was never touched. It is not written as the welcome opens: a welcome closed with Skip leaves the next New
         // Machine plain.
         library.preferredInstaller = currentPick.installer?.id
         FirstImage.shared.url = needsFile ? image : nil
+        zoom(then: onMake)
+    }
+
+    /// The laptop's screen grows to fill the welcome, which then closes on `then`.
+    private func zoom(then: @escaping () -> Void) {
         if reduceMotion {
             withAnimation(.easeInOut(duration: 0.2), completionCriteria: .logicallyComplete) { covering = true } completion: {
-                onMake()
+                then()
                 dismiss()
             }
             return
@@ -498,7 +594,7 @@ struct OnboardingView: View {
         } completion: {
             // The zoom ends on exactly the picture the cover is, which takes its place unseen as the welcome closes.
             withTransaction(Transaction(animation: nil)) { covering = true }
-            onMake()
+            then()
             dismiss()
         }
     }
@@ -530,6 +626,7 @@ struct OnboardingView: View {
     }
 
     private func leave() {
+        forgetLookUp()
         // Closed by any means at all, the welcome counts as seen; every choice in it has already been written.
         onboarded = true
         entrance?.cancel()
@@ -925,6 +1022,23 @@ extension OnboardingView {
         case (.windows, _): String(localized: "Make a Windows Machine")
         case (.macos, _): String(localized: "Make a macOS Machine")
         case (.custom, _): String(localized: "Make a Machine")
+        }
+    }
+
+    /// The last step's button, by what it does: a download says its size before it is begun.
+    static func readyTitle(_ readiness: Readiness, system: Machine.System, pick: Pick) -> String {
+        switch readiness {
+        case .form: primaryTitle(system: system, pick: pick)
+        case .looking: String(localized: "Looking up the newest installer…")
+        case .offered(let offer, _):
+            if offer.kept {
+                String(localized: "Make")
+            } else if let size = offer.size {
+                String(localized: "Download \(size) and Make")
+            } else {
+                String(localized: "Download and Make")
+            }
+        case .coming: String(localized: "Show the Download")
         }
     }
 
