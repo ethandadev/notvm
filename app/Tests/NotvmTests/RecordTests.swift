@@ -20,3 +20,51 @@ import Testing
     recordings.end(except: [kept])
     #expect(recordings.active.keys.sorted { $0.uuidString < $1.uuidString } == [kept])
 }
+
+private func status(_ pid: Int) throws -> Control.Status {
+    try #require(Control.Status("running \(pid) /tmp/disk.img"))
+}
+
+@MainActor @Test func aFilmIsFoundAgainForTheProcessThatBeganIt() throws {
+    let suite = "notvm-takes-\(UUID().uuidString)"
+    let store = try #require(UserDefaults(suiteName: suite))
+    defer { store.removePersistentDomain(forName: suite) }
+    let (still, restarted, stopped) = (UUID(), UUID(), UUID())
+    let before = Recordings(store: store)
+    for (id, pid) in [(still, 100), (restarted, 200), (stopped, 300)] {
+        before.begin(id, file: URL(fileURLWithPath: "/tmp/\(pid).mp4"), pid: Int32(pid))
+    }
+    let after = Recordings(store: store)
+    #expect(after.active.isEmpty)
+    after.match([still: try status(100), restarted: try status(201)])
+    #expect(after.active.keys.map { $0 } == [still])
+    #expect(after.active[still]?.file.path == "/tmp/100.mp4")
+    // What was dropped is not kept for the launch after, and a process that takes the place of the filming one films not.
+    let third = Recordings(store: store)
+    third.match([still: try status(100), restarted: try status(200), stopped: try status(300)])
+    #expect(third.active.keys.map { $0 } == [still])
+    third.match([still: try status(101)])
+    #expect(third.active.isEmpty)
+    #expect(store.data(forKey: "recordings") == nil)
+}
+
+@MainActor @Test func aFilmThatHadEndedIsSaidSoAndOneThatCannotBeAskedIsKept() async throws {
+    let suite = "notvm-takes-\(UUID().uuidString)"
+    let store = try #require(UserDefaults(suiteName: suite))
+    defer { store.removePersistentDomain(forName: suite) }
+    let keep = try Keep("film")
+    let machine = Machine(name: "Film", system: .linux, disk: try keep.file("a.img").path)
+    try keep.add(machine)
+    let recordings = Recordings(store: store)
+    recordings.begin(machine.id, file: URL(fileURLWithPath: "/tmp/a.mp4"), pid: 100)
+    var asked: [String] = []
+    await keep.library.endRecording(of: machine.id, in: recordings) { _, request, _ in
+        asked.append(request)
+        return nil
+    }
+    #expect(recordings.active[machine.id] != nil)
+    await keep.library.endRecording(of: machine.id, in: recordings) { _, _, _ in "this machine is not being recorded" }
+    #expect(recordings.active.isEmpty)
+    #expect(asked == ["record stop"])
+    #expect(Notices.shared.items.contains { $0.text == "The recording had already ended." })
+}

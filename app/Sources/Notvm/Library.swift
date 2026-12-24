@@ -2017,6 +2017,7 @@ final class Library {
         // Two machines on one disk (disposable ones) would both be given the answer of the first.
         let found = Set(machines.filter { processes[$0.id] != nil || answers[$0.id] != nil }.map(\.id))
         if statuses != answers { statuses = answers }
+        Recordings.shared.match(answers)
         if running != found {
             for id in found.subtracting(running) { since[id] = .now }
             for id in running.subtracting(found) {

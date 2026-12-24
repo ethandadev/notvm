@@ -4,23 +4,68 @@ import Observation
 import UniformTypeIdentifiers
 
 /// The machines whose screens are being filmed, and where to. Kept apart from the library, which the app's pages share.
+/// Also kept in the preferences, since a machine goes on filming after the app is quit and the film has to be stopped.
 @MainActor
 @Observable
 final class Recordings {
     static let shared = Recordings()
 
-    struct Take: Equatable {
+    struct Take: Equatable, Codable {
         let since: Date
         let file: URL
+        /// The process that is filming: a machine that has been stopped and started since films nothing.
+        var pid: Int32?
     }
 
-    private(set) var active: [UUID: Take] = [:]
+    private(set) var active: [UUID: Take] = [:] {
+        didSet { if active != oldValue { save() } }
+    }
+    @ObservationIgnored private let store: UserDefaults
+    /// What an earlier run of the app left, until the machines have been asked whether they still run.
+    @ObservationIgnored private var left: [UUID: Take]
+    private static let key = "recordings"
 
-    func begin(_ id: UUID, file: URL, at date: Date = .now) { active[id] = Take(since: date, file: file) }
+    init(store: UserDefaults = .standard) {
+        self.store = store
+        let kept = store.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Take].self, from: $0) } ?? [:]
+        left = Dictionary(uniqueKeysWithValues: kept.compactMap { id, take in UUID(uuidString: id).map { ($0, take) } })
+    }
+
+    func begin(_ id: UUID, file: URL, pid: Int32? = nil, at date: Date = .now) {
+        active[id] = Take(since: date, file: file, pid: pid)
+    }
+
     func end(_ id: UUID) { active[id] = nil }
+
     /// A machine that is no longer running films no more: forget the takes of those not in `running`, so that its next
     /// run does not show a film that is not being made, or refuse to start one.
     func end(except running: Set<UUID>) { active = active.filter { running.contains($0.key) } }
+
+    /// Take in what the running machines say of themselves. The first time, the films an earlier run of the app left are
+    /// taken up again for the processes that began them, and dropped for every other.
+    func match(_ statuses: [UUID: Control.Status]) {
+        let first = !left.isEmpty
+        let found = left.filter { id, take in take.pid != nil && statuses[id]?.pid == take.pid }
+        left = [:]
+        // A process that did not begin the film is not making it, however soon it took the other's place.
+        active = active.merging(found) { now, _ in now }.filter { id, take in
+            guard let began = take.pid, let now = statuses[id]?.pid else { return true }
+            return began == now
+        }
+        // Those not taken up are forgotten.
+        if first { save() }
+    }
+
+    private func save() {
+        // Not before the first look at the machines: what an earlier run left is still to be read back.
+        let takes = left.merging(active) { $1 }
+        let kept = Dictionary(uniqueKeysWithValues: takes.map { ($0.key.uuidString, $0.value) })
+        if kept.isEmpty {
+            store.removeObject(forKey: Self.key)
+        } else {
+            store.set(try? JSONEncoder().encode(kept), forKey: Self.key)
+        }
+    }
 }
 
 extension Library {
@@ -51,19 +96,39 @@ extension Library {
             problem = String(localized: "That file name cannot be used for a film.")
             return
         }
+        let disk = machine.disk
         Task {
-            if await ask(request, of: id, within: 5000) { Recordings.shared.begin(id, file: url) }
+            guard await ask(request, of: id, within: 5000) else { return }
+            let pid = await Task.detached { Control.status(disk, within: 1000)?.pid }.value
+            Recordings.shared.begin(id, file: url, pid: pid ?? statuses[id]?.pid)
         }
     }
 
     /// End the film, which the machine finishes writing before it answers.
     func stopRecording(of id: UUID) {
-        guard let take = Recordings.shared.active[id] else { return }
         Task {
-            // Whatever the answer, the film is over: a machine that has stopped no longer films.
-            let finished = await ask("record stop", of: id, within: 60_000)
-            Recordings.shared.end(id)
-            if finished { NSWorkspace.shared.activateFileViewerSelecting([take.file]) }
+            await endRecording(of: id) { disk, request, wait in
+                await Task.detached { Control.ask(disk, request, within: wait) }.value
+            }
+        }
+    }
+
+    /// Ask the machine to stop filming. One that says it was not is taken at its word, so that the button does not stay;
+    /// one that does not answer may still be filming, and keeps it.
+    func endRecording(of id: UUID, in chosen: Recordings? = nil,
+                      ask: (String, String, Int32) async -> String?) async {
+        let recordings = chosen ?? .shared
+        guard let take = recordings.active[id], let machine = machines.first(where: { $0.id == id }) else { return }
+        switch await ask(machine.disk, "record stop", 60_000) {
+        case "ok":
+            recordings.end(id)
+            NSWorkspace.shared.activateFileViewerSelecting([take.file])
+        case nil:
+            alert(String(localized: "“\(machine.name)” is not responding"),
+                  String(localized: "Try again, or use Force Stop."))
+        default:
+            recordings.end(id)
+            Notices.shared.post(String(localized: "The recording had already ended."), symbol: "record.circle")
         }
     }
 }
