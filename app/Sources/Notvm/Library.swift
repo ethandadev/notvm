@@ -1246,8 +1246,9 @@ final class Library {
     /// Machines being written out, which takes a while for one with much memory.
     private(set) var suspending: Set<UUID> = []
 
-    /// Save a running machine beside its disk and end it; the next start carries on from there.
-    func suspend(_ id: UUID) {
+    /// Save a running machine beside its disk and end it; the next start carries on from there. `saved` is told once
+    /// that has worked.
+    func suspend(_ id: UUID, saved: (@MainActor () -> Void)? = nil) {
         guard suspending.insert(id).inserted else { return }
         // The answer comes once the machine's memory has been written.
         Task {
@@ -1260,6 +1261,7 @@ final class Library {
             if await ask("suspend", of: id, within: 600_000) {
                 keepLaunchedHardware(of: id)
                 refresh()
+                saved?()
             }
             suspending.remove(id)
         }
@@ -1793,11 +1795,20 @@ final class Library {
 
     /// Tell the user a machine has stopped, if they asked to be told and are not looking at the app.
     private func announceStop(_ id: UUID) {
-        guard Bundle.main.bundleIdentifier != nil, !(NSApp?.isActive ?? true),
-              UserDefaults.standard.object(forKey: Settings.notify) as? Bool ?? true,
-              let name = machines.first(where: { $0.id == id })?.name else { return }
-        Self.post(title: name, body: String(localized: "The machine has stopped."), id: id.uuidString)
+        guard !appIsInFront(), UserDefaults.standard.object(forKey: Settings.notify) as? Bool ?? true,
+              let machine = machines.first(where: { $0.id == id }) else { return }
+        // A machine that left a saved state was suspended, not stopped. Who suspended it on its own says so.
+        if machine.disposable != true, FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)) { return }
+        notify(machine.name, String(localized: "The machine has stopped."), id.uuidString)
     }
+
+    /// Posts a notification; tests catch it.
+    @ObservationIgnored var notify: @MainActor (_ title: String, _ body: String, _ id: String) -> Void = {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        post(title: $0, body: $1, id: $2)
+    }
+    /// Whether the person is looking at the app, and so needs no notification; tests say.
+    @ObservationIgnored var appIsInFront: @MainActor () -> Bool = { NSApp?.isActive ?? true }
 
     nonisolated static func post(title: String, body: String, id: String) {
         let center = UNUserNotificationCenter.current()
@@ -1808,6 +1819,11 @@ final class Library {
             content.body = body
             center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
         }
+    }
+
+    /// Say that the app suspended a machine by itself, and why. Only once it has.
+    func announceSuspend(of machine: Machine, why: String) {
+        notify(machine.name, String(localized: "Suspended. \(why)"), machine.id.uuidString + ".suspend")
     }
 
     /// What each running machine's load looks like, for those that are to be told of or suspended.
@@ -1823,11 +1839,9 @@ final class Library {
     @ObservationIgnored var windowVisible: (Int32) -> Bool = { WindowSight.isOnScreen(pid: $0) }
     /// Suspends a machine that was set to be, and says so; tests catch it.
     @ObservationIgnored var autoSuspended: @MainActor (Library, Machine, Machine.AutoSuspend) -> Void = { library, machine, rule in
-        library.suspend(machine.id)
-        guard Bundle.main.bundleIdentifier != nil else { return }
         let why = rule.when == .idle ? String(localized: "It was idle for \(rule.minutes) minutes.")
             : String(localized: "Its window was out of sight for \(rule.minutes) minutes.")
-        post(title: machine.name, body: String(localized: "Suspended. \(why)"), id: machine.id.uuidString + ".suspend")
+        library.suspend(machine.id) { [weak library] in library?.announceSuspend(of: machine, why: why) }
     }
     @ObservationIgnored private var suspendTried: [UUID: Date] = [:]
     /// When each machine was last suspended for the Mac's sake, which a failed one is not tried again straight away.

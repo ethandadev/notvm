@@ -209,10 +209,12 @@ extension Library {
         macSuspendTried = macSuspendTried.filter { running.contains($0.key) }
         for machine in ruled where !suspending.contains(machine.id) && machine.disposable != true {
             let age = since[machine.id].map { now.timeIntervalSince($0) } ?? .infinity
-            guard machine.macSuspend?.reason(for: state, runningFor: age) != nil,
+            guard let reason = machine.macSuspend?.reason(for: state, runningFor: age),
                   MacSuspend.mayTry(since: macSuspendTried[machine.id], now: now) else { continue }
             macSuspendTried[machine.id] = now
-            suspend(machine.id)
+            let why = reason == .lowBattery ? String(localized: "The Mac’s battery was low.")
+                : String(localized: "The Mac was idle.")
+            suspend(machine.id) { [weak self] in self?.announceSuspend(of: machine, why: why) }
         }
     }
 }

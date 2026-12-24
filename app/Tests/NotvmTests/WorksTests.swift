@@ -50,3 +50,29 @@ private func temporaryFolder() -> URL {
         return
     }
 }
+
+@MainActor @Test func aSuspendedMachineIsNotAnnouncedAsStopped() throws {
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (library, machine) = try library(in: folder)
+    var said: [String] = []
+    library.notify = { said.append($1); _ = ($0, $2) }
+    library.appIsInFront = { false }
+    let status = try #require(Control.Status("running 12345 \(machine.disk)"))
+    // Gone only after two answers are missed.
+    func runAndLeave() {
+        library.apply([machine.id: status])
+        library.apply([:])
+        library.apply([:])
+        library.apply([:])
+    }
+
+    try Data("saved".utf8).write(to: URL(fileURLWithPath: Library.savedState(of: machine.disk)))
+    runAndLeave()
+    #expect(!library.running.contains(machine.id))
+    #expect(said.isEmpty)
+
+    try FileManager.default.removeItem(atPath: Library.savedState(of: machine.disk))
+    runAndLeave()
+    #expect(said == ["The machine has stopped."])
+}
