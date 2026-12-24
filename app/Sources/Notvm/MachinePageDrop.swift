@@ -17,6 +17,8 @@ struct MachinePageDrop: ViewModifier {
         content
             .dropDestination(for: URL.self) { urls, _ in
                 guard running else { return library.accept(urls) }
+                // A link is refused, so that it goes back to where it was dragged from.
+                guard urls.contains(where: \.isFileURL) else { return false }
                 if machine.hasControls, Library.mayBeForNewMachine(urls) {
                     asked = urls.first
                 } else {

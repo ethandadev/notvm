@@ -35,7 +35,9 @@ extension Library {
     /// stick. `ask` puts one request to the machine's control socket.
     func deliver(_ files: [URL], to id: UUID, sticks: Bool = Library.sticksForFiles,
                  ask: @escaping (String, String, Int32) async -> String?) async {
-        guard let machine = machines.first(where: { $0.id == id }), running.contains(id) else { return }
+        // A link dragged from a browser is no file, and there is nothing to say of its name.
+        let files = files.filter(\.isFileURL)
+        guard !files.isEmpty, let machine = machines.first(where: { $0.id == id }), running.contains(id) else { return }
         let name = machine.name
         let cannot = String(localized: "“\(name)” cannot take files")
         guard machine.hasControls else {

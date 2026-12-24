@@ -115,6 +115,18 @@ private final class Running {
         #expect(running.keep.library.problem == "Resume the machine, then send the files again.")
     }
 
+    @Test func aLinkIsNoFileAndIsNotSpokenOfAsOne() async throws {
+        let running = try Running("link")
+        let link = try #require(URL(string: "https://example.com/a"))
+        await running.deliver([link])
+        #expect(running.asked.isEmpty)
+        #expect(running.keep.library.problem == nil)
+        // Beside a file, it is not counted among the names that cannot be sent.
+        await running.deliver([link, try running.keep.file("one.txt")])
+        #expect(running.asked.count == 2)
+        #expect(!Notices.shared.items.contains { $0.text.hasPrefix("Left out") })
+    }
+
     @Test func moreThanOneRequestHoldsIsRefused() async throws {
         let running = try Running("many")
         running.answers["helper"] = "helper off"
