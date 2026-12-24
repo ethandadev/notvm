@@ -15,6 +15,13 @@ final class DockPicture {
     private var asking = false
     private let view = DockPictureView(frame: NSRect(x: 0, y: 0, width: 128, height: 128))
 
+    /// How far the downloads have come, drawn as a bar on the icon; nil takes the bar away.
+    func download(_ fraction: Double?) {
+        view.progress = fraction
+        guard let tile = NSApp?.dockTile else { return }
+        draw(on: tile)
+    }
+
     /// The machine whose screen is shown: the only one that runs, or else the selected one if it runs.
     nonisolated static func choose(running: [UUID], selected: UUID?) -> UUID? {
         if running.count == 1 { return running.first }
@@ -29,10 +36,11 @@ final class DockPicture {
     /// Called once a tick. Looks at the screen at most every few seconds, away from the main thread.
     func refresh(library: Library, now: Date = .now) {
         guard !library.stillLife, let tile = NSApp?.dockTile else { return }
+        // A download's bar stays whether or not a screen is shown.
         let machines = library.machines.filter { library.running.contains($0.id) }
         guard Self.enabled(), let id = Self.choose(running: machines.map(\.id), selected: library.selected?.id),
               let machine = machines.first(where: { $0.id == id }) else {
-            if shown != nil || tile.contentView != nil { clear(tile) }
+            if shown != nil || (view.progress == nil && tile.contentView != nil) { clear(tile) }
             return
         }
         guard !asking, Self.due(last: last, now: now) else { return }
@@ -51,14 +59,19 @@ final class DockPicture {
     private func show(_ picture: NSImage, of id: UUID, on tile: NSDockTile) {
         view.picture = picture
         shown = id
-        if tile.contentView !== view { tile.contentView = view }
-        tile.display()
+        draw(on: tile)
     }
 
     private func clear(_ tile: NSDockTile) {
         shown = nil
         view.picture = nil
-        tile.contentView = nil
+        draw(on: tile)
+    }
+
+    /// The icon as it is when there is nothing to add to it, and with what there is otherwise.
+    private func draw(on tile: NSDockTile) {
+        let wanted = view.picture == nil && view.progress == nil ? nil : view
+        if tile.contentView !== wanted { tile.contentView = wanted }
         tile.display()
     }
 }
@@ -66,9 +79,11 @@ final class DockPicture {
 /// The app's icon, with the picture in a rounded frame over its lower part. The badge is the system's, drawn above.
 final class DockPictureView: NSView {
     var picture: NSImage?
+    var progress: Double?
 
     override func draw(_ dirtyRect: NSRect) {
-        NSApp.applicationIconImage?.draw(in: bounds)
+        NSApp?.applicationIconImage?.draw(in: bounds)
+        defer { drawProgress() }
         guard let picture, picture.size.width > 0, picture.size.height > 0 else { return }
         let area = Self.frame(for: picture.size, in: bounds)
         NSGraphicsContext.saveGraphicsState()
@@ -81,6 +96,26 @@ final class DockPictureView: NSView {
         NSColor.white.withAlphaComponent(0.85).setStroke()
         shape.lineWidth = 2
         shape.stroke()
+    }
+
+    /// A bar along the foot of the icon, under the picture.
+    private func drawProgress() {
+        guard let progress else { return }
+        let track = Self.bar(in: bounds)
+        let radius = track.height / 2
+        NSColor.black.withAlphaComponent(0.65).setFill()
+        NSBezierPath(roundedRect: track, xRadius: radius, yRadius: radius).fill()
+        let inside = track.insetBy(dx: 2, dy: 2)
+        NSColor.white.setFill()
+        // Never narrower than it is high, so that it has both its round ends from the start.
+        let width = max(inside.height, inside.width * min(1, max(0, progress)))
+        NSBezierPath(roundedRect: NSRect(x: inside.minX, y: inside.minY, width: width, height: inside.height),
+                     xRadius: inside.height / 2, yRadius: inside.height / 2).fill()
+    }
+
+    static func bar(in bounds: NSRect) -> NSRect {
+        NSRect(x: bounds.minX + bounds.width * 0.12, y: bounds.minY + bounds.height * 0.04,
+               width: bounds.width * 0.76, height: bounds.height * 0.09)
     }
 
     /// Where a picture of this size goes: as wide as the icon's body allows, kept in its proportions, low in the icon.

@@ -127,10 +127,13 @@ struct OverviewView: View {
 
     var body: some View {
         Group {
-            if library.machines.isEmpty {
+            if !library.machines.isEmpty {
+                grid
+            } else if library.downloads.cards.isEmpty {
                 NoMachines()
             } else {
-                grid
+                // Where the first machine will be.
+                ScrollView { DownloadCards().padding(20) }
             }
         }
         .navigationTitle("All Machines")
@@ -155,6 +158,9 @@ struct OverviewView: View {
         let found = OverviewOrder.filter(library.machines, query: query, state: state(of:))
         let groups = OverviewOrder.arrange(found, by: sort, grouped: grouped, state: state(of:))
         return ScrollView {
+            if !library.downloads.cards.isEmpty {
+                DownloadCards().padding([.horizontal, .top], 20)
+            }
             if found.isEmpty {
                 ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespacesAndNewlines))
                     .padding(.top, 60)

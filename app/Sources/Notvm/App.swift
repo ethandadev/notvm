@@ -495,7 +495,13 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: $library.page) {
                 Label("All Machines", systemImage: "square.grid.2x2").tag(Page.overview)
-                Label("Get an Installer", systemImage: "arrow.down.circle").tag(Page.installers)
+                HStack {
+                    Label("Get an Installer", systemImage: "arrow.down.circle")
+                    Spacer(minLength: 4)
+                    if let overall = library.downloads.overall { DownloadIndicator(overall: overall) }
+                }
+                .accessibilityElement(children: .combine)
+                .tag(Page.installers)
                 if !pinned.isEmpty {
                     Section("Pinned") {
                         ForEach(pinned) { machine in

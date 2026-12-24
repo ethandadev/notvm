@@ -30,8 +30,17 @@ final class Downloads {
     }
 
     private(set) var states: [String: State] = [:] {
-        didSet { stayAwake(states.values.contains(where: Self.isTransfer)) }
+        didSet {
+            stayAwake(states.values.contains(where: Self.isTransfer))
+            summarize()
+        }
     }
+    /// What was said yes to and is not yet a machine, by installer: these show wherever downloads do.
+    private(set) var asked: [String: Request] = [:]
+    /// All that is coming in, together. It changes only when a whole percent does, or what is coming in.
+    private(set) var overall: Overall?
+    /// Draws the bar on the Dock icon, or takes it away; tests keep theirs off it.
+    @ObservationIgnored var showInDock: @MainActor (Double?) -> Void = { DockPicture.shared.download($0) }
     /// Held while an image is coming in or being checked, so that the Mac does not fall asleep in the middle of it.
     /// Whatever the setting for machines says: the person asked for this file.
     @ObservationIgnored private(set) var awake: NSObjectProtocol?
@@ -48,6 +57,52 @@ final class Downloads {
         case .fetching, .checking: true
         case .finding, .offered, .failed: false
         }
+    }
+
+    /// A download the person asked for.
+    struct Request: Equatable {
+        let installer: Installer
+        var name: String?
+        var gigabytes: Int?
+        /// The image and size that were offered.
+        let file: String
+        let bytes: Int64?
+    }
+
+    /// A download as All Machines shows it.
+    struct Card: Identifiable, Equatable {
+        let installer: Installer
+        let state: State
+        var id: String { installer.id }
+    }
+
+    /// The downloads under way or gone wrong, in the order of their names.
+    var cards: [Card] {
+        asked.values.compactMap { request in
+            switch states[request.installer.id] {
+            case nil, .offered: nil
+            case let state?: Card(installer: request.installer, state: state)
+            }
+        }.sorted { $0.id < $1.id }
+    }
+
+    private func summarize() {
+        let coming = states.filter { Self.isTransfer($0.value) }
+        var (done, total) = (Int64(0), Int64(0))
+        for (id, state) in coming {
+            if case .fetching(let progress) = state, let size = progress.total {
+                (done, total) = (done + min(progress.done, size), total + size)
+            } else if state == .checking, let size = asked[id]?.bytes {
+                (done, total) = (done + size, total + size)
+            }
+        }
+        let now = coming.isEmpty ? nil : Overall(
+            names: coming.keys.sorted().map { asked[$0]?.installer.shortName ?? $0 },
+            percent: total > 0 ? Int(Double(done) / Double(total) * 100) : nil,
+            checking: coming.values.allSatisfy { $0 == .checking })
+        guard now != overall else { return }
+        overall = now
+        showInDock(now.map { Double($0.percent ?? 0) / 100 })
     }
 
     private func stayAwake(_ wanted: Bool) {
@@ -86,15 +141,24 @@ final class Downloads {
     /// Set for pictures of the app: nothing is looked for or fetched.
     @ObservationIgnored var stillLife = false
 
-    /// Show `installer` as `state`, for a picture of the app.
-    func pose(_ installer: Installer, _ state: State?) {
+    /// Show `installer` as `state`, for a picture of the app. `begun` says a failure is of a download, not of the
+    /// looking up.
+    func pose(_ installer: Installer, _ state: State?, begun: Bool = false) {
         stillLife = true
+        var size: Int64?
+        if case .fetching(let progress) = state { size = progress.total }
+        if state.map(Self.isTransfer) == true || (begun && state != nil) {
+            asked[installer.id] = Request(installer: installer, file: "", bytes: size ?? asked[installer.id]?.bytes)
+        } else {
+            asked[installer.id] = nil
+        }
         states[installer.id] = state
     }
 
     /// Find the newest image and how large it is. Nothing of the image is fetched.
     func find(_ installer: Installer, into library: Library) {
         guard tasks[installer.id] == nil, !stillLife else { return }
+        asked[installer.id] = nil
         run(installer, .finding) { [self] in
             let found = try await offer(installer, with: library.macBinary, into: library.installers)
             measure(library)
@@ -108,16 +172,47 @@ final class Downloads {
         // The room may have gone since it was offered; the offer then says so.
         measure(library)
         guard shortfall(of: offer, for: installer) == nil else { return }
-        run(installer, offer.kept ? .checking : .fetching(DownloadProgress(total: offer.bytes))) { [self] in
-            let file = try await fetch(offer, of: installer, into: library.installers)
-            states[installer.id] = nil
-            let size = gigabytes ?? max(Settings.newDisk, 64)
-            guard let id = library.create(
-                name: name ?? library.unusedName(installer.shortName), system: installer.system, gigabytes: size, installer: file),
-                let machine = library.machines.first(where: { $0.id == id }) else { return }
-            // Show the new machine, unless the user has since gone to look at something else.
-            if library.page == .installers { library.page = .machine(id) }
-            _ = library.launch(library, machine)
+        asked[installer.id] = Request(installer: installer, name: name, gigabytes: gigabytes, file: offer.file,
+                                      bytes: offer.bytes)
+        run(installer, Self.first(of: offer)) { [self] in
+            try await bring(offer, of: installer, into: library)
+        }
+    }
+
+    private static func first(of offer: Offer) -> State {
+        offer.kept ? .checking : .fetching(DownloadProgress(total: offer.bytes))
+    }
+
+    /// Fetch and check the image that was asked for, and make its machine.
+    private func bring(_ offer: Offer, of installer: Installer, into library: Library) async throws {
+        let file = try await fetch(offer, of: installer, into: library.installers)
+        let request = asked.removeValue(forKey: installer.id)
+        states[installer.id] = nil
+        let size = request?.gigabytes ?? max(Settings.newDisk, 64)
+        guard let id = library.create(
+            name: request?.name ?? library.unusedName(installer.shortName), system: installer.system, gigabytes: size,
+            installer: file),
+            let machine = library.machines.first(where: { $0.id == id }) else { return }
+        // Show the new machine, unless the user has since gone to look at something else.
+        if library.page == .installers { library.page = .machine(id) }
+        _ = library.launch(library, machine)
+    }
+
+    /// Try a download that failed once more. The same image that was said yes to is fetched at once; if the server now
+    /// has another, or it no longer fits, it is offered again on Get an Installer for the person to look at.
+    func retry(_ installer: Installer, into library: Library) {
+        guard tasks[installer.id] == nil, !stillLife, let request = asked[installer.id] else { return }
+        run(installer, .finding) { [self] in
+            let found = try await offer(installer, with: library.macBinary, into: library.installers)
+            measure(library)
+            guard found.file == request.file, shortfall(of: found, for: installer) == nil else {
+                asked[installer.id] = nil
+                states[installer.id] = .offered(found)
+                library.page = .installers
+                return
+            }
+            states[installer.id] = Self.first(of: found)
+            try await bring(found, of: installer, into: library)
         }
     }
 
@@ -130,6 +225,7 @@ final class Downloads {
             } catch {
                 // Stopping the transfer surfaces as a URL error, not always as a cancellation.
                 if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+                    asked[installer.id] = nil
                     states[installer.id] = nil
                 } else {
                     states[installer.id] = .failed(Self.words(of: error))
@@ -195,6 +291,7 @@ final class Downloads {
         if let task = tasks[installer.id] {
             task.cancel()
         } else {
+            asked[installer.id] = nil
             states[installer.id] = nil
         }
     }

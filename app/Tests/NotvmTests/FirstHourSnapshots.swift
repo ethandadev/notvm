@@ -68,4 +68,31 @@ struct FirstHourSnapshots {
         }
         try await draw("installers-room", width: 640, height: 420, InstallersView().environment(library))
     }
+
+    @Test func downloadsEverywhere() async throws {
+        let (library, scratch) = try library()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        library.downloads.showInDock = { _ in }
+        library.downloads.pose(Installer.all[0], .fetching(
+            DownloadProgress(done: 260_000_000, total: 742_000_000, secondsLeft: 70)))
+        library.downloads.pose(Installer.all[1], .checking)
+        library.downloads.pose(Installer.all[2], .failed(
+            Downloads.words(of: URLError(.networkConnectionLost))), begun: true)
+        try await draw("overview-downloads", width: 640, height: 400, OverviewView().environment(library))
+        let overall = try #require(library.downloads.overall)
+        try await draw("sidebar-ring", width: 230, height: 90, List {
+            HStack {
+                Label("Get an Installer", systemImage: "arrow.down.circle")
+                Spacer(minLength: 4)
+                DownloadIndicator(overall: overall)
+            }
+        }.listStyle(.sidebar))
+        let dock = DockPictureView(frame: NSRect(x: 0, y: 0, width: 128, height: 128))
+        dock.progress = 0.35
+        let picture = try #require(dock.bitmapImageRepForCachingDisplay(in: dock.bounds))
+        dock.cacheDisplay(in: dock.bounds, to: picture)
+        try #require(picture.representation(using: .png, properties: [:])).write(to: URL(
+            fileURLWithPath: ProcessInfo.processInfo.environment["NOTVM_FIRSTHOUR_SNAPSHOTS"]!)
+            .appendingPathComponent("dock.png"))
+    }
 }

@@ -147,6 +147,25 @@
     "%@, already downloaded" : {
 
     },
+    "%@, checking the download" : {
+
+    },
+    "%@, downloading" : {
+
+    },
+    "%@, downloading %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, downloading %2$@"
+          }
+        }
+      }
+    },
+    "%@, looking up the download" : {
+
+    },
     "%lld" : {
 
     },
@@ -748,6 +767,9 @@
     "Could not discard the saved state: %@" : {
 
     },
+    "Could not download %@" : {
+
+    },
     "Could not export “%@”: %@" : {
       "localizations" : {
         "en" : {
@@ -933,6 +955,9 @@
     "Dismiss" : {
 
     },
+    "Dismiss %@" : {
+
+    },
     "Display" : {
 
     },
@@ -971,6 +996,29 @@
     },
     "Downloading %@" : {
 
+    },
+    "Downloading %@, %lld percent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Downloading %1$@, %2$lld percent"
+          }
+        }
+      }
+    },
+    "Downloading %lld installers" : {
+
+    },
+    "Downloading %lld installers, %lld percent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Downloading %1$lld installers, %2$lld percent"
+          }
+        }
+      }
     },
     "Downloading notvm %@…" : {
 
@@ -2399,6 +2447,9 @@
 
     },
     "Show" : {
+
+    },
+    "Show %@ in Get an Installer" : {
 
     },
     "Show %@’s Window" : {

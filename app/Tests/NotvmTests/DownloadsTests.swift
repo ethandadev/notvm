@@ -40,6 +40,13 @@ import os
 
 /// A distributor's server: a listing, a list of checksums and an image, on this Mac.
 private func server(_ files: [String: Data]) async throws -> (NWListener, URL, OSAllocatedUnfairLock<[String]>) {
+    try await server { files }
+}
+
+/// The same, with files that can change while it runs.
+private func server(
+    _ serving: @escaping @Sendable () -> [String: Data]
+) async throws -> (NWListener, URL, OSAllocatedUnfairLock<[String]>) {
     let listener = try NWListener(using: .tcp, on: .any)
     let asked = OSAllocatedUnfairLock(initialState: [String]())
     listener.newConnectionHandler = { connection in
@@ -48,7 +55,7 @@ private func server(_ files: [String: Data]) async throws -> (NWListener, URL, O
             let words = String(decoding: data ?? Data(), as: UTF8.self).split(separator: " ")
             guard words.count > 1 else { return connection.cancel() }
             asked.withLock { $0.append("\(words[0]) \(words[1])") }
-            let body = files[String(words[1])]
+            let body = serving()[String(words[1])]
             let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : "200 OK")\r\n"
                 + "Content-Length: \(body?.count ?? 0)\r\nConnection: close\r\n\r\n"
             let sent = words[0] == "HEAD" ? Data() : body ?? Data()
@@ -453,4 +460,68 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     library.downloads.download(test, into: library)
     try await settle(library.downloads)
     #expect(library.machines.count == 1)
+}
+
+@MainActor @Test func severalDownloadsAreOneFigureThatMovesByWholePercents() {
+    let downloads = Downloads()
+    var dock: [Double?] = []
+    downloads.showInDock = { dock.append($0) }
+    let (debian, ubuntu) = (Installer.all[0], Installer.all[1])
+    downloads.pose(debian, .fetching(DownloadProgress(done: 100, total: 1000)))
+    #expect(downloads.overall == Downloads.Overall(names: ["Debian"], percent: 10, checking: false))
+    #expect(downloads.overall?.words == "Downloading Debian, 10 percent")
+    downloads.pose(debian, .fetching(DownloadProgress(done: 109, total: 1000)))
+    #expect(dock == [0.1], "told of less than a whole percent")
+    downloads.pose(ubuntu, .fetching(DownloadProgress(done: 2900, total: 3000)))
+    #expect(downloads.overall?.percent == 75)
+    #expect(downloads.overall?.words == "Downloading 2 installers, 75 percent")
+    #expect(downloads.cards.map(\.id) == [debian.id, ubuntu.id])
+    // What is checked has come in whole.
+    downloads.pose(ubuntu, .checking)
+    #expect(downloads.overall?.percent == 77)
+    downloads.pose(debian, nil)
+    #expect(downloads.overall?.words == "Checking Ubuntu Server 24.04 LTS")
+    downloads.pose(ubuntu, nil)
+    #expect(downloads.overall == nil && downloads.cards.isEmpty)
+    #expect(dock.last == .some(nil))
+    // A look up is no download, and neither is its failure.
+    downloads.pose(debian, .finding)
+    downloads.pose(ubuntu, .failed("no"))
+    #expect(downloads.cards.isEmpty && downloads.overall == nil)
+    downloads.pose(ubuntu, .failed("no"), begun: true)
+    #expect(downloads.cards.map(\.id) == [ubuntu.id])
+    downloads.cancel(ubuntu)
+    #expect(downloads.cards.isEmpty)
+}
+
+@Test @MainActor func aDownloadThatFailedKeepsItsCardAndCanBeTriedAgain() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var files = try distribution()
+    let image = files.removeValue(forKey: "/iso/test-1.10.iso")!
+    // The image can be asked about but not fetched, until the server is put right.
+    let served = OSAllocatedUnfairLock(initialState: files)
+    let (listener, folder, _) = try await server { served.withLock { $0 } }
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.launch = { _, _ in true }
+    library.downloads.trusts = { _ in true }
+    library.downloads.showInDock = { _ in }
+    let test = installer(at: folder)
+    served.withLock { $0["/iso/test-1.10.iso"] = image }
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    served.withLock { $0["/iso/test-1.10.iso"] = nil }
+    library.downloads.download(test, into: library, name: "Kept Name", gigabytes: 16)
+    try await settle(library.downloads)
+    let card = try #require(library.downloads.cards.first)
+    guard case .failed = card.state else {
+        Issue.record("\(card.state)")
+        return
+    }
+    served.withLock { $0["/iso/test-1.10.iso"] = image }
+    library.downloads.retry(test, into: library)
+    try await settle(library.downloads)
+    #expect(library.machines.map(\.name) == ["Kept Name"])
+    #expect(library.downloads.cards.isEmpty)
 }

@@ -35,3 +35,24 @@ import Testing
         #expect(abs(frame.width / frame.height - size.width / size.height) < 0.01)
     }
 }
+
+@Test @MainActor func theDockIconCarriesABarOfHowFarADownloadHasCome() throws {
+    let view = DockPictureView(frame: NSRect(x: 0, y: 0, width: 128, height: 128))
+    let bar = DockPictureView.bar(in: view.bounds)
+    #expect(view.bounds.contains(bar))
+    // How white the icon is at a point of the bar, given as a share of its width.
+    func white(at share: Double) throws -> Double {
+        let picture = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: picture)
+        let scale = Double(picture.pixelsWide) / view.bounds.width
+        // The bitmap counts from the top, the view from the bottom.
+        let colour = try #require(picture.colorAt(x: Int((bar.minX + bar.width * share) * scale),
+                                                  y: Int((view.bounds.height - bar.midY) * scale)))
+        return colour.alphaComponent * colour.brightnessComponent
+    }
+    view.progress = 0.5
+    #expect(try white(at: 0.25) > 0.8)
+    #expect(try white(at: 0.75) < 0.3)
+    view.progress = 1
+    #expect(try white(at: 0.75) > 0.8)
+}
