@@ -21,6 +21,8 @@ final class Recordings {
         didSet { if active != oldValue { save() } }
     }
     @ObservationIgnored private let store: UserDefaults
+    /// The machines asked to stop filming that have not answered yet.
+    @ObservationIgnored fileprivate var stopping: Set<UUID> = []
     /// What an earlier run of the app left, until the machines have been asked whether they still run.
     @ObservationIgnored private var left: [UUID: Take]
     private static let key = "recordings"
@@ -113,12 +115,15 @@ extension Library {
         }
     }
 
-    /// Ask the machine to stop filming. One that says it was not is taken at its word, so that the button does not stay;
-    /// one that does not answer may still be filming, and keeps it.
+    /// Ask the machine to stop filming. One that answers anything but that it has finished is not filming either, so
+    /// that the button does not stay; one that does not answer may still be filming, and keeps it.
     func endRecording(of id: UUID, in chosen: Recordings? = nil,
                       ask: (String, String, Int32) async -> String?) async {
         let recordings = chosen ?? .shared
-        guard let take = recordings.active[id], let machine = machines.first(where: { $0.id == id }) else { return }
+        guard let take = recordings.active[id], let machine = machines.first(where: { $0.id == id }),
+              // Finishing takes a while, and a second request would be told that there is nothing to stop.
+              recordings.stopping.insert(id).inserted else { return }
+        defer { recordings.stopping.remove(id) }
         switch await ask(machine.disk, "record stop", 60_000) {
         case "ok":
             recordings.end(id)
@@ -126,9 +131,13 @@ extension Library {
         case nil:
             alert(String(localized: "“\(machine.name)” is not responding"),
                   String(localized: "Try again, or use Force Stop."))
-        default:
+        // As `end` in `record.rs` says it.
+        case "nothing is being recorded":
             recordings.end(id)
             Notices.shared.post(String(localized: "The recording had already ended."), symbol: "record.circle")
+        case let why?:
+            recordings.end(id)
+            alert(String(localized: "“\(machine.name)” could not do that"), Self.sentence(why))
         }
     }
 }

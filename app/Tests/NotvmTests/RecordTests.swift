@@ -63,8 +63,33 @@ private func status(_ pid: Int) throws -> Control.Status {
         return nil
     }
     #expect(recordings.active[machine.id] != nil)
-    await keep.library.endRecording(of: machine.id, in: recordings) { _, _, _ in "this machine is not being recorded" }
+    await keep.library.endRecording(of: machine.id, in: recordings) { _, _, _ in "nothing is being recorded" }
     #expect(recordings.active.isEmpty)
     #expect(asked == ["record stop"])
     #expect(Notices.shared.items.contains { $0.text == "The recording had already ended." })
+}
+
+@MainActor @Test func aFilmThatCouldNotBeFinishedSaysWhyAndASecondStopWaitsForTheFirst() async throws {
+    let suite = "notvm-takes-\(UUID().uuidString)"
+    let store = try #require(UserDefaults(suiteName: suite))
+    defer { store.removePersistentDomain(forName: suite) }
+    let keep = try Keep("film-failed")
+    let machine = Machine(name: "Film", system: .linux, disk: try keep.file("a.img").path)
+    try keep.add(machine)
+    let recordings = Recordings(store: store)
+    recordings.begin(machine.id, file: URL(fileURLWithPath: "/tmp/a.mp4"), pid: 100)
+    var asked = 0
+    await keep.library.endRecording(of: machine.id, in: recordings) { _, _, _ in
+        asked += 1
+        // Pressed again while the first is still waiting.
+        await keep.library.endRecording(of: machine.id, in: recordings) { _, _, _ in
+            asked += 1
+            return "nothing is being recorded"
+        }
+        #expect(recordings.active[machine.id] != nil)
+        return "the disk is full"
+    }
+    #expect(asked == 1)
+    #expect(recordings.active.isEmpty)
+    #expect(keep.library.problem == "The disk is full.")
 }
