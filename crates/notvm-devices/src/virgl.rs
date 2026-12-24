@@ -619,6 +619,12 @@ impl Virgl {
         // SAFETY: a name of the length given.
         let made = unsafe { (self.f.context_create)(id, name.len() as u32, name.as_ptr() as *const c_char) == 0 };
         clear_gl_errors();
+        // Making a context leaves it current without the library noting that: it goes on believing the one used last
+        // is, and that one's next commands would run in the new one. There the first drawing finds nothing to draw
+        // into, and the error ends the context for good: the guest's screen never changes again. Going to the
+        // library's own context makes the next one that is asked for be switched to.
+        // SAFETY: on the renderer's thread, between commands.
+        unsafe { (self.f.force_ctx_0)() };
         made
     }
 
@@ -947,6 +953,18 @@ mod tests {
         // capability sets). The library would blame the next command a context gets for whatever is pending and
         // then refuse every command of that context for good, which left the guest's screen black.
         assert!(gl.context_create(1, b"test"));
+
+        // The commands after a new context is made go to their own context. The library makes the new one current
+        // without noting it, so a submit of the context used last would otherwise draw in the new one, and the
+        // first drawing to hit the wrong framebuffer is an error that ends that context for good.
+        assert!(gl.submit(1, &mut [0]));
+        // SAFETY: only reads which context is current.
+        let own = unsafe { CGLGetCurrentContext() };
+        assert!(gl.context_create(2, b"newer"));
+        assert!(gl.submit(1, &mut [0]));
+        // SAFETY: as above.
+        assert_eq!(unsafe { CGLGetCurrentContext() }, own, "commands of one context ran in another's");
+        gl.context_destroy(2);
         // SAFETY: an invalid target, which only sets the error flag.
         unsafe { glBindTexture(0xffff, 0) };
         // A command buffer of one NOP (command 0, no arguments).
