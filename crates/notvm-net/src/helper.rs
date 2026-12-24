@@ -508,12 +508,16 @@ impl Helper {
             folder: false,
             made: Instant::now(),
         });
-        let running = self.served.asked.lock().unwrap().is_some_and(|at| at.elapsed() < GONE);
-        Ok(if running {
+        Ok(if self.answering() {
             format!("Sending {name} to the machine's Downloads")
         } else {
             format!("{name} is waiting: run the helper script in the machine")
         })
+    }
+
+    /// Whether the script in the guest has asked for work lately, and so will fetch what it is given.
+    pub fn answering(&self) -> bool {
+        self.served.asked.lock().unwrap().is_some_and(|at| at.elapsed() < GONE)
     }
 
     /// Answer every connection, as a test does that has no NAT to say which are the guest's.

@@ -291,7 +291,7 @@ mod tests {
         let source = include_str!("control.rs");
         let body =
             source.split("Some(match verb {").nth(1).unwrap().split("\n        _ => return None").next().unwrap();
-        let mut verbs = vec!["status".to_string(), "ports".to_string()];
+        let mut verbs = vec!["status".to_string(), "ports".to_string(), "helper".to_string()];
         for line in body.lines() {
             // An arm of the match starts its line with its words in quotes: `"stop" if … =>`, `"click" =>`.
             let Some(arm) = line.strip_prefix("        \"") else { continue };

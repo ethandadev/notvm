@@ -2126,6 +2126,7 @@ fn actions(
     let paused = machine.clone();
     let machine = machine.clone();
     let listed = nat.clone();
+    let helping = helper.clone();
     let perform = move |request| {
         let screen = || screen.as_ref().ok_or("this machine has no screen");
         let usb = || usb.as_ref().ok_or("this machine has no USB keyboard or pointer");
@@ -2276,6 +2277,7 @@ fn actions(
         perform: Box::new(perform),
         paused: Box::new(move || paused.paused()),
         ports: Box::new(move || listed.as_ref().map(Nat::forwards).unwrap_or_default()),
+        helper: Box::new(move || helping.as_ref().map(Helper::answering)),
     }
 }
 

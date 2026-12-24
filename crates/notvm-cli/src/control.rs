@@ -170,13 +170,16 @@ pub struct Actions {
     pub paused: Box<dyn Fn() -> bool + Send + Sync>,
     /// The ports forwarded in so far, as (port on the Mac's loopback, port in the guest).
     pub ports: Box<dyn Fn() -> Vec<(u16, u16)> + Send + Sync>,
+    /// Whether the script of `--helper` in the guest is asking for work; None for a machine without the helper.
+    pub helper: Box<dyn Fn() -> Option<bool> + Send + Sync>,
 }
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 30] = [
+pub const VERBS: [&str; 31] = [
     "status",
     "ports",
+    "helper",
     "shutdown",
     "stop",
     "pause",
@@ -431,6 +434,14 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
     if line == "ports" {
         return writeln!(out, "{}", ports_line(&(actions.ports)()));
     }
+    if line == "helper" {
+        let state = match (actions.helper)() {
+            Some(true) => "answering",
+            Some(false) => "quiet",
+            None => "off",
+        };
+        return writeln!(out, "helper {state}");
+    }
     let request = parse(line);
     match &request {
         // The app asks for the picture every other second while it shows it, which would push all else out of the log.
@@ -523,6 +534,7 @@ pub fn list() -> ! {
 
 const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|suspend
        notvm ctl <disk> ports                                (the ports forwarded to the guest, one to a line)
+       notvm ctl <disk> helper                               (whether the helper script in the guest is running)
        notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
        notvm ctl <disk> attach|detach <image>                (a USB drive, while it runs)
        notvm ctl <disk> usb-stick [--writable] <file or folder>... | usb-stick eject
@@ -585,7 +597,7 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
         }
         _ => words.join(" "),
     };
-    let known = line == "status" || line == "ports" || parse(&line).is_some();
+    let known = matches!(line.as_str(), "status" | "ports" | "helper") || parse(&line).is_some();
     (known && !line.contains('\n') && (line.len() as u64) < LONGEST).then_some(line)
 }
 
@@ -608,7 +620,7 @@ pub fn command(args: &[String]) -> ! {
         }
         Ok(answer) => {
             println!("{answer}");
-            let done = answer == "ok" || answer.starts_with("running ") || answer.starts_with("paused ");
+            let done = answer == "ok" || ["running ", "paused ", "helper "].iter().any(|a| answer.starts_with(a));
             std::process::exit(if done { 0 } else { 1 });
         }
         Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
@@ -778,11 +790,13 @@ mod tests {
             }),
             paused: Box::new(move || paused.lock().unwrap().contains(&Request::Pause)),
             ports: Box::new(|| vec![(2222, 22), (8080, 80)]),
+            helper: Box::new(|| Some(false)),
         };
         listen(&disk, actions, true).unwrap();
         let socket = socket_of(&disk).unwrap();
         assert!(ask(&socket, "status").unwrap().starts_with(&format!("running {} ", std::process::id())));
         assert_eq!(ask(&socket, "ports").unwrap(), "ports 2222:22 8080:80");
+        assert_eq!(ask(&socket, "helper").unwrap(), "helper quiet");
         assert_eq!(ask(&socket, "shutdown").unwrap(), "ok");
         assert_eq!(ask(&socket, "resize 800x600").unwrap(), "ok");
         assert!(ask(&socket, "resize 801x600").unwrap().contains("cannot"));

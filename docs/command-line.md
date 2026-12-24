@@ -1090,6 +1090,7 @@ notvm ssh Debian                       # a machine of the app
 notvm ssh lab@disk.img -- -i ~/key     # the user, and an ssh argument
 notvm ssh Debian -- uptime             # one command
 notvm ctl disk.img ports               # the forwarded ports: 127.0.0.1:2222 -> guest port 22
+notvm ctl disk.img helper              # helper answering, quiet or off: whether files sent now are fetched
 ```
 
 The port is the first forward to guest port 22 (`--forward 2222:22`, or the app's Set Up SSH). If the machine has none,
