@@ -1385,6 +1385,9 @@ final class Library {
         kept.lastStarted = now.lastStarted
         kept.pinned = now.pinned
         kept.tags = now.tags
+        kept.accent = now.accent
+        kept.glyph = now.glyph
+        kept.sshUser = now.sshUser
         return kept
     }
 

@@ -14,6 +14,9 @@ import Testing
     now.tags = ["work"]
     now.macSuspend = MacSuspend(idleMinutes: 30, batteryBelow: nil)
     now.name = "renamed"
+    now.accent = "teal"
+    now.glyph = "flask"
+    now.sshUser = "ada"
 
     let kept = Library.keepingLaunchedHardware(started, now: now)
     #expect(kept.cpus == started.cpus)
@@ -22,4 +25,7 @@ import Testing
     #expect(kept.tags == ["work"])
     #expect(kept.macSuspend == now.macSuspend)
     #expect(kept.name == "renamed")
+    #expect(kept.accent == "teal")
+    #expect(kept.glyph == "flask")
+    #expect(kept.sshUser == "ada")
 }
