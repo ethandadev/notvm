@@ -108,3 +108,19 @@ import Testing
     #expect(MachineTab.remembered(for: id, in: store) == .snapshots)
     #expect(store.string(forKey: "machineTab") == MachineTab.snapshots.rawValue)
 }
+
+@Test func aBannerOffersItsFixAndNeverOneThatWouldTurnAMachineOff() {
+    func fix(_ kind: Health.Kind, running: Bool = false, suspended: Bool = false, busy: Bool = false) -> Health.Fix? {
+        Health.fix(kind, running: running, suspended: suspended, busy: busy)
+    }
+    #expect(fix(.diskFull) == Health.Fix(title: "Make Bigger…", refused: nil))
+    #expect(fix(.snapshotOld) == Health.Fix(title: "Take Snapshot", refused: nil))
+    #expect(fix(.diskFull, running: true)?.refused == "Shut the machine down first.")
+    #expect(fix(.snapshotOld, running: true)?.refused == "Shut the machine down first.")
+    #expect(fix(.snapshotOld, busy: true)?.refused == "Wait until the machine’s disk is free.")
+    // A suspended machine's disk can be snapshotted, not grown.
+    #expect(fix(.snapshotOld, suspended: true)?.refused == nil)
+    #expect(fix(.diskFull, suspended: true)?.refused != nil)
+    #expect(fix(.macDiskLow) == nil)
+    #expect(fix(.diskMissing) == nil)
+}

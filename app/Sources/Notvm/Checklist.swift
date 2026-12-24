@@ -214,6 +214,33 @@ enum Health {
         return found
     }
 
+    /// What a banner's own button does about it.
+    struct Fix: Equatable {
+        let title: String
+        /// Why it cannot be done as the machine is now, which the button's help says. Nil when it can.
+        var refused: String?
+    }
+
+    /// The button of a banner, where there is something to do from here. Nothing here ever turns a machine off.
+    static func fix(_ kind: Kind, running: Bool, suspended: Bool, busy: Bool) -> Fix? {
+        let title: String
+        switch kind {
+        case .diskFull: title = String(localized: "Make Bigger…")
+        case .snapshotOld: title = String(localized: "Take Snapshot")
+        case .macDiskLow, .diskMissing: return nil
+        }
+        let refused: String? = if running {
+            String(localized: "Shut the machine down first.")
+        } else if busy {
+            String(localized: "Wait until the machine’s disk is free.")
+        } else if suspended, kind == .diskFull {
+            String(localized: "Resume the machine and shut it down first, or discard its saved state.")
+        } else {
+            nil
+        }
+        return Fix(title: title, refused: refused)
+    }
+
     /// The days since `date`, as the banner says it.
     static func days(since date: Date, now: Date) -> Int {
         max(0, Int(now.timeIntervalSince(date) / 86_400))
@@ -254,15 +281,20 @@ struct HealthStrip: View {
     @Environment(Library.self) private var library
     @Environment(\.accessibilityReduceMotion) private var still
     let machine: Machine
+    /// Take the page to where the disk is made bigger.
+    var makeBigger: () -> Void = {}
+    /// What is already known, for a picture of the app; otherwise it is measured.
+    var posed: Health.Facts?
     @State private var facts = Health.Facts()
     @State private var gone: Set<String> = []
 
     var body: some View {
+        let facts = posed ?? self.facts
         let shown = Health.problems(facts).filter { !gone.contains($0.rawValue) }
         let failure = library.scheduledFailures[machine.id]
         VStack(spacing: 6) {
             ForEach(shown) { kind in
-                banner(symbol(kind), color(kind), message(kind)) {
+                banner(symbol(kind), color(kind), message(kind, facts), fix: fix(kind)) {
                     Health.dismiss(kind, of: machine.id)
                     gone.insert(kind.rawValue)
                 }
@@ -302,14 +334,37 @@ struct HealthStrip: View {
 
     private func color(_ kind: Health.Kind) -> Color { kind == .snapshotOld ? .secondary : .orange }
 
+    /// The button of a banner and what pressing it does.
+    private func fix(_ kind: Health.Kind) -> (Health.Fix, () -> Void)? {
+        guard let fix = Health.fix(kind, running: library.running.contains(machine.id),
+                                   suspended: library.isSuspended(machine),
+                                   busy: library.busy.contains(machine.id)) else { return nil }
+        return (fix, {
+            if kind == .diskFull {
+                makeBigger()
+            } else {
+                Task { await library.takeSnapshotAnnounced(of: machine) }
+            }
+        })
+    }
+
     private func banner(
-        _ symbol: String, _ color: Color, _ text: LocalizedStringKey, dismiss: @escaping () -> Void
+        _ symbol: String, _ color: Color, _ text: LocalizedStringKey, fix: (Health.Fix, () -> Void)? = nil,
+        dismiss: @escaping () -> Void
     ) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
                 .foregroundStyle(color)
                 .accessibilityHidden(true)
             Text(text).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+            if let (fix, perform) = fix {
+                Button(fix.title, action: perform)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(fix.refused != nil)
+                    .help(fix.refused ?? "")
+                    .accessibilityHint(fix.refused ?? "")
+            }
             Button {
                 dismiss()
             } label: {
@@ -326,12 +381,12 @@ struct HealthStrip: View {
         .transition(.rise)
     }
 
-    private func message(_ kind: Health.Kind) -> LocalizedStringKey {
+    private func message(_ kind: Health.Kind, _ facts: Health.Facts) -> LocalizedStringKey {
         switch kind {
         case .macDiskLow:
             "This Mac has only \(DiskSpace.format(facts.macFree ?? 0)) free. A machine’s disk grows as it is used, so it could run out of room."
         case .diskFull:
-            "The machine’s disk is almost full: \(DiskSpace.format(facts.diskUsed ?? 0)) of \(DiskSpace.capacity(facts.diskSize ?? 0)). You can make it bigger on the General tab."
+            "The machine’s disk is almost full: \(DiskSpace.capacity(facts.diskUsed ?? 0)) of \(DiskSpace.capacity(facts.diskSize ?? 0))."
         case .diskMissing:
             "The disk file is missing. Move it back, or remove this machine."
         case .snapshotOld:

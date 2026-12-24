@@ -27,6 +27,15 @@ func showPictures() async throws {
         .listStyle(.sidebar)
         .environment(keep.library)
     }
+
+    var facts = Health.Facts()
+    (facts.macFree, facts.diskUsed, facts.diskSize) = (6 << 30, 60 << 30, 64 << 30)
+    facts.newestSnapshot = Date.now.addingTimeInterval(-45 * 86_400)
+    try await pictures.draw("banners", 700, 150) { HealthStrip(machine: machine, posed: facts).environment(keep.library) }
+    keep.library.pose(machine.id, .init(running: true))
+    try await pictures.draw("banners-running", 700, 150) {
+        HealthStrip(machine: machine, posed: facts).environment(keep.library)
+    }
 }
 
 /// Draws views in a window that is never shown, and writes each as a picture in both appearances.

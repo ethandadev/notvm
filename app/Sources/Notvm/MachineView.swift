@@ -62,6 +62,8 @@ struct MachineView: View {
     @State private var copiedPath = false
     @State private var newTag = ""
     @State private var pageHeight: CGFloat = 0
+    /// Set to bring the disk's part of the General tab into view, from a banner that offers to make it bigger.
+    @State private var showingDisk = false
     /// Where the keyboard starts on the page: on the page itself, so that no field is given it, with its text selected.
     /// A click on the Name field still gives it focus.
     private enum Focus { case page }
@@ -89,6 +91,7 @@ struct MachineView: View {
     private let memory = Int(ProcessInfo.processInfo.physicalMemory >> 30)
 
     private var tabs: [MachineTab] { MachineTab.tabs(for: machine) }
+    private static let diskRow = "disk"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -96,52 +99,61 @@ struct MachineView: View {
             SlidingPicker(values: tabs, selection: $tab) { $0.title }
                 .padding(.horizontal, 20)
             InstalledBanner(machine: machine).id(machine.id)
-            HealthStrip(machine: machine)
+            HealthStrip(machine: machine, makeBigger: { (tab, showingDisk) = (.general, true) })
             // Where the settings are cut off as they scroll under the tabs.
             Divider().padding(.top, 4)
-            Form {
-                if running && tab != .console && tab != .snapshots {
-                    Label("The machine is running. Changes apply at its next start.", systemImage: "info.circle")
-                        .foregroundStyle(.secondary)
+            ScrollViewReader { scroll in
+                Form {
+                    if running && tab != .console && tab != .snapshots {
+                        Label("The machine is running. Changes apply at its next start.", systemImage: "info.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                    if frozen && (tab == .general || tab == .hardware || tab == .display || tab == .advanced) {
+                        Label("This machine is suspended. To change its hardware or disk, first resume it and shut it "
+                              + "down, or discard its saved state.", systemImage: "moon.zzz")
+                            .foregroundStyle(.secondary)
+                    }
+                    switch tabs.contains(tab) ? tab : .general {
+                    case .general:
+                        general
+                    case .hardware:
+                        hardwareTab
+                    case .display:
+                        displayTab
+                    case .snapshots:
+                        SnapshotsView(machine: machine)
+                    case .console:
+                        consoleTab
+                    case .advanced:
+                        developerSection
+                            .disabled(frozen)
+                    }
                 }
-                if frozen && (tab == .general || tab == .hardware || tab == .display || tab == .advanced) {
-                    Label("This machine is suspended. To change its hardware or disk, first resume it and shut it "
-                          + "down, or discard its saved state.", systemImage: "moon.zzz")
-                        .foregroundStyle(.secondary)
+                .formStyle(.grouped)
+                .focusable(pageLeft != tab)
+                .focusEffectDisabled()
+                .focused($focus, equals: .page)
+                .defaultFocus($focus, .page)
+                .onChange(of: focus) { old, new in
+                    if new == .page {
+                        pageHeld = tab
+                    } else if old == .page, pageHeld == tab {
+                        pageLeft = tab
+                    }
                 }
-                switch tabs.contains(tab) ? tab : .general {
-                case .general:
-                    general
-                case .hardware:
-                    hardwareTab
-                case .display:
-                    displayTab
-                case .snapshots:
-                    SnapshotsView(machine: machine)
-                case .console:
-                    consoleTab
-                case .advanced:
-                    developerSection
-                        .disabled(frozen)
+                // Coming back to a tab starts the keyboard on its page again.
+                .onChange(of: tab) { pageLeft = nil }
+                // Each section is a view of its own, so that one rises in as the other leaves.
+                .id(tab)
+                .transition(.rise)
+                .task(id: showingDisk) {
+                    guard showingDisk else { return }
+                    // Once the tab has come in.
+                    try? await Task.sleep(for: .milliseconds(350))
+                    scroll.scrollTo(Self.diskRow, anchor: .center)
+                    showingDisk = false
                 }
             }
-            .formStyle(.grouped)
-            .focusable(pageLeft != tab)
-            .focusEffectDisabled()
-            .focused($focus, equals: .page)
-            .defaultFocus($focus, .page)
-            .onChange(of: focus) { old, new in
-                if new == .page {
-                    pageHeld = tab
-                } else if old == .page, pageHeld == tab {
-                    pageLeft = tab
-                }
-            }
-            // Coming back to a tab starts the keyboard on its page again.
-            .onChange(of: tab) { pageLeft = nil }
-            // Each section is a view of its own, so that one rises in as the other leaves.
-            .id(tab)
-            .transition(.rise)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
         .modifier(MachinePageDrop(machine: machine))
@@ -234,6 +246,7 @@ struct MachineView: View {
             }
             if let space = DiskSpace(machine.disk) {
                 LabeledContent("Space", value: space.label)
+                    .id(Self.diskRow)
                 if !running, !suspended {
                     let size = biggerDisk == 0 ? Int(space.size >> 30) : biggerDisk
                     ValueStepper(title: "Make the disk bigger", shown: "\(size) GB",
