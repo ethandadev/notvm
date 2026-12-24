@@ -1357,6 +1357,9 @@
     "Identity" : {
 
     },
+    "If it has, eject the installer." : {
+
+    },
     "If it keeps happening, turn on Debug log on the machine’s Advanced tab and make it happen again first." : {
 
     },
@@ -2004,6 +2007,9 @@
 
     },
     "Optional. Forwards a port of this Mac to the machine, so that you can sign in from Terminal." : {
+
+    },
+    "Or drop an installer of your own on the window." : {
 
     },
     "Orange" : {
@@ -3161,6 +3167,9 @@
 
     },
     "This frees %@. A machine that still has it as its installer will no longer find it. It can be downloaded again." : {
+
+    },
+    "This installer is already downloading. All Machines shows how far it has got." : {
 
     },
     "This installer is already downloading. Get an Installer shows how far it is." : {

@@ -155,3 +155,9 @@ extension Downloads.Offer {
     try Data([0x51, 0x46, 0x49, 0xfb, 0, 0, 0, 3]).write(to: file)
     #expect(ReadyPage.fileWords(file) == "Starts with a copy of the disk in “\(file.lastPathComponent)”.")
 }
+
+@Test @MainActor func theLineUnderADownloadUnderWayDoesNotAskForItToBeMade() {
+    #expect(ReadyPage.laterWords(.coming).hasPrefix("This installer is already downloading."))
+    #expect(!ReadyPage.laterWords(.looking).contains("Make it now"))
+    #expect(ReadyPage.laterWords(.form).hasPrefix("Make it now"))
+}

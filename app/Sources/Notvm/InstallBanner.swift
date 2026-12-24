@@ -16,6 +16,12 @@ enum InstallBanner {
             && machine.template != true && machine.disposable != true
     }
 
+    /// What it suggests, which no longer asks for a snapshot once there is one.
+    static func advice(snapshots: Bool) -> String {
+        snapshots ? String(localized: "If it has, eject the installer.")
+            : String(localized: "Take a first snapshot, then eject the installer.")
+    }
+
     /// Whether the page shows it: only while the machine is off, and with the installer still in.
     static func shows(_ state: State, _ machine: Machine, off: Bool) -> Bool {
         (state == .due || state == .shown) && off && machine.installer != nil
@@ -75,7 +81,8 @@ struct InstalledBanner: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Finished installing?").font(.headline)
-                Text("Take a first snapshot, then eject the installer.").font(.callout).foregroundStyle(.secondary)
+                Text(InstallBanner.advice(snapshots: !(library.snapshots[machine.id] ?? []).isEmpty))
+                    .font(.callout).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)

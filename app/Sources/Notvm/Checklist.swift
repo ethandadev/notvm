@@ -166,7 +166,7 @@ struct ChecklistSection: View {
         switch step {
         case .install:
             if !library.running.contains(machine.id) {
-                Button("Start") { library.start(machine) }
+                Button(library.isSuspended(machine) ? "Resume" : "Start") { library.start(machine) }
                     .disabled(library.busy.contains(machine.id))
             }
         case .ssh:

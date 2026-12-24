@@ -93,3 +93,8 @@ private func installing() -> Machine {
     try Data().write(to: URL(fileURLWithPath: Library.savedState(of: machine.disk)))
     #expect(keep.library.installerMayBeAtWork(machine))
 }
+
+@Test func aMachineWithASnapshotIsNotAskedForAFirstOne() {
+    #expect(InstallBanner.advice(snapshots: false) == "Take a first snapshot, then eject the installer.")
+    #expect(!InstallBanner.advice(snapshots: true).contains("snapshot"))
+}

@@ -313,6 +313,15 @@ struct ReadyPage: View {
     var installer: Installer?
     var readiness = OnboardingView.Readiness.form
     var changeDetails: () -> Void = {}
+    /// The line under a system notvm downloads, while there is no offer to show.
+    static func laterWords(_ readiness: OnboardingView.Readiness) -> String {
+        switch readiness {
+        case .coming: String(localized: "This installer is already downloading. All Machines shows how far it has got.")
+        case .looking: String(localized: "Or drop an installer of your own on the window.")
+        case .form, .offered: String(localized: "Make it now, or drop an installer on the window whenever you like.")
+        }
+    }
+
     /// What is said of the chosen file. Another program's disk is copied rather than installed from.
     static func fileWords(_ file: URL?) -> String {
         guard let file else { return String(localized: "Installs from an image file of your own.") }
@@ -374,7 +383,7 @@ struct ReadyPage: View {
                 .frame(maxWidth: 480)
                 .unblurs(delay: 0.33)
             } else {
-                Text("Make it now, or drop an installer on the window whenever you like.")
+                Text(Self.laterWords(readiness))
                     .font(.system(size: 14))
                     .foregroundStyle(Ink.muted(scheme))
                     .unblurs(delay: 0.33)

@@ -600,8 +600,11 @@ struct OnboardingView: View {
     }
 
     private func showDownload() {
+        onboarded = true
+        // It is on its way: nothing is left for a later New Machine to take up.
+        library.preferredInstaller = nil
         library.page = .overview
-        close()
+        dismiss()
     }
 
     /// The screen fills the welcome, and the New Machine form takes its place.
