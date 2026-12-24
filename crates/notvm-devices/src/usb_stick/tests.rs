@@ -103,6 +103,22 @@ fn limits_and_names_are_kept_to() {
 }
 
 #[test]
+fn a_file_that_cannot_be_read_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("unreadable");
+    let file = scratch.0.join("locked.txt");
+    fs::write(&file, "x").unwrap();
+    let contents = gather(std::slice::from_ref(&file), Limits::default()).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads it all the same, and then there is nothing to see.
+    if File::open(&file).is_err() {
+        let why = write(&contents, &scratch.0.join("stick.img"), Format::Fat32, "NOTVM", 0).unwrap_err();
+        assert!(why.to_string().contains("locked.txt"), "{why}");
+        assert!(!scratch.0.join("stick.img").exists());
+    }
+}
+
+#[test]
 fn a_big_file_needs_exfat() {
     let scratch = Scratch::new("big");
     let big = scratch.0.join("big.bin");
