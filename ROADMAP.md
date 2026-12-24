@@ -115,7 +115,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   `zstd` output, but every `qcow2` and VMDK image with zstd or a chain was built by hand, none made by QEMU, VMware or
   VirtualBox; of such files only Debian's compressed `qcow2` cloud image has been imported. Still not read:
   subclusters, an external data file, encryption, VHD, VHDX, VDI)
-- [x] Export a VM as a single file (Export… in the machine settings makes a `.notvm` file; drop it on the window to open it)
+- [x] Export a VM as a single file (Export… in the machine settings makes a `.notvm` file; drop it on the window to open it). It takes the disk, a second disk that notvm keeps, the hardware identity and the setup screen choices, not the saved state
 - [ ] Disk encryption (partly: `.nenc` disks, AES-256-XTS under a password, from the command line
   ([docs/encryption.md](docs/encryption.md)); not yet tried with a booted machine; the UEFI variables and TPM state
   stay in the clear, no suspend or fork, not in the app)

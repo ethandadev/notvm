@@ -12,20 +12,35 @@ extension Library {
         return true
     }
 
-    /// Ask where to save a machine as one file, and save it there. Afterwards the window says so, with a way to see it.
+    /// Ask where to save a machine as one file, and save it there, after saying what the file cannot hold. Afterwards
+    /// the window says so, with a way to see it.
     func exportWithPanel(_ machine: Machine) {
         guard !running.contains(machine.id), !busy.contains(machine.id) else { return }
+        let warnings = exportWarnings(for: machine)
+        if !warnings.isEmpty, Self.exportAlert(warnings).runModal() != .alertFirstButtonReturn { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(machine.name).notvm"
         panel.allowedContentTypes = [.init(filenameExtension: "notvm") ?? .data]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task {
-            await export(machine, to: url)
-            guard FileManager.default.fileExists(atPath: url.path) else { return }
-            Notices.shared.post(String(localized: "Exported “\(machine.name)”"), action: .init(
-                title: String(localized: "Show")
-            ) { NSWorkspace.shared.activateFileViewerSelecting([url]) })
-        }
+        Task { await exportAnnounced(machine, to: url) }
+    }
+
+    /// Export a machine, and say so only when the file is there.
+    func exportAnnounced(_ machine: Machine, to url: URL) async {
+        guard await export(machine, to: url) else { return }
+        Notices.shared.post(String(localized: "Exported “\(machine.name)”"), action: .init(
+            title: String(localized: "Show")
+        ) { NSWorkspace.shared.activateFileViewerSelecting([url]) })
+    }
+
+    /// The question before an export that leaves something behind.
+    static func exportAlert(_ warnings: [String]) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Not everything can be exported")
+        alert.informativeText = warnings.joined(separator: "\n\n")
+        alert.addButton(withTitle: String(localized: "Export Anyway"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        return alert
     }
 
     /// Take a snapshot, named `name` or by the date, and say so when there is one more.

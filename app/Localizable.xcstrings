@@ -31,6 +31,9 @@
     "%@ did not answer." : {
 
     },
+    "%@ holds a disk on top of another image, which notvm does not open." : {
+
+    },
     "%@ is a folder." : {
 
     },
@@ -698,6 +701,16 @@
     "Could not discard the saved state: %@" : {
 
     },
+    "Could not export “%@”: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Could not export “%1$@”: %2$@"
+          }
+        }
+      }
+    },
     "Could not get macOS from Apple. %@" : {
 
     },
@@ -994,6 +1007,9 @@
 
     },
     "Experiments" : {
+
+    },
+    "Export Anyway" : {
 
     },
     "Export the machine as a file" : {
@@ -1722,6 +1738,9 @@
 
     },
     "Not done" : {
+
+    },
+    "Not everything can be exported" : {
 
     },
     "Notes" : {
@@ -2703,6 +2722,9 @@
     "The download’s signature does not hold, so it was not installed. %@" : {
 
     },
+    "The file already there was not changed." : {
+
+    },
     "The folder is shared over the network, which this machine has none of." : {
 
     },
@@ -2786,10 +2808,22 @@
     "The report could not be zipped." : {
 
     },
+    "The saved state is not included. The machine will start as if its power had been cut." : {
+
+    },
     "The screen as it was last seen" : {
 
     },
     "The screen when the snapshot was taken" : {
+
+    },
+    "The second disk at %@ is not included." : {
+
+    },
+    "The second disk is in use by a running machine. Shut that machine down first." : {
+
+    },
+    "The second disk is kept on top of another image, which would be left behind. Make it a disk of its own with “notvm img convert” first." : {
 
     },
     "The update was not installed" : {
@@ -2805,6 +2839,9 @@
 
     },
     "There is no release of notvm to compare with." : {
+
+    },
+    "There is not enough room to export “%@”." : {
 
     },
     "There isn’t one" : {
@@ -2850,6 +2887,9 @@
 
     },
     "This is your Mac’s Wi-Fi. Running machines use the Mac’s connection and show it as wired Ethernet." : {
+
+    },
+    "This machine uses its own hardware names. The copy may see different hardware." : {
 
     },
     "This second disk is also used by %@." : {

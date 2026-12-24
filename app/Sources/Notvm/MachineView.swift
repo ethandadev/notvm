@@ -275,7 +275,7 @@ struct MachineView: View {
                     Task { await library.duplicateAnnounced(machine) }
                 }
                 .disabled(running || library.busy.contains(machine.id))
-                Button("Export…", systemImage: "square.and.arrow.up") { exportMachine() }
+                Button("Export…", systemImage: "square.and.arrow.up") { library.exportWithPanel(machine) }
                     .disabled(running || library.busy.contains(machine.id))
                     .help("Save the machine as one file, which notvm on another Mac can open")
             }
@@ -784,16 +784,6 @@ struct MachineView: View {
 
     private func reveal(_ file: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([file])
-    }
-
-    /// Ask where to save the machine, then save it there as one file.
-    private func exportMachine() {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(machine.name).notvm"
-        panel.allowedContentTypes = [.init(filenameExtension: "notvm") ?? .data]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let machine = machine
-        Task { await library.export(machine, to: url) }
     }
 
     /// A file or folder given to the machine. `removal` says what taking it away does, which never deletes it.

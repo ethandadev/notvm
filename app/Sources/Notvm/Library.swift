@@ -526,41 +526,129 @@ final class Library {
     /// The name of the settings inside an exported machine.
     nonisolated static let exportedSettings = "notvm-machine.json"
 
+    /// The second disk an export of `machine` takes with it: one the library keeps, as a file of its own, whose name
+    /// is free in the archive. One from elsewhere could be any size and on any drive.
+    private func exportedSecondDisk(of machine: Machine) -> URL? {
+        guard let second = machine.secondDisk, isInDisks(second) else { return nil }
+        let file = URL(fileURLWithPath: second)
+        let main = URL(fileURLWithPath: machine.disk).lastPathComponent
+        let taken = ([""] + Self.exportedBeside).map { main + $0 } + [Self.exportedSettings]
+        let name = file.lastPathComponent
+        guard Self.isPlainFile(file), !name.hasPrefix("."),
+              !taken.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { return nil }
+        return file
+    }
+
+    /// What an export of `machine` cannot take with it, each as the question before it says it. None, mostly.
+    func exportWarnings(for machine: Machine) -> [String] {
+        var warnings: [String] = []
+        if isSuspended(machine) {
+            warnings.append(String(localized:
+                "The saved state is not included. The machine will start as if its power had been cut."))
+        }
+        if let second = machine.secondDisk, exportedSecondDisk(of: machine) == nil {
+            let path = (second as NSString).abbreviatingWithTildeInPath
+            warnings.append(String(localized: "The second disk at \(path) is not included."))
+        }
+        // The serial numbers of a copy are its own, and typed names are not carried at all.
+        if machine.system != .macos,
+           machine.stealth == true || (machine.identity != nil && machine.identity != Identity()) {
+            warnings.append(String(localized: "This machine uses its own hardware names. The copy may see different hardware."))
+        }
+        return warnings
+    }
+
     /// Put everything a machine is into one file that notvm on another Mac can open: its disk, what is kept beside it
-    /// (UEFI variables, TPM, a Mac's model files) and its settings. Empty parts of the disk stay empty in the file.
-    func export(_ machine: Machine, to file: URL) async {
-        guard !running.contains(machine.id), activity[machine.id] == nil else { return }
+    /// (UEFI variables, TPM, hardware identity, setup screen choices, a Mac's model files), a second disk the library
+    /// keeps, and its settings. Empty parts of a disk stay empty in the file. True once the file is there; a try that
+    /// fails leaves whatever was at `file` as it was.
+    @discardableResult
+    func export(_ machine: Machine, to file: URL) async -> Bool {
+        guard !running.contains(machine.id), activity[machine.id] == nil else { return false }
         activity[machine.id] = String(localized: "Exporting…")
         defer { activity[machine.id] = nil }
         let disk = URL(fileURLWithPath: machine.disk)
-        if disk.pathExtension == "ndisk", machine.system != .macos,
-           let info = await tool(["img", "info", disk.path]), info.contains("on top of") {
-            problem = String(localized: "This disk is kept on top of another image, which would be left behind. Duplicate the machine with “notvm img convert” first.")
-            return
+        let second = exportedSecondDisk(of: machine)
+        if let second {
+            // A disk in use is changing as it is read.
+            if Self.inUse(second.path) {
+                problem = String(localized: "The second disk is in use by a running machine. Shut that machine down first.")
+                return false
+            }
+        }
+        for (part, refusal) in [
+            (disk, String(localized: "This disk is kept on top of another image, which would be left behind. Duplicate the machine with “notvm img convert” first.")),
+            (second, String(localized: "The second disk is kept on top of another image, which would be left behind. Make it a disk of its own with “notvm img convert” first.")),
+        ] where machine.system != .macos && part?.pathExtension.lowercased() == "ndisk" {
+            guard let part, let info = await tool(["img", "info", part.path]) else { return false }
+            if info.contains("on top of") {
+                problem = refusal
+                return false
+            }
         }
         var settings = machine
         settings.disk = disk.lastPathComponent
         // Files of this Mac's, which another has not got.
-        (settings.installer, settings.secondDisk, settings.share, settings.advanced.profile) = (nil, nil, nil, nil)
+        (settings.installer, settings.share, settings.advanced.profile) = (nil, nil, nil)
+        settings.secondDisk = second?.lastPathComponent
         let staging = FileManager.default.temporaryDirectory.appendingPathComponent("notvm-export-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: staging) }
+        // Made somewhere else and moved into place only when it is whole, on the same volume so that the move is one step.
+        var room: URL?
+        defer { if let room { try? FileManager.default.removeItem(at: room) } }
+        let made: URL
         do {
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
             try JSONEncoder().encode(settings).write(to: staging.appendingPathComponent(Self.exportedSettings))
+            let near = try FileManager.default.url(
+                for: .itemReplacementDirectory, in: .userDomainMask,
+                appropriateFor: file.deletingLastPathComponent(), create: true)
+            room = near
+            made = near.appendingPathComponent(file.lastPathComponent)
         } catch {
-            problem = error.localizedDescription
-            return
+            problem = String(localized: "Could not export “\(machine.name)”: \(error.localizedDescription)")
+            return false
         }
-        let folder = disk.deletingLastPathComponent()
-        let beside = ([".nvram", ".tpm"] + Self.macFiles).map { disk.lastPathComponent + $0 }
-            .filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
-        // "./" so that a name that starts with a dash is a file for tar, never an option of it.
-        let arguments = ["-c", "-f", file.path, "-C", staging.path, "./" + Self.exportedSettings, "-C", folder.path,
-                         "./" + disk.lastPathComponent] + beside.map { "./" + $0 }
-        if await run(URL(fileURLWithPath: "/usr/bin/tar"), arguments) == nil {
-            try? FileManager.default.removeItem(at: file)
+        func beside(_ disk: URL) -> [String] {
+            Self.exportedBeside.map { disk.lastPathComponent + $0 }.filter {
+                FileManager.default.fileExists(atPath: disk.deletingLastPathComponent().appendingPathComponent($0).path)
+            }
         }
+        // "./" so that a name that starts with a dash is a file for tar, never an option of it. -L so that a disk that
+        // is a link goes in as what it points at, which an import can open.
+        var arguments = ["-c", "-L", "-f", made.path, "-C", staging.path, "./" + Self.exportedSettings]
+        for part in [disk, second].compactMap({ $0 }) {
+            arguments += ["-C", part.deletingLastPathComponent().path, "./" + part.lastPathComponent]
+            arguments += beside(part).map { "./" + $0 }
+        }
+        let ran = await Self.execute(URL(fileURLWithPath: "/usr/bin/tar"), arguments)
+        guard let ran, ran.0 == 0 else {
+            problem = Self.exportFailure(machine.name, saying: ran?.2 ?? "tar", keeping: Self.exists(file))
+            return false
+        }
+        do {
+            if Self.exists(file) {
+                _ = try FileManager.default.replaceItemAt(file, withItemAt: made)
+            } else {
+                try FileManager.default.moveItem(at: made, to: file)
+            }
+        } catch {
+            problem = Self.exportFailure(machine.name, saying: error.localizedDescription, keeping: Self.exists(file))
+            return false
+        }
+        return true
     }
+
+    /// Why an export did not work, in words, and that an earlier one is still there when one is.
+    nonisolated static func exportFailure(_ name: String, saying complaint: String, keeping: Bool) -> String {
+        let full = complaint.contains("No space left") || complaint.contains("Disk quota exceeded")
+        let why = full ? String(localized: "There is not enough room to export “\(name)”.")
+            : String(localized: "Could not export “\(name)”: \(sentence(complaint))")
+        return keeping ? why + " " + String(localized: "The file already there was not changed.") : why
+    }
+
+    /// What is kept beside a disk that goes into an export with it, and is taken from one that is imported.
+    private nonisolated static let exportedBeside = [".nvram", ".tpm", ".identity", ".setup"] + macFiles
 
     /// A machine from a file that `export` made, with its files kept among the app's disks.
     func importMachine(from file: URL) async -> UUID? {
@@ -576,44 +664,84 @@ final class Library {
         guard await run(URL(fileURLWithPath: "/usr/bin/tar"), ["-x", "-f", file.path, "-C", staging.path]) != nil else {
             return nil
         }
+        let refused = String(localized: "\(file.lastPathComponent) is not a machine exported by notvm.")
+        // A bare name of a file in the archive, never a way to somewhere else.
+        func bare(_ name: String) -> Bool { !name.isEmpty && !name.contains("/") && !name.hasPrefix(".") }
         guard let data = try? Data(contentsOf: staging.appendingPathComponent(Self.exportedSettings)),
               let decoded = try? JSONDecoder().decode(Machine.self, from: data),
-              !decoded.disk.isEmpty, !decoded.disk.contains("/"), !decoded.disk.hasPrefix(".") else {
-            problem = String(localized: "\(file.lastPathComponent) is not a machine exported by notvm.")
+              bare(decoded.disk), decoded.secondDisk.map({ bare($0) && $0 != decoded.disk }) ?? true else {
+            problem = refused
             return nil
         }
         // What the archive holds is not to be trusted: not what it says the machine may open, and not what its files
-        // are. A link in place of the disk would have the machine write over whatever it points at.
-        let sidecars = [""] + [".nvram", ".tpm"] + Self.macFiles
-        for suffix in sidecars {
-            let from = staging.appendingPathComponent(decoded.disk + suffix)
-            // The disk has to be there; the rest only if there is something by its name.
-            guard Self.isPlainFile(from) || (!suffix.isEmpty && !Self.exists(from)) else {
-                problem = String(localized: "\(file.lastPathComponent) is not a machine exported by notvm.")
+        // are. A link in place of a disk would have the machine write over whatever it points at.
+        let parts = [decoded.disk, decoded.secondDisk].compactMap { $0 }
+        for name in parts {
+            for suffix in [""] + Self.exportedBeside {
+                let from = staging.appendingPathComponent(name + suffix)
+                // A disk has to be there; the rest only if there is something by its name.
+                guard Self.isPlainFile(from) || (!suffix.isEmpty && !Self.exists(from)) else {
+                    problem = refused
+                    return nil
+                }
+            }
+        }
+        if let name = decoded.secondDisk {
+            let second = staging.appendingPathComponent(name)
+            // The machine writes to it as a raw disk, which would destroy another program's image.
+            guard !Self.isForeign(second), !Self.isPacked(second) else {
+                problem = refused
+                return nil
+            }
+        }
+        // A disk on top of another image would have the machine read whatever file of this Mac's it names.
+        for name in parts where decoded.system != .macos && (name as NSString).pathExtension.lowercased() == "ndisk" {
+            guard let info = await tool(["img", "info", staging.appendingPathComponent(name).path]) else { return nil }
+            guard !info.contains("on top of") else {
+                problem = String(localized: "\(file.lastPathComponent) holds a disk on top of another image, which notvm does not open.")
                 return nil
             }
         }
         var machine = decoded.imported()
         machine.id = UUID()
-        let named = URL(fileURLWithPath: decoded.disk).pathExtension
-        let ending = Self.diskEndings.contains(named) ? named : "img"
-        let disk = disks.appendingPathComponent(machine.id.uuidString).appendingPathExtension(ending)
-        do {
-            for suffix in sidecars {
-                let from = staging.appendingPathComponent(decoded.disk + suffix)
-                if Self.isPlainFile(from) {
-                    try FileManager.default.moveItem(at: from, to: URL(fileURLWithPath: disk.path + suffix))
-                }
-            }
-        } catch {
-            problem = error.localizedDescription
-            return nil
-        }
-        machine.disk = disk.path
         let names = Set(machines.map(\.name))
         if names.contains(machine.name) {
             machine.name = (2...).lazy.map { "\(machine.name) \($0)" }.first { !names.contains($0) } ?? machine.name
         }
+        func ending(_ name: String) -> String {
+            let named = (name as NSString).pathExtension
+            return Self.diskEndings.contains(named) ? named : "img"
+        }
+        let disk = disks.appendingPathComponent(machine.id.uuidString).appendingPathExtension(ending(decoded.disk))
+        var moves = [(decoded.disk, disk)]
+        if let second = decoded.secondDisk {
+            let kept = freeDataDisk(for: machine.name, ending: ending(second))
+            moves.append((second, kept))
+            machine.secondDisk = kept.path
+        }
+        var made: [String] = []
+        do {
+            for (name, place) in moves {
+                for suffix in [""] + Self.exportedBeside {
+                    let from = staging.appendingPathComponent(name + suffix)
+                    guard Self.isPlainFile(from) else { continue }
+                    let to = place.path + suffix
+                    if suffix == ".setup" {
+                        // Written afresh from what is understood of it, never the archive's own bytes.
+                        guard machine.system != .macos, let choices = SetupChoices.cleaned(at: from) else { continue }
+                        try Data(choices.utf8).write(to: URL(fileURLWithPath: to), options: .withoutOverwriting)
+                    } else {
+                        try FileManager.default.moveItem(at: from, to: URL(fileURLWithPath: to))
+                    }
+                    made.append(to)
+                }
+            }
+        } catch {
+            for path in made { try? FileManager.default.removeItem(atPath: path) }
+            problem = error.localizedDescription
+            return nil
+        }
+        machine.disk = disk.path
         machines.append(machine)
         save()
         return machine.id

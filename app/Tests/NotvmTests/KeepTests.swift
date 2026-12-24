@@ -159,3 +159,135 @@ final class Keep {
     #expect(keep.inDisks == ["a-b data 2.ndisk", "a-b data.ndisk"])
     #expect(keep.listed(machine)?.secondDisk?.hasSuffix("/a-b data 2.ndisk") == true)
 }
+
+@MainActor @Test func anExportThatFailsLeavesTheOldFileAndSaysNothing() async throws {
+    let keep = try Keep("old")
+    let disk = try keep.file("a.img")
+    let machine = try keep.add(Machine(name: "Kept \(UUID().uuidString.prefix(6))", system: .linux, disk: disk.path))
+    let file = try keep.file("backup.notvm", "the old export")
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: disk.path)
+    await keep.library.exportAnnounced(machine, to: file)
+    #expect(keep.read(file.path) == "the old export")
+    #expect(keep.library.problem?.hasSuffix("The file already there was not changed.") == true)
+    #expect(!Notices.shared.items.contains { $0.text == "Exported “\(machine.name)”" })
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: disk.path)
+    keep.library.problem = nil
+    await keep.library.exportAnnounced(machine, to: file)
+    #expect(keep.library.problem == nil)
+    #expect(keep.read(file.path) != "the old export")
+    #expect(Notices.shared.items.contains { $0.text == "Exported “\(machine.name)”" })
+}
+
+@Test func aFullDiskIsSaidAndSoIsThatTheOldExportIsThere() {
+    let full = Library.exportFailure("A", saying: "tar: Write error: No space left on device", keeping: true)
+    #expect(full == "There is not enough room to export “A”. The file already there was not changed.")
+    #expect(Library.exportFailure("A", saying: "tar: boom", keeping: false) == "Could not export “A”: Tar: boom.")
+}
+
+@MainActor @Test func anExportAndImportCarryTheSecondDiskAndWhoTheMachineIs() async throws {
+    let keep = try Keep("trip")
+    try keep.fakeTool()
+    var machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img", "system").path)
+    machine.secondDisk = try keep.file("Debian data.ndisk", "data", in: keep.disks).path
+    machine.identity = Identity(model: "Dell XPS 15")
+    machine.stealth = true
+    try keep.file("a.img.identity", "00000000000000aa\n")
+    try keep.file("a.img.setup", "cpus = 1\nsecure-boot = true\nnic = \"usb\"\n")
+    try keep.add(machine)
+    let file = keep.folder.appendingPathComponent("debian.notvm")
+    #expect(await keep.library.export(machine, to: file))
+
+    let id = try #require(await keep.library.importMachine(from: file))
+    let copy = try #require(keep.library.machines.first { $0.id == id })
+    #expect(copy.disk.hasPrefix(keep.disks.path + "/"))
+    #expect(keep.read(copy.disk) == "system")
+    #expect(keep.read(copy.disk + ".identity") == "00000000000000aa\n")
+    #expect(keep.read(copy.disk + ".setup") == "cpus = 1\nsecure-boot = true\n")
+    let second = try #require(copy.secondDisk)
+    #expect(second != machine.secondDisk && second.hasPrefix(keep.disks.path + "/"))
+    #expect(keep.read(second) == "data")
+    // What it is started with is what the original was.
+    let arguments = copy.arguments(firmware: "f", capture: "c")
+    #expect(arguments.contains("--stealth") && arguments.contains(second))
+    #expect(copy.identity == Identity(model: "Dell XPS 15"))
+}
+
+/// An archive made by hand, as a hostile one is.
+@MainActor private func archive(_ keep: Keep, second: String, link: String? = nil) throws -> URL {
+    let staging = keep.folder.appendingPathComponent("staging-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+    var settings = Machine(name: "Odd", system: .linux, disk: "d.img")
+    settings.secondDisk = second
+    try JSONEncoder().encode(settings).write(to: staging.appendingPathComponent(Library.exportedSettings))
+    try keep.file("d.img", in: staging)
+    if let link {
+        try FileManager.default.createSymbolicLink(atPath: staging.appendingPathComponent(second).path,
+                                                   withDestinationPath: link)
+    } else if !second.contains("/") {
+        try keep.file(second, in: staging)
+    }
+    let file = keep.folder.appendingPathComponent("odd-\(UUID().uuidString).notvm")
+    let tar = Process()
+    tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+    tar.arguments = ["-c", "-f", file.path, "-C", staging.path, "."]
+    try tar.run()
+    tar.waitUntilExit()
+    return file
+}
+
+@MainActor @Test func anArchiveWithASecondDiskThatLeadsElsewhereIsRefused() async throws {
+    let keep = try Keep("hostile")
+    try keep.fakeTool()
+    let outside = try keep.file("outside", "precious")
+    for file in [
+        try archive(keep, second: "data.img", link: outside.path),
+        try archive(keep, second: "../outside"),
+        try archive(keep, second: outside.path),
+        try archive(keep, second: "backed.ndisk"),
+    ] {
+        keep.library.problem = nil
+        #expect(await keep.library.importMachine(from: file) == nil)
+        #expect(keep.library.problem != nil)
+    }
+    #expect(keep.library.machines.isEmpty)
+    #expect(keep.inDisks.isEmpty)
+    #expect(keep.read(outside.path) == "precious")
+}
+
+@MainActor @Test func anExportSaysWhatItCannotTake() async throws {
+    let keep = try Keep("warn")
+    try keep.fakeTool()
+    var machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path)
+    machine.secondDisk = try keep.file("Debian data.ndisk", in: keep.disks).path
+    try keep.add(machine)
+    #expect(keep.library.exportWarnings(for: machine).isEmpty)
+
+    machine.secondDisk = try keep.file("elsewhere.img").path
+    machine.identity = Identity(serial: "typed")
+    try keep.file("a.img.suspend")
+    #expect(keep.library.exportWarnings(for: machine) == [
+        "The saved state is not included. The machine will start as if its power had been cut.",
+        "The second disk at \((machine.secondDisk! as NSString).abbreviatingWithTildeInPath) is not included.",
+        "This machine uses its own hardware names. The copy may see different hardware.",
+    ])
+    // Nothing the warnings are about goes into the file.
+    let file = keep.folder.appendingPathComponent("warn.notvm")
+    #expect(await keep.library.export(machine, to: file))
+    let id = try #require(await keep.library.importMachine(from: file))
+    let copy = try #require(keep.library.machines.first { $0.id == id })
+    #expect(copy.secondDisk == nil && !keep.library.isSuspended(copy))
+}
+
+@Test func onlyWhatIsUnderstoodOfTheSetupChoicesIsKept() {
+    func kept(_ text: String) -> String? { SetupChoices.cleaned(text, cores: 4, memoryMB: 8192) }
+    #expect(kept("# a comment\ncpus = 900\nmem = 999999\ntpm = false\nboot-order = [\"usb\", \"disk\"]\n")
+            == "boot-order = [\"usb\", \"disk\"]\ncpus = 4\nmem = 8192\ntpm = false\n")
+    // A card named here would turn the network back on for a machine set to be offline.
+    #expect(kept("nic = \"intel\"\n") == nil)
+    #expect(kept("nic = \"none\"\n") == "nic = \"none\"\n")
+    #expect(kept("cpus = 2\nshare = /Users\n") == nil)
+    #expect(kept("boot-order = [\"usb\", \"usb\"]\n") == nil)
+    #expect(kept("cpus = -1\n") == nil)
+    #expect(kept("") == nil)
+}
