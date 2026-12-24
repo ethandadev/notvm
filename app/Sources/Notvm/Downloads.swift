@@ -138,6 +138,9 @@ final class Downloads {
         DownloadRoom.shortfall(bytes: offer.bytes, kept: offer.kept, macos: installer.system == .macos, free: macFree)
     }
 
+    /// Where a download says that it ended; tests give it their own.
+    @ObservationIgnored var notices = Notices.shared
+
     /// Set for pictures of the app: nothing is looked for or fetched.
     @ObservationIgnored var stillLife = false
 
@@ -174,7 +177,7 @@ final class Downloads {
         guard shortfall(of: offer, for: installer) == nil else { return }
         asked[installer.id] = Request(installer: installer, name: name, gigabytes: gigabytes, file: offer.file,
                                       bytes: offer.bytes)
-        run(installer, Self.first(of: offer)) { [self] in
+        run(installer, Self.first(of: offer), in: library) { [self] in
             try await bring(offer, of: installer, into: library)
         }
     }
@@ -194,15 +197,37 @@ final class Downloads {
             installer: file),
             let machine = library.machines.first(where: { $0.id == id }) else { return }
         // Show the new machine, unless the user has since gone to look at something else.
-        if library.page == .installers { library.page = .machine(id) }
-        _ = library.launch(library, machine)
+        if library.page == .installers || library.page == .overview { library.page = .machine(id) }
+        announce(ready: machine, started: library.launch(library, machine), in: library)
+    }
+
+    /// Say that a download became a machine, in the window and, to someone elsewhere, as a notification.
+    private func announce(ready machine: Machine, started: Bool, in library: Library) {
+        let words = started ? String(localized: "“\(machine.name)” is ready. Its installer is starting.")
+            : String(localized: "“\(machine.name)” is ready.")
+        notices.post(words, action: show(.machine(machine.id), in: library))
+        library.announceDownload(
+            title: machine.name,
+            body: started ? String(localized: "It is ready. Its installer is starting.")
+                : String(localized: "It is ready."),
+            id: machine.id.uuidString + ".download")
+    }
+
+    private func announce(failed installer: Installer, why: String, in library: Library) {
+        let words = String(localized: "Could not download \(installer.shortName)")
+        notices.post(words, symbol: "exclamationmark.triangle", action: show(.installers, in: library))
+        library.announceDownload(title: words, body: why, id: installer.id + ".download")
+    }
+
+    private func show(_ page: Page, in library: Library) -> Notice.Action {
+        Notice.Action(title: String(localized: "Show")) { [weak library] in library?.page = page }
     }
 
     /// Try a download that failed once more. The same image that was said yes to is fetched at once; if the server now
     /// has another, or it no longer fits, it is offered again on Get an Installer for the person to look at.
     func retry(_ installer: Installer, into library: Library) {
         guard tasks[installer.id] == nil, !stillLife, let request = asked[installer.id] else { return }
-        run(installer, .finding) { [self] in
+        run(installer, .finding, in: library) { [self] in
             let found = try await offer(installer, with: library.macBinary, into: library.installers)
             measure(library)
             guard found.file == request.file, shortfall(of: found, for: installer) == nil else {
@@ -216,7 +241,11 @@ final class Downloads {
         }
     }
 
-    private func run(_ installer: Installer, _ first: State, _ work: @escaping @MainActor () async throws -> Void) {
+    /// `library` is given for a download, whose failure is told of; a look up only shows it where it was asked.
+    private func run(
+        _ installer: Installer, _ first: State, in library: Library? = nil,
+        _ work: @escaping @MainActor () async throws -> Void
+    ) {
         states[installer.id] = first
         tasks[installer.id] = Task {
             defer { tasks[installer.id] = nil }
@@ -228,7 +257,9 @@ final class Downloads {
                     asked[installer.id] = nil
                     states[installer.id] = nil
                 } else {
-                    states[installer.id] = .failed(Self.words(of: error))
+                    let why = Self.words(of: error)
+                    states[installer.id] = .failed(why)
+                    if let library, asked[installer.id] != nil { announce(failed: installer, why: why, in: library) }
                 }
             }
         }

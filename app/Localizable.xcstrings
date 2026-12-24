@@ -1411,6 +1411,12 @@
     "It is not responding. Try again, or use Force Stop." : {
 
     },
+    "It is ready." : {
+
+    },
+    "It is ready. Its installer is starting." : {
+
+    },
     "It needs macOS %@ or newer, and this Mac has macOS %@." : {
       "localizations" : {
         "en" : {
@@ -1481,7 +1487,7 @@
     "Keep the latest" : {
 
     },
-    "Keeping the Mac awake lets a long job finish. A notification when a machine stops running, whether it shut down or ended, comes only while you are in another app. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts." : {
+    "Keeping the Mac awake lets a long job finish. A notification that a machine has stopped, or that a download has finished or failed, comes only while you are in another app. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts." : {
 
     },
     "Keeps the view at the newest message. Off, it stays where you scrolled to." : {
@@ -2830,7 +2836,7 @@
     "Teal" : {
 
     },
-    "Tell me when a machine stops running" : {
+    "Tell me when a machine stops or a download ends" : {
 
     },
     "Tell me when it finishes working" : {
@@ -3579,6 +3585,12 @@
 
     },
     "“%@” is not suspended. Use Start Machine instead." : {
+
+    },
+    "“%@” is ready." : {
+
+    },
+    "“%@” is ready. Its installer is starting." : {
 
     },
     "“%@” is running. Shut it down or suspend it first, then take the snapshot." : {

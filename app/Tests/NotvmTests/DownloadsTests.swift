@@ -119,7 +119,11 @@ private func blake2bInstaller(at folder: URL) -> Installer {
 
 @MainActor private func library(_ dir: URL) -> Library {
     setenv("NOTVM_LIBRARY", dir.path, 1)
-    return Library()
+    let library = Library()
+    library.downloads.notices = Notices()
+    library.downloads.showInDock = { _ in }
+    library.notify = { _, _, _ in }
+    return library
 }
 
 @Test @MainActor func nothingIsFetchedUntilTheSizeHasBeenOfferedAndAccepted() async throws {
@@ -524,4 +528,54 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     try await settle(library.downloads)
     #expect(library.machines.map(\.name) == ["Kept Name"])
     #expect(library.downloads.cards.isEmpty)
+}
+
+@Test(arguments: [true, false]) @MainActor func aDownloadSaysThatItEnded(away: Bool) async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var files = try distribution()
+    let image = files.removeValue(forKey: "/iso/test-1.10.iso")!
+    let served = OSAllocatedUnfairLock(initialState: files.merging(["/iso/test-1.10.iso": image]) { $1 })
+    let (listener, folder, _) = try await server { served.withLock { $0 } }
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.launch = { _, _ in true }
+    library.downloads.trusts = { _ in true }
+    library.appIsInFront = { !away }
+    var told: [String] = []
+    library.notify = { title, body, _ in told.append("\(title): \(body)") }
+    let notices = library.downloads.notices
+    let test = installer(at: folder)
+
+    // Cancelling says nothing, and neither does a look up that fails.
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    library.downloads.cancel(test)
+    served.withLock { $0 = [:] }
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    #expect(notices.items.isEmpty && told.isEmpty)
+
+    served.withLock { $0 = files.merging(["/iso/test-1.10.iso": image]) { $1 } }
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    served.withLock { $0["/iso/test-1.10.iso"] = nil }
+    library.page = .overview
+    library.downloads.download(test, into: library)
+    try await settle(library.downloads)
+    #expect(notices.items.map(\.text) == ["Could not download Test"])
+    #expect(told.count == (away ? 1 : 0))
+    notices.perform(try #require(notices.items.first))
+    #expect(library.page == .installers)
+
+    served.withLock { $0["/iso/test-1.10.iso"] = image }
+    library.page = .overview
+    library.downloads.retry(test, into: library)
+    try await settle(library.downloads)
+    let machine = try #require(library.machines.first)
+    // All Machines goes to the new machine, as Get an Installer does.
+    #expect(library.page == .machine(machine.id))
+    #expect(notices.items.map(\.text) == ["“Test” is ready. Its installer is starting."])
+    #expect(told.count == (away ? 2 : 0))
+    #expect(!away || told.last == "Test: It is ready. Its installer is starting.")
 }

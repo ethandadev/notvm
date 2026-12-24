@@ -1800,10 +1800,19 @@ final class Library {
     private var polling = false
     private var missed: [UUID: Int] = [:]
 
+    /// Whether a notification is wanted now: the person asked to be told, and is not looking at the app.
+    private var tells: Bool {
+        !appIsInFront() && UserDefaults.standard.object(forKey: Settings.notify) as? Bool ?? true
+    }
+
+    /// Tell the user a download has ended, under the same setting as a stopped machine.
+    func announceDownload(title: String, body: String, id: String) {
+        if tells { notify(title, body, id) }
+    }
+
     /// Tell the user a machine has stopped, if they asked to be told and are not looking at the app.
     private func announceStop(_ id: UUID) {
-        guard !appIsInFront(), UserDefaults.standard.object(forKey: Settings.notify) as? Bool ?? true,
-              let machine = machines.first(where: { $0.id == id }) else { return }
+        guard tells, let machine = machines.first(where: { $0.id == id }) else { return }
         // A machine that left a saved state was suspended, not stopped. Who suspended it on its own says so.
         if machine.disposable != true, FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)) { return }
         notify(machine.name, String(localized: "The machine has stopped."), id.uuidString)
