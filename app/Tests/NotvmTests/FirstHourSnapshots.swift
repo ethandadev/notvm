@@ -136,4 +136,12 @@ struct FirstHourSnapshots {
         try await draw("install-banner-narrow", width: 480, height: 130,
                        InstalledBanner(machine: machine).environment(library))
     }
+
+    @Test func theHelpersLines() async throws {
+        let (library, scratch) = try library()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let machine = Machine(name: "Debian", system: .linux, disk: scratch.appendingPathComponent("d.img").path)
+        try await draw("helper-lines", width: 520, height: 240,
+                       HelperCommands(machine: machine).font(.caption).padding().environment(library))
+    }
 }

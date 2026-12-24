@@ -719,6 +719,12 @@
     "Control" : {
 
     },
+    "Copied" : {
+
+    },
+    "Copy" : {
+
+    },
     "Copy All" : {
 
     },
@@ -1589,6 +1595,9 @@
     "Linux, in a terminal" : {
 
     },
+    "Linux, so it keeps working after a restart" : {
+
+    },
     "List" : {
 
     },
@@ -1958,6 +1967,9 @@
     "Open System Settings…" : {
 
     },
+    "Open a terminal in the machine first." : {
+
+    },
     "Open an Issue on GitHub" : {
 
     },
@@ -2300,6 +2312,9 @@
     "Resume Machine" : {
 
     },
+    "Resume the machine to have a line typed into it." : {
+
+    },
     "Resume the machine, then send the files again." : {
 
     },
@@ -2612,6 +2627,9 @@
     "Shut down the machine to take, restore or delete snapshots." : {
 
     },
+    "Shut the machine down and start it again first." : {
+
+    },
     "Shut the machine down first." : {
 
     },
@@ -2697,6 +2715,9 @@
 
     },
     "Start the machine and follow its installer. This ticks once its disk holds a system." : {
+
+    },
+    "Start the machine to have a line typed into it." : {
 
     },
     "Start the machine, then run the command the Console tab shows." : {
@@ -3229,6 +3250,9 @@
     "Type Clipboard into Machine" : {
 
     },
+    "Type It into the Machine" : {
+
+    },
     "Type into the serial console" : {
 
     },
@@ -3236,6 +3260,9 @@
 
     },
     "Type the clipboard into the machine" : {
+
+    },
+    "Typing a line leaves Return for you to press." : {
 
     },
     "USB device" : {
@@ -3416,6 +3443,9 @@
 
     },
     "Windows, in PowerShell" : {
+
+    },
+    "Windows, so it keeps working after a restart" : {
 
     },
     "Windows: in File Explorer, “Map network drive”. Linux: “dav://” in place of “http://” in the file manager. macOS: Finder, “Connect to Server”." : {

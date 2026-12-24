@@ -108,6 +108,8 @@ final class Library {
     @ObservationIgnored private var firstLook: Task<Void, Never>?
     /// Machines whose power was cut on purpose, which is not an error.
     @ObservationIgnored private var forced: Set<UUID> = []
+    /// Whether each machine this run of the app started was given the helper's server.
+    @ObservationIgnored private var startedWithHelper: [UUID: Bool] = [:]
     /// Raised when something on disk that the views show has changed.
     private(set) var stateRevision = 0
     private var inputs: [UUID: Pipe] = [:]
@@ -1301,6 +1303,14 @@ final class Library {
         return kept == machine ? nil : kept
     }
 
+    /// Whether the run now under way was started with what the clipboard and file helper needs, which a change to the
+    /// setting since does not alter. A machine started before this run of the app is asked about through its record.
+    func servesHelper(_ id: UUID) -> Bool {
+        if processes[id] != nil, let started = startedWithHelper[id] { return started }
+        let record = try? JSONDecoder().decode(Machine.self, from: Data(contentsOf: launched(id)))
+        return record?.helper == true
+    }
+
     /// Put back the hardware a suspended machine was started with, and start it, so that it carries on.
     func resumeAsSuspended(_ id: UUID) {
         keepLaunchedHardware(of: id)
@@ -1364,15 +1374,19 @@ final class Library {
 
     func sendControlAltDelete(_ id: UUID) { Task { _ = await ask("key ctrl+alt+delete", of: id) } }
 
-    /// Type what the Mac's clipboard holds into the machine.
-    func typeClipboard(into id: UUID) {
-        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
-        // As `notvm ctl` writes it: one line, with breaks and tabs spelled out.
-        let line = text.replacingOccurrences(of: "\\", with: "\\\\")
+    /// Text as `notvm ctl` writes what it types: one line, with breaks and tabs spelled out.
+    nonisolated static func typed(_ text: String) -> String {
+        text.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\n", with: "\\n")
             .replacingOccurrences(of: "\r", with: "\\n")
             .replacingOccurrences(of: "\t", with: "\\t")
+    }
+
+    /// Type what the Mac's clipboard holds into the machine.
+    func typeClipboard(into id: UUID) {
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        let line = Self.typed(text)
         guard line.utf8.count < 60_000 else {
             problem = String(localized: "The clipboard holds too much to type.")
             return
@@ -1647,6 +1661,7 @@ final class Library {
         // A resumed machine keeps the record of what it was first started with.
         if !isSuspended(machine) { try? JSONEncoder().encode(machine).write(to: launched(machine.id)) }
         forced.remove(machine.id)
+        startedWithHelper[machine.id] = machine.helper == true && machine.hasNetwork
         do {
             try process.run()
         } catch {

@@ -838,14 +838,7 @@ struct MachineView: View {
                 if machine.hidden {
                     Text("Start the machine, then run the command the Console tab shows.")
                 } else {
-                    if machine.system != .windows {
-                        Text("Linux, in a terminal")
-                        command("curl -s http://10.0.2.2:81/linux.sh | sh")
-                    }
-                    if machine.system != .linux {
-                        Text("Windows, in PowerShell")
-                        command("irm http://10.0.2.2:81/windows.ps1 | iex")
-                    }
+                    HelperCommands(machine: machine)
                 }
                 Text("Drop files on this machine’s page in notvm to send them. Put files in its “To Mac” folder to get them in Downloads.")
                     Text("While it is on, anything in the machine can read what you copy on this Mac and add files to Downloads.")
@@ -853,11 +846,6 @@ struct MachineView: View {
             }
             .font(.caption)
         }
-    }
-
-    /// A line to type in the machine.
-    private func command(_ line: String) -> some View {
-        Text(verbatim: line).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
     }
 
     /// Where the machine adds the printer. A hidden one is on a network of its own.
