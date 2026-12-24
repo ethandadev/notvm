@@ -67,6 +67,7 @@ enum Cheatsheet {
             Row(keys: ["Command", "S"], what: String(localized: "Take a snapshot of the machine")),
             Row(keys: ["Command", "D"], what: String(localized: "Duplicate the machine")),
             Row(keys: ["Command", "E"], what: String(localized: "Export the machine as a file")),
+            Row(keys: ["Shift", "Command", "C"], what: String(localized: "Copy a screenshot of the machine")),
             Row(keys: ["Shift", "Command", "S"], what: String(localized: "Save a screenshot of the machine")),
             Row(keys: ["Shift", "Command", "R"], what: String(localized: "Show the machine’s disk in Finder")),
             Row(keys: ["Shift", "Command", "W"], what: String(localized: "Show the machine’s window")),

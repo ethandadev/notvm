@@ -269,7 +269,7 @@ Little changes to the app, none needed for 1.0.0. Each keeps the rule that nothi
 - [ ] A "Take Snapshot" button beside the "last snapshot is N days old" hint (the hint is there; the button is not)
 - [ ] The low-space warning also before a snapshot, a copy or an install, naming the space needed (the warning now shows only on the machine's page)
 - [ ] Dropping an `.iso` on the Dock icon opens New Machine with it filled in (dropping one on the window already offers a throwaway machine; the Dock icon takes no files)
-- [ ] Copy Screenshot in the Machine menu, with a shortcut (the machine's header and the command palette have it; the menu bar does not)
+- [x] Copy Screenshot in the Machine menu, with a shortcut (Shift-Command-C)
 - [ ] Rename a snapshot, or give it a short note
 - [ ] A mute button in a running machine's header for its sound (the Sound switch is in settings and applies at the next start)
 - [ ] Shut down later: in a set time, or when the machine finishes working

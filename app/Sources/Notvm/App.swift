@@ -267,9 +267,18 @@ struct MachineCommands: Commands {
             .disabled(!(selected.map { library.canEjectSticks($0.id) } ?? false))
         Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
             .disabled(!running || !controls || paused)
+        Button("Copy Screenshot") { if let selected { library.copyScreenshot(of: selected.id) } }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+            .disabled(!running || !controls)
         Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
             .keyboardShortcut("s", modifiers: [.command, .shift])
             .disabled(!running || !controls)
+        if let selected, Recordings.shared.active[selected.id] != nil, running {
+            Button("Stop Recording") { library.stopRecording(of: selected.id) }
+        } else {
+            Button("Record the Screen…") { if let selected { library.startRecording(of: selected.id, sound: false) } }
+                .disabled(!running || !controls || paused)
+        }
         Divider()
         Button("Take Snapshot") {
             if let machine = selected { Task { await library.takeSnapshotAnnounced(of: machine) } }

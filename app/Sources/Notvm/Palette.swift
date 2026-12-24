@@ -39,23 +39,12 @@ enum PaletteSearch {
     }
 }
 
-/// One thing the palette can do.
-private struct Command: Identifiable {
-    let id: String
-    let title: String
-    let symbol: String
-    /// The shortcut of the same thing in the menus, said for the machine they act on.
-    var shortcut: String?
-    /// The tags of the machine it is about.
-    var tags: [String] = []
-    let run: @MainActor () -> Void
-}
-
 /// Everything the app can do, a few keystrokes away: ⌘K, type, Return.
 struct CommandPalette: View {
     @Environment(Library.self) private var library
     @Environment(Connections.self) private var connections: Connections?
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var query = ""
     @State private var chosen = 0
@@ -64,8 +53,7 @@ struct CommandPalette: View {
     @State private var rested = NSEvent.mouseLocation
 
     var body: some View {
-        let all = commands
-        let shown = PaletteSearch.matches(query, in: all.map(\.title), tags: all.map(\.tags)).map { all[$0] }
+        let shown = PaletteCommand.shown(PaletteCommand.all(in: library, hooks: hooks), for: query)
         // What Return would do now.
         let current = shown.indices.contains(chosen) ? shown[chosen].title : nil
         ZStack(alignment: .top) {
@@ -128,7 +116,7 @@ struct CommandPalette: View {
         .accessibilityAddTraits(.isModal)
     }
 
-    private func list(_ shown: [Command]) -> some View {
+    private func list(_ shown: [PaletteCommand]) -> some View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(spacing: 2) {
@@ -190,12 +178,17 @@ struct CommandPalette: View {
         }
     }
 
+    private var hooks: PaletteCommand.Hooks {
+        PaletteCommand.Hooks(settings: { openSettings() }, window: { openWindow(id: $0) },
+                             connections: { connections?.shown = true })
+    }
+
     private func move(_ step: Int, among count: Int) -> KeyPress.Result {
         if count > 0 { chosen = (chosen + step + count) % count }
         return .handled
     }
 
-    private func run(_ shown: [Command]) {
+    private func run(_ shown: [PaletteCommand]) {
         guard shown.indices.contains(chosen) else { return }
         let command = shown[chosen]
         close()
@@ -204,101 +197,5 @@ struct CommandPalette: View {
 
     private func close() {
         withAnimation(still ? nil : .flow) { library.showingPalette = false }
-    }
-
-    /// What can be done now: to the selected machine first, then to the machines last used, then to the app.
-    private var commands: [Command] {
-        var commands: [Command] = []
-        let selected = library.selected
-        let machines = RecentMachines.order(library.machines, selected: selected?.id)
-        for machine in machines {
-            let id = machine.id
-            // The menus' shortcuts are for the machine that is selected.
-            let chosen = id == selected?.id
-            func add(_ verb: String, _ title: String, _ symbol: String, shortcut: String? = nil,
-                     _ run: @escaping @MainActor () -> Void) {
-                commands.append(Command(id: "\(verb) \(id)", title: title, symbol: symbol,
-                                        shortcut: chosen ? shortcut : nil, tags: machine.tags ?? [], run: run))
-            }
-            let name = machine.name
-            if library.running.contains(id) {
-                let paused = library.statuses[id]?.paused == true
-                add("window", String(localized: "Show \(name)’s Window"), "macwindow", shortcut: "⇧⌘W") {
-                    library.showWindow(of: id)
-                }
-                if machine.hasControls {
-                    add("pause", paused ? String(localized: "Resume \(name)") : String(localized: "Pause \(name)"),
-                        paused ? "play.fill" : "pause.fill", shortcut: "⌘P") { library.togglePause(id) }
-                    if machine.disposable != true {
-                        add("suspend", String(localized: "Suspend \(name)"), "moon.zzz", shortcut: "⌥⌘S") {
-                            library.suspend(id)
-                        }
-                    }
-                }
-                if library.canEjectSticks(id) {
-                    add("eject", String(localized: "Eject USB Sticks of \(name)"), "eject") {
-                        Task { await library.ejectSticks(id) }
-                    }
-                }
-                add("shutdown", String(localized: "Shut Down \(name)"), "power", shortcut: "⌘.") { library.shutDown(id) }
-                add("stop", String(localized: "Force Stop \(name)…"), "xmark.octagon") { library.stopping = id }
-                if machine.hasControls {
-                    if !paused {
-                        add("immersive", String(localized: "Enter Immersive Mode for \(name)"),
-                            "arrow.up.left.and.arrow.down.right") { library.enterImmersive(id) }
-                    }
-                    if !paused {
-                        add("send", String(localized: "Send Files to \(name)…"), "arrow.down.doc") {
-                            library.chooseFilesToSend(to: id)
-                        }
-                    }
-                    add("screenshot", String(localized: "Copy Screenshot of \(name)"), "doc.on.doc") {
-                        library.copyScreenshot(of: id)
-                    }
-                }
-            } else if !library.busy.contains(id) {
-                let duplicate: @MainActor () -> Void = {
-                    Task { await library.duplicateAnnounced(machine) }
-                }
-                // A template is not started: machines are made from it.
-                if machine.template == true {
-                    add("from-template", String(localized: "New Machine from \(name)"), "plus.square.on.square", duplicate)
-                } else {
-                    add("start", library.isSuspended(machine) ? String(localized: "Resume \(name)")
-                        : String(localized: "Start \(name)"), "play.fill", shortcut: "⌘R") { library.start(machine) }
-                    add("duplicate", String(localized: "Duplicate \(name)"), "plus.square.on.square", shortcut: "⌘D", duplicate)
-                    if machine.hasControls {
-                        add("snapshot", String(localized: "Take Snapshot of \(name)"), "camera", shortcut: "⌘S") {
-                            Task { await library.takeSnapshotAnnounced(of: machine) }
-                        }
-                    }
-                }
-            }
-            add("pin", machine.pinned == true ? String(localized: "Unpin \(name)") : String(localized: "Pin \(name)"),
-                machine.pinned == true ? "pin.slash" : "pin") { library.togglePinned(id) }
-            if machine.sshCommand() != nil {
-                add("ssh", String(localized: "Copy ssh Command for \(name)"), "terminal") { library.copySSHCommand(of: machine) }
-            }
-            add("open", String(localized: "Go to \(name)"), symbol(machine.system)) { library.page = .machine(id) }
-        }
-        func app(_ verb: String, _ title: String, _ symbol: String, _ shortcut: String? = nil,
-                 _ run: @escaping @MainActor () -> Void) {
-            commands.append(Command(id: verb, title: title, symbol: symbol, shortcut: shortcut, run: run))
-        }
-        // Going to a machine is what the palette is most used for, so those come before the actions.
-        commands = commands.filter { $0.id.hasPrefix("open ") } + commands.filter { !$0.id.hasPrefix("open ") }
-        app("new", String(localized: "New Machine…"), "plus") { library.creating = true }
-        app("add", String(localized: "Use an Existing Disk…"), "externaldrive.badge.plus") { library.adding = true }
-        app("all", String(localized: "All Machines"), "square.grid.2x2") { library.page = .overview }
-        app("installers", String(localized: "Get an Installer"), "arrow.down.circle") { library.page = .installers }
-        app("wifi", String(localized: "Wi-Fi"), "wifi") { connections?.shown = true }
-        app("bluetooth", String(localized: "Bluetooth"), "dot.radiowaves.left.and.right") { connections?.shown = true }
-        app("settings", String(localized: "Settings…"), "gearshape", "⌘,") { openSettings() }
-        app("welcome", String(localized: "Welcome to notvm"), "hand.wave") {
-            library.welcoming = true
-        }
-        app("report", String(localized: "Report a Bug…"), "ladybug") { library.reporting = ReportRequest(mode: .bug) }
-        app("logs", String(localized: "Show Logs Folder"), "folder") { Support.showLogs() }
-        return commands
     }
 }

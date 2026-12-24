@@ -710,6 +710,9 @@
     "Console" : {
 
     },
+    "Console of %@" : {
+
+    },
     "Continue" : {
 
     },
@@ -741,6 +744,9 @@
 
     },
     "Copy a picture of the screen" : {
+
+    },
+    "Copy a screenshot of the machine" : {
 
     },
     "Copy and share" : {
@@ -1138,6 +1144,9 @@
 
     },
     "Experiments" : {
+
+    },
+    "Export %@…" : {
 
     },
     "Export Anyway" : {
@@ -2000,6 +2009,9 @@
     "Open ssh in Terminal" : {
 
     },
+    "Open ssh to %@ in Terminal" : {
+
+    },
     "Open the command palette" : {
 
     },
@@ -2206,6 +2218,12 @@
     "Ready when" : {
 
     },
+    "Record the Screen of %@ with Sound…" : {
+
+    },
+    "Record the Screen of %@…" : {
+
+    },
     "Record the Screen with Sound…" : {
 
     },
@@ -2263,6 +2281,9 @@
     "Rename" : {
 
     },
+    "Rename %@" : {
+
+    },
     "Rename graphics card" : {
 
     },
@@ -2316,6 +2337,9 @@
 
     },
     "Restore %@" : {
+
+    },
+    "Restore Last Snapshot of %@…" : {
 
     },
     "Restore Last Snapshot…" : {
@@ -2391,6 +2415,9 @@
     "Save Report…" : {
 
     },
+    "Save Screenshot of %@…" : {
+
+    },
     "Save Screenshot…" : {
 
     },
@@ -2424,6 +2451,16 @@
     "Screen Size" : {
 
     },
+    "Screen Size of %@: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Screen Size of %1$@: %2$@"
+          }
+        }
+      }
+    },
     "Screenshot copied" : {
 
     },
@@ -2455,6 +2492,9 @@
 
     },
     "Send Control-Alt-Delete" : {
+
+    },
+    "Send Control-Alt-Delete to %@" : {
 
     },
     "Send Files to %@…" : {
@@ -2537,6 +2577,9 @@
 
     },
     "Show %@ in Get an Installer" : {
+
+    },
+    "Show %@’s Disk in Finder" : {
 
     },
     "Show %@’s Window" : {
@@ -2699,6 +2742,9 @@
     "Snapshots (%lld)" : {
 
     },
+    "Snapshots of %@" : {
+
+    },
     "So a long install isn’t cut short." : {
 
     },
@@ -2800,6 +2846,12 @@
       }
     },
     "Stop" : {
+
+    },
+    "Stop Recording" : {
+
+    },
+    "Stop Recording %@" : {
 
     },
     "Stop Recording the Screen" : {
@@ -3293,6 +3345,9 @@
 
     },
     "Turn the machine on" : {
+
+    },
+    "Type Clipboard into %@" : {
 
     },
     "Type Clipboard into Machine" : {
