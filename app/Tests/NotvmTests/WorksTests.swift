@@ -76,3 +76,21 @@ private func temporaryFolder() -> URL {
     runAndLeave()
     #expect(said == ["The machine has stopped."])
 }
+
+@Test func aTagFindsTheSameMachinesInTheSidebarTheOverviewAndThePalette() {
+    var tagged = Machine(name: "Build box", system: .linux, disk: "a.img")
+    tagged.tags = ["Work", "arm"]
+    let plain = Machine(name: "Games", system: .windows, disk: "b.img")
+    let machines = [tagged, plain]
+    let titles = machines.map { "Start \($0.name)" }
+
+    let sidebar = LibraryFilter.filter(machines, query: "work") { _ in .off }
+    let overview = OverviewOrder.filter(machines, query: "work") { _ in .off }
+    let palette = PaletteSearch.matches("work", in: titles, tags: machines.map { $0.tags ?? [] }).map { machines[$0] }
+    #expect(sidebar.map(\.name) == ["Build box"])
+    #expect(overview == sidebar)
+    #expect(palette == sidebar)
+    // A verb and a tag together, and nothing for a machine without it.
+    #expect(PaletteSearch.matches("start wor", in: titles, tags: machines.map { $0.tags ?? [] }) == [0])
+    #expect(PaletteSearch.matches("work", in: titles).isEmpty)
+}

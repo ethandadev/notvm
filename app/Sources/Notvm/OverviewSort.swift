@@ -37,13 +37,9 @@ enum OverviewOrder {
         }
     }
 
-    /// What the search field leaves. Tags are searched as part of the name, by the sidebar's own matcher.
+    /// What the search field leaves, which is what it leaves in the sidebar.
     static func filter(_ machines: [Machine], query: String, state: (Machine) -> MachineState) -> [Machine] {
-        guard !LibraryFilter.words(query).isEmpty else { return machines }
-        return machines.filter {
-            let name = ([$0.name] + ($0.tags ?? [])).joined(separator: " ")
-            return LibraryFilter.matches(query, name: name, system: $0.system.rawValue, state: state($0))
-        }
+        LibraryFilter.filter(machines, query: query, state: state)
     }
 
     /// `machines` in the order of `sort`, pinned ones first, and in groups by state when `grouped`. Machines that tie keep

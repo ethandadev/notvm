@@ -38,15 +38,17 @@ enum LibraryFilter {
         fold(query).split(whereSeparator: \.isWhitespace).map(String.init)
     }
 
-    /// Whether every word of `query` is in the name, the system or the state (by its English word or the one the app
-    /// shows). “win run” finds the running Windows machine, not a running Linux one or an off Windows one.
-    static func matches(_ query: String, name: String, system: String, state: MachineState) -> Bool {
-        let fields = [name, system, state.rawValue, state.title].map(fold)
+    /// Whether every word of `query` is in the name, the system, a tag or the state (by its English word or the one the
+    /// app shows). “win run” finds the running Windows machine, not a running Linux one or an off Windows one.
+    static func matches(_ query: String, name: String, system: String, tags: [String] = [], state: MachineState) -> Bool {
+        let fields = ([name, system, state.rawValue, state.title] + tags).map(fold)
         return words(query).allSatisfy { word in fields.contains { $0.contains(word) } }
     }
 
     static func filter(_ machines: [Machine], query: String, state: (Machine) -> MachineState) -> [Machine] {
         guard !words(query).isEmpty else { return machines }
-        return machines.filter { matches(query, name: $0.name, system: $0.system.rawValue, state: state($0)) }
+        return machines.filter {
+            matches(query, name: $0.name, system: $0.system.rawValue, tags: $0.tags ?? [], state: state($0))
+        }
     }
 }

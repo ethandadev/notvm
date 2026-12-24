@@ -3,8 +3,9 @@ import SwiftUI
 /// Finding a command by typing a little of it.
 enum PaletteSearch {
     /// The places in `titles` of those the query finds, best first and otherwise in their own order. Every word of the
-    /// query has to be in a title; or the query is the first letters of the title's words.
-    static func matches(_ query: String, in titles: [String]) -> [Int] {
+    /// query has to be in a title; or the query is the first letters of the title's words. `tags` are those of the
+    /// machine each title is about, which find it too, after what its title finds.
+    static func matches(_ query: String, in titles: [String], tags: [[String]] = []) -> [Int] {
         let wanted = words(query)
         guard !wanted.isEmpty else { return Array(titles.indices) }
         let joined = wanted.joined()
@@ -15,6 +16,10 @@ enum PaletteSearch {
             if wanted.allSatisfy({ word in have.contains { $0.hasPrefix(word) } }) { return (1, place) }
             if wanted.allSatisfy({ whole.contains($0) }) { return (2, place) }
             if have.compactMap(\.first).map(String.init).joined().hasPrefix(joined) { return (3, place) }
+            let tagged = tags.indices.contains(place) ? tags[place].map { words($0).joined() } : []
+            if !tagged.isEmpty, wanted.allSatisfy({ word in ([whole] + tagged).contains { $0.contains(word) } }) {
+                return (4, place)
+            }
             return nil
         }
         return ranked.sorted { ($0.rank, $0.place) < ($1.rank, $1.place) }.map(\.place)
@@ -41,6 +46,8 @@ private struct Command: Identifiable {
     let symbol: String
     /// The shortcut of the same thing in the menus, said for the machine they act on.
     var shortcut: String?
+    /// The tags of the machine it is about.
+    var tags: [String] = []
     let run: @MainActor () -> Void
 }
 
@@ -58,7 +65,7 @@ struct CommandPalette: View {
 
     var body: some View {
         let all = commands
-        let shown = PaletteSearch.matches(query, in: all.map(\.title)).map { all[$0] }
+        let shown = PaletteSearch.matches(query, in: all.map(\.title), tags: all.map(\.tags)).map { all[$0] }
         // What Return would do now.
         let current = shown.indices.contains(chosen) ? shown[chosen].title : nil
         ZStack(alignment: .top) {
@@ -211,7 +218,7 @@ struct CommandPalette: View {
             func add(_ verb: String, _ title: String, _ symbol: String, shortcut: String? = nil,
                      _ run: @escaping @MainActor () -> Void) {
                 commands.append(Command(id: "\(verb) \(id)", title: title, symbol: symbol,
-                                        shortcut: chosen ? shortcut : nil, run: run))
+                                        shortcut: chosen ? shortcut : nil, tags: machine.tags ?? [], run: run))
             }
             let name = machine.name
             if library.running.contains(id) {
