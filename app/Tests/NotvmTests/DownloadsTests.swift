@@ -579,3 +579,56 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     #expect(told.count == (away ? 2 : 0))
     #expect(!away || told.last == "Test: It is ready. Its installer is starting.")
 }
+
+@Test @MainActor func cancellingWhileAKeptImageIsCheckedMakesNoMachine() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let library = library(dir)
+    library.launch = { _, _ in true }
+    try FileManager.default.createDirectory(at: library.installers, withIntermediateDirectories: true)
+    try Data("kept".utf8).write(to: library.installers.appendingPathComponent("kept.iso"))
+    let debian = Installer.all[0]
+    library.downloads.lookUp = { _ in
+        Downloads.Offer(file: "kept.iso", url: debian.folder, checksum: nil, bytes: 4, kept: true)
+    }
+    library.downloads.find(debian, into: library)
+    try await settle(library.downloads)
+    library.downloads.download(debian, into: library)
+    #expect(library.downloads.states[debian.id] == .checking)
+    library.downloads.cancel(debian)
+    // At once, not when the check is done.
+    #expect(library.downloads.states[debian.id] == nil && library.downloads.cards.isEmpty)
+    for _ in 0..<100 { await Task.yield() }
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(library.machines.isEmpty)
+    #expect(library.downloads.states[debian.id] == nil)
+}
+
+@Test @MainActor func aLookUpCalledOffCanBeAskedAgainBeforeItHasEnded() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let library = library(dir)
+    let macos = Installer.macos
+    let offer = Downloads.Offer(file: "mac.ipsw", url: macos.folder, checksum: nil, bytes: 4, kept: false)
+    // Like asking Apple, which goes on whether or not anyone still wants the answer.
+    var waiting: [CheckedContinuation<Downloads.Offer, Never>] = []
+    library.downloads.lookUp = { _ in await withCheckedContinuation { waiting.append($0) } }
+    func asked(_ count: Int) async throws {
+        for _ in 0..<500 where waiting.count < count { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(waiting.count == count)
+    }
+    library.downloads.find(macos, into: library)
+    try await asked(1)
+    library.downloads.cancel(macos)
+    #expect(library.downloads.states[macos.id] == nil)
+    library.downloads.find(macos, into: library)
+    try await asked(2)
+    // The first answer, late, changes nothing.
+    waiting[0].resume(returning: offer)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(library.downloads.states[macos.id] == .finding)
+    #expect(library.downloads.active == [macos.id])
+    waiting[1].resume(returning: offer)
+    try await settle(library.downloads)
+    #expect(library.downloads.states[macos.id] == .offered(offer))
+}

@@ -45,6 +45,8 @@ final class Downloads {
     /// Whatever the setting for machines says: the person asked for this file.
     @ObservationIgnored private(set) var awake: NSObjectProtocol?
     private var tasks: [String: Task<Void, Never>] = [:]
+    /// Which run of each is the one that counts: one called off may still be working, and says nothing more.
+    @ObservationIgnored private var runs: [String: UUID] = [:]
     @ObservationIgnored private var rates: [String: TransferRate] = [:]
     /// The installers being looked for or fetched.
     var active: [String] { Array(tasks.keys) }
@@ -167,6 +169,7 @@ final class Downloads {
         asked[installer.id] = nil
         run(installer, .finding) { [self] in
             let found = try await offer(installer, with: library.macBinary, into: library.installers)
+            try Task.checkCancellation()
             measure(library)
             states[installer.id] = .offered(found)
         }
@@ -192,6 +195,8 @@ final class Downloads {
     /// Fetch and check the image that was asked for, and make its machine.
     private func bring(_ offer: Offer, of installer: Installer, into library: Library) async throws {
         let file = try await fetch(offer, of: installer, into: library.installers)
+        // Cancel may have been pressed while a kept image was being checked, which nothing else looks at.
+        try Task.checkCancellation()
         let request = asked.removeValue(forKey: installer.id)
         states[installer.id] = nil
         let size = request?.gigabytes ?? max(Settings.newDisk, 64)
@@ -232,6 +237,7 @@ final class Downloads {
         guard tasks[installer.id] == nil, !stillLife, let request = asked[installer.id] else { return }
         run(installer, .finding, in: library) { [self] in
             let found = try await offer(installer, with: library.macBinary, into: library.installers)
+            try Task.checkCancellation()
             measure(library)
             guard found.file == request.file, shortfall(of: found, for: installer) == nil else {
                 asked[installer.id] = nil
@@ -250,11 +256,14 @@ final class Downloads {
         _ work: @escaping @MainActor () async throws -> Void
     ) {
         states[installer.id] = first
+        let run = UUID()
+        runs[installer.id] = run
         tasks[installer.id] = Task {
-            defer { tasks[installer.id] = nil }
+            defer { if runs[installer.id] == run { tasks[installer.id] = nil } }
             do {
                 try await work()
             } catch {
+                guard runs[installer.id] == run else { return }
                 // Stopping the transfer surfaces as a URL error, not always as a cancellation.
                 if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
                     asked[installer.id] = nil
@@ -324,10 +333,15 @@ final class Downloads {
     func cancel(_ installer: Installer) {
         if let task = tasks[installer.id] {
             task.cancel()
-        } else {
-            asked[installer.id] = nil
-            states[installer.id] = nil
+            // A look up or a check can go on for a while yet (macOS asks another program, and a large file takes long
+            // to read), so it is let go of at once and the installer can be asked for again. A transfer ends by itself.
+            switch states[installer.id] {
+            case .finding, .checking: (runs[installer.id], tasks[installer.id]) = (nil, nil)
+            default: return
+            }
         }
+        asked[installer.id] = nil
+        states[installer.id] = nil
     }
 
     private func answer(_ request: URLRequest, sameHost: Bool = false) async throws -> (Data, URLResponse) {
@@ -400,11 +414,14 @@ final class Downloads {
         if FileManager.default.fileExists(atPath: destination.path) {
             if let wanted = offer.checksum,
                try await Task.detached(operation: { try wanted.matches(destination) }).value == false {
+                try Task.checkCancellation()
                 try FileManager.default.removeItem(at: destination)
             } else {
                 return destination
             }
         }
+        // Called off while a damaged copy was being read: nothing is fetched for it.
+        try Task.checkCancellation()
         let id = installer.id
         states[id] = .fetching(DownloadProgress(total: offer.bytes))
         rates[id] = nil
