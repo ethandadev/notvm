@@ -268,7 +268,7 @@ Little changes to the app, none needed for 1.0.0. Each keeps the rule that nothi
 - [ ] Disk use on each card as used against full size, "12 GB of 64 GB" (the card says only what the disk takes now)
 - [ ] A "Take Snapshot" button beside the "last snapshot is N days old" hint (the hint is there; the button is not)
 - [ ] The low-space warning also before a snapshot, a copy or an install, naming the space needed (the warning now shows only on the machine's page)
-- [ ] Dropping an `.iso` on the Dock icon opens New Machine with it filled in (dropping one on the window already offers a throwaway machine; the Dock icon takes no files)
+- [x] Dropping an `.iso` on the Dock icon opens New Machine with it filled in (checked by tests; not yet tried on a real Dock)
 - [x] Copy Screenshot in the Machine menu, with a shortcut (Shift-Command-C)
 - [ ] Rename a snapshot, or give it a short note
 - [ ] A mute button in a running machine's header for its sound (the Sound switch is in settings and applies at the next start)

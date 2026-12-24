@@ -264,6 +264,11 @@ struct OnboardingView: View {
             if let item = ended.object as? AVPlayerItem, item === screening.player?.currentItem { closeFilm() }
         }
         .onAppear(perform: arrive)
+        // An image opened from the Finder is one dropped on the welcome. While the film plays it waits, and New Machine
+        // takes it after the welcome.
+        .onChange(of: library.openedImage, initial: true) {
+            if let url = library.openedImage, take([url]) { library.openedImage = nil }
+        }
         .onDisappear(perform: leave)
         .task(id: asking?.id) { lookUp() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

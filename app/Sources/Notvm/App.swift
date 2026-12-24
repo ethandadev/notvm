@@ -28,7 +28,8 @@ struct NotvmApp: App {
                 .environment(connections)
                 .frame(minWidth: 780, minHeight: 600)
                 .onAppear { delegate.library = library }
-                .onOpenURL { url in if let link = MachineLink(url) { library.follow(link) } }
+                // Links, and files opened from the Finder or dropped on the Dock icon; the window is brought back for them.
+                .onOpenURL { library.opened($0) }
         }
         .defaultSize(width: 940, height: 660)
         .commands {
@@ -608,7 +609,8 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $library.welcoming, onDismiss: {
-            if makeAfterWelcome {
+            // Also for an image opened while the welcome was up and not taken by it.
+            if makeAfterWelcome || library.openedImage != nil {
                 makeAfterWelcome = false
                 library.creating = true
             }

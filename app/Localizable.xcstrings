@@ -1390,6 +1390,12 @@
     "Immersive mode" : {
 
     },
+    "Import" : {
+
+    },
+    "Import “%@”?" : {
+
+    },
     "In Windows Setup, enter your product key. With none yet, choose “I don’t have a product key” and activate later in Windows’ Settings." : {
 
     },
@@ -3706,6 +3712,9 @@
 
     },
     "notvm cannot send files into a macOS machine." : {
+
+    },
+    "notvm copies the machine into its library. The file stays where it is." : {
 
     },
     "notvm could not be replaced, and is as it was. %@" : {

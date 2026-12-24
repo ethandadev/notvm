@@ -99,6 +99,8 @@ struct NewMachineView: View {
         .frame(width: 460)
         .frame(maxHeight: 640)
         .onChange(of: system) { refreshName() }
+        // Another image opened while the form is up.
+        .onChange(of: library.openedImage) { takeOpenedImage() }
         .onAppear {
             system = library.preferredSystem
             // As if picked here: the name, the size of the download and the button all follow.
@@ -106,6 +108,7 @@ struct NewMachineView: View {
             library.downloads.measure(library)
             // The file the welcome was given, for a system that is installed from one.
             if let url = FirstImage.shared.take(), fetched == nil { installer = url }
+            takeOpenedImage()
             refreshName()
         }
         .toolbar {
@@ -132,6 +135,16 @@ struct NewMachineView: View {
                 system = Machine.System.guess(from: url.lastPathComponent)
             }
         }
+    }
+
+    /// Fill the form with an image opened from outside, over whatever was chosen.
+    private func takeOpenedImage() {
+        guard let url = library.openedImage else { return }
+        library.openedImage = nil
+        chosen.wrappedValue = nil
+        installer = url
+        system = Machine.System.guess(from: url.lastPathComponent)
+        refreshName()
     }
 
     /// The chosen image, if it is another program's disk rather than an installer.

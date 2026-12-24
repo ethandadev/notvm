@@ -98,6 +98,8 @@ final class Library {
     }
     var adding = false
     var creating = false
+    /// An installer image opened from outside, for the form that makes a machine, or the welcome, to take.
+    var openedImage: URL?
     /// The report sheet, while it is open.
     var reporting: ReportRequest?
     var removing: Machine?
@@ -1439,6 +1441,12 @@ final class Library {
             guard await ask("type \(line)", of: id) else { return }
             Notices.shared.post(said, symbol: "keyboard")
         }
+    }
+
+    /// Asks whether to import a machine whose file was opened; tests answer for themselves.
+    @ObservationIgnored var confirmImport: @MainActor (String) -> Bool = { name in
+        NSApp?.activate()
+        return Library.importAlert(name).runModal() == .alertFirstButtonReturn
     }
 
     /// Asks whether a link may do what it says, once links are not allowed to; tests answer for themselves.
