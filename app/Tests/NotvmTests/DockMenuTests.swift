@@ -18,7 +18,7 @@ private let machines = [
                                           "macOS Tahoe": .paused, "Base": .template]
     let entries = DockMenu.entries(list, state: { states[$0.name] ?? .off }, busy: { $0.name == "Café Debian" })
     #expect(entries.map(\.title) == ["Windows 11", "Arch Linux", "Café Debian", "macOS Tahoe"])
-    #expect(entries[0].actions == [.showWindow, .pause, .suspend, .shutDown])
+    #expect(entries[0].actions == [.showWindow, .pause, .suspend, .restart, .shutDown])
     #expect(entries[1].actions == [.resume])
     #expect(entries[2].actions.isEmpty)
     #expect(entries[3].actions == [.showWindow, .shutDown])
@@ -36,6 +36,7 @@ private let machines = [
     #expect(entries.map(\.title) == ["Pinned", "Scratch", "Arch Linux"])
     #expect(entries[0].actions == [.showWindow, .unpause, .suspend, .shutDown])
     #expect(entries[1].actions == [.showWindow, .pause, .shutDown])
+    #expect(entries[0].actions.contains(.restart) == false)
     // One that is being saved is neither paused nor saved again.
     #expect(entries[2].actions == [.showWindow, .shutDown])
 }

@@ -4,9 +4,9 @@ import AppKit
 enum DockMenu {
     enum Action: Equatable {
         /// `resume` wakes a suspended machine, `unpause` lets a paused one go on.
-        case start, resume, shutDown, showWindow, pause, unpause, suspend
+        case start, resume, shutDown, showWindow, pause, unpause, suspend, restart
 
-        static var allTitles: [String] { [start, resume, shutDown, showWindow, pause, unpause, suspend].map(\.title) }
+        static var allTitles: [String] { [start, resume, shutDown, showWindow, pause, unpause, suspend, restart].map(\.title) }
 
         var title: String {
             switch self {
@@ -16,6 +16,7 @@ enum DockMenu {
             case .showWindow: String(localized: "Show Window")
             case .pause: String(localized: "Pause")
             case .suspend: String(localized: "Suspend")
+            case .restart: String(localized: "Restart…")
             }
         }
     }
@@ -43,7 +44,9 @@ enum DockMenu {
                     [.showWindow, .shutDown]
                 } else {
                     [.showWindow, state == .paused ? .unpause : .pause]
-                        + (Library.canSuspend(machine) ? [.suspend] : []) + [.shutDown]
+                        + (Library.canSuspend(machine) ? [.suspend] : [])
+                        // A paused system would not hear its power button.
+                        + (state == .running && machine.disposable != true ? [.restart] : []) + [.shutDown]
                 }
             case .suspended: busy(machine) ? [] : [.resume]
             case .off, .template: busy(machine) ? [] : [.start]
@@ -114,6 +117,11 @@ final class DockMenuTarget: NSObject {
         case .showWindow: library.showWindow(of: machine.id)
         case .pause, .unpause: library.togglePause(machine.id)
         case .suspend: library.suspend(machine.id)
+        case .restart:
+            // The question is asked in the window of the app.
+            library.restartAsked = Restart.Request(machine: machine.id)
+            library.showMainWindow?()
+            NSApp?.activate()
         }
     }
 

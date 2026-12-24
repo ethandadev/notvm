@@ -69,6 +69,11 @@ struct PaletteCommand: Identifiable {
                 }
             }
             add("shutdown", String(localized: "Shut Down \(name)"), "power", shortcut: "⌘.") { library.shutDown(id) }
+            if library.canRestart(machine) {
+                add("restart", String(localized: "Restart \(name)…"), "arrow.clockwise") {
+                    library.restartAsked = Restart.Request(machine: id)
+                }
+            }
             add("stop", String(localized: "Force Stop \(name)…"), "xmark.octagon") { library.stopping = id }
             if machine.hasControls {
                 // What goes into the machine needs it to be going on.

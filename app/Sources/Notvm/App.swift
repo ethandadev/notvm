@@ -193,10 +193,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = Self.runningAlert(count: library.running.count, canSuspend: library.canSuspendAll)
         switch alert.runModal() {
         case Self.suspendAndQuit:
+            library.callOffRestarts()
             // The app stays when a machine could not be saved, and has said which.
             Task { sender.reply(toApplicationShouldTerminate: await library.suspendAll().isEmpty) }
             return .terminateLater
         case .alertFirstButtonReturn:
+            library.callOffRestarts()
             library.running.forEach { library.shutDown($0) }
             Task {
                 // A system may refuse, or ask its user first; the app then stays.
@@ -283,6 +285,12 @@ struct MachineCommands: Commands {
         Button("Shut Down") { if let selected { library.shutDown(selected.id) } }
             .keyboardShortcut(".")
             .disabled(!running)
+        Button("Restart…") {
+            openWindow(id: "main")
+            library.restartAsked = selected.map { Restart.Request(machine: $0.id) }
+        }
+        .help("Shut the machine down, then start it again")
+        .disabled(!(selected.map { library.canRestart($0) } ?? false))
         Button("Force Stop…") {
             openWindow(id: "main")
             library.stopping = selected?.id
@@ -716,6 +724,13 @@ struct Warnings: ViewModifier {
     /// The machine whose power is being asked about.
     private var stopping: Machine? { library.machines.first { $0.id == library.stopping } }
 
+    private var restartTitle: String {
+        guard let asked = library.restartAsked,
+              let name = library.machines.first(where: { $0.id == asked.machine })?.name else { return "" }
+        return asked.snapshot ? String(localized: "Shut down “\(name)”, take a snapshot and start it again?")
+            : String(localized: "Restart “\(name)”?")
+    }
+
     /// Take it off the list, and for a few seconds offer to put it back.
     private func removeWithUndo(_ machine: Machine) {
         guard let removed = library.removeKeepingDisk(machine.id) else { return }
@@ -746,6 +761,19 @@ struct Warnings: ViewModifier {
                 Button("Force Stop", role: .destructive) { library.forceStop(id) }
             } message: { _ in
                 Text(stopping?.lostByCuttingPower ?? "")
+            }
+            .confirmationDialog(
+                restartTitle,
+                isPresented: Binding(get: { library.restartAsked != nil }, set: { if !$0 { library.restartAsked = nil } }),
+                presenting: library.restartAsked
+            ) { asked in
+                Button(asked.snapshot ? "Shut Down and Take Snapshot" : "Restart") {
+                    library.restart(asked.machine, snapshot: asked.snapshot)
+                }
+            } message: { asked in
+                Text(asked.snapshot
+                    ? "The system inside is asked to shut down, as by its power button. The snapshot is taken while the machine is off, and then it is started again. Save your work first."
+                    : "The system inside is asked to shut down, as by its power button, and the machine is started again once it has. Save your work first.")
             }
             .alert(library.problemTitle ?? String(localized: "Something went wrong"),
                    isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
@@ -832,6 +860,11 @@ struct MachineMenu: View {
             }
             Button("Shut Down") { library.shutDown(machine.id) }
                 .help("Ask the machine to turn itself off")
+            if library.offersRestart(machine) {
+                Button("Restart…") { library.restartAsked = Restart.Request(machine: machine.id) }
+                    .help("Shut the machine down, then start it again")
+                    .disabled(!library.canRestart(machine))
+            }
             if machine.hasControls {
                 Button("Suspend") { library.suspend(machine.id) }
                     .help("Save the machine as it is and stop it, to go on from there next time")

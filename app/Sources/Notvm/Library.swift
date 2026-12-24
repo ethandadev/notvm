@@ -71,6 +71,10 @@ final class Library {
     /// The machine of `problem` when it has no room for another USB stick, so that ejecting them can be offered. Set it
     /// after `problem`, which clears it.
     var problemEject: UUID?
+    /// The machines being shut down to be started again.
+    var restarts: [UUID: Restart] = [:]
+    /// The restart being asked about.
+    var restartAsked: Restart.Request?
     /// The machines that may hold a USB stick of files, as far as this run of the app knows.
     var sticksMayBeIn: Set<UUID> = []
     private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "library")
@@ -122,6 +126,9 @@ final class Library {
     @ObservationIgnored private var firstLook: Task<Void, Never>?
     /// Wait until the machines that were running when the app opened are known.
     func looked() async { await firstLook?.value }
+
+    /// Whether this run of the app has a program of the machine's that it has not seen end.
+    func isStartedHere(_ id: UUID) -> Bool { processes[id] != nil }
 
     /// Machines whose power was cut on purpose, which is not an error.
     @ObservationIgnored private var forced: Set<UUID> = []
@@ -1287,12 +1294,14 @@ final class Library {
     /// Save a running machine beside its disk and end it; the next start carries on from there. `saved` is told once
     /// that has worked.
     func suspend(_ id: UUID, saved: (@MainActor () -> Void)? = nil) {
+        restarts[id] = nil
         guard suspending.insert(id).inserted else { return }
         Task { if await writeState(of: id) { saved?() } }
     }
 
     /// The same, waited for. Says whether the machine was saved, also when it was already being saved.
     func suspendAndWait(_ id: UUID) async -> Bool {
+        restarts[id] = nil
         guard suspending.insert(id).inserted else {
             while suspending.contains(id) { try? await Task.sleep(for: .milliseconds(100)) }
             return machines.first { $0.id == id }.map(isSuspended) ?? false
@@ -1335,10 +1344,17 @@ final class Library {
         }
     }
 
+    /// The settings the machine was started with, where this app started it and they are kept.
+    func launchRecord(of id: UUID) -> Machine? {
+        (try? Data(contentsOf: launched(id))).flatMap { try? JSONDecoder().decode(Machine.self, from: $0) }
+    }
+
+    /// Put `picture` up as the last of the machine's screen.
+    func keepPicture(_ picture: NSImage?, of id: UUID) { pictures[id] = picture }
+
     /// `machine` with the hardware of its launch record put back, when that is not what it has now.
     private func asLaunched(_ machine: Machine) -> Machine? {
-        guard let data = try? Data(contentsOf: launched(machine.id)),
-              let started = try? JSONDecoder().decode(Machine.self, from: data) else { return nil }
+        guard let started = launchRecord(of: machine.id) else { return nil }
         let kept = Self.keepingLaunchedHardware(started, now: machine)
         return kept == machine ? nil : kept
     }
@@ -1347,8 +1363,7 @@ final class Library {
     /// setting since does not alter. A machine started before this run of the app is asked about through its record.
     func servesHelper(_ id: UUID) -> Bool {
         if processes[id] != nil, let started = startedWithHelper[id] { return started }
-        let record = try? JSONDecoder().decode(Machine.self, from: Data(contentsOf: launched(id)))
-        return record?.helper == true
+        return launchRecord(of: id)?.helper == true
     }
 
     /// Put back the hardware a suspended machine was started with, and start it, so that it carries on.
@@ -1706,6 +1721,8 @@ final class Library {
         let machine = machines.first { $0.id == id }
         let thrownAway = machine?.isThrowaway == true
         let failed = !cut && status != 0
+        // One that stopped with an error did not shut down, and is not started again.
+        let restarting = failed ? restarts.removeValue(forKey: id) : nil
         if let machine { noteInstall(machine, status: status, cut: cut) }
         // Before a throwaway machine goes, and its console and log with it.
         let report = failed ? Self.crashReport(in: consoles[id] ?? "", folder: crashFolder) : nil
@@ -1720,7 +1737,11 @@ final class Library {
         guard failed else { return }
         let words = Self.stopped(machine?.name ?? String(localized: "The machine"), why: why, report: report != nil,
                                  thrownAway: thrownAway)
-        alert(words.title, words.message)
+        let said = restarting.map {
+            words.message + " " + ($0.snapshot ? String(localized: "No snapshot was taken and it was not started again.")
+                : String(localized: "It was not started again."))
+        }
+        alert(words.title, said ?? words.message)
         (crashReport, problemMachine, problemKept) = (report, id, kept)
         if resume { problemResume = id }
     }
@@ -1779,12 +1800,21 @@ final class Library {
                                   with: String(localized: "To start afresh, use Discard Saved State on the machine’s page")))
     }
 
-    /// Press the power button: the system in the machine shuts itself down.
-    func shutDown(_ id: UUID) { request("shutdown", else: "\u{1}p", of: id) }
+    /// Press the power button: the system in the machine shuts itself down. Asked for by the person, so it stays off.
+    func shutDown(_ id: UUID) {
+        restarts[id] = nil
+        powerButton(self, id)
+    }
+
+    /// What presses it; tests catch it.
+    @ObservationIgnored var powerButton: @MainActor (Library, UUID) -> Void = {
+        $0.request("shutdown", else: "\u{1}p", of: $1)
+    }
 
     /// Cut the power, as holding the button of a real computer would.
     func forceStop(_ id: UUID) {
         forced.insert(id)
+        restarts[id] = nil
         request("stop", else: "\u{1}x", of: id)
     }
 
@@ -1793,7 +1823,7 @@ final class Library {
 
     /// Ask over the control socket; a disposable machine beside another on the same disk has none, and is asked
     /// through its console. The question goes away from the main thread, and a machine that does not answer is said so.
-    private func request(_ request: String, else keys: String, of id: UUID) {
+    func request(_ request: String, else keys: String, of id: UUID) {
         guard let machine = machines.first(where: { $0.id == id }) else { return }
         if processes[id] != nil && machine.disposable == true {
             send(keys, to: id)
@@ -1811,6 +1841,7 @@ final class Library {
             } else if inputs[id] != nil {
                 send(keys, to: id)
             } else {
+                restarts[id] = nil
                 notResponding(machine.name)
             }
         }
@@ -1916,7 +1947,7 @@ final class Library {
                 watch.rearm()
             }
             quiet[id] = watch
-            if let rule, !suspending.contains(id), !stillLifeOrBusy(id),
+            if let rule, !suspending.contains(id), !stillLifeOrBusy(id), restarts[id] == nil,
                rule.when == .idle ? watch.idle(for: rule.minutes, now: now) : watch.unseen(for: rule.minutes, now: now),
                suspendTried[id].map({ now.timeIntervalSince($0) >= Self.suspendRetry }) ?? true {
                 suspendTried[id] = now
@@ -2005,6 +2036,7 @@ final class Library {
         await firstLook?.value
         for machine in machines {
             guard SnapshotSchedule.eligible(machine, running: running.contains(machine.id), busy: busy.contains(machine.id)),
+                  restarts[machine.id] == nil,
                   FileManager.default.fileExists(atPath: machine.disk),
                   scheduleTried[machine.id].map({ now.timeIntervalSince($0) >= SnapshotSchedule.retryAfter }) ?? true
             else { continue }
@@ -2065,7 +2097,8 @@ final class Library {
                 since[id] = nil
                 usage[id] = nil
                 history[id] = nil
-                announceStop(id)
+                // One that is about to be started again has not stopped, as far as anyone need be told.
+                if restarts[id] == nil { announceStop(id) }
             }
             running = found
             Recordings.shared.end(except: found)
@@ -2073,6 +2106,7 @@ final class Library {
         }
         // With the schedule turned off there is nothing left to be failing.
         if !scheduledFailures.isEmpty, SnapshotSchedule.interval == .never { scheduledFailures = [:] }
+        advanceRestarts()
         easeMachines()
         for id in running {
             // Only the machine's own process: the one this app started may be a supervisor around it.

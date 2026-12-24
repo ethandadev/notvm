@@ -207,7 +207,8 @@ extension Library {
         guard !ruled.isEmpty else { return }
         let state = mac ?? MacSuspend.readMac()
         macSuspendTried = macSuspendTried.filter { running.contains($0.key) }
-        for machine in ruled where !suspending.contains(machine.id) && machine.disposable != true {
+        for machine in ruled where !suspending.contains(machine.id) && machine.disposable != true
+            && restarts[machine.id] == nil {
             let age = since[machine.id].map { now.timeIntervalSince($0) } ?? .infinity
             guard let reason = machine.macSuspend?.reason(for: state, runningFor: age),
                   MacSuspend.mayTry(since: macSuspendTried[machine.id], now: now) else { continue }

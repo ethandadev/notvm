@@ -402,6 +402,13 @@ struct MenuBarMenu: View {
                     Button("Copy ssh Command") { library.copySSHCommand(of: machine) }
                     Button("Open ssh in Terminal") { library.openSSH(of: machine) }
                 }
+                if library.offersRestart(machine) {
+                    Button("Restart…") {
+                        library.restartAsked = Restart.Request(machine: machine.id)
+                        showMainWindow()
+                    }
+                    .disabled(!library.canRestart(machine))
+                }
                 Button("Shut Down") { library.shutDown(machine.id) }
                 // The question is asked in the window of the app, as it is from the sidebar.
                 Button("Force Stop…") {

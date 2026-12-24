@@ -1511,6 +1511,12 @@
     "It was idle for %lld minutes." : {
 
     },
+    "It was not restarted. Look at its window, or use Force Stop." : {
+
+    },
+    "It was not started again." : {
+
+    },
     "It was thrown away." : {
 
     },
@@ -1521,6 +1527,9 @@
 
     },
     "Its disk file is missing: %@. Move the file back, or remove this machine." : {
+
+    },
+    "Its disk was in use." : {
 
     },
     "Its second disk goes to the Trash too." : {
@@ -1911,6 +1920,15 @@
 
     },
     "No paired devices. Pair one in System Settings." : {
+
+    },
+    "No snapshot was taken and it was not restarted. Look at its window, or use Force Stop." : {
+
+    },
+    "No snapshot was taken and it was not started again." : {
+
+    },
+    "No snapshot was taken of “%@”" : {
 
     },
     "No snapshots yet. A snapshot keeps the disk as it is now, so you can go back to it." : {
@@ -2354,6 +2372,21 @@
     "Resolution" : {
 
     },
+    "Restart" : {
+
+    },
+    "Restart %@…" : {
+
+    },
+    "Restart “%@”?" : {
+
+    },
+    "Restarted “%@”" : {
+
+    },
+    "Restart…" : {
+
+    },
     "Restore" : {
 
     },
@@ -2724,6 +2757,9 @@
     "Shut Down and Quit asks the machine to turn itself off, then quits notvm. Leave Running quits notvm and the machine keeps running." : {
 
     },
+    "Shut Down and Take Snapshot" : {
+
+    },
     "Shut down" : {
 
     },
@@ -2739,10 +2775,22 @@
     "Shut down the machine to take, restore or delete snapshots." : {
 
     },
+    "Shut down “%@”, take a snapshot and start it again?" : {
+
+    },
     "Shut the machine down and start it again first." : {
 
     },
     "Shut the machine down first." : {
+
+    },
+    "Shut the machine down, then start it again" : {
+
+    },
+    "Shutting down to restart…" : {
+
+    },
+    "Shutting down to take a snapshot…" : {
 
     },
     "Shutting down “%@”." : {
@@ -2851,6 +2899,9 @@
 
     },
     "Started from" : {
+
+    },
+    "Started “%@” again" : {
 
     },
     "Starting “%@”." : {
@@ -3249,6 +3300,12 @@
 
     },
     "The second disk is kept on top of another image, which would be left behind. Make it a disk of its own with “notvm img convert” first." : {
+
+    },
+    "The system inside is asked to shut down, as by its power button, and the machine is started again once it has. Save your work first." : {
+
+    },
+    "The system inside is asked to shut down, as by its power button. The snapshot is taken while the machine is off, and then it is started again. Save your work first." : {
 
     },
     "The update was not installed" : {
@@ -3805,6 +3862,9 @@
 
     },
     "“%@” did not answer." : {
+
+    },
+    "“%@” did not shut down" : {
 
     },
     "“%@” has no snapshots yet" : {

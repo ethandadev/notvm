@@ -73,17 +73,17 @@ private let always: Set<String> = ["open", "pin", "rename", "disk", "console"]
     let size = "size"
     library.apply([linux.id: try #require(Control.Status("running 4242 \(linux.disk)")),
                    mac.id: try #require(Control.Status("running 4243 \(mac.disk)"))])
-    let running = always.union(["window", "pause", "suspend", "shutdown", "stop", "immersive", "send", "type", "cad",
+    let running = always.union(["window", "pause", "suspend", "shutdown", "restart", "stop", "immersive", "send", "type", "cad",
                                 size, "screenshot", "save-screenshot", "record", "record-sound", "open-ssh", "ssh",
                                 "snapshots"])
     #expect(verbs(of: linux, in: library) == running)
-    #expect(verbs(of: mac, in: library) == always.union(["window", "shutdown", "stop"]))
+    #expect(verbs(of: mac, in: library) == always.union(["window", "shutdown", "restart", "stop"]))
 
     // Paused: nothing is typed or sent into it, and no film is begun.
     library.apply([linux.id: try #require(Control.Status("paused 4242 \(linux.disk)")),
                    mac.id: try #require(Control.Status("running 4243 \(mac.disk)"))])
     #expect(verbs(of: linux, in: library) == running.subtracting(
-        ["immersive", "send", "type", "cad", size, "record", "record-sound"]))
+        ["restart", "immersive", "send", "type", "cad", size, "record", "record-sound"]))
 
     // With nothing typed, the less common are left out, and typing finds them.
     let common = verbs(of: linux, in: library, query: "")

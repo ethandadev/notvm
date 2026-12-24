@@ -108,6 +108,9 @@ struct MachineHeader: View {
             } else if let activity = library.activity[machine.id] {
                 ProgressView().controlSize(.small)
                 Text(activity)
+            } else if let restart = library.restarts[machine.id] {
+                ProgressView().controlSize(.small)
+                Text(restart.snapshot ? "Shutting down to take a snapshot…" : "Shutting down to restart…")
             } else if running {
                 Image(systemName: paused ? "pause.fill" : "circle.fill")
                     .font(.system(size: 9))
@@ -166,6 +169,10 @@ struct MachineHeader: View {
                     }
                     Menu("Power", systemImage: "power") {
                         Button("Shut Down") { library.shutDown(machine.id) }
+                        if library.offersRestart(machine) {
+                            Button("Restart…") { library.restartAsked = Restart.Request(machine: machine.id) }
+                                .disabled(!library.canRestart(machine))
+                        }
                         Button("Force Stop…") { library.stopping = machine.id }
                     }
                     .menuStyle(.button)
