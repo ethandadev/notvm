@@ -501,26 +501,30 @@ final class Library {
     }
 
     /// Run `notvm snapshot`, which knows what belongs to a machine: its disk, UEFI variables and TPM.
-    func snapshotTool(_ arguments: [String]) async -> String? {
-        await tool(["snapshot"] + arguments)
+    func snapshotTool(_ arguments: [String], quietly: ((String) -> Void)? = nil) async -> String? {
+        await tool(["snapshot"] + arguments, quietly: quietly)
     }
 
     /// Run the notvm command line with `arguments`, away from the main thread. What it prints, or nil (and the
     /// problem shown) when it fails.
-    private func tool(_ arguments: [String]) async -> String? {
-        await run(binary, arguments)
+    private func tool(_ arguments: [String], quietly: ((String) -> Void)? = nil) async -> String? {
+        await run(binary, arguments, quietly: quietly)
     }
 
-    /// Run `program` with `arguments`, away from the main thread. What it prints, or nil (and the problem shown).
-    private func run(_ binary: URL, _ arguments: [String]) async -> String? {
+    /// Run `program` with `arguments`, away from the main thread. What it prints, or nil when it fails, with why given to
+    /// `quietly`, or shown as the problem when there is none.
+    private func run(_ binary: URL, _ arguments: [String], quietly: ((String) -> Void)? = nil) async -> String? {
+        func fail(_ why: String) {
+            if let quietly { quietly(why) } else { problem = why }
+        }
         guard let (status, out, err) = await Self.execute(binary, arguments) else {
-            problem = fromCheckout ? String(localized: "Could not run \(binary.path). Build notvm first (see the README).")
-                : String(localized: "Part of notvm is missing. Download notvm again.")
+            fail(fromCheckout ? String(localized: "Could not run \(binary.path). Build notvm first (see the README).")
+                : String(localized: "Part of notvm is missing. Download notvm again."))
             return nil
         }
         if status != 0 {
             let said = err.trimmingCharacters(in: .whitespacesAndNewlines)
-            problem = said.hasPrefix("notvm: ") ? Self.sentence(said) : said
+            fail(said.hasPrefix("notvm: ") ? Self.sentence(said) : said)
             return nil
         }
         return out
@@ -781,10 +785,10 @@ final class Library {
         }.value
     }
 
-    func loadSnapshots(_ machine: Machine) async {
+    func loadSnapshots(_ machine: Machine, quietly: ((String) -> Void)? = nil) async {
         guard !stillLife else { return }
         // The disk of a running machine is locked, and the list does not need it.
-        let list = await snapshotTool([machine.disk, "list"])
+        let list = await snapshotTool([machine.disk, "list"], quietly: quietly)
         // Not known, rather than none, when they cannot be read. The tool lists nothing, and does not fail, for a disk
         // that is not there, as on a drive that is unplugged.
         guard let list, !list.isEmpty || FileManager.default.fileExists(atPath: machine.disk) else {
@@ -823,7 +827,10 @@ final class Library {
             if isSuspended(machine) { flags.append("--discard-state") }
         }
         let done = await snapshotTool([machine.disk, verb, name] + flags)
-        if done != nil, verb == "save" { keepPicture(for: machine, with: name) }
+        if done != nil, verb == "save" {
+            keepPicture(for: machine, with: name)
+            scheduledFailures[machine.id] = nil
+        }
         if done != nil, verb == "delete" { SnapshotPictures.remove(disk: machine.disk, name: name) }
         await loadSnapshots(machine)
         activity[machine.id] = nil
@@ -1844,6 +1851,8 @@ final class Library {
         }
     }
 
+    /// Why each machine's last scheduled snapshot failed, until a snapshot of it works or the person dismisses it.
+    var scheduledFailures: [UUID: String] = [:]
     /// When the app last looked at which machines are due a snapshot, and when it last tried for each.
     @ObservationIgnored private var lastScheduleLook = Date.distantPast
     /// Whether the app looks for itself, every few minutes; tests call `takeScheduledSnapshots` at times of their own.
@@ -1851,7 +1860,7 @@ final class Library {
     @ObservationIgnored private var scheduleTried: [UUID: Date] = [:]
 
     /// Take the snapshot each machine that is off is due, if the person asked for them. A try that fails is not shown
-    /// as a problem, as nobody asked at that moment, and is made again an hour on.
+    /// as a problem, as nobody asked at that moment: the machine's page says so, and it is made again an hour on.
     func takeScheduledSnapshots(now: Date = .now) async {
         lastScheduleLook = now
         let interval = SnapshotSchedule.interval
@@ -1862,7 +1871,9 @@ final class Library {
                   FileManager.default.fileExists(atPath: machine.disk),
                   scheduleTried[machine.id].map({ now.timeIntervalSince($0) >= SnapshotSchedule.retryAfter }) ?? true
             else { continue }
-            await loadSnapshots(machine)
+            // Nobody asked at this moment, so what goes wrong is kept for the machine's page rather than put up.
+            func note(_ why: String) { scheduledFailures[machine.id] = why }
+            await loadSnapshots(machine, quietly: note)
             // Not known, so not done: the list could not be read.
             guard let names = snapshots[machine.id],
                   SnapshotSchedule.isDue(last: SnapshotSchedule.last(in: names), now: now, interval: interval) else { continue }
@@ -1870,9 +1881,7 @@ final class Library {
             // Rechecked: a machine may have been started while the list was read.
             guard !running.contains(machine.id), activity[machine.id] == nil else { continue }
             activity[machine.id] = String(localized: "Taking a snapshot…")
-            let shown = (problem, problemTitle)
-            if await autoSnapshot(machine, .scheduled, now: now) { scheduleTried[machine.id] = nil }
-            (problem, problemTitle) = shown
+            if await autoSnapshot(machine, .scheduled, now: now, quietly: note) { scheduleTried[machine.id] = nil }
             activity[machine.id] = nil
         }
     }

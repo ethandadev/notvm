@@ -251,12 +251,21 @@ import Testing
         try Data().write(to: URL(fileURLWithPath: machine.disk + ".fail"))
         func tries() -> Int { log(of: machine).filter { $0.hasPrefix("save") }.count }
         let start = date("2026-12-15 10:00:00")
+        // What is already up, a crash report included, stays up.
+        library.problem = "a crash"
+        library.crashReport = dir.appendingPathComponent("crash.txt")
         await library.takeScheduledSnapshots(now: start)
-        #expect(tries() == 1 && library.problem == nil)
+        #expect(tries() == 1 && library.problem == "a crash" && library.crashReport != nil)
+        #expect(library.scheduledFailures[machine.id]?.isEmpty == false)
+        library.problem = nil
         await library.takeScheduledSnapshots(now: start + 600)
         #expect(tries() == 1)
         await library.takeScheduledSnapshots(now: start + 3700)
         #expect(tries() == 2 && library.problem == nil)
+        // The next one that works takes the warning away.
+        try FileManager.default.removeItem(at: URL(fileURLWithPath: machine.disk + ".fail"))
+        await library.takeScheduledSnapshots(now: start + 7400)
+        #expect(tries() == 3 && library.scheduledFailures[machine.id] == nil)
     }
 }
 

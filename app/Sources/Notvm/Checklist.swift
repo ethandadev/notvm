@@ -197,12 +197,25 @@ struct HealthStrip: View {
 
     var body: some View {
         let shown = Health.problems(facts).filter { !gone.contains($0.rawValue) }
+        let failure = library.scheduledFailures[machine.id]
         VStack(spacing: 6) {
-            ForEach(shown) { kind in banner(kind) }
+            ForEach(shown) { kind in
+                banner(symbol(kind), color(kind), message(kind)) {
+                    Health.dismiss(kind, of: machine.id)
+                    gone.insert(kind.rawValue)
+                }
+            }
+            if let failure {
+                // Not remembered as dismissed: the next failure is news again.
+                banner("exclamationmark.triangle", .orange, "Scheduled snapshots are failing: \(failure)") {
+                    library.scheduledFailures[machine.id] = nil
+                }
+            }
         }
         .padding(.horizontal, 20)
-        .padding(.top, shown.isEmpty ? 0 : 8)
+        .padding(.top, shown.isEmpty && failure == nil ? 0 : 8)
         .animation(still ? nil : .flow, value: shown)
+        .animation(still ? nil : .flow, value: failure)
         .task(id: machine.id) { gone = Health.dismissed(machine.id) }
         .task(id: library.running.contains(machine.id)) { await measure() }
         .onChange(of: library.snapshots[machine.id] ?? []) { Task { await measure() } }
@@ -221,15 +234,22 @@ struct HealthStrip: View {
         if found != facts { facts = found }
     }
 
-    private func banner(_ kind: Health.Kind) -> some View {
+    private func symbol(_ kind: Health.Kind) -> String {
+        kind == .snapshotOld ? "clock.arrow.circlepath" : "exclamationmark.triangle"
+    }
+
+    private func color(_ kind: Health.Kind) -> Color { kind == .snapshotOld ? .secondary : .orange }
+
+    private func banner(
+        _ symbol: String, _ color: Color, _ text: LocalizedStringKey, dismiss: @escaping () -> Void
+    ) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: kind == .snapshotOld ? "clock.arrow.circlepath" : "exclamationmark.triangle")
-                .foregroundStyle(kind == .snapshotOld ? Color.secondary : Color.orange)
+            Image(systemName: symbol)
+                .foregroundStyle(color)
                 .accessibilityHidden(true)
-            Text(message(kind)).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+            Text(text).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
             Button {
-                Health.dismiss(kind, of: machine.id)
-                gone.insert(kind.rawValue)
+                dismiss()
             } label: {
                 Image(systemName: "xmark").font(.caption.weight(.semibold))
             }

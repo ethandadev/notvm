@@ -81,20 +81,22 @@ extension Library {
 
     /// Take a snapshot of the machine's disk for `reason`, and let go of the oldest of its kind past the number kept.
     /// False if there is none to be had, in which case the problem is said and what it was for is not to go on.
-    /// `keeping` is a snapshot that is about to be used, which is not let go of however old it is.
+    /// `keeping` is a snapshot that is about to be used, which is not let go of however old it is. With `quietly`, what
+    /// goes wrong is given to it rather than put up.
     func autoSnapshot(_ machine: Machine, _ reason: AutoSnapshots.Reason, now: Date = .now,
-                      keeping: String? = nil) async -> Bool {
+                      keeping: String? = nil, quietly: ((String) -> Void)? = nil) async -> Bool {
         guard machine.hasControls, !stillLife else { return true }
         let name = AutoSnapshots.name(reason, at: now)
-        guard await snapshotTool([machine.disk, "save", name]) != nil else { return false }
+        guard await snapshotTool([machine.disk, "save", name], quietly: quietly) != nil else { return false }
         keepPicture(for: machine, with: name)
-        await loadSnapshots(machine)
+        scheduledFailures[machine.id] = nil
+        await loadSnapshots(machine, quietly: quietly)
         for old in AutoSnapshots.toPrune(snapshots[machine.id] ?? [], keep: AutoSnapshots.kept) where old != keeping {
-            if await snapshotTool([machine.disk, "delete", old]) != nil {
+            if await snapshotTool([machine.disk, "delete", old], quietly: quietly) != nil {
                 SnapshotPictures.remove(disk: machine.disk, name: old)
             }
         }
-        await loadSnapshots(machine)
+        await loadSnapshots(machine, quietly: quietly)
         return true
     }
 }
