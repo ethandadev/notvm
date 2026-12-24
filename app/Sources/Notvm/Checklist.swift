@@ -33,23 +33,50 @@ struct Checklist: Equatable {
     /// A disk this big has had a system put on it: an empty one takes next to nothing on the Mac.
     static let installedFrom: Int64 = 2 << 30
 
+    /// Alpine and OpenBSD are whole systems in far less, and are told apart by what their installers are called. Only
+    /// while the machine is off: an installer at work may stand at that size for a while.
+    static let smallSystems: [(installer: String, installedFrom: Int64)] =
+        [("Alpine", 150 << 20), ("OpenBSD", 500 << 20)]
+
+    static func installed(_ machine: Machine, diskUsed: Int64?, running: Bool) -> Bool {
+        let used = diskUsed ?? 0
+        if used >= installedFrom { return true }
+        guard !running, let file = machine.installer.map({ URL(fileURLWithPath: $0).lastPathComponent }) else {
+            return false
+        }
+        return smallSystems.contains { small in
+            let pattern = Installer.all.first { $0.name.hasPrefix(small.installer) }?.pattern
+            return used >= small.installedFrom && pattern.map { file.wholeMatch(of: try! Regex($0)) != nil } == true
+        }
+    }
+
+    private static func key(_ id: UUID) -> String { "checklistInstalled.\(id.uuidString)" }
+
+    /// That the machine was once seen to hold a system. It stays so when the installer is ejected.
+    static func recorded(_ id: UUID, in store: UserDefaults = .standard) -> Bool { store.bool(forKey: key(id)) }
+    static func record(_ id: UUID, in store: UserDefaults = .standard) { store.set(true, forKey: key(id)) }
+
     let items: [Item]
 
     /// The steps that apply to `machine`. A Mac machine has no snapshots and no SSH forwarding, and a template is never
     /// started, so those have no list.
-    init(machine: Machine, diskUsed: Int64?, snapshotCount: Int) {
+    init(machine: Machine, diskUsed: Int64?, snapshotCount: Int, running: Bool = false, recorded: Bool = false) {
         guard machine.hasControls, machine.template != true else {
             items = []
             return
         }
-        var found = [Item(step: .install, done: (diskUsed ?? 0) >= Self.installedFrom)]
+        let installed = recorded || Self.installed(machine, diskUsed: diskUsed, running: running)
+        var found = [Item(step: .install, done: installed)]
         if machine.canForwardPorts { found.append(Item(step: .ssh, done: machine.sshPort != nil)) }
         found.append(Item(step: .snapshot, done: snapshotCount > 0))
         items = found
     }
 
-    var finished: Bool { items.allSatisfy(\.done) }
-    var done: Int { items.filter(\.done).count }
+    /// The steps that have to be done for the list to be finished. SSH is offered, and no more.
+    private var needed: [Item] { items.filter { $0.step != .ssh } }
+    var finished: Bool { needed.allSatisfy(\.done) }
+    var done: Int { needed.filter(\.done).count }
+    var count: Int { needed.count }
 }
 
 /// The checklist as a section of the page, until it is done or hidden.
@@ -60,6 +87,7 @@ struct ChecklistSection: View {
     let open: (Checklist.Step) -> Void
     @AppStorage private var hidden: Bool
     @State private var used: Int64?
+    @State private var offeringSSH = false
 
     init(machine: Machine, open: @escaping (Checklist.Step) -> Void) {
         self.machine = machine
@@ -69,13 +97,14 @@ struct ChecklistSection: View {
 
     var body: some View {
         let list = Checklist(
-            machine: machine, diskUsed: used, snapshotCount: library.snapshots[machine.id]?.count ?? 0)
+            machine: machine, diskUsed: used, snapshotCount: library.snapshots[machine.id]?.count ?? 0,
+            running: library.running.contains(machine.id), recorded: Checklist.recorded(machine.id))
         Group {
             if !hidden, !list.items.isEmpty, !list.finished {
                 Section {
                     ForEach(list.items) { item in row(item) }
                     HStack {
-                        Text("\(list.done) of \(list.items.count) done").foregroundStyle(.secondary)
+                        Text("\(list.done) of \(list.count) done").foregroundStyle(.secondary)
                         Spacer()
                         Button("Hide Checklist") { hidden = true }
                             .buttonStyle(.link)
@@ -87,31 +116,53 @@ struct ChecklistSection: View {
                 }
             }
         }
-        .task(id: machine.disk) { used = DiskSpace(machine.disk)?.used }
+        .task(id: machine.disk) { measure() }
         .task(id: library.running.contains(machine.id)) {
-            used = DiskSpace(machine.disk)?.used
+            measure()
             await library.loadSnapshots(machine)
+        }
+        .setUpSSH(machine, offering: $offeringSSH)
+    }
+
+    private func measure() {
+        used = DiskSpace(machine.disk)?.used
+        if Checklist.installed(machine, diskUsed: used, running: library.running.contains(machine.id)) {
+            Checklist.record(machine.id)
         }
     }
 
     private func row(_ item: Checklist.Item) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(item.done ? Color.green : Color.secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.step.title).strikethrough(item.done, color: .secondary)
-                if !item.done {
-                    Text(item.step.hint).font(.caption).foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(item.done ? Color.green : Color.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.step.title).strikethrough(item.done, color: .secondary)
+                    if !item.done {
+                        Text(item.step.hint).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(item.done ? Text("Done") : Text("Not done"))
             Spacer(minLength: 0)
-            if !item.done, item.step == .snapshot {
-                Button("Open Snapshots") { open(.snapshot) }
-            }
+            if !item.done { button(item.step) }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(item.done ? Text("Done") : Text("Not done"))
+    }
+
+    @ViewBuilder private func button(_ step: Checklist.Step) -> some View {
+        switch step {
+        case .install:
+            if !library.running.contains(machine.id) {
+                Button("Start") { library.start(machine) }
+                    .disabled(library.busy.contains(machine.id))
+            }
+        case .ssh:
+            Button("Set Up SSH…") { offeringSSH = true }
+        case .snapshot:
+            Button("Open Snapshots") { open(.snapshot) }
+        }
     }
 }
 

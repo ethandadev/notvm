@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 /// Getting into a machine over SSH: the command that does it, from the port that leads to the machine's port 22.
 extension Machine {
@@ -92,5 +93,28 @@ extension Library {
         changed.advanced.forward = machine.forwardingForSSH()
         update(changed)
         forwardNewPorts(of: changed)
+    }
+}
+
+/// The question asked before a port is forwarded for SSH, wherever on the page it is offered.
+private struct SetUpSSH: ViewModifier {
+    @Environment(Library.self) private var library
+    let machine: Machine
+    @Binding var offering: Bool
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Set up SSH to “\(machine.name)”?", isPresented: $offering) {
+            Button("Forward Port \(String(machine.sshPortToOffer))") {
+                library.addSSHForward(to: machine)
+            }
+        } message: {
+            Text("A port of this Mac, reachable from this Mac only, then leads to port 22 of the machine. The machine needs an SSH server running.")
+        }
+    }
+}
+
+extension View {
+    func setUpSSH(_ machine: Machine, offering: Binding<Bool>) -> some View {
+        modifier(SetUpSSH(machine: machine, offering: offering))
     }
 }

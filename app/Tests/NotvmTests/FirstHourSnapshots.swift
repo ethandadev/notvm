@@ -115,4 +115,12 @@ struct FirstHourSnapshots {
             .environment(library)
             .environment(\.stillFrame, true))
     }
+
+    @Test func theChecklistOfANewMachine() async throws {
+        let (library, scratch) = try library()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let machine = Machine(name: "Debian", system: .linux, disk: scratch.appendingPathComponent("d.img").path)
+        try await draw("checklist", width: 640, height: 300,
+                       Form { ChecklistSection(machine: machine) { _ in } }.formStyle(.grouped).environment(library))
+    }
 }

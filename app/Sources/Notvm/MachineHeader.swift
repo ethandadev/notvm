@@ -44,13 +44,7 @@ struct MachineHeader: View {
         } message: {
             Text("Anything not saved inside the machine is lost. This cannot be undone.")
         }
-        .confirmationDialog("Set up SSH to “\(machine.name)”?", isPresented: $offeringSSH) {
-            Button("Forward Port \(String(machine.sshPortToOffer))") {
-                library.addSSHForward(to: machine)
-            }
-        } message: {
-            Text("A port of this Mac, reachable from this Mac only, then leads to port 22 of the machine. The machine needs an SSH server running.")
-        }
+        .setUpSSH(machine, offering: $offeringSSH)
     }
 
     private var screen: some View {

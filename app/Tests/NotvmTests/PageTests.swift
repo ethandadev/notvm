@@ -47,6 +47,41 @@ import Testing
     #expect(Checklist(machine: machine, diskUsed: 0, snapshotCount: 0).items.isEmpty)
 }
 
+@Test func theChecklistIsFinishedWithoutSSH() {
+    let machine = Machine(name: "Dev", system: .linux, disk: "d.img")
+    let list = Checklist(machine: machine, diskUsed: 5 << 30, snapshotCount: 1)
+    #expect(list.items.map(\.step) == [.install, .ssh, .snapshot])
+    #expect(list.finished && list.done == 2 && list.count == 2)
+    #expect(!Checklist(machine: machine, diskUsed: 5 << 30, snapshotCount: 0).finished)
+}
+
+@Test func aRecordedInstallStaysTicked() throws {
+    let suite = "notvm.tests.checklist.\(UUID().uuidString)"
+    let store = try #require(UserDefaults(suiteName: suite))
+    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    var machine = Machine(name: "Dev", system: .linux, disk: "d.img")
+    machine.installer = nil
+    #expect(!Checklist.recorded(machine.id, in: store))
+    Checklist.record(machine.id, in: store)
+    #expect(Checklist.recorded(machine.id, in: store))
+    let list = Checklist(machine: machine, diskUsed: 0, snapshotCount: 0,
+                         recorded: Checklist.recorded(machine.id, in: store))
+    #expect(list.items.first?.done == true && list.done == 1)
+}
+
+@Test func aSmallSystemCountsAsInstalledSoonerAndOnlyWhileOff() {
+    var machine = Machine(name: "Dev", system: .linux, disk: "d.img")
+    func done(_ installer: String?, _ used: Int64, running: Bool = false) -> Bool {
+        machine.installer = installer
+        return Checklist.installed(machine, diskUsed: used, running: running)
+    }
+    let alpine = "/tmp/alpine-standard-3.22.1-aarch64.iso", openbsd = "/tmp/miniroot78.img"
+    #expect(done(alpine, 160 << 20) && !done(alpine, 140 << 20) && !done(alpine, 160 << 20, running: true))
+    #expect(done(openbsd, 510 << 20) && !done(openbsd, 490 << 20) && !done(openbsd, 510 << 20, running: true))
+    #expect(!done("/tmp/debian-13.2.0-arm64-netinst.iso", 510 << 20) && !done(nil, 510 << 20))
+    #expect(done(nil, 2 << 30, running: true))
+}
+
 @Test func theHealthStripNoticesOnlyWhatTheAppKnows() {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     var facts = Health.Facts(now: now)
