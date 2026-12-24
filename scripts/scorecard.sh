@@ -538,15 +538,33 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------- serial numbers and UUID
-ps=$(dmi product_serial); pu=$(dmi product_uuid); ds=$(cat /sys/class/nvme/nvme0/serial 2>/dev/null | sed 's/ *$//')
-bad=""
+ds=$(cat /sys/class/nvme/nvme0/serial 2>/dev/null | sed 's/ *$//')
+bad=""; unread=""
+# The kernel lets only root read the serial number and the UUID: one that cannot be read is said to be, not failed.
+ps=""; pu=""
+if [ -e /sys/class/dmi/id/product_serial ] && ! $SUDO test -r /sys/class/dmi/id/product_serial; then
+  unread="$unread product serial" ps=unread
+else
+  ps=$($SUDO cat /sys/class/dmi/id/product_serial 2>/dev/null)
+fi
+if [ -e /sys/class/dmi/id/product_uuid ] && ! $SUDO test -r /sys/class/dmi/id/product_uuid; then
+  unread="$unread UUID" pu=unread
+else
+  pu=$($SUDO cat /sys/class/dmi/id/product_uuid 2>/dev/null)
+fi
 case "$ps" in "" | 0 | None | "Not Specified" | "To Be Filled By O.E.M." | "Default string" | 1234567890 | 0123456789) bad="$bad product serial '$ps' is a placeholder;" ;; esac
 case "$pu" in "" | 00000000-0000-0000-0000-000000000000 | ffffffff-ffff-ffff-ffff-ffffffffffff) bad="$bad UUID '$pu' is a placeholder;" ;; esac
 # The identity every machine of one release shares: a detector that knows it needs no other test.
 [ "$ps" = PF3K7RQ2 ] && bad="$bad product serial is the fixed default shared by every unpersonalised machine;"
 [ "$ds" = S4EVNM0R603821J ] && bad="$bad disk serial is the fixed default;"
-[ -z "$bad" ] && check identity PASS "serial numbers and UUID are a machine's own, not placeholders or a shared default" "serial $ps, disk $ds" ||
-  check identity FAIL "serial numbers and UUID are a machine's own, not placeholders or a shared default" "$bad"
+what="serial numbers and UUID are a machine's own, not placeholders or a shared default"
+if [ -n "$bad" ]; then
+  check identity FAIL "$what" "$bad"
+elif [ -n "$unread" ]; then
+  check identity INFO "$what" "not readable without root:$unread; disk $ds"
+else
+  check identity PASS "$what" "serial $ps, disk $ds"
+fi
 
 # --------------------------------------------------------------------------------------------------------------- timing
 # Reading a PCI config register through sysfs makes the kernel do an MMIO read of the PCIe config window (ECAM), which
