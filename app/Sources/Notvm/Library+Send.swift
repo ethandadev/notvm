@@ -127,6 +127,8 @@ extension Library {
     /// machine was running already when the app was opened, and may have one from before.
     func canEjectSticks(_ id: UUID) -> Bool {
         running.contains(id) && sticksMayBeIn.contains(id) && !suspending.contains(id)
+            // A Mac machine found running at launch takes no stick.
+            && machines.first { $0.id == id }?.hasUSB == true
     }
 
     /// Note the machines found running as the app opens, which may hold a stick an earlier run of it put there.

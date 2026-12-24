@@ -231,3 +231,15 @@ func dropPictures() async throws {
             .write(to: out.appendingPathComponent("drop-\(mode).png"))
     }
 }
+
+@MainActor @Test func aMacMachineFoundRunningIsNotOfferedEjectUSBSticks() throws {
+    let keep = try Keep("mac-sticks")
+    let mac = try keep.add(Machine(name: "Mac", system: .macos, disk: try keep.file("mac.img").path))
+    let linux = try keep.add(Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path))
+    keep.library.apply(Dictionary(uniqueKeysWithValues: try [mac, linux].map {
+        ($0.id, try #require(Control.Status("running 4242 \($0.disk)")))
+    }))
+    keep.library.noteRunningAtLaunch()
+    #expect(!keep.library.canEjectSticks(mac.id))
+    #expect(keep.library.canEjectSticks(linux.id))
+}
