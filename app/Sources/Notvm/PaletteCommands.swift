@@ -168,6 +168,7 @@ struct PaletteCommand: Identifiable {
             add("snapshots", String(localized: "Snapshots of \(name)"), "clock") { show(.snapshots) }
         }
         add("console", String(localized: "Console of \(name)"), "apple.terminal", queryOnly: true) { show(.console) }
+        add("look", String(localized: "Quick Look \(name)"), "eye", shortcut: "⌘Y", queryOnly: true) { library.preview(id) }
         add("open", String(localized: "Go to \(name)"), Notvm.symbol(machine.system)) { library.page = .machine(id) }
         return commands
     }

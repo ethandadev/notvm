@@ -180,7 +180,8 @@ struct OverviewView: View {
                         }
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 18)], spacing: 18) {
                             ForEach(Array(group.machines.enumerated()), id: \.element.id) { order, machine in
-                                OverviewCard(machine: machine, state: state(of: machine))
+                                OverviewCard(machine: machine, state: state(of: machine),
+                                             order: groups.flatMap { $0.machines.map(\.id) })
                                     .tilts(by: 5, lift: 1.015, corner: 16, casts: false)
                                     .arrives(order)
                             }
@@ -204,6 +205,8 @@ private struct OverviewCard: View {
     @Environment(Library.self) private var library
     let machine: Machine
     let state: MachineState
+    /// The cards as they are laid out, for the preview's arrows.
+    let order: [UUID]
     /// What the machine's disk takes on the Mac, once known.
     @State private var used: Int64?
 
@@ -259,6 +262,17 @@ private struct OverviewCard: View {
         // One card to move through, named for the machine and what it is doing, with its buttons inside.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(machine.name), \(state.title)")
+        // Reached by the keyboard as one thing: Return opens its page, Space looks at its screen.
+        .focusable()
+        .onKeyPress(.return) {
+            library.page = .machine(machine.id)
+            return .handled
+        }
+        .onKeyPress(.space) {
+            library.preview(machine.id, among: order)
+            return .handled
+        }
+        .accessibilityAction(named: "Quick Look") { library.preview(machine.id, among: order) }
         .contextMenu { MachineMenu(machine: machine) }
         .task(id: machine.disk) { used = DiskSpace(machine.disk)?.used }
         // A machine that starts or stops has written to its disk.

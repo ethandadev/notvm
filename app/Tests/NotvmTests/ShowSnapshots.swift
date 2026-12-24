@@ -65,6 +65,23 @@ func showPictures() async throws {
     try await pictures.draw("add-port", 300, 190) {
         AddPortForm(forward: "2222:22", live: nil, add: { _ in }, host: "2222", guest: "80")
     }
+    let screen = NSImage(size: NSSize(width: 640, height: 400), flipped: false) { rect in
+        NSGradient(starting: .systemIndigo, ending: .systemTeal)?.draw(in: rect, angle: 30)
+        return true
+    }
+    let order = keep.library.machines.map(\.id)
+    keep.library.pose(machine.id, .init(running: true))
+    try await pictures.draw("look-running", 800, 560) {
+        LargePreview(preview: Preview(machine: machine.id, order: order), posed: (screen, nil))
+            .environment(keep.library)
+    }
+    keep.library.apply([:])
+    keep.library.apply([:])
+    try await pictures.draw("look-off", 800, 560) {
+        LargePreview(preview: Preview(machine: machine.id, order: order),
+                     posed: (screen, Date(timeIntervalSince1970: 1_790_000_000)))
+            .environment(keep.library)
+    }
 }
 
 /// Draws views in a window that is never shown, and writes each as a picture in both appearances.

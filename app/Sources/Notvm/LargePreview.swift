@@ -1,0 +1,196 @@
+import AppKit
+import SwiftUI
+
+/// The large look at a machine's screen that Space opens, as Quick Look does for a file.
+struct Preview: Equatable {
+    var machine: UUID
+    /// The machines the arrows go through, in the order of the list it was opened from.
+    let order: [UUID]
+
+    /// The machine `step` places on, round the ends, among those still there.
+    func moved(_ step: Int, having ids: Set<UUID>) -> Preview {
+        let left = order.filter(ids.contains)
+        guard let place = left.firstIndex(of: machine), !left.isEmpty else { return self }
+        var moved = self
+        moved.machine = left[((place + step) % left.count + left.count) % left.count]
+        return moved
+    }
+}
+
+extension Library {
+    /// Open the large preview of a machine. The arrows go through `order`, or else through the machines with the
+    /// pinned ones first, as the sidebar lists them.
+    func preview(_ id: UUID, among order: [UUID]? = nil) {
+        let listed = order ?? (machines.filter { $0.pinned == true } + machines.filter { $0.pinned != true }).map(\.id)
+        // What had the keyboard gets it back when the preview closes.
+        if previewing == nil { keyboardWasAt = NSApp?.keyWindow?.firstResponder }
+        showingPalette = false
+        previewing = Preview(machine: id, order: listed.contains(id) ? listed : [id])
+    }
+
+    func movePreview(_ step: Int) {
+        guard let next = previewing?.moved(step, having: Set(machines.map(\.id))),
+              let name = machines.first(where: { $0.id == next.machine })?.name else { return }
+        previewing = next
+        AccessibilityNotification.Announcement(name).post()
+    }
+
+    func closePreview() {
+        guard previewing != nil else { return }
+        previewing = nil
+        let responder = keyboardWasAt as? NSView
+        keyboardWasAt = nil
+        // Once the preview has given the keyboard up.
+        DispatchQueue.main.async { responder?.window?.makeFirstResponder(responder) }
+    }
+
+    /// When the last picture of a machine's screen was taken.
+    func pictureDate(of id: UUID) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: picture(of: id).path))?[.modificationDate] as? Date
+    }
+}
+
+/// The preview over the window: a running machine's screen as it is now, or the last one seen of a machine that is off.
+struct LargePreview: View {
+    @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var still
+    let preview: Preview
+    /// A screen and when it was seen, for a picture of the app.
+    var posed: (picture: NSImage?, seen: Date?)?
+    @State private var live: (id: UUID, picture: NSImage)?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if let machine = library.machines.first(where: { $0.id == preview.machine }) {
+            look(at: machine)
+        } else {
+            // It was removed while being looked at.
+            Color.clear.onAppear { library.closePreview() }
+        }
+    }
+
+    private func look(at machine: Machine) -> some View {
+        let running = library.running.contains(machine.id)
+        let paused = library.statuses[machine.id]?.paused == true
+        let fresh = live?.id == machine.id ? live?.picture : nil
+        let picture = posed.map(\.picture) ?? fresh ?? library.pictures[machine.id]
+        let seen = posed.map(\.seen) ?? library.pictureDate(of: machine.id)
+        let state: String = running ? (paused ? MachineState.paused : .running).title
+            : (library.isSuspended(machine) ? MachineState.suspended : .off).title
+        let when = running ? state : seen.map {
+            String(localized: "Last seen \($0.formatted(date: .abbreviated, time: .shortened))")
+        }
+        return ZStack {
+            // Over the toolbar too, so that the whole window steps back.
+            Color.black.opacity(0.35)
+                .contentShape(.rect)
+                .onTapGesture { library.closePreview() }
+                .accessibilityHidden(true)
+                .ignoresSafeArea()
+            VStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: machine.symbolName)
+                        .foregroundStyle(machine.accentColour?.colour ?? Color.secondary)
+                        .accessibilityHidden(true)
+                    Text(machine.name).font(.title3.weight(.semibold)).lineLimit(1)
+                    Text(state).foregroundStyle(.secondary)
+                    Spacer()
+                    if preview.order.count > 1 {
+                        button("Previous machine", "chevron.left") { library.movePreview(-1) }
+                        button("Next machine", "chevron.right") { library.movePreview(1) }
+                    }
+                    Button("Open") {
+                        library.closePreview()
+                        library.page = .machine(machine.id)
+                    }
+                    .help("Go to the machine’s page")
+                    button("Close", "xmark") { library.closePreview() }
+                        .keyboardShortcut(.cancelAction)
+                }
+                screen(picture, of: machine, when: when)
+                if !running {
+                    Text(when ?? String(localized: "No picture yet. One is taken while the machine runs."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 920, maxHeight: 680)
+            .background(Color(nsColor: .windowBackgroundColor).opacity(0.85), in: .rect(cornerRadius: 20))
+            .glassEffect(.regular, in: .rect(cornerRadius: 20))
+            .shadow(color: .black.opacity(0.25), radius: 30, y: 16)
+            .padding(32)
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onAppear { focused = true }
+        .onKeyPress(.space) { close() }
+        .onKeyPress(.escape) { close() }
+        .onKeyPress(.leftArrow) { move(-1) }
+        .onKeyPress(.upArrow) { move(-1) }
+        .onKeyPress(.rightArrow) { move(1) }
+        .onKeyPress(.downArrow) { move(1) }
+        .onExitCommand { library.closePreview() }
+        .accessibilityAddTraits(.isModal)
+        // Started over for another machine, and when it starts, stops or pauses.
+        .task(id: "\(machine.id) \(running) \(paused)") { await watch(machine, running: running, paused: paused) }
+    }
+
+    private func screen(_ picture: NSImage?, of machine: Machine, when: String?) -> some View {
+        ZStack {
+            Color.black
+            if let picture {
+                Image(nsImage: picture).resizable().aspectRatio(contentMode: .fit)
+            } else {
+                Image(systemName: machine.symbolName)
+                    .font(.system(size: 56))
+                    .foregroundStyle(.white.opacity(0.35))
+            }
+        }
+        .aspectRatio(CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
+        .clipShape(.rect(cornerRadius: 10))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(picture == nil ? "No picture of \(machine.name)" : "Screen of \(machine.name)")
+        .accessibilityValue(when ?? "")
+        .accessibilityAddTraits(.isImage)
+    }
+
+    private func button(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(title, systemImage: symbol, action: action)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .help(title)
+    }
+
+    private func close() -> KeyPress.Result {
+        library.closePreview()
+        return .handled
+    }
+
+    private func move(_ step: Int) -> KeyPress.Result {
+        library.movePreview(step)
+        return .handled
+    }
+
+    /// Take the screen of a running machine once a second, at its full size, into a file of the preview's own. Once is
+    /// enough of one that is paused.
+    private func watch(_ machine: Machine, running: Bool, paused: Bool) async {
+        guard running, posed == nil, !library.stillLife else { return }
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notvm-look-\(machine.id.uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        while !Task.isCancelled {
+            // Nothing is taken for a window that cannot be seen.
+            if NSApp?.occlusionState.contains(.visible) != false,
+               await library.control(machine.disk, "screenshot 0 \(file.path)", 2000) == "ok", !Task.isCancelled,
+               let data = try? Data(contentsOf: file), let picture = NSImage(data: data) {
+                live = (machine.id, picture)
+                if paused { return }
+            }
+            try? await Task.sleep(for: .seconds(CorePressure.isUnderPressure(thermal: ProcessInfo.processInfo.thermalState,
+                                                                  lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) ? 4 : 1))
+        }
+    }
+}

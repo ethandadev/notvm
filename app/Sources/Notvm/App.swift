@@ -296,6 +296,16 @@ struct MachineCommands: Commands {
             library.stopping = selected?.id
         }
         .disabled(!running)
+        Button("Quick Look") {
+            openWindow(id: "main")
+            if library.previewing != nil {
+                library.closePreview()
+            } else if let selected {
+                library.preview(selected.id)
+            }
+        }
+        .keyboardShortcut("y")
+        .disabled(selected == nil)
         Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
             .keyboardShortcut("p")
             .disabled(!running || !controls)
@@ -548,6 +558,14 @@ struct ContentView: View {
         return .handled
     }
 
+    /// Space on a machine in the sidebar, as in the Finder. Not while something is being typed.
+    private func previewSelected(among order: [UUID]) -> KeyPress.Result {
+        guard SidebarState.shared.renaming == nil, !(NSApp?.keyWindow?.firstResponder is NSText),
+              let machine = library.selected else { return .ignored }
+        library.preview(machine.id, among: order)
+        return .handled
+    }
+
     private func renameSelected() -> KeyPress.Result {
         guard let machine = library.selected else { return .ignored }
         SidebarState.shared.renaming = machine.id
@@ -611,6 +629,8 @@ struct ContentView: View {
                     machinesHeader(shown: shown.count)
                 }
             }
+            // Under the search field, which keeps its own spaces.
+            .onKeyPress(.space) { previewSelected(among: (pinned + others).map(\.id)) }
             .searchable(text: $library.machineQuery, placement: .sidebar, prompt: "Search machines")
             .animation(reduceMotion ? nil : .flow, value: shown.map(\.id))
             .onKeyPress(.return) { openSelected() }
@@ -646,6 +666,13 @@ struct ContentView: View {
             if !onboarded { library.welcoming = true }
         }
         .overlay(alignment: .bottom) { WorkingNotes() }
+        .overlay {
+            if let preview = library.previewing {
+                LargePreview(preview: preview)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+            }
+        }
+        .animation(.flow, value: library.previewing == nil)
         .overlay {
             if library.showingPalette {
                 CommandPalette()
@@ -883,6 +910,8 @@ struct MachineMenu: View {
                 .help(library.isSuspended(machine) ? "Go on from where the machine was suspended" : "Turn the machine on")
                 .disabled(busy)
         }
+        Button("Quick Look") { library.preview(machine.id) }
+            .help("A large look at the machine’s screen")
         Divider()
         Button(machine.pinned == true ? "Unpin" : "Pin") { library.togglePinned(machine.id) }
             .help(machine.pinned == true ? "Stop listing the machine first" : "List the machine first, here, in All Machines and in the menu bar")

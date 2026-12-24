@@ -75,6 +75,9 @@ final class Library {
     var restarts: [UUID: Restart] = [:]
     /// The restart being asked about.
     var restartAsked: Restart.Request?
+    /// The large preview, while it is up.
+    var previewing: Preview?
+    @ObservationIgnored weak var keyboardWasAt: NSResponder?
     /// The machines that may hold a USB stick of files, as far as this run of the app knows.
     var sticksMayBeIn: Set<UUID> = []
     private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "library")

@@ -50,7 +50,7 @@ private func found(_ query: String) -> [String] {
     })
 }
 
-private let always: Set<String> = ["open", "pin", "rename", "disk", "console"]
+private let always: Set<String> = ["open", "look", "pin", "rename", "disk", "console"]
 
 @MainActor @Test func thePaletteOffersOnlyWhatAMachineCanDoNow() throws {
     let keep = try Keep("palette")
@@ -91,7 +91,7 @@ private let always: Set<String> = ["open", "pin", "rename", "disk", "console"]
     library.apply([linux.id: try #require(Control.Status("running 4242 \(linux.disk)")),
                    mac.id: try #require(Control.Status("running 4243 \(mac.disk)"))])
     #expect(verbs(of: linux, in: library, query: "")
-        == running.subtracting(["type", "cad", size, "record-sound", "console"]))
+        == running.subtracting(["type", "cad", size, "record-sound", "console", "look"]))
     let all = PaletteCommand.all(in: library, hooks: .init())
     let bare = PaletteCommand.shown(all, for: " ").map(\.id)
     #expect(bare.contains("shortcuts") && !bare.contains("documentation") && !bare.contains("updates"))

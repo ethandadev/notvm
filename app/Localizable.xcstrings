@@ -328,6 +328,9 @@
     "A laptop with its screen off" : {
 
     },
+    "A large look at the machine’s screen" : {
+
+    },
     "A macOS machine hasn’t been tested yet, so installing it may not work." : {
 
     },
@@ -1332,6 +1335,9 @@
     "Go to a part of a machine’s page" : {
 
     },
+    "Go to the machine’s page" : {
+
+    },
     "Goes into the ssh command, so that it signs in under this name" : {
 
     },
@@ -1595,6 +1601,9 @@
 
     },
     "Last screen of %@" : {
+
+    },
+    "Last seen %@" : {
 
     },
     "Last used" : {
@@ -1906,6 +1915,9 @@
     "Newest macOS" : {
 
     },
+    "Next machine" : {
+
+    },
     "No Machines" : {
 
     },
@@ -1937,6 +1949,12 @@
 
     },
     "No paired devices. Pair one in System Settings." : {
+
+    },
+    "No picture of %@" : {
+
+    },
+    "No picture yet. One is taken while the machine runs." : {
 
     },
     "No snapshot was taken and it was not restarted. Look at its window, or use Force Stop." : {
@@ -2021,6 +2039,9 @@
 
     },
     "Only this Mac can reach it." : {
+
+    },
+    "Open" : {
 
     },
     "Open %@" : {
@@ -2210,6 +2231,9 @@
     "Press keys…" : {
 
     },
+    "Previous machine" : {
+
+    },
     "Printed documents are saved in Documents ▸ notvm Prints. Opening one hands a file the machine made to this Mac’s PDF and image code, so it is off unless you turn it on." : {
 
     },
@@ -2275,6 +2299,12 @@
       }
     },
     "Puts every choice in Settings back as it was when notvm was new. Your machines, snapshots and downloads are not changed." : {
+
+    },
+    "Quick Look" : {
+
+    },
+    "Quick Look %@" : {
 
     },
     "Quit Anyway" : {
@@ -2570,6 +2600,9 @@
           }
         }
       }
+    },
+    "Screen of %@" : {
+
     },
     "Screenshot copied" : {
 
