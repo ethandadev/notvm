@@ -39,6 +39,13 @@ func showPictures() async throws {
     keep.library.restarts[machine.id] = Restart(snapshot: false, deadline: .now + Restart.patience)
     try await pictures.draw("header-restarting", 700, 232) { MachineHeader(machine: machine).environment(keep.library) }
     keep.library.restarts = [:]
+    try JSONEncoder().encode(machine)
+        .write(to: keep.library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json"))
+    var changed = machine
+    changed.cpus += 1
+    try await pictures.draw("changes-waiting", 700, 60) {
+        HealthStrip(machine: changed, posed: Health.Facts()).environment(keep.library)
+    }
 }
 
 /// Draws views in a window that is never shown, and writes each as a picture in both appearances.

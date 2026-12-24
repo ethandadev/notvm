@@ -104,7 +104,8 @@ struct MachineView: View {
             Divider().padding(.top, 4)
             ScrollViewReader { scroll in
                 Form {
-                    if running && tab != .console && tab != .snapshots {
+                    // Where what it was started with is known, the banner above says when something waits.
+                    if running && tab != .console && tab != .snapshots && library.changesWaiting(machine) == nil {
                         Label("The machine is running. Changes apply at its next start.", systemImage: "info.circle")
                             .foregroundStyle(.secondary)
                     }

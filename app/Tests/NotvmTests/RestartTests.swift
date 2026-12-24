@@ -168,3 +168,55 @@ private final class Rig {
         #expect(rig.started == [rig.machine.id])
     }
 }
+
+@MainActor @Test func changesWaitForHardwareAndNotForWhatIsOnlyNoted() async throws {
+    let keep = try Keep("waiting")
+    var machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path)
+    machine.advanced.forward = "2222:22"
+    try keep.add(machine)
+    let library = keep.library
+    library.stillLife = true
+    library.apply([machine.id: try #require(Control.Status("running 4242 \(machine.disk)"))])
+    // No record of what it was started with: nothing can be said.
+    #expect(library.changesWaiting(machine) == nil)
+    try JSONEncoder().encode(machine).write(to: library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json"))
+    #expect(library.changesWaiting(machine) == false)
+
+    var noted = machine
+    noted.name = "Other"
+    noted.notes = "n"
+    noted.tags = ["work"]
+    noted.pinned = true
+    noted.sshUser = "ada"
+    noted.accent = "teal"
+    noted.glyph = "flask"
+    noted.lastStarted = .now
+    noted.offline = false
+    noted.setupScreen = true
+    noted.advanced.debugLog = false
+    noted.fullScreen = true
+    #expect(library.changesWaiting(noted) == false)
+
+    for change: (inout Machine) -> Void in [
+        { $0.cpus += 1 }, { $0.memoryGB += 2 }, { $0.share = "/tmp" }, { $0.acceleration = true }, { $0.vulkan = true },
+        { $0.stealth = true }, { $0.identity = Identity(model: "x") }, { $0.advanced.options = "--no-audio" },
+        { $0.advanced.forward = "" }, { $0.advanced.forward = "2222:22, 8080:80" },
+    ] {
+        var changed = machine
+        change(&changed)
+        #expect(library.changesWaiting(changed) == true)
+    }
+
+    // A port added and opened while it runs waits for nothing; the machine is first asked what it has open.
+    var asked: [String] = []
+    library.control = { _, request, _ in
+        asked.append(request)
+        return request == "ports" ? "ports 2222:22" : "ok"
+    }
+    var added = machine
+    added.advanced.forward = "2222:22, 8080:80"
+    library.update(added)
+    await library.forwardNewPorts(of: added)?.value
+    #expect(asked == ["ports", "forward 8080:80"])
+    #expect(library.changesWaiting(added) == false)
+}

@@ -292,7 +292,13 @@ struct HealthStrip: View {
         let facts = posed ?? self.facts
         let shown = Health.problems(facts).filter { !gone.contains($0.rawValue) }
         let failure = library.scheduledFailures[machine.id]
+        // Not while the restart that puts them in place is under way.
+        let waiting = library.restarts[machine.id] == nil && library.changesWaiting(machine) == true
         VStack(spacing: 6) {
+            if waiting {
+                banner("arrow.clockwise", .secondary, "Changes are waiting. They apply at the machine’s next start.",
+                       fix: restartNow)
+            }
             ForEach(shown) { kind in
                 banner(symbol(kind), color(kind), message(kind, facts), fix: fix(kind)) {
                     Health.dismiss(kind, of: machine.id)
@@ -307,8 +313,9 @@ struct HealthStrip: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, shown.isEmpty && failure == nil ? 0 : 8)
+        .padding(.top, shown.isEmpty && failure == nil && !waiting ? 0 : 8)
         .animation(still ? nil : .flow, value: shown)
+        .animation(still ? nil : .flow, value: waiting)
         .animation(still ? nil : .flow, value: failure)
         .task(id: machine.id) { gone = Health.dismissed(machine.id) }
         .task(id: library.running.contains(machine.id)) { await measure() }
@@ -334,6 +341,15 @@ struct HealthStrip: View {
 
     private func color(_ kind: Health.Kind) -> Color { kind == .snapshotOld ? .secondary : .orange }
 
+    /// Restart, where it is offered at all.
+    private var restartNow: (Health.Fix, () -> Void)? {
+        guard library.offersRestart(machine) else { return nil }
+        let refused = library.canRestart(machine) ? nil : String(localized: "Resume the machine first.")
+        return (Health.Fix(title: String(localized: "Restart Now"), refused: refused), {
+            library.restartAsked = Restart.Request(machine: machine.id)
+        })
+    }
+
     /// The button of a banner and what pressing it does.
     private func fix(_ kind: Health.Kind) -> (Health.Fix, () -> Void)? {
         guard let fix = Health.fix(kind, running: library.running.contains(machine.id),
@@ -350,7 +366,7 @@ struct HealthStrip: View {
 
     private func banner(
         _ symbol: String, _ color: Color, _ text: LocalizedStringKey, fix: (Health.Fix, () -> Void)? = nil,
-        dismiss: @escaping () -> Void
+        dismiss: (() -> Void)? = nil
     ) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
@@ -365,14 +381,16 @@ struct HealthStrip: View {
                     .help(fix.refused ?? "")
                     .accessibilityHint(fix.refused ?? "")
             }
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark").font(.caption.weight(.semibold))
+            if let dismiss {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark").font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss")
             }
-            .buttonStyle(.borderless)
-            .help("Dismiss")
-            .accessibilityLabel("Dismiss")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

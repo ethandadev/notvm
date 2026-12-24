@@ -611,6 +611,9 @@
     "Change the usual in Settings…" : {
 
     },
+    "Changes are waiting. They apply at the machine’s next start." : {
+
+    },
     "Check Automatically" : {
 
     },
@@ -2378,6 +2381,9 @@
     "Restart %@…" : {
 
     },
+    "Restart Now" : {
+
+    },
     "Restart “%@”?" : {
 
     },
@@ -2415,6 +2421,9 @@
 
     },
     "Resume the machine and shut it down first, or discard its saved state." : {
+
+    },
+    "Resume the machine first." : {
 
     },
     "Resume the machine to have a line typed into it." : {

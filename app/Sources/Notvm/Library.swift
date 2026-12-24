@@ -1269,14 +1269,60 @@ final class Library {
     }
 
     /// Open the ports added to a running machine's forwarding since it started. Removed ones close when it next starts.
-    func forwardNewPorts(of machine: Machine) {
-        guard statuses[machine.id] != nil, let open = forwarded[machine.id] else { return }
-        let new = machine.advanced.ports.filter { !open.contains($0) }
-        Task {
+    /// A machine found running is first asked what it has open.
+    @discardableResult
+    func forwardNewPorts(of machine: Machine) -> Task<Void, Never>? {
+        guard statuses[machine.id] != nil else { return nil }
+        return Task {
+            if forwarded[machine.id] == nil {
+                guard let answer = await control(machine.disk, "ports", 1000),
+                      let open = Control.ports(in: answer) else { return }
+                forwarded[machine.id] = Set(open.map { "\($0.host):\($0.guest)" })
+            }
+            let new = machine.advanced.ports.filter { forwarded[machine.id]?.contains($0) != true }
             for ports in new where await ask("forward \(ports)", of: machine.id) {
                 forwarded[machine.id, default: []].insert(ports)
             }
         }
+    }
+
+    /// Whether settings were changed that the machine as it runs does not have, and so wait for its next start. Nil
+    /// when it does not run, or when what it was started with is not known.
+    func changesWaiting(_ machine: Machine) -> Bool? {
+        guard running.contains(machine.id), let started = launchRecord(of: machine.id) else { return nil }
+        // Ports added while it runs are open already; ones taken away stay open until it starts again.
+        let open = forwarded[machine.id] ?? Set(started.advanced.ports)
+        return open != Set(machine.advanced.ports) || Self.hardwareDiffers(started, now: machine)
+    }
+
+    /// Whether `now` has other hardware than the machine was started with. Port forwarding is left out, and a choice
+    /// that was never made counts as the same as one that was made and undone.
+    nonisolated static func hardwareDiffers(_ started: Machine, now: Machine) -> Bool {
+        let (before, after) = (plain(started), plain(now))
+        return keepingLaunchedHardware(before, now: after) != after
+    }
+
+    /// `machine` with each setting that says nothing left unsaid.
+    private nonisolated static func plain(_ machine: Machine) -> Machine {
+        var plain = machine
+        for key: WritableKeyPath<Machine, Bool?> in [
+            \.microphone, \.camera, \.vulkan, \.shareWritable, \.helper, \.printing, \.printingOpens, \.disposable,
+            \.throwaway, \.returnMemory, \.captureMouse, \.touchpad, \.stealth, \.armProcessorID, \.offline,
+            \.background, \.batterySaver, \.template,
+        ] where plain[keyPath: key] == false {
+            plain[keyPath: key] = nil
+        }
+        if plain.setupScreen == true { plain.setupScreen = nil }
+        if plain.cores == .any { plain.cores = nil }
+        if plain.custom == Machine.Hardware() { plain.custom = nil }
+        var developer = plain.advanced
+        developer.forward = ""
+        if developer.debugLog == false { developer.debugLog = nil }
+        if developer.sandbox == true { developer.sandbox = nil }
+        if developer.clockFrozen == false { developer.clockFrozen = nil }
+        if developer.blockTimeServers == true { developer.blockTimeServers = nil }
+        plain.developer = developer == Machine.Developer() ? nil : developer
+        return plain
     }
 
     func togglePause(_ id: UUID) {
