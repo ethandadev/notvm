@@ -512,6 +512,9 @@
     "Arch Linux ARM" : {
 
     },
+    "Ask every running machine to turn itself off" : {
+
+    },
     "Ask the machine to turn itself off" : {
 
     },
@@ -1598,6 +1601,9 @@
     "Left out, for a name that cannot be sent: %lld." : {
 
     },
+    "Left running, as they cannot be suspended: %@." : {
+
+    },
     "Links" : {
 
     },
@@ -1917,6 +1923,9 @@
 
     },
     "Not done" : {
+
+    },
+    "Not every machine was suspended" : {
 
     },
     "Not everything can be exported" : {
@@ -2424,6 +2433,9 @@
     "Save a screenshot of the machine" : {
 
     },
+    "Save every running machine as it is, one after another, and stop it" : {
+
+    },
     "Save the machine as it is and stop it" : {
 
     },
@@ -2682,6 +2694,9 @@
     "Shut Down %@" : {
 
     },
+    "Shut Down All" : {
+
+    },
     "Shut Down Machine" : {
 
     },
@@ -2845,6 +2860,9 @@
         }
       }
     },
+    "Still running: %@." : {
+
+    },
     "Stop" : {
 
     },
@@ -2881,10 +2899,22 @@
     "Suspend %@" : {
 
     },
+    "Suspend All" : {
+
+    },
     "Suspend Machine" : {
 
     },
     "Suspend a machine and everything open in it is kept. Resume it and it’s all still there. Try it." : {
+
+    },
+    "Suspend and Quit" : {
+
+    },
+    "Suspend and Quit saves each one as it is, to go on from there next time." : {
+
+    },
+    "Suspend and Quit saves it as it is, to go on from there next time." : {
 
     },
     "Suspend by itself" : {
@@ -2922,6 +2952,9 @@
 
     },
     "Suspending “%@”." : {
+
+    },
+    "Suspending “%@”…" : {
 
     },
     "Suspending…" : {

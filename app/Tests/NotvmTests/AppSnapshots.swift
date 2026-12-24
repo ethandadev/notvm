@@ -387,8 +387,8 @@ struct AppSnapshots {
             },
             Shot(name: "84-sidebar-menu-template", scene: .menu(.sidebar("Fedora template"))),
             // Quitting.
-            Shot(name: "85-quit-machine-running", scene: .alert { AppDelegate.runningAlert(count: 1) }),
-            Shot(name: "86-quit-machines-running", scene: .alert { AppDelegate.runningAlert(count: 2) }),
+            Shot(name: "85-quit-machine-running", scene: .alert { AppDelegate.runningAlert(count: 1, canSuspend: true) }),
+            Shot(name: "86-quit-machines-running", scene: .alert { AppDelegate.runningAlert(count: 2, canSuspend: false) }),
             Shot(name: "87-quit-disk-copying", scene: .alert { AppDelegate.unfinishedAlert(copying: true) }),
             Shot(name: "88-quit-download-unfinished", scene: .alert { AppDelegate.unfinishedAlert(copying: false) }),
             Shot(name: "89-quit-suspending", scene: .alert { AppDelegate.suspendingAlert() }),

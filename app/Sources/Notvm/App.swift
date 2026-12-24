@@ -111,8 +111,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return alert
     }
 
-    /// Quitting while machines are running.
-    static func runningAlert(count: Int) -> NSAlert {
+    /// The answer of the button `runningAlert` adds after its three.
+    static let suspendAndQuit = NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1)
+
+    /// Quitting while machines are running. `canSuspend` says that every one of them can be saved as it is.
+    static func runningAlert(count: Int, canSuspend: Bool) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = count == 1 ? String(localized: "A machine is running") : String(localized: "Machines are running")
         alert.informativeText = count == 1 ? String(localized: """
@@ -125,6 +128,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: String(localized: "Shut Down and Quit"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         alert.addButton(withTitle: String(localized: "Leave Running"))
+        if canSuspend {
+            alert.informativeText += " " + (count == 1
+                ? String(localized: "Suspend and Quit saves it as it is, to go on from there next time.")
+                : String(localized: "Suspend and Quit saves each one as it is, to go on from there next time."))
+            alert.addButton(withTitle: String(localized: "Suspend and Quit"))
+        }
         return alert
     }
 
@@ -143,8 +152,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateCancel
         }
         guard !library.running.isEmpty else { return .terminateNow }
-        let alert = Self.runningAlert(count: library.running.count)
+        let alert = Self.runningAlert(count: library.running.count, canSuspend: library.canSuspendAll)
         switch alert.runModal() {
+        case Self.suspendAndQuit:
+            // The app stays when a machine could not be saved, and has said which.
+            Task { sender.reply(toApplicationShouldTerminate: await library.suspendAll().isEmpty) }
+            return .terminateLater
         case .alertFirstButtonReturn:
             library.running.forEach { library.shutDown($0) }
             Task {
@@ -243,6 +256,12 @@ struct MachineCommands: Commands {
         Button("Suspend") { if let selected { library.suspend(selected.id) } }
             .keyboardShortcut("s", modifiers: [.command, .option])
             .disabled(!running || !controls || selected?.disposable == true)
+        Button("Suspend All") { Task { await library.suspendAll() } }
+            .help("Save every running machine as it is, one after another, and stop it")
+            .disabled(library.running.count < 2 || library.suspendingAllAt != nil)
+        Button("Shut Down All") { library.shutDownAll() }
+            .help("Ask every running machine to turn itself off")
+            .disabled(library.running.count < 2)
         Divider()
         Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
             .keyboardShortcut("w", modifiers: [.command, .shift])
@@ -706,7 +725,8 @@ struct WorkingNotes: View {
                     .onAppear { AccessibilityNotification.Announcement(notice.text).post() }
             }
 
-            ForEach(Array(library.working.enumerated()), id: \.offset) { _, message in
+            let saving = library.suspendingAllAt.map { [String(localized: "Suspending “\($0)”…")] } ?? []
+            ForEach(Array((library.working + saving).enumerated()), id: \.offset) { _, message in
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
                     Text(message).lineLimit(1).truncationMode(.middle)
@@ -721,6 +741,7 @@ struct WorkingNotes: View {
         .padding(.horizontal, 40)
         .padding(.bottom, 20)
         .animation(still ? nil : .flow, value: library.working)
+        .animation(still ? nil : .flow, value: library.suspendingAllAt)
         .animation(still ? nil : .flow, value: notices.items.map(\.id))
     }
 }

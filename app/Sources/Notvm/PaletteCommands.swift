@@ -176,6 +176,10 @@ struct PaletteCommand: Identifiable {
             commands.append(PaletteCommand(id: verb, title: title, symbol: symbol, shortcut: shortcut,
                                            queryOnly: queryOnly, run: run))
         }
+        if library.running.count > 1 {
+            add("suspend-all", String(localized: "Suspend All"), "moon.zzz") { Task { await library.suspendAll() } }
+            add("shutdown-all", String(localized: "Shut Down All"), "power") { library.shutDownAll() }
+        }
         add("new", String(localized: "New Machine…"), "plus", "⌘N") { library.creating = true }
         add("add", String(localized: "Use an Existing Disk…"), "externaldrive.badge.plus", "⌘O") { library.adding = true }
         add("all", String(localized: "All Machines"), "square.grid.2x2") { library.page = .overview }

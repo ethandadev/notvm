@@ -1274,26 +1274,39 @@ final class Library {
 
     /// Machines being written out, which takes a while for one with much memory.
     private(set) var suspending: Set<UUID> = []
+    /// The machine Suspend All is saving now, by name, which the foot of the window says.
+    var suspendingAllAt: String?
 
     /// Save a running machine beside its disk and end it; the next start carries on from there. `saved` is told once
     /// that has worked.
     func suspend(_ id: UUID, saved: (@MainActor () -> Void)? = nil) {
         guard suspending.insert(id).inserted else { return }
-        // The answer comes once the machine's memory has been written.
-        Task {
-            // The last look at the screen, for the snapshots made while it sleeps.
-            if let machine = machines.first(where: { $0.id == id }), machine.hasControls, !stillLife {
-                let (disk, file) = (machine.disk, picture(of: id))
-                _ = await Task.detached { Control.ask(disk, "screenshot 960 \(file.path)", within: 2000) }.value
-                pictures[id] = NSImage(contentsOf: file)
-            }
-            if await ask("suspend", of: id, within: 600_000) {
-                keepLaunchedHardware(of: id)
-                refresh()
-                saved?()
-            }
-            suspending.remove(id)
+        Task { if await writeState(of: id) { saved?() } }
+    }
+
+    /// The same, waited for. Says whether the machine was saved, also when it was already being saved.
+    func suspendAndWait(_ id: UUID) async -> Bool {
+        guard suspending.insert(id).inserted else {
+            while suspending.contains(id) { try? await Task.sleep(for: .milliseconds(100)) }
+            return machines.first { $0.id == id }.map(isSuspended) ?? false
         }
+        return await writeState(of: id)
+    }
+
+    /// Ask a machine noted in `suspending` to save itself.
+    private func writeState(of id: UUID) async -> Bool {
+        defer { suspending.remove(id) }
+        // The last look at the screen, for the snapshots made while it sleeps.
+        if let machine = machines.first(where: { $0.id == id }), machine.hasControls, !stillLife {
+            let (disk, file) = (machine.disk, picture(of: id))
+            _ = await control(disk, "screenshot 960 \(file.path)", 2000)
+            pictures[id] = NSImage(contentsOf: file)
+        }
+        // The answer comes once the machine's memory has been written.
+        guard await ask("suspend", of: id, within: 600_000) else { return false }
+        keepLaunchedHardware(of: id)
+        refresh()
+        return true
     }
 
     private func launched(_ id: UUID) -> URL {

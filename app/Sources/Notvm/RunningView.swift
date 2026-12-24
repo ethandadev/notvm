@@ -359,6 +359,12 @@ struct MenuBarMenu: View {
             Section("Pinned") { ForEach(library.pinnedMachines, content: row) }
             Section("Machines") { ForEach(library.unpinnedMachines, content: row) }
         }
+        if count > 1 {
+            Divider()
+            Button("Suspend All") { Task { await library.suspendAll() } }
+                .disabled(library.suspendingAllAt != nil)
+            Button("Shut Down All") { library.shutDownAll() }
+        }
         Divider()
         Button("Open notvm") { showMainWindow() }
         // Not a SettingsLink, which leaves the app behind whatever else is in front.
