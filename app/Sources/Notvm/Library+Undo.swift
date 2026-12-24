@@ -88,7 +88,8 @@ final class Notices {
         waits[notice.id] = lasting ?? (notice.actions.isEmpty ? Self.plain : Self.withAction)
         endings[notice.id] = ending
         // Not more than a few at once: the oldest give way.
-        while items.count > most { dismiss(items[0].id) }
+        // One being looked at or shared is passed over.
+        while items.count > most { dismiss((items.dropLast().first { holds[$0.id] == nil } ?? items[0]).id) }
         count(notice.id)
         return notice.id
     }

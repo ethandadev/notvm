@@ -151,3 +151,11 @@ enum ActionPictures {
     _ = await (one, two)
     #expect(keep.library.problem == nil)
 }
+
+@MainActor @Test func aHeldNoticeDoesNotGiveWayToNewerOnes() {
+    let notices = Notices()
+    let held = notices.post("Held")
+    notices.hold(held, for: .sharing)
+    for text in ["a", "b", "c", "d"] { notices.post(text) }
+    #expect(notices.items.map(\.text) == ["Held", "c", "d"])
+}
