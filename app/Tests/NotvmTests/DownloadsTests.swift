@@ -25,15 +25,16 @@ import os
     }
     defer { listener.cancel() }
 
-    let told = OSAllocatedUnfairLock(initialState: [Double]())
-    let file = try await Downloads.download(URL(string: "http://127.0.0.1:\(port)/image")!) { done in
+    let told = OSAllocatedUnfairLock(initialState: [Int64]())
+    let file = try await Downloads.download(URL(string: "http://127.0.0.1:\(port)/image")!) { done, total in
+        #expect(total == Int64(body.count))
         told.withLock { $0.append(done) }
     }
     defer { try? FileManager.default.removeItem(at: file) }
 
     #expect(try Data(contentsOf: file) == body)
     let steps = told.withLock { $0 }
-    #expect(steps.last == 1)
+    #expect(steps.last == Int64(body.count))
     #expect(steps == steps.sorted())
 }
 
@@ -366,11 +367,46 @@ private func blake2bInstaller(at folder: URL) -> Installer {
         downloads.pose(debian, waiting)
         #expect(downloads.awake == nil)
     }
-    downloads.pose(debian, .fetching(0.5))
+    downloads.pose(debian, .fetching(DownloadProgress(done: 1, total: 2)))
     #expect(downloads.awake != nil)
     downloads.pose(ubuntu, .checking)
     downloads.pose(debian, nil)
     #expect(downloads.awake != nil)
     downloads.pose(ubuntu, nil)
     #expect(downloads.awake == nil)
+}
+
+@Test func aDownloadSaysHowMuchHasComeAndHowLongTheRestTakes() {
+    var progress = DownloadProgress(done: 1_200_000_000, total: 4_000_000_000)
+    #expect(progress.words == "1.2 of 4 GB")
+    progress.secondsLeft = 6 * 60 + 10
+    #expect(progress.words == "1.2 of 4 GB, about 6 minutes left")
+    progress.secondsLeft = 59
+    #expect(progress.words == "1.2 of 4 GB, less than a minute left")
+    progress.secondsLeft = 80
+    #expect(progress.words == "1.2 of 4 GB, about 1 minute left")
+    progress.secondsLeft = 3 * 3600
+    #expect(progress.words == "1.2 of 4 GB, about 3 hours left")
+    #expect(DownloadProgress(done: 0, total: 700_000_000).words == "0 of 700 MB")
+    // With no total there are only the bytes that came.
+    #expect(DownloadProgress(done: 5_000_000, total: nil).words == "5 MB")
+    #expect(DownloadProgress(done: 5_000_000, total: nil).fraction == nil)
+}
+
+@Test func theTimeLeftIsSaidOnlyAfterFiveSecondsAndFollowsTheSpeed() throws {
+    var rate = TransferRate()
+    let start = Date(timeIntervalSince1970: 1000)
+    var left: Double?
+    for second in 0...4 {
+        left = rate.secondsLeft(done: Int64(second) * 10, total: 1000, at: start + Double(second))
+        #expect(left == nil, "said after \(second) seconds")
+    }
+    left = rate.secondsLeft(done: 50, total: 1000, at: start + 5)
+    #expect(abs(try #require(left) - 95) < 1)
+    // Twice as fast from here: the figure comes down, but not all at once.
+    left = rate.secondsLeft(done: 70, total: 1000, at: start + 6)
+    let after = try #require(left)
+    #expect(after < 93 && after > 46.5)
+    // Without a total there is no time to give.
+    #expect(rate.secondsLeft(done: 90, total: nil, at: start + 7) == nil)
 }

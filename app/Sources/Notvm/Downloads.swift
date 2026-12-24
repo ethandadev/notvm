@@ -24,7 +24,7 @@ final class Downloads {
         case finding
         /// Waiting for the user to say yes.
         case offered(Offer)
-        case fetching(Double)
+        case fetching(DownloadProgress)
         case checking
         case failed(String)
     }
@@ -36,6 +36,7 @@ final class Downloads {
     /// Whatever the setting for machines says: the person asked for this file.
     @ObservationIgnored private(set) var awake: NSObjectProtocol?
     private var tasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var rates: [String: TransferRate] = [:]
     /// The installers being looked for or fetched.
     var active: [String] { Array(tasks.keys) }
     /// Whether what an address says can be believed: the checksums are only worth as much as the way they came.
@@ -59,6 +60,13 @@ final class Downloads {
         }
     }
 
+    /// What is said while a fetched image of `installer` is checked. Without a published checksum nothing shows it to be
+    /// genuine, only that all of it came.
+    nonisolated static func checkingWords(_ installer: Installer) -> String {
+        installer.sums == nil ? String(localized: "Checking that the download is complete")
+            : String(localized: "Checking that the download is complete and genuine")
+    }
+
     /// Set for pictures of the app: nothing is looked for or fetched.
     @ObservationIgnored var stillLife = false
 
@@ -79,7 +87,7 @@ final class Downloads {
     /// Fetch what `find` offered, make a machine with a disk of `gigabytes` and start its installer.
     func download(_ installer: Installer, into library: Library, name: String? = nil, gigabytes: Int? = nil) {
         guard tasks[installer.id] == nil, !stillLife, case .offered(let offer) = states[installer.id] else { return }
-        run(installer, offer.kept ? .checking : .fetching(0)) { [self] in
+        run(installer, offer.kept ? .checking : .fetching(DownloadProgress(total: offer.bytes))) { [self] in
             let file = try await fetch(offer, of: installer, into: library.installers)
             states[installer.id] = nil
             let size = gigabytes ?? max(Settings.newDisk, 64)
@@ -123,9 +131,10 @@ final class Downloads {
     }
 
     /// Note how far a download has got, unless word of it arrives after the download is over.
-    private func fetched(_ id: String, _ done: Double) {
+    private func fetched(_ id: String, _ done: Int64, of total: Int64?) {
         guard tasks[id] != nil, states[id] != .checking else { return }
-        states[id] = .fetching(done)
+        let left = rates[id, default: TransferRate()].secondsLeft(done: done, total: total, at: .now)
+        states[id] = .fetching(DownloadProgress(done: done, total: total, secondsLeft: left))
     }
 
     /// Where the file of a kept download is.
@@ -244,9 +253,11 @@ final class Downloads {
             }
         }
         let id = installer.id
-        states[id] = .fetching(0)
-        let temporary = try await Self.download(offer.url) { [weak self] done in
-            Task { @MainActor in self?.fetched(id, done) }
+        states[id] = .fetching(DownloadProgress(total: offer.bytes))
+        rates[id] = nil
+        let expected = offer.bytes
+        let temporary = try await Self.download(offer.url) { [weak self] done, total in
+            Task { @MainActor in self?.fetched(id, done, of: total ?? expected) }
         }
         defer { try? FileManager.default.removeItem(at: temporary) }
         states[id] = .checking
@@ -302,8 +313,10 @@ final class Downloads {
         }
     }
 
-    /// Fetch `url` to a temporary file, telling `progress` how much of it has come.
-    nonisolated static func download(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+    /// Fetch `url` to a temporary file, telling `progress` how much of it has come, and of how much if the server says.
+    nonisolated static func download(
+        _ url: URL, progress: @escaping @Sendable (_ done: Int64, _ total: Int64?) -> Void
+    ) async throws -> URL {
         // A session of its own: the async `download(from:delegate:)` never says how far it has got.
         let fetcher = Fetcher(progress)
         let session = URLSession(configuration: .default, delegate: fetcher, delegateQueue: nil)
@@ -323,19 +336,18 @@ final class Downloads {
     private final class Fetcher: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
         var continuation: CheckedContinuation<URL, any Error>?
         private var result: Result<URL, any Error>?
-        private var told = 0.0
-        private let report: @Sendable (Double) -> Void
+        private var told = Date.distantPast
+        private let report: @Sendable (Int64, Int64?) -> Void
 
-        init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+        init(_ report: @escaping @Sendable (Int64, Int64?) -> Void) { self.report = report }
 
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64,
                         totalBytesWritten written: Int64, totalBytesExpectedToWrite total: Int64) {
-            guard total > 0 else { return }
-            let done = Double(written) / Double(total)
             // Often enough to watch, and no more.
-            guard done - told >= 0.005 || done >= 1 else { return }
-            told = done
-            report(done)
+            let now = Date.now
+            guard now.timeIntervalSince(told) >= 0.25 || written == total else { return }
+            told = now
+            report(written, total > 0 ? total : nil)
         }
 
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo file: URL) {

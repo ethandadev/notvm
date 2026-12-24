@@ -591,13 +591,19 @@
     "Check for updates automatically?" : {
 
     },
-    "Checking download" : {
+    "Checking %@" : {
 
     },
     "Checking for updates…" : {
 
     },
     "Checking notvm %@…" : {
+
+    },
+    "Checking that the download is complete" : {
+
+    },
+    "Checking that the download is complete and genuine" : {
 
     },
     "Choose Another…" : {
@@ -2982,6 +2988,9 @@
     "Then tell the system inside to use the room (for example with its disk tool)." : {
 
     },
+    "Then: check, make the machine, start the installer" : {
+
+    },
     "There is no machine called “%@” in notvm." : {
 
     },
@@ -3342,7 +3351,19 @@
     "a system you choose" : {
 
     },
+    "about %lld hours left" : {
+
+    },
+    "about %lld minutes left" : {
+
+    },
+    "about 1 minute left" : {
+
+    },
     "development build" : {
+
+    },
+    "less than a minute left" : {
 
     },
     "macOS" : {

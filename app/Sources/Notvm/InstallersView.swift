@@ -126,19 +126,17 @@ struct InstallersView: View {
                     ProgressView().controlSize(.small)
                     cancel(installer)
                 }
-            case .fetching(let done):
+            case .fetching(let progress):
                 HStack {
-                    ProgressView(value: done).frame(width: 140)
+                    ProgressView(value: progress.fraction).progressViewStyle(.linear).frame(width: 140)
                         .accessibilityLabel("Downloading \(installer.name)")
-                    Text(done, format: .percent.precision(.fractionLength(0)))
-                        .monospacedDigit().foregroundStyle(.secondary)
-                        .frame(minWidth: 36, alignment: .trailing)
-                        .accessibilityHidden(true)
+                        .accessibilityValue(progress.words)
                     cancel(installer)
                 }
             case .checking:
                 HStack {
-                    Label("Checking download", systemImage: "checkmark.shield").foregroundStyle(.secondary)
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel("Checking \(installer.name)")
                     cancel(installer)
                 }
             }
@@ -151,6 +149,13 @@ struct InstallersView: View {
                             .font(.caption).foregroundStyle(.red)
                     } else if case .offered(let offer) = state {
                         OfferText(offer: offer, fallback: installer.size)
+                    } else if case .fetching(let progress) = state {
+                        Text(progress.words).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        Text("Then: check, make the machine, start the installer")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if case .checking = state {
+                        Label(Downloads.checkingWords(installer), systemImage: "checkmark.shield")
+                            .font(.caption).foregroundStyle(.secondary)
                     } else {
                         Text(installer.size).font(.caption).foregroundStyle(.secondary)
                     }

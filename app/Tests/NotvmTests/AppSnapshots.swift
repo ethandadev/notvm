@@ -214,7 +214,7 @@ struct AppSnapshots {
                 world.library.page = .installers
                 let downloads = world.library.downloads
                 downloads.pose(Installer.all[0], .offered(Samples.offer("debian-13.2.0-arm64-netinst.iso", 742)))
-                downloads.pose(Installer.all[1], .fetching(0.42))
+                downloads.pose(Installer.all[1], .fetching(DownloadProgress(done: 1_700_000_000, total: 4_000_000_000, secondsLeft: 360)))
                 downloads.pose(Installer.all[2], .checking)
                 downloads.pose(Installer.all[3], .failed(Downloads.Failure.corrupt.localizedDescription))
                 downloads.pose(Installer.macos, .finding)
@@ -283,7 +283,7 @@ struct AppSnapshots {
             },
             Shot(name: "65-new-machine-already-downloading") { world in
                 world.library.page = .overview
-                world.library.downloads.pose(Installer.all[3], .fetching(0.7))
+                world.library.downloads.pose(Installer.all[3], .fetching(DownloadProgress(done: 520_000_000, total: 742_000_000)))
                 world.library.preferredInstaller = Installer.all[3].id
                 world.library.creating = true
             },
