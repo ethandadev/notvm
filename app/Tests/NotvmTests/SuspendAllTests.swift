@@ -48,7 +48,7 @@ private final class Three {
         #expect(three.mostAtOnce == 1)
         #expect(three.keep.library.suspendingAllAt == nil)
         #expect(three.keep.library.suspending.isEmpty)
-        #expect(Notices.shared.items.contains { $0.text == "Left running, as they cannot be suspended: Scratch." })
+        #expect(Notices.shared.recent.contains("Left running, as they cannot be suspended: Scratch."))
     }
 
     @Test func aMachineThatIsNotSavedIsNamedAndTheRestStillAre() async throws {

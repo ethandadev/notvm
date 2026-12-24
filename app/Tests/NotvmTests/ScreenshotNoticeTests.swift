@@ -74,7 +74,8 @@ private func filming(_ name: String) throws -> (Keep, Machine) {
     }
 
     @Test func aNoticeIsKeptWhileItIsHeld() async throws {
-        let notices = Notices.shared
+        // One of its own, which no other test's notices push out.
+        let notices = Notices()
         let id = notices.post(Notice(text: "Held", symbol: "doc"), lasting: .milliseconds(40))
         notices.hold(id, for: .pointer)
         notices.hold(id, for: .sharing)

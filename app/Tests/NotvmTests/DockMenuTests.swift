@@ -18,9 +18,38 @@ private let machines = [
                                           "macOS Tahoe": .paused, "Base": .template]
     let entries = DockMenu.entries(list, state: { states[$0.name] ?? .off }, busy: { $0.name == "Café Debian" })
     #expect(entries.map(\.title) == ["Windows 11", "Arch Linux", "Café Debian", "macOS Tahoe"])
-    #expect(entries[0].actions == [.showWindow, .shutDown])
+    #expect(entries[0].actions == [.showWindow, .pause, .suspend, .shutDown])
     #expect(entries[1].actions == [.resume])
     #expect(entries[2].actions.isEmpty)
     #expect(entries[3].actions == [.showWindow, .shutDown])
     #expect(DockMenu.Action.allTitles.allSatisfy { !$0.isEmpty })
+}
+
+@Test func theDockMenuPausesAndSuspendsOnlyWhatCanBeAndListsPinnedFirst() {
+    var scratch = Machine(name: "Scratch", system: .linux, disk: "s.img")
+    scratch.disposable = true
+    var pinned = Machine(name: "Pinned", system: .linux, disk: "p.img")
+    pinned.pinned = true
+    let states: [String: MachineState] = ["Scratch": .running, "Pinned": .paused, "Arch Linux": .running]
+    let entries = DockMenu.entries([scratch, machines[1], pinned], state: { states[$0.name] ?? .off },
+                                   busy: { $0.name == "Arch Linux" })
+    #expect(entries.map(\.title) == ["Pinned", "Scratch", "Arch Linux"])
+    #expect(entries[0].actions == [.showWindow, .unpause, .suspend, .shutDown])
+    #expect(entries[1].actions == [.showWindow, .pause, .shutDown])
+    // One that is being saved is neither paused nor saved again.
+    #expect(entries[2].actions == [.showWindow, .shutDown])
+}
+
+@MainActor @Test func theDockMenuMakesANewMachineAndActsOnAllOfThemWhenTwoRun() {
+    let target = DockMenuTarget()
+    func titles(_ entries: [DockMenu.Entry]) -> [String] {
+        DockMenu.menu(for: entries, target: target).items.filter { !$0.isSeparatorItem }.map(\.title)
+    }
+    func entry(_ name: String, _ state: MachineState) -> DockMenu.Entry {
+        .init(id: UUID(), title: name, state: state, actions: [])
+    }
+    #expect(titles([]) == ["New Machine…"])
+    #expect(titles([entry("A", .running), entry("B", .off)]) == ["A", "B", "New Machine…"])
+    #expect(titles([entry("A", .running), entry("B", .paused)])
+        == ["A", "B", "Suspend All", "Shut Down All", "New Machine…"])
 }

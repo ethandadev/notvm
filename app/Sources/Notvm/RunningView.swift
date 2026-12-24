@@ -366,6 +366,10 @@ struct MenuBarMenu: View {
             Button("Shut Down All") { library.shutDownAll() }
         }
         Divider()
+        Button("New Machine…") {
+            showMainWindow()
+            library.creating = true
+        }
         Button("Open notvm") { showMainWindow() }
         // Not a SettingsLink, which leaves the app behind whatever else is in front.
         Button("Settings…") {
@@ -381,7 +385,9 @@ struct MenuBarMenu: View {
         let paused = library.statuses[machine.id]?.paused == true
         let suspended = library.isSuspended(machine)
         let busy = library.busy.contains(machine.id)
-        let state = running ? (paused ? "paused" : "running") : suspended ? "suspended" : nil
+        // The words the rest of the app uses. Nothing is said of one that is off.
+        let state: String? = running || suspended
+            ? MachineState(running: running, paused: paused, suspended: suspended, template: false).title : nil
         return Menu {
             if running {
                 usage(of: machine)

@@ -1,18 +1,21 @@
 import AppKit
 
-/// What the Dock icon's menu offers: each machine, with what can be done to it from there.
+/// What the Dock icon's menu offers: each machine, with what can be done to it from there, and a new one.
 enum DockMenu {
     enum Action: Equatable {
-        case start, resume, shutDown, showWindow
+        /// `resume` wakes a suspended machine, `unpause` lets a paused one go on.
+        case start, resume, shutDown, showWindow, pause, unpause, suspend
 
-        static var allTitles: [String] { [start, resume, shutDown, showWindow].map(\.title) }
+        static var allTitles: [String] { [start, resume, shutDown, showWindow, pause, unpause, suspend].map(\.title) }
 
         var title: String {
             switch self {
             case .start: String(localized: "Start")
-            case .resume: String(localized: "Resume")
+            case .resume, .unpause: String(localized: "Resume")
             case .shutDown: String(localized: "Shut Down")
             case .showWindow: String(localized: "Show Window")
+            case .pause: String(localized: "Pause")
+            case .suspend: String(localized: "Suspend")
             }
         }
     }
@@ -24,14 +27,21 @@ enum DockMenu {
         let actions: [Action]
     }
 
-    /// One entry for each machine that can be started or shut down. A template is not started, so it has none, and a
-    /// machine whose disk is being worked on is left alone.
+    /// One entry for each machine that can be started or shut down, the pinned ones first as everywhere. A template is
+    /// not started, so it has none, and a machine whose disk is being worked on, or that is being saved, is left alone.
     static func entries(_ machines: [Machine], state: (Machine) -> MachineState, busy: (Machine) -> Bool) -> [Entry] {
-        machines.compactMap { machine in
+        let ordered = machines.filter { $0.pinned == true } + machines.filter { $0.pinned != true }
+        return ordered.compactMap { machine in
             let state = state(machine)
             guard machine.template != true else { return nil }
             let actions: [Action] = switch state {
-            case .running, .paused: [.showWindow, .shutDown]
+            case .running, .paused:
+                if !machine.hasControls || busy(machine) {
+                    [.showWindow, .shutDown]
+                } else {
+                    [.showWindow, state == .paused ? .unpause : .pause]
+                        + (Library.canSuspend(machine) ? [.suspend] : []) + [.shutDown]
+                }
             case .suspended: busy(machine) ? [] : [.resume]
             case .off, .template: busy(machine) ? [] : [.start]
             }
@@ -60,6 +70,18 @@ enum DockMenu {
             item.submenu = submenu
             menu.addItem(item)
         }
+        func add(_ title: String, _ action: Selector) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = target
+            menu.addItem(item)
+        }
+        if entries.filter({ $0.state == .running || $0.state == .paused }).count > 1 {
+            menu.addItem(.separator())
+            add(String(localized: "Suspend All"), #selector(DockMenuTarget.suspendAll))
+            add(String(localized: "Shut Down All"), #selector(DockMenuTarget.shutDownAll))
+        }
+        if !entries.isEmpty { menu.addItem(.separator()) }
+        add(String(localized: "New Machine…"), #selector(DockMenuTarget.newMachine))
         return menu
     }
 }
@@ -82,6 +104,19 @@ final class DockMenuTarget: NSObject {
         case .start, .resume: library.start(machine)
         case .shutDown: library.shutDown(machine.id)
         case .showWindow: library.showWindow(of: machine.id)
+        case .pause, .unpause: library.togglePause(machine.id)
+        case .suspend: library.suspend(machine.id)
         }
+    }
+
+    @objc func suspendAll() { Task { await library?.suspendAll() } }
+
+    @objc func shutDownAll() { library?.shutDownAll() }
+
+    @objc func newMachine() {
+        guard let library else { return }
+        library.showMainWindow?()
+        NSApp?.activate()
+        library.creating = true
     }
 }
