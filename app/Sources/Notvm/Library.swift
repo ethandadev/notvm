@@ -388,8 +388,7 @@ final class Library {
         _ image: URL, name: String? = nil, system: Machine.System? = nil, gigabytes: Int? = nil,
         model: String? = Settings.newModel
     ) async -> UUID? {
-        let name = name ?? unusedName(MachineNaming.base(forImage: image.lastPathComponent))
-        var machine = Machine(name: name, system: system ?? .guess(from: image.lastPathComponent), disk: "")
+        var machine = Machine(name: name ?? MachineNaming.base(forImage: image.lastPathComponent), system: system ?? .guess(from: image.lastPathComponent), disk: "")
         // macOS machines are made by another engine, from a restore file.
         if machine.system == .macos { machine.system = .linux }
         (machine.cpus, machine.memoryGB) = (Settings.newCPUs, Settings.newMemory)
@@ -421,6 +420,8 @@ final class Library {
             }
         }
         machine.disk = disk.path
+        // Once the copy is made: another image copied at the same time may have taken the name by now.
+        if name == nil { machine.name = unusedName(machine.name) }
         machines.append(machine)
         save()
         return machine.id

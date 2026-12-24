@@ -142,3 +142,22 @@ private func temporaryFolder() -> URL {
     #expect(library.rename(second, to: first.name.uppercased()))
     #expect(Notices.shared.items.contains { $0.text == "Another machine is also called “A”." })
 }
+
+@MainActor @Test func twoImagesImportedAtOnceAreNotCalledTheSame() async throws {
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (library, _) = try library(in: folder)
+    // In the place of `notvm img import <image> <disk>`, slow enough that both are being copied at once.
+    let tool = folder.appendingPathComponent("import")
+    try Data("#!/bin/sh\nsleep 0.3\ncp \"$3\" \"$4\"\n".utf8).write(to: tool)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+    library.binaryOverride = tool
+    let images = ["Win11_a.vhdx", "Win11_b.vhdx"].map { folder.appendingPathComponent($0) }
+    for image in images { try Data("image".utf8).write(to: image) }
+
+    async let first = library.importDisk(images[0])
+    async let second = library.importDisk(images[1])
+    let ids = [await first, await second]
+    let names = ids.compactMap { id in library.machines.first { $0.id == id }?.name }
+    #expect(names.sorted() == ["Windows 11", "Windows 11 2"])
+}
