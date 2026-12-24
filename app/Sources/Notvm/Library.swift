@@ -330,12 +330,18 @@ final class Library {
                 """)
             return nil
         }
+        // The person's own name for the file, and so the machine's.
         let name = disk.deletingPathExtension().lastPathComponent
         let system = Machine.System.guess(from: name)
-        let machine = Machine(name: name, system: system, disk: disk.path)
+        let machine = Machine(name: unusedName(name), system: system, disk: disk.path)
         machines.append(machine)
         save()
         return machine.id
+    }
+
+    /// `base`, or with the first number that no machine's name has yet.
+    func unusedName(_ base: String) -> String {
+        MachineNaming.defaultName(base: base, existing: machines.map(\.name))
     }
 
     /// List a machine that was taken off again, exactly as it was and under the same number, at `index` (or the end if
@@ -382,7 +388,7 @@ final class Library {
         _ image: URL, name: String? = nil, system: Machine.System? = nil, gigabytes: Int? = nil,
         model: String? = Settings.newModel
     ) async -> UUID? {
-        let name = name ?? image.deletingPathExtension().lastPathComponent
+        let name = name ?? unusedName(MachineNaming.base(forImage: image.lastPathComponent))
         var machine = Machine(name: name, system: system ?? .guess(from: image.lastPathComponent), disk: "")
         // macOS machines are made by another engine, from a restore file.
         if machine.system == .macos { machine.system = .linux }
@@ -757,10 +763,7 @@ final class Library {
         }
         var machine = decoded.imported()
         machine.id = UUID()
-        let names = Set(machines.map(\.name))
-        if names.contains(machine.name) {
-            machine.name = (2...).lazy.map { "\(machine.name) \($0)" }.first { !names.contains($0) } ?? machine.name
-        }
+        machine.name = unusedName(machine.name)
         func ending(_ name: String) -> String {
             let named = (name as NSString).pathExtension
             return Self.diskEndings.contains(named) ? named : "img"
@@ -893,13 +896,13 @@ final class Library {
         defer { activity[machine.id] = nil }
         var twin = machine
         twin.id = UUID()
-        twin.name = "\(machine.name) copy"
         // A machine made from a template is a machine of its own, numbered after the template.
         if machine.template == true {
             twin.template = nil
             twin.startWithApp = nil
-            let names = Set(machines.map(\.name))
-            twin.name = (2...).lazy.map { "\(machine.name) \($0)" }.first { !names.contains($0) } ?? twin.name
+            twin.name = unusedName(machine.name)
+        } else {
+            twin.name = unusedName(String(localized: "\(machine.name) copy"))
         }
         // A copy is made to be kept.
         if twin.isThrowaway { (twin.throwaway, twin.disposable) = (nil, nil) }
@@ -1103,7 +1106,7 @@ final class Library {
     /// A machine that lasts, with an empty disk and the image in its drive.
     @discardableResult
     func keep(installer url: URL) -> UUID? {
-        let name = url.deletingPathExtension().lastPathComponent
+        let name = unusedName(MachineNaming.base(forImage: url.lastPathComponent))
         let system = Machine.System.guess(from: url.lastPathComponent)
         guard let id = create(name: name, system: system, gigabytes: Settings.newDisk, installer: url) else {
             return nil

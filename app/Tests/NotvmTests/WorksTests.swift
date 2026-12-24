@@ -94,3 +94,51 @@ private func temporaryFolder() -> URL {
     #expect(PaletteSearch.matches("start wor", in: titles, tags: machines.map { $0.tags ?? [] }) == [0])
     #expect(PaletteSearch.matches("work", in: titles).isEmpty)
 }
+
+@MainActor @Test func theAppGivesNoTwoMachinesTheSameName() async throws {
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (library, _) = try library(in: folder)
+    func disk(_ path: String) throws -> URL {
+        let file = folder.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 0, count: 512).write(to: file)
+        return file
+    }
+    func name(_ id: UUID?) -> String? { library.machines.first { $0.id == id }?.name }
+
+    // The person's own file name is kept, and numbered when it is taken.
+    #expect(name(library.add(disk: try disk("other/a.img"))) == "a 2")
+
+    // A Mac's disk is copied as a file, without the tool that the other systems' take.
+    var original = try #require(library.machines.first)
+    (original.name, original.system) = ("X", .macos)
+    library.update(original)
+    let first = await library.duplicate(original)
+    let second = await library.duplicate(original)
+    #expect(name(first) == "X copy")
+    #expect(name(second) == "X copy 2")
+    original.template = true
+    library.update(original)
+    #expect(name(await library.duplicate(original)) == "X 2")
+}
+
+@Test func anInstallerAndAnImageAreCalledAfterTheirSystem() {
+    #expect(MachineNaming.base(forImage: "debian-13.2.0-arm64-netinst.iso") == "Debian")
+    #expect(MachineNaming.base(forImage: "ubuntu-24.04.3-live-server-arm64.iso") == "Ubuntu Server 24.04 LTS")
+    #expect(MachineNaming.base(forImage: "Win11_24H2_English_Arm64.iso") == "Windows 11")
+    #expect(MachineNaming.base(forImage: "Windows_Server_2025_Arm64.iso") == "Windows_Server_2025_Arm64")
+    #expect(MachineNaming.base(forImage: "win10-arm.iso") == "win10-arm")
+    #expect(MachineNaming.base(forImage: "my disk.img") == "my disk")
+}
+
+@MainActor @Test func renamingToATakenNameIsAllowedAndSaidSo() throws {
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (library, first) = try library(in: folder)
+    let file = folder.appendingPathComponent("b.img")
+    try Data(repeating: 0, count: 512).write(to: file)
+    let second = try #require(library.add(disk: file))
+    #expect(library.rename(second, to: first.name.uppercased()))
+    #expect(Notices.shared.items.contains { $0.text == "Another machine is also called “A”." })
+}

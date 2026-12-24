@@ -9,6 +9,11 @@ extension Library {
         guard !name.isEmpty, var machine = machines.first(where: { $0.id == id }), machine.name != name else { return false }
         machine.name = name
         update(machine)
+        // Allowed, but the two are then told apart only by their pictures, and links go by name.
+        if MachineNaming.isTaken(name, in: machines.filter { $0.id != id }.map(\.name)) {
+            Notices.shared.post(String(localized: "Another machine is also called “\(name)”."),
+                                symbol: "exclamationmark.triangle", lasting: Notices.withAction)
+        }
         return true
     }
 

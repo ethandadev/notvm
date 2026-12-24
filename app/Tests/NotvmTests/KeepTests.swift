@@ -347,6 +347,8 @@ final class Keep {
     #expect(flock(held, LOCK_EX) == 0)
     keep.library.ended(machine.id, status: 0)
     #expect(Library.exists(record(keep, machine)))
+    // Unlocked and not only closed: a program another test started meanwhile may still hold a copy of the descriptor.
+    flock(held, LOCK_UN)
     close(held)
     keep.library.ended(machine.id, status: 0)
     #expect(!Library.exists(record(keep, machine)))

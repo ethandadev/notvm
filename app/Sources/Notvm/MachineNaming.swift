@@ -11,6 +11,27 @@ enum MachineNaming {
         return "\(base) \(number)"
     }
 
+    /// What a machine made from the file `name` is called, before it is made unlike the others: the system's name for
+    /// an installer notvm knows or a Windows or macOS image, and otherwise the file's own.
+    static func base(forImage name: String) -> String {
+        let known = Installer.all.first { installer in
+            (try? Regex(installer.pattern)).map { name.wholeMatch(of: $0) != nil } ?? false
+        }
+        if let known { return known.shortName }
+        switch Machine.System.guess(from: name) {
+        case .windows:
+            // Not an older Windows or a server, which the name would say and this would deny.
+            if name.lowercased().firstMatch(of: #/win(dows)?[ _-]?((7|8|10)([^0-9]|$)|server|xp|vista)/#) == nil {
+                return "Windows 11"
+            }
+        case .macos:
+            if name.lowercased().hasSuffix(".ipsw") { return Installer.macos.shortName }
+        case .linux, .custom:
+            break
+        }
+        return (name as NSString).deletingPathExtension
+    }
+
     /// Whether a machine is already called `name`, ignoring case and the spaces around it.
     static func isTaken(_ name: String, in existing: [String]) -> Bool {
         let wanted = name.trimmingCharacters(in: .whitespaces).lowercased()

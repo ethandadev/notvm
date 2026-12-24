@@ -186,6 +186,12 @@ struct MachineView: View {
         }
         Section("Identity") {
             TextField("Name", text: $machine.name)
+            // Under the field as it is typed, where a notice for each letter would not do.
+            if MachineNaming.isTaken(machine.name, in: library.machines.filter { $0.id != machine.id }.map(\.name)) {
+                Label("Another machine is also called “\(machine.name)”.", systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             LookPicker(machine: $machine)
             Picker("System", selection: $machine.system) {
                 ForEach(Machine.System.allCases) { Text($0.rawValue).tag($0) }

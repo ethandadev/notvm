@@ -61,7 +61,7 @@ final class Downloads {
             states[installer.id] = nil
             let size = gigabytes ?? max(Settings.newDisk, 64)
             guard let id = library.create(
-                name: name ?? installer.shortName, system: installer.system, gigabytes: size, installer: file),
+                name: name ?? library.unusedName(installer.shortName), system: installer.system, gigabytes: size, installer: file),
                 let machine = library.machines.first(where: { $0.id == id }) else { return }
             // Show the new machine, unless the user has since gone to look at something else.
             if library.page == .installers { library.page = .machine(id) }
