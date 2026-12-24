@@ -55,3 +55,16 @@ import UniformTypeIdentifiers
     #expect(ranked == ["dev.ethanda.notvm.machine": "Owner", "public.iso-image": "Alternate",
                        "com.apple.itunes.ipsw": "Alternate"])
 }
+
+@MainActor @Test func aSecondImageOpenedAtOnceIsKeptAsAMachine() async throws {
+    let keep = try Keep("open-two")
+    try keep.fakeTool()
+    let first = try keep.file("debian-13-arm64.iso")
+    let second = try keep.file("fedora-43-aarch64.iso")
+    await keep.library.opened(first)?.value
+    await keep.library.opened(second)?.value
+    #expect(keep.library.openedImage == first)
+    #expect(keep.library.machines.map(\.installer) == [second.path])
+    // Not asked about as one dropped on its own is: a form is already up.
+    #expect(keep.library.trying == nil)
+}

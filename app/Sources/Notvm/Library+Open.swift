@@ -16,7 +16,7 @@ extension Library {
             case "iso", "ipsw":
                 // One form holds one image: any more are kept as machines, as when they are dropped on the window.
                 guard openedImage == nil else {
-                    accept([url])
+                    keep(installer: url)
                     return
                 }
                 openedImage = url
