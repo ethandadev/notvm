@@ -77,3 +77,19 @@ private func installing() -> Machine {
     keep.library.noteInstall(machine, status: 0, cut: false, in: store)
     #expect(store.integer(forKey: InstallBanner.key(machine.id)) == InstallBanner.State.none.rawValue)
 }
+
+@MainActor @Test func anInstallerMayBeAtWorkWhileSuspendedOrWhileTheDiskIsHeld() throws {
+    let keep = try Keep("at-work")
+    var machine = installing()
+    machine.disk = try keep.file("a.img").path
+    try keep.add(machine)
+    #expect(!keep.library.installerMayBeAtWork(machine))
+    // Held by a machine that has not been heard from, as just after the app opens.
+    let held = open(machine.disk, O_RDONLY)
+    defer { close(held) }
+    #expect(flock(held, LOCK_EX | LOCK_NB) == 0)
+    #expect(keep.library.installerMayBeAtWork(machine))
+    #expect(flock(held, LOCK_UN) == 0)
+    try Data().write(to: URL(fileURLWithPath: Library.savedState(of: machine.disk)))
+    #expect(keep.library.installerMayBeAtWork(machine))
+}

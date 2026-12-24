@@ -79,6 +79,14 @@ struct Checklist: Equatable {
     var count: Int { needed.count }
 }
 
+extension Library {
+    /// Whether an installer may be in the middle of its work on the machine's disk: while it runs, while it is
+    /// suspended, and while anything holds the disk, as a machine does that has not been heard from yet.
+    func installerMayBeAtWork(_ machine: Machine) -> Bool {
+        running.contains(machine.id) || isSuspended(machine) || Self.inUse(machine.disk)
+    }
+}
+
 /// The checklist as a section of the page, until it is done or hidden.
 struct ChecklistSection: View {
     @Environment(Library.self) private var library
@@ -87,6 +95,8 @@ struct ChecklistSection: View {
     let open: (Checklist.Step) -> Void
     @AppStorage private var hidden: Bool
     @State private var used: Int64?
+    /// Whether something was still at work on the disk when it was last measured.
+    @State private var atWork = false
     @State private var offeringSSH = false
 
     init(machine: Machine, open: @escaping (Checklist.Step) -> Void) {
@@ -98,7 +108,7 @@ struct ChecklistSection: View {
     var body: some View {
         let list = Checklist(
             machine: machine, diskUsed: used, snapshotCount: library.snapshots[machine.id]?.count ?? 0,
-            running: library.running.contains(machine.id), recorded: Checklist.recorded(machine.id))
+            running: atWork || library.running.contains(machine.id), recorded: Checklist.recorded(machine.id))
         Group {
             if !hidden, !list.items.isEmpty, !list.finished {
                 Section {
@@ -126,7 +136,8 @@ struct ChecklistSection: View {
 
     private func measure() {
         used = DiskSpace(machine.disk)?.used
-        if Checklist.installed(machine, diskUsed: used, running: library.running.contains(machine.id)) {
+        atWork = library.installerMayBeAtWork(machine)
+        if Checklist.installed(machine, diskUsed: used, running: atWork) {
             Checklist.record(machine.id)
         }
     }
