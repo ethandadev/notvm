@@ -407,3 +407,30 @@ final class Keep {
     library.rename(library.machines[0].id, to: "Renamed")
     #expect(try Data(contentsOf: folder.appendingPathComponent("machines.json.bak")) == before)
 }
+
+@MainActor @Test func movingADiskToTheTrashTakesTheSecondOneTheAppMade() throws {
+    let keep = try Keep("trash")
+    var machine = Machine(name: "A", system: .linux, disk: try keep.file("a.img", in: keep.disks).path)
+    machine.secondDisk = try keep.file("A data.ndisk", in: keep.disks).path
+    try keep.file("A data.ndisk.identity", in: keep.disks)
+    try keep.add(machine)
+    #expect(Warnings.removalMessage(of: machine, in: keep.library).hasSuffix("Its second disk goes to the Trash too."))
+    keep.library.remove(machine.id, trash: true)
+    #expect(keep.inDisks.isEmpty)
+}
+
+@MainActor @Test func aSecondDiskThatIsSharedOrFromElsewhereStays() throws {
+    let keep = try Keep("stay")
+    var shared = Machine(name: "A", system: .linux, disk: try keep.file("a.img", in: keep.disks).path)
+    shared.secondDisk = try keep.file("A data.ndisk", in: keep.disks).path
+    var other = Machine(name: "B", system: .linux, disk: try keep.file("b.img", in: keep.disks).path)
+    other.secondDisk = shared.secondDisk
+    var outside = Machine(name: "C", system: .linux, disk: try keep.file("c.img", in: keep.disks).path)
+    outside.secondDisk = try keep.file("mine.img").path
+    for machine in [shared, other, outside] { try keep.add(machine) }
+    #expect(!Warnings.removalMessage(of: shared, in: keep.library).contains("second disk"))
+    keep.library.remove(shared.id, trash: true)
+    keep.library.remove(outside.id, trash: true)
+    #expect(keep.inDisks == ["A data.ndisk", "b.img"])
+    #expect(FileManager.default.fileExists(atPath: outside.secondDisk!))
+}

@@ -608,6 +608,15 @@ struct ContentView: View {
 struct Warnings: ViewModifier {
     @Environment(Library.self) private var library
 
+    /// What the question before taking a machine off the list says will happen to its disks.
+    static func removalMessage(of machine: Machine, in library: Library) -> String {
+        guard library.owns(machine) else { return String(localized: "The disk image stays where it is.") }
+        let kept = String(localized:
+            "A kept disk still takes up space on this Mac. A disk moved to the Trash can be put back until you empty it.")
+        return library.trashesSecondDisk(of: machine)
+            ? kept + " " + String(localized: "Its second disk goes to the Trash too.") : kept
+    }
+
     /// The machine whose power is being asked about.
     private var stopping: Machine? { library.machines.first { $0.id == library.stopping } }
 
@@ -631,9 +640,7 @@ struct Warnings: ViewModifier {
                     Button("Remove") { removeWithUndo(machine) }
                 }
             } message: { machine in
-                Text(library.owns(machine)
-                     ? "A kept disk still takes up space on this Mac. A disk moved to the Trash can be put back until you empty it."
-                     : "The disk image stays where it is.")
+                Text(Self.removalMessage(of: machine, in: library))
             }
             .confirmationDialog(
                 "Force stop “\(stopping?.name ?? "")”?",

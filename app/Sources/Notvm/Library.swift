@@ -959,6 +959,8 @@ final class Library {
         guard !running.contains(id), !busy.contains(id), let machine = machines.first(where: { $0.id == id }) else {
             return
         }
+        // Asked before anything goes, while the machine is still listed.
+        let second = trash && trashesSecondDisk(of: machine) ? machine.secondDisk : nil
         if trash && owns(machine) {
             do {
                 // The disk, and what is kept beside it.
@@ -974,6 +976,15 @@ final class Library {
             // With the disk gone, what was kept beside it follows. One that will not go is no reason to stay listed.
             for suffix in Self.besideDisk {
                 try? moveToTrash(URL(fileURLWithPath: machine.disk + suffix))
+            }
+        }
+        if let second {
+            do {
+                try moveToTrash(URL(fileURLWithPath: second))
+                try? moveToTrash(URL(fileURLWithPath: second + ".identity"))
+            } catch {
+                // The machine's own disk has gone, so it is unlisted all the same.
+                problem = String(localized: "Could not move the second disk to the Trash: \(error.localizedDescription)")
             }
         }
         forget(machine)
@@ -1028,6 +1039,14 @@ final class Library {
             gone[id, default: 0] += 1
             if gone[id]! >= 10 { discard(machine) }
         }
+    }
+
+    /// Whether "Move Disk to Trash" takes the second disk too: one among the library's disks, which no other machine
+    /// has and nothing is using. One from elsewhere is the person's own.
+    func trashesSecondDisk(of machine: Machine) -> Bool {
+        guard owns(machine), let second = machine.secondDisk, isInDisks(second),
+              FileManager.default.fileExists(atPath: second) else { return false }
+        return alsoUsingSecondDisk(of: machine).isEmpty && !Self.inUse(second)
     }
 
     /// What `notvm-mac` keeps beside a disk: the machine's boot memory, model and number.

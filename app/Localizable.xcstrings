@@ -159,6 +159,16 @@
     "%lld lines" : {
 
     },
+    "%lld machines could not be read. The rest are here, and the old list is at %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld machines could not be read. The rest are here, and the old list is at %2$@."
+          }
+        }
+      }
+    },
     "%lld min" : {
 
     },
@@ -739,6 +749,9 @@
 
     },
     "Could not move the disk to the Trash: %@" : {
+
+    },
+    "Could not move the second disk to the Trash: %@" : {
 
     },
     "Could not reach GitHub. %@ Check the internet connection, then try again." : {
@@ -1356,6 +1369,9 @@
     "Its disk file is missing: %@. Move the file back, or remove this machine." : {
 
     },
+    "Its second disk goes to the Trash too." : {
+
+    },
     "Its window was out of sight for %lld minutes." : {
 
     },
@@ -1782,6 +1798,9 @@
     "Once a day at most, notvm would ask GitHub for its newest release. It is one anonymous request, and nothing else is sent. Nothing is installed without your say." : {
 
     },
+    "One machine could not be read. The rest are here, and the old list is at %@." : {
+
+    },
     "Only the names it reports change, not the hardware. New Linux and Windows machines start with these; change them on a machine’s Hardware tab." : {
 
     },
@@ -1859,6 +1878,16 @@
     },
     "Part of notvm is missing. Download notvm again." : {
 
+    },
+    "Part of the list of machines at %@ could not be read, and a copy of it could not be made: %@ Changes will not be saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Part of the list of machines at %1$@ could not be read, and a copy of it could not be made: %2$@ Changes will not be saved."
+          }
+        }
+      }
     },
     "Password" : {
 
