@@ -131,7 +131,7 @@ final class Keep {
     keep.library.update(machine)
     _ = try #require(await keep.library.duplicateAnnounced(machine))
     #expect(Notices.shared.items.contains {
-        $0.text == "Made “\(machine.name) copy” without its second disk, which is missing"
+        $0.text == "Made “\(machine.name) copy 2” without its second disk, which is missing"
     })
 }
 
