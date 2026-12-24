@@ -55,6 +55,8 @@ enum NotvmIntentError: Error, CustomLocalizedStringResourceConvertible {
     case appNotOpen
     case noMachine(String)
     case refused(MachineIntentRules.Refusal, name: String)
+    /// The app tried and could not, and said this.
+    case failed(String)
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
@@ -62,6 +64,8 @@ enum NotvmIntentError: Error, CustomLocalizedStringResourceConvertible {
             "notvm is not open. Open notvm, then run this shortcut again."
         case .noMachine(let name):
             "There is no machine called “\(name)” in notvm."
+        case .failed(let why):
+            "\(why)"
         case .refused(let why, let name):
             switch why {
             case .alreadyRunning: "“\(name)” is already running."
@@ -131,6 +135,29 @@ enum IntentLibrary {
         }
         return (library, machine)
     }
+
+    /// Start the machine, or throw with what the app says of why not.
+    @MainActor
+    static func start(_ machine: Machine, in library: Library) throws {
+        let before = library.problemsRaised
+        guard library.start(machine) else { throw failure(of: machine, in: library, since: before) }
+    }
+
+    /// Take a snapshot of the machine, or throw with what the app says of why not.
+    @MainActor
+    static func snapshot(of machine: Machine, in library: Library) async throws {
+        let before = library.problemsRaised
+        guard await library.takeSnapshot(of: machine) else { throw failure(of: machine, in: library, since: before) }
+    }
+
+    /// What was said since `before`. With nothing said, the call found the disk taken.
+    @MainActor
+    private static func failure(of machine: Machine, in library: Library, since before: Int) -> NotvmIntentError {
+        guard library.problemsRaised != before, let why = library.problem else {
+            return .refused(.busy, name: machine.name)
+        }
+        return .failed(why)
+    }
 }
 
 struct StartMachineIntent: AppIntent {
@@ -144,7 +171,7 @@ struct StartMachineIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let (library, found) = try IntentLibrary.prepare(.start, machine)
-        library.start(found)
+        try IntentLibrary.start(found, in: library)
         return .result(dialog: "Starting “\(found.name)”.")
     }
 }
@@ -160,7 +187,7 @@ struct ResumeMachineIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let (library, found) = try IntentLibrary.prepare(.resume, machine)
-        library.start(found)
+        try IntentLibrary.start(found, in: library)
         return .result(dialog: "Resuming “\(found.name)”.")
     }
 }
@@ -208,7 +235,7 @@ struct TakeSnapshotIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let (library, found) = try IntentLibrary.prepare(.snapshot, machine)
-        await library.takeSnapshot(of: found)
+        try await IntentLibrary.snapshot(of: found, in: library)
         return .result(dialog: "Took a snapshot of “\(found.name)”.")
     }
 }

@@ -47,12 +47,15 @@ final class Library {
             if problem != nil { discardKept(problemKept) }
             (problemMachine, problemKept, problemResume) = (nil, nil, nil)
             guard let problem else { return }
+            problemsRaised += 1
             // Read with: log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
             // The words can hold file names, which the system keeps out of the log unless it is asked for them.
             Self.log.error("\(problem, privacy: .private)")
             showMainWindow?()
         }
     }
+    /// How many problems there have been, so that one raised by a call can be told from one that was there before it.
+    @ObservationIgnored private(set) var problemsRaised = 0
     /// What `problem` is about, as its alert's heading says it. Set it after `problem`, which clears it.
     var problemTitle: String?
     /// The report notvm wrote when the machine of `problem` crashed, to show in the Finder. Set it after `problem`,
@@ -849,9 +852,10 @@ final class Library {
         }
     }
 
-    /// `verb` is `save`, `restore` or `delete`.
-    func snapshot(_ verb: String, _ name: String, of machine: Machine) async {
-        guard !running.contains(machine.id), activity[machine.id] == nil else { return }
+    /// `verb` is `save`, `restore` or `delete`. Says whether it was done.
+    @discardableResult
+    func snapshot(_ verb: String, _ name: String, of machine: Machine) async -> Bool {
+        guard !running.contains(machine.id), activity[machine.id] == nil else { return false }
         activity[machine.id] = switch verb {
         case "restore": String(localized: "Restoring snapshot…")
         case "delete": String(localized: "Deleting snapshot…")
@@ -860,7 +864,7 @@ final class Library {
         // What is about to be thrown away is kept first, as one of the app's own snapshots, unless that is turned off.
         if verb == "restore", AutoSnapshots.beforeRisk, !(await autoSnapshot(machine, .restore, keeping: name)) {
             activity[machine.id] = nil
-            return
+            return false
         }
         var flags: [String] = []
         if verb == "restore" {
@@ -877,6 +881,7 @@ final class Library {
         if done != nil, verb == "delete" { SnapshotPictures.remove(disk: machine.disk, name: name) }
         await loadSnapshots(machine)
         activity[machine.id] = nil
+        return done != nil
     }
 
     /// A second machine with a copy of this one's disk. On APFS the copy takes no time and no space at first. A second
@@ -1475,8 +1480,9 @@ final class Library {
         SnapshotPictures.keep(picture(of: machine.id), disk: machine.disk, name: name)
     }
 
-    /// A snapshot named for the time.
-    func takeSnapshot(of machine: Machine) async {
+    /// A snapshot named for the time. Says whether it was taken.
+    @discardableResult
+    func takeSnapshot(of machine: Machine) async -> Bool {
         await snapshot("save", AutoSnapshots.formatter().string(from: .now), of: machine)
     }
 
@@ -1578,31 +1584,34 @@ final class Library {
         return false
     }
 
-    func start(_ machine: Machine) {
-        guard processes[machine.id] == nil, !busy.contains(machine.id) else { return }
+    /// Start a machine, or say why not as the problem. False if it was not started, which with no new problem is
+    /// because it is started already or its disk is being worked on.
+    @discardableResult
+    func start(_ machine: Machine) -> Bool {
+        guard processes[machine.id] == nil, !busy.contains(machine.id) else { return false }
         let cannot = String(localized: "Cannot start “\(machine.name)”")
         guard machine.template != true else {
             alert(cannot, String(localized: "It is a template. Make a new machine from it, or turn off “Use as a template” to change it."))
-            return
+            return false
         }
         guard FileManager.default.fileExists(atPath: machine.disk) else {
             let disk = (machine.disk as NSString).abbreviatingWithTildeInPath
             alert(cannot, String(localized: "Its disk file is missing: \(disk). Move the file back, or remove this machine."))
-            return
+            return false
         }
         guard !Self.inUse(machine.disk) else {
             alert(cannot, String(localized: "It is already running."))
-            return
+            return false
         }
         for needed in (machine.system == .macos ? [macBinary] : [binary, firmware]) where !FileManager.default.fileExists(atPath: needed.path) {
             alert(cannot, fromCheckout ? String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
                   : String(localized: "Part of notvm is missing. Download notvm again."))
-            return
+            return false
         }
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
         guard let output = openLog(of: machine.id) else {
             alert(cannot, String(localized: "Cannot write \(log(of: machine.id).path)."))
-            return
+            return false
         }
         let process = Process()
         let input = Self.machineInput()
@@ -1613,7 +1622,7 @@ final class Library {
             try writeIdentity(of: machine)
         } catch {
             alert(cannot, String(localized: "Cannot write the machine’s hardware names: \(error.localizedDescription)"))
-            return
+            return false
         }
         process.arguments = arguments(machine)
         forwarded[machine.id] = Set(machine.advanced.ports)
@@ -1633,7 +1642,7 @@ final class Library {
             try process.run()
         } catch {
             alert(cannot, error.localizedDescription)
-            return
+            return false
         }
         Self.log.info("started a machine, process \(process.processIdentifier)")
         processes[id] = process
@@ -1641,6 +1650,7 @@ final class Library {
         running.insert(id)
         since[id] = .now
         markStarted(id)
+        return true
     }
 
     /// The process of a machine started here has ended: it is off.
