@@ -60,3 +60,20 @@ private func installing() -> Machine {
     keep.library.noteInstall(machine, status: 0, cut: false, in: store)
     #expect(state() == InstallBanner.State.answered.rawValue)
 }
+
+@MainActor @Test func aSuspendThatEndsARunIsNotAskedAfter() throws {
+    let keep = try Keep("asks-suspend")
+    var machine = installing()
+    machine.disk = try keep.file("a.img").path
+    try keep.add(machine)
+    let suite = "notvm.tests.banner.\(UUID().uuidString)"
+    let store = try #require(UserDefaults(suiteName: suite))
+    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    Checklist.record(machine.id, in: store)
+    // As a run ends the machine still counts as running, and its saved state is already written.
+    keep.library.stillLife = true
+    keep.library.pose(machine.id, .init(running: true))
+    try Data().write(to: URL(fileURLWithPath: Library.savedState(of: machine.disk)))
+    keep.library.noteInstall(machine, status: 0, cut: false, in: store)
+    #expect(store.integer(forKey: InstallBanner.key(machine.id)) == InstallBanner.State.none.rawValue)
+}

@@ -27,8 +27,11 @@ extension Library {
     func noteInstall(_ machine: Machine, status: Int32, cut: Bool, in store: UserDefaults = .standard) {
         let installed = Checklist.installed(machine, diskUsed: DiskSpace(machine.disk)?.used, running: false)
             || Checklist.recorded(machine.id, in: store)
-        guard InstallBanner.follows(machine, status: status, cut: cut, suspended: isSuspended(machine),
-                                    installed: installed) else { return }
+        // Asked of the file itself: as a run ends the machine still counts as running, so `isSuspended` would say no.
+        let suspended = machine.disposable != true
+            && FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk))
+        guard InstallBanner.follows(machine, status: status, cut: cut, suspended: suspended, installed: installed)
+        else { return }
         Checklist.record(machine.id, in: store)
         if store.integer(forKey: InstallBanner.key(machine.id)) == InstallBanner.State.none.rawValue {
             store.set(InstallBanner.State.due.rawValue, forKey: InstallBanner.key(machine.id))
