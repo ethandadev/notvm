@@ -254,6 +254,14 @@ struct MachineCommands: Commands {
             .keyboardShortcut("v", modifiers: [.command, .shift])
             .disabled(!running || !controls || paused)
         ScreenSizeMenu(library: library)
+        Button("Send Files…") {
+            if let selected {
+                openWindow(id: "main")
+                library.chooseFilesToSend(to: selected.id)
+            }
+        }
+        .help("Send files of this Mac into the machine")
+        .disabled(!running || !controls || paused)
         Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
             .disabled(!running || !controls || paused)
         Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }

@@ -242,6 +242,11 @@ struct CommandPalette: View {
                         add("immersive", String(localized: "Enter Immersive Mode for \(name)"),
                             "arrow.up.left.and.arrow.down.right") { library.enterImmersive(id) }
                     }
+                    if !paused {
+                        add("send", String(localized: "Send Files to \(name)…"), "arrow.down.doc") {
+                            library.chooseFilesToSend(to: id)
+                        }
+                    }
                     add("screenshot", String(localized: "Copy Screenshot of \(name)"), "doc.on.doc") {
                         library.copyScreenshot(of: id)
                     }

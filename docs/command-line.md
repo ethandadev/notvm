@@ -662,8 +662,8 @@ While it runs:
   shown as a notification.
 - On Linux, pictures copied on either side (up to 32 MB, as PNG) go across too. That needs wl-clipboard (Wayland) or
   xclip (X11) in the guest, even on KDE. Not on Windows yet.
-- A file or folder dropped on the machine's window (or `notvm ctl <disk> send <path>`) is saved to the guest's
-  Downloads. A folder travels as a zip that the script unpacks (with bsdtar, unzip or Python on Linux); the zip is
+- A file or folder dropped on a running machine's page in the app, sent with `notvm ctl <disk> send <path>`, or
+  dropped on the machine's window (not when it is sandboxed) is saved to the guest's Downloads. A folder travels as a zip that the script unpacks (with bsdtar, unzip or Python on Linux); the zip is
   removed from the Mac's temporary folder when the guest has it, and after two hours if it never does.
 - A file put into the "To Mac" folder on the guest's desktop is saved to the Mac's Downloads, marked as downloaded. A
   run takes at most 4 GB of them, and at most 2 GB in one file.
@@ -890,7 +890,8 @@ formatted and wrote, and a CD); not with Windows.
 For a guest with nothing installed to take files otherwise. notvm writes a disk image holding the files and folders,
 FAT32 when every file is under 4 GiB and exFAT when one is not (or a folder holds more names than FAT32 has room for),
 with no partition table, and plugs it in as a USB stick. Dropping files on the window of a machine without `--helper`
-does the same (with `--helper` they go to Downloads instead, as above). The image is made in the temporary folder,
+does the same (with `--helper` they go to Downloads instead, as above), and so does dropping them on the machine's
+page in the app, which also uses a stick when the helper script in the guest is not answering. The image is made in the temporary folder,
 sparse, and is deleted when the stick is pulled out (`usb-stick eject`) or the machine ends, suspended included; one
 left by a machine that was killed is deleted by the next that makes a stick. A writable stick has 10% (at least 64 MiB)
 free for the guest; what it writes is lost with the image.
@@ -1154,8 +1155,8 @@ devices can read and write only what the machine was given: its disks, shared fo
 your files. It is on, windows and 3D included, unless the machine has `--camera`, `--microphone`, `--bridge` or Vulkan,
 which have not been tried with it (`--sandbox` turns it on for them all the same; `--no-sandbox` off, which is the way
 out for a machine that it stops from working). Where it is not on, notvm says so when it starts. A file dropped on a
-confined machine's window is refused; send it with `notvm ctl <disk> send`, or make a USB stick of it with
-`notvm ctl <disk> usb-stick`. [sandbox.md](sandbox.md) lists what is
+confined machine's window is refused; drop it on the machine's page in the app, send it with `notvm ctl <disk> send`,
+or make a USB stick of it with `notvm ctl <disk> usb-stick`. [sandbox.md](sandbox.md) lists what is
 and is not confined, and what to try in a window.
 
 ## Debugging the guest's kernel

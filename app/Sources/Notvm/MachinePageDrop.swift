@@ -1,0 +1,61 @@
+import SwiftUI
+
+/// Files dropped anywhere on the page of a running machine go into it. While the machine is off, a drop means what it
+/// does on the rest of the window.
+struct MachinePageDrop: ViewModifier {
+    @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var still
+    let machine: Machine
+    @State private var dropping = false
+    /// An image that was dropped, while it is asked whether it was meant for this machine or for a new one.
+    @State private var asked: URL?
+
+    private var running: Bool { library.running.contains(machine.id) }
+    private var takes: Bool { running && machine.hasControls }
+
+    func body(content: Content) -> some View {
+        content
+            .dropDestination(for: URL.self) { urls, _ in
+                guard running else { return library.accept(urls) }
+                if machine.hasControls, Library.mayBeForNewMachine(urls) {
+                    asked = urls.first
+                } else {
+                    library.send(urls, to: machine.id)
+                }
+                return true
+            } isTargeted: { dropping = $0 && takes }
+            .overlay {
+                if dropping { DropHighlight(name: machine.name).transition(.opacity) }
+            }
+            .animation(still ? nil : .flow, value: dropping)
+            .confirmationDialog(
+                "What is “\(asked?.lastPathComponent ?? "")” for?",
+                isPresented: Binding(get: { asked != nil }, set: { if !$0 { asked = nil } }),
+                presenting: asked
+            ) { image in
+                Button("Send It to “\(machine.name)”") { library.send([image], to: machine.id) }
+                Button("Make a New Machine with It") { _ = library.accept([image]) }
+            } message: { _ in
+                Text("It can go into the running machine as a file, or start a machine of its own.")
+            }
+    }
+}
+
+/// The dashed outline over a page that dragged files would go into.
+struct DropHighlight: View {
+    let name: String
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14).fill(.tint.opacity(0.08))
+            RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [6]))
+            Label("Drop to send to “\(name)”", systemImage: "arrow.down.doc")
+                .font(.headline)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .glassEffect(.regular, in: .capsule)
+        }
+        .padding(8)
+        .allowsHitTesting(false)
+    }
+}

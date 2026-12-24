@@ -143,6 +143,7 @@ struct MachineView: View {
             .transition(.rise)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
+        .modifier(MachinePageDrop(machine: machine))
         .fileImporter(
             isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
             allowedContentTypes: choosing == .share ? [.folder] : [.data, .diskImage]
@@ -845,7 +846,7 @@ struct MachineView: View {
                         command("irm http://10.0.2.2:81/windows.ps1 | iex")
                     }
                 }
-                Text("Drop files on the machine’s window to send them. Put files in its “To Mac” folder to get them in Downloads.")
+                Text("Drop files on this machine’s page in notvm to send them. Put files in its “To Mac” folder to get them in Downloads.")
                     Text("While it is on, anything in the machine can read what you copy on this Mac and add files to Downloads.")
                     .foregroundStyle(.secondary)
             }

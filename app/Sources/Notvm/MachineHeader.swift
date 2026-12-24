@@ -9,7 +9,6 @@ struct MachineHeader: View {
     @State private var discarding = false
     @State private var offeringSSH = false
     @State private var narrow = false
-    @State private var dropping = false
     private var recordings: Recordings { Recordings.shared }
     private var recording: Recordings.Take? { running ? recordings.active[machine.id] : nil }
     private var screenWidth: CGFloat { compact ? (narrow ? 128 : 160) : (narrow ? 190 : 272) }
@@ -37,24 +36,6 @@ struct MachineHeader: View {
         .animation(still ? nil : .flow, value: running)
         .animation(still ? nil : .flow, value: paused)
         .animation(still ? nil : .flow, value: suspended)
-        // Files dropped on a running machine's header go to its Downloads, when it has the helper that takes them.
-        .dropDestination(for: URL.self) { urls, _ in
-            guard running, machine.hasControls else { return false }
-            library.send(urls, to: machine.id)
-            return true
-        } isTargeted: { dropping = $0 && running && machine.hasControls }
-        .overlay {
-            if dropping {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [6]))
-                    .padding(4)
-                    .overlay { Label("Drop to send to the machine", systemImage: "arrow.down.doc").font(.headline)
-                        .padding(10).glassEffect(.regular, in: .capsule) }
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-            }
-        }
-        .animation(still ? nil : .flow, value: dropping)
         // Behind the toolbar too, which has no title or background of its own on this page.
         .background { Glow(machine: machine).ignoresSafeArea(edges: .top) }
         .onAppear { if library.asked == .discardSavedState { discarding = true } }

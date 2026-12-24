@@ -134,7 +134,8 @@ What a window machine does differently because of the sandbox:
 
 - **Dropping a file on the window is refused.** AppKit gives the process a path, and nothing gives it the right to
   read it, so the file could be named but not served to the guest. The window says why (the title) rather than offer a
-  file that cannot be fetched. Send files with `notvm ctl <disk> send <file>` or a shared folder; `send` goes through the
+  file that cannot be fetched. Drop files on the machine's page in the notvm app instead, or send them with
+  `notvm ctl <disk> send <file>` or a shared folder; `send` goes through the
   supervisor, which makes a token for the one file, as `notvm ctl <disk> usb-stick <path>...` does for a USB stick
   made of files (made in the machine's own temporary folder). With `--no-sandbox`, dropping works as before.
   A process that could ask for a token for any path it names would not be confined, so there is no way for the window

@@ -1916,7 +1916,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let kept_out = sandboxed && !paths.iter().all(|path| confine::readable(path));
                 match (&dropped, &stick_usb) {
                     (Some(_), _) if kept_out => {
-                        "The sandbox keeps the machine out of files it was not given. Send the file with notvm ctl send, or turn the sandbox off"
+                        "The sandbox keeps the machine out of files it was not given. Drop it on this machine's page in notvm, send it with notvm ctl send, or turn the sandbox off"
                             .to_string()
                     }
                     // Each is given; what is said of the last is shown.
@@ -1938,7 +1938,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         Err(why) => format!("No USB stick: {why}"),
                     },
-                    (None, None) => "To drop files in, turn on sharing of the clipboard and files".to_string(),
+                    (None, None) => "This window takes no files: turn on sharing of the clipboard and files".to_string(),
                 }
             },
         )?;

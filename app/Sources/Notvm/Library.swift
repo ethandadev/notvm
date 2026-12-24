@@ -1170,8 +1170,11 @@ final class Library {
         return id
     }
 
+    /// Say at the foot of the window that `message` is being worked on, until `finished`.
+    func beginWorking(_ message: String) { working.append(message) }
+
     /// Take one `message` off what is being worked on.
-    private func finished(_ message: String) {
+    func finished(_ message: String) {
         if let place = working.firstIndex(of: message) { working.remove(at: place) }
     }
 
