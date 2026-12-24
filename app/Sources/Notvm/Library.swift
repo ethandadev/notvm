@@ -1415,9 +1415,7 @@ final class Library {
 
     /// A snapshot named for the time.
     func takeSnapshot(of machine: Machine) async {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd_HH.mm.ss"
-        await snapshot("save", formatter.string(from: .now), of: machine)
+        await snapshot("save", AutoSnapshots.formatter().string(from: .now), of: machine)
     }
 
     func capture(of id: UUID) -> URL {

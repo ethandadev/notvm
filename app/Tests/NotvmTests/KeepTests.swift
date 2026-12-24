@@ -360,3 +360,24 @@ final class Keep {
     keep.library.problem = "something else"
     #expect(keep.library.problemResume == nil)
 }
+
+@MainActor @Test func aSnapshotsNameIsTheSameWhateverTheMacsCalendarAndDigitsAre() {
+    let formatter = AutoSnapshots.formatter()
+    #expect(formatter.locale.identifier == "en_US_POSIX")
+    #expect(formatter.calendar.identifier == .gregorian)
+    let name = AutoSnapshots.name(.scheduled, at: Date(timeIntervalSince1970: 1_800_000_000))
+    #expect(name.allSatisfy(\.isASCII) && name.hasPrefix("auto-2027-01-"))
+}
+
+@MainActor @Test func aSnapshotAPersonTakesIsNamedTheSameWay() async throws {
+    let keep = try Keep("named")
+    let machine = try keep.add(Machine(name: "m", system: .linux, disk: try keep.file("a.img").path))
+    let script = try keep.file("notvm", "#!/bin/sh\n[ \"$3\" = save ] && echo \"$4\" >> \"$2.saved\"\necho\n")
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+    keep.library.binaryOverride = script
+    let before = AutoSnapshots.formatter().string(from: Date(timeIntervalSinceNow: -1))
+    await keep.library.takeSnapshot(of: machine)
+    let after = AutoSnapshots.formatter().string(from: Date(timeIntervalSinceNow: 1))
+    let name = try #require(keep.read(machine.disk + ".saved")).trimmingCharacters(in: .newlines)
+    #expect(name >= before && name <= after)
+}

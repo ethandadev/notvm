@@ -12,9 +12,12 @@ enum AutoSnapshots {
     static let usualKept = 3
     static let mostKept = 10
 
-    private static func formatter() -> DateFormatter {
+    /// The names of snapshots are not words for a person: they are Gregorian and in ASCII whatever the Mac is set to,
+    /// so that `notvm snapshot` takes them and they sort by age.
+    static func formatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "yyyy-MM-dd_HH.mm.ss"
         return formatter
     }
