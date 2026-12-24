@@ -312,8 +312,10 @@ fn gamepad(held: &str) -> Option<PadState> {
     for word in held.split(' ') {
         if let Some((axis, value)) = word.split_once('=') {
             let value = value.parse::<i32>().ok()?;
-            let stick = || (-100..=100).contains(&value).then(|| (value * i32::from(i16::MAX) / 100) as i16);
-            let pulled = || (0..=100).contains(&value).then(|| ((value * 255 + 50) / 100) as u8);
+            // The range comes first: a number far outside it would overflow the sums.
+            let within = |range: std::ops::RangeInclusive<i32>| range.contains(&value).then_some(value);
+            let stick = || within(-100..=100).map(|v| (v * i32::from(i16::MAX) / 100) as i16);
+            let pulled = || within(0..=100).map(|v| ((v * 255 + 50) / 100) as u8);
             match axis {
                 "lx" => state.left.0 = stick()?,
                 "ly" => state.left.1 = -stick()?,
@@ -674,7 +676,15 @@ mod tests {
         assert_eq!(parse("gamepad neutral"), Some(Request::Gamepad { state: PadState::default(), tap: false }));
         let b = PadState { buttons: pad::B, ..PadState::default() };
         assert_eq!(parse("gamepad tap b"), Some(Request::Gamepad { state: b, tap: true }));
-        for bad in ["gamepad", "gamepad tap ", "gamepad z", "gamepad lx=101", "gamepad lt=-1", "gamepad a  b"] {
+        for bad in [
+            "gamepad",
+            "gamepad tap ",
+            "gamepad z",
+            "gamepad lx=101",
+            "gamepad lx=2147483647",
+            "gamepad lt=-1",
+            "gamepad a  b",
+        ] {
             assert_eq!(parse(bad), None, "{bad}");
         }
         assert_eq!(parse("fork /tmp/a b.img"), Some(Request::Fork("/tmp/a b.img".into())));
