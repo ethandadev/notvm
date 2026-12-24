@@ -25,6 +25,9 @@
     "%@ cannot be a second disk as it is. Copy the disk out of a qcow2 or VMDK image first, with “notvm img import”." : {
 
     },
+    "%@ copy" : {
+
+    },
     "%@ did not answer over a secure connection." : {
 
     },
@@ -333,6 +336,12 @@
     "A machine that throws away its changes cannot be suspended, so these do nothing for this one." : {
 
     },
+    "A name with a line break in it cannot be sent. Rename the file." : {
+
+    },
+    "A name with a tab in it cannot go on a USB stick. Rename the file." : {
+
+    },
     "A notification while the machine keeps running, once it has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle." : {
 
     },
@@ -439,6 +448,9 @@
 
     },
     "An installer is still downloading. Install once that is done, or later." : {
+
+    },
+    "Another machine is also called “%@”." : {
 
     },
     "Another program of this copy of notvm is running, such as a machine started from a terminal. Shut it down to install, or do it later." : {
@@ -601,6 +613,9 @@
 
     },
     "Choose an installer file (.iso) built for ARM." : {
+
+    },
+    "Choose what to send to “%@”." : {
 
     },
     "Choose where to save the film of the screen." : {
@@ -947,10 +962,10 @@
     "Drive" : {
 
     },
-    "Drop files on the machine’s window to send them. Put files in its “To Mac” folder to get them in Downloads." : {
+    "Drop files on this machine’s page in notvm to send them. Put files in its “To Mac” folder to get them in Downloads." : {
 
     },
-    "Drop to send to the machine" : {
+    "Drop to send to “%@”" : {
 
     },
     "Drops what the machine sends to time servers (NTP, NTS and the like), which would set its clock right. A website’s answer can still tell it the date, so turn time sync off inside the machine too." : {
@@ -1311,6 +1326,9 @@
     "Issues are public. Look through the files first; delete any you would rather not send." : {
 
     },
+    "It can go into the running machine as a file, or start a machine of its own." : {
+
+    },
     "It can use the network. When it powers off, it is deleted with everything done in it." : {
 
     },
@@ -1321,6 +1339,9 @@
 
     },
     "It is already running." : {
+
+    },
+    "It is not responding. Try again, or use Force Stop." : {
 
     },
     "It needs macOS %@ or newer, and this Mac has macOS %@." : {
@@ -1450,6 +1471,9 @@
     "Left out while changes are thrown away." : {
 
     },
+    "Left out, for a name that cannot be sent: %lld." : {
+
+    },
     "Links" : {
 
     },
@@ -1576,6 +1600,9 @@
     "Make a Machine to Keep" : {
 
     },
+    "Make a New Machine with It" : {
+
+    },
     "Make a Windows Machine" : {
 
     },
@@ -1616,6 +1643,9 @@
 
     },
     "Maker" : {
+
+    },
+    "Making a USB stick for “%@”…" : {
 
     },
     "Making disk…" : {
@@ -1983,8 +2013,38 @@
     "Purple" : {
 
     },
+    "Put %lld files on a USB stick named %@ in the machine" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Put %1$lld files on a USB stick named %2$@ in the machine"
+          }
+        }
+      }
+    },
+    "Put %lld items on a USB stick named %@ in the machine" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Put %1$lld items on a USB stick named %2$@ in the machine"
+          }
+        }
+      }
+    },
     "Put the Disguise Back On" : {
 
+    },
+    "Put “%@” on a USB stick named %@ in the machine" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Put “%1$@” on a USB stick named %2$@ in the machine"
+          }
+        }
+      }
     },
     "Puts every choice in Settings back as it was when notvm was new. Your machines, snapshots and downloads are not changed." : {
 
@@ -2140,6 +2200,9 @@
     "Resume Machine" : {
 
     },
+    "Resume the machine, then send the files again." : {
+
+    },
     "Resuming “%@”." : {
 
     },
@@ -2243,7 +2306,41 @@
     "See what’s running, and open it, from anywhere." : {
 
     },
+    "Send" : {
+
+    },
     "Send Control-Alt-Delete" : {
+
+    },
+    "Send Files to %@…" : {
+
+    },
+    "Send Files…" : {
+
+    },
+    "Send It to “%@”" : {
+
+    },
+    "Send files of this Mac into the machine" : {
+
+    },
+    "Sent %lld files to Downloads" : {
+
+    },
+    "Sent %lld items to Downloads" : {
+
+    },
+    "Sent before that: %lld of %lld." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sent before that: %1$lld of %2$lld."
+          }
+        }
+      }
+    },
+    "Sent “%@” to Downloads" : {
 
     },
     "Serial console (what the system inside printed)" : {
@@ -2688,6 +2785,9 @@
     "That file name cannot be used for a film." : {
 
     },
+    "That is too many files at once. Put them in a folder and send the folder." : {
+
+    },
     "The Arch Linux ARM installer is made by Archboot, a community project, not by the Arch Linux ARM team." : {
 
     },
@@ -2697,7 +2797,13 @@
     "The Mac isn’t reaching the internet. Check the connection, then try again." : {
 
     },
+    "The Mac was idle." : {
+
+    },
     "The Mac’s Wi-Fi and Bluetooth, which running machines use" : {
+
+    },
+    "The Mac’s battery was low." : {
 
     },
     "The clipboard and files are shared over the network, which this machine has none of." : {
@@ -2838,6 +2944,9 @@
 
     },
     "The process that runs the machine can then open only the files the machine was given, so a machine that gets out of its virtual hardware still finds none of yours. Turn it off only for a machine that does not work with it on; dropping a file on the window needs it off." : {
+
+    },
+    "The recording had already ended." : {
 
     },
     "The report could not be made." : {
@@ -3092,6 +3201,9 @@
     "Wait until the machine’s disk is free." : {
 
     },
+    "Waiting for the helper script in “%@” to run." : {
+
+    },
     "Watch the Film" : {
 
     },
@@ -3111,6 +3223,9 @@
 
     },
     "What happened?" : {
+
+    },
+    "What is “%@” for?" : {
 
     },
     "What should it run first?" : {
@@ -3282,6 +3397,9 @@
     "notvm can show network names once macOS lets it see where the Mac is." : {
 
     },
+    "notvm cannot send files into a macOS machine." : {
+
+    },
     "notvm could not be replaced, and is as it was. %@" : {
 
     },
@@ -3348,7 +3466,7 @@
     "“%@” cannot be suspended. Shut it down instead." : {
 
     },
-    "“%@” cannot take files yet" : {
+    "“%@” cannot take files" : {
 
     },
     "“%@” could not do that" : {
