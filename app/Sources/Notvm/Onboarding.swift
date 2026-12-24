@@ -590,11 +590,12 @@ struct OnboardingView: View {
     /// The machine the button names, made with the usual settings once its download is in, which All Machines shows.
     private func makeNow() {
         guard !zooming, !covering, let installer = currentPick.installer else { return }
+        // Refused when the room has gone since it was offered: the welcome stays, and says so.
+        guard library.downloads.download(installer, into: library) else { return }
         onboarded = true
         library.preferredInstaller = nil
         lookedUp = nil
         library.page = .overview
-        library.downloads.download(installer, into: library)
         zoom(then: {})
     }
 

@@ -111,6 +111,23 @@ extension Downloads.Offer {
                 installer: debian, file: "debian.iso", bytes: 700_000_000))
         }
     }
+
+    @Test func theWelcomeStaysWhenTheDownloadNoLongerFits() async throws {
+        let debian = Installer.all[0]
+        let offer = Downloads.Offer(file: "debian.iso", url: URL(string: "http://127.0.0.1:9/debian.iso")!,
+                                    checksum: nil, bytes: 700_000_000, kept: false)
+        try await welcome({ _ in offer }) { library, view in
+            try await eventually { library.downloads.states[debian.id] == .offered(offer) }
+            library.page = .installers
+            library.downloads.freeBytes = { _ in 1 }
+            try await eventually { press("Download 700 MB and Make", in: view) }
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(library.downloads.macFree == 1, "the button was not pressed")
+            #expect(library.page == .installers)
+            #expect(library.downloads.asked.isEmpty)
+            #expect(library.preferredInstaller == debian.id)
+        }
+    }
 }
 
 @Test @MainActor func aFileDroppedOnTheWelcomeIsTakenByItsKindAndItsName() {

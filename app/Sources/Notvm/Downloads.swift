@@ -175,17 +175,22 @@ final class Downloads {
         }
     }
 
-    /// Fetch what `find` offered, make a machine with a disk of `gigabytes` and start its installer.
-    func download(_ installer: Installer, into library: Library, name: String? = nil, gigabytes: Int? = nil) {
-        guard tasks[installer.id] == nil, !stillLife, case .offered(let offer) = states[installer.id] else { return }
+    /// Fetch what `find` offered, make a machine with a disk of `gigabytes` and start its installer. False if that was
+    /// not begun.
+    @discardableResult
+    func download(_ installer: Installer, into library: Library, name: String? = nil, gigabytes: Int? = nil) -> Bool {
+        guard tasks[installer.id] == nil, !stillLife, case .offered(let offer) = states[installer.id] else {
+            return false
+        }
         // The room may have gone since it was offered; the offer then says so.
         measure(library)
-        guard shortfall(of: offer, for: installer) == nil else { return }
+        guard shortfall(of: offer, for: installer) == nil else { return false }
         asked[installer.id] = Request(installer: installer, name: name, gigabytes: gigabytes, file: offer.file,
                                       bytes: offer.bytes)
         run(installer, Self.first(of: offer), in: library) { [self] in
             try await bring(offer, of: installer, into: library)
         }
+        return true
     }
 
     private static func first(of offer: Offer) -> State {
