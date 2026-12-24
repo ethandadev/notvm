@@ -266,6 +266,13 @@ import Testing
         try FileManager.default.removeItem(at: URL(fileURLWithPath: machine.disk + ".fail"))
         await library.takeScheduledSnapshots(now: start + 7400)
         #expect(tries() == 3 && library.scheduledFailures[machine.id] == nil)
+        // Nor is it still said once the schedule is turned off.
+        library.scheduledFailures[machine.id] = "no room"
+        library.apply([:])
+        #expect(library.scheduledFailures[machine.id] != nil)
+        UserDefaults.standard.set("never", forKey: Settings.scheduledSnapshots)
+        library.apply([:])
+        #expect(library.scheduledFailures.isEmpty)
     }
 }
 

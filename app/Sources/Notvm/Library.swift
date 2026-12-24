@@ -1985,6 +1985,8 @@ final class Library {
             Recordings.shared.end(except: found)
             NSApp?.dockTile.badgeLabel = running.isEmpty ? nil : String(running.count)
         }
+        // With the schedule turned off there is nothing left to be failing.
+        if !scheduledFailures.isEmpty, SnapshotSchedule.interval == .never { scheduledFailures = [:] }
         easeMachines()
         for id in running {
             // Only the machine's own process: the one this app started may be a supervisor around it.
