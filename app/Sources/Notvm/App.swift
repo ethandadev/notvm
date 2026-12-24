@@ -48,8 +48,20 @@ struct NotvmApp: App {
         MenuBarExtra(isInserted: $menuBar) {
             MenuBarMenu().environment(library)
         } label: {
-            MenuBarLabel(running: library.running.count)
+            MenuBarIcon(library: library)
         }
+    }
+}
+
+/// The menu bar item's label as the app has it. It is there from the start, also when the main window is put away before
+/// it has appeared, so the library learns here how to bring that window back.
+struct MenuBarIcon: View {
+    let library: Library
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        MenuBarLabel(running: library.running.count)
+            .onAppear { library.showMainWindow = { openWindow(id: "main") } }
     }
 }
 

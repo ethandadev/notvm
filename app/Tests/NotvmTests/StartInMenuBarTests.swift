@@ -38,3 +38,14 @@ func startupSettingsPictures() async throws {
     try await ActionPictures.draw(SettingsView().environment(keep.library).defaultAppStorage(defaults),
                                   width: 480, height: 600, name: "settings-startup")
 }
+
+/// With the window put away at login, its own view never appears to say how to open it.
+@MainActor @Test func theMenuBarItemCanBringTheWindowBack() async throws {
+    let keep = try Keep("menu-bar-icon")
+    #expect(keep.library.showMainWindow == nil)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 60, height: 30), styleMask: .borderless,
+                          backing: .buffered, defer: false)
+    window.contentView = NSHostingView(rootView: MenuBarIcon(library: keep.library))
+    for _ in 0..<200 where keep.library.showMainWindow == nil { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(keep.library.showMainWindow != nil)
+}
