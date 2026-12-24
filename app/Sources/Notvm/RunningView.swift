@@ -409,7 +409,9 @@ struct MenuBarMenu: View {
                     .disabled(busy)
                 if machine.hasControls {
                     Divider()
-                    Button("Take Snapshot") { Task { await library.takeSnapshotAnnounced(of: machine) } }
+                    Button("Take Snapshot") {
+                        Task { await library.takeSnapshotAnnounced(of: machine, fromMenuBar: true) }
+                    }
                         .disabled(busy)
                     Button("Restore Last Snapshot…") { Task { await library.restoreLastSnapshot(of: machine) } }
                         .disabled(busy)

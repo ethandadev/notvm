@@ -108,11 +108,7 @@ extension Library {
 
     /// End the film, which the machine finishes writing before it answers.
     func stopRecording(of id: UUID) {
-        Task {
-            await endRecording(of: id) { disk, request, wait in
-                await Task.detached { Control.ask(disk, request, within: wait) }.value
-            }
-        }
+        Task { await endRecording(of: id, ask: control) }
     }
 
     /// Ask the machine to stop filming. One that answers anything but that it has finished is not filming either, so

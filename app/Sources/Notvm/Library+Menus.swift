@@ -48,19 +48,32 @@ extension Library {
         return alert
     }
 
-    /// Take a snapshot, named `name` or by the date, and say so when there is one more.
-    func takeSnapshotAnnounced(of machine: Machine, named name: String? = nil) async {
+    /// Take a snapshot, named `name` or by the date, and say so when there is one more. `fromMenuBar` says it was asked
+    /// for where the window's notices may not be seen.
+    func takeSnapshotAnnounced(of machine: Machine, named name: String? = nil, fromMenuBar: Bool = false) async {
         if snapshots[machine.id] == nil { await loadSnapshots(machine) }
         let before = snapshots[machine.id]?.count ?? 0
         if let name { await snapshot("save", name, of: machine) } else { await takeSnapshot(of: machine) }
         guard (snapshots[machine.id]?.count ?? 0) > before else { return }
         let id = machine.id
-        Notices.shared.post(String(localized: "Snapshot taken of “\(machine.name)”"), action: .init(
+        let said = String(localized: "Snapshot taken of “\(machine.name)”")
+        if fromMenuBar, notifyIfUnseen(machine, said, id: "\(id.uuidString).snapshot") { return }
+        Notices.shared.post(said, action: .init(
             title: String(localized: "Show")
         ) { [weak self] in
             MachineTab.show(.snapshots, for: id)
             self?.page = .machine(id)
         })
+    }
+
+    /// Say `text` of a machine in a notification, when notifications are wanted and the main window, where the notice
+    /// would be, is not on the screen. False leaves it to the notice.
+    private func notifyIfUnseen(_ machine: Machine, _ text: String, id: String) -> Bool {
+        guard UserDefaults.standard.object(forKey: Settings.notify) as? Bool ?? true, !mainWindowShown() else {
+            return false
+        }
+        notify(machine.name, text, id)
+        return true
     }
 
     /// Duplicate a machine, go to the copy, and say what it is called.

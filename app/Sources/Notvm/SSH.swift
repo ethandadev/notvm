@@ -58,11 +58,12 @@ extension Machine {
 }
 
 extension Library {
-    /// Put the ssh command for the machine on the clipboard.
-    func copySSHCommand(of machine: Machine) {
-        guard let command = machine.sshCommand() else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(command, forType: .string)
+    /// Put the ssh command for the machine on the clipboard, and say so. `port` is the one a running machine has open.
+    func copySSHCommand(of machine: Machine, port: Int? = nil, to clipboard: NSPasteboard = .general) {
+        guard let command = machine.sshCommand(port: port) else { return }
+        clipboard.clearContents()
+        guard clipboard.setString(command, forType: .string) else { return }
+        Notices.shared.post(String(localized: "ssh command copied"), symbol: "doc.on.clipboard")
     }
 
     /// Run the ssh command in a window of Terminal.

@@ -12,11 +12,7 @@ extension Library {
 
     /// Send files or folders of the Mac into a running machine, however it can take them.
     func send(_ files: [URL], to id: UUID) {
-        Task {
-            await deliver(files, to: id) { disk, request, wait in
-                await Task.detached { Control.ask(disk, request, within: wait) }.value
-            }
-        }
+        Task { await deliver(files, to: id, ask: control) }
     }
 
     /// Choose files on the Mac to send into a running machine: what dropping them does, for the keyboard.
@@ -131,13 +127,13 @@ extension Library {
         }
     }
 
-    /// What is said when the helper has been given `paths`.
+    /// What is said when the helper has taken `paths`, which it then goes on to deliver.
     nonisolated static func sentNotice(_ paths: [String]) -> String {
         if paths.count == 1 {
-            return String(localized: "Sent “\((paths[0] as NSString).lastPathComponent)” to Downloads")
+            return String(localized: "Sending “\((paths[0] as NSString).lastPathComponent)” to Downloads")
         }
-        return holdsFolder(paths) ? String(localized: "Sent \(paths.count) items to Downloads")
-            : String(localized: "Sent \(paths.count) files to Downloads")
+        return holdsFolder(paths) ? String(localized: "Sending \(paths.count) items to Downloads")
+            : String(localized: "Sending \(paths.count) files to Downloads")
     }
 
     /// What is said when `paths` are on a stick that is plugged into the machine.

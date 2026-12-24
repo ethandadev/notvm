@@ -60,7 +60,7 @@ private final class Running {
         let files = [try running.keep.file("one.txt"), try running.keep.file("two.txt")]
         await running.deliver(files)
         #expect(running.asked == ["helper", "send \(files[0].path)", "send \(files[1].path)"])
-        #expect(running.said("Sent 2 files to Downloads"))
+        #expect(running.said("Sending 2 files to Downloads"))
         #expect(running.keep.library.problem == nil)
     }
 

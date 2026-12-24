@@ -26,10 +26,7 @@ struct PortsRow: View {
                     Text("127.0.0.1:\(String(pair.host)) → \(String(pair.guest))").textSelection(.enabled)
                 }
                 if let command = machine.sshCommand(port: sshPort) {
-                    Button("Copy ssh Command") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(command, forType: .string)
-                    }
+                    Button("Copy ssh Command") { library.copySSHCommand(of: machine, port: sshPort) }
                     .buttonStyle(.link)
                     .help(command)
                 }

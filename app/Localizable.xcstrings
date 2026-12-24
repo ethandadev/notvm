@@ -2445,10 +2445,16 @@
     "Send files of this Mac into the machine" : {
 
     },
-    "Sent %lld files to Downloads" : {
+    "Sending %lld files to Downloads" : {
 
     },
-    "Sent %lld items to Downloads" : {
+    "Sending %lld items to Downloads" : {
+
+    },
+    "Sending “%@” to Downloads" : {
+
+    },
+    "Sent Control-Alt-Delete" : {
 
     },
     "Sent before that: %lld of %lld." : {
@@ -2460,9 +2466,6 @@
           }
         }
       }
-    },
-    "Sent “%@” to Downloads" : {
-
     },
     "Serial console (what the system inside printed)" : {
 
@@ -3271,6 +3274,12 @@
     "Type the clipboard into the machine" : {
 
     },
+    "Typing %lld characters into the machine" : {
+
+    },
+    "Typing 1 character into the machine" : {
+
+    },
     "Typing a line leaves Return for you to press." : {
 
     },
@@ -3621,6 +3630,9 @@
 
     },
     "shut down the machine “%@”" : {
+
+    },
+    "ssh command copied" : {
 
     },
     "start the machine “%@”" : {

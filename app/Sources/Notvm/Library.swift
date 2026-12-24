@@ -69,6 +69,13 @@ final class Library {
     /// the ones it was suspended with can be offered. Set it after `problem`, which clears it.
     var problemResume: UUID?
     private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "library")
+    /// Whether the main window is on the screen, for what is said only there; tests say.
+    @ObservationIgnored var mainWindowShown: @MainActor () -> Bool = {
+        NSApp?.windows.contains { window in
+            window.identifier?.rawValue.hasPrefix("main") == true && window.isVisible
+                && window.occlusionState.contains(.visible)
+        } ?? false
+    }
     /// Brings the main window back, which is where problems and questions are shown.
     @ObservationIgnored var showMainWindow: (() -> Void)?
     /// The system the welcome was told, for the form that makes a machine.
@@ -1214,8 +1221,7 @@ final class Library {
     /// The question goes away from the main thread, so a machine that is slow to answer cannot freeze the app.
     func ask(_ request: String, of id: UUID, within milliseconds: Int32 = 2000) async -> Bool {
         guard let machine = machines.first(where: { $0.id == id }) else { return false }
-        let disk = machine.disk
-        let answer = await Task.detached { Control.ask(disk, request, within: milliseconds) }.value
+        let answer = await control(machine.disk, request, milliseconds)
         if answer == "ok" { return true }
         if let answer {
             alert(String(localized: "“\(machine.name)” could not do that"), Self.sentence(answer))
@@ -1223,6 +1229,11 @@ final class Library {
             notResponding(machine.name)
         }
         return false
+    }
+
+    /// Puts one request to a machine's control socket, away from the main thread; tests answer for a machine.
+    @ObservationIgnored var control: (_ disk: String, _ request: String, _ milliseconds: Int32) async -> String? = { disk, request, wait in
+        await Task.detached { Control.ask(disk, request, within: wait) }.value
     }
 
     /// Put up `message` under a heading of its own.
@@ -1372,7 +1383,12 @@ final class Library {
         Task { _ = await ask("immersive on", of: id) }
     }
 
-    func sendControlAltDelete(_ id: UUID) { Task { _ = await ask("key ctrl+alt+delete", of: id) } }
+    func sendControlAltDelete(_ id: UUID) {
+        Task {
+            guard await ask("key ctrl+alt+delete", of: id) else { return }
+            Notices.shared.post(String(localized: "Sent Control-Alt-Delete"), symbol: "keyboard")
+        }
+    }
 
     /// Text as `notvm ctl` writes what it types: one line, with breaks and tabs spelled out.
     nonisolated static func typed(_ text: String) -> String {
@@ -1384,14 +1400,20 @@ final class Library {
     }
 
     /// Type what the Mac's clipboard holds into the machine.
-    func typeClipboard(into id: UUID) {
-        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+    func typeClipboard(into id: UUID, from clipboard: NSPasteboard = .general) {
+        guard let text = clipboard.string(forType: .string), !text.isEmpty else { return }
         let line = Self.typed(text)
         guard line.utf8.count < 60_000 else {
             problem = String(localized: "The clipboard holds too much to type.")
             return
         }
-        Task { _ = await ask("type \(line)", of: id) }
+        // The machine answers once it has taken the text, which it then goes on typing.
+        let said = text.count == 1 ? String(localized: "Typing 1 character into the machine")
+            : String(localized: "Typing \(text.count) characters into the machine")
+        Task {
+            guard await ask("type \(line)", of: id) else { return }
+            Notices.shared.post(said, symbol: "keyboard")
+        }
     }
 
     /// Save the screen at full size where the user says.
