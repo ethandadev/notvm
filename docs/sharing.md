@@ -150,8 +150,41 @@ The `clock` mode, in the same machine with no time server reachable: after a sus
 61 seconds behind as the machine resumed and correct 12 seconds later, and `clock-remove` took both files away. A real
 sleep of the Mac has not been tried.
 
+### A USB stick made of files
+
+Without the helper, files can go in on a [USB stick made of them](command-line.md#a-usb-stick-made-of-files). In the lab
+machine on December 24, started headless with `--sandbox` and `--gpu` (no 3D, no window), with `notvm ctl … usb-stick`:
+
+- The guest saw a disk each time (`lsblk`: a SanDisk Cruzer Blade, one vfat or exfat volume labelled `NOTVM`, no
+  partition table), read-only unless `--writable`. **Nothing mounted or showed it by itself**: this Openbox desktop has no
+  file manager and no `udisks2`, so it was mounted by hand with `sudo mount`. Whether GNOME, KDE or another desktop with
+  an automounter shows it has not been tried.
+- A text file; three files with spaces, accents and an emoji in their names; a folder with a hidden file, an empty file
+  and an empty folder; 1 GiB; and 4.5 GiB (exFAT): names and SHA-256 sums the same as on the Mac. 1 GiB of random data
+  was ready in under a second. The image on the Mac takes about as much room as what is in it (runs of zeros take none)
+  and was gone as soon as the stick was ejected.
+- FAT32 keeps the Mac's local time with no time zone, so a guest set to another zone shows the files' times shifted.
+- A second and third send added sticks of their own, and the first stayed whole and mounted. The fourth was refused,
+  `no USB port is free`: the machine has six USB 2 ports, and the keyboard, the tablet and the mouse beside it take
+  three. The network adapter of `--nic usb` (every Windows machine in the app), `--camera`, `--gamepad`,
+  `--fingerprint`, `--usb-image` and `--usb` each take one more.
+- `usb-stick eject` pulls every stick out at once, mounted or not. A mounted one then reads as errors until unmounted.
+- Ejecting in the guest does **not** free the port or delete the image. After `eject` the disk is still listed and can be
+  mounted again; after the guest removes the device (as "safely remove" does) it is gone from the guest, but it still
+  counts against the three until `usb-stick eject`.
+- Suspending, shutting down and a restart of the guest all delete the image. After resuming, the guest sees the stick
+  pulled out, and `usb-stick eject` says there is none.
+- A writable stick: the guest changed, deleted and added files; the Mac's files were not touched.
+- A `notvm` killed outright (both its processes, `kill -9`) leaves the image in its temporary folder, and the next
+  sandboxed machine to start deletes it.
+
+The helper's `send`, in the same machine with the script run from a terminal line, not installed: a text file, the three
+names above, the folder and 1 GiB of random data arrived in `~/Downloads` with the same SHA-256 sums; a file sent again
+got a new name. `ok` from `send` means the file is waiting for the helper, not that it has arrived.
+
 ## What has not been tried
 
-Windows: the script is parsed and dry-run with PowerShell for Mac only, so the Run key, `Add-Printer` and the
+A USB stick on a desktop with an automounter, in Windows or macOS guests, dropped on the app's page or on a window, or
+of files in folders that macOS asks permission for (Desktop, Documents, Downloads). Windows: the script is parsed and dry-run with PowerShell for Mac only, so the Run key, `Add-Printer` and the
 printer's driver choice are untested. On Linux, desktops on Wayland other than KDE Plasma, KDE in this round of tests,
 dragging onto the window itself (the same code as `send`), and printing on paper.

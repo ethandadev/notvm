@@ -893,7 +893,9 @@ with no partition table, and plugs it in as a USB stick. Dropping files on the w
 does the same (with `--helper` they go to Downloads instead, as above), and so does dropping them on the machine's
 page in the app, which also uses a stick when the helper script in the guest is not answering. The image is made in the temporary folder,
 sparse, and is deleted when the stick is pulled out (`usb-stick eject`) or the machine ends, suspended included; one
-left by a machine that was killed is deleted by the next that makes a stick. A writable stick has 10% (at least 64 MiB)
+left by a machine that was killed is deleted when the next sandboxed machine starts (with `--no-sandbox`, by the next
+that makes a stick). Ejecting in the guest does not pull the stick out: use `usb-stick eject`. A machine has few USB
+ports, room for three sticks on a Linux machine as the app makes it and two on a Windows one. A writable stick has 10% (at least 64 MiB)
 free for the guest; what it writes is lost with the image.
 
 A link inside a folder is followed to a file within what was given; a link that points out of it is refused, as that
@@ -904,7 +906,7 @@ more than 64 folders deep. A sandboxed machine makes sticks from `ctl` (the file
 files dropped on its window, as it does for `--helper`.
 
 Tried with macOS's `fsck_msdos -n` and `fsck_exfat -n` on images made by the tests (exFAT with a file past 4 GiB), and
-by reading files back out of the images; not yet in a guest.
+by reading files back out of the images, and in a Debian guest: [what was tried](sharing.md#a-usb-stick-made-of-files).
 
 ## Snapshots
 
