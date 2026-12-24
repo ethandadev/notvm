@@ -58,7 +58,8 @@ extension Library {
 
     func putScreenshot(of id: UUID, on clipboard: NSPasteboard) async {
         guard let machine = machines.first(where: { $0.id == id }) else { return }
-        let temporary = folder.appendingPathComponent("\(id.uuidString).clip.png")
+        // One of its own for each asking: the shortcut held down asks again before the last one is read.
+        let temporary = folder.appendingPathComponent("\(id.uuidString).\(UUID().uuidString).clip.png")
         guard await ask("screenshot 0 \(temporary.path)", of: id, within: 5000) else { return }
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard let data = try? Data(contentsOf: temporary) else {

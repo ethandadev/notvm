@@ -132,3 +132,22 @@ enum ActionPictures {
         try #require(picture.representation(using: .png, properties: [:])).write(to: file)
     }
 }
+
+@MainActor @Test func twoCopiesAskedForAtOnceBothArrive() async throws {
+    let (keep, machine) = try filming("twice")
+    var written = 0
+    // The second is answered before the first is read.
+    keep.library.control = { _, request, _ in
+        let path = request.split(separator: " ", maxSplits: 2).last.map(String.init) ?? ""
+        try? writeScreen(path)
+        written += 1
+        while written < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+        return "ok"
+    }
+    let clipboard = NSPasteboard.withUniqueName()
+    defer { clipboard.releaseGlobally() }
+    async let one: Void = keep.library.putScreenshot(of: machine.id, on: clipboard)
+    async let two: Void = keep.library.putScreenshot(of: machine.id, on: clipboard)
+    _ = await (one, two)
+    #expect(keep.library.problem == nil)
+}
