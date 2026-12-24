@@ -533,7 +533,7 @@ final class Library {
     }
 
     private static func standardized(_ path: String) -> String {
-        URL(fileURLWithPath: path).standardizedFileURL.path
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
     }
 
     /// Run `notvm snapshot`, which knows what belongs to a machine: its disk, UEFI variables and TPM.

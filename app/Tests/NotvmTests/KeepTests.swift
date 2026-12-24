@@ -145,6 +145,12 @@ final class Keep {
     try keep.add(second)
     #expect(keep.library.alsoUsingSecondDisk(of: first).map(\.name) == ["B"])
     #expect(keep.library.alsoUsingSecondDisk(of: second).map(\.name) == ["A"])
+    // By way of a link to the folder it is the same disk, which is not to go to the Trash with one of them.
+    let link = keep.folder.appendingPathComponent("link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: keep.disks)
+    second.secondDisk = link.appendingPathComponent("A data.ndisk").path
+    keep.library.update(second)
+    #expect(keep.library.alsoUsingSecondDisk(of: first).map(\.name) == ["B"])
 }
 
 /// Looking for a free name once never came back: a `for` with a `where` goes on through every number.
