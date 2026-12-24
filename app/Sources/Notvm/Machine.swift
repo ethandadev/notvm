@@ -325,6 +325,10 @@ struct Machine: Identifiable, Codable, Equatable {
         clean.sound = sound
         clean.acceleration = acceleration
         clean.vulkan = vulkan
+        // Which laptop it passes for, and whether it hides, give it nothing of the Mac's, and the system inside saw
+        // them. Names typed by hand are not carried.
+        if let model = identity?.model, Model.named(model) != nil { clean.identity = Identity(model: model) }
+        clean.stealth = stealth == true ? true : nil
         if system == .custom { clean.custom = custom }
         return clean
     }

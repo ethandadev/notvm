@@ -933,6 +933,7 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     hostile.microphone = true
     hostile.camera = true
     hostile.stealth = true
+    hostile.identity = Identity(model: "Dell XPS 15", serial: "typed", gpu: "typed")
     hostile.startWithApp = true
     hostile.throwaway = true
     hostile.disposable = true
@@ -946,8 +947,14 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     #expect(clean.width >= 640)
     #expect(clean.share == nil && clean.shareWritable == nil && clean.installer == nil && clean.secondDisk == nil)
     #expect(clean.printingOpens == nil)
-    #expect([clean.helper, clean.printing, clean.microphone, clean.camera, clean.stealth, clean.startWithApp,
-             clean.throwaway, clean.disposable] == Array(repeating: nil, count: 8))
+    #expect([clean.helper, clean.printing, clean.microphone, clean.camera, clean.startWithApp,
+             clean.throwaway, clean.disposable] == Array(repeating: nil, count: 7))
+    // Hiding and the laptop passed for let nothing out, and the system inside saw them; typed names are not carried.
+    #expect(clean.stealth == true)
+    #expect(clean.identity == Identity(model: "Dell XPS 15"))
+    var unknown = hostile
+    unknown.identity = Identity(model: "No Such Laptop")
+    #expect(unknown.imported().identity == nil)
     #expect(clean.immersion == nil && clean.developer == nil)
     // Nothing of what the archive set reaches the program.
     let arguments = clean.arguments(firmware: "f", capture: "c")
