@@ -93,6 +93,8 @@ extension Library {
         guard await snapshotTool([machine.disk, "save", name], quietly: quietly) != nil else { return false }
         keepPicture(for: machine, with: name)
         scheduledFailures[machine.id] = nil
+        // The snapshot is taken: what goes wrong from here on, quietly, is not a failure to take one.
+        let quietly: ((String) -> Void)? = quietly == nil ? nil : { _ in }
         await loadSnapshots(machine, quietly: quietly)
         for old in AutoSnapshots.toPrune(snapshots[machine.id] ?? [], keep: AutoSnapshots.kept) where old != keeping {
             if await snapshotTool([machine.disk, "delete", old], quietly: quietly) != nil {

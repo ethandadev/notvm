@@ -434,3 +434,24 @@ final class Keep {
     #expect(keep.inDisks == ["A data.ndisk", "b.img"])
     #expect(FileManager.default.fileExists(atPath: outside.secondDisk!))
 }
+
+/// An old snapshot that cannot be let go of does not make the new one a failure.
+@MainActor @Test func aSnapshotThatIsTakenIsNotAFailureWhenAnOldOneCannotBeDeleted() async throws {
+    let keep = try Keep("prune")
+    let machine = try keep.add(Machine(name: "m", system: .linux, disk: try keep.file("a.img").path))
+    // More than are ever kept, so that there is always one to let go of.
+    let old = (1...12).map { "auto-2026-01-\(String(format: "%02d", $0))_10.00.00-scheduled" }.joined(separator: " ")
+    let script = try keep.file("notvm", """
+        #!/bin/sh
+        case "$3" in
+            list) for name in \(old); do echo "$name"; done;;
+            delete) echo "$4" >> "$2.deleted"; echo "notvm: cannot delete it" >&2; exit 1;;
+        esac
+        """)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+    keep.library.binaryOverride = script
+    var said: [String] = []
+    #expect(await keep.library.autoSnapshot(machine, .scheduled, quietly: { said.append($0) }))
+    #expect(keep.read(machine.disk + ".deleted") != nil)
+    #expect(said.isEmpty && keep.library.problem == nil)
+}
