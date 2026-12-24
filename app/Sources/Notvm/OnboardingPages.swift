@@ -307,6 +307,9 @@ struct ReadyPage: View {
     var file: URL?
     var windows = false
     var choose: () -> Void = {}
+    /// Goes to an image that fits, from the warning under one built for Intel.
+    var getARM64: () -> Void = {}
+    private var intel: Bool { needsFile && file.map { IntelImage.looks(like: $0.lastPathComponent) } == true }
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -327,10 +330,17 @@ struct ReadyPage: View {
                         .lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(Ink.muted(scheme))
                         .multilineTextAlignment(.center)
+                    if intel {
+                        Label(IntelImage.warning, systemImage: "exclamationmark.triangle")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.orange)
+                    }
                     HStack(spacing: 14) {
                         Button(file == nil ? "Choose a File…" : "Choose Another…", action: choose)
                             .welcomeButton(.link)
-                        if windows {
+                        if intel {
+                            Button("Get an ARM64 Installer", action: getARM64).welcomeButton(.link)
+                        } else if windows {
                             WindowsGuideButton(title: "How to Get Windows 11…")
                                 .welcomeButton(.link)
                         }
@@ -344,10 +354,13 @@ struct ReadyPage: View {
                     .foregroundStyle(Ink.muted(scheme))
                     .unblurs(delay: 0.33)
             }
-            Text("Help ▸ Welcome to notvm brings this back.")
-                .font(.callout)
-                .foregroundStyle(Ink.muted(scheme))
-                .unblurs(delay: 0.41)
+            // The warning takes this line's room, above the laptop.
+            if !intel {
+                Text("Help ▸ Welcome to notvm brings this back.")
+                    .font(.callout)
+                    .foregroundStyle(Ink.muted(scheme))
+                    .unblurs(delay: 0.41)
+            }
         }
         .padding(.top, 40)
         .frame(width: 720, height: 540, alignment: .top)

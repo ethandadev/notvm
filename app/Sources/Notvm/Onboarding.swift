@@ -31,6 +31,8 @@ struct OnboardingView: View {
         var zoom: Double?
         /// The zoom's last frame, where the full-size screen has taken the laptop's place.
         var covered = false
+        /// The file the welcome has been given, for a system installed from one.
+        var image: URL?
         /// The last step's button, worded as a long translation might word it, to see the footer bear it.
         var primary: String?
         /// The film showing over the first step.
@@ -102,6 +104,7 @@ struct OnboardingView: View {
     init(onMake: @escaping () -> Void = {}, step: Step = .hello, preset: Preset = Preset(),
          film: URL? = FilmScreening.bundled, opensFilm: Bool = true) {
         self.onMake = onMake
+        _image = State(initialValue: preset.image)
         self.film = film
         self.opensFilm = opensFilm
         presetWatching = preset.watching
@@ -250,7 +253,7 @@ struct OnboardingView: View {
                        notify: habit(.notify, $notify), peeking: peeking, banner: banner, machine: Self.machineName(system: system, pick: currentPick))
         case .ready:
             ReadyPage(summary: Self.summary(chip: model, system: system, pick: currentPick), needsFile: needsFile,
-                      file: image, windows: system == .windows, choose: { choosingImage = true })
+                      file: image, windows: system == .windows, choose: { choosingImage = true }, getARM64: getARM64)
         }
     }
 
@@ -416,6 +419,14 @@ struct OnboardingView: View {
             entry = .cut
             model = new
         }
+    }
+
+    /// From the warning under an Intel image: the download that notvm has for the system, or where Microsoft keeps its own.
+    private func getARM64() {
+        let fetched = Pick.standard(for: system)
+        guard fetched.installer != nil else { return library.getARM64Installer(for: system) }
+        image = nil
+        withAnimation(reduceMotion ? nil : .flow) { setPick(fetched) }
     }
 
     private func setPick(_ new: Pick) {

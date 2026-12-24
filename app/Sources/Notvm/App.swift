@@ -591,10 +591,16 @@ struct ContentView: View {
             } else {
                 Button("Use It as a Machine’s Disk") { library.use(disk: image) }
             }
+            if IntelImage.looks(like: image.lastPathComponent) {
+                Button("Get an ARM64 Installer") {
+                    library.getARM64Installer(for: .guess(from: image.lastPathComponent))
+                }
+            }
         } message: { image in
             let iso = image.pathExtension.lowercased() == "iso"
+            let intel = IntelImage.looks(like: image.lastPathComponent) ? IntelImage.warning + " " : ""
             // What the two kinds of image have in common is said once.
-            (iso ? Text("A throwaway machine starts with an empty disk and this image in its drive.")
+            Text(verbatim: intel) + (iso ? Text("A throwaway machine starts with an empty disk and this image in its drive.")
                  : Text("A throwaway machine starts with an empty disk and a copy of this image in its drive."))
                 + Text(" ")
                 + Text("It can use the network. When it powers off, it is deleted with everything done in it.")

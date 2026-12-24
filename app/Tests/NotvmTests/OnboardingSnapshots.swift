@@ -57,6 +57,8 @@ struct OnboardingSnapshots {
              settings: [Settings.keepAwake: true]),
         Shot(name: "13-ready", step: .ready, settings: [Settings.model: "ASUS Zenbook 14"]),
         Shot(name: "14-ready-windows", step: .ready, system: .windows, installer: nil),
+        Shot(name: "14-ready-intel", step: .ready,
+             preset: .init(image: URL(fileURLWithPath: "/tmp/Win11_English_x64.iso")), system: .windows, installer: nil),
         // The zoom on its way, as the screen passes the welcome's edges, at its end, and the cover that takes its place,
         // which should be the same picture as the end.
         Shot(name: "15-ready-zoom-a-half", step: .ready, preset: .init(zoom: 0.5)),

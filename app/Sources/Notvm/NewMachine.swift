@@ -61,6 +61,13 @@ struct NewMachineView: View {
                         Text(installer?.lastPathComponent ?? "None").lineLimit(1).truncationMode(.middle)
                         Button("Choose…") { choosing = true }
                     }
+                    if let installer, IntelImage.looks(like: installer.lastPathComponent) {
+                        IntelWarning {
+                            library.getARM64Installer(for: system)
+                            // Windows opens in the browser, and the form waits for the file.
+                            if system != .windows { dismiss() }
+                        }
+                    }
                     if system == .windows && existingDisk == nil && installer == nil {
                         LabeledContent("No Windows file yet?") { WindowsGuideButton() }
                     }

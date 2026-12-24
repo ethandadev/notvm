@@ -1215,6 +1215,9 @@
     "General" : {
 
     },
+    "Get an ARM64 Installer" : {
+
+    },
     "Get an Installer" : {
 
     },
@@ -3116,6 +3119,9 @@
 
     },
     "This is your Mac’s Wi-Fi. Running machines use the Mac’s connection and show it as wired Ethernet." : {
+
+    },
+    "This looks like an Intel image. This Mac needs one built for ARM64." : {
 
     },
     "This machine uses its own hardware names. The copy may see different hardware." : {

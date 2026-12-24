@@ -12,10 +12,13 @@ import Testing
 @MainActor
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["NOTVM_FIRSTHOUR_SNAPSHOTS"]?.isEmpty == false), .serialized)
 struct FirstHourSnapshots {
-    private func draw(_ name: String, width: CGFloat, height: CGFloat, _ view: some View) async throws {
+    private func draw(
+        _ name: String, width: CGFloat, height: CGFloat, _ view: some View, before: () -> Void = {}
+    ) async throws {
         let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["NOTVM_FIRSTHOUR_SNAPSHOTS"] ?? "")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for scheme in [ColorScheme.light, .dark] {
+            before()
             let hosting = NSHostingView(rootView: view
                 .frame(width: width, height: height)
                 .background(Color(nsColor: .windowBackgroundColor))
@@ -94,5 +97,13 @@ struct FirstHourSnapshots {
         try #require(picture.representation(using: .png, properties: [:])).write(to: URL(
             fileURLWithPath: ProcessInfo.processInfo.environment["NOTVM_FIRSTHOUR_SNAPSHOTS"]!)
             .appendingPathComponent("dock.png"))
+    }
+
+    @Test func newMachineWithAnIntelImage() async throws {
+        let (library, scratch) = try library()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        try await draw("new-machine-intel", width: 460, height: 620, NewMachineView { _ in }.environment(library)) {
+            FirstImage.shared.url = URL(fileURLWithPath: "/tmp/ubuntu-24.04-live-server-amd64.iso")
+        }
     }
 }
