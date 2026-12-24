@@ -1,0 +1,94 @@
+import AppKit
+import SwiftUI
+
+/// One notice at the foot of the window. It stays while the pointer is over it.
+struct NoticeRow: View {
+    let notice: Notice
+    private let notices = Notices.shared
+    @State private var share = ShareSheet()
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let picture = notice.picture {
+                thumbnail(picture)
+            } else {
+                Image(systemName: notice.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            // In full: some say what to do next, which must not be cut out of the middle.
+            Text(notice.text).lineLimit(3).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
+            if let file = notice.file {
+                Button("Share") { share.show(file, for: notice.id) }
+                    .buttonStyle(.link)
+                    .background(ShareAnchor(sheet: share))
+                    .help("Send the picture to another app or device")
+            }
+            ForEach(notice.actions, id: \.title) { action in
+                Button(action.title) { notices.perform(notice, action) }
+                    .buttonStyle(.link)
+            }
+            Button("Dismiss", systemImage: "xmark") { notices.dismiss(notice.id) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .font(.caption)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, notice.picture == nil ? 9 : 7)
+        // A capsule for one line, and still a tidy shape for three.
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .onHover { over in
+            if over { notices.hold(notice.id, for: .pointer) } else { notices.release(notice.id, for: .pointer) }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func thumbnail(_ picture: NSImage) -> some View {
+        Image(nsImage: picture)
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fit)
+            .frame(maxWidth: 64, maxHeight: 40)
+            .clipShape(.rect(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
+            .onDrag { notice.file.flatMap { NSItemProvider(contentsOf: $0) } ?? NSItemProvider() }
+            .help("Drag the picture to where you want it")
+            .accessibilityLabel("Picture of the screen")
+    }
+}
+
+/// The system's sheet of places to send a file to, which keeps the notice that offered it while it is open.
+@MainActor
+final class ShareSheet: NSObject, NSSharingServicePickerDelegate {
+    weak var anchor: NSView?
+    private var notice: UUID?
+    /// The files handed to a service, which may still be reading them after their notice has gone.
+    private(set) static var sent: Set<URL> = []
+    private var file: URL?
+
+    func show(_ file: URL, for notice: UUID) {
+        guard let anchor else { return }
+        (self.file, self.notice) = (file, notice)
+        Notices.shared.hold(notice, for: .sharing)
+        let picker = NSSharingServicePicker(items: [file])
+        picker.delegate = self
+        picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    }
+
+    func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+        if service != nil, let file { Self.sent.insert(file) }
+        if let notice { Notices.shared.release(notice, for: .sharing) }
+    }
+}
+
+/// A view of AppKit's where the sheet opens from.
+private struct ShareAnchor: NSViewRepresentable {
+    let sheet: ShareSheet
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        sheet.anchor = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) { sheet.anchor = view }
+}

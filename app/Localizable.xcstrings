@@ -1041,6 +1041,9 @@
     "Downloads the newest macOS for this Mac. It installs the first time the machine starts, and needs 64 GB of disk." : {
 
     },
+    "Drag the picture to where you want it" : {
+
+    },
     "Drive" : {
 
     },
@@ -2079,6 +2082,9 @@
     "Pick up where you left off." : {
 
     },
+    "Picture of the screen" : {
+
+    },
     "Pin" : {
 
     },
@@ -2400,6 +2406,9 @@
     "Save the machine as one file, which notvm on another Mac can open" : {
 
     },
+    "Saved screenshot" : {
+
+    },
     "Saves a running notvm machine beside its disk, so that it can carry on later." : {
 
     },
@@ -2413,6 +2422,9 @@
 
     },
     "Screen Size" : {
+
+    },
+    "Screenshot copied" : {
 
     },
     "Search actions and machines" : {
@@ -2455,6 +2467,9 @@
 
     },
     "Send files of this Mac into the machine" : {
+
+    },
+    "Send the picture to another app or device" : {
 
     },
     "Sending %lld files to Downloads" : {
@@ -2501,6 +2516,9 @@
 
     },
     "Setup screen at start (F2 or Delete)" : {
+
+    },
+    "Share" : {
 
     },
     "Share the clipboard and files" : {

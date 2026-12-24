@@ -185,6 +185,8 @@ final class Library {
         store = directory.appendingPathComponent("machines.json")
         machineLogs = environment["NOTVM_LIBRARY"] == nil ? Support.logsFolder.appendingPathComponent("machines") : directory
         load()
+        // Pictures a notice was showing when the app was quit, or that were being shared.
+        try? FileManager.default.removeItem(at: shots)
         for machine in machines {
             pictures[machine.id] = NSImage(contentsOf: picture(of: machine.id))
         }
@@ -1098,7 +1100,8 @@ final class Library {
     /// else is a disk.
     @discardableResult
     func accept(_ urls: [URL]) -> Bool {
-        let files = urls.filter { !$0.hasDirectoryPath }
+        // A notice's picture let go of over the window it came from is not a file to make a machine of.
+        let files = urls.filter { !$0.hasDirectoryPath && !$0.path.hasPrefix(shots.path + "/") }
         // An .img may be either; one already listed as a machine's disk is plainly that.
         if files.count == 1, let file = files.first, ["iso", "img"].contains(file.pathExtension.lowercased()),
            !Self.isForeign(file), !machines.contains(where: { $0.disk == file.path }) {
@@ -1419,51 +1422,6 @@ final class Library {
         Task {
             guard await ask("type \(line)", of: id) else { return }
             Notices.shared.post(said, symbol: "keyboard")
-        }
-    }
-
-    /// Save the screen at full size where the user says.
-    func saveScreenshot(of id: UUID) {
-        guard let machine = machines.first(where: { $0.id == id }) else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "\(machine.name) \(Date.now.formatted(.iso8601.year().month().day())).png"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        // The machine writes it, to the library's folder, from where it is moved to where it was asked for.
-        let temporary = store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).shot.png")
-        Task {
-            guard await ask("screenshot 0 \(temporary.path)", of: id, within: 5000) else { return }
-            do {
-                // Replaced in one step, so that a failure leaves what was there.
-                if FileManager.default.fileExists(atPath: url.path) {
-                    // The two have to be on the same volume for that.
-                    let near = try FileManager.default.url(
-                        for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
-                    defer { try? FileManager.default.removeItem(at: near) }
-                    let staged = near.appendingPathComponent(url.lastPathComponent)
-                    try FileManager.default.moveItem(at: temporary, to: staged)
-                    _ = try FileManager.default.replaceItemAt(url, withItemAt: staged)
-                } else {
-                    try FileManager.default.moveItem(at: temporary, to: url)
-                }
-            } catch {
-                problem = String(localized: "Could not save the picture: \(error.localizedDescription)")
-            }
-        }
-    }
-
-    /// Put a picture of the screen, at full size, on the clipboard.
-    func copyScreenshot(of id: UUID) {
-        let temporary = store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).clip.png")
-        Task {
-            guard await ask("screenshot 0 \(temporary.path)", of: id, within: 5000) else { return }
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            guard let data = try? Data(contentsOf: temporary) else {
-                problem = String(localized: "Could not copy the picture.")
-                return
-            }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setData(data, forType: .png)
         }
     }
 

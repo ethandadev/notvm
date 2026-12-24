@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 /// A machine taken off the list, as it was, so that taking it off can be undone.
@@ -33,7 +33,7 @@ extension Library {
     }
 }
 
-/// A short message at the foot of the window, with at most one thing to do about it.
+/// A short message at the foot of the window, with what can be done about it.
 struct Notice: Identifiable, Equatable {
     struct Action: Equatable {
         let title: String
@@ -41,10 +41,19 @@ struct Notice: Identifiable, Equatable {
         static func == (a: Action, b: Action) -> Bool { a.title == b.title }
     }
 
+    /// Why a notice is being kept past its time.
+    enum Hold: Hashable { case pointer, sharing }
+
     let id = UUID()
     let text: String
     let symbol: String
-    var action: Action?
+    var actions: [Action] = []
+    /// A small picture of what the notice is about, in place of the symbol.
+    var picture: NSImage?
+    /// The file of that picture, which can be dragged elsewhere and shared.
+    var file: URL?
+
+    var action: Action? { actions.first }
 }
 
 /// What the window says for a few seconds after something is done: that a snapshot was taken, that a machine was
@@ -56,6 +65,9 @@ final class Notices {
 
     private(set) var items: [Notice] = []
     @ObservationIgnored private var timers: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var waits: [UUID: Duration] = [:]
+    @ObservationIgnored private var holds: [UUID: Set<Notice.Hold>] = [:]
+    @ObservationIgnored private var endings: [UUID: () -> Void] = [:]
 
     /// How long a notice with something to do stays, and one without.
     nonisolated static let withAction: Duration = .seconds(8)
@@ -64,28 +76,56 @@ final class Notices {
     @discardableResult
     func post(_ text: String, symbol: String = "checkmark.circle", action: Notice.Action? = nil,
               lasting: Duration? = nil) -> UUID {
-        let notice = Notice(text: text, symbol: symbol, action: action)
+        post(Notice(text: text, symbol: symbol, actions: action.map { [$0] } ?? []), lasting: lasting)
+    }
+
+    /// Show `notice`. `ending` runs once it has gone, however it went.
+    @discardableResult
+    func post(_ notice: Notice, lasting: Duration? = nil, ending: (() -> Void)? = nil) -> UUID {
         items.append(notice)
+        waits[notice.id] = lasting ?? (notice.actions.isEmpty ? Self.plain : Self.withAction)
+        endings[notice.id] = ending
         // Not more than a few at once: the oldest give way.
         while items.count > 3 { dismiss(items[0].id) }
-        let wait = lasting ?? (action == nil ? Self.plain : Self.withAction)
-        timers[notice.id] = Task { [weak self] in
+        count(notice.id)
+        return notice.id
+    }
+
+    /// Start the time a notice stays.
+    private func count(_ id: UUID) {
+        guard let wait = waits[id] else { return }
+        timers[id] = Task { [weak self] in
             try? await Task.sleep(for: wait)
             guard !Task.isCancelled else { return }
-            self?.dismiss(notice.id)
+            self?.dismiss(id)
         }
-        return notice.id
+    }
+
+    /// Keep a notice while it is being looked at or used.
+    func hold(_ id: UUID, for reason: Notice.Hold) {
+        guard waits[id] != nil else { return }
+        holds[id, default: []].insert(reason)
+        timers.removeValue(forKey: id)?.cancel()
+    }
+
+    /// Let go of it: once nothing keeps it, it has its whole time again.
+    func release(_ id: UUID, for reason: Notice.Hold) {
+        guard holds[id]?.remove(reason) != nil, holds[id]?.isEmpty == true else { return }
+        holds[id] = nil
+        count(id)
     }
 
     func dismiss(_ id: UUID) {
         timers.removeValue(forKey: id)?.cancel()
+        (waits[id], holds[id]) = (nil, nil)
         items.removeAll { $0.id == id }
+        endings.removeValue(forKey: id)?()
     }
 
-    /// Run what a notice offers, and take the notice away.
-    func perform(_ notice: Notice) {
+    /// Run what a notice offers, the first thing unless another is named, and take the notice away.
+    func perform(_ notice: Notice, _ action: Notice.Action? = nil) {
         dismiss(notice.id)
-        notice.action?.perform()
+        (action ?? notice.action)?.perform()
     }
 
     /// The offer to put a removed machine back, which stands for about eight seconds.

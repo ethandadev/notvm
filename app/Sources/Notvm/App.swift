@@ -692,26 +692,9 @@ struct WorkingNotes: View {
     var body: some View {
         VStack(spacing: 8) {
             ForEach(notices.items) { notice in
-                HStack(spacing: 10) {
-                    Image(systemName: notice.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-                    // In full: some say what to do next, which must not be cut out of the middle.
-                    Text(notice.text).lineLimit(3).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
-                    if let action = notice.action {
-                        Button(action.title) { notices.perform(notice) }
-                            .buttonStyle(.link)
-                    }
-                    Button("Dismiss", systemImage: "xmark") { notices.dismiss(notice.id) }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .glassEffect(.regular, in: .capsule)
-                .accessibilityElement(children: .contain)
-                .transition(.rise)
-                .onAppear { AccessibilityNotification.Announcement(notice.text).post() }
+                NoticeRow(notice: notice)
+                    .transition(.rise)
+                    .onAppear { AccessibilityNotification.Announcement(notice.text).post() }
             }
 
             ForEach(Array(library.working.enumerated()), id: \.offset) { _, message in
