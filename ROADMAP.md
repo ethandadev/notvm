@@ -48,7 +48,7 @@ Features worth showing people:
 - Clipboard both ways, without setting anything up: fix 1 above. Reading a machine's clipboard needs a small program
   inside it, which must be optional, since a machine with one is easier to tell from a laptop.
 - Drag and drop between the Mac and a machine: done for files and folders, with the same script (drop on the
-  window; "To Mac" folder back). Still to be tried on Windows.
+  machine's page in the app or on its window; "To Mac" folder back). Still to be tried on Windows.
 - Windows apps in their own windows on the Mac's desktop (Parallels calls it Coherence): needs the same program, and
   is large.
 - Printing to the Mac's printers, offered to the machine as a network printer, with nothing installed in it.
