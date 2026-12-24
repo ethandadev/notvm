@@ -123,4 +123,17 @@ struct FirstHourSnapshots {
         try await draw("checklist", width: 640, height: 300,
                        Form { ChecklistSection(machine: machine) { _ in } }.formStyle(.grouped).environment(library))
     }
+
+    @Test func theQuestionAfterAnInstall() async throws {
+        let (library, scratch) = try library()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        var machine = Machine(name: "Debian", system: .linux, disk: scratch.appendingPathComponent("d.img").path)
+        machine.installer = "/tmp/debian.iso"
+        let key = InstallBanner.key(machine.id)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        UserDefaults.standard.set(InstallBanner.State.shown.rawValue, forKey: key)
+        try await draw("install-banner", width: 680, height: 90, InstalledBanner(machine: machine).environment(library))
+        try await draw("install-banner-narrow", width: 480, height: 130,
+                       InstalledBanner(machine: machine).environment(library))
+    }
 }

@@ -95,6 +95,7 @@ struct MachineView: View {
             MachineHeader(machine: machine, compact: pageHeight < 780)
             SlidingPicker(values: tabs, selection: $tab) { $0.title }
                 .padding(.horizontal, 20)
+            InstalledBanner(machine: machine).id(machine.id)
             HealthStrip(machine: machine)
             // Where the settings are cut off as they scroll under the tabs.
             Divider().padding(.top, 4)

@@ -1074,6 +1074,9 @@
     "Eject" : {
 
     },
+    "Eject Installer" : {
+
+    },
     "EliteBook" : {
 
     },
@@ -1156,6 +1159,9 @@
 
     },
     "Finds the newest version and how large it is. Nothing is downloaded yet." : {
+
+    },
+    "Finished installing?" : {
 
     },
     "Firmware that comes with notvm" : {
@@ -2837,6 +2843,9 @@
 
     },
     "Take a first snapshot" : {
+
+    },
+    "Take a first snapshot, then eject the installer." : {
 
     },
     "Take a snapshot before restoring one or making a disk bigger" : {

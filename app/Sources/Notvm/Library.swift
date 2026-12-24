@@ -1676,6 +1676,7 @@ final class Library {
         let machine = machines.first { $0.id == id }
         let thrownAway = machine?.isThrowaway == true
         let failed = !cut && status != 0
+        if let machine { noteInstall(machine, status: status, cut: cut) }
         // Before a throwaway machine goes, and its console and log with it.
         let report = failed ? Self.crashReport(in: consoles[id] ?? "", folder: crashFolder) : nil
         let kept = failed && thrownAway ? machine.flatMap { keepForReport($0) } : nil
