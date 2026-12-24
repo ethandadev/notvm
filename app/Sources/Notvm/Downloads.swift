@@ -29,12 +29,35 @@ final class Downloads {
         case failed(String)
     }
 
-    private(set) var states: [String: State] = [:]
+    private(set) var states: [String: State] = [:] {
+        didSet { stayAwake(states.values.contains(where: Self.isTransfer)) }
+    }
+    /// Held while an image is coming in or being checked, so that the Mac does not fall asleep in the middle of it.
+    /// Whatever the setting for machines says: the person asked for this file.
+    @ObservationIgnored private(set) var awake: NSObjectProtocol?
     private var tasks: [String: Task<Void, Never>] = [:]
     /// The installers being looked for or fetched.
     var active: [String] { Array(tasks.keys) }
     /// Whether what an address says can be believed: the checksums are only worth as much as the way they came.
     @ObservationIgnored var trusts: (URL) -> Bool = { $0.scheme == "https" }
+
+    /// Whether `state` is work that sleep would break off. Looking up, and waiting for a yes, are not.
+    nonisolated private static func isTransfer(_ state: State) -> Bool {
+        switch state {
+        case .fetching, .checking: true
+        case .finding, .offered, .failed: false
+        }
+    }
+
+    private func stayAwake(_ wanted: Bool) {
+        if wanted, awake == nil {
+            awake = ProcessInfo.processInfo.beginActivity(
+                options: .idleSystemSleepDisabled, reason: "An installer is downloading")
+        } else if !wanted, let activity = awake {
+            ProcessInfo.processInfo.endActivity(activity)
+            awake = nil
+        }
+    }
 
     /// Set for pictures of the app: nothing is looked for or fetched.
     @ObservationIgnored var stillLife = false

@@ -358,3 +358,19 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     }
     #expect(Set(Settings.resettable).count == Settings.resettable.count)
 }
+
+@MainActor @Test func theMacStaysAwakeOnlyWhileAnImageComesIn() {
+    let downloads = Downloads()
+    let (debian, ubuntu) = (Installer.all[0], Installer.all[1])
+    for waiting: Downloads.State in [.finding, .failed("no")] {
+        downloads.pose(debian, waiting)
+        #expect(downloads.awake == nil)
+    }
+    downloads.pose(debian, .fetching(0.5))
+    #expect(downloads.awake != nil)
+    downloads.pose(ubuntu, .checking)
+    downloads.pose(debian, nil)
+    #expect(downloads.awake != nil)
+    downloads.pose(ubuntu, nil)
+    #expect(downloads.awake == nil)
+}
