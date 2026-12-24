@@ -524,6 +524,9 @@
     "Asks a running notvm machine to shut down, as its power button does." : {
 
     },
+    "Asks first. The machine is shut down, a snapshot of its disk is taken, and it is started again." : {
+
+    },
     "Asks you to confirm first." : {
 
     },
@@ -2767,6 +2770,9 @@
 
     },
     "Shut Down and Take Snapshot" : {
+
+    },
+    "Shut Down, Snapshot and Start Again…" : {
 
     },
     "Shut down" : {

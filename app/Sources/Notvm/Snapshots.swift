@@ -38,6 +38,14 @@ struct SnapshotsView: View {
             if library.running.contains(machine.id) {
                 Text("Shut down the machine to take, restore or delete snapshots.")
                     .font(.caption).foregroundStyle(.secondary)
+                // All of it in one step, for a machine that keeps what it does.
+                if library.offersRestart(machine) {
+                    Button("Shut Down, Snapshot and Start Again…", systemImage: "camera") {
+                        library.restartAsked = Restart.Request(machine: machine.id, snapshot: true)
+                    }
+                    .disabled(!library.canRestart(machine))
+                    .help("Asks first. The machine is shut down, a snapshot of its disk is taken, and it is started again.")
+                }
             }
             if library.isSuspended(machine) {
                 Text("A snapshot of a suspended machine holds its disk only, as after cutting the power.")

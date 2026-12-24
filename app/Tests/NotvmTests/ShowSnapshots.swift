@@ -46,6 +46,10 @@ func showPictures() async throws {
     try await pictures.draw("changes-waiting", 700, 60) {
         HealthStrip(machine: changed, posed: Health.Facts()).environment(keep.library)
     }
+    keep.library.pose(machine.id, .init(running: true, snapshots: ["before-upgrade"]))
+    try await pictures.draw("snapshots-running", 600, 290) {
+        Form { SnapshotsView(machine: machine) }.formStyle(.grouped).environment(keep.library)
+    }
 }
 
 /// Draws views in a window that is never shown, and writes each as a picture in both appearances.
