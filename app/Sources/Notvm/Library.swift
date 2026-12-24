@@ -204,7 +204,9 @@ final class Library {
         do {
             let data = try Data(contentsOf: store)
             do {
-                machines = try JSONDecoder().decode([Machine].self, from: data)
+                let entries = try JSONDecoder().decode([ListEntry].self, from: data)
+                machines = entries.compactMap(\.machine)
+                if machines.count < entries.count { keepUnreadable(data, lost: entries.count - machines.count) }
             } catch {
                 setListAside()
             }
@@ -220,10 +222,39 @@ final class Library {
         }
     }
 
+    /// One entry of the list, which may be one this version cannot read, such as a kind of system it does not know.
+    private struct ListEntry: Decodable {
+        let machine: Machine?
+        init(from decoder: Decoder) { machine = try? Machine(from: decoder) }
+    }
+
+    /// Where a copy of a list that could not all be read goes.
+    private var unreadableCopy: URL {
+        folder.appendingPathComponent("machines-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+    }
+
+    /// Some entries could not be read. The file as it is gets a copy of its own before anything is saved over it.
+    private func keepUnreadable(_ data: Data, lost: Int) {
+        let copy = unreadableCopy
+        do {
+            try data.write(to: copy, options: .withoutOverwriting)
+        } catch {
+            listIsKept = true
+            problem = String(localized: """
+                Part of the list of machines at \(store.path) could not be read, and a copy of it could not be made: \
+                \(error.localizedDescription) Changes will not be saved.
+                """)
+            return
+        }
+        save()
+        problem = lost == 1
+            ? String(localized: "One machine could not be read. The rest are here, and the old list is at \(copy.path).")
+            : String(localized: "\(lost) machines could not be read. The rest are here, and the old list is at \(copy.path).")
+    }
+
     /// Move a list that makes no sense out of the way, so that it can be repaired, and start an empty one.
     private func setListAside() {
-        let copy = store.deletingLastPathComponent()
-            .appendingPathComponent("machines-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+        let copy = unreadableCopy
         do {
             try FileManager.default.moveItem(at: store, to: copy)
         } catch {
@@ -259,7 +290,12 @@ final class Library {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
-            try encoder.encode(machines).write(to: store, options: .atomic)
+            let data = try encoder.encode(machines)
+            // The list as it was is kept beside the new one, in case this one is not what was meant.
+            if let old = try? Data(contentsOf: store), old != data {
+                try? old.write(to: folder.appendingPathComponent("machines.json.bak"), options: .atomic)
+            }
+            try data.write(to: store, options: .atomic)
         } catch {
             problem = String(localized: "Could not save the list of machines: \(error.localizedDescription)")
         }

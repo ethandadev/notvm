@@ -381,3 +381,29 @@ final class Keep {
     let name = try #require(keep.read(machine.disk + ".saved")).trimmingCharacters(in: .newlines)
     #expect(name >= before && name <= after)
 }
+
+@MainActor @Test func oneEntryThatCannotBeReadDoesNotEmptyTheList() throws {
+    let good = [Machine(name: "A", system: .linux, disk: "/a.img"), Machine(name: "B", system: .windows, disk: "/b.img")]
+    var entries = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(good)) as? [[String: Any]])
+    var odd = entries[0]
+    odd["system"] = "beos"
+    entries.insert(odd, at: 1)
+    let original = try JSONSerialization.data(withJSONObject: entries)
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("keep-list-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try original.write(to: folder.appendingPathComponent("machines.json"))
+    setenv("NOTVM_LIBRARY", folder.path, 1)
+    let library = Library()
+
+    #expect(library.machines.map(\.name) == ["A", "B"])
+    let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    let copy = try #require(names.first { $0.hasPrefix("machines-unreadable-") })
+    #expect(try Data(contentsOf: folder.appendingPathComponent(copy)) == original)
+    #expect(library.problem == "One machine could not be read. The rest are here, and the old list is at \(library.folder.appendingPathComponent(copy).path).")
+
+    // Each save keeps the list it replaced.
+    let before = try Data(contentsOf: folder.appendingPathComponent("machines.json"))
+    library.rename(library.machines[0].id, to: "Renamed")
+    #expect(try Data(contentsOf: folder.appendingPathComponent("machines.json.bak")) == before)
+}
