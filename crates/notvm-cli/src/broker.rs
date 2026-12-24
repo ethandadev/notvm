@@ -244,7 +244,10 @@ pub fn serve(channel: UnixStream, disk: &Path, actions: control::Actions) -> io:
 
 fn answer(stream: UnixStream, disk: &Path, actions: &control::Actions) -> io::Result<()> {
     let mut stream = BufReader::new(stream);
-    let tokens = control::request_line(&mut stream)?;
+    // Not held to the length of a request: each file a request names has a token here, which is longer than its path.
+    let mut tokens = String::new();
+    stream.read_line(&mut tokens)?;
+    let tokens = tokens.trim_end_matches('\n');
     let granted: Vec<Extension> =
         tokens.split('\t').filter(|t| !t.is_empty()).filter_map(|t| Extension::consume(t).ok()).collect();
     // What goes on using its files after the answer keeps them: a recording, a drive, a file on its way to the guest.
@@ -345,6 +348,44 @@ mod tests {
         for name in ["new.img", ".new.img.part", "new.img.tpm", ".new.img.nvram.part", "new.img.suspend.partial"] {
             assert!(fork.contains(&Path::new("/d").join(name)), "{name}");
         }
+    }
+
+    #[test]
+    fn a_request_for_many_files_arrives_whole_with_its_longer_tokens() {
+        let dir = std::env::temp_dir().join(format!("notvm-broker-many-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("disk"), "").unwrap();
+        // Real files: a token is only made for what is there.
+        let files: Vec<String> = (0..500)
+            .map(|n| {
+                let file = dir.join(format!("holiday-{n:03}"));
+                fs::write(&file, "").unwrap();
+                file.to_str().unwrap().to_string()
+            })
+            .collect();
+        let request = format!("usb-stick ro {}", files.join("\t"));
+        assert!(request.len() < 64 << 10);
+
+        let (channel, childs) = UnixStream::pair().unwrap();
+        let actions = control::Actions {
+            perform: Box::new(|request| match request {
+                Request::UsbStick { paths, .. } if paths.len() == 500 => Ok(()),
+                _ => Err("not the request that was made".into()),
+            }),
+            paused: Box::new(|| false),
+            ports: Box::new(Vec::new),
+            helper: Box::new(|| None),
+        };
+        serve(childs, &dir.join("disk"), actions).unwrap();
+        let child = Mutex::new(Some(Child { channel, pid: std::process::id() }));
+        let (mut client, supervisors) = UnixStream::pair().unwrap();
+        let passing = std::thread::spawn(move || pass_on(supervisors, &child));
+        writeln!(client, "{request}").unwrap();
+        let mut answer = String::new();
+        BufReader::new(client).read_line(&mut answer).unwrap();
+        assert_eq!(answer, "ok\n");
+        passing.join().unwrap().unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
