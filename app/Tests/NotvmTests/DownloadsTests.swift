@@ -410,3 +410,47 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     // Without a total there is no time to give.
     #expect(rate.secondsLeft(done: 90, total: nil, at: start + 7) == nil)
 }
+
+@Test func aDownloadNeedsItsSizeAndTwoGigabytesToSpare() {
+    let gigabyte: Int64 = 1_000_000_000
+    let (bytes, spare) = (4 * gigabyte, DownloadRoom.spare)
+    func short(_ bytes: Int64?, kept: Bool = false, macos: Bool = false, free: Int64?) -> Int64? {
+        DownloadRoom.shortfall(bytes: bytes, kept: kept, macos: macos, free: free)
+    }
+    #expect(short(bytes, free: bytes + spare) == nil)
+    #expect(short(bytes, free: bytes + spare - 1) == 1)
+    // macOS takes as much again once installed.
+    #expect(short(bytes, macos: true, free: 2 * bytes + spare) == nil)
+    #expect(short(bytes, macos: true, free: bytes + spare) == bytes)
+    // Nothing is held up by what is not known, or by an image that is here already.
+    #expect(short(nil, free: 0) == nil)
+    #expect(short(bytes, free: nil) == nil)
+    #expect(short(bytes, kept: true, free: 0) == nil)
+    #expect(DownloadRoom.words(free: 42 * gigabyte, shortfall: nil) == "42 GB free on this Mac")
+    #expect(DownloadRoom.words(free: gigabyte, shortfall: 2 * gigabyte + 1)
+        == "1 GB free on this Mac. Not enough room. Free up about 3 GB.")
+}
+
+@Test @MainActor func aDownloadThatDoesNotFitIsNotBegun() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (listener, folder, asked) = try await server(distribution())
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.launch = { _, _ in true }
+    library.downloads.trusts = { _ in true }
+    var free: Int64 = 1000
+    library.downloads.freeBytes = { _ in free }
+    let test = installer(at: folder)
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    #expect(library.downloads.macFree == 1000)
+    library.downloads.download(test, into: library)
+    #expect(library.downloads.active.isEmpty)
+    #expect(!asked.withLock { $0 }.contains("GET /iso/test-1.10.iso"))
+    // Room made since is seen when the button is pressed.
+    free = 1 << 40
+    library.downloads.download(test, into: library)
+    try await settle(library.downloads)
+    #expect(library.machines.count == 1)
+}

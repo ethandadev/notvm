@@ -55,4 +55,17 @@ struct FirstHourSnapshots {
         library.downloads.pose(Installer.all[2], .checking)
         try await draw("installers", width: 640, height: 560, InstallersView().environment(library))
     }
+
+    @Test func installersWithoutRoom() async throws {
+        let (library, scratch) = try library()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        library.downloads.freeBytes = { _ in 3_200_000_000 }
+        library.downloads.measure(library)
+        for (installer, bytes) in [(Installer.all[0], Int64(742_000_000)), (Installer.all[1], 4_000_000_000)] {
+            library.downloads.pose(installer, .offered(Downloads.Offer(
+                file: "\(installer.shortName.lowercased().replacingOccurrences(of: " ", with: "-")).iso",
+                url: installer.folder, checksum: nil, bytes: bytes, kept: false)))
+        }
+        try await draw("installers-room", width: 640, height: 420, InstallersView().environment(library))
+    }
 }

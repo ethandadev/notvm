@@ -79,6 +79,11 @@ struct InstallersView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { library.downloads.measure(library) }
+        // Coming back from making room in Finder.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            library.downloads.measure(library)
+        }
         // The name it has in the sidebar, the command palette and the empty All Machines page.
         .navigationTitle("Get an Installer")
         .confirmationDialog(
@@ -118,6 +123,7 @@ struct InstallersView: View {
                         downloads.download(installer, into: library)
                     }
                     .accessibilityLabel(offer.kept ? "Install \(installer.name)" : "Download and Install \(installer.name)")
+                    .disabled(downloads.shortfall(of: offer, for: installer) != nil)
                     if offer.kept { keptMenu(installer, offer) }
                     cancel(installer)
                 }
@@ -149,6 +155,7 @@ struct InstallersView: View {
                             .font(.caption).foregroundStyle(.red)
                     } else if case .offered(let offer) = state {
                         OfferText(offer: offer, fallback: installer.size)
+                        RoomNote(installer: installer, offer: offer)
                     } else if case .fetching(let progress) = state {
                         Text(progress.words).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                         Text("Then: check, make the machine, start the installer")

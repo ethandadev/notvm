@@ -96,6 +96,7 @@ struct NewMachineView: View {
             system = library.preferredSystem
             // As if picked here: the name, the size of the download and the button all follow.
             if let id = library.takePreferredInstaller() { chosen.wrappedValue = id }
+            library.downloads.measure(library)
             // The file the welcome was given, for a system that is installed from one.
             if let url = FirstImage.shared.take(), fetched == nil { installer = url }
             refreshName()
@@ -114,6 +115,9 @@ struct NewMachineView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(blocker != nil || submitted)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            library.downloads.measure(library)
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.data, .diskImage]) { result in
             if case .success(let url) = result {
@@ -163,7 +167,9 @@ struct NewMachineView: View {
         if name.trimmingCharacters(in: .whitespaces).isEmpty { return String(localized: "Give the machine a name.") }
         if fetched != nil {
             switch state {
-            case .offered: return nil
+            case .offered(let offer):
+                return fetched.flatMap { library.downloads.shortfall(of: offer, for: $0) } == nil ? nil
+                    : String(localized: "There is not enough room on this Mac for this download.")
             case .finding: return String(localized: "Looking up the newest installer…")
             case .failed: return String(localized: "The installer could not be looked up. Try again above.")
             case .fetching, .checking:
@@ -251,7 +257,12 @@ struct NewMachineView: View {
     private func download(_ installer: Installer) -> some View {
         switch state {
         case .offered(let offer):
-            LabeledContent("Installer") { OfferText(offer: offer, fallback: installer.size, font: .callout) }
+            LabeledContent("Installer") {
+                VStack(alignment: .trailing, spacing: 2) {
+                    OfferText(offer: offer, fallback: installer.size, font: .callout)
+                    RoomNote(installer: installer, offer: offer)
+                }
+            }
         case .failed(let why):
             LabeledContent("Installer") {
                 Text(why).font(.caption).foregroundStyle(.red)

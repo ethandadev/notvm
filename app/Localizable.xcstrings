@@ -34,6 +34,19 @@
     "%@ did not answer." : {
 
     },
+    "%@ free on this Mac" : {
+
+    },
+    "%@ free on this Mac. Not enough room. Free up about %lld GB." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ free on this Mac. Not enough room. Free up about %2$lld GB."
+          }
+        }
+      }
+    },
     "%@ holds a disk on top of another image, which notvm does not open." : {
 
     },
@@ -2995,6 +3008,9 @@
 
     },
     "There is no release of notvm to compare with." : {
+
+    },
+    "There is not enough room on this Mac for this download." : {
 
     },
     "There is not enough room to export “%@”." : {

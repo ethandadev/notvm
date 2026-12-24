@@ -67,6 +67,22 @@ final class Downloads {
             : String(localized: "Checking that the download is complete and genuine")
     }
 
+    /// What the Mac has free where the library is, as last measured. Nil when it has not been, or cannot be.
+    private(set) var macFree: Int64?
+    /// Asks the Mac; tests answer for it.
+    @ObservationIgnored var freeBytes: @MainActor (Library) -> Int64? = { Health.macFree(at: $0.folder.path) }
+
+    /// Look again at what the Mac has free, which the person may have changed since.
+    func measure(_ library: Library) {
+        let free = freeBytes(library)
+        if free != macFree { macFree = free }
+    }
+
+    /// How much room is still missing for `offer`, or nil when it may be fetched.
+    func shortfall(of offer: Offer, for installer: Installer) -> Int64? {
+        DownloadRoom.shortfall(bytes: offer.bytes, kept: offer.kept, macos: installer.system == .macos, free: macFree)
+    }
+
     /// Set for pictures of the app: nothing is looked for or fetched.
     @ObservationIgnored var stillLife = false
 
@@ -80,13 +96,18 @@ final class Downloads {
     func find(_ installer: Installer, into library: Library) {
         guard tasks[installer.id] == nil, !stillLife else { return }
         run(installer, .finding) { [self] in
-            states[installer.id] = .offered(try await offer(installer, with: library.macBinary, into: library.installers))
+            let found = try await offer(installer, with: library.macBinary, into: library.installers)
+            measure(library)
+            states[installer.id] = .offered(found)
         }
     }
 
     /// Fetch what `find` offered, make a machine with a disk of `gigabytes` and start its installer.
     func download(_ installer: Installer, into library: Library, name: String? = nil, gigabytes: Int? = nil) {
         guard tasks[installer.id] == nil, !stillLife, case .offered(let offer) = states[installer.id] else { return }
+        // The room may have gone since it was offered; the offer then says so.
+        measure(library)
+        guard shortfall(of: offer, for: installer) == nil else { return }
         run(installer, offer.kept ? .checking : .fetching(DownloadProgress(total: offer.bytes))) { [self] in
             let file = try await fetch(offer, of: installer, into: library.installers)
             states[installer.id] = nil
