@@ -13,6 +13,8 @@ final class Keep {
     var disks: URL { library.folder.appendingPathComponent("Disks") }
 
     init(_ name: String, machines: [Machine] = []) throws {
+        // Tests run side by side, and another's notices are not to push this one's out before it looks for them.
+        Notices.shared.most = .max
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("keep-\(name)-\(UUID().uuidString)").resolvingSymlinksInPath()
         let lib = folder.appendingPathComponent("lib")

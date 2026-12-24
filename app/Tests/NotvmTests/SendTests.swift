@@ -50,7 +50,7 @@ private final class Running {
         }
     }
 
-    func said(_ text: String) -> Bool { Notices.shared.recent.contains(text) }
+    func said(_ text: String) -> Bool { Notices.shared.items.contains { $0.text == text } }
 }
 
 /// Serialized, since each looks for its own words among the few notices the window keeps.

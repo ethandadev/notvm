@@ -64,8 +64,8 @@ final class Notices {
     static let shared = Notices()
 
     private(set) var items: [Notice] = []
-    /// The words of the last few, those that have gone too: several tests post at once, and only three are shown.
-    @ObservationIgnored private(set) var recent: [String] = []
+    /// How many are shown at once. Tests, which post side by side into `shared`, keep them all.
+    @ObservationIgnored var most = 3
     @ObservationIgnored private var timers: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var waits: [UUID: Duration] = [:]
     @ObservationIgnored private var holds: [UUID: Set<Notice.Hold>] = [:]
@@ -85,11 +85,10 @@ final class Notices {
     @discardableResult
     func post(_ notice: Notice, lasting: Duration? = nil, ending: (() -> Void)? = nil) -> UUID {
         items.append(notice)
-        recent = Array((recent + [notice.text]).suffix(100))
         waits[notice.id] = lasting ?? (notice.actions.isEmpty ? Self.plain : Self.withAction)
         endings[notice.id] = ending
         // Not more than a few at once: the oldest give way.
-        while items.count > 3 { dismiss(items[0].id) }
+        while items.count > most { dismiss(items[0].id) }
         count(notice.id)
         return notice.id
     }
