@@ -4,6 +4,12 @@ on:
     branches: [main]
   pull_request:
 
+# Every small change is pushed, and GitHub has few Macs: the run that is going ends, and of those waiting only the
+# newest is kept.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   check:
     runs-on: macos-15 # Apple Silicon (macos-14 runners were retired)
