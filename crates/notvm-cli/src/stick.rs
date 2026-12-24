@@ -4,6 +4,7 @@
 //! machine ends. One left by a machine that was killed is taken away by the next that makes a stick.
 
 use notvm_devices::usb_stick::{self, Contents, Format, Limits};
+use notvm_devices::xhci::host::Speed;
 use notvm_devices::xhci::XhciInput;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -71,6 +72,10 @@ pub fn plan(paths: &[PathBuf], writable: bool) -> Result<Planned, String> {
 /// Make the stick's image and plug it in. The image is taken away again if it cannot be plugged in.
 pub fn make(usb: &XhciInput, planned: &Planned) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
+    // Asked before the copying, which can take long; a stick is a high-speed device.
+    if !usb.has_free_port(Speed::High) {
+        return Err("no USB port is free".into());
+    }
     let folder = std::env::temp_dir();
     sweep(&folder);
     AT_EXIT.call_once(|| {
@@ -206,6 +211,14 @@ mod tests {
         eject_all(&usb).unwrap();
         assert!(!image.exists());
         assert!(eject_all(&usb).is_err());
+
+        // With every port taken it is said at once: nothing is copied, so a file gone meanwhile is not missed.
+        while usb.has_free_port(Speed::High) {
+            make(&usb, &planned).unwrap();
+        }
+        std::fs::remove_file(dir.join("hello.txt")).unwrap();
+        assert_eq!(make(&usb, &planned).unwrap_err(), "no USB port is free");
+        eject_all(&usb).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

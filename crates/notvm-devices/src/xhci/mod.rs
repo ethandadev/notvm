@@ -1134,6 +1134,12 @@ impl XhciInput {
         self.0.lock().unwrap().plug(device)
     }
 
+    /// Whether there is a port for a device of this speed, so that a slow preparation is not begun for nothing.
+    pub fn has_free_port(&self, speed: Speed) -> bool {
+        let ports = if speed == Speed::Super { USB2_PORTS..NPORTS } else { 0..USB2_PORTS };
+        ports.into_iter().any(|p| self.0.lock().unwrap().devs[p].is_none())
+    }
+
     /// Whether a drive made from the file with this volume and file number is attached.
     pub fn is_attached(&self, volume: u64, file: u64) -> bool {
         self.0.lock().unwrap().port_of(volume, file).is_some()
