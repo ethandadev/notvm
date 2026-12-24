@@ -251,6 +251,8 @@ final class Keep {
         try archive(keep, second: "../outside"),
         try archive(keep, second: outside.path),
         try archive(keep, second: "backed.ndisk"),
+        try archive(keep, second: "D.IMG"),
+        try archive(keep, second: "d.img.nvram"),
     ] {
         keep.library.problem = nil
         #expect(await keep.library.importMachine(from: file) == nil)

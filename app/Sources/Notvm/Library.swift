@@ -719,6 +719,13 @@ final class Library {
         // What the archive holds is not to be trusted: not what it says the machine may open, and not what its files
         // are. A link in place of a disk would have the machine write over whatever it points at.
         let parts = [decoded.disk, decoded.secondDisk].compactMap { $0 }
+        // No file may be both a disk and something of the other one's, or one of them would be found missing. The Mac
+        // takes names that differ only in case for the same file.
+        let claimed = parts.flatMap { name in ([""] + Self.exportedBeside).map { (name + $0).lowercased() } }
+        guard Set(claimed).count == claimed.count else {
+            problem = refused
+            return nil
+        }
         for name in parts {
             for suffix in [""] + Self.exportedBeside {
                 let from = staging.appendingPathComponent(name + suffix)
