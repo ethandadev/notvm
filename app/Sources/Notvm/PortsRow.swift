@@ -74,7 +74,7 @@ struct PortsRow: View {
     @Environment(Library.self) private var library
     @Binding var machine: Machine
     let running: Bool
-    /// A suspended machine's ports are part of what it was saved with.
+    /// A suspended machine's ports are left alone, as the rest of its settings for the run are.
     var frozen = false
     /// What a running machine has open, for a picture of the app.
     var posed: [PortList.Pair]?

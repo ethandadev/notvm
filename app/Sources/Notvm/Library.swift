@@ -1456,6 +1456,8 @@ final class Library {
         kept.accent = now.accent
         kept.glyph = now.glyph
         kept.sshUser = now.sshUser
+        // The forwarded ports are this Mac's side of the network, and no part of a saved state.
+        if kept.advanced.forward != now.advanced.forward { kept.advanced.forward = now.advanced.forward }
         return kept
     }
 

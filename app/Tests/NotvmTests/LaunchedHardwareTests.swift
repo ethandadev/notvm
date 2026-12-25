@@ -17,6 +17,8 @@ import Testing
     now.accent = "teal"
     now.glyph = "flask"
     now.sshUser = "ada"
+    // A port added while it ran, and opened then.
+    now.advanced.forward = "8080:80"
 
     let kept = Library.keepingLaunchedHardware(started, now: now)
     #expect(kept.cpus == started.cpus)
@@ -28,4 +30,5 @@ import Testing
     #expect(kept.accent == "teal")
     #expect(kept.glyph == "flask")
     #expect(kept.sshUser == "ada")
+    #expect(kept.advanced.forward == "8080:80")
 }
