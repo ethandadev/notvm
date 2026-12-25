@@ -54,3 +54,32 @@ struct Scrim: View {
             .ignoresSafeArea()
     }
 }
+
+/// Liquid Glass for what floats over the window. Opaque with a hairline under Reduce Transparency, and in a picture of
+/// the app, where glass is not drawn.
+private struct FloatingGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.stillFrame) private var stillFrame
+
+    func body(content: Content) -> some View {
+        let opaque = reduceTransparency || stillFrame
+        // One tree either way, so that a change of the setting does not start over what is inside.
+        content
+            .background {
+                if opaque {
+                    shape.fill(Color(nsColor: .windowBackgroundColor))
+                    shape.strokeBorder(.separator)
+                }
+            }
+            .glassEffect(opaque ? .identity : .regular.tint(tint), in: shape)
+            .contrastEdge(shape)
+    }
+}
+
+extension View {
+    func floatingGlass(_ shape: some InsettableShape, tint: Color? = nil) -> some View {
+        modifier(FloatingGlass(shape: shape, tint: tint))
+    }
+}
