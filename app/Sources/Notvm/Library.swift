@@ -1060,6 +1060,8 @@ final class Library {
         }
         let id = machine.id
         running.remove(id)
+        sticksMayBeIn.remove(id)
+        dismissStickNotices(of: id)
         (statuses[id], since[id], usage[id], history[id], consoles[id], pictures[id], gone[id]) =
             (nil, nil, nil, nil, nil, nil, nil)
         forget(machine)
