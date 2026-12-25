@@ -100,11 +100,6 @@ struct MachineView: View {
             // Above the tabs, not between them and the settings, which scroll under the tabs.
             InstalledBanner(machine: machine).id(machine.id)
             HealthStrip(machine: machine, makeBigger: { (tab, showingDisk) = (.general, true) })
-            SlidingPicker(values: tabs, selection: $tab) { $0.title }
-                .padding(.horizontal, 20)
-                .padding(.top, 4)
-            // Where the settings are cut off as they scroll under the tabs.
-            Divider().padding(.top, 4)
             ScrollViewReader { scroll in
                 Form {
                     // Where what it was started with is known, the banner above says when something waits.
@@ -159,6 +154,12 @@ struct MachineView: View {
                     scroll.scrollTo(Self.diskRow, anchor: .center)
                     showingDisk = false
                 }
+            }
+            // The tabs float over the settings, which fade as they scroll under them.
+            .floatingBar {
+                SlidingPicker(values: tabs, selection: $tab) { $0.title }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 4)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
