@@ -101,3 +101,9 @@ func paletteQuestionPictures() throws {
     keep.library.page = .machine(long.id)
     try draw("egg-long")
 }
+
+@Test func voiceOverHearsTheWholeAnswerAndNotSoAreYouToNobody() {
+    #expect(PaletteQuestion.spoken(about: nil)
+        == "Shh. It can hear you. Nobody’s here yet. When they are, please don’t tell them.")
+    #expect(PaletteQuestion.spoken(about: debian()).hasSuffix("doing a great job. So are you."))
+}
