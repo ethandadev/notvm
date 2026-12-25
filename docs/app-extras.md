@@ -139,6 +139,8 @@ In the app:
 | ⌘F | Search the sidebar |
 | Return | Start or resume the selected machine |
 | F2 | Rename the machine |
+| Space | Look at the selected machine's screen |
+| ⌘Y | Open or close Quick Look |
 | ⌘R | Start or resume the machine |
 | ⌘. | Shut the machine down |
 | ⌘P | Pause or resume |
@@ -146,6 +148,7 @@ In the app:
 | ⌘S | Take a snapshot |
 | ⌘D | Duplicate |
 | ⌘E | Export as a file |
+| ⇧⌘C | Copy a screenshot |
 | ⇧⌘S | Save a screenshot |
 | ⇧⌘R | Show the machine's disk in Finder |
 | ⇧⌘W | Show the machine's window |

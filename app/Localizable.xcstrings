@@ -1693,6 +1693,9 @@
     "Look Up" : {
 
     },
+    "Look at the selected machine’s screen" : {
+
+    },
     "Look for networks again" : {
 
     },
@@ -2096,6 +2099,9 @@
 
     },
     "Open notvm when you log in" : {
+
+    },
+    "Open or close Quick Look" : {
 
     },
     "Open port %@ in the browser" : {

@@ -60,6 +60,8 @@ enum Cheatsheet {
             Row(keys: ["Command", "F"], what: String(localized: "Search the machines in the sidebar")),
             Row(keys: ["Return"], what: String(localized: "Start or resume the selected machine")),
             Row(keys: ["F2"], what: String(localized: "Rename the selected machine")),
+            Row(keys: ["Space"], what: String(localized: "Look at the selected machine’s screen")),
+            Row(keys: ["Command", "Y"], what: String(localized: "Open or close Quick Look")),
             Row(keys: ["Command", "R"], what: String(localized: "Start or resume the machine")),
             Row(keys: ["Command", "."], what: String(localized: "Shut down the machine")),
             Row(keys: ["Command", "P"], what: String(localized: "Pause or resume the machine")),
