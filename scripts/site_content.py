@@ -245,12 +245,13 @@ PAGES['snapshots-and-suspend'] = dict(
     ul(['The UEFI variables, the TPM state and a hidden machine\u2019s identity are saved and restored with the disk, so an encrypted Windows disk still unlocks.',
         'Nothing is thrown away unasked: <code>restore</code> first keeps what was there as the snapshot <code>before-restore</code>.',
         'A snapshot is of a machine that is shut down. To put a running one away, suspend it. A second disk is not included.',
-        'The app shows a thumbnail of the machine with each snapshot.']) +
+        'The app shows when each snapshot was made, as a list or a timeline.']) +
     '<h2>Copies, forks, templates and export</h2>' + ul([
         '<code>duplicate</code> makes a second machine like a shut-down one, just as quickly.',
         '<code>fork</code> does the same for a suspended machine and takes its memory along, so both carry on from the same moment. A copy that carries the memory has the same identity and network address. <code>--new-identity</code> leaves the memory behind and gives the copy an identity of its own.',
         'Forking a running machine was tried with a Debian 13 guest without a screen: both carried on. Not with a screen, a shared folder or Windows.',
-        'A machine can be kept as a template, run as a throwaway copy that is deleted when it powers off, or exported as one <code>.notvm</code> file to open on another Mac.']) +
+        'A machine can be kept as a template, run as a throwaway copy that is deleted when it powers off, or exported as one <code>.notvm</code> file to open on another Mac.',
+        'An export takes the machine\u2019s hardware identity, its setup screen choices and a second disk that notvm keeps, and says beforehand what it cannot take.']) +
     '<p>Details: <a href="' + GH + '/blob/main/docs/suspend-plan.md" rel="noopener">suspend and resume</a> and <a href="' + GH + '/blob/main/docs/command-line.md#snapshots" rel="noopener">snapshots</a> in the docs.</p>',
     related=['command-line', 'windows-11-arm-on-mac', 'debian-on-mac', 'compare'])
 
