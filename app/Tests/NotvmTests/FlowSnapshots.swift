@@ -45,6 +45,9 @@ func flowPictures() async throws {
     // As wide as the detail column of a window at its narrowest.
     try await draw(MachineView(machine: machine), "page", 560, 900)
     try await draw(OverviewView(), "overview", 640, 400)
+    Notices.shared.post("Command copied", symbol: "doc.on.doc")
+    keep.library.beginWorking("Exporting “Debian”…")
+    try await draw(WorkingNotes().environment(\.stillFrame, true), "notices", 420, 140)
     try await draw(VStack(alignment: .leading, spacing: 12) {
         IntelWarning(get: {})
         WarningLabel(text: "Could not reach the server.", failed: true).font(.caption)
