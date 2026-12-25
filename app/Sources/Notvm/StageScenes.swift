@@ -164,6 +164,8 @@ struct SleepLight: View {
     @Environment(\.welcomeLive) private var live
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stillFrame) private var stillFrame
+    /// Optional, so that a laptop drawn outside the welcome can do without one.
+    @Environment(Pointer.self) private var pointer: Pointer?
 
     var body: some View {
         let light = Capsule()
@@ -171,10 +173,11 @@ struct SleepLight: View {
             .frame(width: width, height: 2)
             .shadow(color: Color(red: 80 / 255, green: 170 / 255, blue: 1), radius: 6)
             .shadow(color: .white.opacity(0.9), radius: 2)
-        if reduceMotion || stillFrame || !live {
+        if reduceMotion || stillFrame || !live || pointer?.idle == true {
             light.opacity(reduceMotion ? 0.7 : 1)
         } else {
-            // Only while it is asleep on this step and the window can be seen: the one repeating animation there is.
+            // Only while it is asleep on this step, the window can be seen and something was touched a moment ago:
+            // the one repeating animation there is.
             PhaseAnimator([1.0, 0.25]) { level in
                 light.opacity(level)
             } animation: { _ in .easeInOut(duration: 1.5) }

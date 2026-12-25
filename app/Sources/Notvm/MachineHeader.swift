@@ -127,7 +127,6 @@ struct MachineHeader: View {
                     Text("·").accessibilityHidden(true)
                     Image(systemName: "record.circle.fill")
                         .foregroundStyle(.red)
-                        .symbolEffect(.pulse, isActive: !still)
                         .accessibilityHidden(true)
                     Text("Recording \(recording.since, style: .timer)").monospacedDigit()
                     Button("Stop") { library.stopRecording(of: machine.id) }
