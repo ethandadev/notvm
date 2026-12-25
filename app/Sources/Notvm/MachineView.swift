@@ -227,13 +227,15 @@ struct MachineView: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(machine.disk, forType: .string)
                         copiedPath = true
+                        // The tick is all that shows it, which is not heard.
+                        AccessibilityNotification.Announcement(String(localized: "Copied")).post()
                     } label: {
                         Image(systemName: copiedPath ? "checkmark" : "doc.on.doc").frame(width: 18)
                             .contentTransition(.symbolEffect(.replace))
                     }
                     .buttonStyle(.borderless)
                     .help("Copy the disk’s path")
-                    .accessibilityLabel("Copy the disk’s path")
+                    .accessibilityLabel(copiedPath ? "Copied" : "Copy the disk’s path")
                     .task(id: copiedPath) {
                         guard copiedPath else { return }
                         try? await Task.sleep(for: .seconds(1.5))
@@ -616,6 +618,7 @@ struct MachineView: View {
                 Button("Copy All", systemImage: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
+                    Notices.shared.post(String(localized: "Messages copied"), symbol: "doc.on.doc")
                 }
                 .disabled(text.isEmpty)
                 Button("Save Log As…", systemImage: "square.and.arrow.down") { saveLog() }
@@ -718,6 +721,7 @@ struct MachineView: View {
             Button("Copy Command") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(machine.names.renameGraphics, forType: .string)
+                Notices.shared.post(String(localized: "Command copied"), symbol: "doc.on.doc")
             }
         }
         Text("In the machine, open a terminal, press Command+V and Return, then restart it.")

@@ -731,6 +731,9 @@
     "Command Palette…" : {
 
     },
+    "Command copied" : {
+
+    },
     "Command key acts as Control" : {
 
     },
@@ -1532,6 +1535,9 @@
         }
       }
     },
+    "It shows Linux and Windows 11 machines that take themselves for laptops, with snapshots, suspending, immersive mode and the command palette. It says that notvm is slower than Apple’s framework on purpose, is written in Rust, is free and open source, and ends with how to install it." : {
+
+    },
     "It starts at a command line. Add a desktop later if you want one." : {
 
     },
@@ -1887,6 +1893,9 @@
 
     },
     "Messages about the machine appear here; its screen is in its own window." : {
+
+    },
+    "Messages copied" : {
 
     },
     "Microphone (the machine can hear you)" : {

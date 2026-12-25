@@ -150,8 +150,9 @@ private func silence(seconds: Int = 30) throws -> URL {
         try await eventually { !players(in: hosting).isEmpty }
         let shown = try #require(players(in: hosting).first, "the film did not start by itself")
         let player = try #require(shown.player)
-        // Under Reduce Motion it waits on its first frame instead.
-        let playing = FilmScreening.playsByItself(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        // Under Reduce Motion, or with VoiceOver on, it waits on its first frame instead.
+        let playing = FilmScreening.playsByItself(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                                  voiceOver: NSWorkspace.shared.isVoiceOverEnabled)
         try await eventually { (player.rate == 1) == playing }
         #expect((player.rate == 1) == playing)
 
@@ -263,7 +264,9 @@ private func silence(seconds: Int = 30) throws -> URL {
     screening.stop()
 }
 
-@Test func reduceMotionKeepsTheFilmFromStartingByItself() {
-    #expect(FilmScreening.playsByItself(reduceMotion: false))
-    #expect(!FilmScreening.playsByItself(reduceMotion: true))
+@Test func reduceMotionAndVoiceOverKeepTheFilmFromStartingByItself() {
+    #expect(FilmScreening.playsByItself(reduceMotion: false, voiceOver: false))
+    #expect(!FilmScreening.playsByItself(reduceMotion: true, voiceOver: false))
+    #expect(!FilmScreening.playsByItself(reduceMotion: false, voiceOver: true))
+    #expect(!FilmScreening.playsByItself(reduceMotion: true, voiceOver: true))
 }

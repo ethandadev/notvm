@@ -1736,15 +1736,16 @@ final class Library {
     }
 
     /// Put the command on the clipboard, with what it needs to work when pasted into a terminal.
-    func copyCommandLine(_ machine: Machine) {
+    func copyCommandLine(_ machine: Machine, to pasteboard: NSPasteboard = .general) {
         do {
             try writeIdentity(of: machine)
         } catch {
             problem = String(localized: "Cannot write the machine’s hardware names: \(error.localizedDescription)")
             return
         }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(commandLine(machine), forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(commandLine(machine), forType: .string)
+        Notices.shared.post(String(localized: "Command copied"), symbol: "doc.on.doc")
     }
 
     private static func environment(for machine: Machine) -> [String: String] {

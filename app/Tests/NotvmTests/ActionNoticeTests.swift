@@ -99,3 +99,15 @@ private func said(_ text: String) -> Bool { Notices.shared.items.contains { $0.t
         #expect(Notices.shared.items.filter { $0.text == text }.count == 2)
     }
 }
+
+@MainActor @Test func copyingTheCommandLineSaysSo() throws {
+    let keep = try Keep("command")
+    let machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img", in: keep.disks).path)
+    try keep.add(machine)
+    let clipboard = NSPasteboard.withUniqueName()
+    defer { clipboard.releaseGlobally() }
+    keep.library.copyCommandLine(machine, to: clipboard)
+    #expect(keep.library.problem == nil)
+    #expect(clipboard.string(forType: .string) == keep.library.commandLine(machine))
+    #expect(Notices.shared.items.contains { $0.text == "Command copied" })
+}

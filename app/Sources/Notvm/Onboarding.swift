@@ -656,7 +656,10 @@ struct OnboardingView: View {
     private func arrive() {
         pointer.touched()
         // By itself only the first time: later openings offer it.
-        if opensFilm, !onboarded, step == .hello, !stillFrame, !presetWatching { watchFilm(playing: FilmScreening.playsByItself(reduceMotion: reduceMotion)) }
+        if opensFilm, !onboarded, step == .hello, !stillFrame, !presetWatching {
+            watchFilm(playing: FilmScreening.playsByItself(reduceMotion: reduceMotion,
+                                                           voiceOver: NSWorkspace.shared.isVoiceOverEnabled))
+        }
         guard step == .hello, entering, !stillFrame else { return }
         if reduceMotion {
             withAnimation(.easeOut(duration: 0.2)) {

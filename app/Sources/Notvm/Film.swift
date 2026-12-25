@@ -14,9 +14,9 @@ final class FilmScreening {
 
     private(set) var player: AVPlayer?
 
-    /// Whether the welcome starts the film by itself: it does, with its sound, unless Reduce Motion is on, when it
-    /// waits on its first frame for a press of Play.
-    nonisolated static func playsByItself(reduceMotion: Bool) -> Bool { !reduceMotion }
+    /// Whether the welcome starts the film by itself: it does, with its sound, unless Reduce Motion is on, or
+    /// VoiceOver, which the sound would talk over. Then it waits on its first frame for a press of Play.
+    nonisolated static func playsByItself(reduceMotion: Bool, voiceOver: Bool) -> Bool { !reduceMotion && !voiceOver }
 
     /// Plays `url` from its beginning, with its sound; or, with `playing` false, holds it on its first frame, for the
     /// player's own Play button to start.
@@ -89,6 +89,11 @@ struct FilmScreen: View {
         .onDisappear { AccessibilityNotification.ScreenChanged().post() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("The notvm film")
+        .accessibilityValue("""
+            It shows Linux and Windows 11 machines that take themselves for laptops, with snapshots, suspending, \
+            immersive mode and the command palette. It says that notvm is slower than Apple’s framework on purpose, \
+            is written in Rust, is free and open source, and ends with how to install it.
+            """)
         .accessibilityAddTraits(.isModal)
     }
 }
