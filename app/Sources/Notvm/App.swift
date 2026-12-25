@@ -891,24 +891,27 @@ struct WorkingNotes: View {
     private let notices = Notices.shared
 
     var body: some View {
-        VStack(spacing: 8) {
-            ForEach(notices.items) { notice in
-                NoticeRow(notice: notice)
-                    .transition(.moving(.rise, still: still))
-                    .onAppear { AccessibilityNotification.Announcement(notice.spoken).post() }
-            }
-
-            let saving = library.suspendingAllAt.map { [String(localized: "Suspending “\($0)”…")] } ?? []
-            ForEach(Self.keyed(library.working + saving), id: \.self) { note in
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text(note.message).lineLimit(1).truncationMode(.middle)
+        // Closer than the stack spaces them, so that the capsules do not run into one another.
+        GlassEffectContainer(spacing: 4) {
+            VStack(spacing: 8) {
+                ForEach(notices.items) { notice in
+                    NoticeRow(notice: notice)
+                        .transition(.moving(.rise, still: still))
+                        .onAppear { AccessibilityNotification.Announcement(notice.spoken).post() }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .floatingGlass(Capsule(style: .circular))
-                .accessibilityElement(children: .combine)
-                .transition(.moving(.rise, still: still))
+
+                let saving = library.suspendingAllAt.map { [String(localized: "Suspending “\($0)”…")] } ?? []
+                ForEach(Self.keyed(library.working + saving), id: \.self) { note in
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(note.message).lineLimit(1).truncationMode(.middle)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .floatingGlass(Capsule(style: .circular))
+                    .accessibilityElement(children: .combine)
+                    .transition(.moving(.rise, still: still))
+                }
             }
         }
         .padding(.horizontal, 40)
