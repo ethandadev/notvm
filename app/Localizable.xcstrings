@@ -431,6 +431,9 @@
     "About notvm" : {
 
     },
+    "Actions for %@" : {
+
+    },
     "Add" : {
 
     },
@@ -1907,10 +1910,25 @@
     "Motherboard" : {
 
     },
+    "Move Down" : {
+
+    },
+    "Move Up" : {
+
+    },
+    "Move the machine down in the list" : {
+
+    },
+    "Move the machine up in the list" : {
+
+    },
     "My own image" : {
 
     },
     "Name" : {
+
+    },
+    "Name of %@" : {
 
     },
     "Network" : {
@@ -2517,6 +2535,9 @@
 
     },
     "Restore Last Snapshot…" : {
+
+    },
+    "Restore or delete this snapshot" : {
 
     },
     "Restore…" : {

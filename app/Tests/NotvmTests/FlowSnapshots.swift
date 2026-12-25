@@ -49,3 +49,28 @@ func flowPictures() async throws {
         WarningLabel(text: "Could not reach the server.", failed: true).font(.caption)
     }.padding(), "warning", 420, 140)
 }
+
+/// The timeline's Actions menus, under cards with and without a date.
+@MainActor
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NOTVM_FLOW_SNAPSHOTS"]?.isEmpty == false))
+func flowTimelinePictures() async throws {
+    let out = URL(fileURLWithPath: ProcessInfo.processInfo.environment["NOTVM_FLOW_SNAPSHOTS"]!)
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    let view = SnapshotTimeline(names: ["before-upgrade", "2026-01-02-maple"],
+                                dates: ["2026-01-02-maple": .now.addingTimeInterval(-7200)], pictures: [:],
+                                restored: nil, locked: false, restore: { _ in }, delete: { _ in })
+    for (appearance, mode) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+        let host = NSHostingView(rootView: view.padding().frame(width: 320, height: 160, alignment: .topLeading)
+            .background(Color(nsColor: .windowBackgroundColor)))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 160), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance)
+        window.contentView = host
+        try await Task.sleep(for: .milliseconds(600))
+        host.layoutSubtreeIfNeeded()
+        let picture = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: picture)
+        try #require(picture.representation(using: .png, properties: [:]))
+            .write(to: out.appendingPathComponent("timeline-\(mode).png"))
+    }
+}

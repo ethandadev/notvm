@@ -459,6 +459,7 @@ struct MachineRow: View {
                         TextField("Name", text: $draft)
                             .textFieldStyle(.plain)
                             .focused($typing)
+                            .accessibilityLabel("Name of \(machine.name)")
                             .onSubmit(finish)
                             .onExitCommand { sidebar.renaming = nil }
                             .onChange(of: typing) { _, now in if !now && renaming { finish() } }
@@ -494,7 +495,8 @@ struct MachineRow: View {
                 EmptyView()
             }
         }
-        .accessibilityElement(children: .combine)
+        // Not combined while the name is typed, which would hide the field.
+        .accessibilityElement(children: renaming ? .contain : .combine)
         .help("\(machine.name), \(machine.system.rawValue) · \(state.title)")
         // Double-clicking a running machine brings its window forward; a single click only selects, as before.
         .simultaneousGesture(TapGesture(count: 2).onEnded {
@@ -956,6 +958,15 @@ struct MachineMenu: View {
             .help(machine.pinned == true ? "Stop listing the machine first" : "List the machine first, here, in All Machines and in the menu bar")
         Button("Rename") { SidebarState.shared.renaming = machine.id }
             .help("Change the machine’s name here in the list")
+        // As dragging does, for the keyboard and VoiceOver. Not in a list that is cut short by a search.
+        if machine.pinned != true && LibraryFilter.words(library.machineQuery).isEmpty {
+            Button("Move Up") { library.move(machine.id, by: -1) }
+                .help("Move the machine up in the list")
+                .disabled(!library.canMove(machine.id, by: -1))
+            Button("Move Down") { library.move(machine.id, by: 1) }
+                .help("Move the machine down in the list")
+                .disabled(!library.canMove(machine.id, by: 1))
+        }
         // A template is duplicated by making a machine from it, which is offered above.
         if machine.template != true {
             Button("Duplicate") {

@@ -98,11 +98,20 @@ struct SnapshotTimeline: View {
                 Text(SnapshotOrder.relative(date)).font(.caption2).foregroundStyle(.secondary)
                     .help(SnapshotOrder.absolute(date))
             }
+            // What a right click offers, for the keyboard and VoiceOver too.
+            Menu("Actions for \(title)", systemImage: "ellipsis.circle") { actions(name) }
+                .labelStyle(.iconOnly)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Restore or delete this snapshot")
         }
-        .contextMenu {
-            Button("Restore…") { restore(name) }.disabled(locked)
-            Button("Delete…", role: .destructive) { delete(name) }.disabled(locked)
-        }
+        .contextMenu { actions(name) }
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private func actions(_ name: String) -> some View {
+        Button("Restore…") { restore(name) }.disabled(locked)
+        Button("Delete…", role: .destructive) { delete(name) }.disabled(locked)
     }
 }

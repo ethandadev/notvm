@@ -40,3 +40,25 @@ import Testing
     library.moveUnpinned(IndexSet(integer: 1), to: 3)
     #expect(library.unpinnedMachines.map(\.name) == ["d", "c", "a"])
 }
+
+@MainActor @Test func moveUpAndDownStopAtTheEndsOfTheUnpinnedList() throws {
+    let keep = try Keep("move")
+    var machines = ["a", "b", "c", "d"].map { Machine(name: $0, system: .linux, disk: "\($0).img") }
+    machines[1].pinned = true
+    for machine in machines { try keep.add(machine) }
+    let library = keep.library
+    let (a, b, c, d) = (machines[0].id, machines[1].id, machines[2].id, machines[3].id)
+
+    #expect(!library.canMove(a, by: -1) && library.canMove(a, by: 1))
+    #expect(library.canMove(d, by: -1) && !library.canMove(d, by: 1))
+    // A pinned one is listed apart, and is not moved.
+    #expect(!library.canMove(b, by: -1) && !library.canMove(b, by: 1))
+
+    library.move(a, by: 1)
+    #expect(library.unpinnedMachines.map(\.id) == [c, a, d])
+    library.move(d, by: -1)
+    #expect(library.unpinnedMachines.map(\.id) == [c, d, a])
+    library.move(c, by: -1)
+    #expect(library.unpinnedMachines.map(\.id) == [c, d, a])
+    #expect(library.machines.contains { $0.id == b })
+}

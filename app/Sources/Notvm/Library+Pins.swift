@@ -27,4 +27,18 @@ extension Library {
         let target = to < places.count ? places[to] : places[places.count - 1] + 1
         move(IndexSet(from.map { places[$0] }), to: target)
     }
+
+    /// Whether an unpinned machine has another to change places with: `step` is -1 for up and 1 for down.
+    func canMove(_ id: UUID, by step: Int) -> Bool {
+        let others = unpinnedMachines.map(\.id)
+        guard let place = others.firstIndex(of: id) else { return false }
+        return others.indices.contains(place + step)
+    }
+
+    /// Move an unpinned machine one place in the sidebar, as dragging it does.
+    func move(_ id: UUID, by step: Int) {
+        guard canMove(id, by: step), let place = unpinnedMachines.firstIndex(where: { $0.id == id }) else { return }
+        // A place to move to is counted with the machine still in its old one, so one down is two along.
+        moveUnpinned(IndexSet(integer: place), to: step < 0 ? place - 1 : place + 2)
+    }
 }
