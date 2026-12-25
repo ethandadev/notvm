@@ -28,23 +28,26 @@ enum PaletteQuestion {
     /// What `machine` takes itself for, said so that it is true of it.
     static func belief(of machine: Machine) -> String {
         // A name without end would push the end of the sentence out of sight.
-        let name = machine.name.count > 48 ? machine.name.prefix(24) + "…" + machine.name.suffix(16) : machine.name[...]
+        let whole = machine.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = whole.count <= 48 ? whole
+            : whole.prefix(24).trimmingCharacters(in: .whitespaces) + "…"
+                + whole.suffix(16).trimmingCharacters(in: .whitespaces)
         // macOS runs on Apple's framework, which passes it off as no other maker's laptop.
         if machine.system == .macos {
-            return String(localized: "“\(String(name))” thinks it’s a Mac, and on a Mac it’s doing a great job.")
+            return String(localized: "“\(name)” thinks it’s a Mac, and on a Mac it’s doing a great job.")
         }
         // A file of the person's own names the hardware, and it is not read for this.
         if machine.advanced.profile != nil {
-            return String(localized: "“\(String(name))” thinks it’s a real laptop, and it’s doing a great job.")
+            return String(localized: "“\(name)” thinks it’s a real laptop, and it’s doing a great job.")
         }
         // As the guest is told: the name typed for it, its model's, or notvm's own.
         let laptop = Identity.clean(machine.identity?.product) ?? Model.named(machine.identity?.model)?.id
             ?? "ThinkPad X1 Carbon"
         // "An ASUS" and "an HP", by how they are said.
         if laptop.hasPrefix("HP ") || "AEIO".contains(laptop.prefix(1)) {
-            return String(localized: "“\(String(name))” thinks it’s an \(laptop), and it’s doing a great job.")
+            return String(localized: "“\(name)” thinks it’s an \(laptop), and it’s doing a great job.")
         }
-        return String(localized: "“\(String(name))” thinks it’s a \(laptop), and it’s doing a great job.")
+        return String(localized: "“\(name)” thinks it’s a \(laptop), and it’s doing a great job.")
     }
 }
 
@@ -89,16 +92,16 @@ struct PaletteScene: View {
     /// Asleep with its light on, and its lid dipping once. Nothing of it moves after that.
     private func laptop(_ system: Machine.System) -> some View {
         KeyframeAnimator(initialValue: 108.0, trigger: arrived && !still) { opening in
-            Laptop(pose: LaptopPose(opening: opening, width: 118, x: 90, y: 40),
+            Laptop(pose: LaptopPose(opening: opening, width: 104, x: 90, y: 35),
                    screen: GuestScreen(system: system, mode: .desktop), lean: 0, sleeping: true, label: "",
-                   stage: CGSize(width: 180, height: 92))
+                   stage: CGSize(width: 180, height: 94))
         } keyframes: { _ in
             LinearKeyframe(108, duration: 0.45)
             CubicKeyframe(86, duration: 0.22)
             CubicKeyframe(111, duration: 0.28)
             CubicKeyframe(108, duration: 0.2)
         }
-        .frame(width: 180, height: 92)
+        .frame(width: 180, height: 94)
         // The welcome's light breathes and its laptop follows the pointer; this one does neither.
         .environment(\.stillFrame, true)
         .environment(Pointer())
