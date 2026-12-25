@@ -66,6 +66,11 @@ enum Announcements {
         spoken.insert("\(machine.uuidString) \(kind)").inserted
     }
 
+    /// Speak of it again the next time: what was dismissed has come back as news.
+    @MainActor static func forget(_ kind: String, of machine: UUID) {
+        spoken.remove("\(machine.uuidString) \(kind)")
+    }
+
     /// Say all of it at once: one announcement after another would cut the first short.
     @MainActor static func say(_ sentences: [String]) {
         guard !sentences.isEmpty else { return }

@@ -53,3 +53,11 @@ private func standing(_ state: MachineState, activity: String? = nil, suspending
     #expect(!Announcements.firstTime("waiting", of: one))
     #expect(Announcements.firstTime("waiting", of: two) && Announcements.firstTime("failure", of: one))
 }
+
+@MainActor @Test func aDismissedFailureIsNewsWhenItComesBack() {
+    let machine = UUID()
+    #expect(Announcements.firstTime("failure", of: machine))
+    #expect(!Announcements.firstTime("failure", of: machine))
+    Announcements.forget("failure", of: machine)
+    #expect(Announcements.firstTime("failure", of: machine))
+}

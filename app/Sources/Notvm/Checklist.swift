@@ -308,6 +308,7 @@ struct HealthStrip: View {
                 // Not remembered as dismissed: the next failure is news again.
                 banner("exclamationmark.triangle", .orange, Self.failureWords(failure)) {
                     library.scheduledFailures[machine.id] = nil
+                    Announcements.forget("failure", of: machine.id)
                 }
             }
         }
