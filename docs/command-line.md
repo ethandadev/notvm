@@ -822,8 +822,8 @@ with a hardware cursor. The video keeps the size the screen had at the start (at
 size is scaled into it. An existing file is never written over. While it records, the video is in
 `<file>.<number>.part.mp4`; it gets its name when it is stopped, its time is up or the machine ends. If notvm is
 killed, that part file is left and cannot be played. Tried on a Debian 13 guest with a 2D `--gpu` screen, the guest
-changing its resolution and shutting down while it recorded; not with 3D. The sound has been tried only with made-up
-samples in the tests (AVFoundation reads back one sound and one video track of the same length), not with a guest.
+changing its resolution and shutting down while it recorded; not with 3D. The sound was tried with a
+guest playing a quiet 440 Hz tone: 8 seconds of both tracks, with the tone in the sound track.
 
 ## Game controllers
 
