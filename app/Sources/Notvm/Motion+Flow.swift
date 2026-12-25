@@ -15,6 +15,9 @@ extension Animation {
     static let fade = Animation.easeOut(duration: 0.2)
     /// A picture changing its light or colour, unhurried.
     static let settle = Animation.smooth(duration: 0.6)
+
+    /// The curve for anything that changes place or size, or nil where motion is to be reduced.
+    static func moves(_ curve: Animation = .flow, still: Bool) -> Animation? { still ? nil : curve }
 }
 
 extension AnyTransition {
