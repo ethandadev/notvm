@@ -506,7 +506,7 @@ else
 fi
 
 # ------------------------------------------------------------------------------------- PCI Express capabilities
-# NVMe and xHCI controllers are PCI Express devices: lspci -vv shows an Express capability with a link speed.
+# NVMe and xHCI controllers are PCI Express devices: lspci -vv shows an Express capability.
 if have lspci; then
   vv=$($SUDO lspci -vv 2>/dev/null)
   noexp=$(printf '%s\n' "$vv" | awk '/^[0-9a-f]+:[0-9a-f.]+ /{ if (dev != "" && want && !ex) print dev; dev=$0; want=($0 ~ /Non-Volatile|USB controller|Network controller|VGA|Audio/); ex=0 } /Capabilities: \[[0-9a-f]+\] Express/{ex=1} END{ if (dev != "" && want && !ex) print dev }' | cut -c1-70)
