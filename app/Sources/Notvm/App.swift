@@ -889,6 +889,7 @@ struct WorkingNotes: View {
     @Environment(Library.self) private var library
     @Environment(\.accessibilityReduceMotion) private var still
     private let notices = Notices.shared
+    @Namespace private var glass
 
     var body: some View {
         // Closer than the stack spaces them, so that the capsules do not run into one another.
@@ -896,7 +897,9 @@ struct WorkingNotes: View {
             VStack(spacing: 8) {
                 ForEach(notices.items) { notice in
                     NoticeRow(notice: notice)
-                        .transition(.moving(.rise, still: still))
+                        .glassEffectID(notice.id, in: glass)
+                        .glassEffectTransition(still ? .identity : .materialize)
+                        .transition(.moving(.opacity, still: still))
                         .onAppear { AccessibilityNotification.Announcement(notice.spoken).post() }
                 }
 
