@@ -1,0 +1,21 @@
+import SwiftUI
+
+/// How things move in the app. One spring everywhere, so that the whole of it feels like one object, and nothing at
+/// all where the Mac is asked to reduce motion.
+extension Animation {
+    /// What follows a click: quick off the mark, settling softly.
+    static let flow = Animation.spring(duration: 0.45, bounce: 0.16)
+    /// What follows the pointer, which has to keep up with it.
+    static let follow = Animation.spring(duration: 0.3, bounce: 0.1)
+    /// A whole object moving to a new place on the stage: slower than `flow`, because it is larger and further.
+    static let travel = Animation.spring(duration: 0.8, bounce: 0.12)
+    /// Words coming up into place: fast at first, with a long, soft landing.
+    static let rise = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 1.1)
+}
+
+extension AnyTransition {
+    /// One page or section giving way to another.
+    static var rise: AnyTransition {
+        .asymmetric(insertion: .opacity.combined(with: .offset(y: 14)), removal: .opacity)
+    }
+}
