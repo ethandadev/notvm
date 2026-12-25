@@ -82,6 +82,8 @@ struct LargePreview: View {
     var posed: (picture: NSImage?, seen: Date?)?
     @State private var live: LiveFrame?
     @FocusState private var focused: Bool
+    /// Whether one of the preview's buttons has the keyboard, rather than the preview itself.
+    @FocusState private var onButton: Bool
 
     var body: some View {
         if let machine = library.machines.first(where: { $0.id == preview.machine }) {
@@ -138,6 +140,8 @@ struct LargePreview: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            // True when anything inside has the focus.
+            .focused($onButton)
             .padding(16)
             .frame(maxWidth: 920, maxHeight: 680)
             .background(Color(nsColor: .windowBackgroundColor).opacity(0.85), in: .rect(cornerRadius: 20))
@@ -149,7 +153,8 @@ struct LargePreview: View {
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
-        .onKeyPress(.space) { close() }
+        // Space is left to a button inside that has the keyboard.
+        .onKeyPress(.space) { onButton ? .ignored : close() }
         .onKeyPress(.escape) { close() }
         .onKeyPress(.leftArrow) { move(-1) }
         .onKeyPress(.upArrow) { move(-1) }

@@ -209,6 +209,8 @@ private struct OverviewCard: View {
     let order: [UUID]
     /// What the machine's disk takes on the Mac, once known.
     @State private var used: Int64?
+    /// Whether one of the card's buttons has the keyboard, rather than the card itself.
+    @FocusState private var onButton: Bool
 
     private var running: Bool { library.running.contains(machine.id) }
     private var template: Bool { machine.template == true }
@@ -257,6 +259,8 @@ private struct OverviewCard: View {
                 TagChips(tags: tags)
             }
         }
+        // True when anything inside has the focus.
+        .focused($onButton)
         .padding(12)
         .glassEffect(.regular, in: .rect(cornerRadius: 16))
         // One card to move through, named for the machine and what it is doing, with its buttons inside.
@@ -264,11 +268,14 @@ private struct OverviewCard: View {
         .accessibilityLabel("\(machine.name), \(state.title)")
         // Reached by the keyboard as one thing: Return opens its page, Space looks at its screen.
         .focusable()
+        // Left to a button inside that has the keyboard.
         .onKeyPress(.return) {
+            guard !onButton else { return .ignored }
             library.page = .machine(machine.id)
             return .handled
         }
         .onKeyPress(.space) {
+            guard !onButton else { return .ignored }
             library.preview(machine.id, among: order)
             return .handled
         }
