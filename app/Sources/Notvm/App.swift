@@ -317,7 +317,8 @@ struct MachineCommands: Commands {
             }
         }
         .keyboardShortcut("y")
-        .disabled(selected == nil)
+        // Also with a card's preview up over All Machines, where nothing is selected, to close it.
+        .disabled(selected == nil && library.previewing == nil)
         Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
             .keyboardShortcut("p")
             .disabled(!running || !controls)

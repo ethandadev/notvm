@@ -97,7 +97,7 @@ struct FloatingView: View {
     /// A screen, and the pointer over it, for a picture of the app.
     var posed: NSImage?
     var posedHover = false
-    @State private var live: NSImage?
+    @State private var live: LiveFrame?
     @State private var hovering = false
     @FocusState private var focused: Bool
 
@@ -115,7 +115,7 @@ struct FloatingView: View {
         let paused = library.statuses[machine.id]?.paused == true
         let state = running ? (paused ? MachineState.paused : .running).title
             : (library.isSuspended(machine) ? MachineState.suspended : .off).title
-        let picture = posed ?? live ?? library.pictures[machine.id]
+        let picture = posed ?? live?.picture(of: machine.id) ?? library.pictures[machine.id]
         return VStack(spacing: 0) {
             // In the title bar's place, which is what the window is dragged by.
             HStack(spacing: 6) {
@@ -169,16 +169,18 @@ struct FloatingView: View {
         .opacity(shown ? 1 : 0.011)
     }
 
-    /// One picture a second while the window can be seen, fewer when the Mac is hot or saving power, none while paused.
+    /// One picture a second while the window can be seen, fewer when the Mac is hot or saving power, and once is enough
+    /// of one that is paused.
     private func watch(_ machine: Machine, running: Bool, paused: Bool) async {
-        guard running, !paused, posed == nil, !library.stillLife else { return }
+        guard running, posed == nil, !library.stillLife else { return }
         let file = Library.floatingFile(of: machine.id)
         defer { try? FileManager.default.removeItem(at: file) }
         while !Task.isCancelled {
             if FloatingPanel.isSeen,
                await library.control(machine.disk, "screenshot 480 \(file.path)", 1500) == "ok", !Task.isCancelled,
                let data = try? Data(contentsOf: file), let picture = NSImage(data: data) {
-                live = picture
+                live = LiveFrame(machine: machine.id, picture: picture)
+                if paused { return }
             }
             let pressed = CorePressure.isUnderPressure(thermal: ProcessInfo.processInfo.thermalState,
                                                        lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)

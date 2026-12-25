@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 
@@ -35,4 +36,12 @@ import Testing
     library.preview(machines[1].id, among: order)
     #expect(!library.showingPalette)
     #expect(library.previewing?.order == order)
+}
+
+@Test func aPictureTakenOfOneMachineIsNotShownForAnother() {
+    let (first, second) = (UUID(), UUID())
+    let picture = NSImage(size: NSSize(width: 4, height: 4))
+    let frame = LiveFrame(machine: first, picture: picture)
+    #expect(frame.picture(of: first) === picture)
+    #expect(frame.picture(of: second) == nil)
 }

@@ -17,6 +17,15 @@ struct Preview: Equatable {
     }
 }
 
+/// A picture just taken of a running machine's screen, and whose it is: the views that show one go on to another
+/// machine without starting over, and must not show one machine's screen under another's name.
+struct LiveFrame {
+    let machine: UUID
+    let picture: NSImage
+
+    func picture(of id: UUID) -> NSImage? { machine == id ? picture : nil }
+}
+
 extension Library {
     /// Open the large preview of a machine. The arrows go through `order`, or else through the machines with the
     /// pinned ones first, as the sidebar lists them.
@@ -57,7 +66,7 @@ struct LargePreview: View {
     let preview: Preview
     /// A screen and when it was seen, for a picture of the app.
     var posed: (picture: NSImage?, seen: Date?)?
-    @State private var live: (id: UUID, picture: NSImage)?
+    @State private var live: LiveFrame?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -72,7 +81,8 @@ struct LargePreview: View {
     private func look(at machine: Machine) -> some View {
         let running = library.running.contains(machine.id)
         let paused = library.statuses[machine.id]?.paused == true
-        let fresh = live?.id == machine.id ? live?.picture : nil
+        // Of one that is off, the picture that is kept, which is the one the date is of.
+        let fresh = running ? live?.picture(of: machine.id) : nil
         let picture = posed.map(\.picture) ?? fresh ?? library.pictures[machine.id]
         let seen = posed.map(\.seen) ?? library.pictureDate(of: machine.id)
         let state: String = running ? (paused ? MachineState.paused : .running).title
@@ -186,7 +196,7 @@ struct LargePreview: View {
             if NSApp?.occlusionState.contains(.visible) != false,
                await library.control(machine.disk, "screenshot 0 \(file.path)", 2000) == "ok", !Task.isCancelled,
                let data = try? Data(contentsOf: file), let picture = NSImage(data: data) {
-                live = (machine.id, picture)
+                live = LiveFrame(machine: machine.id, picture: picture)
                 if paused { return }
             }
             try? await Task.sleep(for: .seconds(CorePressure.isUnderPressure(thermal: ProcessInfo.processInfo.thermalState,
