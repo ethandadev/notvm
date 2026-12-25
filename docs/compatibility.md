@@ -1,4 +1,27 @@
-# Apps and games in a Linux guest
+# What works: systems, apps and games
+
+## Systems
+
+Tried in December 2026 on an M3 Max with notvm 0.8.0 to the code of 1.0.0. Only ARM (arm64) systems run.
+
+| System | Result | How far it was tried |
+|---|---|---|
+| Debian 13 | **works** | installed with its network installer; the system most of the testing is done on: apps, games, 3D, snapshots, suspend |
+| Arch Linux ARM | **works** | used with a KDE Plasma desktop and 3D, from a disk made by this project's scripts; the Archboot installer the app offers was not tried through to the end |
+| OpenBSD 8.0 | **works** | installed with its installer, network and disk; text only, no desktop tried |
+| Windows 11 ARM | **works, with limits** | on a machine made by 0.9.0: installed with TPM and Secure Boot, runs to the desktop. No 3D, and little else tried. On a machine made by 1.0.0: the installer starts and sees its disk, nothing further tried |
+| Ubuntu 26.04 | **boots** | the official cloud image: network, disk, restart and power button. Not its installer or a desktop |
+| Fedora 45 | **boots** | the official cloud image, the same checks. Not its installer or a desktop |
+| FreeBSD 15.2 | **boots** | the official VM image, the same checks; its installer starts. Not installed, no desktop |
+| NixOS 26.11 | **boots** | its installer, to a shell with network and disk. Not installed |
+| Alpine Linux | **boots** | its kernel, to a shell. Not installed |
+| macOS | **not proven** | the app can fetch it and start its installation on Apple's Virtualization framework, but no installation has been finished in a test |
+| Windows or Linux for Intel PCs | **doesn't run** | single x86-64 programs can run inside an ARM Linux: [x86 programs](x86-programs.md) |
+
+A system that isn't listed was not tried. An ARM Linux that starts from UEFI, as most do, has a good chance. The exact
+checks are in [Systems tried](command-line.md#systems-tried).
+
+## Apps and games in a Linux guest
 
 **Versions.** The first apps (18 December 2026) were run with notvm 0.8.0 and with the 0.9.0 checkout, before the release.
 The games, Godot, Wine and Blender (19 December) and the Zink runs (20 December) were run with builds of the checkout
@@ -15,7 +38,7 @@ Most runs used 2 vCPUs and 4 GiB (`--cpus 2 --mem 4096`). The first few used 4 v
 background. Every run was short, and no benchmark was repeated, so a figure here is a rough single timing, not a
 benchmark. [benchmarks.md](benchmarks.md) has the careful numbers.
 
-## Results
+### Results
 
 "Mode" is the lab script's option (`scripts/lab-vm.sh start --vulkan` gives the 2D adapter, virgl OpenGL and Venus
 Vulkan). **Works**: did what was asked. **Issue**: worked, with the problem described. **Broken**: did not work.
