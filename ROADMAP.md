@@ -272,6 +272,12 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
   runs on the Mac's own cores. Good first goals: a small x86-64 Linux to a login prompt, then an older desktop system. With
   a translator of our own, written from scratch like the rest of notvm, not an existing one. (x86 programs inside an ARM Linux guest already work:
   [docs/x86-programs.md](docs/x86-programs.md))
+- [ ] Our own Vulkan, written from scratch for notvm on Metal, with DirectX and OpenGL on top of it instead of a driver for
+  each: DXVK and VKD3D-Proton turn DirectX into Vulkan, and Zink does the same for OpenGL. In this order:
+  1. the Mac's half, which Linux's existing Venus driver can talk to, measured against today's KosmicKrisp before going on
+  2. what Metal lacks and games need, geometry shaders first
+  3. our own driver inside Linux, if the measurements say it would gain something
+  4. Windows, the hardest part: a display driver for ARM, which needs Microsoft's signature to install normally
 
 ## Small things, after 1.0.0
 Little changes to the app, none needed for 1.0.0. Each keeps the rule that nothing is installed in the guest unless the user turns it on.
