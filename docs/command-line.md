@@ -539,14 +539,15 @@ These readers were written from the formats' descriptions. What they were tried 
 - **zstd**: the decoder was checked against output of the real `zstd` 1.6.0 program, which is built on the library
   qemu uses: 13 frames in the source tree (all kinds of blocks, literals and tables, with and without checksums), and
   100 frames of real files (programs, a word list) at 10 settings each, from `--fast` to `--ultra -22`, all of which
-  came back byte for byte. The qcow2 images around such frames were **built by hand**: no qemu is installed here, so
-  no zstd-compressed qcow2 image made by qemu itself has been read.
+  came back byte for byte. The qcow2 images around such frames were **built by hand**.
 - **zlib** clusters and VMDK's compressed grains: against Python's zlib (as before).
 - **Backing files and VMDK parents**: **only against images built by hand** by the tests, following the formats'
   descriptions: chains of up to 17 images, loops, names that leave the folder, links, wrong and missing formats, and
-  parents that were damaged. None was made by QEMU, VMware or VirtualBox.
-- Of whole files made by other programs, only Debian's compressed qcow2 cloud image has been imported (and booted to
-  its login prompt, earlier); none from VMware or VirtualBox.
+  parents that were damaged. Of these, one chain has also been read as qemu made it (below); no VMDK parent has.
+- Of whole files made by other programs: Debian's compressed qcow2 cloud image (booted to its login prompt), and
+  images of a 1 GB ext4 disk written by `qemu-img` 10.0.13, whose imports had the SHA-256 of the original: qcow2 plain,
+  with zlib and with zstd, a chain of three qcow2 files, and VMDK monolithicSparse and streamOptimized. None from VMware
+  or VirtualBox.
 
 Check that an imported system starts before you delete the original. A system installed for an Intel or AMD computer
 does not start on an Apple silicon Mac, whatever its format; one set up for another hypervisor's devices may need
