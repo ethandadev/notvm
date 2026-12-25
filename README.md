@@ -26,9 +26,9 @@ If notvm is useful to you, a [star on GitHub](https://github.com/ethandadev/notv
 
 <br><br>
 
-<a href="https://github.com/ethandadev/notvm/releases/download/v1.0.0/notvm-film.mp4"><img src="docs/images/film.jpg" width="860" alt="Watch the notvm film: a laptop on black under the words It just thinks it is"></a>
+<a href="https://github.com/ethandadev/notvm/raw/main/app/Resources/Film.mp4"><img src="docs/images/film.jpg" width="860" alt="Watch the notvm film: a laptop on black under the words It just thinks it is"></a>
 
-<a href="https://github.com/ethandadev/notvm/releases/download/v1.0.0/notvm-film.mp4">Watch the film (52.5 seconds)</a>
+<a href="https://github.com/ethandadev/notvm/raw/main/app/Resources/Film.mp4">Watch the film (52.5 seconds)</a>
 
 </div>
 
