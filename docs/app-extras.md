@@ -20,7 +20,7 @@ been busy for a minute or more and is then idle for the minutes you set: an inst
 The app reads the machine process's processor time once a second and smooths it over about half a minute; busy is a
 quarter of the machine's cores or more, idle is under a twentieth. Said once, then again only after it has been busy.
 It sees the processor only, so a machine that waits on the network or the disk can look idle. A paused machine is
-not watched. The first notification asks the Mac for permission, as the "machine has stopped" one (**Tell me when a machine stops running** in Settings, for a machine that has ended) does.
+not watched. The first notification asks the Mac for permission, as the "machine has stopped" one (**Tell me when a machine stops or a download ends** in Settings, for a machine that has ended) does.
 
 ## Suspend by itself
 
@@ -116,8 +116,9 @@ and a calm word, the first not already taken. A running machine cannot be snapsh
 
 - **Film the screen**: from the machine's header, or `notvm ctl <disk> record`; an MP4, with the machine's sound if
   chosen.
-- **Send files**: drop files or folders on a running machine's header to send them to its Downloads. This needs the
-  guest helper, which is the person's own choice, made on the page; nothing is sent otherwise.
+- **Send files**: drop files or folders anywhere on a running machine's page, or use Send Files in the Machine menu.
+  With the guest helper on and answering they go to its Downloads; otherwise they go in on a USB stick, and a notice
+  says which.
 - **The machine’s menu** (right-click in the sidebar, or the Machine menu) has Start or Resume, Pause, Shut Down,
   Suspend, Rename, Duplicate, Take Snapshot, Export…, Show Disk in Finder, Copy ssh Command, Report a Problem and
   Remove…, each with help text.

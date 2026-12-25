@@ -50,7 +50,7 @@ Inside, the machine reports itself as a ThinkPad X1 Carbon (or a Dell, HP, ASUS,
 
 To try an installer image you already have, drop it on the window: notvm offers a throwaway machine that is deleted, disk and all, when it powers off.
 
-A disk from another program (qcow2, including zstd-compressed ones and backing files, VMDK, or a raw image) can be dropped on the window too: notvm copies it into a disk of its own. See [what is read and what is not](docs/command-line.md#disks-from-other-programs); it has been tried on hand-built images and one real Debian image, not yet on files from QEMU, VMware or VirtualBox.
+A disk from another program (qcow2, including zstd-compressed ones and backing files, VMDK, or a raw image) can be dropped on the window too: notvm copies it into a disk of its own (on any page but a running machine's, where dropped files go into the machine). See [what is read and what is not](docs/command-line.md#disks-from-other-programs); it has been tried on hand-built images and one real Debian image, not yet on files from QEMU, VMware or VirtualBox.
 
 You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 ARM installer and licence: **How to Get Windows 11…**, on the welcome's last step and in **Get an Installer**, walks you through Microsoft's download page.
 
