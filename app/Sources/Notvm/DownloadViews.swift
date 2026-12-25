@@ -43,7 +43,7 @@ struct DownloadIndicator: View {
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: 12, height: 12)
-            .animation(still ? nil : .flow, value: overall.percent)
+            .animation(.moves(still: still), value: overall.percent)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(overall.words)
