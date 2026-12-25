@@ -863,7 +863,7 @@ struct WorkingNotes: View {
         VStack(spacing: 8) {
             ForEach(notices.items) { notice in
                 NoticeRow(notice: notice)
-                    .transition(.rise)
+                    .transition(.moving(.rise, still: still))
                     .onAppear { AccessibilityNotification.Announcement(notice.spoken).post() }
             }
 
@@ -877,14 +877,14 @@ struct WorkingNotes: View {
                 .padding(.vertical, 9)
                 .glassEffect(.regular, in: .capsule)
                 .accessibilityElement(children: .combine)
-                .transition(.rise)
+                .transition(.moving(.rise, still: still))
             }
         }
         .padding(.horizontal, 40)
         .padding(.bottom, 20)
-        .animation(still ? nil : .flow, value: library.working)
-        .animation(still ? nil : .flow, value: library.suspendingAllAt)
-        .animation(still ? nil : .flow, value: notices.items.map(\.id))
+        .animation(.moves(still: still), value: library.working)
+        .animation(.moves(still: still), value: library.suspendingAllAt)
+        .animation(.moves(still: still), value: notices.items.map(\.id))
     }
 }
 
