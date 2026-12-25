@@ -69,3 +69,35 @@ private func debian(_ system: Machine.System = .linux) -> Machine {
     #expect(PaletteQuestion.asks("are you a vm"))
     #expect(!PaletteCommand.shown(all, for: "are you a vm").isEmpty)
 }
+
+/// The answer in light and dark, at rest, with no machine, one, and one of a long name. Drawn only when
+/// NOTVM_ACTION_SNAPSHOTS names a folder. The scene alone, without the palette's glass, which a picture made in the
+/// process gets wrong.
+@MainActor
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NOTVM_ACTION_SNAPSHOTS"]?.isEmpty == false))
+func paletteQuestionPictures() throws {
+    let out = URL(fileURLWithPath: ProcessInfo.processInfo.environment["NOTVM_ACTION_SNAPSHOTS"]!)
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    let keep = try Keep("palette-question-picture")
+    keep.library.stillLife = true
+    func draw(_ name: String) throws {
+        for (scheme, mode, paper) in [(ColorScheme.light, "light", 0.95), (.dark, "dark", 0.15)] {
+            let renderer = ImageRenderer(content: PaletteScene().environment(keep.library)
+                .environment(\.stillFrame, true).environment(\.colorScheme, scheme)
+                .frame(width: 520).background(Color(white: paper)))
+            renderer.scale = 2
+            let picture = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+            try #require(picture.representation(using: .png, properties: [:]))
+                .write(to: out.appendingPathComponent("\(name)-\(mode).png"))
+        }
+    }
+    try draw("egg-nobody")
+    try keep.add(Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path))
+    try draw("egg")
+    var long = Machine(name: String(repeating: "Debian for the long haul, ", count: 6), system: .linux,
+                       disk: try keep.file("b.img").path)
+    long.identity = Identity(model: "HP EliteBook 840")
+    try keep.add(long)
+    keep.library.page = .machine(long.id)
+    try draw("egg-long")
+}
