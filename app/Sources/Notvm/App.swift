@@ -539,9 +539,7 @@ struct ViewMenuItems: View {
         Divider()
         Button("Command Palette…") {
             openWindow(id: "main")
-            withAnimation(.flow) {
-                if library.showingPalette { library.closePalette() } else { library.openPalette() }
-            }
+            if library.showingPalette { library.closePalette() } else { library.openPalette() }
         }
         .keyboardShortcut("k")
     }
@@ -715,10 +713,20 @@ struct ContentView: View {
         }
         .animation(.flow, value: library.previewing == nil)
         .overlay {
-            if library.showingPalette {
-                CommandPalette()
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+            ZStack {
+                if library.showingPalette {
+                    // Over the toolbar too, so that the whole window steps back.
+                    Scrim(shade: 0.12) { library.closePalette() }.transition(.opacity)
+                }
+                if library.showingPalette {
+                    CommandPalette()
+                        .transition(.moving(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)),
+                                            still: reduceMotion))
+                        .zIndex(1)
+                }
             }
+            .allowsHitTesting(library.showingPalette)
+            .animation(reduceMotion ? .fade : .flow, value: library.showingPalette)
         }
         .sheet(isPresented: $library.welcoming, onDismiss: {
             // Also for an image opened while the welcome was up and not taken by it.
