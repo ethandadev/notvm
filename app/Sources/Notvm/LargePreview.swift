@@ -77,7 +77,6 @@ extension Library {
 /// The preview over the window: a running machine's screen as it is now, or the last one seen of a machine that is off.
 struct LargePreview: View {
     @Environment(Library.self) private var library
-    @Environment(\.accessibilityReduceMotion) private var still
     let preview: Preview
     /// A screen and when it was seen, for a picture of the app.
     var posed: (picture: NSImage?, seen: Date?)?
@@ -107,52 +106,44 @@ struct LargePreview: View {
         let when = running ? state : seen.map {
             String(localized: "Last seen \($0.formatted(date: .abbreviated, time: .shortened))")
         }
-        return ZStack {
-            // Over the toolbar too, so that the whole window steps back.
-            Color.black.opacity(0.35)
-                .contentShape(.rect)
-                .onTapGesture { library.closePreview() }
-                .accessibilityHidden(true)
-                .ignoresSafeArea()
-            VStack(spacing: 12) {
-                HStack(spacing: 10) {
-                    Image(systemName: machine.symbolName)
-                        .foregroundStyle(machine.accentColour?.colour ?? Color.secondary)
-                        .accessibilityHidden(true)
-                    Text(machine.name).font(.title3.weight(.semibold)).lineLimit(1)
-                    Text(state).foregroundStyle(.secondary)
-                    Spacer()
-                    if preview.order.count > 1 {
-                        button("Previous machine", "chevron.left") { library.movePreview(-1) }
-                        button("Next machine", "chevron.right") { library.movePreview(1) }
-                    }
-                    Button("Open") {
-                        library.closePreview()
-                        library.page = .machine(machine.id)
-                    }
-                    .help("Go to the machine’s page")
-                    // Return opens, so that nothing here needs Tab. Not under the palette, whose Return is its own.
-                    .keyboardShortcut(library.showingPalette ? nil : .defaultAction)
-                    button("Close", "xmark") { library.closePreview() }
-                        .keyboardShortcut(.cancelAction)
+        return VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: machine.symbolName)
+                    .foregroundStyle(machine.accentColour?.colour ?? Color.secondary)
+                    .accessibilityHidden(true)
+                Text(machine.name).font(.title3.weight(.semibold)).lineLimit(1)
+                Text(state).foregroundStyle(.secondary)
+                Spacer()
+                if preview.order.count > 1 {
+                    button("Previous machine", "chevron.left") { library.movePreview(-1) }
+                    button("Next machine", "chevron.right") { library.movePreview(1) }
                 }
-                screen(picture, of: machine, when: when)
-                if !running {
-                    Text(when ?? String(localized: "No picture yet. One is taken while the machine runs."))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                Button("Open") {
+                    library.closePreview()
+                    library.page = .machine(machine.id)
                 }
+                .help("Go to the machine’s page")
+                // Return opens, so that nothing here needs Tab. Not under the palette, whose Return is its own.
+                .keyboardShortcut(library.showingPalette ? nil : .defaultAction)
+                button("Close", "xmark") { library.closePreview() }
+                    .keyboardShortcut(.cancelAction)
             }
-            // True when anything inside has the focus.
-            .focused($onButton)
-            .padding(16)
-            .frame(maxWidth: 920, maxHeight: 680)
-            .background(Color(nsColor: .windowBackgroundColor).opacity(0.85), in: .rect(cornerRadius: 20))
-            .glassEffect(.regular, in: .rect(cornerRadius: 20))
-            .shadow(color: .black.opacity(0.25), radius: 30, y: 16)
-            .focusSection()
-            .padding(32)
+            screen(picture, of: machine, when: when)
+            if !running {
+                Text(when ?? String(localized: "No picture yet. One is taken while the machine runs."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         }
+        // True when anything inside has the focus.
+        .focused($onButton)
+        .padding(16)
+        .frame(maxWidth: 920, maxHeight: 680)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.85), in: .rect(cornerRadius: 20))
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .shadow(color: .black.opacity(0.25), radius: 30, y: 16)
+        .focusSection()
+        .padding(32)
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
@@ -174,6 +165,8 @@ struct LargePreview: View {
         .accessibilityAddTraits(.isModal)
         // Started over for another machine, and when it starts, stops or pauses.
         .task(id: "\(machine.id) \(running) \(paused)") { await watch(machine, running: running, paused: paused) }
+        // In the middle of the window. Last, so that what takes the keyboard is the panel alone.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func screen(_ picture: NSImage?, of machine: Machine, when: String?) -> some View {

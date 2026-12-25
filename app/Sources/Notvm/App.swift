@@ -705,13 +705,21 @@ struct ContentView: View {
             if !onboarded { library.welcoming = true }
         }
         .overlay(alignment: .bottom) { WorkingNotes() }
+        // Each over its own dimming, which only fades. Neither takes a click once it has begun to leave.
         .overlay {
-            if let preview = library.previewing {
-                LargePreview(preview: preview)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+            ZStack {
+                if library.previewing != nil {
+                    Scrim(shade: 0.35) { library.closePreview() }.transition(.opacity)
+                }
+                if let preview = library.previewing {
+                    LargePreview(preview: preview)
+                        .transition(.moving(.opacity.combined(with: .scale(scale: 0.96)), still: reduceMotion))
+                        .zIndex(1)
+                }
             }
+            .allowsHitTesting(library.previewing != nil)
+            .animation(reduceMotion ? .fade : .flow, value: library.previewing == nil)
         }
-        .animation(.flow, value: library.previewing == nil)
         .overlay {
             ZStack {
                 if library.showingPalette {
