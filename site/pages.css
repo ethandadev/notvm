@@ -1,6 +1,6 @@
 /* The inner pages: guides, how it works, comparisons, docs. They borrow style.css and add a reading column. */
 body.inner { background: var(--paper); }
-.doc { max-width: 820px; padding: 118px 24px 40px; }
+.doc { max-width: 820px; padding: 118px 24px 40px; overflow-wrap: break-word; } /* release notes hold long checksums */
 .doc h1 { font-size: clamp(2.3rem, 6.5vw, 3.8rem); line-height: 1.04; letter-spacing: -.04em; font-weight: 740; }
 .doc .lead { font-size: 1.28rem; color: #3c3c43; margin: 20px 0 8px; max-width: 46ch; }
 .doc h2 { font-size: clamp(1.6rem, 3.4vw, 2.1rem); letter-spacing: -.03em; line-height: 1.12; margin: 54px 0 14px; }

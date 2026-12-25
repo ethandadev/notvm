@@ -17,9 +17,11 @@ body {
   overflow-x: clip;
 }
 img { display: block; max-width: 100%; }
+main { overflow-x: clip; } /* the turning laptops must not make a phone's page wider than the screen */
 a { color: var(--blue); text-underline-offset: 3px; }
 button { font: inherit; cursor: pointer; color: inherit; }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+.finale :focus-visible { outline-color: #fff; }
 code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .9em; }
 section[id] { scroll-margin-top: 70px; }
 .wrap { max-width: 1040px; margin-inline: auto; padding-inline: 24px; }
