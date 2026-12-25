@@ -168,6 +168,11 @@ struct PaletteCommand: Identifiable {
             add("snapshots", String(localized: "Snapshots of \(name)"), "clock") { show(.snapshots) }
         }
         add("console", String(localized: "Console of \(name)"), "apple.terminal", queryOnly: true) { show(.console) }
+        if library.floating == id {
+            add("float", String(localized: "Close Small Window"), "pip.exit") { library.closeFloating() }
+        } else if library.canFloat(machine) {
+            add("float", String(localized: "Float \(name) in a Small Window"), "pip.enter") { library.float(id) }
+        }
         add("look", String(localized: "Quick Look \(name)"), "eye", shortcut: "⌘Y", queryOnly: true) { library.preview(id) }
         add("open", String(localized: "Go to \(name)"), Notvm.symbol(machine.system)) { library.page = .machine(id) }
         return commands

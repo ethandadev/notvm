@@ -216,6 +216,8 @@ struct MachineHeader: View {
             }
             // Not the Mac's Command symbol: this is a PC's chord.
             tool("Send Control-Alt-Delete", "keyboard", disabled: paused) { library.sendControlAltDelete(machine.id) }
+            tool(library.floating == machine.id ? "Close Small Window" : "Float Small Window",
+                 library.floating == machine.id ? "pip.exit" : "pip.enter") { library.toggleFloating(machine.id) }
             tool("Copy Screenshot", "doc.on.doc") { library.copyScreenshot(of: machine.id) }
             tool("Save Screenshot…", "camera") { library.saveScreenshot(of: machine.id) }
             if recording != nil {

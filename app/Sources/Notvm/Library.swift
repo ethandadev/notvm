@@ -75,6 +75,10 @@ final class Library {
     var restarts: [UUID: Restart] = [:]
     /// The restart being asked about.
     var restartAsked: Restart.Request?
+    /// The machine whose screen floats in the small window, and what opens and closes that window; tests do neither.
+    var floating: UUID?
+    @ObservationIgnored var showFloating: (Library) -> Void = { FloatingPanel.show($0) }
+    @ObservationIgnored var hideFloating: () -> Void = { FloatingPanel.hide() }
     /// The large preview, while it is up.
     var previewing: Preview?
     @ObservationIgnored weak var keyboardWasAt: NSResponder?
@@ -1989,7 +1993,8 @@ final class Library {
             watch.add(load: usage.cores / Double(max(1, machine.cpus)), now: now)
             let rule = machine.hasControls ? machine.autoSuspend : nil
             if rule?.when == .unseen, let pid = statuses[id]?.pid ?? processes[id]?.processIdentifier {
-                watch.add(windowVisible: windowVisible(pid), now: now)
+                // The small window is a way of seeing it too.
+                watch.add(windowVisible: windowVisible(pid) || floating == id, now: now)
             }
             if let minutes = machine.notifyWhenQuiet, watch.finishedWork(after: minutes, now: now) {
                 announceQuiet(machine)

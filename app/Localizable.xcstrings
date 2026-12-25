@@ -688,6 +688,9 @@
     "Close" : {
 
     },
+    "Close Small Window" : {
+
+    },
     "Closes at the next start" : {
 
     },
@@ -1217,6 +1220,12 @@
     "Flame" : {
 
     },
+    "Float %@ in a Small Window" : {
+
+    },
+    "Float Small Window" : {
+
+    },
     "Follow new messages" : {
 
     },
@@ -1571,6 +1580,9 @@
 
     },
     "Keep the latest" : {
+
+    },
+    "Keep the machine’s screen in a small window over everything else" : {
 
     },
     "Keeping the Mac awake lets a long job finish. A notification that a machine has stopped, or that a download has finished or failed, comes only while you are in another app. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts." : {
@@ -2178,6 +2190,9 @@
 
     },
     "Pick up where you left off." : {
+
+    },
+    "Picture of %@. View only." : {
 
     },
     "Picture of the screen" : {
@@ -2892,6 +2907,9 @@
 
     },
     "Skip This Version" : {
+
+    },
+    "Small Window" : {
 
     },
     "Snapshot machines that are off" : {
@@ -3650,6 +3668,9 @@
 
     },
     "View cleared" : {
+
+    },
+    "View only. Click to show the machine’s window." : {
 
     },
     "Virtual graphics card (needed for a desktop)" : {

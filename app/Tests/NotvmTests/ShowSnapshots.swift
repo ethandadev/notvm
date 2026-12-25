@@ -82,6 +82,13 @@ func showPictures() async throws {
                      posed: (screen, Date(timeIntervalSince1970: 1_790_000_000)))
             .environment(keep.library)
     }
+    keep.library.pose(machine.id, .init(running: true))
+    keep.library.showFloating = { _ in }
+    keep.library.float(machine.id)
+    try await pictures.draw("floating", 320, 230) { FloatingView(posed: screen).environment(keep.library) }
+    try await pictures.draw("floating-hover", 320, 230) {
+        FloatingView(posed: screen, posedHover: true).environment(keep.library)
+    }
 }
 
 /// Draws views in a window that is never shown, and writes each as a picture in both appearances.

@@ -87,6 +87,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var library: Library? { didSet { dock.library = library } }
     private let dock = DockMenuTarget()
 
+    /// A click in the Dock with only the small floating window up opens the main window, as with none at all.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard hasVisibleWindows, !sender.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) else { return true }
+        library?.showMainWindow?()
+        return false
+    }
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         if library == nil { library = Self.launching }
         // Before launching ends, so that the click that opened the app is heard. A program on its own has no centre.
@@ -296,6 +303,11 @@ struct MachineCommands: Commands {
             library.stopping = selected?.id
         }
         .disabled(!running)
+        Button(selected != nil && library.floating == selected?.id ? "Close Small Window" : "Float Small Window") {
+            if let selected { library.toggleFloating(selected.id) }
+        }
+        .help("Keep the machine’s screen in a small window over everything else")
+        .disabled(!(selected.map { library.canFloat($0) || library.floating == $0.id } ?? false))
         Button("Quick Look") {
             openWindow(id: "main")
             if library.previewing != nil {

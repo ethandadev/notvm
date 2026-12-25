@@ -73,7 +73,7 @@ private let always: Set<String> = ["open", "look", "pin", "rename", "disk", "con
     let size = "size"
     library.apply([linux.id: try #require(Control.Status("running 4242 \(linux.disk)")),
                    mac.id: try #require(Control.Status("running 4243 \(mac.disk)"))])
-    let running = always.union(["window", "pause", "suspend", "shutdown", "restart", "stop", "immersive", "send", "type", "cad",
+    let running = always.union(["window", "pause", "suspend", "shutdown", "restart", "float", "stop", "immersive", "send", "type", "cad",
                                 size, "screenshot", "save-screenshot", "record", "record-sound", "open-ssh", "ssh",
                                 "snapshots"])
     #expect(verbs(of: linux, in: library) == running)
