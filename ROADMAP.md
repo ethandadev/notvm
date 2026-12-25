@@ -269,8 +269,8 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] Sandbox the app's own machines: written, window path not run in a window (the app passes `--sandbox`; a machine's For developers setting turns it off; the checklist in [docs/sandbox.md](docs/sandbox.md#try-it-in-a-window) is for a window)
 - [ ] Experimental: whole-machine emulation, so that systems built for Intel and AMD PCs (x86-64) start in notvm. Off by
   default and marked experimental, because every instruction has to be translated: far slower than an ARM guest, which
-  runs on the Mac's own cores. Good first goals: a small x86-64 Linux to a login prompt, then an older desktop system. To
-  decide: our own translator, or an existing one beside notvm. (x86 programs inside an ARM Linux guest already work:
+  runs on the Mac's own cores. Good first goals: a small x86-64 Linux to a login prompt, then an older desktop system. With
+  a translator of our own, written from scratch like the rest of notvm, not an existing one. (x86 programs inside an ARM Linux guest already work:
   [docs/x86-programs.md](docs/x86-programs.md))
 
 ## Small things, after 1.0.0
