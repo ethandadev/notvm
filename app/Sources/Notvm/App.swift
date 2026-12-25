@@ -913,7 +913,9 @@ struct WorkingNotes: View {
                     .padding(.vertical, 9)
                     .floatingGlass(Capsule(style: .circular))
                     .accessibilityElement(children: .combine)
-                    .transition(.moving(.rise, still: still))
+                    .glassEffectID(note, in: glass)
+                    .glassEffectTransition(still ? .identity : .materialize)
+                    .transition(.moving(.opacity, still: still))
                 }
             }
         }
