@@ -196,8 +196,16 @@ PAGES['3d-graphics'] = dict(
         'Windows graphics are not accelerated: Microsoft and virtio-win ship no ARM64 driver for the virtual GPU (<a href="/windows-11-arm-on-mac/">Windows 11 ARM</a>).',
         'macOS\u2019s OpenGL stops at 4.1, so a program that needs more does not use the GPU. Blender 4 needs OpenGL 4.3 with storage buffers: it opens and works on the guest\u2019s software OpenGL (llvmpipe), slowly.',
         'Direct3D games have not been made to work; <a href="' + GH + '/blob/main/docs/directx-on-linux.md" rel="noopener">the feasibility study</a> says what it would take.',
-        'A running Vulkan program cannot be suspended.']) +
-    '<h2>Measured, and under what conditions</h2>'
+        'A running Vulkan program cannot be suspended.',
+        'A guest can tell that 3D is a virtual device (<a href="/realistic-hardware/">what still shows</a>).']) +
+    '<h2>Faster in 1.0.0</h2>'
+    '<p>Measured on 20 December 2026, before the 1.0.0 release, on builds of the code that became it: the project\u2019s Debian 13 lab machine with 2 virtual CPUs and 4 GiB, 1280&times;720, headless, on an M3 Max with macOS 26. Medians of three runs, before and after one change each.</p>' +
+    table(['Test (score)', 'How it ran', 'Before', 'After'], [
+        ['glmark2 (OpenGL)', 'on the efficiency cores', '460', '1,049'],
+        ['vkmark, mailbox mode (Vulkan)', 'normal priority', '907', '1,465']]) +
+    '<p>For OpenGL, the Mac\u2019s GPU now waits for one context\u2019s drawing before the next, where the processor used to. glmark2 varies 10 to 15% between runs, so read it as a doubling; no speed-up is claimed at normal priority, where there is no full \u201cbefore\u201d. For Vulkan, the GPU draws a program\u2019s finished pictures from the memory they are already in. The two rows ran under different conditions and are not to be compared with each other. The faster Vulkan path was not measured with 0 A.D. or Blender, or in a window on the Mac.</p>'
+    '<p>Also in 1.0.0, a guest can hold 65,536 3D resources, up from 4,096, so games with thousands of textures work, and a fault that could stop the guest\u2019s screen changing for good is fixed.</p>'
+    '<h2>One change, scene by scene</h2>'
     '<p>Measured on 15 December 2026 on an M3 Max with macOS 26: 4 guest cores, 4 GiB, Arch Linux ARM (Mesa 26.3, kernel 7.3.8) booted through UEFI, headless, with OpenGL through virglrenderer. '
     'Each figure is the median of three rounds of three seconds in one boot, over two boots a build; differences under about 5% are noise. '
     'The scenes draw OpenGL ES 3 off screen at 1280&times;720. <em>Synced</em> waits for the GPU after every frame, as glmark2 and vkmark do, so it measures the round trip between guest and GPU. '
