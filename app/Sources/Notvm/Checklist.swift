@@ -318,8 +318,16 @@ struct HealthStrip: View {
         .animation(still ? nil : .flow, value: waiting)
         .animation(still ? nil : .flow, value: failure)
         .task(id: machine.id) { gone = Health.dismissed(machine.id) }
-        .task(id: library.running.contains(machine.id)) { await measure() }
+        // Again when the machine starts or stops, and when its disk has been made bigger, so that no banner stays up
+        // saying what is no longer so.
+        .task(id: Measured(running: library.running.contains(machine.id), busy: library.busy.contains(machine.id),
+                           revision: library.stateRevision)) { await measure() }
         .onChange(of: library.snapshots[machine.id] ?? []) { Task { await measure() } }
+    }
+
+    private struct Measured: Equatable {
+        let running, busy: Bool
+        let revision: Int
     }
 
     private func measure() async {

@@ -124,3 +124,13 @@ import Testing
     #expect(fix(.macDiskLow) == nil)
     #expect(fix(.diskMissing) == nil)
 }
+
+/// The page's banners measure the disk again when this says so: "almost full" must go once the disk is made bigger.
+@MainActor @Test func makingADiskBiggerTellsThePage() throws {
+    let keep = try Keep("grown")
+    let machine = try keep.add(Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path))
+    let before = keep.library.stateRevision
+    keep.library.grow(machine, toGigabytes: 1)
+    #expect(keep.library.problem == nil)
+    #expect(keep.library.stateRevision > before)
+}

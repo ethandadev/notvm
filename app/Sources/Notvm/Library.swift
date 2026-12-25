@@ -2049,6 +2049,8 @@ final class Library {
                 return
             }
             try file.truncate(atOffset: UInt64(size) << 30)
+            // The page measures the disk again.
+            stateRevision += 1
         } catch {
             problem = String(localized: "Could not grow the disk: \(error.localizedDescription)")
         }
