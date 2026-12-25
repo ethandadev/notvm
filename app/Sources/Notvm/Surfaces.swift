@@ -22,3 +22,20 @@ extension View {
         modifier(ContrastEdge(shape: shape, color: color))
     }
 }
+
+/// Words that warn, or say what failed, in the text's own colour with only the triangle tinted: whole sentences in
+/// orange or red are hard to read in light mode.
+struct WarningLabel: View {
+    let text: String
+    /// A red triangle for what has failed; an orange one for what to watch out for.
+    var failed = false
+    var words = AnyShapeStyle(.primary)
+
+    var body: some View {
+        Label {
+            Text(text).foregroundStyle(words).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(failed ? Color.red : .orange)
+        }
+    }
+}

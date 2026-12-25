@@ -151,8 +151,7 @@ struct InstallersView: View {
                 VStack(alignment: .leading) {
                     Text(installer.name)
                     if case .failed(let why) = state {
-                        Label(why, systemImage: "exclamationmark.triangle")
-                            .font(.caption).foregroundStyle(.red)
+                        WarningLabel(text: why, failed: true).font(.caption)
                     } else if case .offered(let offer) = state {
                         OfferText(offer: offer, fallback: installer.size)
                         RoomNote(installer: installer, offer: offer)

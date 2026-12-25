@@ -34,8 +34,7 @@ struct RoomNote: View {
             let shortfall = library.downloads.shortfall(of: offer, for: installer)
             Group {
                 if shortfall != nil {
-                    Label(DownloadRoom.words(free: free, shortfall: shortfall), systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                    WarningLabel(text: DownloadRoom.words(free: free, shortfall: shortfall))
                 } else {
                     Text(DownloadRoom.words(free: free, shortfall: nil)).foregroundStyle(.secondary)
                 }

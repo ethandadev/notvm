@@ -44,5 +44,8 @@ func flowPictures() async throws {
     }
     // As wide as the detail column of a window at its narrowest.
     try await draw(MachineView(machine: machine), "page", 560, 900)
-    try await draw(IntelWarning(get: {}).padding(), "warning", 420, 110)
+    try await draw(VStack(alignment: .leading, spacing: 12) {
+        IntelWarning(get: {})
+        WarningLabel(text: "Could not reach the server.", failed: true).font(.caption)
+    }.padding(), "warning", 420, 140)
 }

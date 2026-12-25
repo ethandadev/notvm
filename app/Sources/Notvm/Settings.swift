@@ -141,7 +141,7 @@ struct SettingsView: View {
                 Text("Allow notvm under Login Items in System Settings.").font(.callout).foregroundStyle(.secondary)
             }
             if let loginProblem {
-                Text(loginProblem).font(.callout).foregroundStyle(.red)
+                WarningLabel(text: loginProblem, failed: true).font(.callout)
             }
             Toggle(isOn: $startInMenuBar) {
                 Text("Start in the menu bar")

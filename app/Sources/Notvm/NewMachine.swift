@@ -46,9 +46,8 @@ struct NewMachineView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if MachineNaming.isTaken(name, in: library.machines.map(\.name)) {
-                    Label("A machine called “\(name.trimmingCharacters(in: .whitespaces))” already exists. You can still use the name.",
-                          systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.orange)
+                    WarningLabel(text: String(localized: "A machine called “\(name.trimmingCharacters(in: .whitespaces))” already exists. You can still use the name."))
+                        .font(.caption)
                 }
                 ValueStepper(title: "Disk size", shown: "\(gigabytes) GB", value: $gigabytes, range: 16...1024,
                              step: 16)
@@ -285,7 +284,7 @@ struct NewMachineView: View {
             }
         case .failed(let why):
             LabeledContent("Installer") {
-                Text(why).font(.caption).foregroundStyle(.red)
+                WarningLabel(text: why, failed: true).font(.caption)
                 Button("Try Again") { library.downloads.find(installer, into: library) }
             }
         case .fetching, .checking:

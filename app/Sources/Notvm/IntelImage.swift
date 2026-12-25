@@ -33,10 +33,8 @@ struct IntelWarning: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(IntelImage.warning, systemImage: "exclamationmark.triangle")
+            WarningLabel(text: IntelImage.warning)
                 .font(.caption)
-                .foregroundStyle(.orange)
-                .fixedSize(horizontal: false, vertical: true)
             Button("Get an ARM64 Installer", action: get)
                 .buttonStyle(.link)
                 .font(.caption)

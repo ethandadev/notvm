@@ -258,7 +258,7 @@ struct ReportView: View {
         }
         if let failure {
             Section {
-                Text(failure).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                WarningLabel(text: failure, failed: true).font(.callout).textSelection(.enabled)
             }
         }
     }

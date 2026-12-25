@@ -354,9 +354,8 @@ struct ReadyPage: View {
                         .foregroundStyle(Ink.muted(scheme))
                         .multilineTextAlignment(.center)
                     if intel {
-                        Label(IntelImage.warning, systemImage: "exclamationmark.triangle")
+                        WarningLabel(text: IntelImage.warning, words: AnyShapeStyle(Ink.primary(scheme)))
                             .font(.system(size: 13))
-                            .foregroundStyle(.orange)
                     }
                     HStack(spacing: 14) {
                         Button(file == nil ? "Choose a File…" : "Choose Another…", action: choose)

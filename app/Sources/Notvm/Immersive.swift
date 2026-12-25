@@ -253,7 +253,7 @@ struct ImmersiveSettings: View {
                 ShortcutRecorder(purpose: $0, choices: $choices, problem: $problem)
             }
             if let problem {
-                Text(problem).font(.callout).foregroundStyle(.red)
+                WarningLabel(text: problem, failed: true).font(.callout)
             }
             LabeledContent("Keyboard capture") {
                 if trusted {
