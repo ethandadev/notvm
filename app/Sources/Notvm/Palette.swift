@@ -173,10 +173,10 @@ struct CommandPalette: View {
                             .padding(.vertical, 8)
                             .contentShape(.rect)
                             .background(place == chosen ? Color.accentColor.opacity(0.30) : .clear,
-                                        in: .rect(cornerRadius: 10))
+                                        in: .rect(cornerRadius: 12))
                             .overlay {
                                 if place == chosen {
-                                    RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1)
+                                    RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1)
                                 }
                             }
                         }
