@@ -33,9 +33,9 @@ struct MachineHeader: View {
         .frame(height: compact ? 160 : 232)
         .onGeometryChange(for: Bool.self) { $0.size.width < 660 } action: { narrow = $0 }
         // Starting, stopping and pausing change what is here: it moves there, and does not jump.
-        .animation(still ? nil : .flow, value: running)
-        .animation(still ? nil : .flow, value: paused)
-        .animation(still ? nil : .flow, value: suspended)
+        .animation(.moves(still: still), value: running)
+        .animation(.moves(still: still), value: paused)
+        .animation(.moves(still: still), value: suspended)
         // Behind the toolbar too, which has no title or background of its own on this page.
         .background { Glow(machine: machine).ignoresSafeArea(edges: .top) }
         .onAppear { if library.asked == .discardSavedState { discarding = true } }
