@@ -899,10 +899,10 @@ struct WorkingNotes: View {
             }
 
             let saving = library.suspendingAllAt.map { [String(localized: "Suspending “\($0)”…")] } ?? []
-            ForEach(Array((library.working + saving).enumerated()), id: \.offset) { _, message in
+            ForEach(Self.keyed(library.working + saving), id: \.self) { note in
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text(message).lineLimit(1).truncationMode(.middle)
+                    Text(note.message).lineLimit(1).truncationMode(.middle)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
