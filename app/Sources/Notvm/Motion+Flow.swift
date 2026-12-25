@@ -11,6 +11,10 @@ extension Animation {
     static let travel = Animation.spring(duration: 0.8, bounce: 0.12)
     /// Words coming up into place: fast at first, with a long, soft landing.
     static let rise = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 1.1)
+    /// One thing coming to be seen, or going, where it is.
+    static let fade = Animation.easeOut(duration: 0.2)
+    /// A picture changing its light or colour, unhurried.
+    static let settle = Animation.smooth(duration: 0.6)
 }
 
 extension AnyTransition {
