@@ -149,7 +149,7 @@ struct MachineView: View {
                 .onChange(of: tab) { pageLeft = nil }
                 // Each section is a view of its own, so that one rises in as the other leaves.
                 .id(tab)
-                .transition(.rise)
+                .transition(.moving(.rise, still: still))
                 .task(id: showingDisk) {
                     guard showingDisk else { return }
                     // Once the tab has come in.
