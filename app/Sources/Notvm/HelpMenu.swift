@@ -66,7 +66,7 @@ struct ReportMachineButton: View {
 @MainActor @ViewBuilder func problemActions(_ library: Library) -> some View {
     let machine = library.problemMachine, crash = library.crashReport, kept = library.problemKept
     if let resume = library.problemResume {
-        Button("Use the Settings It Was Suspended With") {
+        Button("Use Its Earlier Settings") {
             // Once the message has gone, so that a second one can come up.
             Task { @MainActor in library.resumeAsSuspended(resume) }
         }
