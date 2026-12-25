@@ -1843,7 +1843,10 @@ mod revision_tests {
     }
 
     fn lines(hardware: u32) -> String {
-        let path = std::env::temp_dir().join(format!("notvm-nvme-revision-{}-{hardware}", std::process::id()));
+        // A name for each call: two tests make the same revision's lines side by side.
+        static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("notvm-nvme-revision-{}-{call}", std::process::id()));
         let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
