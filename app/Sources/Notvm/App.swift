@@ -696,8 +696,8 @@ struct ContentView: View {
             }
             }
             .id(library.page)
-            .transition(.rise)
-            .animation(reduceMotion ? nil : .flow, value: library.page)
+            .transition(.moving(.rise, still: reduceMotion))
+            .animation(.moves(still: reduceMotion), value: library.page)
             .accessibilityHidden(true, isEnabled: covered)
         }
         .onAppear {
