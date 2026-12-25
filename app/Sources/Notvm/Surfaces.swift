@@ -64,17 +64,18 @@ private struct FloatingGlass<S: InsettableShape>: ViewModifier {
     @Environment(\.stillFrame) private var stillFrame
 
     func body(content: Content) -> some View {
-        let opaque = reduceTransparency || stillFrame
-        // One tree either way, so that a change of the setting does not start over what is inside.
-        content
-            .background {
-                if opaque {
-                    shape.fill(Color(nsColor: .windowBackgroundColor))
-                    shape.strokeBorder(.separator)
-                }
+        Group {
+            // Not `.identity` glass for the opaque form: what is under a glass effect of any kind is not drawn in its
+            // own colours in a picture.
+            if reduceTransparency || stillFrame {
+                content
+                    .background(Color(nsColor: .windowBackgroundColor), in: shape)
+                    .overlay { shape.strokeBorder(.separator).allowsHitTesting(false) }
+            } else {
+                content.glassEffect(.regular.tint(tint), in: shape)
             }
-            .glassEffect(opaque ? .identity : .regular.tint(tint), in: shape)
-            .contrastEdge(shape)
+        }
+        .contrastEdge(shape)
     }
 }
 
