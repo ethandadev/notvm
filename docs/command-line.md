@@ -795,7 +795,8 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
 
 - A real USB device handed through cannot be saved: on resume the guest sees it unplugged and plugged in again.
   Eject a real drive in the guest before suspending.
-- Quit programs that use Vulkan first. Suspend says so if one is running.
+- Quit programs that use Vulkan first. Suspend says so if one is running, and the machine goes on. With none
+  running, a machine with Vulkan on suspends and resumes, and Vulkan programs started afterwards work.
 - A machine on an [encrypted disk](#encrypted-disks) cannot be suspended: the file would hold its memory in the clear.
 - Disposable machines cannot be suspended. Open network connections may not survive.
 - The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again,
