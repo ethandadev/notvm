@@ -871,6 +871,21 @@ struct Warnings: ViewModifier {
 
 /// What takes a while and has no page to show it on, at the foot of the window.
 struct WorkingNotes: View {
+    /// One thing under way. Told apart by what it says and which of those saying it this is, not by its place in the
+    /// list, so that the one that finishes is the one that leaves.
+    struct Working: Hashable {
+        let message: String
+        let number: Int
+    }
+
+    static func keyed(_ messages: [String]) -> [Working] {
+        var said: [String: Int] = [:]
+        return messages.map { message in
+            said[message, default: 0] += 1
+            return Working(message: message, number: said[message, default: 1])
+        }
+    }
+
     @Environment(Library.self) private var library
     @Environment(\.accessibilityReduceMotion) private var still
     private let notices = Notices.shared
