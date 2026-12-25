@@ -117,8 +117,8 @@ and a calm word, the first not already taken. A running machine cannot be snapsh
 - **Film the screen**: from the machine's header, or `notvm ctl <disk> record`; an MP4, with the machine's sound if
   chosen.
 - **Send files**: drop files or folders anywhere on a running machine's page, or use Send Files in the Machine menu.
-  With the guest helper on and answering they go to its Downloads; otherwise they go in on a USB stick, and a notice
-  says which.
+  With the guest helper on and answering they go to its Downloads; otherwise a machine with USB gets them on a USB
+  stick, and a notice says which.
 - **The machine’s menu** (right-click in the sidebar, or the Machine menu) has Start or Resume, Pause, Shut Down,
   Suspend, Rename, Duplicate, Take Snapshot, Export…, Show Disk in Finder, Copy ssh Command, Report a Problem and
   Remove…, each with help text.
