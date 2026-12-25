@@ -558,6 +558,10 @@ struct ContentView: View {
 
     private var filtering: Bool { !LibraryFilter.words(query).isEmpty }
 
+    /// Whether the command palette or the large preview is up, with nothing of the window behind it to be reached.
+    /// Said with `isEnabled`: `accessibilityHidden(false)` would bring out what the views inside keep hidden.
+    private var covered: Bool { library.showingPalette || library.previewing != nil }
+
     private func state(of machine: Machine) -> MachineState {
         MachineState(running: library.running.contains(machine.id), paused: library.statuses[machine.id]?.paused == true,
                      suspended: library.isSuspended(machine), template: machine.template == true)
@@ -608,6 +612,7 @@ struct ContentView: View {
                 Button("New Machine…") { library.creating = true }
                 Button("Use an Existing Disk…") { library.adding = true }
             }
+            .accessibilityHidden(true, isEnabled: covered)
         }
         ToolbarItem(placement: .navigation) {
             Button("Mac Connections", systemImage: "wifi") { connections.shown.toggle() }
@@ -615,6 +620,7 @@ struct ContentView: View {
                 .help("The Mac’s Wi-Fi and Bluetooth, which running machines use")
                 .accessibilityHint("Shows the Mac’s Wi-Fi and Bluetooth, which running machines use")
                 .popover(isPresented: Bindable(connections).shown, arrowEdge: .bottom) { ConnectionsView() }
+                .accessibilityHidden(true, isEnabled: covered)
         }
     }
 
@@ -670,6 +676,7 @@ struct ContentView: View {
                     library.removing = selected
                 }
             }
+            .accessibilityHidden(true, isEnabled: covered)
             .navigationSplitViewColumnWidth(min: 190, ideal: 220)
             .toolbar { addToolbar }
         } detail: {
@@ -688,6 +695,7 @@ struct ContentView: View {
             .id(library.page)
             .transition(.rise)
             .animation(reduceMotion ? nil : .flow, value: library.page)
+            .accessibilityHidden(true, isEnabled: covered)
         }
         .onAppear {
             library.showMainWindow = { openWindow(id: "main") }

@@ -107,6 +107,9 @@ struct CommandPalette: View {
                         .focused($typing)
                         .accessibilityHint(current.map { Text("Return chooses “\($0)”.") } ?? Text("No matches"))
                         .onSubmit { run(shown) }
+                        // Nothing else in the palette takes the keyboard, and what is behind it must not. Both ways:
+                        // Shift-Tab arrives as a key of its own.
+                        .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { _ in .handled }
                         .onKeyPress(.downArrow) { move(1, among: shown.count) }
                         .onKeyPress(.upArrow) { move(-1, among: shown.count) }
                         .onKeyPress(.escape) {

@@ -131,6 +131,8 @@ struct LargePreview: View {
                         library.page = .machine(machine.id)
                     }
                     .help("Go to the machine’s page")
+                    // Return opens, so that nothing here needs Tab. Not under the palette, whose Return is its own.
+                    .keyboardShortcut(library.showingPalette ? nil : .defaultAction)
                     button("Close", "xmark") { library.closePreview() }
                         .keyboardShortcut(.cancelAction)
                 }
@@ -148,6 +150,7 @@ struct LargePreview: View {
             .background(Color(nsColor: .windowBackgroundColor).opacity(0.85), in: .rect(cornerRadius: 20))
             .glassEffect(.regular, in: .rect(cornerRadius: 20))
             .shadow(color: .black.opacity(0.25), radius: 30, y: 16)
+            .focusSection()
             .padding(32)
         }
         .focusable()
@@ -157,6 +160,8 @@ struct LargePreview: View {
         // Space is left to a button inside that has the keyboard.
         .onKeyPress(.space) { onButton ? .ignored : close() }
         .onKeyPress(.escape) { close() }
+        // Tab would go to what is behind.
+        .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { _ in .handled }
         .onKeyPress(.leftArrow) { move(-1) }
         .onKeyPress(.upArrow) { move(-1) }
         .onKeyPress(.rightArrow) { move(1) }
