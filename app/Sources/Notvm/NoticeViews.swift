@@ -30,8 +30,11 @@ struct NoticeRow: View {
                     .buttonStyle(.link)
                     .focused($focused, equals: "action " + action.title)
             }
-            Button("Dismiss", systemImage: "xmark") { notices.dismiss(notice.id) }
-                .labelStyle(.iconOnly)
+            // The size is the label's own: a frame round a plain button does not widen what it answers to.
+            Button { notices.dismiss(notice.id) } label: {
+                Image(systemName: "xmark").frame(width: 20, height: 20).contentShape(.circle)
+            }
+                .accessibilityLabel("Dismiss")
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .font(.caption)
