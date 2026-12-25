@@ -5,7 +5,8 @@ and footer. The output goes in site/ and is committed; scripts/deploy-site.sh sh
     python3 scripts/gen-site-pages.py
 
 The facts on every page come from README.md and docs/. The release notes for the changelog and the feed are
-read from scripts/site-data/releases.json, which holds the GitHub release notes for 0.1.0 to 0.9.0 as published.
+read from scripts/site-data/releases.json. Its top entry is the version the whole site names;
+scripts/site-release.py adds one from docs/releases/.
 """
 import html, json, os, re, sys
 
@@ -13,10 +14,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(ROOT, 'site')
 BASE = 'https://notvm.ethandadev.com'
 GH = 'https://github.com/ethandadev/notvm'
-TODAY = '2026-12-21'
-VERSION = '0.9.0'
+PUBLISHED = '2026-12-21'  # when the inner pages first went up
+EDITED = '2026-12-25'  # when their words last changed
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from site_content import PAGES, FAQ, DOCS, GROUPS, RELEASES  # noqa: E402
+from site_content import PAGES, FAQ, DOCS, GROUPS, RELEASES, VERSION, RELEASED, OLDEST  # noqa: E402
+
+# A release changes the pages too, so it counts as an edit.
+TODAY = max(EDITED, RELEASED)
 
 esc = html.escape
 
@@ -44,7 +48,7 @@ def page_ld(page):
     u = url_of(page['slug'])
     kind = page.get('kind', 'article')
     base = {'@context': 'https://schema.org', 'url': u, 'mainEntityOfPage': u, 'name': page['h1'], 'headline': page['h1'],
-            'description': page['desc'], 'inLanguage': 'en', 'dateModified': page.get('modified', TODAY), 'datePublished': TODAY,
+            'description': page['desc'], 'inLanguage': 'en', 'dateModified': page.get('modified', TODAY), 'datePublished': PUBLISHED,
             'image': BASE + '/img/social.png', 'author': {'@id': BASE + '/#author'}, 'publisher': {'@id': BASE + '/#author'},
             'isPartOf': {'@id': BASE + '/#site'}}
     if kind == 'howto':
@@ -181,7 +185,7 @@ def changelog_body():
     return '\n'.join(parts)
 
 
-PAGES['changelog']['body'] = '<p class="fine">Newest first. These are the release notes as published on GitHub, from 0.9.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>\n' + changelog_body()
+PAGES['changelog']['body'] = '<p class="fine">Newest first. These are the release notes, from ' + VERSION + ' back to ' + OLDEST + '. <a href="/feed.xml">Atom feed of releases</a></p>\n' + changelog_body()
 
 
 def docs_body():
@@ -238,6 +242,8 @@ if fm:
     home = home.replace(fm.group(0), '<!--footer-start-->\n' + footer_html() + '\n<!--footer-end-->')
 else:
     home = replace_between(home, '<!--footer-start-->', '<!--footer-end-->', footer_html(), anchor='<footer')
+home, n = re.subn(r'"softwareVersion":"[^"]*"', '"softwareVersion":"%s"' % VERSION, home)
+assert n == 1, 'softwareVersion'
 open(home_path, 'w').write(home)
 
 # ---- sitemap, feed, llms.txt ----
@@ -280,7 +286,7 @@ lines += ['', '## Comparisons (written from the project\'s own facts, limits inc
 for s in ['compare', 'compare/utm', 'compare/parallels', 'compare/vmware-fusion', 'compare/apple-virtualization-framework']:
     lines.append('- [%s](%s/%s/): %s' % (PAGES[s]['h1'], BASE, s, PAGES[s]['desc']))
 lines += ['', '## Reference', '- [Docs index](%s/docs/): every page of the project\'s documentation, with a summary' % BASE,
-          '- [Changelog](%s/changelog/): release notes, 0.1.0 to %s' % (BASE, VERSION), '- [Release feed](%s/feed.xml): Atom' % BASE, '- [Sitemap](%s/sitemap.xml)' % BASE,
+          '- [Changelog](%s/changelog/): release notes, %s to %s' % (BASE, OLDEST, VERSION), '- [Release feed](%s/feed.xml): Atom' % BASE, '- [Sitemap](%s/sitemap.xml)' % BASE,
           '', '## Optional', '- [Source code and README](%s)' % GH, '- [Releases](%s/releases)' % GH, '']
 open(os.path.join(SITE, 'llms.txt'), 'w').write('\n'.join(lines))
 

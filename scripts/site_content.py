@@ -6,6 +6,10 @@ import os
 
 GH = 'https://github.com/ethandadev/notvm'
 RELEASES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'site-data', 'releases.json')))
+# The one place that says the version is the top entry of releases.json; scripts/site-release.py writes it.
+VERSION = RELEASES[0]['tag'].lstrip('v')
+RELEASED = RELEASES[0]['date']
+OLDEST = RELEASES[-1]['tag'].lstrip('v')
 
 PAGES = {}
 
@@ -341,7 +345,7 @@ NOTE = ('<p class="fine">What this page says about notvm comes from the project\
 NOTVM_LIMITS = ['ARM guests only: no Intel (x86) systems, and x86-64 programs only inside Linux, slowly.',
                 'Windows 11 installs and runs to the desktop, and little beyond that has been tested. There is no Windows graphics acceleration.',
                 'Experimental 3D, Linux only. No multiple monitors yet.',
-                'It is new: the first release was on 12 December 2026, and the latest is 0.9.0. It is one developer\u2019s project, written from scratch.',
+                'It is new: the first release was on 12 December 2026, and the latest is ' + VERSION + '. It is one developer\u2019s project, written from scratch.',
                 'It cannot hide completely that it is a virtual machine.']
 
 PAGES['compare'] = dict(
@@ -510,10 +514,10 @@ PAGES['docs'] = dict(
 
 PAGES['changelog'] = dict(
     title='notvm changelog: release notes for every version | notvm',
-    desc='What changed in each notvm release, from 0.1.0 to 0.9.0, copied from the release notes on GitHub.',
+    desc='What changed in each notvm release, from ' + OLDEST + ' to ' + VERSION + ', with the release notes for each.',
     h1='notvm changelog',
-    lead='The release notes for every published version of notvm, newest first. The latest release is 0.9.0.',
-    crumb='Changelog', blurb='Release notes for every version.', kind='web', body='', modified='2026-12-18', related=['install', 'docs'])
+    lead='The release notes for every published version of notvm, newest first. The latest release is ' + VERSION + '.',
+    crumb='Changelog', blurb='Release notes for every version.', kind='web', body='', related=['install', 'docs'])
 
 FAQ = [
     ('What is notvm?', 'notvm is a free, open-source virtual machine app for Macs with Apple silicon. It runs ARM Linux (Debian, Ubuntu, Fedora, Alpine and Arch Linux ARM), FreeBSD, OpenBSD and Windows 11 ARM, and tries to make the system inside believe it is running on a real laptop.'),
