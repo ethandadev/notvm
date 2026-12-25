@@ -84,6 +84,8 @@ final class Library {
     @ObservationIgnored weak var keyboardWasAt: NSResponder?
     /// The machines that may hold a USB stick of files, as far as this run of the app knows.
     var sticksMayBeIn: Set<UUID> = []
+    /// The notices that offer to eject a machine's sticks, which go when the sticks do.
+    @ObservationIgnored var stickNotices: [UUID: [UUID]] = [:]
     private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "library")
     /// Whether the main window is on the screen, for what is said only there; tests say.
     @ObservationIgnored var mainWindowShown: @MainActor () -> Bool = {
@@ -2212,6 +2214,7 @@ final class Library {
             for id in running.subtracting(found) {
                 settleLaunchRecord(of: id)
                 sticksMayBeIn.remove(id)
+                dismissStickNotices(of: id)
                 saved[id] = nil
                 // What this run had open says nothing of the next, which may be started outside the app.
                 forwarded[id] = nil

@@ -122,6 +122,24 @@ private final class Running {
         #expect(!running.keep.library.canEjectSticks(id))
     }
 
+    @Test func theOfferToEjectGoesWithTheSticks() async throws {
+        let running = try Running("gone")
+        let id = running.machine.id
+        running.answers["helper"] = "helper off"
+        let file = try running.keep.file("gone.txt")
+        func offered() -> Int { Notices.shared.items.count { $0.text.contains("gone.txt") } }
+        await running.deliver([file])
+        await running.deliver([file])
+        #expect(offered() == 2)
+        await running.keep.library.ejectSticks(id) { _, request, _ in running.ask(request) }
+        #expect(offered() == 0)
+        // As the machine stops, too.
+        await running.deliver([file])
+        running.keep.library.apply([:])
+        running.keep.library.apply([:])
+        #expect(offered() == 0)
+    }
+
     @Test func aFullMachineOffersToEject() async throws {
         let running = try Running("ports")
         running.answers["helper"] = "helper off"

@@ -619,7 +619,7 @@
     "Change the usual in Settings…" : {
 
     },
-    "Changes are waiting. They apply at the machine’s next start." : {
+    "Changes are waiting. Restart, or shut the machine down and start it, to apply them. Suspending it undoes changes to the hardware." : {
 
     },
     "Check Automatically" : {

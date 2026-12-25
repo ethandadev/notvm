@@ -296,7 +296,7 @@ struct HealthStrip: View {
         let waiting = library.restarts[machine.id] == nil && library.changesWaiting(machine) == true
         VStack(spacing: 6) {
             if waiting {
-                banner("arrow.clockwise", .secondary, "Changes are waiting. They apply at the machine’s next start.",
+                banner("arrow.clockwise", .secondary, "Changes are waiting. Restart, or shut the machine down and start it, to apply them. Suspending it undoes changes to the hardware.",
                        fix: restartNow)
             }
             ForEach(shown) { kind in

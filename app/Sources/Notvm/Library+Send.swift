@@ -111,10 +111,12 @@ extension Library {
             return
         }
         sticksMayBeIn.insert(id)
-        Notices.shared.post(Self.stickNotice(paths, system: machine.system), symbol: "externaldrive", action: .init(
-            title: String(localized: "Eject")) { [weak self] in
+        let notice = Notices.shared.post(
+            Self.stickNotice(paths, system: machine.system), symbol: "externaldrive",
+            action: .init(title: String(localized: "Eject USB Sticks")) { [weak self] in
                 Task { await self?.ejectSticks(id, ask: ask) }
             })
+        stickNotices[id, default: []].append(notice)
         leftOut(files.count - paths.count)
     }
 
@@ -140,15 +142,24 @@ extension Library {
         let answer = await (ask ?? control)(machine.disk, "usb-stick eject", 10_000)
         if answer == "ok" {
             sticksMayBeIn.remove(id)
+            dismissStickNotices(of: id)
             Notices.shared.post(String(localized: "Ejected the USB sticks"), symbol: "eject")
             return
         }
         // A machine that has stopped since took its sticks with it.
         guard running.contains(id) else { return }
         // As `eject_all` in `stick.rs` says it: there is nothing to offer any more.
-        if answer == "no USB stick was made for this machine" { sticksMayBeIn.remove(id) }
+        if answer == "no USB stick was made for this machine" {
+            sticksMayBeIn.remove(id)
+            dismissStickNotices(of: id)
+        }
         alert(String(localized: "“\(machine.name)” could not do that"),
               answer.map { Self.complaint($0) } ?? String(localized: "It is not responding. Try again, or use Force Stop."))
+    }
+
+    /// Take away the offers to eject sticks that are no longer in the machine.
+    func dismissStickNotices(of id: UUID) {
+        stickNotices.removeValue(forKey: id)?.forEach(Notices.shared.dismiss)
     }
 
     /// A complaint of the machine about files, as a sentence: the home folder written "~", and without the number the
