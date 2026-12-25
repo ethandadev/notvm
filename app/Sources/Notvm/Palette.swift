@@ -128,9 +128,8 @@ struct CommandPalette: View {
             }
         }
         .frame(width: 520)
-        // Glass enough to sit over the window, and opaque enough to be read over anything in it.
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.82), in: .rect(cornerRadius: 20))
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        // Glass enough to sit over the window, and tinted enough to be read over anything in it.
+        .floatingGlass(.rect(cornerRadius: 20), tint: Color(nsColor: .windowBackgroundColor).opacity(0.55))
         .shadow(color: .black.opacity(0.22), radius: 30, y: 16)
         .padding(.top, 70)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
