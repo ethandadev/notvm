@@ -39,6 +39,42 @@ enum PaletteSearch {
     }
 }
 
+extension Library {
+    /// Show the palette, noting what has the keyboard. With the large preview up, what had it before the preview is
+    /// kept.
+    func openPalette(from responder: NSResponder? = NSApp?.keyWindow?.firstResponder) {
+        guard !showingPalette else { return }
+        if previewing == nil {
+            // What is typed into a field is typed into the window's one editor, which goes elsewhere: keep the field.
+            if let editor = responder as? NSTextView, editor.isFieldEditor {
+                keyboardWasAt = editor.delegate as? NSView
+            } else {
+                keyboardWasAt = responder
+            }
+        }
+        showingPalette = true
+    }
+
+    /// Put the palette away and give the keyboard back, unless what it did has taken it elsewhere.
+    func closePalette() {
+        guard showingPalette else { return }
+        showingPalette = false
+        let before = page
+        // Once the palette has given the keyboard up, and what was chosen in it has run.
+        DispatchQueue.main.async { [weak self] in
+            // With the preview up, it is for the preview to give back.
+            guard let self, !showingPalette, previewing == nil else { return }
+            let responder = keyboardWasAt as? NSView
+            keyboardWasAt = nil
+            // A sheet or a name being typed has the keyboard by now, or is about to.
+            guard page == before, SidebarState.shared.renaming == nil, !creating, !adding, !welcoming,
+                  reporting == nil, removing == nil, stopping == nil, restartAsked == nil, problem == nil
+            else { return }
+            responder?.window?.makeFirstResponder(responder)
+        }
+    }
+}
+
 /// Everything the app can do, a few keystrokes away: ⌘K, type, Return.
 struct CommandPalette: View {
     @Environment(Library.self) private var library
@@ -196,6 +232,6 @@ struct CommandPalette: View {
     }
 
     private func close() {
-        withAnimation(still ? nil : .flow) { library.showingPalette = false }
+        withAnimation(still ? nil : .flow) { library.closePalette() }
     }
 }

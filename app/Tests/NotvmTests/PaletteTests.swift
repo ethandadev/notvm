@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import AppKit
 import Testing
 
 @testable import Notvm
@@ -115,4 +116,55 @@ func palettePictures() async throws {
         keep.library.asked = .palette(words)
         try await ActionPictures.draw(CommandPalette().environment(keep.library), width: 700, height: 500, name: name)
     }
+}
+
+private final class Holder: NSView {
+    override var acceptsFirstResponder: Bool { true }
+}
+
+/// Lets what was put on the main queue run.
+@MainActor private func settle() async {
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        DispatchQueue.main.async { done.resume() }
+    }
+}
+
+@MainActor @Test func closingThePaletteGivesTheKeyboardBackUnlessItWentElsewhere() async throws {
+    let keep = try Keep("palette-keys")
+    let library = keep.library
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],
+                          backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let (list, field) = (Holder(), Holder())
+    window.contentView?.addSubview(list)
+    window.contentView?.addSubview(field)
+
+    #expect(window.makeFirstResponder(list))
+    library.openPalette(from: window.firstResponder)
+    #expect(window.makeFirstResponder(field))
+    library.closePalette()
+    await settle()
+    #expect(window.firstResponder === list)
+    #expect(library.keyboardWasAt == nil)
+
+    // Gone to another page from the palette: the keyboard is left where it is.
+    library.openPalette(from: window.firstResponder)
+    #expect(window.makeFirstResponder(field))
+    library.closePalette()
+    library.page = .installers
+    await settle()
+    #expect(window.firstResponder === field)
+    #expect(library.keyboardWasAt == nil)
+
+    // With the large preview opened from it, the preview has it to give back.
+    #expect(window.makeFirstResponder(list))
+    library.openPalette(from: window.firstResponder)
+    library.closePalette()
+    library.preview(UUID())
+    #expect(window.makeFirstResponder(field))
+    await settle()
+    #expect(library.keyboardWasAt === list)
+    library.closePreview()
+    await settle()
+    #expect(window.firstResponder === list)
 }

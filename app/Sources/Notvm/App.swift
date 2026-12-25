@@ -537,7 +537,9 @@ struct ViewMenuItems: View {
         Divider()
         Button("Command Palette…") {
             openWindow(id: "main")
-            withAnimation(.flow) { library.showingPalette.toggle() }
+            withAnimation(.flow) {
+                if library.showingPalette { library.closePalette() } else { library.openPalette() }
+            }
         }
         .keyboardShortcut("k")
     }

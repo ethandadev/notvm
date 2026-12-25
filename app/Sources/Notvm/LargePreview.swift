@@ -32,7 +32,8 @@ extension Library {
     func preview(_ id: UUID, among order: [UUID]? = nil) {
         let listed = order ?? (machines.filter { $0.pinned == true } + machines.filter { $0.pinned != true }).map(\.id)
         // What had the keyboard gets it back when the preview closes.
-        if previewing == nil { keyboardWasAt = NSApp?.keyWindow?.firstResponder }
+        // Opened from the palette, it keeps what had the keyboard before the palette.
+        if previewing == nil && keyboardWasAt == nil { keyboardWasAt = NSApp?.keyWindow?.firstResponder }
         showingPalette = false
         previewing = Preview(machine: id, order: listed.contains(id) ? listed : [id])
     }
