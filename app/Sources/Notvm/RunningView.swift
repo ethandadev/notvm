@@ -275,6 +275,7 @@ private struct OverviewCard: View {
         .accessibilityLabel("\(machine.name), \(state.title)")
         // Reached by the keyboard as one thing: Return opens its page, Space looks at its screen.
         .focusable()
+        .contentShape(.focusEffect, .rect(cornerRadius: 22))
         // Left to a button inside that has the keyboard.
         .onKeyPress(.return) {
             guard !onButton else { return .ignored }
