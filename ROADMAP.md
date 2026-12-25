@@ -267,6 +267,11 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] Import UTM (`.utm`) and Parallels (`.pvm`) bundles; needs real exports to test against
 - [x] x86 Linux programs on an ARM guest by a one-click FEX-Emu or box64 setup: `notvm guest x86-setup --ssh user@host:port [--engine box64|fex] [--rootfs]` says what it would install, asks (or `--yes`), and installs box64 from the distribution's archive or FEX-Emu from its Ubuntu PPA (key pinned), registered with binfmt_misc; `--check`, `--remove`. box64 tried in the Debian 13 lab machine (`hello`, ripgrep and xz amd64 run; jq does not), FEX not tried; no app button yet. See [docs/x86-programs.md](docs/x86-programs.md)
 - [ ] Sandbox the app's own machines: written, window path not run in a window (the app passes `--sandbox`; a machine's For developers setting turns it off; the checklist in [docs/sandbox.md](docs/sandbox.md#try-it-in-a-window) is for a window)
+- [ ] Experimental: whole-machine emulation, so that systems built for Intel and AMD PCs (x86-64) start in notvm. Off by
+  default and marked experimental, because every instruction has to be translated: far slower than an ARM guest, which
+  runs on the Mac's own cores. Good first goals: a small x86-64 Linux to a login prompt, then an older desktop system. To
+  decide: our own translator, or an existing one beside notvm. (x86 programs inside an ARM Linux guest already work:
+  [docs/x86-programs.md](docs/x86-programs.md))
 
 ## Small things, after 1.0.0
 Little changes to the app, none needed for 1.0.0. Each keeps the rule that nothing is installed in the guest unless the user turns it on.
