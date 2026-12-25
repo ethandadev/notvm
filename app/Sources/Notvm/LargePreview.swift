@@ -59,6 +59,14 @@ extension Library {
         DispatchQueue.main.async { responder?.window?.makeFirstResponder(responder) }
     }
 
+    /// Take the screen of a running machine at its full size, by way of `file`. Nothing is taken for a main window that
+    /// cannot be seen, where the preview is: the app as a whole may still be, by the small window.
+    func look(at machine: Machine, into file: URL) async -> NSImage? {
+        guard mainWindowShown(), await control(machine.disk, "screenshot 0 \(file.path)", 2000) == "ok",
+              let data = try? Data(contentsOf: file) else { return nil }
+        return NSImage(data: data)
+    }
+
     /// When the last picture of a machine's screen was taken.
     func pictureDate(of id: UUID) -> Date? {
         (try? FileManager.default.attributesOfItem(atPath: picture(of: id).path))?[.modificationDate] as? Date
@@ -198,10 +206,7 @@ struct LargePreview: View {
             .appendingPathComponent("notvm-look-\(machine.id.uuidString).png")
         defer { try? FileManager.default.removeItem(at: file) }
         while !Task.isCancelled {
-            // Nothing is taken for a window that cannot be seen.
-            if NSApp?.occlusionState.contains(.visible) != false,
-               await library.control(machine.disk, "screenshot 0 \(file.path)", 2000) == "ok", !Task.isCancelled,
-               let data = try? Data(contentsOf: file), let picture = NSImage(data: data) {
+            if let picture = await library.look(at: machine, into: file), !Task.isCancelled {
                 live = LiveFrame(machine: machine.id, picture: picture)
                 if paused { return }
             }

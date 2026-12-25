@@ -59,3 +59,17 @@ import Testing
     library.closePreview()
     #expect(library.commandTarget?.id == first.id)
 }
+
+@MainActor @Test func nothingIsTakenForAPreviewWhoseWindowCannotBeSeen() async throws {
+    let keep = try Keep("unseen-look")
+    let machine = try keep.add(Machine(name: "a", system: .linux, disk: try keep.file("a.img").path))
+    var asked = 0
+    keep.library.control = { _, _, _ in asked += 1; return "ok" }
+    keep.library.mainWindowShown = { false }
+    let file = keep.folder.appendingPathComponent("look.png")
+    #expect(await keep.library.look(at: machine, into: file) == nil)
+    #expect(asked == 0)
+    keep.library.mainWindowShown = { true }
+    _ = await keep.library.look(at: machine, into: file)
+    #expect(asked == 1)
+}
