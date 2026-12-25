@@ -93,7 +93,6 @@ final class FloatingPanel: NSPanel {
 /// What the floating window shows: the machine's name and state, and its screen.
 struct FloatingView: View {
     @Environment(Library.self) private var library
-    @Environment(\.accessibilityReduceMotion) private var still
     /// A screen, and the pointer over it, for a picture of the app.
     var posed: NSImage?
     var posedHover = false
@@ -145,7 +144,7 @@ struct FloatingView: View {
             .overlay(alignment: .bottom) { controls(for: machine, running: running, paused: paused) }
         }
         .ignoresSafeArea()
-        .onHover { over in withAnimation(still ? nil : .easeOut(duration: 0.15)) { hovering = over } }
+        .onHover { over in withAnimation(.fade) { hovering = over } }
         .task(id: "\(machine.id) \(running) \(paused)") { await watch(machine, running: running, paused: paused) }
     }
 
