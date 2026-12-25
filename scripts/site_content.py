@@ -480,7 +480,8 @@ PAGES['install'] = dict(
            ('Press Start', 'The installer starts in the machine\u2019s window. Answer its questions there. Your new laptop is booting.')],
     body=NEED + '<h2>With Homebrew</h2><p>This installs the app and also puts the <code>notvm</code> command on your path:</p>' +
     code('brew install --cask ethandadev/tap/notvm') + '<h2>Requirements</h2>' + ul([
-        'An M1 or newer Mac, running macOS 26.', 'Disk space for each system you run: the app shows the download\u2019s size first.']) +
+        'An M1 or newer Mac, running macOS 26.', 'Disk space for each system you run: the app shows the download\u2019s size and how much the Mac has free, and does not begin one that would not fit.',
+        'An ARM64 installer. New Machine warns about an image whose name says it is built for Intel (amd64, x86_64 or x64); it does not block it.']) +
     '<h2>Steps</h2><!--steps-->' + '<h2>Updating</h2><p><strong>Check for Updates\u2026</strong>, in the notvm menu, asks for the newest release and offers to install it. notvm can also look once a day by itself: it asks you about that once, after the welcome, and <strong>Settings &#9656; General</strong> changes your answer. '
     'A check is one anonymous request to GitHub for the newest release, with nothing else sent. An update is installed only if it is signed by the same developer as your copy, notarized by Apple and newer, and not while a machine is running. If you installed notvm with Homebrew, updating from the app is fine.</p>'
     '<h2>Next</h2>' + ul(['<a href="/debian-on-mac/">Run Debian</a>, <a href="/ubuntu-on-apple-silicon/">Ubuntu</a>, <a href="/fedora-on-apple-silicon/">Fedora</a> or <a href="/windows-11-arm-on-mac/">Windows 11 ARM</a>',
@@ -506,7 +507,7 @@ DOCS = [
     ('Looking like a laptop', [('docs/stealth.md', 'Stealth notes', 'How the guest is made to look like a real arm64 machine, and what still shows.'),
                                ('docs/scorecard.md', 'The scorecard', 'Virtualization detectors run against a machine, failures left in.'),
                                ('docs/firmware.md', 'UEFI firmware', 'The firmware notvm boots guests with.')]),
-    ('Graphics', [('docs/benchmarks.md', 'Graphics benchmarks', 'What a change to the GPU thread did, with conditions.'),
+    ('Graphics', [('docs/benchmarks.md', 'Graphics benchmarks', 'What changes to the graphics path did, with conditions.'),
                   ('docs/graphics-plan.md', 'Graphics plan', 'The order graphics work is planned in.'),
                   ('docs/vulkan-plan.md', 'Vulkan in the guest', 'The plan and the current status of Vulkan.'),
                   ('docs/gl-on-angle.md', 'OpenGL past 4.1', 'A spike on newer OpenGL in a Linux guest.'),
