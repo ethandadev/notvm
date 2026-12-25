@@ -52,12 +52,13 @@ struct DownloadIndicator: View {
 
 /// The downloads under way, as cards where the machines they become will be.
 struct DownloadCards: View {
+    @Environment(\.accessibilityReduceMotion) private var still
     @Environment(Library.self) private var library
 
     var body: some View {
         VStack(spacing: 10) {
             ForEach(library.downloads.cards) { card in
-                DownloadCard(card: card).transition(.rise)
+                DownloadCard(card: card).transition(.moving(.rise, still: still))
             }
         }
     }
