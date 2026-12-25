@@ -84,3 +84,24 @@ extension View {
         modifier(FloatingGlass(shape: shape, tint: tint))
     }
 }
+
+/// A bar that floats over the top of what scrolls, which fades softly as it passes under. In a picture of the app it
+/// is a plain inset: offscreen the system's edge effect is drawn over the whole of what scrolls, and hides it.
+private struct FloatingBar<Bar: View>: ViewModifier {
+    let bar: Bar
+    @Environment(\.stillFrame) private var stillFrame
+
+    func body(content: Content) -> some View {
+        if stillFrame {
+            content.safeAreaInset(edge: .top, spacing: 0) { bar }
+        } else {
+            content
+                .safeAreaBar(edge: .top, spacing: 0) { bar }
+                .scrollEdgeEffectStyle(.soft, for: .top)
+        }
+    }
+}
+
+extension View {
+    func floatingBar(@ViewBuilder _ bar: () -> some View) -> some View { modifier(FloatingBar(bar: bar())) }
+}
