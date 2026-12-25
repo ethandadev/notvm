@@ -231,6 +231,8 @@ private struct OverviewCard: View {
                     .buttonStyle(.plain)
                     .font(.headline)
                     .lineLimit(1)
+                    // So that VoiceOver can go from card to card by heading.
+                    .accessibilityAddTraits(.isHeader)
                 if machine.pinned == true {
                     Image(systemName: "pin.fill")
                         .font(.caption)

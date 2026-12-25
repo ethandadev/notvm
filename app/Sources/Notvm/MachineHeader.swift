@@ -82,6 +82,7 @@ struct MachineHeader: View {
                             .accessibilityHidden(true)
                     }
                     Text(machine.name).font(.largeTitle.bold()).lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
                 }
                 status
             }

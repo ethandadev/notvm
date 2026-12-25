@@ -119,6 +119,7 @@ struct LookPicker: View {
             .overlay { if chosen && accent == nil { Circle().strokeBorder(Color.primary, lineWidth: 2) } }
         }
         .buttonStyle(.plain)
+        .help(accent.map { Text($0.label) } ?? Text("No color"))
         .accessibilityLabel(accent.map { Text($0.label) } ?? Text("No color"))
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }

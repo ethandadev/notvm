@@ -74,3 +74,18 @@ func flowTimelinePictures() async throws {
             .write(to: out.appendingPathComponent("timeline-\(mode).png"))
     }
 }
+
+/// The shortcuts window where there is room for all of its height, and where there is not.
+@MainActor
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NOTVM_FLOW_SNAPSHOTS"]?.isEmpty == false))
+func flowShortcutSheetHeights() throws {
+    let keep = try Keep("shortcuts")
+    let host = NSHostingView(rootView: ShortcutSheet(library: keep.library))
+    func height(offered: CGFloat) -> CGFloat {
+        NSHostingController(rootView: ShortcutSheet(library: keep.library))
+            .sizeThatFits(in: CGSize(width: 1000, height: offered)).height
+    }
+    #expect(host.fittingSize.height == 640)
+    #expect(height(offered: 2000) == 640)
+    #expect(height(offered: 560) == 560)
+}

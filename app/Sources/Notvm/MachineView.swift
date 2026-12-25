@@ -51,6 +51,7 @@ enum MachineTab: String, CaseIterable, Identifiable {
 
 struct MachineView: View {
     @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var still
     @Environment(Connections.self) private var connections: Connections?
     @State var machine: Machine
     @AppStorage("machineTab") private var tab = MachineTab.general
@@ -673,7 +674,7 @@ struct MachineView: View {
             if let laptop = Model.named(machine.names.model), laptop.preset != nil {
                 armLaptopNotes(laptop)
             }
-            Toggle("Show all hardware names", isOn: $showingNames.animation())
+            Toggle("Show all hardware names", isOn: $showingNames.animation(still ? nil : .flow))
             if showingNames {
                 name("Maker", \.maker)
                 name("Model name", \.product)
