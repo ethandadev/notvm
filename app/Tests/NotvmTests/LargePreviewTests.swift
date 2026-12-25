@@ -56,6 +56,10 @@ import Testing
     library.preview(first.id)
     library.movePreview(1)
     #expect(library.commandTarget?.id == second.id)
+    // The palette names the menu's shortcuts for the same machine.
+    let windows = PaletteCommand.all(in: library, hooks: PaletteCommand.Hooks()).filter { $0.shortcut == "⌘S" }
+    #expect(!windows.isEmpty)
+    #expect(windows.allSatisfy { $0.id.hasSuffix(second.id.uuidString) })
     library.closePreview()
     #expect(library.commandTarget?.id == first.id)
 }
@@ -72,4 +76,18 @@ import Testing
     keep.library.mainWindowShown = { true }
     _ = await keep.library.look(at: machine, into: file)
     #expect(asked == 1)
+}
+
+@MainActor @Test func goingSomewhereClosesThePreview() throws {
+    let keep = try Keep("gone-to")
+    let first = try keep.add(Machine(name: "a", system: .linux, disk: try keep.file("a.img").path))
+    let library = keep.library
+    library.page = .overview
+    library.preview(first.id)
+    library.page = .machine(first.id)
+    #expect(library.previewing == nil)
+    // Also to the page that is already behind it.
+    library.preview(first.id)
+    PaletteCommand.all(in: library, hooks: PaletteCommand.Hooks()).first { $0.id == "open \(first.id)" }?.run()
+    #expect(library.previewing == nil)
 }

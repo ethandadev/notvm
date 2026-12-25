@@ -31,7 +31,7 @@ struct PaletteCommand: Identifiable {
     /// What can be done now: to the selected machine first, then to the machines last used, then to the app.
     @MainActor
     static func all(in library: Library, hooks: Hooks) -> [PaletteCommand] {
-        let selected = library.selected
+        let selected = library.commandTarget
         var commands = RecentMachines.order(library.machines, selected: selected?.id).flatMap { machine in
             about(machine, in: library, chosen: machine.id == selected?.id)
         }
@@ -150,6 +150,8 @@ struct PaletteCommand: Identifiable {
         add("rename", String(localized: "Rename \(name)"), "pencil", shortcut: "F2") {
             // The name is typed in the sidebar's row, which a search may have left out.
             library.machineQuery = ""
+            library.keyboardWasAt = nil
+            library.closePreview()
             library.page = .machine(id)
             SidebarState.shared.renaming = id
         }
@@ -162,6 +164,7 @@ struct PaletteCommand: Identifiable {
         let tabs = MachineTab.tabs(for: machine)
         func show(_ tab: MachineTab) {
             MachineTab.show(tab, for: id)
+            library.closePreview()
             library.page = .machine(id)
         }
         if tabs.contains(.snapshots) {
@@ -174,7 +177,10 @@ struct PaletteCommand: Identifiable {
             add("float", String(localized: "Float \(name) in a Small Window"), "pip.enter") { library.float(id) }
         }
         add("look", String(localized: "Quick Look \(name)"), "eye", shortcut: "⌘Y", queryOnly: true) { library.preview(id) }
-        add("open", String(localized: "Go to \(name)"), Notvm.symbol(machine.system)) { library.page = .machine(id) }
+        add("open", String(localized: "Go to \(name)"), Notvm.symbol(machine.system)) {
+            library.closePreview()
+            library.page = .machine(id)
+        }
         return commands
     }
 

@@ -107,7 +107,11 @@ final class Library {
 
     /// What the window shows, and the sheets and questions that menus open.
     var page: Page? {
-        didSet { UserDefaults.standard.set(page?.stored, forKey: Settings.page) }
+        didSet {
+            UserDefaults.standard.set(page?.stored, forKey: Settings.page)
+            // What was gone to is not left behind a preview.
+            if page != oldValue { closePreview() }
+        }
     }
     var adding = false
     var creating = false

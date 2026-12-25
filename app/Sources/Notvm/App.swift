@@ -383,6 +383,8 @@ struct MachineCommands: Commands {
         Button("Rename") {
             openWindow(id: "main")
             let id = selected?.id
+            // Not given back to where it was, which would take it from the name's field.
+            library.keyboardWasAt = nil
             library.closePreview()
             SidebarState.shared.renaming = id
         }
