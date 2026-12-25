@@ -37,6 +37,12 @@ extension Library {
         previewing = Preview(machine: id, order: listed.contains(id) ? listed : [id])
     }
 
+    /// What the Machine menu acts on: the machine the preview shows while it is open, or else the selected one.
+    var commandTarget: Machine? {
+        guard let previewing else { return selected }
+        return machines.first { $0.id == previewing.machine }
+    }
+
     func movePreview(_ step: Int) {
         guard let next = previewing?.moved(step, having: Set(machines.map(\.id))),
               let name = machines.first(where: { $0.id == next.machine })?.name else { return }

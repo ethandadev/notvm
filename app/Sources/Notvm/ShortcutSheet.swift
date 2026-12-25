@@ -127,7 +127,7 @@ struct ScreenSizeMenu: View {
     let library: Library
 
     var body: some View {
-        let machine = library.selected
+        let machine = library.commandTarget
         let usable = machine.map { library.running.contains($0.id) && $0.hasControls
             && library.statuses[$0.id]?.paused != true } ?? false
         Menu("Screen Size") {

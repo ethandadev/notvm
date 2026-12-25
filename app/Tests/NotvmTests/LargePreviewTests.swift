@@ -45,3 +45,17 @@ import Testing
     #expect(frame.picture(of: first) === picture)
     #expect(frame.picture(of: second) == nil)
 }
+
+@MainActor @Test func theMachineMenuActsOnTheMachineThePreviewShows() throws {
+    let keep = try Keep("target")
+    let first = try keep.add(Machine(name: "a", system: .linux, disk: try keep.file("a.img").path))
+    let second = try keep.add(Machine(name: "b", system: .linux, disk: try keep.file("b.img").path))
+    let library = keep.library
+    library.page = .machine(first.id)
+    #expect(library.commandTarget?.id == first.id)
+    library.preview(first.id)
+    library.movePreview(1)
+    #expect(library.commandTarget?.id == second.id)
+    library.closePreview()
+    #expect(library.commandTarget?.id == first.id)
+}

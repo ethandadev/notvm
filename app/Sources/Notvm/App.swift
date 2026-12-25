@@ -256,7 +256,7 @@ struct MachineCommands: Commands {
     let library: Library
     @Environment(\.openWindow) private var openWindow
 
-    private var selected: Machine? { library.selected }
+    private var selected: Machine? { library.commandTarget }
     private var running: Bool { selected.map { library.running.contains($0.id) } ?? false }
     private var paused: Bool { selected.flatMap { library.statuses[$0.id]?.paused } ?? false }
     private var busy: Bool { selected.map { library.busy.contains($0.id) } ?? false }
@@ -382,7 +382,9 @@ struct MachineCommands: Commands {
         .disabled(selected == nil || running || busy)
         Button("Rename") {
             openWindow(id: "main")
-            SidebarState.shared.renaming = selected?.id
+            let id = selected?.id
+            library.closePreview()
+            SidebarState.shared.renaming = id
         }
         .keyboardShortcut(SidebarState.f2, modifiers: [])
         .help("Change the machine’s name in the sidebar")
@@ -406,7 +408,9 @@ struct MachineCommands: Commands {
         Divider()
         Button("Remove…") {
             openWindow(id: "main")
-            library.removing = selected
+            let machine = selected
+            library.closePreview()
+            library.removing = machine
         }
         .disabled(selected == nil || running || busy)
     }
