@@ -23,6 +23,8 @@ private func filming(_ name: String) throws -> (Keep, Machine) {
     let machine = try keep.add(Machine(name: "Debian/\(name)", system: .linux, disk: try keep.file("a.img").path))
     keep.library.apply([machine.id: try #require(Control.Status("running 4242 \(machine.disk)"))])
     keep.library.control = { _, request, _ in
+        // A machine found running is also asked about its ports.
+        guard request.hasPrefix("screenshot ") else { return nil }
         let path = request.split(separator: " ", maxSplits: 2).last.map(String.init) ?? ""
         return (try? writeScreen(path)) == nil ? "cannot write it" : "ok"
     }
@@ -138,6 +140,8 @@ enum ActionPictures {
     var written = 0
     // The second is answered before the first is read.
     keep.library.control = { _, request, _ in
+        // A machine found running is also asked about its ports.
+        guard request.hasPrefix("screenshot ") else { return nil }
         let path = request.split(separator: " ", maxSplits: 2).last.map(String.init) ?? ""
         try? writeScreen(path)
         written += 1
