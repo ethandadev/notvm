@@ -157,6 +157,24 @@ private final class Rig {
         #expect(rig.library.problem?.hasPrefix("No snapshot was taken") == true)
     }
 
+    /// One that has hung stops answering without having shut down, and still holds its disk.
+    @Test func oneThatGoesSilentButKeepsItsDiskIsNeitherSnapshottedNorStarted() async throws {
+        let rig = try Rig("snapshot-hung")
+        let now = Date.now
+        await rig.library.restart(rig.machine.id, snapshot: true, now: now)?.value
+        rig.library.stillLife = false
+        let held = open(rig.machine.disk, O_RDONLY)
+        defer { close(held) }
+        #expect(flock(held, LOCK_EX | LOCK_NB) == 0)
+        rig.powerOff()
+        #expect(rig.library.restarts[rig.machine.id] != nil)
+        rig.library.advanceRestarts(now: now.addingTimeInterval(Restart.patience + 1))
+        try await rig.settled()
+        #expect(rig.library.problemTitle == "“Debian” did not shut down")
+        #expect(rig.asked.isEmpty)
+        #expect(rig.started.isEmpty)
+    }
+
     @Test func aSnapshotThatFailsIsSaidAndTheMachineStillStarts() async throws {
         let rig = try Rig("snapshot-fails", failingSave: true)
         await rig.library.restart(rig.machine.id, snapshot: true)?.value

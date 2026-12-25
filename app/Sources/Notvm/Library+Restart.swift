@@ -71,19 +71,19 @@ extension Library {
                 restarts[id] = nil
                 continue
             }
-            if running.contains(id) || isStartedHere(id) {
-                guard now >= restart.deadline else { continue }
+            let gone = !running.contains(id) && !isStartedHere(id)
+            if gone && isSuspended(machine) {
+                // It was saved, not shut down: starting it now would be a resume, which nobody asked for.
+                restarts[id] = nil
+            } else if gone && !Self.inUse(machine.disk) {
+                restarts[id]?.step = .between
+                Task { await finishRestart(of: id) }
+            } else if now >= restart.deadline {
+                // Still answering, or silent with its disk still held, as one that has hung is.
                 restarts[id] = nil
                 alert(String(localized: "“\(machine.name)” did not shut down"), restart.snapshot
                     ? String(localized: "No snapshot was taken and it was not restarted. Look at its window, or use Force Stop.")
                     : String(localized: "It was not restarted. Look at its window, or use Force Stop."))
-            } else if isSuspended(machine) {
-                // It was saved, not shut down: starting it now would be a resume, which nobody asked for.
-                restarts[id] = nil
-            } else if !Self.inUse(machine.disk) || now >= restart.deadline {
-                // Until then the program that ran it may still be writing the last of the disk out.
-                restarts[id]?.step = .between
-                Task { await finishRestart(of: id) }
             }
         }
     }
