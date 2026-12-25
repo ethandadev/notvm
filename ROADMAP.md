@@ -272,7 +272,7 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
   runs on the Mac's own cores. Good first goals: a small x86-64 Linux to a login prompt, then an older desktop system. With
   a translator of our own, written from scratch like the rest of notvm, not an existing one. (x86 programs inside an ARM Linux guest already work:
   [docs/x86-programs.md](docs/x86-programs.md))
-- [ ] More systems for the translator, after x86-64 works and in this order. Each needs the computer around the processor
+- [ ] After 2.0: more systems for the translator, in this order. Each needs the computer around the processor
   too: its disk, screen, keyboard and firmware. Not a goal: every processor QEMU has.
   1. classic PCs: DOS and Windows 95 to 7, which reuse most of the x86-64 work
   2. RISC-V, starting with Linux
