@@ -111,3 +111,9 @@ private func said(_ text: String) -> Bool { Notices.shared.items.contains { $0.t
     #expect(clipboard.string(forType: .string) == keep.library.commandLine(machine))
     #expect(Notices.shared.items.contains { $0.text == "Command copied" })
 }
+
+@MainActor @Test func aThingUnderWayKeepsItsNameWhenAnEarlierOneFinishes() {
+    let both = WorkingNotes.keyed(["Copying", "Exporting", "Copying"])
+    #expect(Set(both).count == 3)
+    #expect(WorkingNotes.keyed(["Exporting", "Copying"]).allSatisfy(both.contains))
+}
