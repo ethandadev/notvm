@@ -265,13 +265,19 @@ PAGES['realistic-hardware'] = dict(
         'Nothing installed inside: no guest tools and no agent.',
         'A counter that starts at zero when the machine is switched on, so it does not show how long your Mac has been up, and serial numbers, a UUID and a network address of its own, so it does not look like every other notvm.',
         'A firmware setup screen on F2, a battery and a thermal zone, a trackpad as a touchpad, and a fingerprint reader answered by Touch ID.']) +
+    '<h2>New in machines made with 1.0.0</h2>' + ul([
+        'With 3D on and the default ThinkPad, OpenGL and Vulkan name an Intel Iris Xe GPU where they named the Mac\u2019s. The names the Arm laptop profiles give have not been read in a guest.',
+        'The firmware tables describe the laptop\u2019s three caches, a battery and a boot status, soldered LPDDR5 memory and a processor with no socket. The battery is 57 Wh, with a model and serial number.',
+        'The NVMe drive answers as a Samsung drive does in more places, and it and the USB controller show a PCI Express link.']) +
+    '<p>A machine made before 1.0.0 keeps the hardware it had, the Mac\u2019s GPU name included, so that Windows\u2019 activation and a suspended machine see nothing change.</p>'
     '<h2>What it does not hide</h2>' + ul([
+        'With 3D, <code>virgl</code> and <code>Venus</code> stay in the graphics names, the virtual GPU keeps its PCI ID <code>1af4:1050</code>, and Vulkan lists a CPU-type device.',
         'Timing is never quite like real hardware, and the chip itself still identifies as Apple\u2019s. The network card and keyboard stay as they are.',
         'A desktop needs a display adapter that a machine can tell is virtual (virtio, PCI vendor 1af4); its ID cannot be disguised because the guest\u2019s stock driver finds it by that number. The shared folder and the memory balloon are virtio too.',
         'It is a best-effort target, not a guarantee. If you need a machine that cannot be told from real hardware, notvm is not that.']) +
     '<h2>The scorecard, failures included</h2>'
     '<p><code>notvm scorecard</code> runs the usual virtualization detectors inside a running Linux machine over ssh and prints PASS, FAIL and INFO with the evidence for each. '
-    'The numbers below are from notvm 0.8.0, run on 17 December 2026 on an M3 Max with macOS 26, in a Debian 13 guest with 4 virtual CPUs, with the 30 checks the script had then. They have not been rerun for 0.9.0, and the script has gained checks since.</p>' +
+    'The numbers below are from notvm 0.8.0, run on 17 December 2026 on an M3 Max with macOS 26, in a Debian 13 guest with 4 virtual CPUs, with the 30 checks the script had then. They have not been rerun for 0.9.0 or 1.0.0. The script has gained checks since, and the hardware has changed.</p>' +
     table(['Machine', 'PASS', 'FAIL', 'INFO'], [['Default', '17', '6', '7'], ['<code>--stealth</code>', '17', '6', '7'], ['<code>--stealth --gpu</code>', '14', '9', '7'],
                                                 ['Surface Laptop 7 profile', '20', '3', '7'], ['ThinkPad T14s Gen 6 profile', '20', '3', '7'], ['Dell XPS 13 9345 profile', '20', '3', '7']]) +
     '<p>For the default machine the failures include: the processor record says Apple M2 Max, which a check lists as a giveaway; the claimed ThinkPad X1 Carbon is an Intel laptop and no such Arm laptop exists; the core count does not fit the claimed machine; the kernel log mentions Apple; and the disk\u2019s model, serial and size do not match what its name says. '
