@@ -670,7 +670,8 @@ struct ContentView: View {
             // Under the search field, which keeps its own spaces.
             .onKeyPress(.space) { previewSelected(among: (pinned + others).map(\.id)) }
             .searchable(text: $library.machineQuery, placement: .sidebar, prompt: "Search machines")
-            .animation(reduceMotion ? nil : .flow, value: shown.map(\.id))
+            // Both lists, so that a pinned row travels from one to the other.
+            .animation(.moves(still: reduceMotion), value: [pinned.map(\.id), others.map(\.id)])
             .onKeyPress(.return) { openSelected() }
             .onKeyPress(SidebarState.f2) { renameSelected() }
             .onDeleteCommand {
