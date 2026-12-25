@@ -198,6 +198,7 @@ private struct OverScreenButtonStyle: ButtonStyle {
             .frame(width: 28, height: 28)
             .background(.black.opacity(opaque ? 1 : configuration.isPressed ? 0.9 : 0.72), in: .circle)
             .contentShape(.circle)
+            .contentShape(.focusEffect, .circle)
             .contrastEdge(Circle(), color: .white)
     }
 }
