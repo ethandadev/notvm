@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// How things move in the app. One spring everywhere, so that the whole of it feels like one object, and nothing at
-/// all where the Mac is asked to reduce motion.
+/// How things move in the app. One spring everywhere, so that the whole of it feels like one object, and nothing that
+/// changes place or size where the Mac is asked to reduce motion.
 extension Animation {
     /// What follows a click: quick off the mark, settling softly.
     static let flow = Animation.spring(duration: 0.45, bounce: 0.16)
@@ -24,5 +24,10 @@ extension AnyTransition {
     /// One page or section giving way to another.
     static var rise: AnyTransition {
         .asymmetric(insertion: .opacity.combined(with: .offset(y: 14)), removal: .opacity)
+    }
+
+    /// `transition`, or only a fade where motion is to be reduced.
+    static func moving(_ transition: AnyTransition, still: Bool) -> AnyTransition {
+        still ? .opacity.animation(.fade) : transition
     }
 }
