@@ -1,5 +1,11 @@
 import Foundation
 
+/// How a round of Suspend All went: the names of those that were not saved, and all the machines it took up.
+struct SuspendRound {
+    var failed: [String] = []
+    var found: Set<UUID> = []
+}
+
 /// What is done to every running machine at once.
 extension Library {
     /// Whether a machine can be saved as it is: not a Mac one, nor one whose changes are thrown away.
@@ -13,22 +19,33 @@ extension Library {
     /// that cannot be are left running and named. Returns the names of those that should have been saved and were not.
     @discardableResult
     func suspendAll() async -> [String] {
-        // Quit's "Suspend and Quit" may come while one started from a menu is still going.
-        if let suspendingAll { return await suspendingAll.value }
-        let round = Task { await suspendInTurn() }
+        // Quit's "Suspend and Quit" may come while one started from a menu is still going. Its answer counts, and what
+        // was started since it began gets a round of its own.
+        var earlier = SuspendRound()
+        while let underWay = suspendingAll {
+            let round = await underWay.value
+            earlier.failed += round.failed
+            earlier.found.formUnion(round.found)
+        }
+        if !earlier.found.isEmpty,
+           !running.contains(where: { !earlier.found.contains($0) && !wasSaved($0) }) { return earlier.failed }
+        let round = Task {
+            // Cleared by the round itself, so that none who waited for it finds it still here.
+            defer { suspendingAll = nil }
+            return await suspendInTurn(except: earlier.found)
+        }
         suspendingAll = round
-        defer { suspendingAll = nil }
-        return await round.value
+        return earlier.failed + (await round.value).failed
     }
 
-    private func suspendInTurn() async -> [String] {
-        let found = runningMachines
+    private func suspendInTurn(except done: Set<UUID>) async -> SuspendRound {
+        let found = runningMachines.filter { !done.contains($0.id) && !wasSaved($0.id) }
         let left = found.filter { !Self.canSuspend($0) }.map(\.name)
         var failed: [String] = []
         var why: String?
         for machine in found where Self.canSuspend(machine) {
-            // One may have stopped while those before it were being saved.
-            guard running.contains(machine.id) else { continue }
+            // One may have stopped, or been saved, while those before it were being saved.
+            guard running.contains(machine.id), !wasSaved(machine.id) else { continue }
             suspendingAllAt = machine.name
             if !(await suspendAndWait(machine.id)) {
                 failed.append(machine.name)
@@ -49,7 +66,7 @@ extension Library {
             let still = String(localized: "Still running: \(names).")
             alert(String(localized: "Not every machine was suspended"), [still, why].compactMap { $0 }.joined(separator: " "))
         }
-        return failed
+        return SuspendRound(failed: failed, found: Set(found.map(\.id)))
     }
 
     /// Ask every running machine to turn itself off.

@@ -1354,24 +1354,42 @@ final class Library {
     /// The machine Suspend All is saving now, by name, which the foot of the window says.
     var suspendingAllAt: String?
     /// The round of Suspend All under way, which anyone else who asks for one waits for.
-    @ObservationIgnored var suspendingAll: Task<[String], Never>?
+    @ObservationIgnored var suspendingAll: Task<SuspendRound, Never>?
+    /// The saving of each machine in `suspending`, for whoever else asks for it.
+    @ObservationIgnored private var writing: [UUID: Task<Bool, Never>] = [:]
+    /// The process of each machine that was saved, until it is no longer counted as running.
+    @ObservationIgnored private var saved: [UUID: Int32] = [:]
+
+    /// Whether the machine as it is counted now has been saved, and so is only waiting to be missed.
+    func wasSaved(_ id: UUID) -> Bool {
+        running.contains(id) && saved[id] != nil && saved[id] == statuses[id]?.pid ?? 0
+    }
 
     /// Save a running machine beside its disk and end it; the next start carries on from there. `saved` is told once
     /// that has worked.
     func suspend(_ id: UUID, saved: (@MainActor () -> Void)? = nil) {
         restarts[id] = nil
-        guard suspending.insert(id).inserted else { return }
-        Task { if await writeState(of: id) { saved?() } }
+        guard !wasSaved(id), let write = beginWriting(id) else { return }
+        Task { if await write.value { saved?() } }
     }
 
     /// The same, waited for. Says whether the machine was saved, also when it was already being saved.
     func suspendAndWait(_ id: UUID) async -> Bool {
         restarts[id] = nil
-        guard suspending.insert(id).inserted else {
-            while suspending.contains(id) { try? await Task.sleep(for: .milliseconds(100)) }
-            return machines.first { $0.id == id }.map(isSuspended) ?? false
+        if wasSaved(id) { return true }
+        if let write = writing[id] ?? beginWriting(id) { return await write.value }
+        return false
+    }
+
+    /// Note the machine as being saved, and save it. Nil when it is noted already.
+    private func beginWriting(_ id: UUID) -> Task<Bool, Never>? {
+        guard suspending.insert(id).inserted else { return nil }
+        let write = Task {
+            defer { writing[id] = nil }
+            return await writeState(of: id)
         }
-        return await writeState(of: id)
+        writing[id] = write
+        return write
     }
 
     /// Ask a machine noted in `suspending` to save itself.
@@ -1385,6 +1403,7 @@ final class Library {
         }
         // The answer comes once the machine's memory has been written.
         guard await ask("suspend", of: id, within: 600_000) else { return false }
+        saved[id] = statuses[id]?.pid ?? 0
         keepLaunchedHardware(of: id)
         refresh()
         return true
@@ -1782,6 +1801,7 @@ final class Library {
         }
         noteLaunch(of: machine)
         forced.remove(machine.id)
+        saved[machine.id] = nil
         startedWithHelper[machine.id] = machine.helper == true && machine.hasNetwork
         do {
             try process.run()
@@ -2192,6 +2212,7 @@ final class Library {
             for id in running.subtracting(found) {
                 settleLaunchRecord(of: id)
                 sticksMayBeIn.remove(id)
+                saved[id] = nil
                 // What this run had open says nothing of the next, which may be started outside the app.
                 forwarded[id] = nil
                 since[id] = nil
