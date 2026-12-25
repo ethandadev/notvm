@@ -63,12 +63,12 @@ struct InstalledBanner: View {
         let shown = InstallBanner.shows(InstallBanner.State(rawValue: state) ?? .none, machine, off: off)
         VStack(spacing: 0) {
             if shown {
-                banner.transition(.rise)
+                banner.transition(.moving(.rise, still: still))
             }
         }
         .padding(.horizontal, 20)
         .padding(.top, shown ? 8 : 0)
-        .animation(still ? nil : .flow, value: shown)
+        .animation(.moves(still: still), value: shown)
         .task(id: machine.id) { await library.loadSnapshots(machine) }
     }
 
