@@ -32,3 +32,42 @@ import Testing
     #expect(kept.sshUser == "ada")
     #expect(kept.advanced.forward == "8080:80")
 }
+
+/// A machine with more cores now than the record of an earlier start, found running outside the app and suspended.
+@MainActor
+private func suspendedOutside(_ name: String, recordAge: TimeInterval) throws -> (now: Int, after: Int, waiting: Bool?) {
+    let keep = try Keep(name)
+    var machine = Machine(name: "a", system: .linux, disk: try keep.file("a.img").path)
+    var earlier = machine
+    earlier.cpus = 1
+    machine.cpus = 4
+    try keep.add(machine)
+    let library = keep.library
+    library.stillLife = true
+    let record = library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json")
+    try JSONEncoder().encode(earlier).write(to: record)
+    let began = Date.now
+    try FileManager.default.setAttributes([.modificationDate: began - recordAge], ofItemAtPath: record.path)
+    library.runStarted = { _ in began }
+    library.apply([machine.id: try #require(Control.Status("running 4242 \(machine.disk)"))])
+    let waiting = library.changesWaiting(machine)
+    try keep.file("a.img.suspend")
+    library.apply([:])
+    library.apply([:])
+    return (4, try #require(keep.listed(machine)).cpus, waiting)
+}
+
+@MainActor @Test func aRecordOfAnEarlierRunIsNotAppliedToOneStartedOutsideTheApp() throws {
+    let stale = try suspendedOutside("stale", recordAge: 3600)
+    #expect(stale.after == stale.now)
+    #expect(stale.waiting == nil)
+    // The record written for this very run still is.
+    let own = try suspendedOutside("own", recordAge: 1)
+    #expect(own.after == 1)
+    #expect(own.waiting == true)
+}
+
+@Test func aProcessSaysWhenItBegan() throws {
+    let began = try #require(Control.runStarted(ProcessInfo.processInfo.processIdentifier))
+    #expect(began <= .now && began > .now - 3600)
+}

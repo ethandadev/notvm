@@ -1394,6 +1394,31 @@ final class Library {
         store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).launched.json")
     }
 
+    /// When the run of a machine's process began; tests say.
+    @ObservationIgnored var runStarted: (Int32) -> Date? = Control.runStarted
+
+    /// A machine found running may have been started outside the app since its record was written, and the record of an
+    /// earlier run must not be applied to this one. The app writes or touches the record just before it starts a
+    /// machine, so a run that began at any other time is not the record's.
+    private func dropStaleLaunchRecord(of id: UUID, pid: Int32) {
+        guard let written = (try? FileManager.default.attributesOfItem(atPath: launched(id).path))?[.modificationDate]
+                as? Date, let began = runStarted(pid) else { return }
+        if !(-2...30).contains(began.timeIntervalSince(written)) {
+            try? FileManager.default.removeItem(at: launched(id))
+        }
+    }
+
+    /// Write down what a machine is about to be started with. One that resumes keeps the record of what it was first
+    /// started with, which is marked as this run's, unless the hardware differs: then it may be an earlier run's.
+    private func noteLaunch(of machine: Machine) {
+        let file = launched(machine.id)
+        if !isSuspended(machine) {
+            try? JSONEncoder().encode(machine).write(to: file)
+        } else if let started = launchRecord(of: machine.id), !Self.hardwareDiffers(started, now: machine) {
+            try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: file.path)
+        }
+    }
+
     /// Keep the launch record in step with how a run ended. A run that suspended the machine leaves its settings as that
     /// run had them, and one that left no saved state leaves no record to be applied to a later one. A saved state from
     /// before this run is a resume that failed, which changes nothing by itself.
@@ -1755,8 +1780,7 @@ final class Library {
             let status = ended.terminationStatus
             Task { @MainActor in self?.ended(id, status: status) }
         }
-        // A resumed machine keeps the record of what it was first started with.
-        if !isSuspended(machine) { try? JSONEncoder().encode(machine).write(to: launched(machine.id)) }
+        noteLaunch(of: machine)
         forced.remove(machine.id)
         startedWithHelper[machine.id] = machine.helper == true && machine.hasNetwork
         do {
@@ -2162,6 +2186,7 @@ final class Library {
         if running != found {
             for id in found.subtracting(running) {
                 since[id] = .now
+                if let pid = answers[id]?.pid { dropStaleLaunchRecord(of: id, pid: pid) }
                 noteOpenPorts(of: id)
             }
             for id in running.subtracting(found) {

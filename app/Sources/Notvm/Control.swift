@@ -42,6 +42,19 @@ enum Control {
         return isMachineProgram(String(cString: path))
     }
 
+    /// When the run that `pid` belongs to began. A machine that is reset runs on in a new process under the same
+    /// supervisor, so it is the outermost of the machine's processes that tells. Nil when `pid` is gone.
+    static func runStarted(_ pid: Int32) -> Date? {
+        func info(of pid: Int32) -> proc_bsdinfo? {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? info : nil
+        }
+        guard var found = info(of: pid) else { return nil }
+        while isMachine(Int32(found.pbi_ppid)), let parent = info(of: Int32(found.pbi_ppid)) { found = parent }
+        return Date(timeIntervalSince1970: Double(found.pbi_start_tvsec) + Double(found.pbi_start_tvusec) / 1_000_000)
+    }
+
     static func status(_ disk: String, within milliseconds: Int32 = 200) -> Status? {
         ask(disk, "status", within: milliseconds).flatMap(Status.init)
     }
