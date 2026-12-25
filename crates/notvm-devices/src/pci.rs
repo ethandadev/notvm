@@ -93,21 +93,18 @@ impl PciConfig {
         self.msix = Some(self.add_capability(0x11, &body));
     }
 
-    /// Append a PCI Express capability (version 2, an endpoint) for a link of `speed` (1 to 4: 2.5 to 16 GT/s) and
-    /// `width` lanes, which is what `lspci -vv` shows as `LnkCap` and `LnkSta`. Every register is read-only here: the
-    /// link is as fast as it says, always.
-    pub fn add_pcie_endpoint(&mut self, speed: u8, width: u8) {
-        let link = speed as u32 | (width as u32) << 4 | 0b11 << 10; // speed, width, ASPM L0s and L1
+    /// Append a PCI Express capability (version 2) of a Root Complex Integrated Endpoint. Every function here sits on
+    /// the root bus with no root port above it, and a regular Endpoint must have one: Windows does not start a device
+    /// that says it is an Endpoint and has none (its installer then found neither the USB controller nor the disc in
+    /// it). An integrated endpoint has no link, so the link registers are 0, as the specification asks, and `lspci -vv`
+    /// shows no link speed. Every register is read-only here.
+    pub fn add_pcie_integrated_endpoint(&mut self) {
         let mut body = vec![0u8; 0x3a];
         let mut put = |at: usize, v: &[u8]| body[at - 2..at - 2 + v.len()].copy_from_slice(v);
-        put(2, &0x0002u16.to_le_bytes()); // version 2, endpoint
+        put(2, &0x0092u16.to_le_bytes()); // version 2, Root Complex Integrated Endpoint
         put(4, &0x0000_8001u32.to_le_bytes()); // device capabilities: 256-byte payload, role-based error reporting
         put(8, &0x2010u16.to_le_bytes()); // device control
-        put(0xc, &link.to_le_bytes());
-        put(0x12, &(speed as u16 | (width as u16) << 4).to_le_bytes()); // link status: up at full speed
         put(0x24, &0x0000_0012u32.to_le_bytes()); // device capabilities 2: completion timeout ranges, ARI-less
-        put(0x2c, &((1u32 << (speed + 1)) - 2).to_le_bytes()); // link capabilities 2: the speeds up to this one
-        put(0x32, &(speed as u16).to_le_bytes()); // link status 2
         self.add_capability(0x10, &body);
     }
 
@@ -427,17 +424,19 @@ mod tests {
     }
 
     #[test]
-    fn a_pcie_capability_reports_the_link() {
+    fn a_pcie_capability_is_that_of_an_integrated_endpoint_with_no_link() {
         let mut c = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
-        c.add_pcie_endpoint(3, 4);
+        c.add_pcie_integrated_endpoint();
         let at = c.read(0x34, 1) as usize;
         assert_eq!(c.read(at, 1), 0x10);
-        assert_eq!(c.read(at + 2, 2), 2);
-        assert_eq!(c.read(at + 0x0c, 4) & 0xff, 0x43); // 8 GT/s, x4
-        assert_eq!(c.read(at + 0x12, 2), 0x43);
-        assert_eq!(c.read(at + 0x2c, 4), 0xe, "2.5, 5 and 8 GT/s are supported");
-        c.write(at + 0x12, 2, 0xffff);
-        assert_eq!(c.read(at + 0x12, 2), 0x43, "read-only");
+        assert_eq!(c.read(at + 2, 2) >> 4 & 0xf, 9, "not 0, an Endpoint: Windows wants a root port above one");
+        assert_eq!(c.read(at + 2, 2) & 0xf, 2);
+        // Link capabilities, control and status, and the second set of them.
+        for link in [0x0c, 0x10, 0x2c, 0x30] {
+            assert_eq!(c.read(at + link, 4), 0, "{link:#x}");
+        }
+        c.write(at + 2, 2, 0xffff);
+        assert_eq!(c.read(at + 2, 2), 0x92, "read-only");
     }
 
     #[test]

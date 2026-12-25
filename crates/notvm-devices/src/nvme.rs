@@ -501,13 +501,13 @@ impl Drop for Nvme {
 }
 
 impl Nvme {
-    /// Show the hardware of this revision (`notvm_core::hardware`). From [`notvm_core::hardware::V1_0`] the drive is a
-    /// PCIe 3.0 x4 endpoint that says NVMe 1.3, lists the optional admin commands a 970 EVO Plus does and has
+    /// Show the hardware of this revision (`notvm_core::hardware`). From [`notvm_core::hardware::V1_0`] the drive has
+    /// a PCI Express capability, says NVMe 1.3, lists the optional admin commands a 970 EVO Plus does and has
     /// Samsung's subsystem NQN. Before it, it is exactly what v0.9.0 was: no PCI Express capability, NVMe 1.4, no
     /// optional admin commands and the generic NQN.
     pub fn set_hardware(&mut self, revision: u32) {
         if revision >= notvm_core::hardware::V1_0 && self.hardware < notvm_core::hardware::V1_0 {
-            self.cfg.add_pcie_endpoint(3, 4);
+            self.cfg.add_pcie_integrated_endpoint();
         }
         self.hardware = revision;
     }
@@ -1878,7 +1878,7 @@ mod revision_tests {
     }
 
     #[test]
-    fn a_drive_of_the_current_revision_has_the_new_identity_and_link() {
+    fn a_drive_of_the_current_revision_has_the_new_identity_and_capability() {
         check(notvm_core::hardware::V1_0, include_str!("../tests/fixtures/nvme_v1_0.txt"));
     }
 
