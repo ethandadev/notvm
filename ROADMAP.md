@@ -209,6 +209,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] The big app test, after 1.0.0: 50 to 100 programs, each used for a few minutes in a real desktop. The ones people
   use every day, and odd ones somebody will try. Each is marked works, works with issues or doesn't work, with its
   version, what was done and whose fault a problem is
+- [ ] The big system test, after 1.0.0: every system the app offers and Windows 11, installed from its own installer to
+  its desktop where it has one, and 5 to 10 more ARM systems. The same checks for each: install, network, sound, screen,
+  3D, restart, snapshot and suspend
 
 ## Quality and safety
 
