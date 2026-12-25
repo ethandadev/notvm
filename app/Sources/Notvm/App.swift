@@ -760,6 +760,7 @@ struct ContentView: View {
         .sheet(item: $library.reporting) { ReportView(request: $0) }
         .modifier(Warnings())
         .modifier(UpdatePrompts())
+        .modifier(SpokenChanges())
     }
 }
 

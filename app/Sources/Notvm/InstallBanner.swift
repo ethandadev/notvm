@@ -100,6 +100,10 @@ struct InstalledBanner: View {
             guard state == InstallBanner.State.due.rawValue else { return }
             state = InstallBanner.State.shown.rawValue
             if !still { bounces += 1 }
+            if Announcements.firstTime("installed", of: machine.id) {
+                Announcements.say([String(localized: "Finished installing?"),
+                                   InstallBanner.advice(snapshots: !(library.snapshots[machine.id] ?? []).isEmpty)])
+            }
         }
     }
 

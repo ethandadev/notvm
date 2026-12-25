@@ -296,8 +296,7 @@ struct HealthStrip: View {
         let waiting = library.restarts[machine.id] == nil && library.changesWaiting(machine) == true
         VStack(spacing: 6) {
             if waiting {
-                banner("arrow.clockwise", .secondary, "Changes are waiting. Restart, or shut the machine down and start it, to apply them. Suspending it undoes changes to the hardware.",
-                       fix: restartNow)
+                banner("arrow.clockwise", .secondary, Self.waitingWords, fix: restartNow)
             }
             ForEach(shown) { kind in
                 banner(symbol(kind), color(kind), message(kind, facts), fix: fix(kind)) {
@@ -307,12 +306,25 @@ struct HealthStrip: View {
             }
             if let failure {
                 // Not remembered as dismissed: the next failure is news again.
-                banner("exclamationmark.triangle", .orange, "Scheduled snapshots are failing: \(failure)") {
+                banner("exclamationmark.triangle", .orange, Self.failureWords(failure)) {
                     library.scheduledFailures[machine.id] = nil
                 }
             }
         }
         .padding(.horizontal, 20)
+        // What is up now, each said the first time this run that it is. The facts come after the page does.
+        .onChange(of: (waiting ? ["waiting"] : []) + shown.map(\.rawValue) + (failure == nil ? [] : ["failure"]),
+                  initial: true) { _, up in
+            let words = up.compactMap { kind -> String? in
+                guard Announcements.firstTime(kind, of: machine.id) else { return nil }
+                return switch Health.Kind(rawValue: kind) {
+                case let problem?: String(localized: message(problem, facts))
+                case nil where kind == "waiting": String(localized: Self.waitingWords)
+                case nil: failure.map { String(localized: Self.failureWords($0)) }
+                }
+            }
+            Announcements.say(words)
+        }
         .padding(.top, shown.isEmpty && failure == nil && !waiting ? 0 : 8)
         .animation(still ? nil : .flow, value: shown)
         .animation(still ? nil : .flow, value: waiting)
@@ -380,7 +392,7 @@ struct HealthStrip: View {
     }
 
     private func banner(
-        _ symbol: String, _ color: Color, _ text: LocalizedStringKey, fix: (Health.Fix, () -> Void)? = nil,
+        _ symbol: String, _ color: Color, _ text: LocalizedStringResource, fix: (Health.Fix, () -> Void)? = nil,
         dismiss: (() -> Void)? = nil
     ) -> some View {
         HStack(spacing: 10) {
@@ -414,7 +426,13 @@ struct HealthStrip: View {
         .transition(.rise)
     }
 
-    private func message(_ kind: Health.Kind, _ facts: Health.Facts) -> LocalizedStringKey {
+    private static let waitingWords: LocalizedStringResource = "Changes are waiting. Restart, or shut the machine down and start it, to apply them. Suspending it undoes changes to the hardware."
+
+    private static func failureWords(_ failure: String) -> LocalizedStringResource {
+        "Scheduled snapshots are failing: \(failure)"
+    }
+
+    private func message(_ kind: Health.Kind, _ facts: Health.Facts) -> LocalizedStringResource {
         switch kind {
         case .macDiskLow:
             "This Mac has only \(DiskSpace.format(facts.macFree ?? 0)) free. A machine’s disk grows as it is used, so it could run out of room."
