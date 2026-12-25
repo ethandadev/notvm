@@ -119,7 +119,9 @@ struct CommandPalette: View {
             .font(.title3)
             .padding(16)
             Divider()
-            if shown.isEmpty {
+            if shown.isEmpty, PaletteQuestion.asks(query) {
+                PaletteScene()
+            } else if shown.isEmpty {
                 Text("No action or machine matches that. Try fewer or different words.")
                     .foregroundStyle(.secondary)
                     .padding(24)
