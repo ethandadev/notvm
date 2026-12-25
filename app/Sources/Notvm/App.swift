@@ -906,7 +906,7 @@ struct WorkingNotes: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
-                .glassEffect(.regular, in: .capsule)
+                .floatingGlass(Capsule(style: .circular))
                 .accessibilityElement(children: .combine)
                 .transition(.moving(.rise, still: still))
             }
