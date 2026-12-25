@@ -1310,7 +1310,8 @@ final class Library {
     /// Whether settings were changed that the machine as it runs does not have, and so wait for its next start. Nil
     /// when it does not run, or when what it was started with is not known.
     func changesWaiting(_ machine: Machine) -> Bool? {
-        guard running.contains(machine.id), let started = launchRecord(of: machine.id) else { return nil }
+        guard running.contains(machine.id), let started = resumedWith[machine.id] ?? launchRecord(of: machine.id)
+        else { return nil }
         // Ports added while it runs are open already; ones taken away stay open until it starts again.
         let open = forwarded[machine.id] ?? Set(started.advanced.ports)
         return open != Set(machine.advanced.ports) || Self.hardwareDiffers(started, now: machine)
@@ -1406,6 +1407,7 @@ final class Library {
         // The answer comes once the machine's memory has been written.
         guard await ask("suspend", of: id, within: 600_000) else { return false }
         saved[id] = statuses[id]?.pid ?? 0
+        noteResumeWorked(id)
         keepLaunchedHardware(of: id)
         refresh()
         return true
@@ -1429,15 +1431,28 @@ final class Library {
         }
     }
 
+    /// What a machine was resumed with, where its record says other hardware or there is none. A resume that fails
+    /// needs the record as it is; one that works shows that this is what the saved state fitted.
+    @ObservationIgnored private var resumedWith: [UUID: Machine] = [:]
+
     /// Write down what a machine is about to be started with. One that resumes keeps the record of what it was first
     /// started with, which is marked as this run's, unless the hardware differs: then it may be an earlier run's.
-    private func noteLaunch(of machine: Machine) {
+    func noteLaunch(of machine: Machine) {
         let file = launched(machine.id)
+        resumedWith[machine.id] = nil
         if !isSuspended(machine) {
             try? JSONEncoder().encode(machine).write(to: file)
         } else if let started = launchRecord(of: machine.id), !Self.hardwareDiffers(started, now: machine) {
             try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: file.path)
+        } else {
+            resumedWith[machine.id] = machine
         }
+    }
+
+    /// The run that was resumed has been saved again, so what it was started with takes the record's place.
+    private func noteResumeWorked(_ id: UUID) {
+        guard let machine = resumedWith.removeValue(forKey: id) else { return }
+        try? JSONEncoder().encode(machine).write(to: launched(id))
     }
 
     /// Keep the launch record in step with how a run ended. A run that suspended the machine leaves its settings as that
@@ -1447,7 +1462,10 @@ final class Library {
         guard let machine = machines.first(where: { $0.id == id }), machine.disposable != true else { return }
         let state = Self.savedState(of: machine.disk)
         if let written = (try? FileManager.default.attributesOfItem(atPath: state))?[.modificationDate] as? Date {
-            if let started = since[id], written >= started { keepLaunchedHardware(of: id) }
+            if let started = since[id], written >= started {
+                noteResumeWorked(id)
+                keepLaunchedHardware(of: id)
+            }
         } else if FileManager.default.fileExists(atPath: machine.disk), !Self.inUse(machine.disk) {
             // Not while something holds the disk: a machine that is slow to answer is still running, and may yet be
             // suspended. Nor with the disk out of reach, where a saved state could not be seen.
