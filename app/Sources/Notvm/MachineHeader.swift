@@ -65,7 +65,7 @@ struct MachineHeader: View {
                     .disabled(busy)
                     .help(suspended ? "Resume" : "Start")
                     .accessibilityLabel(suspended ? "Resume \(machine.name)" : "Start \(machine.name)")
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .transition(.moving(.scale(scale: 0.6).combined(with: .opacity), still: still))
                 }
             }
             .tilts()
@@ -91,12 +91,12 @@ struct MachineHeader: View {
                 // One small line, so that the hardware is seen in a window of the usual size too.
                 if !(running && machine.hasControls) { Specs(machine: machine, line: true) }
             } else if running && machine.hasControls {
-                Graphs(machine: machine).transition(.rise)
+                Graphs(machine: machine).transition(.moving(.rise, still: still))
             } else {
-                Specs(machine: machine).transition(.rise)
+                Specs(machine: machine).transition(.moving(.rise, still: still))
             }
             actions
-            if running && machine.hasControls { tools.transition(.rise) }
+            if running && machine.hasControls { tools.transition(.moving(.rise, still: still)) }
         }
     }
 
@@ -262,6 +262,7 @@ struct MachineHeader: View {
 
 /// The hardware of a machine that is off, at a glance.
 private struct Specs: View {
+    @Environment(\.accessibilityReduceMotion) private var still
     let machine: Machine
     /// Plain text on a single line, for a header with little height.
     var line = false
@@ -285,7 +286,7 @@ private struct Specs: View {
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .accessibilityElement(children: .combine)
-            .transition(.rise)
+            .transition(.moving(.rise, still: still))
         } else {
             chips(space)
         }
