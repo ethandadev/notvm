@@ -271,7 +271,7 @@ lines = ['# notvm', '',
          'FreeBSD, OpenBSD and Windows 11 ARM guests and tries to look like real laptop hardware to the system inside. Nothing is installed in '
          'the guest. It is written in Rust on Apple\'s Hypervisor.framework, with a SwiftUI app. Latest release: ' + VERSION + '. Source: ' + GH + '.', '',
          'Facts and limits: guests are ARM only (no x86 systems; x86-64 Linux programs can run slowly through box64). Windows 11 installs and '
-         'runs to the desktop but little beyond that has been tested, and Windows has no graphics acceleration. 3D is experimental, off by '
+         'runs to the desktop but little beyond that has been tested (not at all for 1.0.0), and Windows has no graphics acceleration. 3D is experimental, off by '
          'default and Linux only. notvm does not hide completely; the project publishes a scorecard with its failures left in.', '']
 lines += ['## Main pages', '- [Home](%s/): what notvm is and what it does' % BASE,
           '- [Install](%s/install/): the download or Homebrew, and the first run' % BASE]

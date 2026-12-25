@@ -168,6 +168,7 @@ PAGES['windows-11-arm-on-mac'] = dict(
         'Suspend: a copy of a Windows 11 machine (6 processors, 8 GB, Secure Boot, USB network adapter) was suspended and resumed three times in a row at the sign-in screen; the same picture came back, the mouse and keyboard worked, and the network carried traffic after resuming.',
         'Snapshots restore the machine\u2019s TPM state and UEFI variables with the disk, so an encrypted Windows disk still unlocks.']) +
     '<h2>What doesn\u2019t work, or hasn\u2019t been tried</h2>' + ul([
+        'Windows was not tested for 1.0.0. What this page says works was seen with earlier versions.',
         'Windows graphics are not accelerated. 3D (OpenGL and Vulkan) is experimental and for Linux only, because Microsoft and virtio-win ship no ARM64 driver for the virtual GPU. The research is in <a href="' + GH + '/blob/main/docs/windows-3d.md" rel="noopener">windows-3d.md</a>.',
         'None of the newer features (the touchpad, the fingerprint reader, the laptop profiles) has been tried on Windows, and neither has forking a running Windows machine.',
         'The optional clipboard helper has a PowerShell script for Windows; pasting pictures and some other conveniences are Linux only.',
@@ -357,7 +358,7 @@ PAGES['command-line'] = dict(
 NOTE = ('<p class="fine">What this page says about notvm comes from the project\u2019s own README and docs. What it says about other products is public information as we understand it on 21 December 2026; '
         'check each product\u2019s own site before you decide, as prices, licences and features change.</p>')
 NOTVM_LIMITS = ['ARM guests only: no Intel (x86) systems, and x86-64 programs only inside Linux, slowly.',
-                'Windows 11 installs and runs to the desktop, and little beyond that has been tested. There is no Windows graphics acceleration.',
+                'Windows 11 installs and runs to the desktop, and little beyond that has been tested; it was not tested for 1.0.0. There is no Windows graphics acceleration.',
                 'Experimental 3D, Linux only. No multiple monitors yet.',
                 'It is new: the first release was on 12 December 2026, and the latest is ' + VERSION + '. It is one developer\u2019s project, written from scratch.',
                 'It cannot hide completely that it is a virtual machine.']
@@ -537,7 +538,7 @@ FAQ = [
     ('What is notvm?', 'notvm is a free, open-source virtual machine app for Macs with Apple silicon. It runs ARM Linux (Debian, Ubuntu, Fedora, Alpine and Arch Linux ARM), FreeBSD, OpenBSD and Windows 11 ARM, and tries to make the system inside believe it is running on a real laptop.'),
     ('Is notvm free?', 'Yes. notvm is free and open source under the MIT licence, and the source is on <a href="https://github.com/ethandadev/notvm" rel="noopener">GitHub</a>.'),
     ('Which Macs does it run on?', 'Any Mac with Apple silicon (an M1 or newer) on macOS 26.'),
-    ('Can I run Windows 11 on a Mac with notvm?', 'Yes, Windows 11 for ARM. You bring your own Windows installer and licence. It installs with a TPM and Secure Boot and runs to the desktop; little beyond that has been tested, and Windows graphics are not accelerated. <a href="/windows-11-arm-on-mac/">The Windows 11 ARM guide</a> has the details.'),
+    ('Can I run Windows 11 on a Mac with notvm?', 'Yes, Windows 11 for ARM. You bring your own Windows installer and licence. It installs with a TPM and Secure Boot and runs to the desktop; little beyond that has been tested, Windows was not tested for 1.0.0, and its graphics are not accelerated. <a href="/windows-11-arm-on-mac/">The Windows 11 ARM guide</a> has the details.'),
     ('Can notvm run Intel (x86) Windows or Linux?', 'No. Machines are ARM only. x86-64 Linux programs can run inside a Linux machine through box64, slowly and not all of them. <a href="/x86-programs-on-arm-linux/">What ran and what did not</a>.'),
     ('Which Linux systems can I run?', 'From inside the app you can download installers for Debian, Ubuntu Server, Fedora Server, Alpine, Arch Linux ARM, FreeBSD and OpenBSD. Debian, Ubuntu, Fedora, NixOS, FreeBSD, OpenBSD and Arch were booted in testing. See the guides for <a href="/debian-on-mac/">Debian</a>, <a href="/ubuntu-on-apple-silicon/">Ubuntu</a>, <a href="/fedora-on-apple-silicon/">Fedora</a> and <a href="/arch-linux-arm-on-mac/">Arch</a>.'),
     ('Do I have to install anything inside the virtual machine?', 'No guest tools and no agent are needed. A small optional script lets you copy and paste text between the Mac and a machine, and you run it yourself if you want it.'),
