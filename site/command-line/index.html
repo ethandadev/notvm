@@ -43,7 +43,7 @@
 <article>
 <h1>The notvm command line</h1>
 <p class="lead">Everything the app does, and more, from a terminal. Installing with Homebrew puts the <code>notvm</code> command on your path.</p>
-<h2>The common commands</h2><pre><code>notvm run Debian                        # a machine of the app, by its name
+<h2>The common commands</h2><pre tabindex="0"><code>notvm run Debian                        # a machine of the app, by its name
 notvm run windows.toml                  # or from an options file
 notvm ps                                # the machines that are running
 notvm ssh Debian                        # log in to a machine of the app
@@ -54,7 +54,7 @@ notvm ctl disk.img record out.mp4 --sound   # write the screen to an MP4
 notvm snapshot disk.img save before-update
 notvm scorecard                         # what a virtualization detector still sees
 notvm guest x86-setup --check           # x86 programs in a Linux guest
-notvm report Debian                     # gather a report for a bug, to look through and attach yourself</code></pre><h2>An options file</h2><p>A machine’s options can be kept in a file, one <code>name = value</code> a line:</p><pre><code># windows.toml
+notvm report Debian                     # gather a report for a bug, to look through and attach yourself</code></pre><h2>An options file</h2><p>A machine’s options can be kept in a file, one <code>name = value</code> a line:</p><pre tabindex="0"><code># windows.toml
 firmware = "artifacts/notvm-efi.fd"
 disk = "artifacts/win11.img"
 cpus = 6

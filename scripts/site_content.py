@@ -15,7 +15,7 @@ PAGES = {}
 
 
 def table(head, rows, cls='facts'):
-    return ('<div class="scroll"><table class="%s"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>' % (
+    return ('<div class="scroll" tabindex="0" role="region" aria-label="Table"><table class="%s"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>' % (
         cls, ''.join('<th scope="col">%s</th>' % h for h in head),
         ''.join('<tr>' + ''.join(('<th scope="row">%s</th>' if i == 0 else '<td>%s</td>') % c for i, c in enumerate(r)) + '</tr>' for r in rows)))
 
@@ -25,7 +25,7 @@ def ul(items):
 
 
 def code(s):
-    return '<pre><code>%s</code></pre>' % s
+    return '<pre tabindex="0"><code>%s</code></pre>' % s
 
 
 NEED = ('<p>You need a Mac with Apple silicon (an M1 or newer) running macOS 26. notvm is free and open source (MIT). '
