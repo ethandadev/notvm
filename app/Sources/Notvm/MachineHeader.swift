@@ -429,7 +429,7 @@ private struct Glow: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .mask { LinearGradient(colors: [.black, .clear], startPoint: .center, endPoint: .bottom) }
-            .animation(still ? nil : .smooth(duration: 0.8), value: live)
+            .animation(.moves(.settle, still: still), value: live)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
