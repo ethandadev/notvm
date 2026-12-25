@@ -91,13 +91,15 @@ struct CommandPalette: View {
         let shown = PaletteCommand.shown(PaletteCommand.all(in: library, hooks: hooks), for: query)
         // What Return would do now.
         let current = shown.indices.contains(chosen) ? shown[chosen].title : nil
+        // Asked that, it has an answer of its own and says it itself, not that nothing matches.
+        let asked = shown.isEmpty && PaletteQuestion.asks(query)
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("Search actions and machines", text: $query)
                     .textFieldStyle(.plain)
                     .focused($typing)
-                    .accessibilityHint(current.map { Text("Return chooses “\($0)”.") } ?? Text("No matches"))
+                    .accessibilityHint(current.map { Text("Return chooses “\($0)”.") } ?? Text(asked ? "" : "No matches"))
                     .onSubmit { run(shown) }
                     // Nothing else in the palette takes the keyboard, and what is behind it must not. Both ways:
                     // Shift-Tab arrives as a key of its own.
@@ -119,7 +121,7 @@ struct CommandPalette: View {
             .font(.title3)
             .padding(16)
             Divider()
-            if shown.isEmpty, PaletteQuestion.asks(query) {
+            if asked {
                 PaletteScene()
             } else if shown.isEmpty {
                 Text("No action or machine matches that. Try fewer or different words.")
@@ -142,6 +144,7 @@ struct CommandPalette: View {
         .onChange(of: query) { chosen = 0 }
         // The focus stays in the field while the arrows move the choice, so VoiceOver is told what is chosen.
         .onChange(of: current) { _, title in
+            guard title != nil || !PaletteQuestion.asks(query) else { return }
             AccessibilityNotification.Announcement(title ?? String(localized: "No matches")).post()
         }
         .onExitCommand { close() }

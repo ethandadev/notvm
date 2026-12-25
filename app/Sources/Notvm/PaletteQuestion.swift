@@ -20,6 +20,13 @@ enum PaletteQuestion {
         String(localized: "Nobody’s here yet. When they are, please don’t tell them.")
     }
 
+    /// All of the answer in one go, as VoiceOver hears it.
+    static func spoken(about machine: Machine?) -> String {
+        let quiet = String(localized: "Shh. It can hear you.")
+        guard let machine else { return Announcements.joined([quiet, nobody]) }
+        return Announcements.joined([quiet, belief(of: machine), String(localized: "So are you.")])
+    }
+
     /// The machine the answer names: the one whose page is open, else one that is running, else the first.
     static func machine(of machines: [Machine], open: Machine?, running: Set<UUID>) -> Machine? {
         open ?? machines.first { running.contains($0.id) } ?? machines.first
@@ -86,6 +93,8 @@ struct PaletteScene: View {
         .clipped()
         .onAppear {
             withAnimation(still ? nil : .easeOut(duration: 0.3)) { arrived = true }
+            // Once, as it arrives: the field keeps the keyboard, so nothing else would say it.
+            AccessibilityNotification.Announcement(PaletteQuestion.spoken(about: machine)).post()
         }
     }
 
