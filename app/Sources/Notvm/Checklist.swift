@@ -351,8 +351,15 @@ struct HealthStrip: View {
 
     /// Restart, where it is offered at all.
     private var restartNow: (Health.Fix, () -> Void)? {
-        guard library.offersRestart(machine) else { return nil }
-        let refused = library.canRestart(machine) ? nil : String(localized: "Resume the machine first.")
+        // Nor while it is being saved, which ends this run of it.
+        guard library.offersRestart(machine), !library.suspending.contains(machine.id) else { return nil }
+        let refused: String? = if library.canRestart(machine) {
+            nil
+        } else if library.statuses[machine.id]?.paused == true {
+            String(localized: "Resume the machine first.")
+        } else {
+            String(localized: "Wait until the machine’s disk is free.")
+        }
         return (Health.Fix(title: String(localized: "Restart Now"), refused: refused), {
             library.restartAsked = Restart.Request(machine: machine.id)
         })
