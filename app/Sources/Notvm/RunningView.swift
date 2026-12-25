@@ -269,6 +269,7 @@ private struct OverviewCard: View {
         // Content, not something that floats over it: a fill and a hairline, not glass.
         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 22))
         .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.separator).allowsHitTesting(false) }
+        .contrastEdge(.rect(cornerRadius: 22))
         // One card to move through, named for the machine and what it is doing, with its buttons inside.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(machine.name), \(state.title)")
