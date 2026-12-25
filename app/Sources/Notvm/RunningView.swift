@@ -191,7 +191,7 @@ struct OverviewView: View {
                 .padding(20)
             }
         }
-        .animation(reduceMotion ? nil : .flow, value: groups.flatMap { $0.machines.map(\.id) })
+        .animation(.moves(still: reduceMotion), value: groups.flatMap { $0.machines.map(\.id) })
         // The focus stays in the field, so VoiceOver is told what the search left.
         .onChange(of: found.count) { _, count in
             guard filtering else { return }
