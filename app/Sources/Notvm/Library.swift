@@ -2267,7 +2267,8 @@ final class Library {
         keepAwake(!running.isEmpty && UserDefaults.standard.bool(forKey: Settings.keepAwake))
         ticks += 1
         // No pictures of screens nobody can see: the app's windows may all be covered, by a machine's own for one.
-        if watchers > 0 && ticks % 2 == 0 && NSApp?.occlusionState.contains(.visible) != false { takePictures() }
+        // The pages that show them are in the main window; the small window being seen says nothing of it.
+        if watchers > 0 && ticks % 2 == 0 && mainWindowShown() { takePictures() }
         readConsoles()
     }
 
