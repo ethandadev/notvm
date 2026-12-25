@@ -67,6 +67,21 @@ You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 
 </tr>
 </table>
 
+## Which systems work
+
+| System | Tested so far |
+|---|---|
+| **Debian 13** | Works: installed, and tested the most |
+| **Arch Linux ARM** | Works, with a KDE Plasma desktop and 3D |
+| **OpenBSD 8.0** | Works: installed, text only |
+| **Windows 11 ARM** | Installs and runs to the desktop on machines made by 0.9.0. No 3D. On new 1.0.0 machines, only the start of its installer was tried |
+| **Ubuntu 26.04, Fedora 45, FreeBSD 15.2** | Their ready-made images boot, with network and disk. Installers and desktops not tried |
+| **NixOS 26.11, Alpine** | Boot to a shell. Not installed |
+| **macOS** | Not proven: no installation finished in a test yet |
+| **Systems for Intel PCs** | Don't run |
+
+Only ARM (arm64) systems run. [The details, and which apps and games were tried](docs/compatibility.md)
+
 ## Updating
 
 **Check for Updates…**, in the notvm menu, asks for the newest release and offers to install it. notvm can also look once a day by itself: it asks you about that once, after the welcome, and **Settings ▸ General** changes your answer. A check is one anonymous request to GitHub for the newest release, with nothing else sent.
