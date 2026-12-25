@@ -3,7 +3,7 @@
   --card: #fff;
   --ink: #1d1d1f;
   --muted: #66666d;
-  --blue: #0071e3;
+  --blue: #0066cc;
   --ease: cubic-bezier(.2, .8, .2, 1);
   --spring: cubic-bezier(.34, 1.45, .5, 1);
 }
@@ -30,6 +30,8 @@ section[id] { scroll-margin-top: 70px; }
   background-image: radial-gradient(180px circle at var(--mx, -300px) var(--my, -300px), rgb(255 255 255 / .38), transparent 65%); }
 
 /* top bar */
+/* The bar and the switch over the laptop pass over dark things, so their glass is milkier than the rest. */
+.bar.glass, .switch.dock.glass { background-color: rgb(255 255 255 / .72); }
 .bar { position: fixed; z-index: 20; top: 12px; left: 50%; translate: -50% 0; width: min(1040px, calc(100% - 24px)); display: flex; justify-content: space-between; align-items: center; padding: 8px 10px 8px 18px; border-radius: 99px; }
 .name { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 650; text-decoration: none; }
 nav { display: flex; font-size: 14px; border-radius: 99px; }
@@ -66,9 +68,10 @@ h1 i { display: block; font-style: normal; }
 .lede { font-size: clamp(1.15rem, 2.4vw, 1.55rem); max-width: 28ch; margin: 26px auto 30px; color: #3c3c43; }
 .fine { font-size: 14px; color: var(--muted); margin-top: 14px; }
 .fine code { white-space: nowrap; }
+.hero .fine { color: #3c3c43; } /* grey is too faint where the colour drifts behind it */
 
 .button { display: inline-block; background: var(--blue); color: #fff; text-decoration: none; font-weight: 600; font-size: 18px; padding: 16px 34px; border-radius: 99px; box-shadow: inset 0 1px 1px rgb(255 255 255 / .55), inset 0 -2px 4px rgb(0 0 0 / .14), 0 14px 30px -16px var(--blue); transition: scale .35s var(--spring), background-color .25s; }
-.button:hover { background: #0a80f5; scale: 1.04; }
+.button:hover { background: #0a6fd8; scale: 1.04; }
 .button:active { scale: .96; }
 .button.light { background: #fff; color: var(--ink); }
 
@@ -191,7 +194,7 @@ main > section.wrap { padding-top: 150px; }
 
 /* the closing panel: colour, with a pane of glass on it */
 .finale { position: relative; isolation: isolate; overflow: hidden; display: grid; place-items: center; min-height: 560px; text-align: center; color: #fff; background: #17123f; margin: 150px 12px 0; border-radius: 36px; padding: 40px 16px; }
-.pane { border-radius: 44px; padding: 56px clamp(22px, 7vw, 84px); background-color: rgb(20 20 30 / .34); text-shadow: 0 1px 12px rgb(0 0 0 / .45); }
+.pane { border-radius: 44px; padding: 56px clamp(22px, 7vw, 84px); background-color: rgb(20 20 30 / .46); text-shadow: 0 1px 12px rgb(0 0 0 / .45); }
 .finale h2 { margin-bottom: 34px; }
 .pane .button { text-shadow: none; }
 footer { padding-block: 44px; font-size: 14px; color: var(--muted); text-align: center; }
