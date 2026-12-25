@@ -110,8 +110,10 @@ struct MachineView: View {
                             .foregroundStyle(.secondary)
                     }
                     if frozen && (tab == .general || tab == .hardware || tab == .display || tab == .advanced) {
-                        Label("This machine is suspended. To change its hardware or disk, first resume it and shut it "
-                              + "down, or discard its saved state.", systemImage: "moon.zzz")
+                        Label("""
+                            This machine is suspended. To change its hardware or disk, first resume it and shut it \
+                            down, or discard its saved state.
+                            """, systemImage: "moon.zzz")
                             .foregroundStyle(.secondary)
                     }
                     switch tabs.contains(tab) ? tab : .general {
