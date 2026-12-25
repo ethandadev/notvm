@@ -39,3 +39,18 @@ struct WarningLabel: View {
         }
     }
 }
+
+/// The dimming behind what floats over the window, over the toolbar too, so that the whole of it steps back. A view of
+/// its own, so that it only fades while the panel over it grows.
+struct Scrim: View {
+    let shade: Double
+    let close: () -> Void
+
+    var body: some View {
+        Color.black.opacity(shade)
+            .contentShape(.rect)
+            .onTapGesture(perform: close)
+            .accessibilityHidden(true)
+            .ignoresSafeArea()
+    }
+}
