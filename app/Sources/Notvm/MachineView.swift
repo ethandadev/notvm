@@ -97,10 +97,12 @@ struct MachineView: View {
     var body: some View {
         VStack(spacing: 0) {
             MachineHeader(machine: machine, compact: pageHeight < 780)
-            SlidingPicker(values: tabs, selection: $tab) { $0.title }
-                .padding(.horizontal, 20)
+            // Above the tabs, not between them and the settings, which scroll under the tabs.
             InstalledBanner(machine: machine).id(machine.id)
             HealthStrip(machine: machine, makeBigger: { (tab, showingDisk) = (.general, true) })
+            SlidingPicker(values: tabs, selection: $tab) { $0.title }
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
             // Where the settings are cut off as they scroll under the tabs.
             Divider().padding(.top, 4)
             ScrollViewReader { scroll in
