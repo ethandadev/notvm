@@ -43,7 +43,7 @@ struct NoticeRow: View {
         .padding(.horizontal, 16)
         .padding(.vertical, notice.picture == nil ? 9 : 7)
         // A capsule for one line, and still a tidy shape for three.
-        .floatingGlass(.rect(cornerRadius: 18))
+        .floatingGlass(RoundedRectangle(cornerRadius: 18, style: .circular))
         .onHover { over in
             if over { notices.hold(notice.id, for: .pointer) } else { notices.release(notice.id, for: .pointer) }
         }
