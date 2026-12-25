@@ -238,3 +238,33 @@ private final class Rig {
     #expect(asked == ["ports", "forward 8080:80"])
     #expect(library.changesWaiting(added) == false)
 }
+
+/// A machine found running may have had ports opened since it started, which the record of its start does not name.
+@MainActor @Test func aMachineFoundRunningIsAskedWhichPortsItHasOpen() async throws {
+    let keep = try Keep("found-ports")
+    var machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path)
+    machine.advanced.forward = "2222:22"
+    try keep.add(machine)
+    let library = keep.library
+    library.stillLife = true
+    try JSONEncoder().encode(machine).write(to: library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json"))
+    var added = machine
+    added.advanced.forward = "2222:22, 8080:80"
+    library.update(added)
+    var open = "ports 2222:22 8080:80"
+    library.control = { _, _, _ in open }
+    let found = [machine.id: try #require(Control.Status("running 4242 \(machine.disk)"))]
+    library.apply(found)
+    for _ in 0..<500 where library.changesWaiting(added) != false { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(library.changesWaiting(added) == false)
+
+    // Off, and then started outside the app without the second port: what was open before is forgotten.
+    library.apply([:])
+    library.apply([:])
+    #expect(!library.running.contains(machine.id))
+    open = "ports 2222:22"
+    try JSONEncoder().encode(added).write(to: library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json"))
+    library.apply(found)
+    for _ in 0..<500 where library.changesWaiting(added) != true { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(library.changesWaiting(added) == true)
+}

@@ -1293,6 +1293,18 @@ final class Library {
         }
     }
 
+    /// Ask a machine found running which ports it has open: some may have been added since it started, which its
+    /// launch record does not say.
+    private func noteOpenPorts(of id: UUID) {
+        guard forwarded[id] == nil, let machine = machines.first(where: { $0.id == id }),
+              machine.canForwardPorts else { return }
+        Task {
+            guard let answer = await control(machine.disk, "ports", 1000), let open = Control.ports(in: answer),
+                  forwarded[id] == nil, running.contains(id) else { return }
+            forwarded[id] = Set(open.map { "\($0.host):\($0.guest)" })
+        }
+    }
+
     /// Whether settings were changed that the machine as it runs does not have, and so wait for its next start. Nil
     /// when it does not run, or when what it was started with is not known.
     func changesWaiting(_ machine: Machine) -> Bool? {
@@ -2146,10 +2158,15 @@ final class Library {
         if statuses != answers { statuses = answers }
         Recordings.shared.match(answers)
         if running != found {
-            for id in found.subtracting(running) { since[id] = .now }
+            for id in found.subtracting(running) {
+                since[id] = .now
+                noteOpenPorts(of: id)
+            }
             for id in running.subtracting(found) {
                 settleLaunchRecord(of: id)
                 sticksMayBeIn.remove(id)
+                // What this run had open says nothing of the next, which may be started outside the app.
+                forwarded[id] = nil
                 since[id] = nil
                 usage[id] = nil
                 history[id] = nil
