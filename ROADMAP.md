@@ -187,6 +187,12 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] One-command start (`notvm run arch`: a machine file, or a machine of the app by name)
 - [x] Control API socket
 - [x] Menu bar item
+- [x] Restart from the app, "Changes are waiting" with Restart Now, and Shut Down, Snapshot and Start Again on the
+  Snapshots tab; none of them cuts the power (checked by tests; not yet tried with a real guest)
+- [x] Ports added and removed on a machine's page, with Open in Browser for the usual web ports (not yet tried with a
+  real guest)
+- [x] Space for a large look at a machine's screen, and a small floating window with a running machine's screen, view
+  only (checked by tests and pictures; not yet tried in the running app)
 - [x] Templates (a machine marked "Use as a template" is not started; New Machine makes numbered copies)
 
 ## Guest support
@@ -266,7 +272,8 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 Little changes to the app, none needed for 1.0.0. Each keeps the rule that nothing is installed in the guest unless the user turns it on.
 - [ ] The guest's IP address in a running machine's header, with a Copy button (the Ports row shows only the Mac's side of each forward)
 - [ ] Disk use on each card as used against full size, "12 GB of 64 GB" (the card says only what the disk takes now)
-- [ ] A "Take Snapshot" button beside the "last snapshot is N days old" hint (the hint is there; the button is not)
+- [x] A "Take Snapshot" button beside the "last snapshot is N days old" hint, and "Make Bigger…" beside "disk almost
+  full"; both wait while the machine runs
 - [ ] The low-space warning also before a snapshot, a copy or an install, naming the space needed (the warning now shows only on the machine's page)
 - [x] Dropping an `.iso` on the Dock icon opens New Machine with it filled in (checked by tests; not yet tried on a real Dock)
 - [x] Copy Screenshot in the Machine menu, with a shortcut (Shift-Command-C)
