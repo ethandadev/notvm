@@ -190,11 +190,13 @@ struct FloatingView: View {
 
 /// A round button over the machine's picture: a dark disc, not glass, which would be worked out again with each picture.
 private struct OverScreenButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(.white.opacity(configuration.isPressed ? 0.6 : 1))
             .frame(width: 28, height: 28)
-            .background(.black.opacity(configuration.isPressed ? 0.9 : 0.72), in: .circle)
+            .background(.black.opacity(opaque ? 1 : configuration.isPressed ? 0.9 : 0.72), in: .circle)
             .contentShape(.circle)
     }
 }
