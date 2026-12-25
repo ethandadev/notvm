@@ -478,6 +478,9 @@
     "Also hide the serial numbers and MAC addresses notvm made up" : {
 
     },
+    "Also in the Edit menu" : {
+
+    },
     "An EliteBook" : {
 
     },
@@ -1687,6 +1690,9 @@
     "List the machine first, here, in All Machines and in the menu bar" : {
 
     },
+    "List the machine last removed again, with its disk as it was kept" : {
+
+    },
     "Location is off for notvm, and macOS shows network names only to apps that may see where the Mac is. Turn notvm on in Privacy & Security, Location Services." : {
 
     },
@@ -2305,6 +2311,9 @@
           }
         }
       }
+    },
+    "Put Back Removed Machine" : {
+
     },
     "Put the Disguise Back On" : {
 
@@ -3643,6 +3652,9 @@
     "Use It as a Machine’s Disk" : {
 
     },
+    "Use Its Earlier Settings" : {
+
+    },
     "Use an Existing Disk…" : {
 
     },
@@ -3653,9 +3665,6 @@
 
     },
     "Use efficiency cores while the Mac is on battery" : {
-
-    },
-    "Use Its Earlier Settings" : {
 
     },
     "Use the Usual Numbers" : {

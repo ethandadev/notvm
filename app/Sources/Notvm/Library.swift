@@ -120,6 +120,9 @@ final class Library {
     /// The report sheet, while it is open.
     var reporting: ReportRequest?
     var removing: Machine?
+    /// The machine last taken off the list with its disk kept, for Edit > Put Back Removed Machine, which is there
+    /// after the notice that offers it has gone.
+    var lastRemoved: RemovedMachine?
     var stopping: UUID?
     var showingPalette = false
     /// What is typed in the sidebar's search field. The overview filters its machines by it too.

@@ -6,6 +6,8 @@ struct NoticeRow: View {
     let notice: Notice
     private let notices = Notices.shared
     @State private var share = ShareSheet()
+    /// The button of this notice that has the keyboard, which keeps the notice as the pointer does.
+    @FocusState private var focused: String?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -20,17 +22,20 @@ struct NoticeRow: View {
                 Button("Share") { share.show(file, for: notice.id) }
                     .buttonStyle(.link)
                     .background(ShareAnchor(sheet: share))
+                    .focused($focused, equals: "share")
                     .help("Send the picture to another app or device")
             }
             ForEach(notice.actions, id: \.title) { action in
                 Button(action.title) { notices.perform(notice, action) }
                     .buttonStyle(.link)
+                    .focused($focused, equals: "action " + action.title)
             }
             Button("Dismiss", systemImage: "xmark") { notices.dismiss(notice.id) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .font(.caption)
+                .focused($focused, equals: "dismiss")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, notice.picture == nil ? 9 : 7)
@@ -38,6 +43,9 @@ struct NoticeRow: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 18))
         .onHover { over in
             if over { notices.hold(notice.id, for: .pointer) } else { notices.release(notice.id, for: .pointer) }
+        }
+        .onChange(of: focused) { _, button in
+            if button != nil { notices.hold(notice.id, for: .keyboard) } else { notices.release(notice.id, for: .keyboard) }
         }
         .accessibilityElement(children: .contain)
     }

@@ -265,6 +265,15 @@ struct MachineCommands: Commands {
     private var controls: Bool { selected?.hasControls ?? false }
 
     var body: some Commands {
+        // Under the system's Undo, which stays for what is typed.
+        CommandGroup(after: .undoRedo) {
+            Button("Put Back Removed Machine") {
+                openWindow(id: "main")
+                library.putBackLastRemoved()
+            }
+            .help("List the machine last removed again, with its disk as it was kept")
+            .disabled(!library.canPutBack)
+        }
         CommandGroup(before: .toolbar) {
             ViewMenuItems(library: library)
             Divider()
@@ -841,7 +850,7 @@ struct WorkingNotes: View {
             ForEach(notices.items) { notice in
                 NoticeRow(notice: notice)
                     .transition(.rise)
-                    .onAppear { AccessibilityNotification.Announcement(notice.text).post() }
+                    .onAppear { AccessibilityNotification.Announcement(notice.spoken).post() }
             }
 
             let saving = library.suspendingAllAt.map { [String(localized: "Suspending “\($0)”…")] } ?? []

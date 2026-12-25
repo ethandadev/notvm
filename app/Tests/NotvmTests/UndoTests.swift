@@ -95,3 +95,49 @@ private func disk(_ name: String, in folder: URL) throws -> URL {
     #expect(library.restore(removed) == nil)
     #expect(library.machines.count == 1)
 }
+
+@MainActor @Test func theEditMenuPutsBackTheLastRemovedMachineOnceItsNoticeHasGone() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let library = library(in: folder)
+    let ids = try ["a.img", "b.img", "c.img"].map { try #require(library.add(disk: disk($0, in: folder))) }
+    #expect(!library.canPutBack)
+
+    let removed = try #require(library.removeKeepingDisk(ids[1]))
+    #expect(library.lastRemoved == removed && library.canPutBack)
+    library.putBackLastRemoved()
+    #expect(library.machines.map(\.id) == ids)
+    #expect(library.page == .machine(ids[1]))
+    #expect(library.lastRemoved == nil && !library.canPutBack)
+}
+
+@MainActor @Test func anOlderUndoLeavesTheLastRemovalForTheMenu() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let library = library(in: folder)
+    let ids = try ["a.img", "b.img"].map { try #require(library.add(disk: disk($0, in: folder))) }
+    let first = try #require(library.removeKeepingDisk(ids[0]))
+    let second = try #require(library.removeKeepingDisk(ids[1]))
+    #expect(library.restore(first) == ids[0])
+    #expect(library.lastRemoved == second && library.canPutBack)
+}
+
+@MainActor @Test func withVoiceOverANoticeWithSomethingToDoStaysHalfAMinute() throws {
+    let notices = Notices()
+    notices.voiceOverOn = { true }
+    let action = Notice.Action(title: "Show") {}
+    #expect(notices.wait(of: notices.post("a", action: action)) == .seconds(30))
+    #expect(notices.wait(of: notices.post("b", action: action, lasting: .seconds(12))) == .seconds(30))
+    #expect(notices.wait(of: notices.post("c", action: action, lasting: .seconds(60))) == .seconds(60))
+    #expect(notices.wait(of: notices.post("d")) == Notices.plain)
+    notices.voiceOverOn = { false }
+    #expect(notices.wait(of: notices.post("e", action: action)) == Notices.withAction)
+    #expect(notices.wait(of: notices.post("f", action: action, lasting: .seconds(12))) == .seconds(12))
+}
+
+@MainActor @Test func aNoticeIsSpokenWithWhatItOffers() {
+    var notice = Notice(text: "Removed", symbol: "minus.circle", actions: [.init(title: "Undo") {}])
+    notice.spokenAfter = "Also in the Edit menu"
+    #expect(notice.spoken == "Removed. Undo. Also in the Edit menu")
+    #expect(Notice(text: "Done", symbol: "checkmark").spoken == "Done")
+}

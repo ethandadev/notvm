@@ -21,7 +21,8 @@ extension Library {
         let machine = machines[index]
         remove(id)
         guard !machines.contains(where: { $0.id == id }) else { return nil }
-        return RemovedMachine(machine: machine, index: index)
+        lastRemoved = RemovedMachine(machine: machine, index: index)
+        return lastRemoved
     }
 
     /// List a removed machine again, in its place, as it was and under the same number, so that what is keyed by the
@@ -29,7 +30,22 @@ extension Library {
     @discardableResult
     func restore(_ removed: RemovedMachine) -> UUID? {
         guard removed.canBeRestored, reinsert(removed.machine, at: removed.index) else { return nil }
+        // An older one put back by its notice leaves the last one where it is.
+        if lastRemoved?.machine.id == removed.machine.id { lastRemoved = nil }
         return removed.machine.id
+    }
+
+    /// Whether there is a removed machine that can be listed again.
+    var canPutBack: Bool {
+        guard let lastRemoved, lastRemoved.canBeRestored else { return false }
+        return !machines.contains { $0.id == lastRemoved.machine.id || $0.disk == lastRemoved.machine.disk }
+    }
+
+    /// List the last removed machine again and go to it, taking away the notice that offered the same.
+    func putBackLastRemoved() {
+        guard let removed = lastRemoved, let id = restore(removed) else { return }
+        Notices.shared.withdrawUndo(of: id)
+        page = .machine(id)
     }
 }
 
@@ -42,7 +58,7 @@ struct Notice: Identifiable, Equatable {
     }
 
     /// Why a notice is being kept past its time.
-    enum Hold: Hashable { case pointer, sharing }
+    enum Hold: Hashable { case pointer, sharing, keyboard }
 
     let id = UUID()
     let text: String
@@ -52,8 +68,15 @@ struct Notice: Identifiable, Equatable {
     var picture: NSImage?
     /// The file of that picture, which can be dragged elsewhere and shared.
     var file: URL?
+    /// Said after the rest, to someone who hears the notice.
+    var spokenAfter: String?
 
     var action: Action? { actions.first }
+
+    /// What VoiceOver is told: the words, what can be done about them, and where else that is.
+    var spoken: String {
+        ([text] + actions.map(\.title) + [spokenAfter].compactMap { $0 }).joined(separator: ". ")
+    }
 }
 
 /// What the window says for a few seconds after something is done: that a snapshot was taken, that a machine was
@@ -70,10 +93,16 @@ final class Notices {
     @ObservationIgnored private var waits: [UUID: Duration] = [:]
     @ObservationIgnored private var holds: [UUID: Set<Notice.Hold>] = [:]
     @ObservationIgnored private var endings: [UUID: () -> Void] = [:]
+    /// The notice that offers to put a machine back, by the machine.
+    @ObservationIgnored private var undos: [UUID: UUID] = [:]
+    /// Whether VoiceOver is on, which needs longer to reach a notice's buttons; tests say.
+    @ObservationIgnored var voiceOverOn: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
 
     /// How long a notice with something to do stays, and one without.
     nonisolated static let withAction: Duration = .seconds(8)
     nonisolated static let plain: Duration = .seconds(4)
+    /// The least one with something to do stays while VoiceOver is on.
+    nonisolated static let heard: Duration = .seconds(30)
 
     @discardableResult
     func post(_ text: String, symbol: String = "checkmark.circle", action: Notice.Action? = nil,
@@ -85,7 +114,9 @@ final class Notices {
     @discardableResult
     func post(_ notice: Notice, lasting: Duration? = nil, ending: (() -> Void)? = nil) -> UUID {
         items.append(notice)
-        waits[notice.id] = lasting ?? (notice.actions.isEmpty ? Self.plain : Self.withAction)
+        let usual = lasting ?? (notice.actions.isEmpty ? Self.plain : Self.withAction)
+        // Also over a time asked for: it takes that long to find the button by ear.
+        waits[notice.id] = !notice.actions.isEmpty && voiceOverOn() ? max(usual, Self.heard) : usual
         endings[notice.id] = ending
         // Not more than a few at once: the oldest give way.
         // One being looked at or shared is passed over.
@@ -103,6 +134,9 @@ final class Notices {
             self?.dismiss(id)
         }
     }
+
+    /// How long a notice stays once nothing keeps it.
+    func wait(of id: UUID) -> Duration? { waits[id] }
 
     /// Keep a notice while it is being looked at or used.
     func hold(_ id: UUID, for reason: Notice.Hold) {
@@ -140,7 +174,16 @@ final class Notices {
             guard let library, let id = library.restore(removed) else { return }
             library.page = .machine(id)
         }
-        return post(String(localized: "Removed “\(name)” from the list"), symbol: "minus.circle", action: action,
-                    lasting: lasting)
+        var notice = Notice(text: String(localized: "Removed “\(name)” from the list"), symbol: "minus.circle",
+                            actions: [action])
+        notice.spokenAfter = String(localized: "Also in the Edit menu")
+        let id = post(notice, lasting: lasting)
+        undos[removed.machine.id] = id
+        return id
+    }
+
+    /// Take away the offer to put a machine back, once it has been by other means.
+    func withdrawUndo(of machine: UUID) {
+        if let id = undos.removeValue(forKey: machine) { dismiss(id) }
     }
 }
