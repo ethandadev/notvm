@@ -184,7 +184,7 @@ struct OverviewView: View {
                             ForEach(Array(group.machines.enumerated()), id: \.element.id) { order, machine in
                                 OverviewCard(machine: machine, state: state(of: machine),
                                              order: groups.flatMap { $0.machines.map(\.id) })
-                                    .tilts(by: 5, lift: 1.015, corner: 16, casts: false)
+                                    .tilts(by: 5, lift: 1.015, corner: 22, casts: false)
                                     .arrives(order)
                             }
                         }
