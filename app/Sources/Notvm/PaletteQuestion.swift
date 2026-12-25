@@ -15,6 +15,11 @@ enum PaletteQuestion {
         ) != nil
     }
 
+    /// What is said when there is no machine to speak of.
+    static var nobody: String {
+        String(localized: "Nobody’s here yet. When they are, please don’t tell them.")
+    }
+
     /// The machine the answer names: the one whose page is open, else one that is running, else the first.
     static func machine(of machines: [Machine], open: Machine?, running: Set<UUID>) -> Machine? {
         open ?? machines.first { running.contains($0.id) } ?? machines.first
@@ -40,5 +45,63 @@ enum PaletteQuestion {
             return String(localized: "“\(String(name))” thinks it’s an \(laptop), and it’s doing a great job.")
         }
         return String(localized: "“\(String(name))” thinks it’s a \(laptop), and it’s doing a great job.")
+    }
+}
+
+/// What the palette shows in place of "nothing matches" when it is asked that: the app's laptop, small, which nods as
+/// it arrives and then rests, and a quiet word about the machine.
+struct PaletteScene: View {
+    @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.stillFrame) private var stillFrame
+    /// Whether it has arrived: it starts no taller than the words it takes the place of, and grows into its own room.
+    @State private var arrived = false
+
+    private var still: Bool { reduceMotion || stillFrame }
+
+    var body: some View {
+        let machine = PaletteQuestion.machine(of: library.machines, open: library.selected, running: library.running)
+        VStack(spacing: 6) {
+            laptop(machine?.system ?? .linux)
+                .padding(.bottom, 8)
+            Text("Shh. It can hear you.").font(.title3.weight(.medium))
+            if let machine {
+                Text(PaletteQuestion.belief(of: machine))
+                Text("So are you.").font(.callout).foregroundStyle(.secondary).padding(.top, 4)
+            } else {
+                Text(PaletteQuestion.nobody)
+            }
+        }
+        .multilineTextAlignment(.center)
+        // Every line of it, however long a name makes them.
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 40)
+        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity)
+        .opacity(arrived || still ? 1 : 0)
+        .frame(height: arrived || still ? nil : 70, alignment: .top)
+        .clipped()
+        .onAppear {
+            withAnimation(still ? nil : .easeOut(duration: 0.3)) { arrived = true }
+        }
+    }
+
+    /// Asleep with its light on, and its lid dipping once. Nothing of it moves after that.
+    private func laptop(_ system: Machine.System) -> some View {
+        KeyframeAnimator(initialValue: 108.0, trigger: arrived && !still) { opening in
+            Laptop(pose: LaptopPose(opening: opening, width: 118, x: 90, y: 40),
+                   screen: GuestScreen(system: system, mode: .desktop), lean: 0, sleeping: true, label: "",
+                   stage: CGSize(width: 180, height: 92))
+        } keyframes: { _ in
+            LinearKeyframe(108, duration: 0.45)
+            CubicKeyframe(86, duration: 0.22)
+            CubicKeyframe(111, duration: 0.28)
+            CubicKeyframe(108, duration: 0.2)
+        }
+        .frame(width: 180, height: 92)
+        // The welcome's light breathes and its laptop follows the pointer; this one does neither.
+        .environment(\.stillFrame, true)
+        .environment(Pointer())
+        .accessibilityHidden(true)
     }
 }
