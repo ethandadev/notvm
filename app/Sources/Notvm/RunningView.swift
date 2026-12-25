@@ -10,6 +10,7 @@ struct ScreenPreview: View {
     var open: (() -> Void)?
     /// Whether a picture-less screen says the machine's name. Off where the name is written right beside it.
     var named = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var running: Bool { library.running.contains(machine.id) }
     private var paused: Bool { library.statuses[machine.id]?.paused == true }
@@ -79,8 +80,9 @@ struct ScreenPreview: View {
         }
         .aspectRatio(CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
         .clipShape(.rect(cornerRadius: 10))
-        .animation(.flow, value: paused)
-        .animation(.smooth(duration: 0.6), value: running)
+        // Only light and colour change here, but a spring is for what moves.
+        .animation(reduceMotion ? .fade : .flow, value: paused)
+        .animation(.settle, value: running)
     }
 }
 
