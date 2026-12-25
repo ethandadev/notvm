@@ -162,7 +162,7 @@ struct FloatingView: View {
                 .focused($focused)
         }
         .labelStyle(.iconOnly)
-        .buttonStyle(.glass)
+        .buttonStyle(OverScreenButtonStyle())
         .padding(8)
         // Never quite gone, which would take the buttons from VoiceOver with it.
         .opacity(shown ? 1 : 0.011)
