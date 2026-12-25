@@ -212,6 +212,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] The big system test, after 1.0.0: every system the app offers and Windows 11, installed from its own installer to
   its desktop where it has one, and 5 to 10 more ARM systems. The same checks for each: install, network, sound, screen,
   3D, restart, snapshot and suspend
+- [ ] The results of both as one list that can be searched, on the website and in the docs, made from one data file
 
 ## Quality and safety
 
