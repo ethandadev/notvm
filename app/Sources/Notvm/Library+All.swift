@@ -1,9 +1,9 @@
 import Foundation
 
-/// How a round of Suspend All went: the names of those that were not saved, and all the machines it took up.
+/// How a round of Suspend All went: the names of those that were not saved, and the machines it took up and left running.
 struct SuspendRound {
     var failed: [String] = []
-    var found: Set<UUID> = []
+    var unsaved: Set<UUID> = []
 }
 
 /// What is done to every running machine at once.
@@ -25,14 +25,12 @@ extension Library {
         while let underWay = suspendingAll {
             let round = await underWay.value
             earlier.failed += round.failed
-            earlier.found.formUnion(round.found)
+            earlier.unsaved.formUnion(round.unsaved)
         }
-        if !earlier.found.isEmpty,
-           !running.contains(where: { !earlier.found.contains($0) && !wasSaved($0) }) { return earlier.failed }
         let round = Task {
             // Cleared by the round itself, so that none who waited for it finds it still here.
             defer { suspendingAll = nil }
-            return await suspendInTurn(except: earlier.found)
+            return await suspendInTurn(except: earlier.unsaved)
         }
         suspendingAll = round
         return earlier.failed + (await round.value).failed
@@ -40,7 +38,9 @@ extension Library {
 
     private func suspendInTurn(except done: Set<UUID>) async -> SuspendRound {
         let found = runningMachines.filter { !done.contains($0.id) && !wasSaved($0.id) }
-        let left = found.filter { !Self.canSuspend($0) }.map(\.name)
+        let kept = found.filter { !Self.canSuspend($0) }
+        let left = kept.map(\.name)
+        var unsaved = Set(kept.map(\.id))
         var failed: [String] = []
         var why: String?
         for machine in found where Self.canSuspend(machine) {
@@ -49,6 +49,7 @@ extension Library {
             suspendingAllAt = machine.name
             if !(await suspendAndWait(machine.id)) {
                 failed.append(machine.name)
+                unsaved.insert(machine.id)
                 why = problem ?? why
             }
         }
@@ -66,7 +67,7 @@ extension Library {
             let still = String(localized: "Still running: \(names).")
             alert(String(localized: "Not every machine was suspended"), [still, why].compactMap { $0 }.joined(separator: " "))
         }
-        return SuspendRound(failed: failed, found: Set(found.map(\.id)))
+        return SuspendRound(failed: failed, unsaved: unsaved)
     }
 
     /// Ask every running machine to turn itself off.

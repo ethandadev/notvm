@@ -113,6 +113,9 @@ private final class Sockets {
     var machines: [Machine] = []
     var asked: [String] = []
     var held = true
+    var holds: String?
+    /// Machines that are saved and not started again, by the name of their disk.
+    private var gone: Set<String> = []
     var suspends: [String] { asked.filter { $0.hasSuffix(" suspend") } }
 
     init(_ name: String, count: Int = 1) throws {
@@ -129,15 +132,16 @@ private final class Sockets {
             let name = URL(fileURLWithPath: disk).lastPathComponent
             self.asked.append("\(name) \(request.split(separator: " ")[0])")
             if request == "suspend" {
-                while self.held { try? await Task.sleep(for: .milliseconds(5)) }
+                while self.held || self.holds == name { try? await Task.sleep(for: .milliseconds(5)) }
                 // A machine that has been saved is gone, and answers nothing more.
-                return self.asked.filter { $0 == "\(name) suspend" }.count > 1 ? nil : "ok"
+                return self.gone.insert(name).inserted ? "ok" : nil
             }
             return "ok"
         }
     }
 
     func run(_ places: [Int]) throws {
+        for place in places where !keep.library.running.contains(machines[place].id) { gone.remove("\(place).img") }
         keep.library.apply(Dictionary(uniqueKeysWithValues: try places.map { place in
             (machines[place].id, try #require(Control.Status("running \(4242 + place) \(machines[place].disk)")))
         }))
@@ -182,5 +186,25 @@ private final class Sockets {
         #expect(await first.isEmpty)
         #expect(await second.isEmpty)
         #expect(sockets.suspends == ["0.img suspend", "1.img suspend"])
+    }
+
+    @Test func aMachineResumedDuringARoundIsSavedAgainForWhoeverAsksNext() async throws {
+        let sockets = try Sockets("resumed-mid-round", count: 2)
+        try sockets.run([0, 1])
+        let library = sockets.keep.library
+        sockets.held = false
+        sockets.holds = "1.img"
+        async let first = library.suspendAll()
+        try await sockets.wait(for: "1.img suspend")
+        // The first is missed twice, and then started again.
+        try sockets.run([1])
+        try sockets.run([1])
+        try sockets.run([0, 1])
+        async let second = library.suspendAll()
+        try await Task.sleep(for: .milliseconds(20))
+        sockets.holds = nil
+        #expect(await first.isEmpty)
+        #expect(await second.isEmpty)
+        #expect(sockets.suspends == ["0.img suspend", "1.img suspend", "0.img suspend"])
     }
 }
