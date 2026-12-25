@@ -157,6 +157,10 @@ struct LargePreview: View {
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
+        // The palette, opened over this, took the keyboard: without it the arrows and Space here do nothing.
+        .onChange(of: library.showingPalette) { _, showing in
+            if !showing { DispatchQueue.main.async { focused = true } }
+        }
         // Space is left to a button inside that has the keyboard.
         .onKeyPress(.space) { onButton ? .ignored : close() }
         .onKeyPress(.escape) { close() }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Notvm
@@ -90,4 +91,46 @@ import Testing
     library.preview(first.id)
     PaletteCommand.all(in: library, hooks: PaletteCommand.Hooks()).first { $0.id == "open \(first.id)" }?.run()
     #expect(library.previewing == nil)
+}
+
+private struct PreviewUnderPalette: View {
+    @Environment(Library.self) private var library
+    var body: some View {
+        ZStack {
+            if let preview = library.previewing { LargePreview(preview: preview) }
+            if library.showingPalette { CommandPalette() }
+        }
+    }
+}
+
+/// The palette opens over the large preview and takes the keyboard, which the preview has to take back.
+@MainActor @Test func theArrowsWorkInThePreviewAfterThePaletteOverItCloses() async throws {
+    let keep = try Keep("preview-focus")
+    let a = Machine(name: "a", system: .linux, disk: "a.img"), b = Machine(name: "b", system: .linux, disk: "b.img")
+    try keep.add(a)
+    try keep.add(b)
+    let library = keep.library
+    library.stillLife = true
+    let host = NSHostingView(rootView: PreviewUnderPalette().environment(library).frame(width: 900, height: 700))
+    let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 900, height: 700), styleMask: .titled,
+                          backing: .buffered, defer: false)
+    window.contentView = host
+    func settle() async throws { try await Task.sleep(for: .milliseconds(700)) }
+    func pressRight() {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            window.sendEvent(NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: [.numericPad, .function], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{F703}",
+                charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124)!)
+        }
+    }
+    library.preview(a.id, among: [a.id, b.id])
+    try await settle()
+    library.openPalette(from: window.firstResponder)
+    try await settle()
+    library.closePalette()
+    try await settle()
+    pressRight()
+    try await settle()
+    #expect(library.previewing?.machine == b.id)
 }
