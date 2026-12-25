@@ -272,6 +272,11 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
   runs on the Mac's own cores. Good first goals: a small x86-64 Linux to a login prompt, then an older desktop system. With
   a translator of our own, written from scratch like the rest of notvm, not an existing one. (x86 programs inside an ARM Linux guest already work:
   [docs/x86-programs.md](docs/x86-programs.md))
+- [ ] More systems for the translator, after x86-64 works and in this order. Each needs the computer around the processor
+  too: its disk, screen, keyboard and firmware. Not a goal: every processor QEMU has.
+  1. classic PCs: DOS and Windows 95 to 7, which reuse most of the x86-64 work
+  2. RISC-V, starting with Linux
+  3. old Macs: PowerPC, then 68k, for Mac OS 9 and older (the owner's own copy of the system and its ROM)
 - [ ] Our own Vulkan, written from scratch for notvm on Metal, with DirectX and OpenGL on top of it instead of a driver for
   each: DXVK and VKD3D-Proton turn DirectX into Vulkan, and Zink does the same for OpenGL. In this order:
   1. the Mac's half, which Linux's existing Venus driver can talk to, measured against today's KosmicKrisp before going on
