@@ -422,6 +422,7 @@ struct HealthStrip: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
+        .contrastEdge(.rect(cornerRadius: 10))
         .accessibilityElement(children: .contain)
         .transition(.rise)
     }

@@ -92,6 +92,7 @@ private struct DownloadCard: View {
         }
         .padding(14)
         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 12))
+        .contrastEdge(.rect(cornerRadius: 12))
         .accessibilityElement(children: .contain)
     }
 

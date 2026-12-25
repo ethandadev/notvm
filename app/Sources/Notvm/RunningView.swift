@@ -355,6 +355,7 @@ private struct TagChips: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(.quaternary, in: .capsule)
+            .contrastEdge(Capsule(style: .circular))
     }
 }
 

@@ -118,7 +118,8 @@ struct SlidingPicker<Value: Hashable & Identifiable>: View {
                     withAnimation(still ? nil : .flow) { selection = value }
                 } label: {
                     Text(title(value))
-                        .font(.callout.weight(.medium))
+                        // Told by weight and an edge as well as by the pane, which is faint in light mode.
+                        .font(.callout.weight(picked ? .semibold : .medium))
                         .lineLimit(1)
                         .foregroundStyle(picked ? .primary : .secondary)
                         .padding(.vertical, 6)
@@ -130,6 +131,8 @@ struct SlidingPicker<Value: Hashable & Identifiable>: View {
                                 Capsule()
                                     .fill(.white.opacity(scheme == .dark ? 0.18 : 0.88))
                                     .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
+                                    .overlay { Capsule(style: .circular).strokeBorder(.separator, lineWidth: 0.5) }
+                                    .contrastEdge(Capsule(style: .circular))
                                     .matchedGeometryEffect(id: "pane", in: space)
                             }
                         }
@@ -140,6 +143,7 @@ struct SlidingPicker<Value: Hashable & Identifiable>: View {
         }
         .padding(3)
         .background(.quaternary.opacity(0.6), in: .capsule)
+        .contrastEdge(Capsule(style: .circular))
     }
 }
 

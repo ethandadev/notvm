@@ -1,0 +1,48 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import Notvm
+
+/// Pictures of panels, warnings and pickers in light and dark, with and without Increase Contrast, which is set on the
+/// pictured view alone: nothing of the Mac's settings is touched. Drawn only when NOTVM_FLOW_SNAPSHOTS
+/// names a folder to put them in. Drawn in the process, so glass and blur do not show:
+///
+///     NOTVM_FLOW_SNAPSHOTS=/tmp/flow swift test --filter flowPictures
+@MainActor
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NOTVM_FLOW_SNAPSHOTS"]?.isEmpty == false))
+func flowPictures() async throws {
+    let out = URL(fileURLWithPath: ProcessInfo.processInfo.environment["NOTVM_FLOW_SNAPSHOTS"]!)
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    let keep = try Keep("flow")
+    var machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img", in: keep.disks).path)
+    machine.tags = ["work", "testing"]
+    try keep.add(machine)
+    keep.library.stillLife = true
+    keep.library.scheduledFailures[machine.id] = "Could not save the snapshot: no space left on the disk."
+
+    func draw(_ view: some View, _ name: String, _ width: CGFloat, _ height: CGFloat) async throws {
+        for (appearance, mode) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark"),
+                                   (.accessibilityHighContrastAqua, "light-contrast"),
+                                   (.accessibilityHighContrastDarkAqua, "dark-contrast")] {
+            // An appearance alone does not tell SwiftUI of the contrast; its own environment does.
+            let host = NSHostingView(rootView: view.environment(keep.library)
+                .environment(\._colorSchemeContrast, mode.hasSuffix("contrast") ? .increased : .standard)
+                .frame(width: width, height: height, alignment: .top)
+                .background(Color(nsColor: .windowBackgroundColor)))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: appearance)
+            window.contentView = host
+            try await Task.sleep(for: .milliseconds(600))
+            host.layoutSubtreeIfNeeded()
+            let picture = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: picture)
+            try #require(picture.representation(using: .png, properties: [:]))
+                .write(to: out.appendingPathComponent("\(name)-\(mode).png"))
+        }
+    }
+    // As wide as the detail column of a window at its narrowest.
+    try await draw(MachineView(machine: machine), "page", 560, 900)
+    try await draw(IntelWarning(get: {}).padding(), "warning", 420, 110)
+}

@@ -321,6 +321,7 @@ private struct Specs: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(.quaternary.opacity(0.6), in: .capsule)
+            .contrastEdge(Capsule(style: .circular))
     }
 }
 
@@ -363,6 +364,7 @@ private struct Graphs: View {
         // Narrower in a narrow window, where two of the full width would not fit.
         .frame(minWidth: 120, maxWidth: 156)
         .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 12))
+        .contrastEdge(.rect(cornerRadius: 12))
         .accessibilityElement(children: .combine)
     }
 }

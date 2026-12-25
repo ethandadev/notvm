@@ -84,6 +84,7 @@ struct GlassSegmentedPicker<Value: Hashable>: View {
             Capsule()
                 .fill(.white.opacity(scheme == .dark ? 0.18 : 0.88))
                 .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                .contrastEdge(Capsule(style: .circular))
                 .frame(width: max(to - from, 0), height: frame.height)
                 .offset(x: from)
         }

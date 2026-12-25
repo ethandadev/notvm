@@ -164,6 +164,7 @@ struct ShortcutSheet: View {
                                         .padding(.horizontal, 4)
                                         .padding(.vertical, 2)
                                         .background(.quaternary.opacity(0.7), in: .rect(cornerRadius: 6))
+                                        .contrastEdge(.rect(cornerRadius: 6))
                                 }
                             }
                             .accessibilityElement(children: .ignore)

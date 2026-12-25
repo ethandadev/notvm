@@ -147,6 +147,7 @@ struct ReleaseNotesView: View {
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 6))
+                .contrastEdge(.rect(cornerRadius: 6))
         case .quote:
             Text(block.text)
                 .foregroundStyle(.secondary)

@@ -423,6 +423,7 @@ struct MachineView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(.quaternary.opacity(0.6), in: .capsule)
+                            .contrastEdge(Capsule(style: .circular))
                         }
                     }
                 }
@@ -776,6 +777,7 @@ struct MachineView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
                         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
+                        .contrastEdge(.rect(cornerRadius: 8))
                 }
                 HStack {
                     Button("Copy Command") { library.copyCommandLine(machine) }

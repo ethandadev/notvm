@@ -94,6 +94,7 @@ struct InstalledBanner: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
+        .contrastEdge(.rect(cornerRadius: 10))
         .accessibilityElement(children: .contain)
         .onAppear {
             // The tick bounces the first time it is seen, and not on coming back to the page.
