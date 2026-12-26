@@ -145,19 +145,23 @@ struct SnapshotsView: View {
         let title = Self.title(of: snapshot)
         let date = dates[snapshot]
         return LabeledContent {
-            if let size = library.snapshotSizes[machine.id]?[snapshot] {
-                Text(DiskSpace.capacity(size)).monospacedDigit().foregroundStyle(.secondary)
-                    .help("The most it takes. It shares what the disk has not changed since.")
-            }
-            Button("Restore…") { restoring = snapshot }
-                .disabled(locked)
-                .help(locked ? lockedHelp : "Go back to this snapshot")
-                .accessibilityLabel("Restore \(title)")
-            Button("Delete", systemImage: "trash", role: .destructive) { deleting = snapshot }
-                .labelStyle(.iconOnly)
+            HStack(spacing: 8) {
+                if let size = library.snapshotSizes[machine.id]?[snapshot] {
+                    Text(DiskSpace.capacity(size)).monospacedDigit().foregroundStyle(.secondary)
+                        .help("The most it takes. It shares what the disk has not changed since.")
+                }
+                Button("Restore…") { restoring = snapshot }
+                    .disabled(locked)
+                    .help(locked ? lockedHelp : "Go back to this snapshot")
+                    .accessibilityLabel("Restore \(title)")
+                Button(role: .destructive) { deleting = snapshot } label: {
+                    Label("Delete", systemImage: "trash").labelStyle(.iconOnly).frame(width: 16, height: 16)
+                }
+                .buttonBorderShape(.circle)
                 .disabled(locked)
                 .help(locked ? lockedHelp : "Delete this snapshot")
                 .accessibilityLabel("Delete snapshot \(title)")
+            }
         } label: {
             HStack {
                 SnapshotThumbnail(image: library.snapshotPictures[machine.id]?[snapshot], title: title)
