@@ -191,8 +191,7 @@ was and is worth reporting with the refusal from step 12.
   profile line stands between the process and them except the permission the app was granted. Left out, with the
   message `notvm: the machine's process is not sandboxed: --camera has not been tried in it`. `--sandbox` turns it on
   all the same, for trying. A machine of the app with either is run unconfined.
-- **`--bridge`**, whose vmnet connection is made before the sandbox and whose needs afterwards are not known (and the
-  machine runs as root).
+- **`--bridge`**, whose vmnet connection is made before the sandbox and whose needs afterwards are not known.
 - **Vulkan** (`NOTVM_VULKAN`), which starts a render server that has a sandbox of its own and has not been run
   inside this one.
 
