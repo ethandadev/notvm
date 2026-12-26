@@ -184,7 +184,7 @@ fn indices_and_scissors_stay_inside() {
 }
 
 #[test]
-fn a_pipelines_own_scissor_and_formats_must_fit_the_rendering() {
+fn a_scissor_may_be_larger_than_the_attachments_but_formats_must_fit() {
     let scene = scene();
     let device = &scene.device;
     // A smaller picture: the pipeline's scissor is the large one's.
@@ -192,7 +192,7 @@ fn a_pipelines_own_scissor_and_formats_must_fit_the_rendering() {
     let other = ImageDesc { format: Format::R8G8B8A8Unorm, width: WIDTH, height: HEIGHT, ..desc };
     let buffers = [(Some(scene.vertices), 0)];
     let sets = [scene.set];
-    for (desc, expected) in [(desc, Error::Range), (other, Error::Invalid("pipeline for other attachments"))] {
+    for (desc, expected) in [(desc, Ok(())), (other, Err(Error::Invalid("pipeline for other attachments")))] {
         let image = device.create_image(&desc).unwrap();
         let memory = device.allocate(device.image_requirements(image).unwrap().size).unwrap();
         device.bind_image(image, memory, 0).unwrap();
@@ -207,7 +207,7 @@ fn a_pipelines_own_scissor_and_formats_must_fit_the_rendering() {
             draw(),
             Cmd::EndRendering,
         ];
-        assert_eq!(record(&scene, commands), Err(expected));
+        assert_eq!(record(&scene, commands), expected);
     }
 }
 

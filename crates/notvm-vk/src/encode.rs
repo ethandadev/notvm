@@ -157,12 +157,16 @@ impl<G: Gpu> Bound<'_, G> {
     }
 }
 
-/// What both rectangles have.
-fn intersection(a: Rect, b: Rect) -> Rect {
-    let x = a.x.max(b.x);
-    let y = a.y.max(b.y);
-    let width = a.x.saturating_add(a.width).min(b.x.saturating_add(b.width)).saturating_sub(x);
-    let height = a.y.saturating_add(a.height).min(b.y.saturating_add(b.height)).saturating_sub(y);
+/// What a scissor and the area of a rendering both have. One of no pixels is at the area's origin,
+/// as a frame takes no rectangle that starts outside the attachments.
+fn intersection(scissor: Rect, area: Rect) -> Rect {
+    let x = scissor.x.max(area.x);
+    let y = scissor.y.max(area.y);
+    let width = scissor.x.saturating_add(scissor.width).min(area.x.saturating_add(area.width)).saturating_sub(x);
+    let height = scissor.y.saturating_add(scissor.height).min(area.y.saturating_add(area.height)).saturating_sub(y);
+    if width == 0 || height == 0 {
+        return Rect { width: 0, height: 0, ..area };
+    }
     Rect { x, y, width, height }
 }
 
@@ -254,4 +258,20 @@ pub fn encode<G: Gpu>(list: &CommandList<G>, mut frame: G::Frame, mut uploads: W
         })
         .collect();
     Ok(Encoded { frame, uploads, keep })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scissor_is_clipped_to_the_area() {
+        let area = Rect { x: 8, y: 4, width: 56, height: 60 };
+        let rect = |x, y, width, height| Rect { x, y, width, height };
+        assert_eq!(intersection(rect(0, 0, u32::MAX, u32::MAX), area), area);
+        assert_eq!(intersection(rect(60, 0, 100, 10), area), rect(60, 4, 4, 6));
+        for outside in [rect(64, 0, 4, 100), rect(1000, 1000, 4, 4), rect(0, 0, 8, 100), rect(10, 10, 0, 4)] {
+            assert_eq!(intersection(outside, area), rect(8, 4, 0, 0), "{outside:?}");
+        }
+    }
 }
