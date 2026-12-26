@@ -18,7 +18,7 @@ pub const V1_1: u32 = 3;
 /// function (`--stealth` without `--gpu`) has the sound controller 8086:9ca0; no other machine is shown anything new.
 pub const V1_2: u32 = 4;
 /// The USB keyboard has a second interface with the volume, brightness and microphone keys, as a keyboard with media
-/// keys does.
+/// keys does, and a machine asked for a light sensor (`--light-sensor`) gets one.
 pub const V1_4: u32 = 5;
 /// The newest revision this version knows.
 pub const CURRENT: u32 = V1_4;

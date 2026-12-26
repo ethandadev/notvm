@@ -593,7 +593,12 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.gamepad && !(if args.xinput { xhci.add_xinput_gamepad() } else { xhci.add_gamepad() }) {
             eprintln!("notvm: no USB port is free for the gamepad");
         }
-        if args.light_sensor {
+        if args.light_sensor && args.profile.hardware < notvm_core::hardware::V1_4 {
+            eprintln!(
+                "notvm: the light sensor comes with hardware revision 5 (machines made with notvm 1.4 or later), which \
+                 this one does not have, so the guest gets none"
+            );
+        } else if args.light_sensor {
             match notvm_devices::light::LightSensor::of_host() {
                 Some(sensor) => {
                     if !xhci.attach(Arc::new(sensor)) {
