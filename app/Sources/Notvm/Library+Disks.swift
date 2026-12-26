@@ -30,12 +30,7 @@ extension Library {
     func create(
         name: String, system: Machine.System, gigabytes: Int, installer: URL?, model: String? = Settings.newModel
     ) -> UUID? {
-        var machine = Machine(name: name, system: system, disk: "")
-        (machine.cpus, machine.memoryGB) = (Settings.newCPUs, Settings.newMemory)
-        if system != .macos, let model {
-            machine.identity = Identity(model: model)
-            (machine.cpus, machine.memoryGB) = Settings.newSize(for: model)
-        }
+        var machine = newMachine(name: name, system: system, installer: installer, model: model)
         let disk = disks.appendingPathComponent("\(machine.id.uuidString).img")
         let volume = diskVolume
         if let why = volume.refusal(gigabytes) {
@@ -53,16 +48,27 @@ extension Library {
             return nil
         }
         machine.disk = disk.path
-        machine.installer = installer?.path
         // A Mac's disk is as large as its file, which is all `notvm-mac` goes by.
         if system != .macos { machine.diskBytes = UInt64(gigabytes) << 30 }
-        // With the graphics adapter, OpenBSD goes on writing to the screen the firmware set up once that is no longer
-        // the one shown, and its installer is never seen.
-        if let installer, Machine.System.isOpenBSD(installer.lastPathComponent) { machine.graphics = false }
         machines.append(machine)
         save()
         if !volume.sparse { fill(machine, to: UInt64(gigabytes) << 30, on: volume) }
         return machine.id
+    }
+
+    /// A new machine as the settings have it, still without a disk.
+    func newMachine(name: String, system: Machine.System, installer: URL?, model: String? = Settings.newModel) -> Machine {
+        var machine = Machine(name: name, system: system, disk: "")
+        (machine.cpus, machine.memoryGB) = (Settings.newCPUs, Settings.newMemory)
+        if system != .macos, let model {
+            machine.identity = Identity(model: model)
+            (machine.cpus, machine.memoryGB) = Settings.newSize(for: model)
+        }
+        machine.installer = installer?.path
+        // With the graphics adapter, OpenBSD goes on writing to the screen the firmware set up once that is no longer
+        // the one shown, and its installer is never seen.
+        if let installer, Machine.System.isOpenBSD(installer.lastPathComponent) { machine.graphics = false }
+        return machine
     }
 
     /// Wait until the disk of a new machine is there. False if it could not be made, and the machine is gone again.
@@ -151,6 +157,7 @@ extension Library {
     @discardableResult
     func grow(_ machine: Machine, toGigabytes size: Int) -> Task<Void, Never>? {
         guard !running.contains(machine.id), !busy.contains(machine.id) else { return nil }
+        if DiskPassword.isNeeded(machine.disk) { return growEncrypted(machine, toGigabytes: size) }
         if URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" {
             // notvm's own format has a table to grow with it. The command line counts in billions of bytes.
             let gigabytes = ((UInt64(size) << 30) + 999_999_999) / 1_000_000_000
@@ -231,7 +238,7 @@ extension Library {
     private func whyNotGrownAfterSnapshot(_ machine: Machine, toGigabytes size: Int) -> String? {
         let disk = URL(fileURLWithPath: machine.disk)
         var found = stat()
-        guard disk.pathExtension != "ndisk", stat(machine.disk, &found) == 0 else { return nil }
+        guard disk.pathExtension != "ndisk", !DiskPassword.isNeeded(disk.path), stat(machine.disk, &found) == 0 else { return nil }
         let (held, asked) = (Int64(found.st_size), Int64(clamping: size) << 30)
         guard asked > held else { return nil }
         let volume = self.volume(of: disk.deletingLastPathComponent())
@@ -422,11 +429,6 @@ extension Library {
         if (launchRecord(of: id) ?? machine).disposable == true {
             return String(localized: "A machine that throws away its changes cannot be forked.")
         }
-        if URL(fileURLWithPath: machine.disk).pathExtension.lowercased() == "nenc" {
-            return String(localized: """
-                Its disk is encrypted, and a fork would write the machine’s memory, secrets included, in the clear.
-                """)
-        }
         if started.secondDisk != nil {
             return String(localized: """
                 It has a second disk, which both machines would write to. Shut it down, detach the second disk on its \
@@ -467,7 +469,7 @@ extension Library {
         if let installer = twin.installer, driveRecord(of: id)?.ejected == installer { twin.installer = nil }
         // A port of the Mac leads into one machine only, and these go on leading into the first.
         if twin.developer != nil { twin.advanced.forward = "" }
-        let kind = URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" ? "ndisk" : "img"
+        let kind = Self.copiedEnding(of: machine.disk)
         twin.disk = disks.appendingPathComponent("\(twin.id.uuidString).\(kind)").path
         try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
 

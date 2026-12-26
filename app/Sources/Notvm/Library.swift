@@ -196,6 +196,7 @@ final class Library {
         alert.addButton(withTitle: String(localized: "Start Here Anyway"))
         return alert.runModal() == .alertSecondButtonReturn
     }
+    @ObservationIgnored var diskSecrets = DiskSecrets()
     /// Starts a machine the app has just made, and says whether it is running; tests start nothing.
     @ObservationIgnored var launch: @MainActor (Library, Machine) -> Bool = {
         $0.start($1)
@@ -410,7 +411,7 @@ final class Library {
         // A machine writes over its disk, so only what is plainly a raw disk image is taken for one.
         guard Self.diskEndings.contains(disk.pathExtension.lowercased()), !Self.isPacked(disk) else {
             problem = String(localized: """
-                \(disk.lastPathComponent) is not a disk notvm can use. It takes .img, .raw and .ndisk files, and \
+                \(disk.lastPathComponent) is not a disk notvm can use. It takes .img, .raw, .ndisk and .nenc files, and \
                 copies qcow2 and VMDK disks into one of its own.
                 """)
             return nil
@@ -590,7 +591,7 @@ final class Library {
         twin.throwaway = nil
         twin.secondDisk = nil
         // The kind of a disk is told by its name, so the copy keeps the ending.
-        let kind = URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" ? "ndisk" : "img"
+        let kind = Self.copiedEnding(of: machine.disk)
         twin.disk = disks.appendingPathComponent("\(twin.id.uuidString).\(kind)").path
         try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
 
@@ -689,6 +690,7 @@ final class Library {
                 problem = String(localized: "Could not move the second disk to the Trash: \(error.localizedDescription)")
             }
         }
+        if trash && DiskPassword.isNeeded(machine.disk) { diskSecrets.forget(machine.id) }
         forget(machine)
     }
 

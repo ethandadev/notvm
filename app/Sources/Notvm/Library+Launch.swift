@@ -136,6 +136,12 @@ extension Library {
         }
         guard mayStartSent(machine, unattended: unattended) else { return false }
         let machine = forgettingOutgrownSize(machine)
+        var password: String?
+        if machine.system != .macos, DiskPassword.isNeeded(machine.disk) {
+            password = diskPassword(for: machine, unattended: unattended)
+            // The question may have been on screen for a while.
+            guard password != nil, processes[machine.id] == nil, !busy.contains(machine.id) else { return false }
+        }
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
         guard let output = openLog(of: machine.id) else {
             alert(cannot, cannotLog(machine.id))
@@ -152,7 +158,7 @@ extension Library {
             alert(cannot, String(localized: "Cannot write the machine’s hardware names: \(error.localizedDescription)"))
             return false
         }
-        process.arguments = arguments(machine)
+        process.arguments = arguments(machine) + (password == nil ? [] : ["--password-stdin"])
         forwarded[machine.id] = Set(machine.advanced.ports)
         process.environment = ProcessInfo.processInfo.environment.merging(Self.environment(for: machine)) { $1 }
         process.standardInput = input
@@ -169,6 +175,8 @@ extension Library {
         startedWithHelper[machine.id] = machine.helper == true && machine.hasNetwork
         do {
             try process.run()
+            // First on its standard input, before anything that is typed into the console.
+            if let password { try input.fileHandleForWriting.write(contentsOf: Data((password + "\n").utf8)) }
         } catch {
             alert(cannot, error.localizedDescription)
             return false
@@ -206,9 +214,12 @@ extension Library {
         if let machine, machine.isThrowaway { discard(machine) }
         if !thrownAway { settleLaunchRecord(of: id) }
         finishInstall(id)
+        // A saved password that no longer opens the disk is asked for again, and says nothing of the saved state.
+        let locked = failed && DiskPassword.isWrong(why)
+        if locked { diskSecrets.forget(id) }
         // Only a resume that failed leaves a saved state that other settings would fit.
         var resume = false
-        if failed, !thrownAway, let machine, machine.disposable != true,
+        if failed, !locked, !thrownAway, let machine, machine.disposable != true,
            FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)) {
             resume = asLaunched(machine) != nil
         }

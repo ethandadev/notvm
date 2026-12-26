@@ -46,6 +46,10 @@ struct NewMachineView: View {
     @State private var choosing = false
     /// The system to fetch, rather than an image of the user's own.
     @State private var fetched: Installer?
+    @State private var encrypted = false
+    @State private var password = ""
+    @State private var passwordAgain = ""
+    @State private var remember = false
 
     private var state: Downloads.State? { fetched.flatMap { library.downloads.states[$0.id] } }
     private var offer: Downloads.Offer? { if case .offered(let offer) = state { offer } else { nil } }
@@ -86,6 +90,15 @@ struct NewMachineView: View {
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
+                if mayEncrypt {
+                    Toggle("Encrypt the disk", isOn: $encrypted)
+                    if encrypted {
+                        SecureField("Password", text: $password)
+                        SecureField("Password again", text: $passwordAgain)
+                        Toggle("Keep it in my Keychain", isOn: $remember)
+                        WarningLabel(text: DiskPassword.warning).font(.caption)
+                    }
+                }
                 if let fetched {
                     download(fetched)
                 } else {
@@ -191,6 +204,9 @@ struct NewMachineView: View {
         installer.flatMap { Library.isForeign($0) ? $0 : nil }
     }
 
+    /// Only for a disk notvm makes now: not one that is copied or downloaded for, nor a Mac's.
+    private var mayEncrypt: Bool { fetched == nil && existingDisk == nil && system != .macos }
+
     /// A macOS machine of one's own image is made from a restore file, and cannot start without one.
     private var lacksRestoreImage: Bool {
         fetched == nil && system == .macos && installer?.pathExtension.lowercased() != "ipsw"
@@ -236,6 +252,7 @@ struct NewMachineView: View {
             case nil: return String(localized: "Look up the installer first.")
             }
         }
+        if mayEncrypt, encrypted, let why = DiskPassword.refusal(password, again: passwordAgain) { return why }
         if lacksRestoreImage {
             return String(localized: "A macOS machine needs a restore file (.ipsw). Choose one, or pick macOS under Install to download it.")
         }
@@ -254,6 +271,15 @@ struct NewMachineView: View {
         } else if let existingDisk {
             Task {
                 if let id = await library.importDisk(existingDisk, name: name, system: system, gigabytes: gigabytes) {
+                    made(id)
+                }
+            }
+        } else if mayEncrypt && encrypted {
+            let (password, remember, gigabytes, system, installer) = (password, remember, gigabytes, system, installer)
+            Task {
+                if let id = await library.createEncrypted(name: name, system: system, gigabytes: gigabytes,
+                                                          installer: installer, password: password, remember: remember) {
+                    applyOverrides(to: id)
                     made(id)
                 }
             }

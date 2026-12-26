@@ -28,6 +28,14 @@ FileVault is what covers that.
 
 `notvm img convert work.nenc plain.img` writes a plaintext copy, because you asked for one.
 
+## In the app
+
+New Machine has “Encrypt the disk” for a disk the app makes empty, with your own installer image or none. Starting
+such a machine asks for the password. “Keep it in my Keychain” saves it there (service `notvm disk`, the machine's
+number as the account); without that it is kept nowhere. A saved password that no longer opens the disk is forgotten
+and asked for again. A start with nobody to ask, from Shortcuts or with the app, needs a saved one. “Change Disk
+Password…” is in the machine's menu. The app hands the password to notvm on standard input.
+
 ## The password
 
 It is never an argument or an environment variable, which other programs can read. It is taken from:
@@ -145,7 +153,8 @@ Read this before relying on it.
 
 ## Not supported
 
-A `.nenc` disk cannot be a USB drive or the image under a `.ndisk`, and the app does not ask for a password, so it
-cannot start such a machine. `notvm img passwd` or `img grow` changes the disk file, so a machine that is
+A `.nenc` disk cannot be a USB drive or the image under a `.ndisk`. In the app, a machine whose installer notvm
+downloads, or that is made from another program's disk, cannot be encrypted as it is made, and an encrypted second
+disk is not asked for. `notvm img passwd` or `img grow` changes the disk file, so a machine that is
 suspended on it then refuses to resume. `img convert` to a new `.nenc` makes a new key, and `img import` and
 `img convert` seal or open the `.nvram` and `.tpm` for the new disk. A suspended state is not carried over.

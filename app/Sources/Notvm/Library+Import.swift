@@ -2,7 +2,13 @@ import Foundation
 
 /// Taking in a disk that was made elsewhere, and a machine as one file, out and in.
 extension Library {
-    static let diskEndings = ["img", "raw", "ndisk"]
+    nonisolated static let diskEndings = ["img", "raw", "ndisk", "nenc"]
+
+    /// The ending of a copy of `disk`: the kind of a disk is told by its name.
+    nonisolated static func copiedEnding(of disk: String) -> String {
+        let ending = (disk as NSString).pathExtension.lowercased()
+        return ["ndisk", "nenc"].contains(ending) ? ending : "img"
+    }
 
     /// Whether the file is a qcow2 or VMDK disk, which a machine gets a copy of: by its name, or by what it holds
     /// when it is called a raw one (cloud images that are qcow2 are often .img).

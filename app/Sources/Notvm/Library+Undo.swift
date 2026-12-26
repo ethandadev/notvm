@@ -9,7 +9,7 @@ struct RemovedMachine: Equatable {
     /// Whether its disk is still there to be listed again: not one that went to the Trash, and a kind the list takes.
     var canBeRestored: Bool {
         FileManager.default.fileExists(atPath: machine.disk)
-            && ["img", "raw", "ndisk"].contains(URL(fileURLWithPath: machine.disk).pathExtension.lowercased())
+            && Library.diskEndings.contains(URL(fileURLWithPath: machine.disk).pathExtension.lowercased())
     }
 }
 

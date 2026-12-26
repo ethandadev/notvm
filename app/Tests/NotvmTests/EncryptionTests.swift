@@ -1,0 +1,102 @@
+import Foundation
+import Testing
+
+@testable import Notvm
+
+/// A library of its own, with a shell script for notvm that writes down its arguments and its standard input, and
+/// passwords that are neither asked on screen nor kept in the Keychain.
+@MainActor private final class Fixture {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("encryption-\(UUID().uuidString)")
+    let library: Library
+    var kept: [UUID: String] = [:]
+    var asked = 0
+
+    init(status: Int = 0, complaint: String = "") throws {
+        setenv("NOTVM_LIBRARY", dir.path, 1)
+        library = Library()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tool = dir.appendingPathComponent("notvm")
+        try """
+            #!/bin/sh
+            echo "$@" >> "\(dir.path)/args"
+            cat >> "\(dir.path)/input"
+            case "$2" in create) : > "$4" ;; esac
+            echo "\(complaint)" >&2
+            exit \(status)
+            """.write(to: tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        library.binaryOverride = tool
+        library.diskSecrets = DiskSecrets(
+            saved: { [unowned self] in kept[$0] },
+            save: { [unowned self] in kept[$0] = $1; return true },
+            forget: { [unowned self] in kept[$0] = nil },
+            ask: { [unowned self] _ in asked += 1; return ("typed password", false) },
+            askChange: { _ in ("old password", "new password") })
+    }
+
+    deinit { try? FileManager.default.removeItem(at: dir) }
+
+    func text(_ name: String) -> String {
+        (try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)) ?? ""
+    }
+
+    func make(remember: Bool = false) async -> Machine? {
+        let id = await library.createEncrypted(name: "m", system: .linux, gigabytes: 1, installer: nil,
+                                               password: "first password", remember: remember)
+        return library.machines.first { $0.id == id }
+    }
+}
+
+@Test @MainActor func aNewEncryptedDiskGetsItsPasswordOnStandardInputOnly() async throws {
+    let fixture = try Fixture()
+    let machine = try #require(await fixture.make())
+    #expect(machine.disk.hasSuffix(".nenc") && machine.diskBytes == nil)
+    #expect(fixture.text("args") == "img create --encrypt \(machine.disk) --size 2 --password-stdin\n")
+    #expect(fixture.text("input") == "first password\n")
+    #expect(fixture.kept.isEmpty, "kept only if asked")
+    let list = try String(contentsOf: fixture.library.store, encoding: .utf8)
+    #expect(!list.contains("first password"))
+    let remembered = try #require(await fixture.make(remember: true))
+    #expect(fixture.kept == [remembered.id: "first password"])
+}
+
+@Test @MainActor func aDiskThatCannotBeMadeIsNotListed() async throws {
+    let fixture = try Fixture(status: 1, complaint: "notvm: no room")
+    #expect(await fixture.make(remember: true) == nil)
+    #expect(fixture.library.machines.isEmpty && fixture.kept.isEmpty)
+    #expect(fixture.library.problem?.contains("No room.") == true)
+}
+
+@Test @MainActor func thePasswordIsAskedForUnlessItWasKeptAndNeverWhenNobodyIsThere() throws {
+    let fixture = try Fixture()
+    let machine = Machine(name: "m", system: .linux, disk: "/x/a.nenc")
+    #expect(fixture.library.diskPassword(for: machine, unattended: true) == nil)
+    #expect(fixture.asked == 0 && fixture.library.problem != nil)
+    #expect(fixture.library.diskPassword(for: machine, unattended: false) == "typed password")
+    #expect(fixture.asked == 1)
+    fixture.kept[machine.id] = "kept password"
+    #expect(fixture.library.diskPassword(for: machine, unattended: true) == "kept password")
+    #expect(fixture.asked == 1)
+}
+
+@Test @MainActor func changingThePasswordSendsBothOnStandardInputAndKeepsWhatWasKept() async throws {
+    let fixture = try Fixture()
+    let machine = try #require(await fixture.make(remember: true))
+    try FileManager.default.removeItem(at: fixture.dir.appendingPathComponent("input"))
+    await fixture.library.changePassword(machine)
+    #expect(fixture.text("args").hasSuffix("img passwd \(machine.disk) --password-stdin\n"))
+    #expect(fixture.text("input") == "old password\nnew password\n")
+    #expect(fixture.kept == [machine.id: "new password"])
+}
+
+@Test func whatCanBeADisksPassword() {
+    #expect(DiskPassword.refusal("eight ch", again: "eight ch") == nil)
+    #expect(DiskPassword.refusal("seven c", again: "seven c") != nil)
+    #expect(DiskPassword.refusal("two\nlines here", again: "two\nlines here") != nil)
+    #expect(DiskPassword.refusal(String(repeating: "a", count: 1025), again: "") != nil)
+    #expect(DiskPassword.refusal("eight ch", again: "eight cH") != nil)
+    #expect(DiskPassword.isWrong("Wrong password, or the disk's header was changed or damaged."))
+    #expect(!DiskPassword.isWrong(nil))
+    #expect(Library.copiedEnding(of: "/x/a.nenc") == "nenc" && Library.copiedEnding(of: "/x/a.ndisk") == "ndisk")
+    #expect(Library.copiedEnding(of: "/x/a.raw") == "img")
+}
