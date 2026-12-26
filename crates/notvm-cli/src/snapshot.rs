@@ -630,6 +630,7 @@ mod tests {
             cpus: 1,
             memory_mb: 1,
             screen: (0, 0),
+            monitors: 1,
             firmware: true,
             tpm: true,
             accelerated: false,

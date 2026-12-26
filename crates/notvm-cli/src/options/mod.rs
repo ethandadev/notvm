@@ -117,6 +117,8 @@ pub(crate) struct Args {
     /// Image files to give the guest as USB drives.
     pub(crate) usb_images: Vec<String>,
     pub(crate) gpu: bool,
+    /// How many monitors the adapter of `--gpu` has.
+    pub(crate) monitors: u32,
     /// Give memory the guest frees back to the Mac.
     pub(crate) balloon: bool,
     pub(crate) timings: bool,
@@ -228,6 +230,7 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
         usb_images: Vec::new(),
         pcap: None,
         gpu: false,
+        monitors: 1,
         balloon: false,
         timings: false,
         verbose: false,
@@ -394,6 +397,10 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
     }
     if a.screenshot.is_some() || a.window || a.gpu {
         a.screen.get_or_insert((1920, 1200));
+    }
+    if a.monitors > 1 && !a.gpu {
+        eprintln!("notvm: --monitors is how many the adapter of --gpu has, which is not given");
+        usage();
     }
     if a.refresh.is_some() && !a.gpu {
         eprintln!("notvm: --refresh is the rate of the screen --gpu gives, which is not given");
