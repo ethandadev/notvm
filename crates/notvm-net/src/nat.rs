@@ -20,13 +20,13 @@ use crate::pcap::Pcap;
 use crate::pkt::*;
 use crate::printing::{self, Printing};
 use crate::vswitch::VSwitch;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const GUEST_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
@@ -69,6 +69,42 @@ struct TcpState {
     fin_sent: bool,
     fin_rcvd: bool,
     closed: bool,
+    lost: Unacked,
+}
+
+/// What has gone to the guest and not been acknowledged, to be sent again. The way to the guest loses nothing, but a
+/// guest short of memory drops what it had said it had room for.
+#[derive(Default)]
+struct Unacked {
+    data: VecDeque<u8>,
+    /// Since when the guest has acknowledged nothing more.
+    since: Option<Instant>,
+    /// How often it has been sent again since then.
+    tries: u32,
+}
+
+/// How long the guest has to acknowledge before data is sent again, at first: twice as long each time after.
+const RESEND_AFTER: Duration = Duration::from_millis(200);
+
+impl TcpState {
+    /// Count what is about to be sent: `data`, or with none a FIN.
+    fn sending(&mut self, data: &[u8]) {
+        if self.our_seq == self.acked {
+            (self.lost.since, self.lost.tries) = (Some(Instant::now()), 0);
+        }
+        self.our_seq = self.our_seq.wrapping_add(data.len().max(1) as u32);
+        self.lost.data.extend(data);
+    }
+
+    /// The guest has everything before `ack`.
+    fn acknowledged(&mut self, ack: u32) {
+        let more = ack.wrapping_sub(self.acked) as usize;
+        if more > 0 {
+            self.lost.data.drain(..more.min(self.lost.data.len()));
+            (self.lost.since, self.lost.tries) = (Some(Instant::now()), 0);
+        }
+        self.acked = ack;
+    }
 }
 
 struct Flow {
@@ -1477,7 +1513,7 @@ impl Nat {
             return;
         }
         if flags & TCP_ACK != 0 && !seq_lt(ack, st.acked) && !seq_lt(st.our_seq, ack) {
-            st.acked = ack;
+            st.acknowledged(ack);
         }
         st.win = win;
         flow.cv.notify_all();
@@ -1606,6 +1642,7 @@ impl Nat {
                 fin_sent: false,
                 fin_rcvd: false,
                 closed: false,
+                lost: Unacked::default(),
             },
             None,
         );
@@ -1705,6 +1742,7 @@ impl Nat {
                 fin_sent: false,
                 fin_rcvd: false,
                 closed: false,
+                lost: Unacked::default(),
             },
             stream.try_clone().ok(),
         );
@@ -1739,10 +1777,26 @@ impl Nat {
         // As much as the Mac has ready, in one call; it is cut into segments here.
         let mut buf = vec![0u8; READ_SIZE];
         let mss = if key.1.is_ipv4() { MSS } else { MSS6 };
+        let mut timed = false;
         loop {
+            // Reading wakes up to send again only while there is something the guest may have to be sent again.
+            let st = flow.st.lock().unwrap();
+            let waiting = st.our_seq != st.acked;
+            drop(st);
+            if waiting != timed {
+                let _ = stream.set_read_timeout(waiting.then_some(RESEND_AFTER));
+                timed = waiting;
+            }
             let n = match stream.read(&mut buf) {
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                    let st = self.send_again(&key, &flow, flow.st.lock().unwrap());
+                    if st.closed {
+                        return;
+                    }
+                    continue;
+                }
                 // Reset, or otherwise broken. A clean end would tell the guest it had been sent everything.
                 Err(_) => {
                     let st = flow.st.lock().unwrap();
@@ -1760,7 +1814,7 @@ impl Nat {
                 let mut data = &buf[..n];
                 // Waited in slices, so that time the guest spends paused can be left out.
                 let stalled = self.0.caps.stalled;
-                let slice = (stalled / 10).min(Duration::from_secs(1));
+                let slice = (stalled / 10).min(RESEND_AFTER);
                 let mut idle = Duration::ZERO;
                 while !data.is_empty() {
                     if st.closed {
@@ -1776,6 +1830,7 @@ impl Nat {
                         } else if !self.paused() {
                             idle += slice;
                         }
+                        st = self.send_again(&key, &flow, st);
                         if idle >= stalled && !st.closed {
                             // The guest has taken nothing and said nothing for a long while: it is gone.
                             let (seq, g_next) = (st.our_seq, st.g_next);
@@ -1786,7 +1841,7 @@ impl Nat {
                     }
                     let (now, later) = data.split_at(room.min(data.len()).min(mss));
                     let (seq, g_next) = (st.our_seq, st.g_next);
-                    st.our_seq = seq.wrapping_add(now.len() as u32);
+                    st.sending(now);
                     data = later;
                     // Sending can wait for the adapter, which can wait for the guest, whose acknowledgements need
                     // this lock.
@@ -1801,12 +1856,57 @@ impl Nat {
             } else {
                 if !st.closed {
                     self.emit_tcp(&key, st.our_seq, st.g_next, TCP_FIN | TCP_ACK, &[], &[]);
-                    st.our_seq = st.our_seq.wrapping_add(1);
+                    st.sending(&[]);
                     st.fin_sent = true;
+                }
+                // Nothing more to read, but the end of it may still have to be sent again.
+                let mut idle = Duration::ZERO;
+                while !st.closed && st.our_seq != st.acked && idle < self.0.caps.stalled {
+                    let acked = st.acked;
+                    let (waited, _) = flow.cv.wait_timeout(st, RESEND_AFTER).unwrap();
+                    st = self.send_again(&key, &flow, waited);
+                    if st.acked != acked {
+                        idle = Duration::ZERO;
+                    } else if !self.paused() {
+                        idle += RESEND_AFTER;
+                    }
                 }
                 return;
             }
         }
+    }
+
+    /// Send again what the guest was sent a while ago and has not acknowledged, as far as its window goes.
+    fn send_again<'a>(
+        &self,
+        key: &TcpKey,
+        flow: &'a Flow,
+        mut st: MutexGuard<'a, TcpState>,
+    ) -> MutexGuard<'a, TcpState> {
+        let wait = RESEND_AFTER * (1 << st.lost.tries.min(4));
+        let due = st.our_seq != st.acked && st.lost.since.is_some_and(|since| since.elapsed() >= wait);
+        if st.closed || !due || self.paused() {
+            return st;
+        }
+        let length = st.lost.data.len().min(st.win as usize);
+        // The FIN, if one was sent, comes after all of the data.
+        let fin = st.fin_sent && length == st.lost.data.len();
+        if length == 0 && !fin {
+            return st;
+        }
+        let data: Vec<u8> = st.lost.data.range(..length).copied().collect();
+        (st.lost.since, st.lost.tries) = (Some(Instant::now()), st.lost.tries.saturating_add(1));
+        let (mut seq, g_next) = (st.acked, st.g_next);
+        drop(st);
+        for piece in data.chunks(if key.1.is_ipv4() { MSS } else { MSS6 }) {
+            self.pace(piece.len());
+            self.emit_tcp(key, seq, g_next, TCP_PSH | TCP_ACK, &[], piece);
+            seq = seq.wrapping_add(piece.len() as u32);
+        }
+        if fin {
+            self.emit_tcp(key, seq, g_next, TCP_FIN | TCP_ACK, &[], &[]);
+        }
+        flow.st.lock().unwrap()
     }
 }
 
@@ -2344,6 +2444,36 @@ mod tests {
     }
 
     #[test]
+    fn what_the_guest_does_not_acknowledge_is_sent_again() {
+        let (nat, rx) = setup();
+        let port = nat.forward(0, 22).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let peer = client.local_addr().unwrap().port();
+        let (_, isn, _, _) = next_tcp(&rx);
+        nat.handle(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 100, &[]));
+        next_tcp(&rx); // our ACK
+
+        client.write_all(b"abcdef").unwrap();
+        let sent = next_tcp(&rx);
+        assert_eq!((sent.1, &sent.3[..]), (isn + 1, &b"abcdef"[..]));
+        // Dropped by the guest: it comes again, and from where the guest says it is.
+        let again = next_tcp(&rx);
+        assert_eq!((again.1, &again.3[..]), (isn + 1, &b"abcdef"[..]));
+        nat.handle(&reply_from_guest(peer, 501, isn + 3, TCP_ACK, 100, &[]));
+        let rest = next_tcp(&rx);
+        assert_eq!((rest.1, &rest.3[..]), (isn + 3, &b"cdef"[..]));
+
+        // The end too, after the host has no more to say.
+        drop(client);
+        assert_ne!(next_tcp(&rx).0 & TCP_FIN, 0);
+        nat.handle(&reply_from_guest(peer, 501, isn + 7, TCP_ACK, 100, &[]));
+        let fin = next_tcp(&rx);
+        assert_eq!((fin.0 & TCP_FIN, fin.1), (TCP_FIN, isn + 7));
+        nat.handle(&reply_from_guest(peer, 501, isn + 8, TCP_ACK, 100, &[]));
+        assert!(rx.recv_timeout(Duration::from_millis(900)).is_err(), "sent what was acknowledged");
+    }
+
+    #[test]
     fn a_stalled_connection_is_cut_but_not_for_time_spent_paused() {
         let (tx, rx) = sync_channel(256);
         let nat = Nat::with_caps(tx, Caps { stalled: Duration::from_millis(200), ..CAPS });
@@ -2598,6 +2728,7 @@ mod tests {
             fin_sent: false,
             fin_rcvd: false,
             closed: false,
+            lost: Unacked::default(),
         };
         let flow = Flow::new(st, None);
         let (queue, uploads) = std::sync::mpsc::channel();
@@ -2806,6 +2937,7 @@ mod tests {
                 fin_sent: false,
                 fin_rcvd: false,
                 closed: false,
+                lost: Unacked::default(),
             };
             Flow::new(st, None)
         };
