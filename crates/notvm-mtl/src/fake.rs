@@ -280,6 +280,16 @@ impl Gpu for Fake {
         }
         let side = |side: u32| (side >> desc.first_level).max(1);
         let (width, height) = (side(of.width), side(of.height));
+        let cube = desc.layers.is_multiple_of(6) && width == height;
+        let shaped = match desc.shape {
+            Shape::Flat => desc.layers == 1,
+            Shape::FlatArray => true,
+            Shape::Cube => cube && desc.layers == 6,
+            Shape::CubeArray => cube,
+        };
+        if !shaped || !of.may_be_read_as(desc.format) {
+            return Err(Error::Invalid("view of a texture"));
+        }
         let shown = TextureDesc { format: desc.format, width, height, levels: desc.levels, layers: desc.layers, ..of };
         Ok(Texture { id: self.number(), desc: shown })
     }
@@ -501,7 +511,8 @@ impl Frame<Fake> for Frames {
 
     fn copy_texture(&mut self, from: &Texture, from_part: Part, to: &Texture, to_part: Part) {
         let size = |part: Part| (part.area.width, part.area.height);
-        if !has(from, from_part) || !has(to, to_part) || size(from_part) != size(to_part) {
+        let formats = from.desc.may_be_read_as(to.desc.format) || to.desc.may_be_read_as(from.desc.format);
+        if !has(from, from_part) || !has(to, to_part) || size(from_part) != size(to_part) || !formats {
             self.fail(Error::Invalid("area of a texture"));
         }
         self.note(Stage::Open, Call::CopyTexture { from: from.id, from_part, to: to.id, to_part });

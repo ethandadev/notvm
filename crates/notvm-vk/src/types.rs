@@ -60,12 +60,16 @@ pub struct ImageDesc {
     ///
     /// [`Device::linear_rows`]: crate::Device::linear_rows
     pub linear: bool,
+    /// `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`: views and copies may read it as another format of
+    /// the same size. sRGB and not are read as each other without it.
+    pub mutable: bool,
 }
 
 impl ImageDesc {
     /// One level and one layer, for copies only.
     pub fn new(format: Format, width: u32, height: u32) -> Self {
-        Self { format, width, height, target: false, sampled: false, levels: 1, layers: 1, linear: false }
+        let (levels, layers, linear) = (1, 1, false);
+        Self { format, width, height, target: false, sampled: false, levels, layers, linear, mutable: false }
     }
 }
 

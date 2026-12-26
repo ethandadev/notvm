@@ -286,7 +286,7 @@ fn descriptor_writes_are_checked_before_any_is_made() {
     assert!(write(0, 0, &[value(8, 16)]).is_err());
     assert_eq!(write(0, 0, &[value(65536, 16)]), Err(Error::Range));
     assert!(write(0, 0, &[value(65536, 0)]).is_err());
-    assert_eq!(write(9, 0, &[value(0, 16)]), Err(Error::Unsupported("images and samplers in descriptors")));
+    assert_eq!(write(9, 0, &[value(0, 16)]), Err(Error::Invalid("value of another kind than its descriptor")));
     let image = Value::Image { view: scene.view };
     assert!(write(0, 0, &[image]).is_err());
     let nothing = Value::Buffer { buffer: Id::<Buffer<Fake>>::from_bits(1), range: Range::from(0) };
