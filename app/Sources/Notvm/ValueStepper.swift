@@ -47,7 +47,9 @@ private struct RoundStep<Value: Strideable>: View {
         .clipShape(Capsule(style: .circular))
         .contrastEdge(Capsule(style: .circular))
         .contentShape(.focusEffect, Capsule(style: .circular))
-        .focusable()
+        // As a stepper is: the keyboard comes here only with Keyboard navigation on, and never by a click, after
+        // which the arrows would change the value while meaning to scroll the page.
+        .focusable(interactions: .activate)
         .onMoveCommand { direction in
             guard enabled else { return }
             switch direction {

@@ -259,3 +259,50 @@ private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
     #expect(small == [])
     #expect(met == Set(names))
 }
+
+/// A window that answers as the one in front, far off every screen: a click then does what it would there.
+private final class FrontWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var canBecomeKey: Bool { true }
+}
+
+private final class Number { var value = 4 }
+
+/// A click on plus must not take the keyboard: the arrows, meant to scroll the page, would then undo it.
+@MainActor
+@Test func aClickOnAStepperDoesNotTakeTheKeyboard() async throws {
+    let number = Number()
+    let view = Form {
+        ValueStepper(title: "Cores", shown: "cores", value: Binding { number.value } set: { number.value = $0 },
+                     range: 1...8)
+    }.formStyle(.grouped)
+    // Without a title bar, which the system would not let off the screen. SwiftUI takes no click in a window that is
+    // not ordered in.
+    let window = FrontWindow(contentRect: NSRect(x: -30000, y: -30000, width: 500, height: 200),
+                             styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    listen()
+    window.contentView = NSHostingView(rootView: view.frame(width: 500, height: 200))
+    window.orderBack(nil)
+    defer {
+        window.orderOut(nil)
+        window.contentView = NSView()
+    }
+    try await Task.sleep(for: .milliseconds(900))
+    let found = Element(object: try #require(window.contentView)).all
+    // The capsule is read as one control; plus is its right half.
+    let stepper = try #require(found.first { $0.role == "AXIncrementor" })
+    let frame = window.convertFromScreen(stepper.frame)
+    let before = window.firstResponder
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try #require(NSEvent.mouseEvent(
+            with: type, location: NSPoint(x: frame.maxX - 16, y: frame.midY), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1))
+        window.sendEvent(event)
+        try await Task.sleep(for: .milliseconds(100))
+    }
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(number.value == 5, "the click did not reach plus")
+    #expect(window.firstResponder === before)
+}
