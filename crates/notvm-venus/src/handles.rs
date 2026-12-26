@@ -133,6 +133,16 @@ impl Objects {
         self.map.get(&id)
     }
 
+    /// The id under which the guest knows the driver's physical device `handle` of an instance.
+    /// The lowest, if it was named more than once.
+    pub fn physical_device(&self, instance: u64, handle: u64) -> Option<u64> {
+        self.map
+            .iter()
+            .filter(|(_, o)| o.kind == Kind::PhysicalDevice && o.pool == instance && o.handle == handle)
+            .map(|(&id, _)| id)
+            .min()
+    }
+
     /// Back to the initial state for the command buffers of a pool.
     pub fn reset_pool_members(&mut self, pool: u64) {
         for object in self.map.values_mut().filter(|object| object.pool == pool) {

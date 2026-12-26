@@ -151,3 +151,55 @@ fn a_parent_takes_its_children_with_it() {
     // What is left is the other device and its own.
     assert_eq!(context.objects().len(), 1 + ADOPTABLE.len());
 }
+
+#[test]
+fn a_group_is_told_the_id_the_guest_gave_its_device() {
+    // Mesa asks with ids of 0, before and after it has named the physical devices.
+    let ask = Step {
+        command: Command::EnumeratePhysicalDeviceGroups(Box::new(EnumeratePhysicalDeviceGroups {
+            instance: INSTANCE,
+            physical_device_group_count: 1,
+            physical_device_group_properties: Some(1),
+            physical_device_group_properties_asked: vec![VkPhysicalDeviceGroupProperties {
+                physical_devices: vec![0; 32],
+                ..Default::default()
+            }],
+        })),
+        reply: true,
+    };
+    let steps = bench(&guest_names(), 1);
+    let named = 1 + steps
+        .iter()
+        .rposition(|step| matches!(step.command, Command::EnumeratePhysicalDevices(_)))
+        .expect("an enumeration");
+    let created = 1 + steps
+        .iter()
+        .position(|step| matches!(step.command, Command::CreateInstance(_)))
+        .expect("an instance");
+    for (before, expected) in [(created, -3), (named, 0)] {
+        let memory = Arc::new(Plain::new(64 << 10));
+        let mut context = Context::new(Recorder::default(), One(memory.clone()));
+        // Setting the reply stream again starts the replies at its beginning.
+        let mut stream = notvm_venus::encode::Stream::new();
+        stream.set_reply_stream(Range { resource: 1, offset: 0, size: 64 << 10 });
+        context.submit(&stream.bytes).expect("a reply stream");
+        context.submit(&encode(&steps[..before])).expect("the steps before");
+        context.submit(&stream.bytes).expect("the reply stream again");
+        context.submit(&encode(std::slice::from_ref(&ask))).expect("the groups");
+        let mut written = vec![0; 4096];
+        memory.read(0, &mut written).expect("the reply");
+        let mut r = notvm_venus::wire::Reader::new(&written);
+        assert_eq!(r.u32(), Ok(ask.command.number()));
+        r.next_command();
+        let Some(Reply::EnumeratePhysicalDeviceGroups(reply)) =
+            Reply::read(ask.command.number(), &mut r).expect("a reply")
+        else {
+            panic!("another reply");
+        };
+        assert_eq!(reply.ret, expected);
+        if expected == 0 {
+            let groups = reply.physical_device_group_properties.expect("groups");
+            assert_eq!(groups[0].physical_devices[0], PHYSICAL);
+        }
+    }
+}

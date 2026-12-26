@@ -14,6 +14,7 @@ use crate::Error;
 
 const SUCCESS: i32 = 0;
 const INCOMPLETE: i32 = 5;
+const INITIALIZATION_FAILED: i32 = -3;
 const DEVICE_LOST: i32 = -4;
 
 /// Whose objects a command may name: the guest's ids of its device and instance, 0 for none.
@@ -558,23 +559,33 @@ impl<D: Driver, R: Resources> Context<D, R> {
         Ok(Reply::EnumeratePhysicalDevices(Box::new(reply)))
     }
 
-    /// Every physical device is a group of its own.
+    /// Every physical device is a group of its own. The guest sends ids of 0 and is told the
+    /// ids it gave with `vkEnumeratePhysicalDevices`, as virglrenderer does it.
     fn physical_device_groups(&mut self, c: &EnumeratePhysicalDeviceGroups) -> Result<Reply, Error> {
         let instance = self.objects.get(c.instance, Kind::Instance)?.handle;
         let mut reply = c.reply();
         match self.driver.physical_devices(instance) {
             Ok(physical) => {
                 let mut groups = vec![VkPhysicalDeviceGroupProperties::default(); physical.len()];
-                for ((group, asked), &handle) in
-                    groups.iter_mut().zip(&c.physical_device_group_properties_asked).zip(&physical)
+                let mut unnamed = false;
+                for (group, &handle) in groups.iter_mut().zip(&physical).take(c.physical_device_group_properties_asked.len())
                 {
-                    let id = asked.physical_devices.first().copied().unwrap_or(0);
-                    self.name_physical_device(c.instance, id, handle)?;
-                    group.physical_device_count = 1;
-                    group.physical_devices = vec![id];
+                    match self.objects.physical_device(c.instance, handle) {
+                        Some(id) => {
+                            group.physical_device_count = 1;
+                            group.physical_devices = vec![id];
+                        }
+                        None => unnamed = true,
+                    }
                 }
-                reply.physical_device_group_properties = Some(groups);
-                reply.ret = if reply.fit(c) { SUCCESS } else { INCOMPLETE };
+                if unnamed {
+                    reply.ret = INITIALIZATION_FAILED;
+                    reply.physical_device_group_properties = None;
+                    reply.physical_device_group_count = 0;
+                } else {
+                    reply.physical_device_group_properties = Some(groups);
+                    reply.ret = if reply.fit(c) { SUCCESS } else { INCOMPLETE };
+                }
             }
             Err(error) => {
                 reply.ret = error;
