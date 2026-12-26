@@ -2,7 +2,6 @@
 # whose structures may be chained. Core 1.0 to 1.4 and VK_MESA_venus_protocol always may.
 ext VK_EXT_image_drm_format_modifier
 ext VK_EXT_external_memory_dma_buf
-ext VK_KHR_external_memory_fd
 ext VK_EXT_robustness2
 ext VK_EXT_custom_border_color
 ext VK_EXT_memory_budget
@@ -214,3 +213,8 @@ vkCmdSetStencilOp
 vkCmdSetRasterizerDiscardEnable
 vkCmdSetDepthBiasEnable
 vkCmdSetPrimitiveRestartEnable
+
+# The transport's commands that are read by the same means
+vkSubmitVirtqueueSeqnoMESA
+vkWaitVirtqueueSeqnoMESA
+vkWaitRingSeqnoMESA
