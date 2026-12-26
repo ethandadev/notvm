@@ -1,7 +1,7 @@
 # Our own Vulkan on Metal: the plan
 
-Design and experiments, 25 December 2026. Nothing here is built; building starts after 1.0.0. What runs today is in
-[vulkan-plan.md](vulkan-plan.md), [directx-on-linux.md](directx-on-linux.md) and [gl-on-angle.md](gl-on-angle.md).
+Design and experiments, 25 December 2026. Gate G0 is decided, and V0 is being built: "The first milestone, in tasks".
+What runs today is in [vulkan-plan.md](vulkan-plan.md), [directx-on-linux.md](directx-on-linux.md) and [gl-on-angle.md](gl-on-angle.md).
 
 ## The decision
 
@@ -239,48 +239,66 @@ The bench, the decoder and the shader tests serve KosmicKrisp too, so they are n
 
 ## The first milestone, in tasks
 
-G0 is one engineer's work and comes first: patches `0002` to `0004` in `patches/mesa-kosmickrisp/`, each measured alone.
-V0 needs `scripts/bench` results from it, not its code. Task 0 lands alone; 1 to 7 then run side by side, each in its
-own files, against the types in task 0. Every task ends with `cargo test`, `clippy` clean, and Metal's validation
-silent.
+**G0 is decided (26 December 2026): we go on.** Patched KosmicKrisp needs 1.014 ms for the 2,000-draw frame (median of 11
+runs, on a busy Mac), unpatched 1.086 ms; 0.65 ms was asked. The GPU's part of it is about 0.53 ms, patched or not.
 
-- **0. The contract.** `crates/notvm-vk/src/{lib.rs,types.rs,error.rs}`, empty crates and the workspace entries. Types:
-  `Id<T>` (32-bit index, 32-bit generation), `Format`, `BufferRange{buffer,offset,size}`, `ImageDesc`, `PipelineDesc`,
-  `enum Cmd` (`BeginRendering`, `EndRendering`, `BindPipeline`, `BindVertex`, `BindSet`, `Push`, `Draw`, `DrawIndexed`,
-  `SetViewport`, `SetScissor`, `CopyBuffer`, `CopyImageToBuffer`, `Barrier`), `enum Error`. `Range::check(size) ->
-  Result<_, Error>` with overflow tests. *Done when* the other crates compile against it.
-- **1. Metal bindings.** `crates/notvm-mtl/`. Device, `MTL4CommandQueue`, allocator, command buffer, render and compute
-  encoders, argument table, placement heap, residency set, shared event, texture, `MTL4Compiler`. Owned types, no raw
-  pointer in public. *Done when* its example draws the triangle in Rust within 5% of the Objective-C floor (0.16 ms), and
-  10,000 heavy draws record in 1.0 ms or less.
-- **2. Memory.** `crates/notvm-vk/src/memory/{mod.rs,heap.rs,upload.rs}`. 64 MB shared placement heaps, 16 KiB slices,
-  first fit, one residency set committed at most once a submit; an upload ring of 1 MB blocks reused when the GPU is done,
-  never freed while in use. `alloc(size) -> Slice{heap,offset,cpu,gpu}`. *Done when* 1,000 allocations of 64 KB and the
-  next frame together take under 3 ms, a slice's Mach entry maps twice and agrees, and 1,000,000 random allocs and frees
-  never overlap.
-- **3. Shader translator.** `crates/notvm-msl/`. `translate(&[u32], &Layout) -> Result<Msl{source,entry,bindings},
-  Error>`. The 55 opcodes and 6 GLSL functions of vkmark, plus loops and switches, Vulkan's clip space, matrices and
-  packed three-part vectors in blocks. Never panics; refuses unknown opcodes by name. Limits: 4 MB in, 64 levels deep.
-  *Done when* vkmark's 17 shaders and the bench's compile in Metal, 12 small compute shaders give the
-  right numbers, and an hour of fuzzing finds no panic.
-- **4. Pipelines and descriptors.** `crates/notvm-vk/src/{pipeline.rs,descriptor.rs,format.rs}`. A set is a run of 64-bit
-  addresses and texture ids in a slice. A draw's root holds *only* the sets it uses, dynamic offsets and push constants
-  the pipeline declares: at most 320 bytes for the bench. Formats: 12 common colour and depth ones. *Done when* unit tests
-  check every layout byte, and two threads making the same pipeline get one.
-- **5. Command list and encoder.** `crates/notvm-vk/src/{record.rs,encode.rs}`. `Recorder::push(Cmd)` into a flat arena;
-  `encode(&CommandList, &mut Frame)` writes Metal 4, uploads only roots that changed, skips repeated state. Ranges are
-  checked in `push`. *Done when* record and encode together take 150 ns or less a heavy draw (KosmicKrisp: 520; floor:
-  88), and a list submitted twice draws twice. Until 2 and 4 land it runs on their types with stand-ins.
-- **6. Queues and waiting.** `crates/notvm-vk/src/{queue.rs,sync.rs}`. Submit, fences, binary and timeline semaphores on
-  one shared event a queue; one waiting thread, no polling; device loss from commit feedback. *Done when* submit and wait
-  on nothing takes 0.11 ms or less, and 10,000 submits from 4 threads finish in order (tested without a GPU too).
-- **7. The ICD.** `crates/notvm-vk-icd/`. The loader's handshake (interface 5 and up), handles, the commands the bench
-  calls (about 60) and property queries; it reports only features that work. Unknown structures in a chain are skipped,
-  never trusted. *Done when* `vulkaninfo` on the Mac lists it beside KosmicKrisp, and the validation layer is silent on
-  the bench.
-- **8. The bench and the pictures** (can start with G0). `tools/vkbench/`. The rows above, any driver by
-  `VK_DRIVER_FILES`, drivers alternated in one run, medians and tenths as JSON, the picture saved and compared. *Done
-  when* two runs of KosmicKrisp agree within 5% on a quiet Mac. V0 is finished when 8 runs on 7 with every picture equal.
+The design cut V0 into tasks 0 to 8. They are done here by **five engineers at once**, who cannot talk to each other.
+Task 0, the contract, is in the tree: the crates, the types where the parts meet, and behind each part something that
+builds. Every file has one owner. A part that is not there yet is a simple version that works (memory, queue), a stub
+that says yes and does nothing (pipelines, descriptors, recording, encoding), or one that refuses (Metal, the
+translator).
+
+### The seams
+
+| Between | Where | What it fixes |
+|---|---|---|
+| the core and the GPU | `notvm-mtl/src/api.rs`: the traits `Gpu` and `Frame` | every call to Metal, and who checks what. `fake.rs` is a GPU that writes down what it was asked |
+| the translator and the core | `notvm-msl/src/layout.rs`, and `Options` and `Msl` in `translate.rs` | the bytes of a draw's root and of a descriptor set, Metal's buffer indices, the names of values between stages. `reference/` has the bench's shaders written by hand to this |
+| memory and its users | `notvm-vk/src/memory/`: `Memory::alloc`, `Slice`, `Uploads::writer`, `Writer::push` | a slice gives itself back when it is dropped |
+| encoding and the queue | `notvm-vk/src/encode.rs`: `Encoded`; `queue.rs`: `frame`, `submit`, `retire` | the queue keeps an `Encoded` until the GPU is done, then reuses its frame |
+| the front end and the core | `notvm-vk/src/device.rs` and `types.rs` | one function for each thing Vulkan asks. `caps.rs` has the limits a front end reports |
+
+Rules of the seams: **signatures and layouts that are public now stay as they are.** What is private, and what is
+behind them, belongs to the file's owner. Who finds a seam wrong works around it and says so in the report; only the
+owner may *add* to a shared file, and only what breaks nobody. Nobody adds a dependency, or edits the root `Cargo.toml`,
+this plan or `fuzz/`.
+
+Decided on the way: a shader finds everything through one address, the root, at buffer index 0; Metal fetches the vertex
+attributes; the translator turns `y` over. Ranges are checked when a command is recorded. A list is encoded when its
+recording ends, and again when it is submitted again. The interface and the bench take Vulkan's C types from the crate
+`ash`, without its loader; nothing else does. Left for V1, and refused until then: blending, depth, more than one level,
+layer or sample, textures in descriptors, views of another format, exported memory.
+
+### The tasks
+
+| Task | Of the design | Owns |
+|---|---|---|
+| **metal** | 1, 2, 6 | `crates/notvm-mtl/` but for `api.rs`; in `crates/notvm-vk/src/`: `memory/`, `queue.rs`, `sync.rs` |
+| **core** | 4, 5 | the rest of `crates/notvm-vk/`, its tests included; `crates/notvm-mtl/src/api.rs` |
+| **shaders** | 3 | `crates/notvm-msl/` |
+| **icd** | 7, 8 | `crates/notvm-vk-icd/`, `tools/vkbench/` |
+| **venus** (beside it) | step D | `crates/notvm-venus/`, `tools/venus-gen/`, `NOTICE.md` |
+
+- **metal.** Metal 4 behind `Gpu`, with every `unsafe` in `metal/`; memory in 64 MB heaps cut into slices, uploads in
+  kept blocks, a queue that lets submits overlap. *Done when* its example draws the triangle within 5% of raw Metal 4
+  (0.16 ms) and records 10,000 heavy draws in 1.0 ms; 1,000 allocations of 64 KB and the next frame take under 3 ms; a
+  million random allocations never overlap; submitting nothing and waiting takes 0.11 ms or less.
+- **core.** Pipelines, descriptor sets, recording and encoding, on the fake GPU and with the shaders of `reference/`.
+  *Done when* the fake's log of the bench's frame is right call by call and byte by byte, nothing outside a buffer can
+  be named, two threads that make one pipeline get one, and recording and encoding take 150 ns or less a heavy draw.
+- **shaders.** The translator for the bench's shaders first, then vkmark's 55 opcodes. *Done when* the bench's draw what
+  the reference draws, vkmark's 17 compile in Metal, 12 small compute shaders give the right numbers, and ten minutes of
+  spoiled SPIR-V cause no panic.
+- **icd.** The bench first, measured on KosmicKrisp; then the interface: the loader's handshake, handles, the
+  commands the bench calls, property queries that report only what works. *Done when* the loader lists the driver, the
+  bench runs through it on the fake GPU, and two runs of the bench on KosmicKrisp agree within 5% on a quiet Mac.
+- **venus.** The generator of the decoder from the published XML, then instance, device and the other objects, memory
+  and submission. *Done when* the stream of the bench's whole program is decoded, virglrenderer's decoder reads the same
+  stream the same way, and spoiled streams end in an error.
+
+**Putting it together** comes after the five: merge in the order shaders, metal, core, icd; no two touch one file. V0 is
+finished when the bench's first five rows run on our driver with every picture equal to KosmicKrisp's, and Metal's
+validation is silent. The validation layers of Vulkan are not on this Mac, so that check of the design waits.
 
 ## Risks
 
