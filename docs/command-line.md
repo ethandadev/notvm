@@ -1136,14 +1136,15 @@ firmware can boot from them, and no guest needs a driver beyond what it ships wi
 
 ## Scoring how much a machine looks like a VM
 
-`notvm scorecard` runs the usual virtualization detectors inside a running Linux machine over ssh and prints a Markdown
-table of PASS, FAIL and INFO with the evidence of each (`--json` for JSON, `--out <file>`). The guest needs ssh with key
+`notvm scorecard` runs the usual virtualization detectors inside a running Linux machine, over ssh or its serial console, and prints a Markdown
+table of PASS, FAIL and INFO with the evidence of each (`--json` for JSON, `--out <file>`). The guest needs a login or shell on its serial console, or ssh with key
 login, and `dmidecode pciutils usbutils virt-what` and passwordless `sudo` for every check to run. Results for each
 profile are in [scorecard.md](scorecard.md).
 
 ```sh
 notvm scorecard --ssh lab@127.0.0.1:2222 -i ~/notvm-lab/key          # a machine started with --forward 2222:22
 notvm scorecard disk.img --user lab -i ~/.ssh/id_ed25519 --json      # asks the running machine to forward a port
+notvm scorecard --serial /tmp/serial.sock                             # a machine started with --serial-socket
 ```
 
 ## x86 programs in a guest

@@ -155,8 +155,8 @@ taken](docs/benchmarks.md)
 ## What it can't do
 
 - **Hide completely.** In Linux, `systemd-detect-virt` and `virt-what` find nothing. A closer look does: of the 41 checks in
-  notvm's own [scorecard](docs/scorecard.md), a new machine passes 25 and fails 9, and 7 only inform. An Intel laptop with
-  an Apple processor is one giveaway, timing is another, and 3D is a virtual device by name. [What shows, and what
+  notvm's own [scorecard](docs/scorecard.md), a new machine passes 28 and fails 5, and 8 only inform (with an Arm laptop
+  profile: 30, 3 and 8). An Intel laptop with an Apple processor is one giveaway, timing is another, and 3D is a virtual device by name. [What shows, and what
   `--stealth` hides](docs/stealth.md)
 - **Run systems made for Intel PCs.** Only ARM systems run. Single x86-64 programs can run inside Linux, slowly and not all
   of them.
