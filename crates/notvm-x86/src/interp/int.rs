@@ -1,9 +1,9 @@
 //! Moves, arithmetic, logic, shifts, multiply, divide and bit instructions.
 
-use super::{Done, Step, Stop};
+use super::{Done, Step};
 use crate::flags::{self, extend, mask, Shift, AF, CF, DF, IF, OF, PF, SF, STATUS, ZF};
 use crate::insn::{Op, Operand};
-use crate::state::{Access, Fault, Mode, RAX, RBX, RCX, RDX};
+use crate::state::{Access, Fault, RAX, RBX, RCX, RDX};
 
 impl Step<'_> {
     /// Moving data and flags.
@@ -61,17 +61,12 @@ impl Step<'_> {
         })
     }
 
-    /// Loading a segment register needs descriptors except in real mode.
     fn mov(&mut self) -> Done {
         match self.insn.operands[0] {
-            Operand::Seg(n) if self.mode == Mode::Real16 => {
+            Operand::Seg(n) => {
                 let selector = self.get(1)? as u16;
-                let seg = &mut self.cpu.seg[usize::from(n)];
-                seg.selector = selector;
-                seg.base = u64::from(selector) << 4;
-                Ok(())
+                self.load_segment(n, selector)
             }
-            Operand::Seg(_) => Err(Stop::Unsupported(Op::Mov)),
             _ => {
                 let v = self.get(1)?;
                 self.set(0, v)
@@ -130,10 +125,12 @@ impl Step<'_> {
     }
 
     fn interrupt_flag(&mut self, on: bool) -> Done {
-        let privilege = self.cpu.seg[crate::state::CS].selector & 3;
-        let allowed = self.mode == Mode::Real16 || u64::from(privilege) <= (self.cpu.flags & flags::IOPL) >> 12;
-        if !allowed {
+        if u64::from(self.cpu.cpl()) > (self.cpu.flags & flags::IOPL) >> 12 {
             return Err(Fault::Gp(0).into());
+        }
+        // STI that turns interrupts on holds them off for one more instruction.
+        if on && !self.flag(IF) {
+            self.cpu.sys.inhibit = true;
         }
         self.set_flag(IF, on);
         Ok(())

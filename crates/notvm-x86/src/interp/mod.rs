@@ -3,6 +3,7 @@
 mod bcd;
 mod flow;
 mod int;
+mod segment;
 mod string;
 mod x87;
 
@@ -62,15 +63,19 @@ pub fn step(cpu: &mut Cpu, mem: &mut dyn Memory, ports: &mut dyn Ports) -> Resul
         _ => {}
     }
     // What a faulting instruction must give back.
-    let before = (cpu.gpr, cpu.flags);
+    let before = (cpu.gpr, cpu.flags, cpu.sys.inhibit);
+    cpu.sys.inhibit = false;
     let mut s = Step { cpu, mem, ports, insn, mode, next };
     match s.execute() {
         // A repeated string instruction runs one iteration a step, so its progress stays.
         Err(Stop::Fault(f)) => {
-            (s.cpu.gpr, s.cpu.flags) = before;
+            (s.cpu.gpr, s.cpu.flags, s.cpu.sys.inhibit) = before;
             Err(Stop::Fault(f))
         }
-        Err(Stop::Unsupported(op)) => Err(Stop::Unsupported(op)),
+        Err(Stop::Unsupported(op)) => {
+            s.cpu.sys.inhibit = before.2;
+            Err(Stop::Unsupported(op))
+        }
         other => {
             s.cpu.rip = s.next;
             other

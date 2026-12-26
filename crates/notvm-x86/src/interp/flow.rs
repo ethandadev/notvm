@@ -128,14 +128,8 @@ impl Step<'_> {
 
     fn pop_operand(&mut self) -> Done {
         if let Operand::Seg(n) = self.insn.operands[0] {
-            if self.mode != Mode::Real16 {
-                return Err(Stop::Unsupported(Op::Pop));
-            }
             let selector = self.pop(self.insn.opsize)? as u16;
-            let seg = &mut self.cpu.seg[usize::from(n)];
-            seg.selector = selector;
-            seg.base = u64::from(selector) << 4;
-            return Ok(());
+            return self.load_segment(n, selector);
         }
         // A destination addressed through RSP sees it already moved.
         let v = self.pop(self.insn.opsize)?;
