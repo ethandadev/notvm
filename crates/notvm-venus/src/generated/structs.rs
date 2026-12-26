@@ -13617,8 +13617,11 @@ impl Body for VkDrmFormatModifierPropertiesListEXT {
 impl PartialBody for VkDrmFormatModifierPropertiesListEXT {
     fn read_partial_body(&mut self, r: &mut Reader<'_>) -> Result<(), Error> {
         self.drm_format_modifier_count = Item::read(r)?;
-        self.drm_format_modifier_properties =
-            vec![<VkDrmFormatModifierPropertiesEXT>::default(); r.capacity(self.drm_format_modifier_count as u64)?];
+        self.drm_format_modifier_properties = vec![
+            <VkDrmFormatModifierPropertiesEXT>::default();
+            r.wanted_items(self.drm_format_modifier_count as u64)?.unwrap_or(0)
+                as usize
+        ];
         Ok(())
     }
     fn write_partial_body(&self, w: &mut Writer) {
@@ -16011,9 +16014,9 @@ impl Body for VkPhysicalDeviceVulkan14Properties {
 impl PartialBody for VkPhysicalDeviceVulkan14Properties {
     fn read_partial_body(&mut self, r: &mut Reader<'_>) -> Result<(), Error> {
         self.copy_src_layout_count = Item::read(r)?;
-        self.copy_src_layouts = vec![0; r.capacity(self.copy_src_layout_count as u64)?];
+        self.copy_src_layouts = vec![0; r.wanted_items(self.copy_src_layout_count as u64)?.unwrap_or(0) as usize];
         self.copy_dst_layout_count = Item::read(r)?;
-        self.copy_dst_layouts = vec![0; r.capacity(self.copy_dst_layout_count as u64)?];
+        self.copy_dst_layouts = vec![0; r.wanted_items(self.copy_dst_layout_count as u64)?.unwrap_or(0) as usize];
         Ok(())
     }
     fn write_partial_body(&self, w: &mut Writer) {
@@ -17396,9 +17399,9 @@ impl Body for VkPhysicalDeviceHostImageCopyProperties {
 impl PartialBody for VkPhysicalDeviceHostImageCopyProperties {
     fn read_partial_body(&mut self, r: &mut Reader<'_>) -> Result<(), Error> {
         self.copy_src_layout_count = Item::read(r)?;
-        self.copy_src_layouts = vec![0; r.capacity(self.copy_src_layout_count as u64)?];
+        self.copy_src_layouts = vec![0; r.wanted_items(self.copy_src_layout_count as u64)?.unwrap_or(0) as usize];
         self.copy_dst_layout_count = Item::read(r)?;
-        self.copy_dst_layouts = vec![0; r.capacity(self.copy_dst_layout_count as u64)?];
+        self.copy_dst_layouts = vec![0; r.wanted_items(self.copy_dst_layout_count as u64)?.unwrap_or(0) as usize];
         Ok(())
     }
     fn write_partial_body(&self, w: &mut Writer) {
@@ -17855,8 +17858,11 @@ impl Body for VkDrmFormatModifierPropertiesList2EXT {
 impl PartialBody for VkDrmFormatModifierPropertiesList2EXT {
     fn read_partial_body(&mut self, r: &mut Reader<'_>) -> Result<(), Error> {
         self.drm_format_modifier_count = Item::read(r)?;
-        self.drm_format_modifier_properties =
-            vec![<VkDrmFormatModifierProperties2EXT>::default(); r.capacity(self.drm_format_modifier_count as u64)?];
+        self.drm_format_modifier_properties = vec![
+            <VkDrmFormatModifierProperties2EXT>::default();
+            r.wanted_items(self.drm_format_modifier_count as u64)?.unwrap_or(0)
+                as usize
+        ];
         Ok(())
     }
     fn write_partial_body(&self, w: &mut Writer) {

@@ -13,6 +13,8 @@
 mod commands;
 mod dispatch;
 mod names;
+#[cfg(test)]
+mod partial_tests;
 mod structs;
 
 pub use commands::*;
