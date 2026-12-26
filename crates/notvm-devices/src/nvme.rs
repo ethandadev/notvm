@@ -567,7 +567,9 @@ impl Nvme {
         // A raw file grows as it is written to, so it can pass for a larger disk than it is yet.
         let size = disk.size()?;
         let blocks = if disk.grows() { size.max(nominal_bytes) } else { size } / LBA;
-        let mut cfg = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
+        // The PM9B1 an Arm laptop's profile names has its own controller; the 970 EVO Plus's is every other drive's.
+        let device = if model.starts_with("SAMSUNG MZVL4") { 0xa80b } else { 0xa808 };
+        let mut cfg = PciConfig::new(0x144d, device, 0x010802, 0x144d, 0xa801, 1);
         cfg.add_bar64(0, 0x4000);
         cfg.add_msix(MAX_QUEUES as u16, 0, MSIX_TABLE as u32, MSIX_PENDING as u32);
         let comp = Comp {
@@ -864,6 +866,9 @@ impl Nvme {
 /// The subsystem NQN. Samsung's drives name theirs `nqn.1994-11.com.samsung:nvme:<model>:M.2:<serial>`, and the
 /// generic `nqn.2014-08.org.nvmexpress:uuid:` form is what the host's tools make for a drive that has none.
 fn subsystem_nqn(model: &str, serial: &str) -> String {
+    if model.starts_with("SAMSUNG MZVL4") {
+        return format!("nqn.1994-11.com.samsung:nvme:PM9B1:M.2:{serial}");
+    }
     match model.strip_prefix("Samsung SSD ") {
         Some(name) => {
             // "970 EVO Plus 500GB" is the 970EVOPlus: the capacity is not part of it.
