@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Foundation
 
@@ -109,13 +110,26 @@ extension Library {
         mark { $0.sent[id.uuidString] = nil }
     }
 
+    static func sentStartQuestion(_ words: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Start it on this Mac too?")
+        alert.informativeText = words
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Start Here Anyway"))
+        return alert
+    }
+
+    static func sentStartWords(_ name: String, to mac: String) -> String {
+        String(localized: """
+            “\(name)” went to “\(mac)”, and running both would be the same machine twice.
+            """)
+    }
+
     /// Whether a machine that went to another Mac may start here. The person is asked once, and a yes forgets the mark;
     /// what starts by itself is refused in the same words.
     func mayStartSent(_ machine: Machine, unattended: Bool) -> Bool {
         guard let sent = sentMark(of: machine.id) else { return true }
-        let words = String(localized: """
-            “\(machine.name)” went to “\(sent.to)”, and running both would be the same machine twice.
-            """)
+        let words = Self.sentStartWords(machine.name, to: sent.to)
         if unattended {
             alert(String(localized: "Cannot start “\(machine.name)”"), words)
             return false

@@ -62,13 +62,13 @@ The UEFI variables (`<disk>.nvram`, or the `--nvram` file), the TPM's state (`<d
 suspended machine (`<disk>.suspend`) hold secrets of the machine, and are encrypted and authenticated with keys made
 from the disk's. So an encrypted disk's machine can be suspended and forked.
 
-A machine made with 1.0 has its `.nvram` and `.tpm` sealed the first time it starts, after the password, and the
+A machine made with 1.1 or older has its `.nvram` and `.tpm` sealed the first time it starts, after the password, and the
 disk's header then says so. From then on a file in the clear in their place is refused: move it away to start with an
 empty one. A `--nvram` file is sealed too, so do not give an encrypted disk a file that other machines use.
 `--disposable` seals nothing. A suspended state is resumed only beside the variables and TPM it was saved with (with
 `--nvram`, the variables are not checked).
 
-**1.0 cannot run a machine whose files have been sealed**: it takes the variables for damaged ones and writes new
+**1.1 and older cannot run a machine whose files have been sealed**: they take the variables for damaged ones and write new
 ones over them.
 
 Each sealed file or state has its own 32-byte random salt. An AES-256 key for encryption and another key for
@@ -146,7 +146,7 @@ Read this before relying on it.
 - **Files beside the disk that are not listed above**: `.identity`, `.setup`, `.fingerprint`, snapshot names and the
   like. `.fingerprint` holds the templates the guest's driver enrolled with the reader of `--fingerprint`, as it wrote
   them, only hex-encoded: names and IDs, which can include a user name in the guest. No image of a finger is in them.
-- **Copies from before.** Variables and TPM state that 1.0 wrote in the clear are replaced by sealed ones, not erased
+- **Copies from before.** Variables and TPM state that 1.1 and older wrote in the clear are replaced by sealed ones, not erased
   from the drive, and backups and snapshots taken earlier still hold them.
 - **Older copies put back.** Whoever can write to your files can put back an older `.nvram` or `.tpm` of the same
   disk, sealed as it was: that rolls the variables or the TPM back. A suspended machine notices, and does not resume.

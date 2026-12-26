@@ -146,6 +146,17 @@ On a running Linux or Windows machine:
 
 Fork, drives and the address were tried with Debian guests, without a window; the rest only in tests.
 
+## Encrypted machines
+
+**Encrypt the disk**, in New Machine, is for a disk the app makes empty. Starting such a machine asks for the password, which
+can be kept in your Keychain, and **Change Disk Password…** is in the machine's menu. The app keeps no picture of its
+screen. [What is protected, and what is not](encryption.md)
+
+## x86-64 programs
+
+**Run x86-64 Programs…**, in the Machine menu, sets a running Linux machine up with box64 or FEX-Emu over ssh. It says
+first what it would install, can check that it works, and can take it off again. [What was tried](x86-programs.md)
+
 ## Send to Another Mac
 
 **Send to Another Mac…** in the File menu copies a machine that is shut down or suspended straight to another Mac running
@@ -159,11 +170,13 @@ machine as if its power had been cut. What cannot go, such as snapshots, a share
 library, is named first. A machine that is offline or limited to this Mac stays so. One on the private network arrives
 offline; turn Offline off to put it on that network.
 
-This was tried in tests between two libraries on one Mac, not between two Macs, and its window has not been looked at.
+This was tried in tests between two libraries on one Mac, not between two Macs. Its window was drawn by
+tests and looked at, not used by hand.
 
 ## Input and Network
 
-The Input tab has the keyboard layout inside the machine, the trackpad as a touchpad, a game controller and a
+The Input tab has the keyboard layout inside the machine, the trackpad as a touchpad, a game controller (an
+ordinary one, or an Xbox 360 one with rumble) and a
 [fingerprint reader](fingerprint.md) answered by Touch ID, with which the machine runs outside the sandbox. The Network
 tab says what the machine reaches: everything this Mac does, only this Mac, or only the other machines set so. On that
 last network nothing gives out addresses, so they are set by hand inside. It can also be offline or slowed down.

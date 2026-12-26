@@ -6,7 +6,7 @@ use core::fmt;
 use super::fast::{classify, Fast};
 use crate::decode::decode;
 use crate::insn::{Insn, Op};
-use crate::mmu::Physical;
+use crate::mmu::{Mmu, Physical};
 use crate::state::Mode;
 
 /// The longest run of instructions kept together.
@@ -46,6 +46,8 @@ pub(super) struct Cache {
     versions: Vec<u64>,
     /// The last instruction run from a block wrote to the block's page. The next decode takes it.
     pub rewritten: bool,
+    /// The written pages heard of, where another engine wants to hear of them too.
+    pub tell: Option<Vec<u64>>,
 }
 
 impl fmt::Debug for Cache {
@@ -94,6 +96,10 @@ fn ends(op: Op) -> bool {
 }
 
 impl Cache {
+    pub fn telling() -> Cache {
+        Cache { tell: Some(Vec::new()), ..Cache::default() }
+    }
+
     pub fn instruction(&self, i: usize) -> (Insn, Fast) {
         self.instructions[i]
     }
@@ -107,16 +113,24 @@ impl Cache {
     pub fn forget_written<P: Physical>(&mut self, memory: &mut P) -> bool {
         let mut any = false;
         while let Some(at) = memory.written() {
-            if let Some(version) = self.versions.get_mut(page(at)) {
-                *version += 1;
+            self.forget(at);
+            if let Some(tell) = &mut self.tell {
+                tell.push(at);
             }
             any = true;
         }
         any
     }
 
+    /// Drop what came from the page that holds `at`.
+    pub fn forget(&mut self, at: u64) {
+        if let Some(version) = self.versions.get_mut(page(at)) {
+            *version += 1;
+        }
+    }
+
     /// The block that starts at `at`, decoding it if need be. `None` if nothing can be kept from there.
-    pub fn find<P: Physical>(&mut self, memory: &mut P, at: u64, mode: Mode) -> Option<Kept> {
+    pub fn find<P: Physical>(&mut self, memory: &mut Mmu<P>, at: u64, mode: Mode) -> Option<Kept> {
         if self.slots.is_empty() {
             self.slots.resize(SLOTS, EMPTY);
             self.versions.resize(VERSIONS, 0);
@@ -134,11 +148,11 @@ impl Cache {
 
     /// Decode from `at` to the first instruction that ends a block, or to the end of the page. The block
     /// is empty if the first instruction runs into the next page.
-    fn decode_block<P: Physical>(&mut self, memory: &mut P, at: u64, mode: Mode) -> Option<Kept> {
+    fn decode_block<P: Physical>(&mut self, memory: &mut Mmu<P>, at: u64, mode: Mode) -> Option<Kept> {
         if !memory.watch(at) {
             return None;
         }
-        let bytes = memory.ram(at)?;
+        let bytes = memory.physical.ram(at)?;
         if self.instructions.len() + LONGEST > INSTRUCTIONS {
             self.instructions.clear();
             self.slots.fill(EMPTY);
@@ -189,7 +203,7 @@ mod tests {
 
     #[test]
     fn little_is_decoded_once_after_a_block_wrote_over_itself() {
-        let (mut cache, mut memory) = (Cache::default(), Nops([0x90; 4096]));
+        let (mut cache, mut memory) = (Cache::default(), Mmu::new(Nops([0x90; 4096])));
         let mut length = |cache: &mut Cache, at| cache.find(&mut memory, at, Mode::Long64).map(|k| k.to - k.from);
         cache.rewritten = true;
         assert_eq!(length(&mut cache, 0), Some(REWRITTEN));

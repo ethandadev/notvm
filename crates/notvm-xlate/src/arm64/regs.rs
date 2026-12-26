@@ -1,7 +1,9 @@
 //! Who has which register in translated code.
 //!
 //! x0 to x15 are the guest's registers in x86's order (RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8
-//! to R15). x18 is macOS's and x29 and x30 stay as the caller left them.
+//! to R15). x18 is macOS's. x29 and x30 stay as the caller left them, except with
+//! [`Through::Rows`](crate::Through) or [`linked`](crate::Options), where the code goes back through
+//! [`Context::leave`](crate::Context) and whoever owns that place puts them back.
 
 use super::asm::*;
 
@@ -27,3 +29,8 @@ pub const FLAG: Reg = X25;
 pub const NEXT: Reg = X26;
 /// The [`Context`](crate::Context).
 pub const CONTEXT: Reg = X28;
+/// With [`Through::Rows`](crate::Through), the address of the rows, all through a block that looks in them.
+/// It saves a load at every access. A backtrace taken inside such a block ends there.
+pub const TABLE: Reg = X29;
+/// A row's tag while it is looked at; a `BL` to the miss leaves the site's address here.
+pub const TAG: Reg = X30;

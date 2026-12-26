@@ -193,11 +193,7 @@ final class Library {
     /// Asks whether a machine that was sent to another Mac is to start here too; tests answer for themselves.
     @ObservationIgnored var confirmSentStart: @MainActor (String) -> Bool = { words in
         NSApp?.activate()
-        let alert = NSAlert()
-        alert.messageText = words
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        alert.addButton(withTitle: String(localized: "Start Here Anyway"))
-        return alert.runModal() == .alertSecondButtonReturn
+        return Library.sentStartQuestion(words).runModal() == .alertSecondButtonReturn
     }
     @ObservationIgnored var diskSecrets = DiskSecrets()
     /// Machines whose saved password did not open the disk. It stays saved, as an older copy of the disk may need it.
@@ -229,6 +225,10 @@ final class Library {
         case names
         /// Words already typed into the command palette.
         case palette(String)
+        /// An encrypted disk for a new machine, with this typed as its password, twice.
+        case encrypting(String, again: String)
+        /// The account of an installer that sets itself up, with what is typed.
+        case account(name: String, user: String, password: String, again: String)
     }
 
     init() {

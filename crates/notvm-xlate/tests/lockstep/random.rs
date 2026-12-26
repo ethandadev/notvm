@@ -1,7 +1,8 @@
 //! Random blocks of 1 to 20 instructions of the translated kinds, encoded by hand. Memory is
 //! reached only through registers the block never writes, so that every access lands in the data:
 //! RBP and R14 point into the middle of it, RSP has its own part, R13 is an index of 16 and R12 a
-//! small number for BT. Where ordered instructions would refuse an access, it is aligned.
+//! small number for BT. Where ordered instructions would refuse an access, it is aligned. What a
+//! string instruction, XLAT or a DIV wants is set up just before it, mostly: some are refused.
 
 use notvm_x86::flags::{AF, CF, DF, OF, PF, SF, ZF};
 use notvm_xlate::Order;
@@ -59,6 +60,168 @@ enum Rm {
     Rip(u64),
 }
 
+/// What the reg field of an SSE form names, and what r/m names when it is a register.
+#[derive(Clone, Copy)]
+enum Reg {
+    Xmm,
+    General,
+    Group(u8),
+}
+
+/// What r/m may be.
+#[derive(Clone, Copy, PartialEq)]
+enum Where {
+    Either,
+    Register,
+    Memory,
+}
+
+#[derive(Clone, Copy)]
+struct Form {
+    prefix: u8,
+    opcode: &'static [u8],
+    reg: Reg,
+    rm: Where,
+    other: Reg,
+    /// Bytes of a memory operand.
+    size: u8,
+    store: bool,
+    immediate: bool,
+    /// REX.W.
+    wide: bool,
+}
+
+const fn form(prefix: u8, opcode: &'static [u8], size: u8) -> Form {
+    let (reg, other) = (Reg::Xmm, Reg::Xmm);
+    Form { prefix, opcode, reg, rm: Where::Either, other, size, store: false, immediate: false, wide: false }
+}
+
+impl Form {
+    const fn register(self) -> Form {
+        Form { rm: Where::Register, ..self }
+    }
+    const fn memory(self) -> Form {
+        Form { rm: Where::Memory, ..self }
+    }
+    const fn store(self) -> Form {
+        Form { store: true, ..self }
+    }
+    const fn imm(self) -> Form {
+        Form { immediate: true, ..self }
+    }
+    const fn wide(self) -> Form {
+        Form { wide: true, ..self }
+    }
+    const fn to_general(self) -> Form {
+        Form { reg: Reg::General, ..self }
+    }
+    const fn general_rm(self) -> Form {
+        Form { other: Reg::General, ..self }
+    }
+    const fn group(self, n: u8) -> Form {
+        Form { reg: Reg::Group(n), ..self }
+    }
+}
+
+macro_rules! integer {
+    ($($op:literal)*) => { &[$(form(0x66, &[0x0f, $op], 16)),*] };
+}
+macro_rules! map38 {
+    ($($op:literal $size:literal)*) => { &[$(form(0x66, &[0x0f, 0x38, $op], $size)),*] };
+}
+
+const INTEGER: &[Form] = integer!(0x60 0x61 0x62 0x63 0x64 0x65 0x66 0x67 0x68 0x69 0x6a 0x6b 0x6c 0x6d 0x74 0x75
+    0x76 0xd1 0xd2 0xd3 0xd4 0xd5 0xd8 0xd9 0xda 0xdb 0xdc 0xdd 0xde 0xdf 0xe0 0xe1 0xe2 0xe3 0xe4 0xe5 0xe8 0xe9
+    0xea 0xeb 0xec 0xed 0xee 0xef 0xf1 0xf2 0xf3 0xf4 0xf5 0xf6 0xf8 0xf9 0xfa 0xfb 0xfc 0xfd 0xfe);
+const MAP38: &[Form] = map38!(0x00 16 0x01 16 0x02 16 0x03 16 0x04 16 0x05 16 0x06 16 0x07 16 0x08 16 0x09 16 0x0a 16
+    0x0b 16 0x17 16 0x1c 16 0x1d 16 0x1e 16 0x20 8 0x21 4 0x22 2 0x23 8 0x24 4 0x25 8 0x28 16 0x29 16 0x2b 16
+    0x30 8 0x31 4 0x32 2 0x33 8 0x34 4 0x35 8 0x37 16 0x38 16 0x39 16 0x3a 16 0x3b 16 0x3c 16 0x3d 16 0x3e 16
+    0x3f 16 0x40 16);
+
+/// The moves, shuffles and the rest.
+const OTHERS: &[Form] = &[
+    form(0, &[0x0f, 0x10], 16),
+    form(0x66, &[0x0f, 0x10], 16),
+    form(0, &[0x0f, 0x11], 16).store(),
+    form(0x66, &[0x0f, 0x11], 16).store(),
+    form(0xf3, &[0x0f, 0x10], 4),
+    form(0xf3, &[0x0f, 0x11], 4).store(),
+    form(0xf2, &[0x0f, 0x10], 8),
+    form(0xf2, &[0x0f, 0x11], 8).store(),
+    form(0, &[0x0f, 0x12], 8),
+    form(0x66, &[0x0f, 0x12], 8).memory(),
+    form(0xf3, &[0x0f, 0x12], 16),
+    form(0xf2, &[0x0f, 0x12], 8),
+    form(0, &[0x0f, 0x13], 8).memory().store(),
+    form(0x66, &[0x0f, 0x13], 8).memory().store(),
+    form(0, &[0x0f, 0x14], 16),
+    form(0x66, &[0x0f, 0x14], 16),
+    form(0, &[0x0f, 0x15], 16),
+    form(0x66, &[0x0f, 0x15], 16),
+    form(0, &[0x0f, 0x16], 8),
+    form(0x66, &[0x0f, 0x16], 8).memory(),
+    form(0xf3, &[0x0f, 0x16], 16),
+    form(0, &[0x0f, 0x17], 8).memory().store(),
+    form(0x66, &[0x0f, 0x17], 8).memory().store(),
+    form(0, &[0x0f, 0x28], 16),
+    form(0x66, &[0x0f, 0x28], 16),
+    form(0, &[0x0f, 0x29], 16).store(),
+    form(0x66, &[0x0f, 0x29], 16).store(),
+    form(0, &[0x0f, 0x2b], 16).memory().store(),
+    form(0, &[0x0f, 0x50], 16).register().to_general(),
+    form(0x66, &[0x0f, 0x50], 16).register().to_general(),
+    form(0, &[0x0f, 0x54], 16),
+    form(0, &[0x0f, 0x55], 16),
+    form(0x66, &[0x0f, 0x54], 16),
+    form(0x66, &[0x0f, 0x55], 16),
+    form(0, &[0x0f, 0x56], 16),
+    form(0, &[0x0f, 0x57], 16),
+    form(0x66, &[0x0f, 0x2b], 16).memory().store(),
+    form(0x66, &[0x0f, 0x56], 16),
+    form(0x66, &[0x0f, 0x57], 16),
+    form(0x66, &[0x0f, 0x6e], 4).general_rm(),
+    form(0x66, &[0x0f, 0x6e], 8).general_rm().wide(),
+    form(0x66, &[0x0f, 0x6f], 16),
+    form(0xf3, &[0x0f, 0x6f], 16),
+    form(0x66, &[0x0f, 0x70], 16).imm(),
+    form(0xf3, &[0x0f, 0x70], 16).imm(),
+    form(0xf2, &[0x0f, 0x70], 16).imm(),
+    form(0x66, &[0x0f, 0x71], 16).register().group(2).imm(),
+    form(0x66, &[0x0f, 0x71], 16).register().group(4).imm(),
+    form(0x66, &[0x0f, 0x71], 16).register().group(6).imm(),
+    form(0x66, &[0x0f, 0x72], 16).register().group(2).imm(),
+    form(0x66, &[0x0f, 0x72], 16).register().group(4).imm(),
+    form(0x66, &[0x0f, 0x72], 16).register().group(6).imm(),
+    form(0x66, &[0x0f, 0x73], 16).register().group(2).imm(),
+    form(0x66, &[0x0f, 0x73], 16).register().group(3).imm(),
+    form(0x66, &[0x0f, 0x73], 16).register().group(6).imm(),
+    form(0x66, &[0x0f, 0x73], 16).register().group(7).imm(),
+    form(0x66, &[0x0f, 0x7e], 4).general_rm().store(),
+    form(0x66, &[0x0f, 0x7e], 8).general_rm().store().wide(),
+    form(0xf3, &[0x0f, 0x7e], 8),
+    form(0x66, &[0x0f, 0x7f], 16).store(),
+    form(0xf3, &[0x0f, 0x7f], 16).store(),
+    form(0, &[0x0f, 0xc6], 16).imm(),
+    form(0x66, &[0x0f, 0xc6], 16).imm(),
+    form(0x66, &[0x0f, 0xc4], 2).general_rm().imm(),
+    form(0x66, &[0x0f, 0xc5], 16).register().to_general().imm(),
+    form(0x66, &[0x0f, 0xd6], 8).store(),
+    form(0x66, &[0x0f, 0xd7], 16).register().to_general(),
+    form(0x66, &[0x0f, 0xe7], 16).memory().store(),
+    form(0xf2, &[0x0f, 0xf0], 16).memory(),
+    form(0x66, &[0x0f, 0x38, 0x2a], 16).memory(),
+    form(0x66, &[0x0f, 0x3a, 0x0e], 16).imm(),
+    form(0x66, &[0x0f, 0x3a, 0x0f], 16).imm(),
+    form(0x66, &[0x0f, 0x3a, 0x14], 1).general_rm().store().imm(),
+    form(0x66, &[0x0f, 0x3a, 0x15], 2).general_rm().store().imm(),
+    form(0x66, &[0x0f, 0x3a, 0x16], 4).general_rm().store().imm(),
+    form(0x66, &[0x0f, 0x3a, 0x16], 8).general_rm().store().imm().wide(),
+    form(0x66, &[0x0f, 0x3a, 0x17], 4).general_rm().store().imm(),
+    form(0x66, &[0x0f, 0x3a, 0x20], 1).general_rm().imm(),
+    form(0x66, &[0x0f, 0x3a, 0x22], 4).general_rm().imm(),
+    form(0x66, &[0x0f, 0x3a, 0x22], 8).general_rm().imm().wide(),
+];
+
 struct Generator {
     r: Random,
     order: Order,
@@ -67,8 +230,11 @@ struct Generator {
     segment: u8,
     /// The stack and RBP are spent, after a LEAVE.
     left: bool,
-    /// Where a RIP-relative displacement waits for its instruction's end, and its target.
-    relative: Option<(usize, u64)>,
+    /// Where a RIP-relative displacement waits for its instruction's end, its target, and the
+    /// segment prefix it has.
+    relative: Option<(usize, u64, u8)>,
+    /// The bases of FS and GS.
+    bases: (u64, u64),
 }
 
 impl Generator {
@@ -148,7 +314,7 @@ impl Generator {
         match rm {
             Rm::Rip(at) => {
                 self.code.push((reg & 7) << 3 | 5);
-                self.relative = Some((self.code.len(), at));
+                self.relative = Some((self.code.len(), at, segment));
                 self.code.extend([0; 4]);
             }
             Rm::Reg(n) => self.code.push(0xc0 | (reg & 7) << 3 | n & 7),
@@ -172,12 +338,11 @@ impl Generator {
 
     /// Fill in the displacement of a RIP-relative operand, now that the instruction has ended. A
     /// segment's base, already in the address, is taken off again.
-    fn finish_relative(&mut self, fs: u64, gs: u64) {
-        let Some((field, at)) = self.relative.take() else { return };
-        let segment = self.code[..field].iter().rev().skip(1).take(6).find(|b| matches!(b, 0x64 | 0x65));
+    fn finish_relative(&mut self) {
+        let Some((field, at, segment)) = self.relative.take() else { return };
         let base = match segment {
-            Some(0x64) => fs,
-            Some(0x65) => gs,
+            0x64 => self.bases.0,
+            0x65 => self.bases.1,
             _ => 0,
         };
         let disp = (DATA - CODE + at).wrapping_sub(base).wrapping_sub(self.code.len() as u64) as u32;
@@ -223,7 +388,7 @@ impl Generator {
         let size: u8 = self.r.pick(&[1, 2, 4, 8]);
         let wide: u8 = self.r.pick(&[2, 4, 4, 8, 8]);
         let low = u8::from(size != 1);
-        match self.r.below(40) {
+        match self.r.below(64) {
             // ADD to CMP.
             0..=4 => {
                 let op = (self.r.below(8) as u8) << 3 | (self.r.below(2) as u8) << 1 | low;
@@ -505,6 +670,30 @@ impl Generator {
                 ]);
                 self.code.extend_from_slice(code);
             }
+            40..=55 => self.sse(),
+            56 | 57 => self.divide(size),
+            58 | 59 => self.string(size),
+            // PUSHF, XLAT and ENTER.
+            60 => match self.r.below(3) {
+                0 if !self.left => {
+                    if self.r.one_in(8) {
+                        self.code.push(0x66);
+                    }
+                    self.code.push(0x9c);
+                }
+                1 => {
+                    self.point(3);
+                    self.code.push(0xd7);
+                }
+                _ if !self.left => {
+                    let frame = self.r.below(9) as u8 * 8;
+                    self.code.extend([0xc8, frame, 0, 0]);
+                    // RBP has moved.
+                    self.left = true;
+                }
+                _ => self.code.push(0x90),
+            },
+            61 => self.compare_pair(),
             // The most common pair.
             _ => {
                 let reg = self.register(size, false);
@@ -515,9 +704,131 @@ impl Generator {
         }
     }
 
+    /// LEA of an address near the middle of the data into register `n`.
+    fn point(&mut self, n: u8) {
+        let disp = self.r.below(16) as u8 * 8;
+        self.code.extend([0x49, 0x8d, 0x46 | n << 3, disp.wrapping_sub(64)]);
+    }
+
+    fn divide(&mut self, size: u8) {
+        let signed = self.r.one_in(2);
+        let high = size == 1 && self.r.one_in(3);
+        let rm = self.operand(size, high, false);
+        if !self.r.one_in(8) {
+            // A dividend of the divisor's size, so that the quotient mostly fits.
+            match (size, signed) {
+                (1, true) => self.code.extend([0x66, 0x0f, 0xbe, 0xc0]),
+                (1, false) => self.code.extend([0x0f, 0xb6, 0xc0]),
+                (_, true) => {
+                    self.plain_prefixes(size);
+                    self.code.push(0x99);
+                }
+                _ => self.code.extend([0x31, 0xd2]),
+            }
+        }
+        if let Rm::Reg(n) = rm {
+            if self.r.one_in(2) {
+                // OR with 1, so that it is not zero.
+                self.put(size, &[], &[if size == 1 { 0x80 } else { 0x83 }], 1, Rm::Reg(n), high);
+                self.code.push(1);
+            }
+        }
+        self.put(size, &[], &[0xf6 | u8::from(size != 1)], if signed { 7 } else { 6 }, rm, high);
+    }
+
+    fn string(&mut self, size: u8) {
+        let op = self.r.pick(&[0xa4, 0xa6, 0xaa, 0xac, 0xae]) | u8::from(size != 1);
+        self.point(6);
+        self.point(7);
+        if self.r.one_in(6) {
+            let segment = self.r.pick(&[0x64, 0x65]);
+            self.code.push(segment);
+        }
+        self.plain_prefixes(size);
+        self.code.push(op);
+    }
+
+    /// CMPXCHG8B and 16B, half the time with what memory has in rDX:rAX.
+    fn compare_pair(&mut self) {
+        let half: u8 = self.r.pick(&[4, 8]);
+        let locked = self.r.one_in(2);
+        let mut rm = self.memory(if half == 8 { 16 } else { 8 }, false, true);
+        // RSP may be off by two after a 16-bit PUSH: the eight bytes would cross 16, which the
+        // interpreter, reading them in two halves, does not see.
+        while half == 4 && matches!(rm, Rm::Mem { base: 4, .. }) {
+            self.segment = 0;
+            rm = self.memory(8, false, true);
+        }
+        let segment = self.segment;
+        if self.r.one_in(2) {
+            let second = match rm {
+                Rm::Mem { base, index, disp } => Rm::Mem { base, index, disp: disp + i32::from(half) },
+                Rm::Rip(at) => Rm::Rip(at + u64::from(half)),
+                Rm::Reg(n) => Rm::Reg(n),
+            };
+            for (reg, from) in [(0, rm), (2, second)] {
+                self.segment = segment;
+                self.put(half, &[], &[0x8b], reg, from, false);
+                self.finish_relative();
+            }
+        }
+        self.segment = segment;
+        let prefix: &[u8] = if locked { &[0xf0] } else { &[] };
+        self.put(half, prefix, &[0x0f, 0xc7], 1, rm, false);
+    }
+
+    /// One SSE instruction of those that are translated.
+    fn sse(&mut self) {
+        let table = self.r.pick(&[INTEGER, MAP38, OTHERS, OTHERS]);
+        let form = self.r.pick(table);
+        let memory = match form.rm {
+            Where::Register => false,
+            Where::Memory => true,
+            _ => self.r.one_in(3),
+        };
+        // 16 bytes cannot be stored by ordered instructions.
+        let memory = memory && !(self.order == Order::Acquire && form.store && form.size == 16);
+        if !memory && form.rm == Where::Memory {
+            return self.code.push(0x90);
+        }
+        let reg = match form.reg {
+            Reg::Xmm => self.r.below(16) as u8,
+            Reg::General => self.r.pick(&WRITTEN),
+            Reg::Group(n) => n,
+        };
+        let rm = if memory {
+            // Now and then off its boundary, which the older forms refuse.
+            let aligned = !self.r.one_in(16);
+            self.memory(form.size, false, aligned)
+        } else {
+            Rm::Reg(match form.other {
+                Reg::Xmm => self.r.below(16) as u8,
+                _ => self.r.pick(&WRITTEN),
+            })
+        };
+        let prefix: &[u8] = match form.prefix {
+            0 => &[],
+            0x66 => &[0x66],
+            0xf3 => &[0xf3],
+            _ => &[0xf2],
+        };
+        self.put(if form.wide { 8 } else { 4 }, prefix, form.opcode, reg, rm, false);
+        if form.immediate {
+            // Mostly small: shifts by more than an element has are all alike.
+            let v = if self.r.one_in(2) { self.r.below(20) } else { self.r.below(256) };
+            self.code.push(v as u8);
+        }
+    }
+
     /// What ends a block, or nothing.
     fn ending(&mut self) {
-        match self.r.below(8) {
+        match self.r.below(9) {
+            // LOOP and JCXZ, also by ECX.
+            8 => {
+                self.idle_prefix();
+                let op = 0xe0 + self.r.below(4) as u8;
+                self.code.extend([op, self.r.next() as u8]);
+            }
             0..=2 => {
                 let cc = self.r.below(16) as u8;
                 if self.r.one_in(2) {
@@ -576,21 +887,29 @@ pub fn block(seed: u64, order: Order) -> (Vec<u8>, Start) {
     for chunk in data.chunks_mut(8) {
         chunk.copy_from_slice(&r.value().to_le_bytes());
     }
+    let mut xmm = [0u128; 16];
+    for n in 0..16 {
+        xmm[n] = if n > 0 && r.one_in(6) {
+            xmm[r.below(n as u64) as usize]
+        } else {
+            u128::from(r.value()) | u128::from(r.value()) << 64
+        };
+    }
     let count = 1 + r.below(20);
-    let mut g = Generator { r, order, code: Vec::new(), segment: 0, left: false, relative: None };
+    let mut g = Generator { r, order, code: Vec::new(), segment: 0, left: false, relative: None, bases: (fs, gs) };
     for _ in 1..count {
         g.instruction();
-        g.finish_relative(fs, gs);
+        g.finish_relative();
     }
     let before = g.code.len();
     g.ending();
     if g.code.len() == before {
         g.instruction();
-        g.finish_relative(fs, gs);
+        g.finish_relative();
     }
     // A block that the last choices left empty.
     if g.code.is_empty() {
         g.code.push(0x90);
     }
-    (g.code, Start { gpr, flags, fs, gs, data })
+    (g.code, Start { gpr, flags, fs, gs, data, xmm })
 }

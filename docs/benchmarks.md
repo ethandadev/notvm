@@ -419,7 +419,7 @@ source to the guest, two rounds:
 
 The Intel card's rate is that of a Python socket on each side, far above the links these guests are used on; its register
 accesses were 2.55 million in a run of 16 s, with 4.1 s waiting for the lock (the card's own receive thread and two vCPUs)
-and 6.0 s inside. There is no virtio-net device in notvm to measure, and the card has one queue, as the real part does.
+and 6.0 s inside. There was no virtio-net device in notvm to measure then, and the card has one queue, as the real part does.
 
 **What the guest was made to survive.** Each on a fresh clone, the final build, with four writers making files of 4 KiB
 to 4 MiB, `fsync` after each (every fifth with `O_DSYNC`), recording a SHA-256 once the file was on the disk, while a
