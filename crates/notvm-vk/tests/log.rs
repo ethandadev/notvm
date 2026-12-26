@@ -203,3 +203,71 @@ fn a_draw_after_an_unbound_vertex_buffer_is_refused() {
     device.push(&mut buffer, Cmd::EndRendering);
     assert_eq!(device.end(&mut buffer), Err(Error::Invalid("draw without a vertex buffer")));
 }
+
+/// Push constants and dynamic offsets are read where the pipeline's layout says, so a pipeline of
+/// another layout needs another root though nothing else was bound.
+#[test]
+fn a_pipeline_of_another_layout_gets_a_root_of_its_own() {
+    let scene = common::scene(Spy::new(), |_, _| {}).unwrap();
+    let device = &scene.device;
+    // Two sets where the scene's layout has one: the push constants move from 16 to 32.
+    let binding = Binding { number: 0, kind: DescriptorKind::UniformBufferDynamic, count: 1 };
+    let set_layout = device.create_set_layout(vec![binding]).unwrap();
+    let two = device.create_pipeline_layout(&[set_layout, set_layout], 64).unwrap();
+    let stage = |words: Vec<u32>| StageDesc {
+        shader: device.create_shader(&words).unwrap(),
+        entry: "main".into(),
+        specialization: Vec::new(),
+    };
+    let other = device
+        .create_pipeline(&PipelineDesc {
+            layout: two,
+            vertex: stage(common::bench_vert()),
+            fragment: Some(stage(common::bench_frag())),
+            bindings: vec![VertexBinding { binding: 0, stride: 16, per_instance: false }],
+            attributes: vec![VertexAttribute {
+                location: 0,
+                binding: 0,
+                format: Format::R32G32B32A32Sfloat,
+                offset: 0,
+            }],
+            topology: Topology::Triangles,
+            cull: Cull::None,
+            front_counter_clockwise: true,
+            colors: vec![ColorTarget { format: Format::B8G8R8A8Unorm, write_mask: 15, blend: None }],
+            depth: None,
+            blend_color: None,
+            viewport: Some(Viewport { width: 1.0, height: 1.0, far: 1.0, ..Viewport::default() }),
+            scissor: Some(Rect { x: 0, y: 0, width: 1, height: 1 }),
+        })
+        .unwrap();
+
+    let mut buffer = CommandBuffer::default();
+    device.begin(&mut buffer, false).unwrap();
+    let area = Rect { x: 0, y: 0, width: common::WIDTH, height: common::HEIGHT };
+    let colors = [Attachment { view: scene.view, load: Load::Load, store: true }];
+    let draw = || Cmd::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 };
+    device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors, depth: None });
+    device.push(&mut buffer, Cmd::BindVertex { first: 0, buffers: &[(Some(scene.vertices), 0)] });
+    let sets = [scene.set, scene.set];
+    let bind = Cmd::BindSets { layout: two, first: 0, sets: &sets, dynamic_offsets: &[16, 32] };
+    device.push(&mut buffer, bind);
+    device.push(&mut buffer, Cmd::Push { layout: two, offset: 0, data: &[7; 64] });
+    for pipeline in [scene.pipelines[0], other, scene.pipelines[0]] {
+        device.push(&mut buffer, Cmd::BindPipeline(pipeline));
+        device.push(&mut buffer, draw());
+    }
+    device.push(&mut buffer, Cmd::EndRendering);
+    device.end(&mut buffer).unwrap();
+    submit(&scene, &mut buffer);
+
+    let (roots, _) = without_roots(&device.gpu().log());
+    let [a, b, again] = roots[..] else { panic!("{roots:?}") };
+    let pool = device.gpu().bytes(a, 8);
+    let one = [&pool[..], &16u32.to_le_bytes(), &[0; 4], &[7; 64]].concat();
+    let offsets = [16u32.to_le_bytes(), 32u32.to_le_bytes()].concat();
+    let both = [&pool[..], &pool[..], &offsets, &[0; 8], &[7; 64]].concat();
+    assert_eq!(device.gpu().bytes(a, one.len()), one);
+    assert_eq!(device.gpu().bytes(b, both.len()), both);
+    assert_eq!(device.gpu().bytes(again, one.len()), one);
+}
