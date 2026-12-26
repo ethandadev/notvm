@@ -294,9 +294,15 @@ impl<G: Gpu> Device<G> {
         Self::forget_sets(&mut self.change(), pool, sets)
     }
 
+    /// All of them, or none when one is not this pool's.
     fn forget_sets(objects: &mut Objects<G>, pool: Id<Pool<G>>, sets: &[Id<Set<G>>]) -> Result<()> {
+        let owner = objects.pools.get(pool)?;
         for &id in sets {
-            objects.pools.get(pool)?;
+            if !owner.owns(objects.sets.get(id)?) {
+                return Err(Error::Invalid("set of another pool"));
+            }
+        }
+        for &id in sets {
             let set = objects.sets.remove(id)?;
             objects.pools.get_mut(pool)?.free(set);
         }
