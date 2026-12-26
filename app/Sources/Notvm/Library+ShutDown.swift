@@ -46,6 +46,9 @@ extension Library {
         }
     }
 
+    /// Wait for none of them: whoever asked says what became of them.
+    func callOffShutDownWaits() { shutDownsAsked.keys.forEach(endShutDownWait) }
+
     private func endShutDownWait(of id: UUID) {
         if let notice = shutDownsAsked.removeValue(forKey: id)?.notice { Notices.shared.dismiss(notice) }
     }

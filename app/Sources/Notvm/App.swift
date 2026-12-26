@@ -220,6 +220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .alertFirstButtonReturn:
             library.callOffRestarts()
             library.running.forEach { library.shutDown($0) }
+            // The alert below speaks for one that does not.
+            library.callOffShutDownWaits()
             Task {
                 // A system may refuse, or ask its user first; the app then stays.
                 for _ in 0..<90 where !library.running.isEmpty { try? await Task.sleep(for: .seconds(1)) }

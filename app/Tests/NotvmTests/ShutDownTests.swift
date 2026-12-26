@@ -77,6 +77,15 @@ private final class Rig {
         #expect(rig.notices.isEmpty)
     }
 
+    @Test func oneWhoseWaitIsCalledOffIsNotSpokenOf() throws {
+        let rig = try Rig("Quitting")
+        rig.library.shutDown(rig.machine.id)
+        rig.library.callOffShutDownWaits()
+        rig.wait(Restart.patience + 1)
+        #expect(rig.notices.isEmpty)
+        #expect(rig.told.isEmpty)
+    }
+
     @Test func askingAgainDoesNotPutTheNoticeOff() throws {
         let rig = try Rig("Impatient")
         let start = SuspendingClock.now
