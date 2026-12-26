@@ -31,8 +31,9 @@ file, answer in the completion queue and raise the queue's MSI-X message; the pr
 flush waits for the commands taken before it. The exception is a read or write of 16 KiB or less, on a disk that has lately answered such commands in
 under 20 microseconds, when nothing else is under way: waking a thread costs as much as a read the Mac has in memory, so
 the processor does it itself. Resetting the controller, deleting a queue, shutting it down, freezing it for a suspend and
-saving it wait until what has been taken is answered. Only a raw disk is read and written by several threads at once;
-the other kinds (`.ndisk`, encrypted) take turns, since they keep tables and cipher state.
+saving it wait until what has been taken is answered. A raw disk is read and written by several threads at once, and so is an
+`.ndisk` where it already has room; its new clusters, discards and flushes wait for the others. An encrypted disk takes one
+thread at a time.
 
 ## Display and input
 
