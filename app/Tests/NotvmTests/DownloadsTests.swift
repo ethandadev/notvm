@@ -459,20 +459,20 @@ private func blake2bInstaller(at folder: URL) -> Installer {
 
 @Test func theTimeLeftIsSaidOnlyAfterFiveSecondsAndFollowsTheSpeed() throws {
     var rate = TransferRate()
-    let start = Date(timeIntervalSince1970: 1000)
+    let start = ContinuousClock.now
     var left: Double?
     for second in 0...4 {
-        left = rate.secondsLeft(done: Int64(second) * 10, total: 1000, at: start + Double(second))
+        left = rate.secondsLeft(done: Int64(second) * 10, total: 1000, at: start + .seconds(second))
         #expect(left == nil, "said after \(second) seconds")
     }
-    left = rate.secondsLeft(done: 50, total: 1000, at: start + 5)
+    left = rate.secondsLeft(done: 50, total: 1000, at: start + .seconds(5))
     #expect(abs(try #require(left) - 95) < 1)
     // Twice as fast from here: the figure comes down, but not all at once.
-    left = rate.secondsLeft(done: 70, total: 1000, at: start + 6)
+    left = rate.secondsLeft(done: 70, total: 1000, at: start + .seconds(6))
     let after = try #require(left)
     #expect(after < 93 && after > 46.5)
     // Without a total there is no time to give.
-    #expect(rate.secondsLeft(done: 90, total: nil, at: start + 7) == nil)
+    #expect(rate.secondsLeft(done: 90, total: nil, at: start + .seconds(7)) == nil)
 }
 
 @Test func aDownloadNeedsItsSizeAndTwoGigabytesToSpare() {

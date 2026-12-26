@@ -38,33 +38,34 @@ struct DownloadProgress: Equatable {
     }
 }
 
-/// The speed of a transfer, smoothed so that the time left does not jump about.
+/// The speed of a transfer, smoothed so that the time left does not jump about. Its clock is not the Mac's, which may
+/// be set back meanwhile.
 struct TransferRate {
     /// Nothing is said of the time left before this much of the transfer has been watched.
-    static let watchFor: TimeInterval = 5
+    static let watchFor: Duration = .seconds(5)
     /// Samples closer together than this say more about the network's bursts than its speed.
     private static let apart: TimeInterval = 0.5
 
-    private var start: (at: Date, done: Int64)?
-    private var last: (at: Date, done: Int64)?
+    private var start: (at: ContinuousClock.Instant, done: Int64)?
+    private var last: (at: ContinuousClock.Instant, done: Int64)?
     private var bytesPerSecond: Double?
 
-    mutating func secondsLeft(done: Int64, total: Int64?, at now: Date) -> Double? {
+    mutating func secondsLeft(done: Int64, total: Int64?, at now: ContinuousClock.Instant) -> Double? {
         guard let start, let last else {
             start = (now, done)
             last = (now, done)
             return nil
         }
-        let step = now.timeIntervalSince(last.at)
+        let step = (now - last.at) / .seconds(1)
         if step >= Self.apart {
             let speed = Double(done - last.done) / step
-            let overall = Double(done - start.done) / now.timeIntervalSince(start.at)
+            let overall = Double(done - start.done) / ((now - start.at) / .seconds(1))
             // The longer since the last look, the more the new figure counts: a quarter of an hour ago is no guide.
             let weight = 1 - exp(-step / 8)
             bytesPerSecond = bytesPerSecond.map { $0 + (speed - $0) * weight } ?? overall
             self.last = (now, done)
         }
-        guard let total, now.timeIntervalSince(start.at) >= Self.watchFor, let bytesPerSecond, bytesPerSecond > 0
+        guard let total, now - start.at >= Self.watchFor, let bytesPerSecond, bytesPerSecond > 0
         else { return nil }
         return Double(max(0, total - done)) / bytesPerSecond
     }
