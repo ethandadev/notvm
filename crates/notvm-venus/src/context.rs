@@ -91,6 +91,8 @@ impl<D: Driver, R: Resources> Context<D, R> {
         let ring = self.rings.get(&id).ok_or(Error::Handle(id))?;
         let result = ring.pending().and_then(|bytes| {
             if !bytes.is_empty() {
+                // While it says idle, the guest sends a notification with every submit.
+                ring.clear_status(ring::IDLE)?;
                 ring.set_status(ring::ALIVE)?;
             }
             Ok(bytes)

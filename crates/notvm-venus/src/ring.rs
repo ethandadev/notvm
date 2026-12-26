@@ -110,6 +110,11 @@ impl Ring {
         self.memory.set_bits(self.status_at, bits)
     }
 
+    /// Clears status bits. The guest clears [`ALIVE`] itself; [`IDLE`] is ours to clear.
+    pub fn clear_status(&self, bits: u32) -> Result<(), Error> {
+        self.memory.clear_bits(self.status_at, bits)
+    }
+
     pub fn write_extra(&self, offset: u64, value: u32) -> Result<(), Error> {
         let end = offset.checked_add(4).ok_or(Error::Memory)?;
         if !offset.is_multiple_of(4) || end > self.extra_size {

@@ -22,6 +22,8 @@ pub trait SharedMemory {
     fn store(&self, offset: u64, value: u32) -> Result<(), Error>;
     /// An atomic OR, sequentially consistent: the guest clears bits of the same word.
     fn set_bits(&self, offset: u64, bits: u32) -> Result<(), Error>;
+    /// An atomic AND with the complement of `bits`, sequentially consistent.
+    fn clear_bits(&self, offset: u64, bits: u32) -> Result<(), Error>;
 }
 
 /// Finds the resource the guest names, among those of this context.
@@ -59,7 +61,7 @@ impl Plain {
     }
 }
 
-/// `read` and `write` see bytes; `load`, `store` and `set_bits` see words of their own. A ring
+/// `read` and `write` see bytes; `load`, `store`, `set_bits` and `clear_bits` see words of their own. A ring
 /// never uses one place both ways.
 impl SharedMemory for Plain {
     fn len(&self) -> u64 {
@@ -93,6 +95,11 @@ impl SharedMemory for Plain {
 
     fn set_bits(&self, offset: u64, bits: u32) -> Result<(), Error> {
         self.word(offset)?.fetch_or(bits, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn clear_bits(&self, offset: u64, bits: u32) -> Result<(), Error> {
+        self.word(offset)?.fetch_and(!bits, Ordering::SeqCst);
         Ok(())
     }
 }

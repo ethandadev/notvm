@@ -225,6 +225,12 @@ fn a_ring_runs_commands_across_its_end() {
         assert_eq!(context.objects().len(), 11);
         context.set_idle(3).unwrap();
         assert_eq!(memory.load(8), Ok(ring::ALIVE | ring::IDLE));
+        // Work ends the idleness.
+        let mut command = Stream::new();
+        command.write_ring_extra(3, 0, 1);
+        push(&memory, &mut tail, &command.bytes);
+        assert_eq!(context.poll_ring(3), Ok(command.bytes.len()));
+        assert_eq!(memory.load(8), Ok(ring::ALIVE));
         let error = submit(&mut context, |s| {
             s.destroy_ring(3);
         });
