@@ -352,7 +352,14 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         // At rest as far as the ear goes, while the machine is muted.
         notvm_display::fan_noise::play(move || if notvm_core::sound::muted() { 0 } else { fan() });
     }
-    bus.add(boot::BATTERY_BASE, 0x1000, Arc::new(Mutex::new(battery.shown_as(&args.profile))));
+    bus.add(
+        boot::BATTERY_BASE,
+        0x1000,
+        Arc::new(Mutex::new(battery.shown_as(&args.profile).telling(|| {
+            Gic::set_spi(32 + boot::POWER_CHANGE_SPI, true);
+            Gic::set_spi(32 + boot::POWER_CHANGE_SPI, false);
+        }))),
+    );
 
     if args.firmware.is_some() {
         let nvram = nvram_flash(&args)?;

@@ -847,7 +847,8 @@ fork starts unmuted.
 
 `notvm ctl <disk> unplugged on` tells the guest that its power adapter is out and its battery is discharging, at the
 charge the Mac's has, and `unplugged off` goes back to what the Mac does. On a Mac with no battery it changes nothing.
-The guest is not interrupted: it sees it the next time it looks. A machine that starts again starts plugged in as the
+A guest with hardware revision 3 is told
+within two seconds, as of a real cable; an older one sees it the next time it looks. A machine that starts again starts plugged in as the
 Mac is.
 
 ## Recording the screen
