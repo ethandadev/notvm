@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 /// (`Battery::with_full`).
 const FULL: u32 = 47820;
 
+/// What the registers say of a cycle count that is not known, as ACPI does.
+const UNKNOWN: u32 = 0xffff_ffff;
+
 /// ACPI `_BST` state bits.
 const DISCHARGING: u32 = 1;
 const CHARGING: u32 = 2;
@@ -42,6 +45,33 @@ pub fn parse(report: &str) -> Option<Power> {
     let percent = fields.next()?.rsplit(char::is_whitespace).next()?.strip_suffix('%')?.parse().ok()?;
     let charging = matches!(fields.next(), Some("charging" | "finishing charge"));
     Some(Power { on_ac, present: true, percent, charging })
+}
+
+/// The Mac's own battery as it ages: how often it has been charged through, and how much of what it was made for it
+/// still holds, in thousandths.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wear {
+    pub cycles: u32,
+    pub health: u32,
+}
+
+/// Read what `ioreg -rn AppleSmartBattery` prints.
+pub fn parse_wear(report: &str) -> Option<Wear> {
+    let number = |key: &str| {
+        let key = format!("\"{key}\" = ");
+        report.lines().find_map(|l| l.split_once(&key)?.1.trim().parse::<u64>().ok())
+    };
+    let design = number("DesignCapacity").filter(|&d| d > 0)?;
+    // What System Settings calls maximum capacity comes from the first; older Macs have only the second.
+    let holds = number("NominalChargeCapacity").or_else(|| number("AppleRawMaxCapacity"))?;
+    // A new battery holds a little more than it is sold as, which no guest expects.
+    let health = (holds.saturating_mul(1000) / design).clamp(500, 1000) as u32;
+    Some(Wear { cycles: number("CycleCount")?.min(u64::from(UNKNOWN)) as u32, health })
+}
+
+fn host_wear() -> Option<Wear> {
+    let out = Command::new("/usr/sbin/ioreg").args(["-rn", "AppleSmartBattery"]).output().ok()?;
+    parse_wear(&String::from_utf8_lossy(&out.stdout))
 }
 
 fn host_power() -> Option<Power> {
@@ -89,25 +119,44 @@ fn used() -> Duration {
     of(usage.ru_utime) + of(usage.ru_stime)
 }
 
-pub struct Battery(Arc<Mutex<(Power, Cooling)>>, u32);
+/// What the thread that watches the Mac keeps for the registers.
+struct Host {
+    power: Power,
+    cooling: Cooling,
+    wear: Option<Wear>,
+}
+
+pub struct Battery {
+    host: Arc<Mutex<Host>>,
+    full: u32,
+    /// The design capacity of a machine that is shown its battery's wear; without it the battery never ages.
+    design: Option<u32>,
+}
 
 impl Battery {
     /// The same battery with the last full capacity of a laptop profile's DSDT, so that a full Mac battery reads full.
     pub fn with_full(mut self, full: u32) -> Battery {
-        self.1 = full;
+        self.full = full;
+        self
+    }
+
+    /// The same battery, aged as the Mac's is: of a design capacity of `design` it holds the share the Mac's holds.
+    pub fn with_wear(mut self, design: u32) -> Battery {
+        self.design = Some(design);
         self
     }
 
     /// How fast the fan the guest is told of turns, asked whenever wanted.
     pub fn fan(&self) -> impl Fn() -> u32 + Send + 'static {
-        let state = self.0.clone();
-        move || state.lock().unwrap().1.fan_rpm
+        let state = self.host.clone();
+        move || state.lock().unwrap().cooling.fan_rpm
     }
 
     /// A battery that follows the host's, looked at every ten seconds, and sensors that follow the load on a
     /// machine of `cpus` processors.
     pub fn of_host(cpus: u32) -> Battery {
-        let state = Arc::new(Mutex::new((host_power().unwrap_or_default(), Cooling::default())));
+        let power = host_power().unwrap_or_default();
+        let state = Arc::new(Mutex::new(Host { power, cooling: Cooling::default(), wear: host_wear() }));
         let shared = state.clone();
         std::thread::spawn(move || {
             let (mut before, mut at) = (used(), Instant::now());
@@ -117,27 +166,41 @@ impl Battery {
                 let load = (now - before).as_secs_f64() / (then - at).as_secs_f64() / f64::from(cpus.max(1));
                 (before, at) = (now, then);
                 let chance = then.elapsed().subsec_nanos() ^ now.subsec_micros().wrapping_mul(0x9e37_79b9);
-                shared.lock().unwrap().1.step(load, chance);
+                shared.lock().unwrap().cooling.step(load, chance);
                 if turn % 5 == 0 {
                     if let Some(p) = host_power() {
-                        shared.lock().unwrap().0 = p;
+                        shared.lock().unwrap().power = p;
+                    }
+                }
+                // A battery ages over weeks: once in ten minutes is often.
+                if turn % 300 == 0 {
+                    if let Some(w) = host_wear() {
+                        shared.lock().unwrap().wear = Some(w);
                     }
                 }
             }
         });
-        Battery(state, FULL)
+        Battery { host: state, full: FULL, design: None }
+    }
+
+    /// What a full battery holds now.
+    fn last_full(&self, wear: Option<Wear>) -> u32 {
+        match (self.design, wear) {
+            (Some(design), Some(w)) => (u64::from(design) * u64::from(w.health) / 1000) as u32,
+            _ => self.full,
+        }
     }
 }
 
 /// The registers, one 32-bit word each: adapter, state, remaining mWh, rate mW, millivolts, battery present,
-/// temperature in tenths of a kelvin, fan speed.
+/// temperature in tenths of a kelvin, fan speed; and, for `_BIX` (`power.asl`), cycle count and last full capacity.
 fn register(p: Power, index: u64, full: u32) -> u32 {
     match index {
         0 => p.on_ac as u32,
         1 if p.charging => CHARGING,
         1 if !p.on_ac => DISCHARGING,
         2 => full * p.percent.min(100) / 100,
-        3 => 0xffff_ffff, // unknown
+        3 => UNKNOWN,
         4 => 12300,
         5 => p.present as u32,
         _ => 0,
@@ -146,11 +209,17 @@ fn register(p: Power, index: u64, full: u32) -> u32 {
 
 impl Device for Battery {
     fn read(&mut self, off: u64, _size: usize) -> u64 {
-        let (power, cooling) = *self.0.lock().unwrap();
+        let (power, cooling, wear) = {
+            let host = self.host.lock().unwrap();
+            (host.power, host.cooling, host.wear)
+        };
+        let full = self.last_full(wear);
         match off / 4 {
             6 => (2732.0 + cooling.celsius * 10.0) as u64,
             7 => cooling.fan_rpm.into(),
-            index => register(power, index, self.1).into(),
+            8 => wear.map_or(UNKNOWN, |w| w.cycles).into(),
+            9 => full.into(),
+            index => register(power, index, full).into(),
         }
     }
 
@@ -189,6 +258,27 @@ mod tests {
         assert_eq!(parse(plugged), Some(Power { on_ac: true, present: true, percent: 98, charging: true }));
         assert_eq!(parse("Now drawing from 'AC Power'\n").map(|p| p.present), Some(false));
         assert_eq!(parse("something else"), None);
+    }
+
+    #[test]
+    fn reads_the_wear() {
+        let report = "  |   \"CycleCount\" = 497\n      \"NominalChargeCapacity\" = 7357\n      \"DesignCapacity\" = 8579\n      \"BatteryData\" = {\"DesignCapacity\"=1}\n";
+        assert_eq!(parse_wear(report), Some(Wear { cycles: 497, health: 857 }));
+        let new = report.replace("7357", "9000");
+        assert_eq!(parse_wear(&new).map(|w| w.health), Some(1000));
+        assert_eq!(parse_wear("no battery"), None);
+    }
+
+    #[test]
+    fn a_worn_battery_holds_its_share_of_the_design() {
+        let host = Host { power: Power::default(), cooling: Cooling::default(), wear: None };
+        let plain = Battery { host: Arc::new(Mutex::new(host)), full: 55290, design: None };
+        let wear = Some(Wear { cycles: 3, health: 800 });
+        assert_eq!(plain.last_full(wear), 55290);
+        let mut worn = plain.with_wear(57000);
+        assert_eq!((worn.last_full(wear), worn.last_full(None)), (45600, 55290));
+        worn.host.lock().unwrap().wear = wear;
+        assert_eq!([8, 9, 2].map(|i| worn.read(i * 4, 4)), [3, 45600, 45600]);
     }
 
     #[test]
