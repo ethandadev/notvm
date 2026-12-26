@@ -2,6 +2,7 @@
 //! it runs in: `notvm ps`, `notvm ctl`, and the app. The socket is named for the disk, in a directory only this user
 //! can enter. A request is one line, and so is the answer.
 use notvm_devices::xhci::usb::{pad, PadState};
+use notvm_net::nat::{Lease, Reach};
 use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::ffi::OsStringExt;
@@ -176,8 +177,9 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 32] = [
+pub const VERBS: [&str; 33] = [
     "status",
+    "address",
     "ports",
     "helper",
     "mute",
@@ -452,6 +454,9 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
     if let Some(reply) = sound(line, notvm_core::sound::has_card()) {
         return writeln!(out, "{reply}");
     }
+    if line == "address" {
+        return writeln!(out, "{}", address_line(notvm_net::nat::reported()));
+    }
     let request = parse(line);
     match &request {
         // The app asks for the picture every other second while it shows it, which would push all else out of the log.
@@ -495,6 +500,20 @@ fn sound(line: &str, card: bool) -> Option<&'static str> {
         None if notvm_devices::hda::muted() => "muted yes",
         None => "muted no",
     })
+}
+
+/// The answer to `address`, from what [`notvm_net::nat::reported`] says: `address <ip> nat|bridged|machines`, then
+/// `joined=<seconds>` for the time from the start to the first DHCP answer, or `address none`. The app reads it.
+fn address_line(lease: Option<Option<Lease>>) -> String {
+    let Some(lease) = lease else { return "this machine has no network".into() };
+    let Some(Lease { address, reach, joined }) = lease else { return "address none".into() };
+    let reach = match reach {
+        Reach::Nat => "nat",
+        Reach::Bridged => "bridged",
+        Reach::Machines => "machines",
+    };
+    let joined = joined.map(|seconds| format!(" joined={seconds}")).unwrap_or_default();
+    format!("address {address} {reach}{joined}")
 }
 
 /// The answer to `ports`: the word, then each forward as `<port on the Mac>:<port in the guest>`, apart by spaces.
@@ -566,6 +585,7 @@ pub fn list() -> ! {
 
 pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|suspend
        notvm ctl <disk> ports                                (the ports forwarded to the guest, one to a line)
+       notvm ctl <disk> address                              (the guest's IPv4 address, from DHCP; in `status` too)
        notvm ctl <disk> helper                               (whether the helper script in the guest is running)
        notvm ctl <disk> mute [on|off]                        (silence on the Mac; the guest is not told)
        notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
@@ -630,7 +650,7 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
         }
         _ => words.join(" "),
     };
-    let known = matches!(line.as_str(), "status" | "ports" | "helper") || sound(&line, false).is_some();
+    let known = matches!(line.as_str(), "status" | "address" | "ports" | "helper") || sound(&line, false).is_some();
     let known = known || parse(&line).is_some();
     (known && !line.contains('\n') && (line.len() as u64) < LONGEST).then_some(line)
 }
@@ -654,13 +674,16 @@ pub fn command(args: &[String]) -> ! {
         }
         Ok(answer) => {
             println!("{answer}");
-            let done =
-                answer == "ok" || ["running ", "paused ", "helper ", "muted "].iter().any(|a| answer.starts_with(a));
-            // A machine with no sound card, or one started by an earlier notvm, has no such line.
+            let done = answer == "ok"
+                || ["running ", "paused ", "address ", "helper ", "muted "].iter().any(|a| answer.starts_with(a));
+            // A machine with no sound card or network, one whose guest has no address yet, or one started by an
+            // earlier notvm, has no such line.
             if request == "status" && done {
-                if let Ok(muted) = socket_of(Path::new(disk)).and_then(|socket| ask(&socket, "mute")) {
-                    if muted.starts_with("muted ") {
-                        println!("{muted}");
+                for (more, said) in [("address", "address "), ("mute", "muted ")] {
+                    if let Ok(line) = socket_of(Path::new(disk)).and_then(|socket| ask(&socket, more)) {
+                        if line.starts_with(said) && line != "address none" {
+                            println!("{line}");
+                        }
                     }
                 }
             }
@@ -696,6 +719,18 @@ mod tests {
         assert_eq!(read_ports("ports 70000:22"), None);
         assert_eq!(line_for(&["ports".to_string()]).as_deref(), Some("ports"));
         assert_eq!(line_for(&["ports".to_string(), "x".to_string()]), None);
+    }
+
+    #[test]
+    fn the_address_is_said_in_one_line() {
+        let lease = Lease { address: [10, 0, 2, 15].into(), reach: Reach::Nat, joined: Some(12) };
+        assert_eq!(address_line(None), "this machine has no network");
+        assert_eq!(address_line(Some(None)), "address none");
+        assert_eq!(address_line(Some(Some(lease))), "address 10.0.2.15 nat joined=12");
+        let lease = Lease { address: [192, 168, 1, 40].into(), reach: Reach::Bridged, joined: None };
+        assert_eq!(address_line(Some(Some(lease))), "address 192.168.1.40 bridged");
+        assert_eq!(line_for(&["address".to_string()]).as_deref(), Some("address"));
+        assert_eq!(line_for(&["address".to_string(), "x".to_string()]), None);
     }
 
     #[test]

@@ -730,6 +730,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(nat) = &network {
         let asked = Arc::downgrade(&machine);
         nat.paused_when(move || asked.upgrade().is_some_and(|machine| machine.paused()));
+        nat.report(saved.is_some());
     }
     if let Some(at) = &args.gdb {
         let debugger = Arc::new(notvm_core::debug::Debugger::new(args.cpus as usize, ram.clone(), args.gdb_wait));
