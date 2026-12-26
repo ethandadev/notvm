@@ -230,9 +230,11 @@ impl Engine {
         if count > MAX_BACKING_ENTRIES || req.len() < 56 + count as usize * 16 {
             return Err(ERR_PARAMETER);
         }
-        if memory == IN_GUEST {
-            self.may_back(id, count as usize)?;
+        // Host memory has no pieces of the guest's: the list would be kept and never counted.
+        if memory == ON_HOST && count != 0 {
+            return Err(ERR_PARAMETER);
         }
+        self.may_back(id, count as usize)?;
         let mut iov = Vec::with_capacity(count as usize);
         for i in 0..count as usize {
             let (addr, len) = (le64(req, 56 + i * 16), le32(req, 64 + i * 16) as usize);
