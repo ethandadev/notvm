@@ -351,6 +351,7 @@ struct MachineCommands: Commands {
             .keyboardShortcut("v", modifiers: [.command, .shift])
             .disabled(!running || !controls || paused)
         ScreenSizeMenu(library: library)
+        if let selected { MuteButton(library: library, machine: selected.id) }
         Button("Send Files…") {
             if let selected {
                 openWindow(id: "main")

@@ -64,6 +64,7 @@ struct MachineToolsItems: View {
         // Not the Mac's Command symbol: this is a PC's chord.
         Button("Send Control-Alt-Delete", systemImage: "keyboard") { library.sendControlAltDelete(machine.id) }
             .disabled(paused)
+        MuteButton(library: library, machine: machine.id)
         Button(floating ? "Close Small Window" : "Float Small Window", systemImage: floating ? "pip.exit" : "pip.enter") {
             library.toggleFloating(machine.id)
         }
