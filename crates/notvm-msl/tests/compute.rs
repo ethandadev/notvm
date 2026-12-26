@@ -521,3 +521,27 @@ fn precise_operations_stay_apart() {
     );
     assert_eq!(as_floats(&out[0]), [0.0]);
 }
+
+#[test]
+fn functions_of_single_numbers() {
+    let Some(device) = common::device() else { return };
+    let (a, b, c) = (0.6f32, -1.0f32, 2.0f32);
+    let out = run(
+        &device,
+        include_bytes!("shaders/scalars.spv"),
+        &Run { data: vec![storage(0, vec![0; 24]), storage(1, floats(&[a, b, c]))], ..Run::default() },
+    );
+    let refract = |i: f32, n: f32, eta: f32| {
+        let d = n * i;
+        let k = 1.0 - eta * eta * (1.0 - d * d);
+        if k < 0.0 {
+            0.0
+        } else {
+            eta * i - (eta * d + k.sqrt()) * n
+        }
+    };
+    let want = [a, -a, refract(a, b, 1.0), refract(a, b, 0.5), refract(0.0, b, 2.0), a + (a - b).abs() - 1.0];
+    for (got, want) in as_floats(&out[0]).iter().zip(want) {
+        assert!((got - want).abs() < 1e-5, "{got} {want}");
+    }
+}

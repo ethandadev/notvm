@@ -19,6 +19,11 @@ pub(crate) fn source(name: &str) -> &'static str {
             "    return select(r, r + b, (r != T(0)) && ((r < T(0)) != (b < T(0))));\n}\n",
         ),
         "nv_fmod" => "template <typename T> static T nv_fmod(T a, T b) { return a - b * floor(a / b); }\n",
+        "nv_refract" => concat!(
+            "static float nv_refract(float i, float n, float eta) {\n",
+            "    float d = n * i;\n    float k = 1.0f - eta * eta * (1.0f - d * d);\n",
+            "    return k < 0.0f ? 0.0f : eta * i - (eta * d + sqrt(k)) * n;\n}\n",
+        ),
         "nv_insert" => concat!(
             "template <typename T> static T nv_insert(T base, T insert, uint offset, uint count) {\n",
             "    uint o = min(offset, 32u);\n    return insert_bits(base, insert, o, min(count, 32u - o));\n}\n",
