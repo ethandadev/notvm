@@ -259,3 +259,16 @@ private func lengthen(_ path: String, to length: UInt64) throws {
     let library = try startable(keep)
     #expect(!(try toldAtStart(library, machine)).contains("disk_bytes"))
 }
+
+/// What `notvm snapshot` does to a raw disk on a restore: the file is as long as the one that was kept.
+@MainActor @Test func aRestoreLeavesNoLongerADiskMadeHereThanTheFile() async throws {
+    let keep = try Keep("size-restore")
+    let machine = try made(keep, 64)
+    keep.library.grow(machine, toGigabytes: 128)
+    let tool = try keep.file("restore", "#!/bin/sh\n[ \"$3\" = restore ] && truncate -s 64g \"$2\"\nexit 0\n")
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+    keep.library.binaryOverride = tool
+    #expect(await keep.library.snapshot("restore", "mine", of: try #require(keep.listed(machine))))
+    #expect(keep.listed(machine)?.diskGrown == nil)
+    #expect(keep.listed(machine)?.diskBytes == 64 << 30)
+}

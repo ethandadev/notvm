@@ -976,6 +976,7 @@ final class Library {
             scheduledFailures[machine.id] = nil
         }
         if done != nil, verb == "delete" { SnapshotPictures.remove(disk: machine.disk, name: name) }
+        if done != nil, verb == "restore" { lowerGrownSize(of: machine) }
         await loadSnapshots(machine)
         activity[machine.id] = nil
         return done != nil
