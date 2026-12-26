@@ -6,6 +6,7 @@
 mod modrm;
 mod one;
 mod two;
+pub mod x87;
 
 use crate::insn::{Insn, MemRef, Op, Operand};
 use crate::state::{Mode, CS, DS, ES, FS, GS, SS};

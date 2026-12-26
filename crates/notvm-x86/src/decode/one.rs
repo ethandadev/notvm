@@ -349,10 +349,7 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
         // SALC, undocumented.
         0xd6 if !long => d.out.op = Op::Other,
         0xd7 => d.out.op = Op::Xlat,
-        0xd8..=0xdf => {
-            d.modrm()?;
-            d.out.op = Op::X87;
-        }
+        0xd8..=0xdf => super::x87::decode(d, opcode)?,
         0xe0..=0xe3 => {
             let op = [Op::Loopne, Op::Loope, Op::Loop, Op::Jcxz][usize::from(opcode & 3)];
             d.relative(op, 1)?;
