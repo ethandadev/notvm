@@ -152,6 +152,8 @@ pub enum Request {
     Screenshot {
         path: PathBuf,
         width: Option<u32>,
+        /// Which monitor, from 0.
+        monitor: u32,
     },
 }
 
@@ -292,15 +294,23 @@ pub fn parse(line: &str) -> Option<Request> {
             let part = |n: &str| n.parse::<i32>().ok().filter(|n| n.unsigned_abs() <= MOST_PUSH);
             Request::Push { dx: part(dx)?, dy: part(dy)? }
         }
-        // `screenshot <width, or 0 for the full size> <path>`: the path comes last, as it may hold spaces.
+        // `screenshot [monitor=<n>] <width, or 0 for the full size> <path>`: the path comes last, as it may hold
+        // spaces. The first monitor's goes unnamed, as an engine from before expects.
         "screenshot" => {
+            let (monitor, rest) = match rest.strip_prefix("monitor=") {
+                Some(rest) => {
+                    let (number, rest) = rest.split_once(' ')?;
+                    (number.parse::<u32>().ok()?, rest)
+                }
+                None => (0, rest),
+            };
             let (width, path) = rest.split_once(' ')?;
             let width = Some(width.parse::<u32>().ok()?).filter(|&w| w != 0);
             let path = PathBuf::from(path);
             if !path.is_absolute() {
                 return None;
             }
-            Request::Screenshot { path, width }
+            Request::Screenshot { path, width, monitor }
         }
         _ => return None,
     })
@@ -616,7 +626,7 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
        notvm ctl <disk> touch scroll <up|down|left|right> [<mm>] | pinch <in|out> | swipe <way> [<fingers>]
                             | tap [<fingers>] | click [<fingers>] | move <dx> <dy>   (needs --pointer touchpad)
        notvm ctl <disk> finger match|nomatch                 (the guest's fingerprint reader; needs --fingerprint)
-       notvm ctl <disk> screenshot <file.png> [<widest>]
+       notvm ctl <disk> screenshot <file.png> [<widest>] [--monitor <n>]   (0 is the first, see --monitors)
        notvm ctl <disk> record <file.mp4> [<seconds>] [--sound] | record stop
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
@@ -627,11 +637,19 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
 pub(crate) fn line_for(words: &[String]) -> Option<String> {
     let line = match words {
         [verb, text @ ..] if verb == "type" && !text.is_empty() => format!("type {}", escape(&text.join(" "))),
-        [verb, file, rest @ ..] if verb == "screenshot" && rest.len() <= 1 => {
+        [verb, file, rest @ ..] if verb == "screenshot" => {
+            let (width, monitor) = match rest {
+                [rest @ .., flag, number] if flag == "--monitor" => (rest, number.parse::<u32>().ok()?),
+                rest => (rest, 0),
+            };
+            if width.len() > 1 {
+                return None;
+            }
             // The machine may have been started somewhere else, so the path is made whole here.
             let file = std::path::absolute(file).ok()?;
-            let width = rest.first().map_or("0", |w| w.as_str());
-            format!("screenshot {width} {}", file.display())
+            let width = width.first().map_or("0", |w| w.as_str());
+            let monitor = if monitor == 0 { String::new() } else { format!("monitor={monitor} ") };
+            format!("screenshot {monitor}{width} {}", file.display())
         }
         [verb, rest @ ..] if verb == "record" && rest.iter().any(|w| w == "--sound") => {
             let rest: Vec<String> = rest.iter().filter(|w| *w != "--sound").cloned().collect();
@@ -863,8 +881,13 @@ mod tests {
         assert_eq!(line_for(&words).as_deref(), Some("log debug"));
         assert_eq!(
             parse("screenshot 400 /tmp/a b.png"),
-            Some(Request::Screenshot { path: "/tmp/a b.png".into(), width: Some(400) })
+            Some(Request::Screenshot { path: "/tmp/a b.png".into(), width: Some(400), monitor: 0 })
         );
+        let words = ["screenshot", "/tmp/a.png", "400", "--monitor", "1"].map(String::from);
+        assert_eq!(line_for(&words).as_deref(), Some("screenshot monitor=1 400 /tmp/a.png"));
+        let second = Some(Request::Screenshot { path: "/tmp/a.png".into(), width: Some(400), monitor: 1 });
+        assert_eq!(parse("screenshot monitor=1 400 /tmp/a.png"), second);
+        assert_eq!(parse("screenshot monitor=x 0 /tmp/a.png"), None);
         for wrong in [
             "",
             "format the disk",
