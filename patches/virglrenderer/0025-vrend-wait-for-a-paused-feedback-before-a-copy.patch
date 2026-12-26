@@ -1,0 +1,42 @@
+vrend: wait for a paused feedback before copying what it wrote
+
+vrend leaves a guest's transform feedback paused after each draw. Apple's OpenGL copies a buffer such a feedback
+writes without waiting for the draw, so the guest got what was in it before. Mapping the buffer for reading waits.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -10556,7 +10556,20 @@
+    }
+ }
+ 
+-static void vrend_resource_buffer_copy(UNUSED struct vrend_context *ctx,
++static bool vrend_paused_streamout_writes(struct vrend_sub_context *sub_ctx, struct vrend_resource *res)
++{
++   list_for_each_entry(struct vrend_streamout_object, obj, &sub_ctx->streamout_list, head) {
++      if (obj->xfb_state != XFB_STATE_PAUSED)
++         continue;
++      for (unsigned i = 0; i < obj->num_targets; i++) {
++         if (obj->so_targets[i] && obj->so_targets[i]->buffer == res)
++            return true;
++      }
++   }
++   return false;
++}
++
++static void vrend_resource_buffer_copy(struct vrend_context *ctx,
+                                        struct vrend_resource *src_res,
+                                        struct vrend_resource *dst_res,
+                                        uint32_t dstx, uint32_t srcx,
+@@ -10564,6 +10577,12 @@
+ {
+    glBindBuffer(GL_COPY_READ_BUFFER, src_res->gl_id);
+    glBindBuffer(GL_COPY_WRITE_BUFFER, dst_res->gl_id);
++
++   /* Apple's OpenGL does not wait for a paused feedback before it copies what
++    * the feedback wrote; it does before it maps it */
++   if (vrend_paused_streamout_writes(ctx->sub, src_res) &&
++       glMapBufferRange(GL_COPY_READ_BUFFER, srcx, width, GL_MAP_READ_BIT))
++      glUnmapBuffer(GL_COPY_READ_BUFFER);
+ 
+    glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, srcx, dstx, width);
+    glBindBuffer(GL_COPY_READ_BUFFER, 0);
