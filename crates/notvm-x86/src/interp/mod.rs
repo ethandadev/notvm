@@ -130,31 +130,23 @@ fn fetch(cpu: &mut Cpu, mem: &mut dyn Memory, mode: Mode) -> Result<Insn, Fault>
 
 impl Step<'_> {
     fn execute(&mut self) -> Done {
-        if let Some(done) = self.data() {
-            return done;
-        }
-        if let Some(done) = self.integer() {
-            return done;
-        }
-        if let Some(done) = self.flow() {
-            return done;
-        }
-        if let Some(done) = self.string() {
-            return done;
-        }
-        if let Some(done) = self.x87() {
-            return done;
-        }
-        if let Some(done) = self.system() {
-            return done;
-        }
-        if let Some(done) = self.bcd() {
-            return done;
-        }
-        if let Some(done) = self.vector() {
-            return done;
-        }
-        Err(Stop::Unsupported(self.insn.op))
+        use Op::*;
+        // Each family is asked only about its own, and says `None` for what it does not have.
+        let done = match self.insn.op {
+            Mov | Movnti | Movzx | Movsx | Movsxd | Lea | Xchg | Cmovcc | Setcc | Bswap | Xlat | Cbw | Cwd | Lahf
+            | Sahf | Clc | Stc | Cmc | Cld | Std | Cli | Sti | Nop | Pause => self.data(),
+            Add | Or | Adc | Sbb | And | Sub | Xor | Cmp | Test | Inc | Dec | Neg | Not | Rol | Ror | Rcl | Rcr
+            | Shl | Shr | Sar | Shld | Shrd | Mul | Imul | Div | Idiv | Bt | Bts | Btr | Btc | Bsf | Tzcnt | Bsr
+            | Lzcnt | Popcnt | Xadd | Cmpxchg | Cmpxchg8b => self.integer(),
+            Jmp | Jcc | Jcxz | Loop | Loope | Loopne | Call | Ret | Push | Pop | Pushf | Popf | Pusha | Popa
+            | Enter | Leave | Hlt | In | Out => self.flow(),
+            Movs | Cmps | Stos | Lods | Scas | Ins | Outs => self.string(),
+            X87 | Fwait => self.x87(),
+            Daa | Das | Aaa | Aas | Aam | Aad => self.bcd(),
+            Simd => self.vector(),
+            _ => self.system(),
+        };
+        done.unwrap_or(Err(Stop::Unsupported(self.insn.op)))
     }
 
     pub fn flag(&self, f: u64) -> bool {
