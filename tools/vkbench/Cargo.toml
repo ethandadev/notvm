@@ -1,0 +1,13 @@
+[package]
+name = "vkbench"
+description = "Draws the same frames on any Vulkan driver, and compares times and pictures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+libc.workspace = true
+# Only its types and function tables: the loader is opened with `dlopen`.
+ash = { version = "0.38", default-features = false, features = ["std"] }
