@@ -109,6 +109,7 @@ private func bytes(_ base64: String) -> Data { Data(base64Encoded: base64, optio
     let file = bytes(openbsdList)
     let list = try #require(Signatures.signifyMessage(file, key: Signatures.openbsd80))
     #expect(Installer.checksum(of: "miniroot80.img", in: list) != nil)
+    #expect(Installer.checksum(of: "INSTALL.arm64", in: list) != nil)
     #expect(Signatures.signifyMessage(file + Data("x".utf8), key: Signatures.openbsd80) == nil)
     #expect(Signatures.signifyMessage(Data(list.utf8), key: Signatures.openbsd80) == nil)
 }

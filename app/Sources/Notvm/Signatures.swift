@@ -15,8 +15,9 @@ enum Signatures {
         case detached(suffix: String, key: Key)
         /// Around the list, in the same file.
         case clearsigned(Key)
-        /// signify's way: in the file of this name in the same folder, which holds the list too.
-        case signify(file: String, key: String)
+        /// signify's way: in the file of this name in the same folder, which holds the list too. One key may sign the
+        /// lists of several folders, so the list must also name `holding`, which only this folder's does.
+        case signify(file: String, key: String, holding: String)
     }
 
     /// An OpenPGP primary key, as the body of its public key packet, in base64. Its fingerprint is computed from that,
@@ -43,7 +44,7 @@ enum Signatures {
         case "cdimage.ubuntu.com": return .detached(suffix: ".gpg", key: ubuntu)
         case "dl.fedoraproject.org" where path.contains("/releases/45/"): return .clearsigned(fedora45)
         case "release.archboot.com": return .detached(suffix: ".sig", key: archboot)
-        case "cdn.openbsd.org" where path.contains("/8.0/"): return .signify(file: "SHA256.sig", key: openbsd80)
+        case "cdn.openbsd.org" where path.contains("/8.0/"): return .signify(file: "SHA256.sig", key: openbsd80, holding: "INSTALL.arm64")
         default: return nil
         }
     }

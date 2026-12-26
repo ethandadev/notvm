@@ -402,9 +402,10 @@ final class Downloads {
                 ? String(decoding: signed, as: UTF8.self) : nil
         case .clearsigned(let key):
             list = Signatures.clearsigned(try await text(url), key: key)
-        case .signify(let file, let key):
+        case .signify(let file, let key, let holding):
             let folder = url.deletingLastPathComponent()
-            list = Signatures.signifyMessage(try await data(folder.appendingPathComponent(file)), key: key)
+            let signed = Signatures.signifyMessage(try await data(folder.appendingPathComponent(file)), key: key)
+            list = signed.flatMap { Installer.checksum(of: holding, in: $0) == nil ? nil : $0 }
         }
         guard let list else { throw Failure.unsigned(installer.shortName) }
         return list

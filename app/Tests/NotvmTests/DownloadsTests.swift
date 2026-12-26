@@ -717,7 +717,10 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     let distributor = Curve25519.Signing.PrivateKey()
     let number = Data("Ed".utf8) + Data(repeating: 1, count: 8)
     let key = (number + distributor.publicKey.rawRepresentation).base64EncodedString()
-    for (signer, taken) in [(distributor, true), (Curve25519.Signing.PrivateKey(), false)] {
+    let other = Curve25519.Signing.PrivateKey()
+    // Signed right, by another key, and signed right but not the list of this folder.
+    for (signer, holding, taken) in [(distributor, "test-1.10.iso", true), (other, "test-1.10.iso", false),
+                                     (distributor, "INSTALL.arm64", false)] {
         var files = try distribution()
         let list = try #require(files["/iso/SHA256SUMS"])
         let signature = (number + (try signer.signature(for: list))).base64EncodedString()
@@ -728,7 +731,7 @@ private func blake2bInstaller(at folder: URL) -> Installer {
         defer { try? FileManager.default.removeItem(at: dir) }
         let library = library(dir)
         library.downloads.trusts = { _ in true }
-        library.downloads.signedBy = { _ in .signify(file: "SHA256SUMS.sig", key: key) }
+        library.downloads.signedBy = { _ in .signify(file: "SHA256SUMS.sig", key: key, holding: holding) }
         let test = installer(at: folder)
         library.downloads.find(test, into: library)
         try await settle(library.downloads)
