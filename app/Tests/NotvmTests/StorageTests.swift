@@ -70,6 +70,24 @@ private func image(on backing: String) -> Data {
     #expect(try kept(keep, "oldest.img") == .under)
 }
 
+@MainActor @Test func aDiskWhoseSnapshotIsNeededStays() throws {
+    let keep = try keepWithList("snapshot chain")
+    try keep.file("base.img", in: keep.disks)
+    try keep.file("held.img", in: keep.disks)
+    for name in ["base.img", "held.img"] {
+        try FileManager.default.createDirectory(
+            at: keep.disks.appendingPathComponent(name + ".snapshots"), withIntermediateDirectories: true)
+    }
+    try keep.file("Clean", in: keep.disks.appendingPathComponent("base.img.snapshots"))
+    let own = try keep.file("Clean", in: keep.disks.appendingPathComponent("held.img.snapshots"))
+    let top = keep.disks.appendingPathComponent("top.ndisk")
+    try image(on: "base.img.snapshots/Clean").write(to: top)
+    try keep.add(Machine(name: "Top", system: .linux, disk: top.path))
+    try keep.add(Machine(name: "Own", system: .linux, disk: own.path))
+    #expect(try kept(keep, "base.img") == .under)
+    #expect(try kept(keep, "held.img") == .used("Own"))
+}
+
 @MainActor @Test func nothingBeingCopiedOrJustWrittenIsOffered() throws {
     let keep = try keepWithList("copying")
     let copy = try keep.file("coming.img", in: keep.disks)

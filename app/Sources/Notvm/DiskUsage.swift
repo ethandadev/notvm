@@ -254,12 +254,18 @@ struct StorageSurvey: Sendable, Equatable {
                 if under.contains(file) { return .under }
             }
             let name = "/" + (path as NSString).lastPathComponent
-            if let claimed = words.first(where: { $0.0.contains(name + "\"") || $0.0.contains(name + " ") }) {
+            let ends = [name + "\"", name + " ", name + ".snapshots/"]
+            if let claimed = words.first(where: { word in ends.contains { word.0.contains($0) } }) {
                 return claimed.1
             }
             // With all that is beside it, any of which may be being written.
             for file in [path] + beside.map({ path + $0 }) {
                 for part in tree(file) {
+                    // A snapshot goes with its disk, and may itself be a machine's disk or be underneath one.
+                    if let inside = File(part) {
+                        if let why = used[inside] { return why }
+                        if under.contains(inside) { return .under }
+                    }
                     if locked(part) { return .inUse }
                     var there = stat()
                     guard lstat(part, &there) == 0 else { continue }
