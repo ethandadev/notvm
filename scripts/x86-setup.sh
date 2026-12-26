@@ -92,6 +92,14 @@ box64_candidate() {
   apt-cache policy box64 2>/dev/null | sed -n 's/^ *Candidate: *//p' | head -1
 }
 
+# An extracted root file system, where FEX keeps them (the older place first).
+have_rootfs() {
+  for dir in "$HOME"/.fex-emu/RootFS/*/usr "${XDG_DATA_HOME:-$HOME/.local/share}"/fex-emu/RootFS/*/usr; do
+    [ -d "$dir" ] && return 0
+  done
+  return 1
+}
+
 binfmt_mounted() { [ -e /proc/sys/fs/binfmt_misc/status ]; }
 
 reload_binfmt() {
@@ -136,7 +144,7 @@ plan() {
     say "       removes nothing for it: with qemu-user-static, which it conflicts with, this stops"
     say "would: register FEX with binfmt_misc (fex-emu-binfmt64's binfmt.d file, by systemd-binfmt)"
     if [ -n "$ROOTFS" ]; then
-      say "would: fetch an x86_64 root file system with FEXRootFSFetcher, as $(id -un), into ~/.fex-emu (about 1 GB;"
+      say "would: fetch an x86_64 root file system with FEXRootFSFetcher, as $(id -un), into ~/.local/share/fex-emu (about 500 MB to fetch;"
       say "       FEX checks the image against the hash in its own list)"
     else
       say "no x86_64 root file system (add --rootfs): only static x86_64 programs, or ones whose libraries you provide, run"
@@ -175,8 +183,11 @@ apply_fex() {
   reload_binfmt
   if [ -n "$ROOTFS" ]; then
     command -v FEXRootFSFetcher >/dev/null 2>&1 || die "no FEXRootFSFetcher after installing $(fex_package)"
-    # -y: take the default image for this distribution; -x: extract it rather than keep the SquashFS file.
-    FEXRootFSFetcher -y -x
+    # -y: take the default image for this distribution; -x: extract it rather than keep the SquashFS file. The package
+    # brings zenity, and with it installed the fetcher opens a window, over ssh too, and exits 0 having fetched
+    # nothing: hence --force-ui=tty, and the look for what it fetched.
+    FEXRootFSFetcher -y -x --force-ui=tty
+    have_rootfs || die "FEXRootFSFetcher fetched no root file system (its messages are above)"
   fi
 }
 
@@ -187,6 +198,9 @@ check() {
   trap 'rm -rf "$dir"' EXIT
   printf '%s' "$HELLO_X86" | base64 -d >"$dir/hello-x86_64"
   chmod +x "$dir/hello-x86_64"
+  if [ -n "$(handler box64)" ] && [ -n "$(handler FEX-x86_64)" ]; then
+    say "note: box64 and FEX are both registered; the kernel runs an x86_64 program with the one registered last"
+  fi
   say "binfmt_misc: $h ($(sed -n 's/^interpreter //p' "/proc/sys/fs/binfmt_misc/$h"))"
   out=$("$dir/hello-x86_64" 2>&1) || die "the x86_64 test program failed: $out"
   case $out in
@@ -204,7 +218,7 @@ remove() {
     $SUDO rm -f "$FEX_SOURCES" "$FEX_KEYRING"
     $APT update
     $APT autoremove
-    say "left alone: ~/.fex-emu (FEX's settings and any root file system); delete it by hand if you want the room back"
+    say "left alone: ~/.fex-emu and ~/.local/share/fex-emu (FEX's settings and any root file system); delete them by hand if you want the room back"
   fi
   reload_binfmt
 }

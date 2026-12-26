@@ -313,6 +313,11 @@ mod tests {
     }
 
     #[test]
+    fn the_root_file_system_is_fetched_without_a_window_and_looked_for() {
+        assert!(X86_SCRIPT.contains("FEXRootFSFetcher -y -x --force-ui=tty\n    have_rootfs || die"));
+    }
+
+    #[test]
     fn the_built_in_script_knows_the_modes_and_engines() {
         for word in ["plan)", "apply)", "check)", "remove)", "box64", "fex", "FEX_PPA_FINGERPRINT="] {
             assert!(X86_SCRIPT.contains(word), "{word}");
