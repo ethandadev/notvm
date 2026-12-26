@@ -56,6 +56,9 @@ pub struct Framebuffer {
     resized: Mutex<Option<ResizeListener>>,
     /// The same, to be told how often that screen refreshes.
     refreshes: Mutex<Option<RateListener>>,
+    /// The monitors beside this one, on the first monitor's framebuffer. The linear framebuffer of firmware and
+    /// early boot is the first's alone: the others are black until the guest's driver shows something on them.
+    others: Mutex<Vec<Arc<Framebuffer>>>,
     pub mem: GuestRam,
     pub width: u32,
     pub height: u32,
@@ -70,10 +73,23 @@ impl Framebuffer {
             listener: Mutex::default(),
             resized: Mutex::default(),
             refreshes: Mutex::default(),
+            others: Mutex::default(),
             mem: GuestRam::new(FB_BASE, size),
             width,
             height,
         }
+    }
+
+    /// One more monitor beside this one and those there are, of this one's size. For before the adapter is made.
+    pub fn add_monitor(&self) -> Arc<Framebuffer> {
+        let monitor = Arc::new(Framebuffer::new(self.width, self.height));
+        self.others.lock().unwrap().push(monitor.clone());
+        monitor
+    }
+
+    /// The monitors beside this one, in order: the second, the third and so on.
+    pub fn other_monitors(&self) -> Vec<Arc<Framebuffer>> {
+        self.others.lock().unwrap().clone()
     }
 
     /// Bytes per row.
@@ -455,6 +471,20 @@ mod tests {
         fb.set_screen_rate(0);
         fb.set_screen_rate(120_000);
         assert_eq!(*told.lock().unwrap(), [120_000]);
+    }
+
+    #[test]
+    fn a_monitor_beside_the_first_starts_black_and_has_a_picture_of_its_own() {
+        let first = Framebuffer::new(2, 1);
+        first.mem.write(FB_BASE, &[1, 0, 0, 0]);
+        let second = first.add_monitor();
+        assert_eq!(first.other_monitors().len(), 1);
+        let mut out = Vec::new();
+        assert_eq!(second.read_pixels(&mut out), (2, 1));
+        assert_eq!(out, [0, 0]);
+        second.write_scanout(0, 0, 2, &[7, 8]);
+        first.read_pixels(&mut out);
+        assert_eq!(out, [1, 0]);
     }
 
     #[test]
