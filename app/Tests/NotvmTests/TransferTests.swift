@@ -58,7 +58,6 @@ private final class TwoMacs {
         try bytes.write(to: file)
         try Data("nvram".utf8).write(to: URL(fileURLWithPath: file.path + ".nvram"))
         var machine = Machine(name: "Debian", system: .linux, disk: file.path)
-        machine.share = "/Users/somebody/private"
         try from.add(machine)
         self.machine = machine
     }
@@ -133,11 +132,14 @@ private final class TwoMacs {
 @MainActor @Suite(.serialized) struct TransferTests {
     @Test func aMachineGoesAndTheOriginalStaysMarkedUntilItHasStarted() async throws {
         let macs = try TwoMacs("goes")
+        // A folder of this Mac's, which stays behind.
+        macs.from.library.machines[0].share = "/Users/somebody/private"
         let outcome = try await macs.send(start: false)
         #expect(outcome.sender == nil)
         let copy = try #require(try macs.copy())
         #expect(copy.id != macs.machine.id && copy.share == nil && copy.name == "Debian")
-        #expect(macs.originalIsWhole)
+        #expect(macs.from.library.machines[0].share == "/Users/somebody/private")
+        #expect(try Data(contentsOf: URL(fileURLWithPath: macs.machine.disk)) == macs.disk)
         #expect(macs.from.library.sentMark(of: macs.machine.id)?.started == false)
         #expect(macs.to.library.unfinishedTransfers.isEmpty)
         // Sent again once it has been started there: nothing goes again, and the mark says so.
@@ -265,6 +267,12 @@ private final class TwoMacs {
         #expect(stat(macs.machine.disk, &here) == 0 && stat(copy.disk, &there) == 0)
         #expect(here.st_mtimespec.tv_sec == there.st_mtimespec.tv_sec)
         #expect(here.st_mtimespec.tv_nsec == there.st_mtimespec.tv_nsec)
+        // With a shared folder, which stays behind, the hardware over there is another and the state is no use.
+        macs.discardCopy()
+        macs.from.library.machines[0].share = "/tmp"
+        _ = try await macs.send(shutDown: false, start: false, asked: { asked += 1 })
+        let none = try macs.copy()
+        #expect(asked == 3 && none == nil)
     }
 
     /// A receiver that does not know the code and says whatever it likes gets nothing of the machine.
