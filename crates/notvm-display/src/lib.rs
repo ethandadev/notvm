@@ -28,6 +28,7 @@ pub use text::{chord, key_events, keystrokes, Layout, Stroke, Typing};
 use desktop::Desktop;
 use immersive::{Fit, Immersive};
 use input::{guest_position, on_picture, Action, Translator};
+use lid::{Lid, Move};
 use notvm_core::fb::Framebuffer;
 use objc2::{class, msg_send};
 use place::{Keeper, Kept, Monitor, Place};
@@ -63,6 +64,18 @@ const STAY: Duration = Duration::from_secs(1);
 /// What can be asked of the window from another thread, through [`Looks::remote`].
 pub const IMMERSIVE_ON: u8 = 1;
 pub const IMMERSIVE_OFF: u8 = 2;
+const LID_CLOSE: u8 = 3;
+
+/// Have the windows that `remote` belongs to close like a laptop's lid, and say how long that takes: nothing with
+/// Reduce Motion, when nothing moves.
+pub fn close_lid(remote: &AtomicU8) -> Duration {
+    if lid::reduce_motion() {
+        return Duration::ZERO;
+    }
+    remote.store(LID_CLOSE, Ordering::SeqCst);
+    // The window looks at `remote` at least this often.
+    IDLE + lid::Move::Close.lasts()
+}
 
 struct App<I> {
     input: Translator<I>,
@@ -96,6 +109,10 @@ struct App<I> {
     hint_until: Option<(Instant, usize)>,
     looked: Instant,
     ticked: Instant,
+    /// The movement of the lid under way, and when it began.
+    lid: Option<(Move, Instant)>,
+    /// The machine is one that is resumed, so its windows open as a lid does.
+    opening: bool,
     /// A window of several has lost the keyboard, which another of them may be about to get.
     blurred: bool,
     /// The keyboard has gone from one window to another with keys held, which may come up unseen.
@@ -338,6 +355,23 @@ impl<I: Input> App<I> {
         self.screens[0].fb.resize(fit.width, fit.height);
     }
 
+    /// Show the lid where it has got to, and say when to look again.
+    fn swing(&mut self, now: Instant) -> Option<Instant> {
+        let (movement, began) = self.lid?;
+        let mut since = now.saturating_duration_since(began);
+        // A lid that has closed stays closed: the machine is about to end.
+        let held = movement == Move::Close && since >= movement.lasts();
+        if held {
+            since = movement.lasts() - Duration::from_millis(1);
+        }
+        let lid = Lid::at(movement, since, false);
+        self.screens.iter().for_each(|screen| screen.pose(lid));
+        if lid.is_none() {
+            self.lid = None;
+        }
+        (lid.is_some() && !held).then(|| now + FRAME)
+    }
+
     /// The things to do as time passes.
     fn tend(&mut self, now: Instant) {
         // A long gap is the Mac having slept: whatever was held down then is not any more.
@@ -352,6 +386,7 @@ impl<I: Input> App<I> {
         match self.remote.swap(0, Ordering::SeqCst) {
             IMMERSIVE_ON => self.enter(),
             IMMERSIVE_OFF => self.leave(),
+            LID_CLOSE => self.lid = Some((Move::Close, now)),
             _ => {}
         }
         if self.enter_at.is_some_and(|at| now >= at) {
@@ -605,6 +640,11 @@ impl<I: Input> ApplicationHandler for App<I> {
         }
         self.screens.iter_mut().for_each(Screen::pace_to_screen);
         self.update_capture();
+        if std::mem::take(&mut self.opening) && !lid::reduce_motion() {
+            let now = Instant::now();
+            self.lid = Some((Move::Open, now));
+            self.swing(now);
+        }
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -716,7 +756,7 @@ impl<I: Input> ApplicationHandler for App<I> {
         }
         self.tend(now);
         // The loop sleeps until the earliest of the windows' turns, so that a still one costs no wake-ups.
-        let mut wake: Option<Instant> = None;
+        let mut wake: Option<Instant> = self.swing(now);
         let mut lit = false;
         for number in 0..self.screens.len() {
             let screen = &mut self.screens[number];
@@ -801,6 +841,8 @@ pub struct Looks {
     pub by_character: bool,
     /// Set to [`IMMERSIVE_ON`] or [`IMMERSIVE_OFF`] by whoever wants that.
     pub remote: Arc<AtomicU8>,
+    /// The machine is resumed rather than started: its windows open as a laptop's lid does.
+    pub resumed: bool,
 }
 
 /// Show `fb` in a window, and each monitor beside it in another, until the process exits, sending keyboard and mouse input to `input`. `on_close` is called
@@ -854,6 +896,8 @@ pub fn run(
         looked: now,
         ticked: now,
         blurred: false,
+        lid: None,
+        opening: looks.resumed,
         handed: false,
         title: looks.title,
         fullscreen: looks.fullscreen && !looks.immersive,

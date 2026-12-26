@@ -3,6 +3,7 @@
 //! frame lasts once the window filled a Retina display.
 
 use crate::immersive::{string, Point, Rect, Size};
+use crate::lid::Lid;
 use notvm_core::surface::Surface;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::AnyObject;
@@ -115,6 +116,11 @@ impl Layer {
         }
     }
 
+    /// Show what is in the window as a lid that far shut, its hinge along the window's lower edge, or upright again.
+    pub fn pose(&self, lid: Option<Lid>) {
+        pose(&self.back, &self.layer, lid);
+    }
+
     /// Write `text` over the lower middle of the window, or take what is there away.
     pub fn say(&self, text: Option<&str>, scale: f64) {
         // SAFETY: as above.
@@ -199,6 +205,29 @@ pub fn follow_pointer(window: &Window) {
     }
 }
 
+/// [`Layer::pose`] for the view's layer `back` and the picture's `layer`.
+fn pose(back: &AnyObject, layer: &AnyObject, lid: Option<Lid>) {
+    // SAFETY: live layers, and messages that match their methods.
+    unsafe {
+        let bounds: Rect = msg_send![back, bounds];
+        let anchor: Point = msg_send![back, anchorPoint];
+        let flipped: bool = msg_send![back, isGeometryFlipped];
+        let transform = lid.map_or(Transform::IDENTITY, |lid| {
+            // From the anchor, about which a layer transforms what is in it.
+            let centre = bounds.size.width * (0.5 - anchor.x);
+            let low = if flipped { 1.0 } else { 0.0 };
+            let hinge = bounds.size.height * (low - anchor.y);
+            Transform(lid.transform(centre, hinge, bounds.size.height, if flipped { -1.0 } else { 1.0 }))
+        });
+        let light = lid.map_or(1.0, Lid::brightness) as f32;
+        let _: () = msg_send![class!(CATransaction), begin];
+        let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+        let _: () = msg_send![back, setSublayerTransform: transform];
+        let _: () = msg_send![layer, setOpacity: light];
+        let _: () = msg_send![class!(CATransaction), commit];
+    }
+}
+
 /// `bounds` but for `top` points at its top. A layer counts from the bottom, unless its geometry is flipped, which
 /// AppKit does to the layer of a view that counts from the top, as winit's does.
 fn below(bounds: Rect, top: f64, flipped: bool) -> Rect {
@@ -209,6 +238,24 @@ fn below(bounds: Rect, top: f64, flipped: bool) -> Rect {
 
 fn surfaces(width: usize, height: usize) -> Option<Vec<Surface>> {
     (0..SURFACES).map(|_| Surface::new(width, height)).collect()
+}
+
+/// `CATransform3D`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Transform([f64; 16]);
+
+impl Transform {
+    #[rustfmt::skip]
+    const IDENTITY: Transform = Transform([
+        1.0, 0.0, 0.0, 0.0,  0.0, 1.0, 0.0, 0.0,  0.0, 0.0, 1.0, 0.0,  0.0, 0.0, 0.0, 1.0,
+    ]);
+}
+
+// SAFETY: sixteen doubles in a row, which is how the runtime encodes the structure.
+unsafe impl objc2::encode::Encode for Transform {
+    const ENCODING: objc2::encode::Encoding =
+        objc2::encode::Encoding::Struct("CATransform3D", &[const { objc2::encode::Encoding::Double }; 16]);
 }
 
 /// `CGColor`, for the type encoding of `setBackgroundColor:`.
@@ -226,6 +273,33 @@ unsafe impl objc2::encode::RefEncode for CGColor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    /// Against Core Animation itself, which also checks in a debug build that the messages' types are its own.
+    #[test]
+    fn a_shut_lid_is_set_on_the_layers_and_taken_off_again() {
+        use crate::lid::Move;
+        // SAFETY: new layers of our own, and messages that match their methods.
+        let (back, layer) = unsafe {
+            let back: Retained<AnyObject> = msg_send![class!(CALayer), new];
+            let bounds = Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 800.0, height: 600.0 } };
+            let _: () = msg_send![&*back, setFrame: bounds];
+            let layer: Retained<AnyObject> = msg_send![class!(CALayer), new];
+            (back, layer)
+        };
+        let seen = || {
+            // SAFETY: as above.
+            let (transform, opacity): (Transform, f32) =
+                unsafe { (msg_send![&*back, sublayerTransform], msg_send![&*layer, opacity]) };
+            (transform.0, opacity)
+        };
+        let lid = Lid::at(Move::Close, Duration::from_millis(200), false).unwrap();
+        pose(&back, &layer, Some(lid));
+        let (transform, opacity) = seen();
+        assert!(transform[7] != 0.0 && opacity < 1.0, "{transform:?} {opacity}");
+        pose(&back, &layer, None);
+        assert_eq!(seen(), (Transform::IDENTITY.0, 1.0));
+    }
 
     #[test]
     fn the_strip_left_black_is_the_top_one_either_way_up() {

@@ -802,6 +802,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         let waiting = if args.gdb_wait { "; the machine waits for it to start" } else { "" };
         eprintln!("notvm: a debugger can connect to {at}{waiting}\r");
     }
+    let resumed = saved.is_some();
     let how = match saved {
         // The counter says nothing about how long the Mac has been up: it starts at zero, as a machine's does.
         None => Boot::Fresh { entry: entry.0, x0: entry.1, counter_from_zero: true },
@@ -941,6 +942,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             swap_command: args.swap_command,
             by_character: args.keys_by_character,
             remote,
+            resumed,
         };
         let on_close = move || {
             // The first close presses the power button. A guest that does not answer is closed by a second close

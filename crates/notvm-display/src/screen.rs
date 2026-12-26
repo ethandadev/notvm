@@ -3,6 +3,7 @@
 use crate::desktop::takes_pointer;
 use crate::immersive::Fit;
 use crate::layer::Layer;
+use crate::lid::Lid;
 use crate::pace::{Pacer, Quiet};
 use crate::view::{self, Area, Zoom};
 use crate::vsync::Vsync;
@@ -135,6 +136,13 @@ impl Screen {
         let corner = window.inner_position().ok()?.to_logical::<f64>(scale);
         let size = window.inner_size().to_logical::<f64>(scale);
         Some(Area { x: corner.x, y: corner.y, width: size.width, height: size.height })
+    }
+
+    /// Show the window's picture as a lid that far shut, or upright.
+    pub fn pose(&self, lid: Option<Lid>) {
+        if let Some((_, layer)) = &self.window {
+            layer.pose(lid);
+        }
     }
 
     pub fn say(&self, text: Option<&str>) {

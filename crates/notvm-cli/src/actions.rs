@@ -173,9 +173,11 @@ pub(crate) fn actions(
             }
             Request::Suspend => {
                 suspender.as_ref().ok_or("a disposable machine cannot be suspended")?.suspend(&machine)?;
-                // Once the answer has gone out. The machine stays held, and its disk as the file says.
-                std::thread::spawn(|| {
-                    std::thread::sleep(std::time::Duration::from_millis(200));
+                // The window closes like a lid, while the answer goes out.
+                let closing = window.as_deref().map(notvm_display::close_lid).unwrap_or_default();
+                // Then the process ends. The machine stays held, and its disk as the file says.
+                std::thread::spawn(move || {
+                    std::thread::sleep(closing.max(std::time::Duration::from_millis(200)));
                     restore_terminal();
                     std::process::exit(0);
                 });
