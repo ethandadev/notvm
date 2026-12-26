@@ -308,6 +308,11 @@ mod tests {
     }
 
     #[test]
+    fn fex_is_installed_with_the_package_that_registers_it() {
+        assert!(X86_SCRIPT.contains(r#"$APT install --no-remove "$(fex_package)" fex-emu-binfmt64"#));
+    }
+
+    #[test]
     fn the_built_in_script_knows_the_modes_and_engines() {
         for word in ["plan)", "apply)", "check)", "remove)", "box64", "fex", "FEX_PPA_FINGERPRINT="] {
             assert!(X86_SCRIPT.contains(word), "{word}");
