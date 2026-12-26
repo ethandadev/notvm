@@ -208,7 +208,9 @@ struct MachineHeader: View {
                         }
                         Button("Force Stop…") { library.stopping = machine.id }
                     } label: {
+                        // A plain button's label dims less than a glass button's: the three are to look off alike.
                         symbol("Power", "power").frame(width: 36, height: 36).contentShape(.circle)
+                            .opacity(suspending ? 0.6 : 1)
                     }
                     // A menu does not grow with the size of the controls, and the glass style leaves it small and flat:
                     // its circle is made here, as high as the buttons beside it.
