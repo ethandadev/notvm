@@ -11,6 +11,12 @@ use notvm_core::fb::Framebuffer;
 /// A monitor as the guest drives it: the size of its picture, and what [`Framebuffer::source`] says.
 pub type Shown = ((u32, u32), Option<(u32, u32, u32)>);
 
+/// Whether monitor `number` is part of the desktop: one the guest shows something on (`own`), or else the first
+/// while it shows nothing on `any`.
+pub fn takes_pointer(number: usize, own: bool, any: bool) -> bool {
+    own || (number == 0 && !any)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Area {
     x: u32,
@@ -36,9 +42,10 @@ impl Desktop {
         Desktop::of(&all)
     }
 
-    /// The first monitor counts even while the guest's driver shows nothing on it: firmware and early boot draw there.
+    /// The first monitor counts while the guest shows nothing on any: firmware and early boot draw there.
     pub fn of(monitors: &[Shown]) -> Desktop {
-        let lit = |number: usize, shown: &Shown| number == 0 || shown.1.is_some();
+        let any = monitors.iter().any(|m| m.1.is_some());
+        let lit = |number: usize, shown: &Shown| takes_pointer(number, shown.1.is_some(), any);
         let mut used = monitors.iter().enumerate().filter(|&(n, m)| lit(n, m)).map(|(_, m)| m.1);
         // One picture behind all of them, of which each shows its part.
         let first = used.next().flatten().map(|(resource, ..)| resource);
@@ -130,6 +137,14 @@ mod tests {
         // Firmware draws on the first without a driver.
         let early = Desktop::of(&[(HD, None), (HD, None)]);
         assert_eq!((areas(&early), early.width), (vec![Some((0, 0)), None], 1000));
+    }
+
+    #[test]
+    fn the_first_monitor_switched_off_takes_no_room_either() {
+        let desktop = Desktop::of(&[(HD, None), (HD, Some((7, 0, 0)))]);
+        assert_eq!(areas(&desktop), [None, Some((0, 0))]);
+        assert_eq!(desktop.width, 1000);
+        assert_eq!(desktop.pointer(1, (0.0, 250.0), 1.0, true).unwrap().0, 0);
     }
 
     #[test]

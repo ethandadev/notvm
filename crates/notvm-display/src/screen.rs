@@ -1,5 +1,6 @@
 //! The window of one of the guest's monitors, and what drawing it takes.
 
+use crate::desktop::takes_pointer;
 use crate::immersive::Fit;
 use crate::layer::Layer;
 use crate::pace::{Pacer, Quiet};
@@ -72,9 +73,12 @@ impl Screen {
         }
     }
 
-    /// Whether the pointer can be in the guest's monitor: the first always, as firmware draws on it.
+    /// Whether the pointer can be in the guest's monitor. The first also while the guest shows nothing on any, as
+    /// firmware draws on it.
     pub fn in_use(&self) -> bool {
-        self.first || self.fb.source().is_some()
+        let own = self.fb.source().is_some();
+        let any = own || (self.first && self.fb.other_monitors().iter().any(|fb| fb.source().is_some()));
+        takes_pointer(usize::from(!self.first), own, any)
     }
 
     /// Draw in `window` from now on, starting with the picture as it is.
@@ -214,5 +218,23 @@ impl Screen {
         let wait = if polled { self.next_frame.max(now + Duration::from_millis(1)) } else { now + IDLE };
         // One held back is shown when its turn comes, whether or not anything wakes the loop.
         (held.unwrap_or(wait), picture)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_window_is_out_of_use_while_only_another_monitor_is_lit() {
+        let fb = Arc::new(Framebuffer::new(64, 64));
+        let second = fb.add_monitor();
+        let now = Instant::now();
+        let (one, two) = (Screen::new(fb.clone(), true, now), Screen::new(second.clone(), false, now));
+        assert!(one.in_use() && !two.in_use());
+        second.set_source(2, 0, 0);
+        assert!(!one.in_use() && two.in_use());
+        fb.set_source(1, 0, 0);
+        assert!(one.in_use() && two.in_use());
     }
 }
