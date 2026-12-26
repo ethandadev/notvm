@@ -76,7 +76,8 @@ struct SnapshotsView: View {
             if layout == .timeline, names.count > 1 {
                 SnapshotTimeline(
                     names: names, dates: dates, pictures: library.snapshotPictures[machine.id] ?? [:],
-                    restored: restored, locked: locked, restore: { restoring = $0 }, delete: { deleting = $0 })
+                    restored: restored, locked: locked, restore: { restoring = $0 }, delete: { deleting = $0 },
+                    edits: { AnyView(editActions($0)) })
             } else if layout == .tree, names.count > 1 {
                 SnapshotTreeView(
                     names: names.reversed(), parents: parents, current: current, dates: dates,

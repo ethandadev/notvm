@@ -68,6 +68,7 @@ struct SnapshotTimeline: View {
     let locked: Bool
     let restore: (String) -> Void
     let delete: (String) -> Void
+    var edits: (String) -> AnyView = { _ in AnyView(EmptyView()) }
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -115,6 +116,7 @@ struct SnapshotTimeline: View {
 
     @ViewBuilder private func actions(_ name: String) -> some View {
         Button("Restore…") { restore(name) }.disabled(locked)
+        edits(name)
         Button("Delete…", role: .destructive) { delete(name) }.disabled(locked)
     }
 }
