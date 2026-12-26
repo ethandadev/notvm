@@ -10,15 +10,13 @@ use notvm_venus::generated::{
 };
 use notvm_venus::handles::Kind;
 use notvm_vk::{
-    Address, Binding, Border, DescriptorKind, Filter, Id, ImageDesc, PoolDesc, Range, Requirements, SamplerDesc,
-    Shape, Swizzle, Value, ViewDesc, Write,
+    Address, Binding, Border, DescriptorKind, Filter, Id, ImageDesc, PoolDesc, Range, Requirements, SamplerDesc, Shape,
+    Swizzle, Value, ViewDesc, Write,
 };
 
 use crate::handles::{id, tag};
 use crate::pipelines::format;
-use crate::{
-    code, submit, CoreDriver, State, VkResult, FORMAT_NOT_SUPPORTED, REFUSED, SUCCESS, UNKNOWN,
-};
+use crate::{code, submit, CoreDriver, State, VkResult, FORMAT_NOT_SUPPORTED, REFUSED, SUCCESS, UNKNOWN};
 
 fn memory<G: Gpu>(state: &mut State<G>, info: &VkMemoryAllocateInfo) -> VkResult<u64> {
     // There is one type of memory.

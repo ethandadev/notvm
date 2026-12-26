@@ -8,7 +8,8 @@ use notvm_vk::Id;
 
 const SHIFT: u32 = 20;
 const DEVICE: u64 = 0xfff << SHIFT;
-pub const MAX_DEVICES: usize = 0xfff;
+/// A device holds memory of its own, so a guest has only so many at once.
+pub const MAX_DEVICES: usize = 16;
 
 const _: () = assert!(MAX_OBJECTS <= 1 << SHIFT);
 

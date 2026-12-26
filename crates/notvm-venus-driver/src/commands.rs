@@ -2,9 +2,9 @@
 //! the command buffer at its end.
 
 use notvm_mtl::Gpu;
+use notvm_venus::codec::{VkClearColorValue, VkClearValue};
 use notvm_venus::driver::Cmd;
 use notvm_venus::generated::{Command, VkBufferImageCopy, VkImageSubresourceLayers, VkRenderingAttachmentInfo};
-use notvm_venus::codec::{VkClearColorValue, VkClearValue};
 use notvm_vk::objects::{Buffer, Image};
 use notvm_vk::{Attachment, Cmd as Core, DepthAttachment, DepthLoad, Id, Load, Part, Rect, Rows};
 
@@ -39,12 +39,9 @@ pub(crate) fn record<G: Gpu>(state: &mut State<G>, buffer: u64, command: Cmd) {
     let mut push = |command: Core<'_, G>| core.push(into, command);
     let result: VkResult = (|| {
         match command {
-            Cmd::Draw { vertex_count, instance_count, first_vertex, first_instance } => push(Core::Draw {
-                vertices: vertex_count,
-                instances: instance_count,
-                first_vertex,
-                first_instance,
-            }),
+            Cmd::Draw { vertex_count, instance_count, first_vertex, first_instance } => {
+                push(Core::Draw { vertices: vertex_count, instances: instance_count, first_vertex, first_instance })
+            }
             Cmd::BindPipeline { bind_point, pipeline } => {
                 if bind_point != GRAPHICS {
                     return Err(REFUSED);

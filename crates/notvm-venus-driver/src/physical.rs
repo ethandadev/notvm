@@ -268,10 +268,7 @@ pub(crate) fn answer<G: Gpu>(
             driver.of(c.physical_device)?;
             r.features.next.iter_mut().for_each(feature);
         }
-        (
-            Command::GetPhysicalDeviceQueueFamilyProperties2(c),
-            Reply::GetPhysicalDeviceQueueFamilyProperties2(r),
-        ) => {
+        (Command::GetPhysicalDeviceQueueFamilyProperties2(c), Reply::GetPhysicalDeviceQueueFamilyProperties2(r)) => {
             driver.of(c.physical_device)?;
             let mut family = VkQueueFamilyProperties2::default();
             let properties = &mut family.queue_family_properties;

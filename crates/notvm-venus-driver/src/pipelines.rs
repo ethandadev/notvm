@@ -237,7 +237,8 @@ fn description<G: Gpu>(info: &VkGraphicsPipelineCreateInfo) -> VkResult<Pipeline
                     return Err(REFUSED);
                 }
                 if depth.depth_test_enable != 0 {
-                    test = DepthDesc { compare: compare(depth.depth_compare_op)?, write: depth.depth_write_enable != 0 };
+                    test =
+                        DepthDesc { compare: compare(depth.depth_compare_op)?, write: depth.depth_write_enable != 0 };
                 }
             }
             Some(DepthTarget { format, test })
