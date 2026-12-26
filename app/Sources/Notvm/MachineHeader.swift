@@ -320,8 +320,8 @@ private struct Specs: View {
         Label(text, systemImage: image)
             .font(.callout)
             .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, Space.medium)
+            .padding(.vertical, Space.tight)
             .background(.quaternary.opacity(0.6), in: .capsule)
             .contrastEdge(Capsule(style: .circular))
     }

@@ -144,6 +144,8 @@ struct MachineView: View {
                         }
                     }
                     .formStyle(.grouped)
+                    // A grouped form has its own room above, which this takes back to one group's step under the tabs.
+                    .contentMargins(.top, -Space.medium, for: .scrollContent)
                     .focusable(pageLeft != page)
                     .focusEffectDisabled()
                     .focused($focus, equals: .page)
@@ -170,8 +172,9 @@ struct MachineView: View {
             // The tabs float over the settings, which fade as they scroll under them.
             .floatingBar {
                 SlidingPicker(values: tabs, selection: $tab) { $0.title }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, Space.page)
+                    .padding(.top, Space.tight)
+                    .padding(.bottom, Space.small)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
@@ -254,7 +257,7 @@ struct MachineView: View {
         }
         Section {
             LabeledContent("Disk") {
-                HStack(spacing: 6) {
+                HStack(spacing: Space.small) {
                     Text(machine.disk).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     Button {
                         NSPasteboard.general.clearContents()
@@ -440,9 +443,9 @@ struct MachineView: View {
     /// The machine's own labels, as chips that can be taken off, and a field to add one: Return or a comma ends it.
     private var tagsRow: some View {
         LabeledContent("Tags") {
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .trailing, spacing: Space.small) {
                 if let tags = machine.tags, !tags.isEmpty {
-                    Flow(spacing: 6, alignment: .trailing) {
+                    Flow(spacing: Space.small, alignment: .trailing) {
                         ForEach(tags, id: \.self) { tag in
                             HStack(spacing: 4) {
                                 Text(tag)

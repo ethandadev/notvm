@@ -212,7 +212,7 @@ struct OverviewView: View {
                     ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespacesAndNewlines))
                         .padding(.top, 60)
                 } else {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: Space.page) {
                         ForEach(groups) { group in
                             if let state = group.state {
                                 HStack {
@@ -225,7 +225,8 @@ struct OverviewView: View {
                                 .accessibilityElement(children: .combine)
                                 .accessibilityAddTraits(.isHeader)
                             }
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 18)], spacing: 18) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: Space.page)],
+                                      spacing: Space.page) {
                                 ForEach(Array(group.machines.enumerated()), id: \.element.id) { order, machine in
                                     OverviewCard(machine: machine, state: state(of: machine),
                                                  order: groups.flatMap { $0.machines.map(\.id) })
@@ -238,7 +239,7 @@ struct OverviewView: View {
                             }
                         }
                     }
-                    .padding(20)
+                    .padding(Space.page)
                 }
             }
             // The cards below make way for a download, and close up after it.

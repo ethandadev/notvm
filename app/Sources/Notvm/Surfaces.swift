@@ -32,6 +32,17 @@ enum Corner {
     static let float: CGFloat = 28
 }
 
+/// The steps between things: a symbol and its word, two buttons, what is inside a card, two groups, the page's margin,
+/// and a screen and the words beside it.
+enum Space {
+    static let tight: CGFloat = 4
+    static let small: CGFloat = 8
+    static let medium: CGFloat = 12
+    static let large: CGFloat = 16
+    static let page: CGFloat = 20
+    static let wide: CGFloat = 24
+}
+
 extension View {
     /// Capsules for every button inside; a single icon asks for a circle itself. Once at each window's root,
     /// outside its sheets and popovers, so that they are round too.
