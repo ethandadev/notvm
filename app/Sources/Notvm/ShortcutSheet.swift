@@ -75,7 +75,7 @@ enum Cheatsheet {
             Row(keys: ["Shift", "Command", "R"], what: String(localized: "Show the machine’s disk in Finder")),
             Row(keys: ["Shift", "Command", "W"], what: String(localized: "Show the machine’s window")),
             Row(keys: ["Shift", "Command", "V"], what: String(localized: "Type the clipboard into the machine")),
-            Row(keys: ["Command", "1…7"], what: String(localized: "Go to a part of a machine’s page")),
+            Row(keys: ["Command", "1…8"], what: String(localized: "Go to a part of a machine’s page")),
         ]
     }
 

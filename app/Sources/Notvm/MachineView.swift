@@ -6,6 +6,7 @@ enum MachineTab: String, CaseIterable, Identifiable {
     case general = "General"
     case hardware = "Hardware"
     case display = "Display"
+    case input = "Input"
     case network = "Network"
     case snapshots = "Snapshots"
     case console = "Console"
@@ -17,6 +18,7 @@ enum MachineTab: String, CaseIterable, Identifiable {
         case .general: "General"
         case .hardware: "Hardware"
         case .display: "Display"
+        case .input: "Input"
         case .network: "Network"
         case .snapshots: "Snapshots"
         case .console: "Console"
@@ -123,7 +125,7 @@ struct MachineView: View {
                             Label("The machine is running. Changes apply at its next start.", systemImage: "info.circle")
                                 .foregroundStyle(.secondary)
                         }
-                        if frozen && (page == .general || page == .hardware || page == .display || page == .network || page == .advanced) {
+                        if frozen && (page == .general || page == .hardware || page == .display || page == .input || page == .network || page == .advanced) {
                             Label("""
                                 This machine is suspended. To change its hardware or disk, first resume it and shut it \
                                 down, or discard its saved state.
@@ -137,6 +139,8 @@ struct MachineView: View {
                             hardwareTab
                         case .display:
                             displayTab
+                        case .input:
+                            inputTab
                         case .network:
                             networkTab
                         case .snapshots:

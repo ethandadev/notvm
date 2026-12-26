@@ -53,7 +53,7 @@ extension MachineView {
         }
     }
 
-    private func caption(_ words: LocalizedStringKey) -> some View {
+    func caption(_ words: LocalizedStringKey) -> some View {
         Text(words).font(.caption).foregroundStyle(.secondary)
     }
 
