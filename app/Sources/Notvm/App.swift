@@ -511,7 +511,7 @@ struct MachineRow: View {
             }
             Spacer()
             // A shape as well as a colour tells the states apart; the line under the name says them in words.
-            switch state {
+            switch suspending ? .suspended : state {
             case .running, .paused:
                 Image(systemName: state == .paused ? "pause.fill" : "play.fill")
                     .font(.caption2)
