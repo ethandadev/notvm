@@ -105,7 +105,7 @@ struct SlidingPicker<Value: Hashable & Identifiable>: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 2) {
+        TabRow(spacing: 2) {
             ForEach(values) { value in
                 let picked = value == selection
                 Button {
@@ -117,6 +117,7 @@ struct SlidingPicker<Value: Hashable & Identifiable>: View {
                         .lineLimit(1)
                         .foregroundStyle(picked ? .primary : .secondary)
                         .padding(.vertical, 6)
+                        .padding(.horizontal, 5)
                         .frame(maxWidth: .infinity)
                         .contentShape(.capsule)
                         .background {
@@ -138,6 +139,37 @@ struct SlidingPicker<Value: Hashable & Identifiable>: View {
         .padding(3)
         // Glass, because it floats over the settings. It brings its own edge under Increase Contrast.
         .floatingGlass(Capsule(style: .circular))
+    }
+}
+
+/// Tabs side by side: all of one width where the longest fits in it, otherwise each as wide as its word and an equal
+/// share of what is left, so that a long one is not cut beside a short one with room to spare.
+private struct TabRow: Layout {
+    let spacing: CGFloat
+
+    static func widths(_ ideal: [CGFloat], in room: CGFloat) -> [CGFloat] {
+        guard let widest = ideal.max() else { return [] }
+        let count = CGFloat(ideal.count)
+        if widest * count <= room { return ideal.map { _ in room / count } }
+        let left = room - ideal.reduce(0, +)
+        return ideal.map { max(0, $0 + left / count) }
+    }
+
+    private func ideal(_ subviews: Subviews) -> [CGFloat] { subviews.map { $0.sizeThatFits(.unspecified).width } }
+    private func gaps(_ subviews: Subviews) -> CGFloat { spacing * CGFloat(max(0, subviews.count - 1)) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.replacingUnspecifiedDimensions(
+                   by: CGSize(width: ideal(subviews).reduce(gaps(subviews), +), height: 0)).width,
+               height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, Self.widths(ideal(subviews), in: bounds.width - gaps(subviews))) {
+            subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width + spacing
+        }
     }
 }
 
