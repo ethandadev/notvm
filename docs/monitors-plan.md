@@ -22,8 +22,8 @@ One monitor is assumed in these places:
   one large resource and gives each a rectangle of it, so this is the usual case, and the rectangles are already
   handled. A transfer changes only our copy of the resource and needs nothing.
 - `unref` and `unmap` of a resource must blank every monitor showing it.
-- The cursor commands carry a scanout number at offset 24, ignored today. The cursor is on one monitor at a time: an
-  update on one must take it off the others.
+- The cursor commands carry a scanout number at offset 24, ignored today. Each monitor has a cursor of its own: a
+  guest shows it on every monitor its picture reaches over, and hides it itself (resource 0) where it leaves.
 - A frame held for the GPU (`Held::Frame`) has to say which monitor it is for, and the four-surface ring is per monitor.
 - Suspend (`state.rs`, `accel_state.rs`) writes one scanout: a new version of the format, and the number of monitors in
   `suspend::Shape` so that a machine is not woken with another number.

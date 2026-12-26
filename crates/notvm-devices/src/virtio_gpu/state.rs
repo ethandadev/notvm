@@ -34,12 +34,13 @@ impl Engine {
             }
         }
         self.save_scanout(0, w);
-        w.u32(self.cursor_resource);
+        w.u32(self.monitors[0].cursor_resource);
         self.save_cursor(0, w);
         self.save_wanted(0, w);
         // The other monitors come last, so that what one monitor saves is what it always was.
         for m in 1..self.monitors.len() {
             self.save_scanout(m, w);
+            w.u32(self.monitors[m].cursor_resource);
             self.save_cursor(m, w);
             self.save_wanted(m, w);
         }
@@ -90,11 +91,12 @@ impl Engine {
             self.resources.insert(id, Resource { width, height, rgb, pixels, backing });
         }
         self.restore_scanout(0, r)?;
-        self.cursor_resource = r.u32()?;
+        self.monitors[0].cursor_resource = r.u32()?;
         self.restore_cursor(0, r)?;
         self.monitors[0].wanted = (r.u32()?, r.u32()?);
         for m in 1..self.monitors.len() {
             self.restore_scanout(m, r)?;
+            self.monitors[m].cursor_resource = r.u32()?;
             self.restore_cursor(m, r)?;
             self.monitors[m].wanted = (r.u32()?, r.u32()?);
         }
@@ -124,7 +126,7 @@ impl Engine {
     fn restore_cursor(&mut self, m: usize, r: &mut Reader) -> Result<(), String> {
         if r.bool()? {
             let (x, y, hot_x, hot_y) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
-            let image = self.resources.get(&self.cursor_resource);
+            let image = self.resources.get(&self.monitors[m].cursor_resource);
             // The guest may have thrown the image away after showing it; then the next move brings a new one.
             if let Some(image) = image.filter(|i| (i.width, i.height) == (CURSOR_SIZE, CURSOR_SIZE)) {
                 let pixels =
@@ -225,6 +227,8 @@ mod tests {
             e.execute(&command(CMD_FLUSH, &[0, 0, 4, 2, 1, 0]));
             e.execute(&command(CMD_CREATE_2D, &[2, 1, 64, 64]));
             e.execute(&command(CMD_UPDATE_CURSOR, &[1, 1, 1, 0, 2, 0, 0]));
+            e.execute(&command(CMD_CREATE_2D, &[3, 1, 64, 64]));
+            e.execute(&command(CMD_UPDATE_CURSOR, &[0, 3, 3, 0, 3, 0, 0]));
             e.monitors[1].wanted = (800, 600);
         }
         let mut w = Writer::default();
@@ -242,6 +246,8 @@ mod tests {
             assert_eq!((a, was.cursor_at()), (b, is.cursor_at()));
         }
         assert_eq!(after.engine.lock().unwrap().monitors[1].wanted, (800, 600));
+        let images: Vec<u32> = after.engine.lock().unwrap().monitors.iter().map(|m| m.cursor_resource).collect();
+        assert_eq!(images, [3, 2]);
 
         // One monitor writes nothing about others.
         let lone = Arc::new(Framebuffer::new(64, 64));
@@ -252,7 +258,7 @@ mod tests {
         pair.add_monitor();
         let mut both = Writer::default();
         adapter(&pair).save_state(&mut both).unwrap();
-        assert_eq!(both.0.len(), w.0.len() + 1 + 1 + 8, "a second monitor adds only its own part at the end");
+        assert_eq!(both.0.len(), w.0.len() + 1 + 4 + 1 + 8, "a second monitor adds only its own part at the end");
     }
 
     #[test]

@@ -142,12 +142,15 @@ struct Monitor {
     wanted: (u32, u32),
     /// Surfaces that frames drawn by the GPU are copied into, in turn.
     frames: Vec<Arc<Surface>>,
+    /// The picture of the cursor last shown here. Each monitor has a cursor of its own: a guest may show one on
+    /// several at once, where it reaches over a border.
+    cursor_resource: u32,
 }
 
 impl Monitor {
     fn new(screen: Arc<Framebuffer>) -> Monitor {
         let wanted = (screen.width, screen.height);
-        Monitor { screen, scanout: None, picture: None, refresh: 60, wanted, frames: Vec::new() }
+        Monitor { screen, scanout: None, picture: None, refresh: 60, wanted, frames: Vec::new(), cursor_resource: 0 }
     }
 }
 
@@ -166,8 +169,6 @@ struct Engine {
     contexts: BTreeMap<u32, journal::Context>,
     /// Failed 3D commands reported so far.
     failures: u32,
-    /// The picture of the cursor last shown. The cursor is on one monitor at a time.
-    cursor_resource: u32,
     /// The rate was chosen by the user, whatever the screens' are.
     pinned: bool,
     /// Set by a command whose effect may only be told once the GPU has reached this mark.
@@ -495,39 +496,24 @@ impl Engine {
         }
     }
 
-    /// Show the cursor on monitor `m` and on no other. The monitors whose picture that changes.
+    /// Show the cursor on monitor `m`. The others are not touched: the guest says itself where it leaves.
     fn put_cursor(&mut self, m: usize, cursor: Cursor) -> Vec<usize> {
-        let mut changed = vec![m];
-        for (other, monitor) in self.monitors.iter().enumerate() {
-            if other != m && monitor.screen.cursor_at().is_some() {
-                monitor.screen.set_cursor(None);
-                changed.push(other);
-            }
-        }
         self.monitors[m].screen.set_cursor(Some(cursor));
-        changed
+        vec![m]
     }
 
-    /// Take the cursor off monitor `m`. The others keep theirs: a guest hides it on each monitor it is not on.
+    /// Take the cursor off monitor `m`.
     fn hide_cursor(&mut self, m: usize) -> Vec<usize> {
         self.monitors[m].screen.set_cursor(None);
-        if self.monitors.iter().all(|m| m.screen.cursor_at().is_none()) {
-            self.cursor_resource = 0;
-        }
+        self.monitors[m].cursor_resource = 0;
         vec![m]
     }
 
     /// The monitors whose picture the move changes.
     fn move_cursor(&mut self, req: &[u8]) -> Result<Vec<usize>, u32> {
         let m = self.cursor_monitor(req)?;
-        let mut changed = vec![m];
-        if self.monitors[m].screen.cursor_at().is_none() {
-            if let Some(cursor) = self.monitors.iter().find_map(|m| m.screen.cursor()) {
-                changed = self.put_cursor(m, cursor);
-            }
-        }
         self.monitors[m].screen.move_cursor(le32(req, 28), le32(req, 32));
-        Ok(changed)
+        Ok(vec![m])
     }
 
     fn create(&mut self, req: &[u8]) -> Result<Vec<u8>, u32> {
@@ -660,7 +646,7 @@ impl Engine {
             self.hide_cursor(m);
             return Ok(Vec::new());
         }
-        self.cursor_resource = id;
+        self.monitors[m].cursor_resource = id;
         let r = self.resources.get(&id).ok_or(ERR_RESOURCE)?;
         if r.width != CURSOR_SIZE || r.height != CURSOR_SIZE {
             return Err(ERR_PARAMETER);
@@ -792,7 +778,6 @@ impl VirtioGpu {
             hosted: HashMap::new(),
             contexts: BTreeMap::new(),
             failures: 0,
-            cursor_resource: 0,
             pinned: false,
             hold: None,
             held: VecDeque::new(),
@@ -1295,24 +1280,28 @@ mod tests {
     }
 
     #[test]
-    fn the_cursor_is_on_one_monitor_at_a_time() {
+    fn each_monitor_has_a_cursor_of_its_own() {
         let (mut t, second) = two();
         assert_eq!(t.command(CMD_CREATE_2D, &[1, 2, CURSOR_SIZE, CURSOR_SIZE]), RESP_OK);
+        assert_eq!(t.command(CMD_CREATE_2D, &[2, 2, CURSOR_SIZE, CURSOR_SIZE]), RESP_OK);
         let on = |t: &Rig| (t.screen.cursor_at(), second.cursor_at());
-        assert_eq!(t.command(CMD_UPDATE_CURSOR, &[0, 1, 2, 0, 1, 5, 6]), RESP_OK);
-        assert_eq!(on(&t), (Some((1, 2, 5, 6)), None));
-        assert_eq!(t.command(CMD_UPDATE_CURSOR, &[1, 3, 1, 0, 1, 5, 6]), RESP_OK);
-        assert_eq!(on(&t), (None, Some((3, 1, 5, 6))));
-        // Hiding it where it is not changes nothing where it is.
-        assert_eq!(t.command(CMD_UPDATE_CURSOR, &[0, 0, 0, 0, 0, 0, 0]), RESP_OK);
-        assert_eq!(on(&t), (None, Some((3, 1, 5, 6))));
-        assert_eq!(t.gpu.engine.lock().unwrap().cursor_resource, 1);
-        // A move takes it along.
-        assert_eq!(t.command(CMD_MOVE_CURSOR, &[0, 2, 1, 0, 1, 0, 0]), RESP_OK);
-        assert_eq!(on(&t), (Some((2, 1, 5, 6)), None));
+        // Over a border, the guest shows it on both, at a negative place on the right one.
+        let left_of = 20u32.wrapping_neg();
+        assert_eq!(t.command(CMD_UPDATE_CURSOR, &[0, 1260, 2, 0, 1, 5, 6]), RESP_OK);
+        assert_eq!(t.command(CMD_UPDATE_CURSOR, &[1, left_of, 2, 0, 2, 5, 6]), RESP_OK);
+        assert_eq!(on(&t), (Some((1260, 2, 5, 6)), Some((left_of, 2, 5, 6))));
+        let of = |t: &Rig, m: usize| t.gpu.engine.lock().unwrap().monitors[m].cursor_resource;
+        assert_eq!((of(&t, 0), of(&t, 1)), (1, 2));
+        // A move is for the monitor it names.
+        assert_eq!(t.command(CMD_MOVE_CURSOR, &[0, 1250, 3, 0, 1, 0, 0]), RESP_OK);
+        assert_eq!(on(&t), (Some((1250, 3, 5, 6)), Some((left_of, 2, 5, 6))));
         assert_eq!(t.command(CMD_MOVE_CURSOR, &[9, 0, 0, 0, 0, 0, 0]), ERR_PARAMETER);
         assert_eq!(t.command(CMD_UPDATE_CURSOR, &[0, 0, 0, 0, 0, 0, 0]), RESP_OK);
-        assert_eq!(on(&t), (None, None));
+        assert_eq!(on(&t), (None, Some((left_of, 2, 5, 6))));
+        assert_eq!((of(&t, 0), of(&t, 1)), (0, 2));
+        // A move does not bring it back where it was hidden.
+        assert_eq!(t.command(CMD_MOVE_CURSOR, &[0, 7, 7, 0, 1, 0, 0]), RESP_OK);
+        assert_eq!(on(&t), (None, Some((left_of, 2, 5, 6))));
     }
 
     /// With one monitor the number in a cursor command was never looked at.
