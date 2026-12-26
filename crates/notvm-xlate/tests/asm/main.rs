@@ -8,6 +8,7 @@
 
 mod table;
 
+mod bits;
 mod int;
 
 pub use table::*;
