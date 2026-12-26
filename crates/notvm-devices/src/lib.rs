@@ -37,5 +37,6 @@ pub mod usb_stick;
 pub mod virgl;
 pub mod virtio;
 pub mod virtio_gpu;
+pub mod virtio_net;
 pub mod virtiofs;
 pub mod xhci;

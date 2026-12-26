@@ -53,7 +53,7 @@ fn a_file_that_makes_no_sense_is_said_so_with_its_line() {
         ("cpus = many", "line 1"),
         ("\ncpus = 2\nspeed = 9", "line 3"),
         ("secure-boot = maybe", "true or false"),
-        ("nic = \"wifi\"", "intel, usb or none"),
+        ("nic = \"wifi\"", "intel, usb, virtio or none"),
         ("boot-order = [\"disk\", \"disk\"]", "twice"),
         ("boot-order = disk", "a list"),
         ("boot-once = \"floppy\"", "disk, usb or net"),

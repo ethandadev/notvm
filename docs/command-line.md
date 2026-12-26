@@ -24,11 +24,11 @@ stop bit, no flow control. Output that a slow line cannot keep up with is droppe
 Debian 13 guest and a pseudo-terminal of the Mac's, not with a real adapter.
 
 A guest's clock stands still while the Mac sleeps. When the Mac wakes after more than 30 seconds asleep, notvm takes
-the Intel network card's cable out for two seconds and puts it back, as a laptop's network does when it wakes, and the
-guest's time service asks its server again: systemd-timesyncd does so as soon as the link is back (seen with
-`notvm ctl <disk> replug`; a real sleep has not been tried). That sets the clock only if the server can be reached. A
-Linux guest can instead set it from the clock chip with the [helper script's `clock` mode](sharing.md#the-clock-linux),
-which needs no server.
+the Intel or virtio network card's cable out for two seconds and puts it back, as a laptop's network does when it
+wakes, and the guest's time service asks its server again: systemd-timesyncd does so as soon as the link is back (seen
+with `notvm ctl <disk> replug`; a real sleep has not been tried). That sets the clock only if the server can be
+reached. A Linux guest can instead set it from the clock chip with the [helper script's `clock`
+mode](sharing.md#the-clock-linux), which needs no server.
 
 The same is done when the Mac's routes change: a VPN goes on or off, or the Mac moves to another network. The guest
 then asks for its address and name servers again. It is not done with `--bridge` or `--host-only`, and it has not been
@@ -50,6 +50,10 @@ Or boot it like a physical machine, through UEFI and ACPI (build steps in [docs/
 
 Windows on arm64 has no driver for the Intel network card. Add `--nic usb` to give it a USB network adapter of the
 standard CDC-NCM class instead, which Windows 11 and Linux drive with their own drivers.
+
+Some small systems have a driver for neither of those cards. `--nic virtio` gives them a virtio one (virtio 1.x over PCI),
+which Linux, the BSDs and most others drive. It is recognisably virtual hardware: `--stealth` refuses it, and Windows
+has no driver for it of its own.
 
 Without `--stealth`, a machine made now (a disk from `notvm img create` or the app, or a raw file nothing has run on) has
 serial numbers, UUID and MAC of its own, kept in `<disk>.identity`, an Intel host bridge, and a Lenovo chipset's USB and
@@ -385,8 +389,8 @@ guest does not have: use the guest's address on your network, and the network's 
 `--host-only`, `--vm-network` (a network in place of the usual one, too), `--no-net`, and `--stealth` (whose network
 is a router and a LAN the NAT makes up; a bridged guest meets the real ones). `ctl … forward` says the same. What
 goes with it: `--net-down` and `--net-up` (frames over the speed are dropped, which TCP in the guest slows down for),
-`--pcap` (every frame, in both directions), `--nic intel` and `--nic usb`, `ctl … replug` (the guest asks the router again;
-the Intel card only), and suspend and resume (after a resume the cable is replugged as after the Mac's sleep, so the
+`--pcap` (every frame, in both directions), `--nic intel`, `--nic virtio` and `--nic usb`, `ctl … replug` (the guest asks
+the router again; not the USB card), and suspend and resume (after a resume the cable is replugged as after the Mac's sleep, so the
 guest asks for its address again; the vmnet interface is a new one).
 
 **Addresses.** The guest has its own MAC, made from its disk's path (the same every time for a disk; `--mac`,

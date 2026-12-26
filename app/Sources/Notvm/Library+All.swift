@@ -70,6 +70,6 @@ extension Library {
         return SuspendRound(failed: failed, unsaved: unsaved)
     }
 
-    /// Ask every running machine to turn itself off.
-    func shutDownAll() { runningMachines.forEach { shutDown($0.id) } }
+    /// Ask every running machine to turn itself off. One being saved is left alone: it ends without that.
+    func shutDownAll() { runningMachines.filter { !suspending.contains($0.id) }.forEach { shutDown($0.id) } }
 }

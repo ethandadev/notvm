@@ -7,8 +7,9 @@ pub(super) fn take(a: &mut Args, k: &str, val: &mut dyn FnMut() -> String) -> bo
     match k {
         "--no-net" => a.net = false,
         "--nic" => match val().as_str() {
-            "intel" => a.usb_nic = false,
-            "usb" => a.usb_nic = true,
+            "intel" => (a.usb_nic, a.virtio_nic) = (false, false),
+            "usb" => (a.usb_nic, a.virtio_nic) = (true, false),
+            "virtio" => (a.usb_nic, a.virtio_nic) = (false, true),
             _ => refuse(k),
         },
         "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| refuse(k))),

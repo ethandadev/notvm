@@ -49,6 +49,11 @@ struct DiskUsageSection: View {
         let usage = DiskUsage.measure(
             disk: machine.disk, secondDisk: machine.secondDisk, snapshots: library.snapshots[machine.id] ?? [],
             snapshotSizes: library.snapshotSizes[machine.id] ?? [:])
+        // One disk alone is what the "Space" row above says already.
+        if usage.parts.count > 1 || usage.snapshotCount > 0 { section(usage) }
+    }
+
+    private func section(_ usage: DiskUsage) -> some View {
         Section("Disk usage") {
             ForEach(usage.parts) { part in
                 LabeledContent(part.title) {
@@ -63,11 +68,8 @@ struct DiskUsageSection: View {
                     Text("up to \(DiskSpace.format(usage.snapshotBytes))").monospacedDigit()
                 }
             }
-            // One disk alone has been said just above.
-            if usage.parts.count > 1 || usage.snapshotCount > 0 {
-                LabeledContent("Together on this Mac") {
-                    Text("up to \(DiskSpace.format(usage.actualTotal))").monospacedDigit().fontWeight(.semibold)
-                }
+            LabeledContent("Together on this Mac") {
+                Text("up to \(DiskSpace.format(usage.actualTotal))").monospacedDigit().fontWeight(.semibold)
             }
             if !usage.automatic.isEmpty {
                 Button("Delete the app’s own snapshots (\(usage.automatic.count))…", role: .destructive) { deleting = true }
@@ -79,7 +81,6 @@ struct DiskUsageSection: View {
             Text("A disk takes room only for what has been written to it. A snapshot shares what the disk has not changed since, so the figures are the most each can take.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .task { await library.loadSnapshots(machine) }
         .confirmationDialog("Delete the snapshots the app took by itself?", isPresented: $deleting) {
             Button("Delete", role: .destructive) { Task { await library.deleteAutomaticSnapshots(of: machine) } }
         } message: {
@@ -140,7 +141,8 @@ struct StorageSurvey: Sendable, Equatable {
     }
 
     /// What is kept beside a disk, and goes where it goes.
-    static let beside = [".nvram", ".tpm", ".identity", ".setup", ".suspend", ".snapshots", ".fingerprint"] + Library.macFiles
+    static let beside = [".nvram", ".tpm", ".identity", ".setup", ".suspend", ".suspend.partial", ".snapshots",
+                         ".fingerprint"] + Library.macFiles
     static let diskEndings = ["img", "raw", "ndisk", "nenc"]
     /// A file written or put there this recently may still be being made, by a program that holds no lock on it.
     static let settled: TimeInterval = 600

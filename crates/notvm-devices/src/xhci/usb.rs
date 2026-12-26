@@ -1,4 +1,5 @@
 //! Virtual USB HID devices (keyboard, mouse, tablet, gamepad) as seen over control and interrupt endpoints.
+use crate::gamepad::{xinput_report, XINPUT_CONFIG_DESC, XINPUT_DEVICE_DESC, XINPUT_REPORT};
 use notvm_core::state::{Reader, Writer};
 use std::collections::VecDeque;
 
@@ -233,6 +234,7 @@ const MULTIPLIER: i16 = 24;
 /// The bits of the tablet's feature report that multiply the wheel and the sideways wheel.
 const FINE_WHEEL: u8 = 0b0001;
 const FINE_PAN: u8 = 0b0100;
+const XINPUT_SAVED: (u16, u16) = (0x028e, 0);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -242,6 +244,15 @@ pub enum Kind {
     Gamepad,
     /// A Precision Touchpad (see [`TOUCHPAD_REPORT_DESC`]).
     Touchpad,
+    /// A gamepad as an Xbox 360's wired one (see [`crate::gamepad`]): XInput, and with rumble.
+    XInput,
+}
+
+impl Kind {
+    /// Whether it is a gamepad, of either kind.
+    pub fn is_pad(self) -> bool {
+        matches!(self, Kind::Gamepad | Kind::XInput)
+    }
 }
 
 pub struct HidDevice {
@@ -314,6 +325,10 @@ impl HidDevice {
 
     /// The bus was reset, or the device configured anew: what the system had set is forgotten.
     pub fn reset(&mut self) {
+        // A guest that starts over is not asking for rumble any more.
+        if self.kind == Kind::XInput {
+            crate::gamepad::rumble(0, 0);
+        }
         self.multipliers = 0;
         self.left = (0, 0);
         self.awaiting_feature = false;
@@ -345,10 +360,15 @@ impl HidDevice {
             Kind::Tablet => TABLET_REPORT_DESC,
             Kind::Gamepad => GAMEPAD_REPORT_DESC,
             Kind::Touchpad => TOUCHPAD_REPORT_DESC,
+            // A vendor's device, not a HID: it has none.
+            Kind::XInput => &[],
         }
     }
 
     fn device_desc(&self) -> Vec<u8> {
+        if self.kind == Kind::XInput {
+            return XINPUT_DEVICE_DESC.to_vec();
+        }
         let (pid, bcd) = match self.kind {
             Kind::Keyboard => (0xc31cu16, 0x6400u16),
             Kind::Mouse => (0xc077, 0x7200),
@@ -356,11 +376,13 @@ impl HidDevice {
             // pid.codes' number for testing: a real pad's would have systems expect that pad's layout.
             Kind::Gamepad => (0x0001, 0x0100),
             Kind::Touchpad => (0x0002, 0x0100),
+            Kind::XInput => unreachable!("returned above"),
         };
         let vendor: u16 = match self.kind {
             Kind::Keyboard | Kind::Mouse => 0x046d,
             Kind::Tablet => 0x04d9,
             Kind::Gamepad | Kind::Touchpad => 0x1209,
+            Kind::XInput => unreachable!("returned above"),
         };
         let mut d = vec![18, 1, 0x00, 0x02, 0, 0, 0, 64];
         d.extend_from_slice(&vendor.to_le_bytes());
@@ -378,12 +400,16 @@ impl HidDevice {
     }
 
     fn config_desc(&self) -> Vec<u8> {
+        if self.kind == Kind::XInput {
+            return XINPUT_CONFIG_DESC.to_vec();
+        }
         let (proto, mps, interval) = match self.kind {
             Kind::Keyboard => (1u8, 8u8, 10),
             Kind::Mouse => (2, 4, 10),
             Kind::Tablet => (0, 8, 10), // not a boot-protocol device
             Kind::Gamepad => (0, 16, 4),
             Kind::Touchpad => (0, 64, 4),
+            Kind::XInput => unreachable!("returned above"),
         };
         let hid = self.hid_desc();
         let total = 9 + 9 + hid.len() + 7;
@@ -418,6 +444,8 @@ impl HidDevice {
             self.reset();
         }
         let mut out = match (rt, req) {
+            // An XInput pad is not a HID and takes none of its requests.
+            (0xa1 | 0x21 | 0x81, _) if self.kind == Kind::XInput => return Err(()),
             (0x80, 0x06) => match value >> 8 {
                 1 => self.device_desc(),
                 2 => self.config_desc(),
@@ -426,7 +454,7 @@ impl HidDevice {
                     1 => string_desc(match self.kind {
                         Kind::Keyboard | Kind::Mouse => "Logitech",
                         Kind::Tablet => "Holtek",
-                        Kind::Gamepad | Kind::Touchpad => "notvm",
+                        Kind::Gamepad | Kind::Touchpad | Kind::XInput => "notvm",
                     }),
                     _ => string_desc(match self.kind {
                         Kind::Keyboard => "USB Keyboard",
@@ -434,6 +462,7 @@ impl HidDevice {
                         Kind::Tablet => "USB Pointing Device",
                         Kind::Gamepad => "USB Gamepad",
                         Kind::Touchpad => "USB Precision Touchpad",
+                        Kind::XInput => "XInput Gamepad",
                     }),
                 },
                 _ => return Err(()),
@@ -446,7 +475,7 @@ impl HidDevice {
             (0x80, 0x08) => vec![1],
             (0xa1, 0x01) if feature => vec![self.multipliers],
             (0x00, _) | (0x01, _) | (0x02, _) => vec![], // SET_ADDRESS/CONFIGURATION/FEATURE...
-            (0xa1, 0x01) if self.kind == Kind::Gamepad => self.pad.report().to_vec(),
+            (0xa1, 0x01) if self.kind == Kind::Gamepad => self.pad_report(),
             (0xa1, 0x01) => vec![
                 0;
                 match self.kind {
@@ -455,6 +484,7 @@ impl HidDevice {
                     Kind::Tablet => 7,
                     Kind::Gamepad => PAD_REPORT,
                     Kind::Touchpad => TOUCHPAD_REPORT,
+                    Kind::XInput => XINPUT_REPORT,
                 }
             ], // GET_REPORT
             (0xa1, 0x03) => vec![1],       // GET_PROTOCOL
@@ -472,8 +502,10 @@ impl HidDevice {
         w.bytes(&self.keys);
         // The multipliers share the buttons' byte, whose high bits files written before them leave clear.
         w.u8(self.buttons & 7 | self.multipliers << 3);
-        w.u16(self.position.0);
-        w.u16(self.position.1);
+        // A pad has no place: its field says which kind of pad the guest had been shown.
+        let position = if self.kind == Kind::XInput { XINPUT_SAVED } else { self.position };
+        w.u16(position.0);
+        w.u16(position.1);
     }
 
     pub fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
@@ -483,6 +515,9 @@ impl HidDevice {
         let byte = r.u8()?;
         (self.buttons, self.multipliers) = (byte & 7, byte >> 3 & 0x0f);
         self.position = (r.u16()?, r.u16()?);
+        if self.kind.is_pad() && (self.position == XINPUT_SAVED) != (self.kind == Kind::XInput) {
+            return Err("the machine was suspended with the other kind of gamepad".into());
+        }
         if self.kind == Kind::Touchpad {
             // Which fingers the guest thinks are down is not kept, so every one is lifted, and the button.
             self.touching = (0..TOUCH_SLOTS as u8).map(|id| Contact { id, x: 0, y: 0 }).collect();
@@ -495,9 +530,9 @@ impl HidDevice {
     /// Let go of whatever is held down: the Mac's keys and buttons are no longer where they were when the machine
     /// was suspended, and one left down would repeat for ever.
     fn release_all(&mut self) {
-        if self.kind == Kind::Gamepad {
+        if self.kind.is_pad() {
             self.pad = PadState::default();
-            self.queue.push_back(self.pad.report().to_vec());
+            self.queue.push_back(self.pad_report());
         }
         if self.kind == Kind::Touchpad {
             self.touchpad(&[], false);
@@ -512,7 +547,7 @@ impl HidDevice {
         }
         if self.buttons != 0 {
             match self.kind {
-                Kind::Keyboard | Kind::Gamepad | Kind::Touchpad => {}
+                Kind::Keyboard | Kind::Gamepad | Kind::Touchpad | Kind::XInput => {}
                 Kind::Mouse => self.mouse(0, 0, 0, 0),
                 Kind::Tablet => self.pointer(self.position.0, self.position.1, 0, 0, 0),
             }
@@ -661,15 +696,25 @@ impl HidDevice {
             return;
         }
         self.pad = state;
-        let report = state.report();
+        let report = self.pad_report();
+        // Where the buttons end: what follows are the sticks and, on an XInput pad, the triggers.
+        let buttons = if self.kind == Kind::XInput { 4 } else { 3 };
         // Sticks the guest has not read yet matter only where they are now; a press or release keeps its report.
-        if self.queue.len() > 1 && self.queue.back().is_some_and(|last| last[..3] == report[..3]) {
+        if self.queue.len() > 1 && self.queue.back().is_some_and(|last| last[..buttons] == report[..buttons]) {
             self.queue.pop_back();
         }
         if self.queue.len() >= PAD_QUEUE {
             self.queue.pop_front();
         }
-        self.queue.push_back(report.to_vec());
+        self.queue.push_back(report);
+    }
+
+    /// What is held, as this kind of pad reports it.
+    fn pad_report(&self) -> Vec<u8> {
+        match self.kind {
+            Kind::XInput => xinput_report(&self.pad).to_vec(),
+            _ => self.pad.report().to_vec(),
+        }
     }
 
     /// Keyboard: USB HID usage ID pressed/released.
@@ -1065,5 +1110,34 @@ mod tests {
     #[test]
     fn the_tablets_reports_are_as_long_as_its_descriptor_says() {
         assert_eq!(input_bits(TABLET_REPORT_DESC), (7 * 8, 8));
+    }
+
+    #[test]
+    fn an_xinput_pad_answers_as_one_and_not_as_a_hid() {
+        let mut g = HidDevice::new(Kind::XInput);
+        let get =
+            |g: &mut HidDevice, rt, value: u16| g.control(&[rt, 6, value as u8, (value >> 8) as u8, 0, 0, 255, 0], &[]);
+        assert_eq!(get(&mut g, 0x80, 0x0100).unwrap(), XINPUT_DEVICE_DESC);
+        assert_eq!(get(&mut g, 0x80, 0x0200).unwrap(), XINPUT_CONFIG_DESC);
+        assert!(get(&mut g, 0x81, 0x2200).is_err(), "no report descriptor");
+        let held = PadState { buttons: pad::B, ..PadState::default() };
+        g.gamepad(held);
+        assert_eq!(g.poll_in().unwrap(), xinput_report(&held));
+    }
+
+    #[test]
+    fn a_saved_pad_is_not_restored_as_the_other_kind() {
+        for (saved, restored, fits) in [
+            (Kind::XInput, Kind::XInput, true),
+            (Kind::Gamepad, Kind::Gamepad, true),
+            (Kind::XInput, Kind::Gamepad, false),
+            (Kind::Gamepad, Kind::XInput, false),
+        ] {
+            let mut w = Writer::default();
+            HidDevice::new(saved).save(&mut w);
+            let bytes = w.0;
+            let read = HidDevice::new(restored).restore(&mut Reader::new(&bytes));
+            assert_eq!(read.is_ok(), fits, "{saved:?} as {restored:?}");
+        }
     }
 }

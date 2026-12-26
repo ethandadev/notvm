@@ -49,6 +49,7 @@ impl BootDevice {
 pub enum Nic {
     Intel,
     Usb,
+    Virtio,
     None,
 }
 
@@ -57,6 +58,7 @@ impl Nic {
         match self {
             Nic::Intel => "Intel PCI card",
             Nic::Usb => "USB adapter",
+            Nic::Virtio => "virtio PCI card",
             Nic::None => "None",
         }
     }
@@ -65,12 +67,13 @@ impl Nic {
         match self {
             Nic::Intel => "intel",
             Nic::Usb => "usb",
+            Nic::Virtio => "virtio",
             Nic::None => "none",
         }
     }
 
     pub fn from_word(word: &str) -> Option<Nic> {
-        [Nic::Intel, Nic::Usb, Nic::None].into_iter().find(|n| n.word() == word)
+        [Nic::Intel, Nic::Usb, Nic::Virtio, Nic::None].into_iter().find(|n| n.word() == word)
     }
 }
 
@@ -525,7 +528,7 @@ impl Screen {
             Id::Tpm => s.tpm = !s.tpm,
             Id::UsbDisplay => s.usb_display = !s.usb_display,
             Id::Nic => {
-                let usable: Vec<Nic> = [Nic::Intel, Nic::Usb, Nic::None]
+                let usable: Vec<Nic> = [Nic::Intel, Nic::Usb, Nic::Virtio, Nic::None]
                     .into_iter()
                     .filter(|n| *n != Nic::Usb || self.facts.has_usb)
                     .collect();

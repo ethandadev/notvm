@@ -19,6 +19,26 @@
 
 set -eu
 
+# Setting up and removing go on to their end when the connection to the guest is lost (a closed window, a stopped ssh):
+# apt cut off halfway leaves packages half installed. The work runs on its own, writing to a file that is followed here.
+case ${1:-} in
+  apply | remove)
+    if [ -z "${X86_SETUP_WORKER:-}" ]; then
+      log=$(mktemp)
+      # A lost connection ends this shell at its next write, by tail's failure or by a signal: the log goes either way.
+      # The worker keeps writing to the file it has open.
+      trap 'rm -f "$log"' EXIT
+      trap 'exit 1' HUP PIPE TERM
+      X86_SETUP_WORKER=1 nohup sh "$0" "$@" >"$log" 2>&1 </dev/null &
+      worker=$!
+      tail -n +1 -f --pid="$worker" "$log"
+      status=0
+      wait "$worker" || status=$?
+      exit "$status"
+    fi
+    ;;
+esac
+
 MODE=${1:-plan}
 ENGINE=${2:-box64}
 ROOTFS=${3:-}
@@ -75,6 +95,14 @@ box64_candidate() {
   apt-cache policy box64 2>/dev/null | sed -n 's/^ *Candidate: *//p' | head -1
 }
 
+# An extracted root file system, where FEX keeps them (the older place first).
+have_rootfs() {
+  for dir in "$HOME"/.fex-emu/RootFS/*/usr "${XDG_DATA_HOME:-$HOME/.local/share}"/fex-emu/RootFS/*/usr; do
+    [ -d "$dir" ] && return 0
+  done
+  return 1
+}
+
 binfmt_mounted() { [ -e /proc/sys/fs/binfmt_misc/status ]; }
 
 reload_binfmt() {
@@ -82,15 +110,19 @@ reload_binfmt() {
   if command -v systemctl >/dev/null 2>&1; then $SUDO systemctl restart systemd-binfmt 2>/dev/null || true; fi
 }
 
-handler() { # the binfmt_misc entry of the engine, or nothing
-  for name in "$@"; do
-    [ -e "/proc/sys/fs/binfmt_misc/$name" ] && { echo "$name"; return; }
+# The binfmt_misc entry that runs one of these programs, or nothing. It is found by what it runs and not by its name:
+# Debian's box64 registers itself as box64, Ubuntu's as x86_64.
+handler() {
+  for entry in "${BINFMT_DIR:-/proc/sys/fs/binfmt_misc}"/*; do
+    for program in "$@"; do
+      grep -qs "^interpreter .*/$program\$" "$entry" && { echo "${entry##*/}"; return; }
+    done
   done
   return 0
 }
 
 engine_handler() {
-  if [ "$ENGINE" = box64 ]; then handler box64; else handler FEX-x86_64 FEX-x86 FEXInterpreter; fi
+  if [ "$ENGINE" = box64 ]; then handler box64; else handler FEX FEXInterpreter; fi
 }
 
 plan() {
@@ -115,10 +147,11 @@ plan() {
     }
     say "would: add FEX-Emu's PPA for $CODENAME (https://ppa.launchpadcontent.net/fex-emu/fex/ubuntu), its signing key"
     say "       fetched from keyserver.ubuntu.com and checked to be $FEX_PPA_FINGERPRINT, as $FEX_KEYRING"
-    say "would: apt-get install $(fex_package) (and gnupg, to check the key, if it is missing)"
-    say "would: register FEX with binfmt_misc (the package's binfmt.d files, by systemd-binfmt)"
+    say "would: apt-get install $(fex_package) fex-emu-binfmt64 (and gnupg, to check the key, if it is missing). apt"
+    say "       removes nothing for it: with qemu-user-static, which it conflicts with, this stops"
+    say "would: register FEX with binfmt_misc (fex-emu-binfmt64's binfmt.d file, by systemd-binfmt)"
     if [ -n "$ROOTFS" ]; then
-      say "would: fetch an x86_64 root file system with FEXRootFSFetcher, as $(id -un), into ~/.fex-emu (about 1 GB;"
+      say "would: fetch an x86_64 root file system with FEXRootFSFetcher, as $(id -un), into ~/.local/share/fex-emu (about 500 MB to fetch;"
       say "       FEX checks the image against the hash in its own list)"
     else
       say "no x86_64 root file system (add --rootfs): only static x86_64 programs, or ones whose libraries you provide, run"
@@ -134,6 +167,13 @@ apply_box64() {
   reload_binfmt
 }
 
+# $had says whether the PPA was there before this run.
+fex_failed() {
+  [ -z "$had" ] || die "$1"
+  $SUDO rm -f "$FEX_SOURCES" "$FEX_KEYRING"
+  die "$1; its PPA and signing key have been taken off the guest again"
+}
+
 apply_fex() {
   [ "$DISTRO" = ubuntu ] || die "FEX-Emu is packaged only for Ubuntu; this guest is $DISTRO (use box64)"
   [ -n "$CODENAME" ] || die "no VERSION_CODENAME in /etc/os-release"
@@ -146,17 +186,25 @@ apply_fex() {
   got=$(gpg --batch --with-colons --show-keys "$tmp/key.asc" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
   [ "$got" = "$FEX_PPA_FINGERPRINT" ] || die "the key server gave a key with fingerprint '$got', not $FEX_PPA_FINGERPRINT"
   gpg --batch --dearmor <"$tmp/key.asc" >"$tmp/key.gpg"
+  # A PPA that apt cannot use would fail every later apt-get update of the guest, so one added here comes off again.
+  had=
+  if [ -e "$FEX_SOURCES" ]; then had=yes; fi
   $SUDO install -d -m 0755 /etc/apt/keyrings
   $SUDO install -m 0644 "$tmp/key.gpg" "$FEX_KEYRING"
   echo "deb [signed-by=$FEX_KEYRING] https://ppa.launchpadcontent.net/fex-emu/fex/ubuntu $CODENAME main" |
     $SUDO tee "$FEX_SOURCES" >/dev/null
-  $APT update
-  $APT install "$(fex_package)"
+  $APT update || fex_failed "apt-get update failed with FEX-Emu's PPA for $CODENAME"
+  # The emulator's package registers nothing: that is fex-emu-binfmt64's part. It conflicts with qemu-user-static,
+  # which is the person's to remove.
+  $APT install --no-remove "$(fex_package)" fex-emu-binfmt64 || fex_failed "FEX-Emu could not be installed"
   reload_binfmt
   if [ -n "$ROOTFS" ]; then
     command -v FEXRootFSFetcher >/dev/null 2>&1 || die "no FEXRootFSFetcher after installing $(fex_package)"
-    # -y: take the default image for this distribution; -x: extract it rather than keep the SquashFS file.
-    FEXRootFSFetcher -y -x
+    # -y: take the default image for this distribution; -x: extract it rather than keep the SquashFS file. The package
+    # brings zenity, and with it installed the fetcher opens a window, over ssh too, and exits 0 having fetched
+    # nothing: hence --force-ui=tty, and the look for what it fetched.
+    FEXRootFSFetcher -y -x --force-ui=tty
+    have_rootfs || die "FEXRootFSFetcher fetched no root file system (its messages are above)"
   fi
 }
 
@@ -167,6 +215,9 @@ check() {
   trap 'rm -rf "$dir"' EXIT
   printf '%s' "$HELLO_X86" | base64 -d >"$dir/hello-x86_64"
   chmod +x "$dir/hello-x86_64"
+  if [ -n "$(handler box64)" ] && [ -n "$(handler FEX FEXInterpreter)" ]; then
+    say "note: box64 and FEX are both registered; the kernel runs an x86_64 program with the one registered last"
+  fi
   say "binfmt_misc: $h ($(sed -n 's/^interpreter //p' "/proc/sys/fs/binfmt_misc/$h"))"
   out=$("$dir/hello-x86_64" 2>&1) || die "the x86_64 test program failed: $out"
   case $out in
@@ -175,16 +226,33 @@ check() {
   esac
 }
 
-remove() {
-  if [ "$ENGINE" = box64 ]; then
-    $APT remove box64
+autoremove() {
+  if [ -z "$unneeded" ]; then
     $APT autoremove
   else
-    $APT remove fex-emu-armv8.0 fex-emu-armv8.2 fex-emu-armv8.4 2>/dev/null || true
+    say "left installed: packages that nothing needs, some of which were so before this; to clear them: sudo apt-get autoremove"
+  fi
+}
+
+remove() {
+  # autoremove takes every package nothing needs any more. It is run only if there was none before this removal, so
+  # that what goes is what the emulator brought.
+  unneeded=
+  if apt-get -s autoremove 2>/dev/null | grep -q '^Remv '; then unneeded=yes; fi
+  if [ "$ENGINE" = box64 ]; then
+    $APT remove box64
+    autoremove
+  else
+    # Only what is installed: apt-get refuses the whole command for one name it does not know. A removal that fails
+    # stops here, with the PPA still there, so that it can be tried again.
+    installed=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'fex-emu-*' 2>/dev/null |
+      awk 'substr($1, 2, 1) !~ /[nc]/ { print $2 }')
+    # shellcheck disable=SC2086 # one word for each package
+    [ -z "$installed" ] || $APT remove $installed
     $SUDO rm -f "$FEX_SOURCES" "$FEX_KEYRING"
     $APT update
-    $APT autoremove
-    say "left alone: ~/.fex-emu (FEX's settings and any root file system); delete it by hand if you want the room back"
+    autoremove
+    say "left alone: ~/.fex-emu and ~/.local/share/fex-emu (FEX's settings and any root file system); delete them by hand if you want the room back"
   fi
   reload_binfmt
 }

@@ -13,8 +13,8 @@ struct Restart: Equatable {
 
     /// Whether a snapshot is taken while the machine is off.
     let snapshot: Bool
-    /// When to give up on its shutting down.
-    let deadline: Date
+    /// When to give up on its shutting down. Time the Mac sleeps does not count: the system in the machine sleeps too.
+    let deadline: SuspendingClock.Instant
     var step = Step.shuttingDown
 
     /// How long a system has to shut down.
@@ -43,10 +43,10 @@ extension Library {
     /// Shut the machine down, and once it is off start it again, taking a snapshot in between if asked to. The person
     /// has answered the question by now.
     @discardableResult
-    func restart(_ id: UUID, snapshot: Bool = false, now: Date = .now) -> Task<Void, Never>? {
+    func restart(_ id: UUID, snapshot: Bool = false, now: SuspendingClock.Instant = .now) -> Task<Void, Never>? {
         guard let machine = machines.first(where: { $0.id == id }), canRestart(machine),
               !snapshot || machine.hasControls else { return nil }
-        restarts[id] = Restart(snapshot: snapshot, deadline: now.addingTimeInterval(Restart.patience))
+        restarts[id] = Restart(snapshot: snapshot, deadline: now.advanced(by: .seconds(Restart.patience)))
         AccessibilityNotification.Announcement(snapshot ? String(localized: "Shutting down to take a snapshot…")
             : String(localized: "Shutting down to restart…")).post()
         return Task {
@@ -65,7 +65,7 @@ extension Library {
     func callOffRestarts() { restarts = [:] }
 
     /// Look at what each restart is waiting for. Called whenever it has been asked who is running.
-    func advanceRestarts(now: Date = .now) {
+    func advanceRestarts(now: SuspendingClock.Instant = .now) {
         for (id, restart) in restarts where restart.step == .shuttingDown {
             guard let machine = machines.first(where: { $0.id == id }) else {
                 restarts[id] = nil

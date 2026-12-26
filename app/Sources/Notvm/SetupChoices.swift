@@ -38,7 +38,7 @@ enum SetupChoices {
                 guard value == "true" || value == "false" else { return nil }
                 kept[name] = value
             case "nic":
-                guard ["intel", "usb", "none"].contains(word) else { return nil }
+                guard ["intel", "usb", "virtio", "none"].contains(word) else { return nil }
                 // These settings come after the app's, so a card named here would undo Offline. Only having none is kept.
                 if word == "none" { kept[name] = "\"none\"" }
             case "boot-once":

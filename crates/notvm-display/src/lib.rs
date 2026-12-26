@@ -222,7 +222,10 @@ impl<I: Input> App<I> {
         let scale = window.scale_factor();
         let corner = corner.to_logical::<f64>(scale);
         let size = window.inner_size().to_logical::<f64>(scale);
-        let place = Place::of(&measured(&monitor), (corner.x, corner.y), (size.width, size.height), self.zoom);
+        let on = measured(&monitor);
+        let all = all_measured(window.available_monitors());
+        let on = all.into_iter().find(|m| (m.x, m.y) == (on.x, on.y)).unwrap_or(on);
+        let place = Place::of(&on, (corner.x, corner.y), (size.width, size.height), self.zoom);
         let line = place.line();
         for line in [line, Place::screen_line((self.fb.width, self.fb.height))] {
             self.kept.take(&line);
@@ -428,7 +431,7 @@ impl<I: Input> ApplicationHandler for App<I> {
             .with_title(&self.title)
             .with_inner_size(PhysicalSize::new(self.fb.width, self.fb.height));
         let window = event_loop.create_window(attributes).expect("cannot open a window");
-        let monitors: Vec<Monitor> = event_loop.available_monitors().map(|m| measured(&m)).collect();
+        let monitors = all_measured(event_loop.available_monitors());
         let scale = window.scale_factor();
         let bar = f64::from(window.outer_size().height.saturating_sub(window.inner_size().height)) / scale;
         if let Some((monitor, place)) = self.kept.open(&monitors, bar, (self.fb.width, self.fb.height)) {
@@ -620,6 +623,13 @@ impl<I: Input> ApplicationHandler for App<I> {
     }
 }
 
+/// Every monitor there is, with those of one kind told apart.
+fn all_measured(monitors: impl Iterator<Item = winit::monitor::MonitorHandle>) -> Vec<Monitor> {
+    let mut all: Vec<Monitor> = monitors.map(|m| measured(&m)).collect();
+    place::tell_apart(&mut all);
+    all
+}
+
 /// A monitor in points, each counted by its own density, as macOS arranges them.
 fn measured(monitor: &winit::monitor::MonitorHandle) -> Monitor {
     let scale = monitor.scale_factor();
@@ -632,6 +642,7 @@ fn measured(monitor: &winit::monitor::MonitorHandle) -> Monitor {
         width: size.width,
         height: size.height,
         scale,
+        nth: 0,
     }
 }
 

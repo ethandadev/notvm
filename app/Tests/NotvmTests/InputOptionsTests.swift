@@ -45,9 +45,12 @@ private func machine(_ system: Machine.System = .linux) -> Machine {
     let keep = try Keep("fingers")
     let disk = try keep.file("a.img", in: keep.disks)
     let fingers = try keep.file("a.img.fingerprint", in: keep.disks)
+    // A saved state that was being written when the engine was killed goes too.
+    let half = try keep.file("a.img.suspend.partial", in: keep.disks)
     let machine = try keep.add(Machine(name: "a", system: .linux, disk: disk.path))
     keep.library.remove(machine.id, trash: true)
     #expect(!FileManager.default.fileExists(atPath: fingers.path))
+    #expect(!FileManager.default.fileExists(atPath: half.path))
 }
 
 @Test func aTouchpadIsLeftOutWhereNotvmWouldRefuseIt() {

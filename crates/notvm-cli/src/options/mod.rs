@@ -59,6 +59,8 @@ pub(crate) struct Args {
     pub(crate) touchpad: bool,
     /// The network adapter is a USB one rather than the Intel card.
     pub(crate) usb_nic: bool,
+    /// The network adapter is a virtio one rather than the Intel card.
+    pub(crate) virtio_nic: bool,
     pub(crate) audio: bool,
     pub(crate) microphone: bool,
     /// Download and upload speed limits, in megabits a second.
@@ -198,6 +200,7 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
         tablet: true,
         touchpad: false,
         usb_nic: false,
+        virtio_nic: false,
         audio: true,
         microphone: false,
         net_down: None,
@@ -300,6 +303,10 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
         // 3D needs it, and it cannot be disguised, so the one line below says so.
         if let Some(flag) = stealth::refused(a.share.is_some(), a.balloon) {
             eprintln!("notvm: --stealth cannot go with {flag}, which a guest sees is virtual");
+            std::process::exit(2);
+        }
+        if a.virtio_nic {
+            eprintln!("notvm: --stealth cannot go with --nic virtio, which a guest sees is virtual");
             std::process::exit(2);
         }
         if a.gpu {

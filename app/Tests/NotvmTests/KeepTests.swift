@@ -219,6 +219,7 @@ final class Keep {
     machine.identity = Identity(model: "Dell XPS 15")
     machine.stealth = true
     try keep.file("a.img.identity", "00000000000000aa\n")
+    try keep.file("a.img.fingerprint", "fingers")
     try keep.file("a.img.setup", "cpus = 1\nsecure-boot = true\nnic = \"usb\"\n")
     try keep.add(machine)
     let file = keep.folder.appendingPathComponent("debian.notvm")
@@ -229,6 +230,7 @@ final class Keep {
     #expect(copy.disk.hasPrefix(keep.disks.path + "/"))
     #expect(keep.read(copy.disk) == "system")
     #expect(keep.read(copy.disk + ".identity") == "00000000000000aa\n")
+    #expect(keep.read(copy.disk + ".fingerprint") == "fingers")
     #expect(keep.read(copy.disk + ".setup") == "cpus = 1\nsecure-boot = true\n")
     let second = try #require(copy.secondDisk)
     #expect(second != machine.secondDisk && second.hasPrefix(keep.disks.path + "/"))

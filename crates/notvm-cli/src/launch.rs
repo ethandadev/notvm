@@ -34,6 +34,7 @@ use notvm_devices::usb_display::UsbDisplay;
 use notvm_devices::usb_fingerprint::{Finger, UsbFingerprint};
 use notvm_devices::usb_net::UsbNet;
 use notvm_devices::virtio_gpu::VirtioGpu;
+use notvm_devices::virtio_net;
 use notvm_devices::virtiofs;
 use notvm_devices::xhci::Xhci;
 use notvm_hv::{ffi::*, Gic, Vm};
@@ -451,42 +452,52 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         _ => None,
     };
     if args.net && !args.usb_nic {
-        let nic = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
-        network = Some(nic.nat().clone());
-        cable = Some(nic.cable());
-        replug_after_sleep(nic.cable());
-        if bridge.is_none() && !args.host_only {
-            replug_after_route_change(nic.cable());
+        // The two PCI cards go in the same slot.
+        let (card, nat, plug): (Box<dyn PciFunction>, Nat, _) = if args.virtio_nic {
+            let line = Box::new(|level| Gic::set_spi(32 + boot::PCIE_NIC_SPI, level));
+            let (card, nat, plug) = virtio_net::new(ram.clone(), line, Gic::send_msi, args.profile.nic_mac);
+            (Box::new(card), nat, plug)
+        } else {
+            let card = E1000::new(ram.clone(), 32 + boot::PCIE_NIC_SPI, args.profile.nic_mac);
+            let (nat, plug) = (card.nat().clone(), card.cable());
+            (Box::new(card), nat, plug)
+        };
+        network = Some(nat.clone());
+        cable = Some(plug.clone());
+        replug_after_sleep(plug.clone());
+        // A closed `--vm-network` has no way out, which the Mac's routes could change.
+        if bridge.is_none() && !args.host_only && args.vm_network.is_none() {
+            replug_after_route_change(plug);
         }
         if let Some(link) = &bridge {
-            put_on_bridge(nic.nat(), link, &args, args.profile.nic_mac)?;
+            put_on_bridge(&nat, link, &args, args.profile.nic_mac)?;
         } else {
-            forward(nic.nat(), &args.forwards);
-            nic.nat().host_access(HostAccess::Ports(args.host_ports.clone()));
+            forward(&nat, &args.forwards);
+            nat.host_access(HostAccess::Ports(args.host_ports.clone()));
             if args.host_only {
-                nic.nat().host_only();
+                nat.host_only();
             }
             if args.block_ntp {
-                nic.nat().block_time_sync();
+                nat.block_time_sync();
             }
-            nic.nat().limit(args.net_down, args.net_up);
+            nat.limit(args.net_down, args.net_up);
             if let Some(dav) = &web_share {
-                nic.nat().share(dav.clone());
+                nat.share(dav.clone());
             }
             if let Some(helper) = &helper {
-                nic.nat().helper(helper.clone());
+                nat.helper(helper.clone());
             }
             if let Some(printing) = &printing {
-                nic.nat().printing(printing.clone());
+                nat.printing(printing.clone());
             }
             if let Some(path) = &args.pcap {
-                capture(nic.nat(), path)?;
+                capture(&nat, path)?;
             }
             if let Some(directory) = &args.vm_network {
-                nic.nat().join(directory.as_ref()).map_err(|e| format!("--vm-network {directory}: {e}"))?;
+                nat.join(directory.as_ref()).map_err(|e| format!("--vm-network {directory}: {e}"))?;
             }
         }
-        host.add(boot::PCIE_NIC_DEV as u8, Box::new(nic));
+        host.add(boot::PCIE_NIC_DEV as u8, card);
     }
     if let Some(fb) = screen.as_ref().filter(|_| args.gpu) {
         if let (Some(name), Some(id)) = (args.profile.gpu_renderer(), args.profile.gpu_pci_id()) {

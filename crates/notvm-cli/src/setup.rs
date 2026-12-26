@@ -75,8 +75,10 @@ impl Saved {
                 "usb-display" => saved.usb_display = Some(flag().map_err(at)?),
                 "nic" => {
                     let word = value_of(value).map_err(at)?;
-                    saved.nic =
-                        Some(Nic::from_word(&word).ok_or_else(|| at(format!("{word:?} is not intel, usb or none")))?);
+                    saved.nic = Some(
+                        Nic::from_word(&word)
+                            .ok_or_else(|| at(format!("{word:?} is not intel, usb, virtio or none")))?,
+                    );
                 }
                 "boot-once" => {
                     saved.boot_once = Some(device(&value_of(value).map_err(at)?).map_err(at)?);
@@ -173,6 +175,7 @@ impl Saved {
         if let (Some(nic), None) = (self.nic, args.stealth) {
             args.net = nic != Nic::None;
             args.usb_nic = nic == Nic::Usb;
+            args.virtio_nic = nic == Nic::Virtio;
         }
         if let Some(on) = self.usb_display {
             args.no_usb_display = !on;
@@ -267,6 +270,8 @@ pub fn settings_of(args: &Args) -> Settings {
             Nic::None
         } else if args.usb_nic {
             Nic::Usb
+        } else if args.virtio_nic {
+            Nic::Virtio
         } else {
             Nic::Intel
         },
