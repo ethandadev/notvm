@@ -104,7 +104,7 @@ struct PressTests {
         // Stands in for `notvm snapshot <disk> <verb> [name]`.
         let tool = try keep.file("notvm", """
             #!/bin/sh
-            [ "$1" = snapshot ] || exit 0
+            [ "$1" = snapshot ] && [ -n "$2" ] || exit 0
             mkdir -p "$2.snapshots"
             case "$3" in
                 list) ls "$2.snapshots" ;;
