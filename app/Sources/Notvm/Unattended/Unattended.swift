@@ -69,8 +69,9 @@ enum Unattended {
 }
 
 extension Installer {
-    /// The ones seen to install themselves from the click to their login screen.
-    var installsItself: Bool { name == "Debian (network install)" }
+    /// Offered only for one seen to install itself from the click to its login screen, untouched. None has been yet:
+    /// Debian's one run needed a hand, and was before the last changes to its answers.
+    var installsItself: Bool { false }
 }
 
 extension Library {

@@ -54,7 +54,7 @@ struct DebianAnswers: Equatable, Sendable {
         var title: String { self == .xfce ? "Xfce" : "GNOME" }
         var task: String { "\(rawValue)-desktop" }
 
-        /// The ones seen to install through to their login screen, which alone are offered.
+        /// The ones the sheet lists. An untouched run to the login screen is still owed: see `installsItself`.
         static let verified: [Desktop] = [.xfce]
     }
 
