@@ -1,5 +1,6 @@
 //! One instruction at a time, written for clarity: this is what the translator will be compared with.
 
+mod bcd;
 mod flow;
 mod int;
 mod string;
@@ -122,6 +123,9 @@ impl Step<'_> {
             return done;
         }
         if let Some(done) = self.x87() {
+            return done;
+        }
+        if let Some(done) = self.bcd() {
             return done;
         }
         Err(Stop::Unsupported(self.insn.op))
