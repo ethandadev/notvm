@@ -97,7 +97,7 @@ pub struct Insn {
     pub lock: bool,
     /// 0xF2 or 0xF3, the last one given.
     pub rep: Option<u8>,
-    /// The segment an override prefix names.
+    /// The segment an override prefix puts in force. In 64-bit code that is only ever FS or GS.
     pub seg: Option<u8>,
     pub len: u8,
 }

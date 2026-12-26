@@ -2,7 +2,7 @@
 //! written from the rules in Intel's manual (volume 2), not recorded from a processor.
 
 use notvm_x86::flags::{AF, CF, DF, IF, IOPL, OF, PF, SF, STATUS, ZF};
-use notvm_x86::state::{CS, DS, ES, RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP, SS};
+use notvm_x86::state::{CS, DS, ES, GS, RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP, SS};
 use notvm_x86::{step, Access, Cpu, Fault, Memory, Op, Ports, Stop};
 
 /// 64 KiB from address 0. Code goes at 0x1000.
@@ -275,6 +275,18 @@ fn what_the_manual_says_and_rosetta_does_otherwise() {
     // MOVSXD without REX.W is a 32-bit move.
     let (c, _) = run(Cpu::long64(), &[0x63, 0xc3], |c, _| c.gpr[RBX] = 0x8000_0000);
     assert_eq!(c.gpr[RAX], 0x8000_0000);
+    // A CS, SS, DS or ES prefix after GS is ignored in 64-bit code (Rosetta lets it cancel GS).
+    for over in [0x26, 0x2e, 0x36, 0x3e] {
+        // mov rax, gs:[0] and gs lodsb.
+        for code in [&[0x65, over, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0][..], &[0x65, over, 0xac]] {
+            let (c, _) = run(Cpu::long64(), code, |c, r| {
+                c.seg[GS].base = 0x2000;
+                r.bytes(0, &[0x11]);
+                r.bytes(0x2000, &[0x99]);
+            });
+            assert_eq!(c.gpr[RAX], 0x99);
+        }
+    }
 }
 
 #[test]

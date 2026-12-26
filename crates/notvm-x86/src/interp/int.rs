@@ -123,7 +123,7 @@ impl Step<'_> {
 
     fn translate_byte(&mut self) -> Done {
         let offset = self.cpu.gpr[RBX].wrapping_add(self.reg(RAX, 1)) & mask(self.insn.adsize);
-        let seg = self.insn.seg.filter(|&s| self.mode != Mode::Long64 || s >= 4).unwrap_or(3);
+        let seg = self.insn.seg.unwrap_or(3);
         let v = self.load(self.linear(seg, offset), 1, Access::Read)?;
         self.set_reg(RAX, 1, v);
         Ok(())

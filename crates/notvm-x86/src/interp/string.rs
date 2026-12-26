@@ -3,7 +3,7 @@
 use super::{Done, Step};
 use crate::flags::{self, DF, STATUS, ZF};
 use crate::insn::Op;
-use crate::state::{Access, Fault, Mode, DS, ES, RAX, RCX, RDI, RDX, RSI};
+use crate::state::{Access, Fault, DS, ES, RAX, RCX, RDI, RDX, RSI};
 
 impl Step<'_> {
     pub(super) fn string(&mut self) -> Option<Done> {
@@ -48,11 +48,7 @@ impl Step<'_> {
 
     /// The source, at DS:rSI unless a prefix names another segment.
     fn source(&self) -> u64 {
-        let seg = match self.insn.seg {
-            Some(s) if self.mode != Mode::Long64 || s >= 4 => s,
-            _ => DS as u8,
-        };
-        self.linear(seg, self.reg(RSI, self.insn.adsize))
+        self.linear(self.insn.seg.unwrap_or(DS as u8), self.reg(RSI, self.insn.adsize))
     }
 
     /// The destination, always at ES:rDI.

@@ -109,6 +109,8 @@ impl Decoder<'_> {
         let opcode = loop {
             let b = self.byte()?;
             match b {
+                // Ignored in 64-bit code, so an earlier FS or GS stays in force.
+                0x26 | 0x2e | 0x36 | 0x3e if long => {}
                 0x26 => self.out.seg = Some(ES as u8),
                 0x2e => self.out.seg = Some(CS as u8),
                 0x36 => self.out.seg = Some(SS as u8),
@@ -153,13 +155,9 @@ impl Decoder<'_> {
         }
     }
 
-    /// A memory operand with its default segment replaced by the override. In 64-bit code only FS
-    /// and GS overrides do anything.
+    /// A memory operand with its default segment replaced by the override.
     pub fn segment(&self, default: usize) -> u8 {
-        match self.out.seg {
-            Some(s) if self.mode != Mode::Long64 || usize::from(s) >= FS => s,
-            _ => default as u8,
-        }
+        self.out.seg.unwrap_or(default as u8)
     }
 
     pub fn absolute(&self, offset: u64, size: u8) -> Operand {
