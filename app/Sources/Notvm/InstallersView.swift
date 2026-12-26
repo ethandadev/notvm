@@ -190,6 +190,9 @@ struct InstallersView: View {
         .menuIndicator(.hidden)
         .buttonBorderShape(.circle)
         .fixedSize()
+        .foregroundStyle(.primary)
+        // The dots are a drawn picture with no line of text, which the row lines its parts up by.
+        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
         .help("Show the downloaded file, or delete it to free its room")
         .accessibilityLabel("Downloaded file of \(installer.name)")
     }

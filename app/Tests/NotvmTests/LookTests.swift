@@ -163,3 +163,23 @@ private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
     let screen = try #require(found.first { $0.words.hasPrefix("No picture of") })
     #expect(close.frame.minY - screen.frame.maxY < 24)
 }
+
+/// An installer already downloaded has a menu beside its button, which must not move them off the row's title.
+@MainActor
+@Test func aKeptInstallersButtonsAreLevelWithItsName() async throws {
+    let keep = try Keep("kept-level")
+    keep.library.stillLife = true
+    let kept = Installer.all[0]
+    let other = Installer.all[1]
+    keep.library.downloads.pose(kept, .offered(Samples.offer("debian.iso", 742, kept: true)))
+    keep.library.downloads.pose(other, .offered(Samples.offer("ubuntu.iso", 3_160)))
+    let window = try await window(of: InstallersView().environment(keep.library), width: 700, height: 700)
+    defer { window.contentView = NSView() }
+    let found = Element(object: try #require(window.contentView)).all
+    func drop(_ installer: Installer, _ button: String) throws -> CGFloat {
+        let title = try #require(found.first { $0.words == installer.name })
+        let pressed = try #require(found.first { $0.role == "AXButton" && $0.words == "\(button) \(installer.name)" })
+        return title.frame.midY - pressed.frame.midY
+    }
+    #expect(try abs(drop(kept, "Install") - drop(other, "Download and Install")) < 1.5)
+}
