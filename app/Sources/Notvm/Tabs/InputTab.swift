@@ -15,6 +15,12 @@ extension MachineView {
             Toggle("Type what this Mac’s keys show", isOn: byCharacter)
             caption("The machine gets the character a key types on this Mac, rather than the key’s place.")
         }
+        Section("Pointer") {
+            Toggle("Trackpad as a touchpad (gestures; captures the pointer)", isOn: flag(\.touchpad))
+            Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
+                .disabled(machine.touchpad == true)
+        }
+        .disabled(frozen)
         if machine.hasUSB {
             Section {
                 Toggle("Game controller", isOn: unsetWhenOff(\.gamepad))
