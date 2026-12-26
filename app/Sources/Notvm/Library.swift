@@ -1667,6 +1667,7 @@ final class Library {
         }
         for (id, _) in asked { missed[id] = nil }
         sweepThrowaways(alive: Set(answers.keys))
+        sweepAnswers()
         // Two machines on one disk (disposable ones) would both be given the answer of the first.
         let found = Set(machines.filter { processes[$0.id] != nil || answers[$0.id] != nil }.map(\.id))
         // `mute` is asked apart from `status` and can be too slow on its own.
