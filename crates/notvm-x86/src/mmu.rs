@@ -43,7 +43,7 @@ const CODE_USER: u32 = 1 << 2;
 const CODE_RESERVED: u32 = 1 << 3;
 const CODE_FETCH: u32 = 1 << 4;
 
-const TLB_ENTRIES: usize = 256;
+const TLB_ENTRIES: usize = 1024;
 
 /// Physical memory. An access is 1, 2, 4 or 8 bytes inside one 4 KiB page, or a single byte, and the
 /// value is little-endian. It cannot fail: where nothing is, a PC reads all ones and drops writes.
@@ -114,6 +114,14 @@ fn pcid(cpu: &Cpu) -> u16 {
         (cpu.cr3 & 0xfff) as u16
     } else {
         0
+    }
+}
+
+/// Compatibility mode's own addresses are 32 bits wide; the processor's there are not.
+fn address_mask(cpu: &Cpu, request: Request) -> u64 {
+    match cpu.efer & EFER_LMA != 0 && (request.implicit || cpu.mode() == Mode::Long64) {
+        true => u64::MAX,
+        false => u32::MAX.into(),
     }
 }
 
@@ -371,13 +379,57 @@ pub struct Mmu<P> {
     tlb: [Option<Entry>; TLB_ENTRIES],
     /// PAE's four page directory pointers, loaded with CR3.
     pointers: [u64; 4],
+    changes: u64,
 }
 
 impl<P: Physical> Mmu<P> {
     /// With nothing cached. For a processor that already has PAE paging on, call
     /// [`Memory::reload`] too.
     pub fn new(physical: P) -> Mmu<P> {
-        Mmu { physical, tlb: [None; TLB_ENTRIES], pointers: [0; 4] }
+        Mmu { physical, tlb: [None; TLB_ENTRIES], pointers: [0; 4], changes: 0 }
+    }
+
+    /// A number that goes up when a translation is cached or forgotten. While it stays, an access that
+    /// found its page cached before finds the same again, at the same privilege and control registers.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// Where the byte at `linear` is, if it can be said without looking at the tables: the access then
+    /// reads and writes nothing but the byte, and changes nothing that is cached. `None` also where the
+    /// access would fault.
+    #[inline]
+    pub fn peek(&self, cpu: &Cpu, linear: u64, why: Access) -> Option<u64> {
+        let request = Request::new(cpu, why);
+        let linear = linear & address_mask(cpu, request);
+        let Some(format) = paging(cpu) else {
+            return Some(linear);
+        };
+        if format == Paging::Long && !canonical(linear) {
+            return None;
+        }
+        self.cached(cpu, linear, request)
+    }
+
+    /// Where the instruction byte at `linear` is, as fetching it finds it: the tables are walked and
+    /// marked if need be.
+    pub fn fetch_address(&mut self, cpu: &Cpu, linear: u64) -> Result<u64, Fault> {
+        match self.peek(cpu, linear, Access::Fetch) {
+            Some(at) => Ok(at),
+            None => Ok(self.translate(cpu, linear, 1, Access::Fetch)?[0].0),
+        }
+    }
+
+    #[inline]
+    fn cached(&self, cpu: &Cpu, linear: u64, request: Request) -> Option<u64> {
+        let page = linear >> 12;
+        let e = self.tlb[page as usize % TLB_ENTRIES].as_ref()?;
+        // What it does not allow is looked up again, as the tables may allow it by now.
+        (e.page == page
+            && (e.global || e.pcid == pcid(cpu))
+            && permits(cpu, e.rights, request)
+            && (!request.write || e.dirty))
+            .then_some(e.frame | linear & 0xfff)
     }
 
     fn walk(&mut self, cpu: &Cpu, format: Paging, linear: u64, request: Request) -> Result<Walk, Fault> {
@@ -453,18 +505,10 @@ impl<P: Physical> Mmu<P> {
         if format == Paging::Long && !canonical(linear) {
             return Err(Fault::Gp(0));
         }
-        let page = linear >> 12;
-        let id = pcid(cpu);
-        if let Some(e) = self.tlb[page as usize % TLB_ENTRIES] {
-            // What it does not allow is looked up again, as the tables may allow it by now.
-            if e.page == page
-                && (e.global || e.pcid == id)
-                && permits(cpu, e.rights, request)
-                && (!request.write || e.dirty)
-            {
-                return Ok(Found { at: e.frame | linear & 0xfff, walk: None });
-            }
+        if let Some(at) = self.cached(cpu, linear, request) {
+            return Ok(Found { at, walk: None });
         }
+        let id = pcid(cpu);
         match self.walk(cpu, format, linear, request) {
             Ok(walk) => Ok(Found { at: walk.entry.frame | linear & 0xfff, walk: Some(walk) }),
             Err(fault) => {
@@ -486,15 +530,14 @@ impl<P: Physical> Mmu<P> {
             }
         }
         self.tlb[walk.entry.page as usize % TLB_ENTRIES] = Some(walk.entry);
+        self.changes += 1;
     }
 
     /// The physical address of each part of an access, with its length; the second is empty unless
     /// the access crosses into another page. Both pages are checked before either is touched.
     fn translate(&mut self, cpu: &Cpu, linear: u64, size: u8, why: Access) -> Result<[(u64, u8); 2], Fault> {
         let request = Request::new(cpu, why);
-        // Compatibility mode's own addresses are 32 bits wide; the processor's there are not.
-        let long = cpu.efer & EFER_LMA != 0 && (request.implicit || cpu.mode() == Mode::Long64);
-        let mask = if long { u64::MAX } else { u32::MAX.into() };
+        let mask = address_mask(cpu, request);
         let linear = linear & mask;
         let first = (0x1000 - (linear & 0xfff)).min(size.into()) as u8;
         let low = self.find(cpu, linear, request)?;
@@ -523,6 +566,7 @@ impl<P: Physical> Mmu<P> {
             };
             if gone {
                 *slot = None;
+                self.changes += 1;
             }
         }
     }
@@ -530,6 +574,11 @@ impl<P: Physical> Mmu<P> {
 
 impl<P: Physical> Memory for Mmu<P> {
     fn read(&mut self, cpu: &mut Cpu, at: u64, size: u8, why: Access) -> Result<u64, Fault> {
+        if at & 0xfff <= 0x1000 - u64::from(size) {
+            if let Some(found) = self.peek(cpu, at, why) {
+                return Ok(self.physical.read(found, size));
+            }
+        }
         let [low, high] = self.translate(cpu, at, size, why)?;
         if high.1 == 0 {
             return Ok(self.physical.read(low.0, size));
@@ -543,6 +592,12 @@ impl<P: Physical> Memory for Mmu<P> {
     }
 
     fn write(&mut self, cpu: &mut Cpu, at: u64, size: u8, value: u64, why: Access) -> Result<(), Fault> {
+        if at & 0xfff <= 0x1000 - u64::from(size) {
+            if let Some(found) = self.peek(cpu, at, why) {
+                self.physical.write(found, size, value);
+                return Ok(());
+            }
+        }
         let [low, high] = self.translate(cpu, at, size, why)?;
         if high.1 == 0 {
             self.physical.write(low.0, size, value);
