@@ -63,6 +63,11 @@ kept in the machine's `<disk>.identity` file, as a line `hardware 2`:
   every machine whose file is in force (it has the `default` line, or `--stealth` is given). The line does nothing in a
   file that is not.
 
+Revision 3, which a machine made by 1.1 gets, adds to that for a machine with an identity of its own: the battery's
+`_BIX`, with the cycle count of the Mac's battery and the share of its design capacity it still holds, and `_CPC`, the
+performance controls a guest's frequency driver (`cppc_cpufreq` in Linux) reads. The speeds are made up to match SMBIOS,
+and what the guest asks for changes nothing: the Mac decides how fast its cores go. Windows has not been tried with it.
+
 **To give a machine that exists the new hardware**, when its guest can take new hardware (Linux can; Windows may ask
 for its drivers again, or to be activated again), shut it down (a suspended machine keeps the hardware it was suspended
 with, so do not suspend it) and add the line to its file:
