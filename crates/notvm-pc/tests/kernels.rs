@@ -1,0 +1,89 @@
+//! The small kernels of tests/x86/kernels, each run on `Stepper` and on `Blocks`: both must print the
+//! same, and leave the same processor, memory and time. `sh tests/x86/kernels/build.sh` assembles them.
+
+use notvm_pc::board::Board;
+use notvm_pc::{Machine, Stopped};
+use notvm_x86::{Blocks, Cpu, Engine, Stepper};
+
+const BASE: u64 = 0x1_0000;
+const RAM: usize = 8 << 20;
+/// Far more than any of them needs.
+const LONG: u64 = 2_000_000;
+
+/// What a kernel printed, and why the machine stopped each time.
+#[derive(Debug, PartialEq, Eq)]
+struct Run {
+    printed: String,
+    stops: Vec<Stopped>,
+}
+
+/// Run a kernel to its end. Each time it stops, `outside` may do something from outside and answer true
+/// to go on. It is given how often it has done so, and `slice` is how far the machine runs at a time.
+fn run_with(
+    kernel: &[u8],
+    engine: Box<dyn Engine<notvm_pc::PcMemory> + Send>,
+    slice: u64,
+    outside: &dyn Fn(&mut Machine, usize) -> bool,
+) -> (Machine, Run) {
+    let mut m = Machine::new(RAM, engine, 0);
+    m.ram_mut()[BASE as usize..BASE as usize + kernel.len()].copy_from_slice(kernel);
+    let sys = m.cpu.sys.clone();
+    m.cpu = Cpu { rip: BASE, sys, ..Cpu::prot32() };
+    let mut run = Run { printed: String::new(), stops: Vec::new() };
+    let mut turn = 0;
+    loop {
+        let stop = m.run(m.time().saturating_add(slice));
+        run.printed += &String::from_utf8(m.printed()).unwrap();
+        assert!(m.time() < LONG, "no end after {}", run.printed);
+        if stop == Stopped::Time {
+            continue;
+        }
+        run.stops.push(stop);
+        if !outside(&mut m, turn) {
+            return (m, run);
+        }
+        turn += 1;
+    }
+}
+
+/// On both engines, and on one of them in small slices too.
+fn kernel(kernel: &[u8], outside: &dyn Fn(&mut Machine, usize) -> bool) -> Run {
+    let (mut stepper, run) = run_with(kernel, Box::new(Stepper), LONG, outside);
+    for (engine, slice) in [(Box::new(Blocks::new()) as Box<_>, LONG), (Box::new(Blocks::new()) as Box<_>, 7)] {
+        let (mut other, again) = run_with(kernel, engine, slice, outside);
+        assert_eq!(run, again);
+        assert_eq!(stepper.cpu, other.cpu);
+        assert_eq!((stepper.time(), stepper.slept()), (other.time(), other.slept()));
+        assert!(stepper.ram_mut() == other.ram_mut(), "memory differs");
+    }
+    run
+}
+
+/// The lines a kernel prints when every check holds.
+fn passed(checks: &[&str]) -> String {
+    checks.iter().map(|name| format!("{name} ok\n")).collect::<String>() + "done\n"
+}
+
+fn alone(_: &mut Machine, _: usize) -> bool {
+    false
+}
+
+/// Put a line of the I/O APIC up or down, as a chip would.
+#[allow(dead_code)]
+fn line(m: &mut Machine, n: u8, up: bool) {
+    let mut board = m.board();
+    let Board { ioapic, lapic, .. } = &mut *board;
+    ioapic.set(n, up, lapic);
+    board.settle();
+}
+
+#[test]
+fn faults() {
+    let run = kernel(include_bytes!("../../../tests/x86/kernels/faults.bin"), &alone);
+    let checks = "de db-int1 bp ud nm np gp-selector ss gp-address gp-int pf-read pf-cr2 pf-write pf-cr2-write \
+                  mf xm ts ist ist-stack df user-cli user-cs user-rsp0 user-ud user-hlt user-int user-de user-pf \
+                  user-pf-supervisor";
+    assert_eq!(run.printed, passed(&checks.split_whitespace().collect::<Vec<_>>()));
+    // It ends by faulting with no IDT.
+    assert_eq!(run.stops, [Stopped::Shutdown]);
+}
