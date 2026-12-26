@@ -45,6 +45,11 @@ const MAX_HOSTED: usize = 65536;
 const MAX_HOSTED_ONE: u128 = 512 << 20;
 const MAX_HOSTED_ALL: u128 = 2 << 30;
 
+/// The most layers and levels of detail below the first that a resource may have. Each is read by itself when the
+/// machine is suspended, and a resume takes no more than this.
+pub(super) const MAX_LAYERS: u32 = 1 << 16;
+pub(super) const MAX_LAST_LEVEL: u32 = 31;
+
 /// About how much memory a resource takes: its pixels, four bytes each unless it is a buffer, over every layer, face,
 /// sample and the levels of detail below the first. Where the guest's formats are wider this is less than the truth,
 /// by a small factor; where its numbers are wild, it is far above any limit.
@@ -66,6 +71,9 @@ fn estimated_bytes(a: &ResourceArgs) -> u128 {
 
 /// Whether the guest may have one more resource like `a` on the GPU, given those it has.
 fn may_host(hosted: &HashMap<u32, HostResource>, a: &ResourceArgs) -> Result<(), u32> {
+    if a.last_level > MAX_LAST_LEVEL || a.array_size.max(a.depth) > MAX_LAYERS {
+        return Err(ERR_PARAMETER);
+    }
     let one = estimated_bytes(a);
     if hosted.len() >= MAX_HOSTED || one > MAX_HOSTED_ONE {
         return Err(ERR_NO_MEMORY);
@@ -538,7 +546,7 @@ mod tests {
         assert_eq!(may_host(&none, &texture(1920, 1080, 1)), Ok(()));
         assert_eq!(may_host(&none, &texture(8192, 8192, 1)), Ok(()));
         for wild in [texture(u32::MAX, u32::MAX, u32::MAX), texture(16384, 16384, 16), texture(8192, 8192, 8)] {
-            assert_eq!(may_host(&none, &wild), Err(ERR_NO_MEMORY), "{}x{}x{}", wild.width, wild.height, wild.depth);
+            assert!(may_host(&none, &wild).is_err(), "{}x{}x{}", wild.width, wild.height, wild.depth);
         }
         // Layers, faces, samples and levels count.
         let mut layered = texture(4096, 4096, 1);
@@ -550,7 +558,11 @@ mod tests {
         // Every number as large as it can be, whose product does not fit in 128 bits.
         let mut most = texture(u32::MAX, u32::MAX, u32::MAX);
         (most.target, most.array_size, most.nr_samples, most.last_level) = (4, u32::MAX, u32::MAX, 1);
-        assert_eq!(may_host(&none, &most), Err(ERR_NO_MEMORY));
+        assert!(estimated_bytes(&most) > MAX_HOSTED_ALL);
+        assert_eq!(may_host(&none, &most), Err(ERR_PARAMETER));
+        let mut levels = texture(1, 1, 1);
+        levels.last_level = MAX_LAST_LEVEL + 1;
+        assert_eq!(may_host(&none, &levels), Err(ERR_PARAMETER));
         let mut samples = texture(4096, 4096, 1);
         samples.nr_samples = u32::MAX;
         assert_eq!(may_host(&none, &samples), Err(ERR_NO_MEMORY));

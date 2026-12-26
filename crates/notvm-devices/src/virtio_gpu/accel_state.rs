@@ -2,7 +2,7 @@
 //! resources' arguments, the contexts' journals) and reads the pictures and buffers back from the GPU. On resume it
 //! all is made again, under the same numbers. Vulkan's state is in another process and cannot be had.
 
-use super::accel::HostResource;
+use super::accel::{HostResource, MAX_LAST_LEVEL, MAX_LAYERS};
 use super::journal::Context;
 use super::{damaged_if, Engine, Rect, CURSOR_SIZE};
 use crate::virgl::{ResourceArgs, Virgl};
@@ -114,9 +114,9 @@ impl Engine {
             if nr_samples > 1 {
                 continue;
             }
-            for level in 0..=damaged_if(last_level, |&l| l > 31)? {
+            for level in 0..=damaged_if(last_level, |&l| l > MAX_LAST_LEVEL)? {
                 let (width, height, layers) = extent(&args, level);
-                for layer in 0..damaged_if(layers, |&n| n > 1 << 16)? {
+                for layer in 0..damaged_if(layers, |&n| n > MAX_LAYERS)? {
                     let contents = r.bytes()?;
                     if !contents.is_empty() {
                         gl.write_layer(handle, level, layer, (width, height, layers), contents);
