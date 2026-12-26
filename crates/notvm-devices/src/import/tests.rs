@@ -486,7 +486,7 @@ fn takes_raw_disks_and_nothing_else() {
     let dir = Dir::new("raw");
     let raw = dir.file("a.raw", &pattern(8192));
     assert_eq!(copies(&dir, &raw), pattern(8192));
-    refused(&dir.file("a.zip", b"PK\x03\x04 and so on"), "not a qcow2, VMDK or raw");
+    refused(&dir.file("a.zip", b"PK\x03\x04 and so on"), "not a qcow2, VMDK, VDI or raw");
     refused(&dir.file("a.img", b""), "size of a disk");
     refused(&dir.file("a.vhd", b"conectix"), "VHD");
     refused(&dir.file("a.vmdk", b"COWD\0\0\0\0"), "ESXi");
@@ -646,6 +646,89 @@ fn reads_an_esxi_snapshot_over_its_disk() {
     put(&mut other, 12, &32u32.to_le_bytes());
     dir.file("m-000001-delta.vmdk", &other);
     refused(&top, "not the size");
+}
+
+/// The disk that VirtualBox 7.1.10's `vbox-img convert` made the images in `made/` from: 5 MiB, zeros but for these.
+fn made_disk() -> Vec<u8> {
+    let mut disk = vec![0; 5 << 20];
+    for (at, len) in [(0, 4096), ((1 << 20) + 512, 1536), ((5 << 20) - 512, 512)] {
+        for i in at..at + len {
+            disk[i] = ((i * 7 + i / 300) % 251) as u8;
+        }
+    }
+    disk
+}
+
+/// One of the images in `made/`, which are kept packed with DEFLATE.
+fn made(packed: &[u8]) -> Vec<u8> {
+    inflate(packed, 8 << 20).unwrap()
+}
+
+const MADE: &[(&str, &[u8])] =
+    &[("dyn.vdi", include_bytes!("made/dyn.vdi.deflate")), ("fixed.vdi", include_bytes!("made/fixed.vdi.deflate"))];
+
+#[test]
+fn reads_images_that_virtualbox_made() {
+    let dir = Dir::new("made");
+    let disk = made_disk();
+    for (name, packed) in MADE {
+        let path = dir.file(name, &made(packed));
+        assert!(read_all(&path).unwrap() == disk, "{name}");
+        assert!(copies(&dir, &path) == disk, "{name}");
+    }
+}
+
+#[test]
+fn turns_down_vdi_it_cannot_read() {
+    let dir = Dir::new("vdi-bad");
+    let good = made(MADE[0].1);
+    let check = |at: usize, value: u32, why: &str| {
+        let mut bytes = good.clone();
+        put(&mut bytes, at, &value.to_le_bytes());
+        refused(&dir.file("a.vdi", &bytes), why);
+    };
+    check(68, 0x0002_0000, "version");
+    check(76, 4, "since a snapshot");
+    check(368 + 4, 0x4000_0000, "size");
+    check(376, 3000, "layout");
+    check(384, 1, "block map");
+    refused(&dir.file("a.vdi", &good[..good.len() - 1]), "cut short");
+}
+
+/// Damaged and random files of the kinds that are read through a map of blocks, mostly: open, read, never a panic.
+#[test]
+fn damaged_maps_are_an_error_and_never_a_panic() {
+    let dir = Dir::new("damage-maps");
+    let images: Vec<(&str, Vec<u8>)> = MADE.iter().map(|(name, packed)| (*name, made(packed))).collect();
+    for seed in crate::fuzz::seeds("mapped importers", 1500) {
+        let mut rng = Rng::new(seed);
+        let (name, good) = &images[seed as usize % images.len()];
+        let mut bytes = good.clone();
+        rng.damage(&mut bytes);
+        // Now and then nothing of the image but what says which kind it is.
+        if rng.below(8) == 0 {
+            let keep = HEAD.min(bytes.len());
+            bytes.truncate(keep);
+            bytes.extend(rng.blob(8192));
+        }
+        poke(&dir.file(name, &bytes));
+    }
+}
+
+/// Open a damaged image and read some of it, as a copy would.
+fn poke(path: &Path) {
+    let Ok(image) = Foreign::open(path) else { return };
+    let mut buf = vec![0; 9000];
+    let mut at = 0;
+    for _ in 0..8 {
+        let Ok(Some(data)) = image.next_data(at) else { break };
+        assert!(data >= at && data < image.size(), "{data} of {}", image.size());
+        let n = (image.size() - data).min(buf.len() as u64);
+        let _ = image.read(&mut buf[..n as usize], data);
+        at = data + n;
+    }
+    let n = 512.min(image.size());
+    let _ = image.read(&mut buf[..n as usize], image.size() - n);
 }
 
 #[test]

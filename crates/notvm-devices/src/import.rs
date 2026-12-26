@@ -1,4 +1,4 @@
-//! Reading other programs' disk images, qcow2 and VMDK, to copy them into notvm's own (a raw file or `.ndisk`). Only
+//! Reading other programs' disk images, qcow2, VMDK and VDI, to copy them into notvm's own (a raw file or `.ndisk`). Only
 //! ever read: a machine never runs on one.
 //!
 //! These files come from anywhere, so every size, offset and table is checked before it is used. Nothing they say may
@@ -31,6 +31,7 @@ pub enum Format {
     Raw,
     Qcow2,
     Vmdk,
+    Vdi,
 }
 
 impl Format {
@@ -39,12 +40,20 @@ impl Format {
             Format::Raw => "raw",
             Format::Qcow2 => "qcow2",
             Format::Vmdk => "VMDK",
+            Format::Vdi => "VDI",
         }
     }
 }
 
 fn extension(path: &Path) -> String {
     path.extension().map_or_else(String::new, |e| e.to_string_lossy().to_ascii_lowercase())
+}
+
+/// As much of a file's start as it takes to know what it is.
+const HEAD: usize = 68;
+
+fn is_vdi(head: &[u8]) -> bool {
+    head.get(64..68) == Some(&vdi::SIGNATURE) && head.starts_with(b"<<<")
 }
 
 /// Whether the file's name says it is another program's kind of disk.
@@ -55,11 +64,12 @@ pub fn named(path: &Path) -> bool {
 /// What the first bytes of the file at `path` say it is, if it is a qcow2 or sparse VMDK whatever it is called.
 pub fn looks_like(path: &Path) -> Option<Format> {
     let file = plain(path, true).ok()?;
-    let mut magic = [0; 4];
-    file.read_exact_at(&mut magic, 0).ok()?;
-    match &magic {
+    let mut head = [0; HEAD];
+    padded(&file, &mut head, 0).ok()?;
+    match &head[..4] {
         b"QFI\xfb" => Some(Format::Qcow2),
         b"KDMV" => Some(Format::Vmdk),
+        _ if is_vdi(&head) => Some(Format::Vdi),
         _ => None,
     }
 }
@@ -75,13 +85,15 @@ pub fn refuse_packed(path: &Path) -> io::Result<()> {
         return Ok(());
     }
     let mut head = Vec::new();
-    file.take(32).read_to_end(&mut head)?;
+    file.take(HEAD as u64).read_to_end(&mut head)?;
     let import = "copy the disk out of it into one of notvm's with `notvm img import <image> <new disk.img>`";
     let raw = "make a raw copy first with `qemu-img convert -O raw`";
     let (what, instead) = if head.starts_with(b"QFI\xfb") {
         ("a qcow2 image", import)
     } else if head.starts_with(b"KDMV") || head.starts_with(b"# Disk DescriptorFile") {
         ("a VMDK image", import)
+    } else if is_vdi(&head) {
+        ("a VDI image", import)
     } else if head.starts_with(crate::encrypted::MAGIC) {
         ("an encrypted notvm disk under another name", "name it to end in .nenc")
     } else if head.starts_with(cowd::MAGIC) {
@@ -1024,6 +1036,7 @@ enum Reader {
     Raw(Image),
     Qcow2(Box<Blocks>),
     Vmdk(Vec<Extent>),
+    Mapped(Format, Box<mapped::Mapped>),
 }
 
 /// A disk image opened to be copied.
@@ -1050,7 +1063,7 @@ impl Foreign {
         let ending = extension(path);
         let file = plain(path, follow)?;
         chain.enter(&file, path)?;
-        let mut head = [0; 64];
+        let mut head = [0; HEAD];
         padded(&file, &mut head, 0)?;
         // An image that something sits on is not taken for a raw disk unless it is said to be one.
         let wrong = || {
@@ -1093,6 +1106,13 @@ impl Foreign {
             ));
         } else if head.starts_with(b"conectix") || head.starts_with(b"vhdxfile") {
             return Err(unsupported("VHD and VHDX disks are not read; convert it first: qemu-img convert -O raw"));
+        } else if is_vdi(&head) {
+            if !matches!(expect, Expect::Chosen | Expect::Anything) {
+                return Err(wrong());
+            }
+            let map = vdi::open(file)?;
+            let size = map.size;
+            (Reader::Mapped(Format::Vdi, Box::new(map)), size, None)
         } else if ending == "vmdk" && head.starts_with(b"# Disk DescriptorFile") {
             if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Vmdk) {
                 return Err(wrong());
@@ -1108,7 +1128,7 @@ impl Foreign {
             }
             (Reader::Raw(Image::Raw(file)), size, None)
         } else if expect == Expect::Chosen {
-            return Err(unsupported(format!("{} is not a qcow2, VMDK or raw disk image", path.display())));
+            return Err(unsupported(format!("{} is not a qcow2, VMDK, VDI or raw disk image", path.display())));
         } else if matches!(expect, Expect::Qcow2 | Expect::Vmdk) {
             return Err(wrong());
         } else {
@@ -1126,6 +1146,7 @@ impl Foreign {
             Reader::Raw(_) => Format::Raw,
             Reader::Qcow2(_) => Format::Qcow2,
             Reader::Vmdk(_) => Format::Vmdk,
+            Reader::Mapped(format, _) => format,
         }
     }
 
@@ -1157,6 +1178,7 @@ impl Source for Foreign {
         match &self.reader {
             Reader::Raw(image) => image.next_data(off),
             Reader::Qcow2(blocks) => blocks.next_data(off),
+            Reader::Mapped(_, map) => map.next_data(off),
             Reader::Vmdk(extents) => {
                 for extent in extents.iter().filter(|e| e.start + e.len > off) {
                     let within = off.saturating_sub(extent.start);
@@ -1183,6 +1205,7 @@ impl Source for Foreign {
         match &self.reader {
             Reader::Raw(image) => image.read(buf, off),
             Reader::Qcow2(blocks) => blocks.read(buf, off),
+            Reader::Mapped(_, map) => map.read(buf, off),
             Reader::Vmdk(extents) => {
                 let mut done = 0;
                 let first = extents.partition_point(|e| e.start + e.len <= off);
@@ -1207,8 +1230,10 @@ impl Source for Foreign {
 }
 
 mod cowd;
+mod mapped;
 #[cfg(test)]
 mod tests;
+mod vdi;
 mod zstd;
 
 #[cfg(test)]
