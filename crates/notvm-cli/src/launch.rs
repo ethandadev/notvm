@@ -435,7 +435,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         network = Some(nic.nat().clone());
         cable = Some(nic.cable());
         replug_after_sleep(nic.cable());
-        if bridge.is_none() && !args.host_only {
+        // A closed `--vm-network` has no way out, which the Mac's routes could change.
+        if bridge.is_none() && !args.host_only && args.vm_network.is_none() {
             replug_after_route_change(nic.cable());
         }
         if let Some(link) = &bridge {
