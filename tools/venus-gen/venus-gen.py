@@ -544,7 +544,9 @@ class Generator:
         out.append("}\n}")
 
         if name in self.partial:
-            counts = self.counts(members)
+            # What the guest sends of an output: the lengths of its pointers, not of its arrays of a
+            # constant size, whose counts are the driver's to fill in.
+            counts = self.counts([m for m in members if not m.dims])
             reads = [self.partial_read(m, counts, "self.") for m in members]
             writes = [self.partial_write(m, counts, "self.") for m in members]
             reads = [x for x in reads if x]

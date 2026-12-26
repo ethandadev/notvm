@@ -1206,16 +1206,12 @@ impl Body for VkPhysicalDeviceMemoryProperties {
 }
 impl PartialBody for VkPhysicalDeviceMemoryProperties {
     fn read_partial_body(&mut self, r: &mut Reader<'_>) -> Result<(), Error> {
-        self.memory_type_count = Item::read(r)?;
         self.memory_types = r.fixed_partial(32)?;
-        self.memory_heap_count = Item::read(r)?;
         self.memory_heaps = r.fixed_partial(16)?;
         Ok(())
     }
     fn write_partial_body(&self, w: &mut Writer) {
-        self.memory_type_count.write(w);
         w.fixed_partial(&self.memory_types, 32);
-        self.memory_heap_count.write(w);
         w.fixed_partial(&self.memory_heaps, 16);
     }
 }
@@ -9464,12 +9460,10 @@ impl Body for VkPhysicalDeviceGroupProperties {
 }
 impl PartialBody for VkPhysicalDeviceGroupProperties {
     fn read_partial_body(&mut self, r: &mut Reader<'_>) -> Result<(), Error> {
-        self.physical_device_count = Item::read(r)?;
         self.physical_devices = r.fixed(32)?;
         Ok(())
     }
     fn write_partial_body(&self, w: &mut Writer) {
-        self.physical_device_count.write(w);
         w.fixed(&self.physical_devices, 32);
     }
 }
@@ -12104,13 +12098,10 @@ impl Body for VkQueueFamilyGlobalPriorityProperties {
     }
 }
 impl PartialBody for VkQueueFamilyGlobalPriorityProperties {
-    fn read_partial_body(&mut self, r: &mut Reader<'_>) -> Result<(), Error> {
-        self.priority_count = Item::read(r)?;
+    fn read_partial_body(&mut self, _r: &mut Reader<'_>) -> Result<(), Error> {
         Ok(())
     }
-    fn write_partial_body(&self, w: &mut Writer) {
-        self.priority_count.write(w);
-    }
+    fn write_partial_body(&self, _w: &mut Writer) {}
 }
 impl Item for VkQueueFamilyGlobalPriorityProperties {
     fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
