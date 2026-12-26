@@ -523,6 +523,11 @@ mod tests {
             return;
         };
         let queue = gpu.new_queue().unwrap();
+        let mut frame = gpu.new_frame().unwrap();
+        frame.begin().unwrap();
+        frame.end().unwrap();
+        gpu.commit(&queue, &[&frame], 1).unwrap();
+        assert!(gpu.wait(&queue, 1, 5_000_000_000).unwrap());
         std::thread::scope(|scope| {
             let waiter = scope.spawn(|| gpu.wait(&queue, 100, u64::MAX));
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -533,5 +538,9 @@ mod tests {
         assert!(matches!(gpu.commit(&queue, &[], 1), Err(Error::Lost(_))));
         assert!(matches!(gpu.wait(&queue, 1, 0), Err(Error::Lost(_))));
         assert!(matches!(gpu.new_queue(), Err(Error::Lost(_))));
+        // What had finished is still known to have; nothing else is, though the event says so.
+        assert!(queue.shared.finished(1, 0));
+        assert!(!queue.shared.finished(2, 0));
+        drop(frame);
     }
 }

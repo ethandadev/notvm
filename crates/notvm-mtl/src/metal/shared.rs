@@ -1,6 +1,6 @@
 //! A queue's counter, and the loss of a device, which wakes everyone who waits on any queue.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
@@ -22,11 +22,21 @@ pub(super) struct QueueShared {
     pub(super) event: Retained<ProtocolObject<dyn MTLSharedEvent>>,
     /// The value of the last commit. Its lock also keeps commits and their signals in order.
     pub(super) given: Mutex<u64>,
+    /// What the GPU had reached when the device was lost, before the event was set past everything.
+    reached_at_loss: OnceLock<u64>,
 }
 
 impl QueueShared {
     pub(super) fn reached(&self) -> u64 {
         self.event.signaledValue()
+    }
+
+    /// Whether the GPU is known to be done with `value`, after sleeping for it as `wait` does.
+    /// A loss wakes the sleeper but says nothing about what was still in flight.
+    pub(super) fn finished(&self, value: u64, nanoseconds: u64) -> bool {
+        let woken = self.wait(value, nanoseconds);
+        // After the wait: a loss records this before it signals the event.
+        self.reached_at_loss.get().map_or(woken, |&reached| value <= reached)
     }
 
     /// Sleeps until the event is at least `value`, which a loss makes it too. False when the time
@@ -60,7 +70,7 @@ pub(super) struct Loss {
 
 impl Loss {
     pub(super) fn queue(&self, event: Retained<ProtocolObject<dyn MTLSharedEvent>>) -> Arc<QueueShared> {
-        let shared = Arc::new(QueueShared { event, given: Mutex::new(0) });
+        let shared = Arc::new(QueueShared { event, given: Mutex::new(0), reached_at_loss: OnceLock::new() });
         let mut queues = lock(&self.queues);
         queues.retain(|queue| queue.strong_count() > 0);
         queues.push(Arc::downgrade(&shared));
@@ -79,6 +89,7 @@ impl Loss {
         lock(&self.why).get_or_insert(why);
         let queues: Vec<_> = lock(&self.queues).iter().filter_map(Weak::upgrade).collect();
         for queue in queues {
+            queue.reached_at_loss.get_or_init(|| queue.reached());
             // Past every value, so that sleeping on the event ends.
             queue.event.setSignaledValue(u64::MAX);
         }
