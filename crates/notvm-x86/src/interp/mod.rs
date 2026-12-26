@@ -1,5 +1,6 @@
 //! One instruction at a time, written for clarity: this is what the translator will be compared with.
 
+mod flow;
 mod int;
 
 use crate::decode::decode;
@@ -104,6 +105,9 @@ impl Step<'_> {
             return done;
         }
         if let Some(done) = self.integer() {
+            return done;
+        }
+        if let Some(done) = self.flow() {
             return done;
         }
         Err(Stop::Unsupported(self.insn.op))
@@ -216,7 +220,6 @@ impl Step<'_> {
         }
     }
 
-    #[allow(dead_code)]
     pub fn push(&mut self, value: u64, size: u8) -> Result<(), Fault> {
         let width = self.stack_width();
         let sp = self.cpu.gpr[RSP].wrapping_sub(size.into()) & flags::mask(width);
@@ -225,7 +228,6 @@ impl Step<'_> {
         Ok(())
     }
 
-    #[allow(dead_code)]
     pub fn pop(&mut self, size: u8) -> Result<u64, Fault> {
         let width = self.stack_width();
         let sp = self.reg(RSP, width);
