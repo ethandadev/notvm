@@ -2,7 +2,8 @@
 //! `notvm-pc`'s login test and power off. After each slice of guest time all of the processor, the time,
 //! how much of it was slept, why the machine stopped and the console; all of RAM at a wider spacing and at
 //! the end. On a difference the two are started again, as often as it takes to name the first instruction
-//! after which they differ.
+//! after which they differ, or, for an engine that differs only when it is given several at once, the
+//! shortest run of them that shows it.
 //!
 //! ```text
 //! scripts/fetch-x86-linux.sh ~/notvm-lab/x86-linux
@@ -187,29 +188,47 @@ struct Window {
     to: u64,
 }
 
-/// The first instruction after which the two differ.
+/// An instruction the reference ran.
 #[derive(Debug)]
-struct Finding {
+struct Instruction {
     /// The guest time it starts at: one for each instruction run before it, and the time slept.
     number: u64,
-    slept: u64,
     rip: u64,
     bytes: Vec<u8>,
     decoded: String,
+}
+
+/// Where the two first differ.
+#[derive(Debug)]
+struct Finding {
+    /// The instruction after which they differ; if `at_once`, the run of them that shows it, any of which
+    /// may be the one.
+    instructions: Vec<Instruction>,
+    /// Whether one instruction at a time they agree, and the engine differs only when given these at once.
+    at_once: bool,
+    /// The time slept before the first of them.
+    slept: u64,
     differences: Vec<String>,
-    /// How many instructions the engine had to be given at once, from where, if one at a time they agree.
-    budget: Option<(u64, u64)>,
 }
 
 impl std::fmt::Display for Finding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        writeln!(f, "the first difference is after the instruction at guest time {}", self.number)?;
-        writeln!(f, "(instruction number {}, and {} slept before it)", self.number - self.slept, self.slept)?;
-        writeln!(f, "RIP {:#x}, bytes {:02x?}", self.rip, self.bytes)?;
-        writeln!(f, "{}", self.decoded)?;
-        if let Some((from, n)) = self.budget {
-            writeln!(f, "one instruction at a time they agree: found by running {n} at once from {from}, and the")?;
-            writeln!(f, "instruction named is the last of those")?;
+        let first = &self.instructions[0];
+        if self.at_once {
+            writeln!(
+                f,
+                "the first difference is in one of these {} instructions, run at once",
+                self.instructions.len()
+            )?;
+            writeln!(f, "(one instruction at a time they agree; {} slept before them):", self.slept)?;
+            for Instruction { number, rip, bytes, decoded } in &self.instructions {
+                writeln!(f, "guest time {number}: RIP {rip:#x}, bytes {bytes:02x?}, {decoded}")?;
+            }
+        } else {
+            writeln!(f, "the first difference is after the instruction at guest time {}", first.number)?;
+            writeln!(f, "(instruction number {}, and {} slept before it)", first.number - self.slept, self.slept)?;
+            writeln!(f, "RIP {:#x}, bytes {:02x?}", first.rip, first.bytes)?;
+            writeln!(f, "{}", first.decoded)?;
         }
         self.differences.iter().try_for_each(|line| writeln!(f, "  {line}"))
     }
@@ -348,7 +367,7 @@ impl Compare<'_> {
 
     /// The instruction the reference is at: its bytes and what they decode to. Fetching them is what
     /// running it does first.
-    fn instruction(pair: &mut Pair) -> (u64, Vec<u8>, String) {
+    fn instruction(pair: &mut Pair) -> Instruction {
         let mut bytes = Vec::new();
         let mut decoded = String::from("it cannot be fetched");
         for (n, machine) in pair.machines.iter_mut().enumerate() {
@@ -372,60 +391,77 @@ impl Compare<'_> {
                 bytes = got;
             }
         }
-        (pair.machines[0].cpu.rip, bytes, decoded)
+        Instruction { number: pair.time(), rip: pair.machines[0].cpu.rip, bytes, decoded }
     }
 
-    /// The first instruction of `window` after which the two differ.
+    /// The pair run to `from`, and from there to `to` with all of that time given at once.
+    fn at_once(&self, agreed: u64, from: u64, to: u64) -> Pair {
+        let mut pair = self.replay(agreed);
+        pair.run(from);
+        pair.run(to);
+        pair
+    }
+
+    /// The shortest run of instructions within `window`, given at once, after which the two differ: the
+    /// first end that shows it, then the last start that still does. A translator that enters a block only
+    /// when all of it fits the budget shows its fault at the block's end, so the end alone does not say
+    /// which instruction it is.
+    fn shortest(&self, window: Window) -> (u64, u64) {
+        let differs = |from: u64, to: u64| self.at_once(window.from, from, to).differ(true);
+        assert!(differs(window.from, window.to), "run whole, the window shows no difference: it cannot be narrowed");
+        let (mut same, mut to) = (window.from, window.to);
+        while to - same > 1 {
+            let middle = same + (to - same) / 2;
+            if differs(window.from, middle) {
+                to = middle;
+            } else {
+                same = middle;
+            }
+        }
+        // Started at the end there is nothing to run at once.
+        let (mut from, mut late) = (window.from, to);
+        while late - from > 1 {
+            let middle = from + (late - from) / 2;
+            if differs(middle, to) {
+                from = middle;
+            } else {
+                late = middle;
+            }
+        }
+        (from, to)
+    }
+
+    /// Where within `window` the two first differ.
     fn first(&self, mut window: Window) -> Finding {
         println!("\n--- a difference between {} and {} of guest time", window.from, window.to);
-        let mut by_budget = false;
+        let mut at_once = false;
         for piece in [self.settings.slice, 1000, 1] {
             let Some(narrower) = self.narrow(window, piece) else {
-                by_budget = true;
+                at_once = true;
                 break;
             };
             window = narrower;
             println!("--- between {} and {}", window.from, window.to);
         }
-        let (number, budget) = if by_budget {
-            // The engine differs only when it is given enough at once: the smallest budget that shows it.
-            let differs = |n: u64| {
-                let mut pair = self.replay(window.from);
-                pair.run(window.from + n);
-                pair.differ(true)
-            };
-            let (mut same, mut differing) = (0, window.to - window.from);
-            assert!(differs(differing), "run whole, the window shows no difference: it cannot be narrowed");
-            while differing - same > 1 {
-                let middle = same + (differing - same) / 2;
-                if differs(middle) {
-                    differing = middle;
-                } else {
-                    same = middle;
-                }
-            }
-            (window.from + differing - 1, Some((window.from, differing)))
-        } else {
-            (window.from, None)
-        };
-        let mut pair = self.replay(number);
+        let (from, to) = if at_once { self.shortest(window) } else { (window.from, window.from + 1) };
+        let mut pair = self.replay(window.from);
+        pair.run(from);
         let slept = pair.machines[0].slept();
-        let (rip, bytes, decoded) = Self::instruction(&mut pair);
-        // The state after it, as it was found.
-        let mut pair = match budget {
-            Some((from, n)) => {
-                let mut pair = self.replay(from);
-                pair.run(from + n);
-                pair
+        let mut instructions = vec![Self::instruction(&mut pair)];
+        loop {
+            let next = pair.time() + 1;
+            if next >= to {
+                break;
             }
-            None => {
-                pair.run(number + 1);
-                pair
-            }
-        };
-        let differences = pair.differences();
-        assert!(!differences.is_empty(), "the difference at {number} did not come again");
-        Finding { number, slept, rip, bytes, decoded, differences, budget }
+            pair.run(next);
+            // Again, so that an interrupt that waits is delivered before the instruction is read.
+            pair.run(next);
+            instructions.push(Self::instruction(&mut pair));
+        }
+        // The state after them, as it was found.
+        let differences = self.at_once(window.from, from, to).differences();
+        assert!(!differences.is_empty(), "the difference between {from} and {to} did not come again");
+        Finding { instructions, at_once, slept, differences }
     }
 
     /// The pair at the end of a run without a difference, or the first instruction that made one.
@@ -503,8 +539,9 @@ struct Planted<E> {
     inner: E,
     at: u64,
     change: Change,
-    /// Only if it was given that instruction together with others, as a translator's fault would be.
-    only_at_once: bool,
+    /// As a translator's fault would be: only if it was given all of a block at once. How many
+    /// instructions before `at` the block starts, and how long it is.
+    block: Option<(u64, u64)>,
 }
 
 impl<E: Engine<PcMemory>> Engine<PcMemory> for Planted<E> {
@@ -522,7 +559,10 @@ impl<E: Engine<PcMemory>> Engine<PcMemory> for Planted<E> {
             return self.inner.run(cpu, mem, ports, signals, budget);
         }
         let exit = self.inner.run(cpu, mem, ports, signals, after - start);
-        if signals.time() == after && (!self.only_at_once || budget > 1) {
+        let whole = self
+            .block
+            .is_none_or(|(before, long)| start <= self.at - before && start + budget >= self.at - before + long);
+        if signals.time() == after && whole {
             match self.change {
                 Change::Flag => cpu.flags ^= 1 << 21,
                 Change::Register => cpu.gpr[15] ^= 1 << 40,
@@ -545,9 +585,9 @@ fn kernel(engine: Boxed) -> Machine {
     machine
 }
 
-fn planted(at: u64, change: Change, only_at_once: bool) -> Result<Pair, Finding> {
+fn planted(at: u64, change: Change, block: Option<(u64, u64)>) -> Result<Pair, Finding> {
     let boot = || {
-        let wrong = Planted { inner: Blocks::new(), at, change, only_at_once };
+        let wrong = Planted { inner: Blocks::new(), at, change, block };
         Pair::new([kernel(Box::new(Stepper)), kernel(Box::new(wrong))])
     };
     let settings = Settings { slice: 3000, ram_every: 10_000, from: 0, limit: Duration::from_secs(600) };
@@ -560,21 +600,27 @@ fn a_planted_fault_is_named_to_the_instruction() {
     assert_ne!(reference.run(1_000_000), Stopped::Time);
     let end = reference.time();
     // In the middle of a repeated string, and among ordinary instructions late on.
-    for (at, change, only_at_once, expected) in [
-        (end / 2, Change::Flag, false, "RFLAGS"),
-        (end / 2, Change::Register, false, "R15"),
-        (end / 2, Change::Byte, false, "memory 0x700000"),
-        (end / 2, Change::Register, true, "R15"),
-        (end - 321, Change::Register, false, "R15"),
+    for (at, change, block, expected) in [
+        (end / 2, Change::Flag, None, "RFLAGS"),
+        (end / 2, Change::Register, None, "R15"),
+        (end / 2, Change::Byte, None, "memory 0x700000"),
+        (end / 2, Change::Register, Some((0, 2)), "R15"),
+        (end - 321, Change::Register, None, "R15"),
+        // Shown only when the budget reaches the end of the block, well after the instruction.
+        (end - 321, Change::Register, Some((3, 12)), "R15"),
     ] {
         let mut reference = kernel(Box::new(Stepper));
         assert_eq!(reference.run(at), Stopped::Time);
-        let finding = planted(at, change, only_at_once).err().unwrap_or_else(|| panic!("{change:?} not found"));
-        println!("{change:?}, only at once {only_at_once}: {finding}");
-        assert_eq!((finding.number, finding.rip), (at, reference.cpu.rip), "{change:?}: {finding}");
-        assert_eq!(finding.budget.is_some(), only_at_once, "{finding}");
+        let finding = planted(at, change, block).err().unwrap_or_else(|| panic!("{change:?} not found"));
+        println!("{change:?}, block {block:?}: {finding}");
+        assert_eq!(finding.at_once, block.is_some(), "{finding}");
+        let longest = block.map_or(1, |(_, long)| long);
+        assert!(finding.instructions.len() as u64 <= longest, "{change:?}: {finding}");
+        let named = finding.instructions.iter().find(|i| i.number == at);
+        let named = named.unwrap_or_else(|| panic!("{change:?}: {at} is not named: {finding}"));
+        assert_eq!(named.rip, reference.cpu.rip, "{change:?}: {finding}");
+        assert!(!named.bytes.is_empty() && named.decoded.contains(" in "), "{finding}");
         assert!(finding.differences[0].starts_with(expected), "{change:?}: {finding}");
-        assert!(!finding.bytes.is_empty() && finding.decoded.contains(" in "), "{finding}");
     }
 }
 
