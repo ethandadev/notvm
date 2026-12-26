@@ -776,8 +776,16 @@ impl Nat {
             }
             let given = Ipv4Addr::new(message[16], message[17], message[18], message[19]);
             match kind {
-                // None is given in the answer to a guest that only asked what else there is to know.
-                DHCP_ACK if !given.is_unspecified() => self.take_lease(given),
+                // None is given in the answer to a guest that only asked what else there is to know. The rest are no
+                // address a guest can have, and one that is copied from here is one that is connected to.
+                DHCP_ACK
+                    if !(given.is_unspecified()
+                        || given.is_loopback()
+                        || given.is_multicast()
+                        || given.is_broadcast()) =>
+                {
+                    self.take_lease(given)
+                }
                 DHCP_NAK => *self.0.leased.lock().unwrap() = None,
                 _ => {}
             }
@@ -2153,6 +2161,9 @@ mod tests {
         link.arrives(&answers(2, GMAC, [192, 168, 1, 40]));
         link.arrives(&answers(5, ROUTER, [192, 168, 1, 41]));
         link.arrives(&answers(5, GMAC, [0; 4]));
+        for no_guests in [[127, 0, 0, 1], [224, 0, 0, 1], [255; 4]] {
+            link.arrives(&answers(5, GMAC, no_guests));
+        }
         assert_eq!(nat.lease(), None);
         link.arrives(&answers(5, GMAC, [192, 168, 1, 42]));
         let lease = nat.lease().unwrap();
