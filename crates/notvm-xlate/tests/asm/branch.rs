@@ -149,7 +149,8 @@ fn labels_that_cannot_be_joined() {
     a.b(never).unwrap();
     assert_eq!(a.finish(), Err(Error::Label));
 
-    // A label of another assembler, which this one has not made.
+    // A label of another assembler, with a number this one has not given out. One with a number
+    // it has would not be told apart.
     let mut other = Asm::new();
     other.label();
     let strange = other.label();

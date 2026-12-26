@@ -3,6 +3,9 @@
 use super::*;
 
 /// A place in the code of one [`Asm`], named before it is known.
+///
+/// Use it only with the [`Asm`] that made it: a label of another one is noticed only when this
+/// one has made no label of the same number, and else stands for that label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Label(usize);
 
