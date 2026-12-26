@@ -15,12 +15,20 @@ struct Account: Equatable, Sendable {
         passwordHash = PasswordHash.sha512(password)
     }
 
-    /// Names the installed system has already, which it refuses for a person.
+    /// Names the installer refuses for a person: its own list (`reserved-usernames` of user-setup), and some the
+    /// installed system has besides.
     private static let taken: Set<String> = [
         "root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp", "proxy", "backup",
-        "list", "irc", "nobody", "admin", "adm", "tty", "disk", "kmem", "dialout", "fax", "voice", "cdrom",
-        "floppy", "tape", "sudo", "audio", "dip", "operator", "src", "shadow", "utmp", "video", "sasl", "plugdev",
-        "staff", "users", "nogroup", "messagebus", "sshd", "avahi", "polkitd", "lightdm", "colord", "geoclue",
+        "list", "irc", "nobody", "admin", "adm", "tty", "disk", "kmem", "dialout", "fax", "voice", "cdrom", "floppy",
+        "tape", "sudo", "audio", "dip", "operator", "src", "shadow", "utmp", "video", "sasl", "plugdev", "staff",
+        "users", "nogroup", "messagebus", "sshd", "avahi", "polkitd", "lightdm", "colord", "geoclue", "www-data",
+        "gnats", "netplan", "ftn", "mysql", "tac-plus", "alias", "qmail", "qmaild", "qmails", "qmailr", "qmailq",
+        "qmaill", "qmailp", "asterisk", "vpopmail", "vchkpw", "slurm", "hacluster", "haclient", "grsec-tpe",
+        "grsec-sock-all", "grsec-sock-clt", "grsec-sock-srv", "grsec-proc", "ceph", "opensrf", "libvirt-qemu",
+        "Debian-exim", "bind", "crontab", "cupsys", "dcc", "dhcp", "dictd", "dnsmasq", "dovecot", "fetchmail",
+        "firebird", "ftp", "fuse", "gdm", "haldaemon", "hplilp", "identd", "input", "jwhois", "klog", "kvm",
+        "lpadmin", "mythtv", "netdev", "powerdev", "radvd", "render", "saned", "sbuild", "scanner", "slocate", "ssh",
+        "ssl-cert", "sslwrap", "statd", "syslog", "telnetd", "tftpd",
     ]
 
     /// Whether the installer takes `name` for a person: lower-case letters, digits, `-` and `_`, a letter first.

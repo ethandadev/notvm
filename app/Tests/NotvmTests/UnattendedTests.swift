@@ -115,7 +115,7 @@ struct UnattendedTests {
 
     @Test func userNames() {
         for good in ["ann", "a1-b_c"] { #expect(Account.canBeUser(good)) }
-        for bad in ["", "Ann", "1a", "root", "admin", "a b", "systemd-x", String(repeating: "a", count: 33)] {
+        for bad in ["", "Ann", "1a", "root", "admin", "www-data", "ssh", "mysql", "a b", "systemd-x", String(repeating: "a", count: 33)] {
             #expect(!Account.canBeUser(bad))
         }
         #expect(Account.userName(from: "Zoë van Dam") == "zoe")
