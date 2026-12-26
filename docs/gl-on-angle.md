@@ -118,8 +118,8 @@ adds `geometryShader` to Mesa 26.3.2's KosmicKrisp, which has none upstream (it 
 each draw runs the vertex shader and the geometry shader as compute passes that write an index buffer, then draws from it
 with the geometry shader's vertex part, as Asahi does; the render pass is ended for every such draw (as for tessellation).
 [scripts/build-kosmickrisp.sh](../scripts/build-kosmickrisp.sh) builds it (about 15 minutes at `-j2`, into
-`build/kosmickrisp`, Homebrew untouched). It is used only when `VK_DRIVER_FILES` names the folder it prints; the default is
-still Homebrew's driver. Run it in a checkout's machine (`RENDER_SERVER_EXEC_PATH` the unsigned `build/virgl/libexec`
+`build/kosmickrisp`, Homebrew untouched). At the time it was used only when `VK_DRIVER_FILES` named the folder it prints;
+since 27 December 2026 it is the driver the app carries. Run it in a checkout's machine (`RENDER_SERVER_EXEC_PATH` the unsigned `build/virgl/libexec`
 server): the app's own render server has the hardened runtime and refuses a library signed by no one it trusts.
 
 - In the guest, `vulkaninfo` shows `geometryShader = true` through Venus (it was false). It is the only line of
