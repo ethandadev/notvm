@@ -755,7 +755,7 @@ impl Generator {
         let mut rm = self.memory(if half == 8 { 16 } else { 8 }, false, true);
         // RSP may be off by two after a 16-bit PUSH: the eight bytes would cross 16, which the
         // interpreter, reading them in two halves, does not see.
-        while half == 4 && locked && matches!(rm, Rm::Mem { base: 4, .. }) {
+        while half == 4 && matches!(rm, Rm::Mem { base: 4, .. }) {
             self.segment = 0;
             rm = self.memory(8, false, true);
         }
