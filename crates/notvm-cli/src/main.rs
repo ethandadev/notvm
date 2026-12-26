@@ -625,6 +625,17 @@ fn save_screenshot(fb: &Framebuffer, path: &str) {
     }
 }
 
+/// Do `job`, but come back after `limit` whether it is done or not. For what is written as the machine ends, which a
+/// drive that has stopped answering must not prevent.
+fn at_most(limit: std::time::Duration, job: impl FnOnce() + Send + 'static) {
+    let (done, finished) = channel();
+    std::thread::spawn(move || {
+        job();
+        let _ = done.send(());
+    });
+    let _ = finished.recv_timeout(limit);
+}
+
 /// Type `text` on the virtual USB keyboard after the guest has had time to boot.
 fn usb_type(input: notvm_devices::xhci::XhciInput, text: &str) {
     let delay: u64 = std::env::var("NOTVM_USB_DELAY").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
@@ -770,6 +781,15 @@ mod tests {
         write_whole(&path, b"two").unwrap();
         assert_eq!((std::fs::read(&path).unwrap(), mode(&path)), (b"two".to_vec(), 0o644));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_hangs_as_the_machine_ends_is_not_waited_for() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        at_most(std::time::Duration::from_millis(20), move || {
+            let _ = held.recv();
+        });
+        drop(release);
     }
 
     #[test]

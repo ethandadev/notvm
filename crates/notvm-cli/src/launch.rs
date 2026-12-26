@@ -1,12 +1,12 @@
 //! `notvm` from its command line to a running machine: the commands, the devices, the boot and the window.
 
 use crate::{
-    actions, broker, capture, check_cpus, check_disks, check_nested, completions, config, confine, control, forward,
-    gdb, guest, help_for, img, log_start, make_stage, nvram_flash, open_tpm, parse_args, password, percent_encode,
-    press_power_button, privileges, put_on_bridge, raw_mode, readable, replug_after_route_change, replug_after_sleep,
-    report, restore_terminal, save_screenshot, scorecard, second_serial, serial_device, serial_socket, setup, snapshot,
-    ssh, stealth, stick, supervisor, suspend, usage, usb_mac, usb_type, yes_no, Offers, Suspender, UsbInput, FOCUSED,
-    MOUSE, RUNNING,
+    actions, at_most, broker, capture, check_cpus, check_disks, check_nested, completions, config, confine, control,
+    forward, gdb, guest, help_for, img, log_start, make_stage, nvram_flash, open_tpm, parse_args, password,
+    percent_encode, press_power_button, privileges, put_on_bridge, raw_mode, readable, replug_after_route_change,
+    replug_after_sleep, report, restore_terminal, save_screenshot, scorecard, second_serial, serial_device,
+    serial_socket, setup, snapshot, ssh, stealth, stick, supervisor, suspend, usage, usb_mac, usb_type, yes_no, Offers,
+    Suspender, UsbInput, FOCUSED, MOUSE, RUNNING,
 };
 use notvm_core::boot;
 use notvm_core::bus::Bus;
@@ -699,8 +699,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move || {
             exit_uart.lock().unwrap().flush();
             restore_terminal();
-            if let Some((fb, path)) = &shot {
-                save_screenshot(fb, path);
+            if let Some((fb, path)) = shot.clone() {
+                at_most(std::time::Duration::from_secs(10), move || save_screenshot(&fb, &path));
             }
             if let Some((f, ram)) = &dump_ram {
                 let [(base, size), _] = ram.banks();
