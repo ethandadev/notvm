@@ -1,5 +1,6 @@
 //! The bench's frame (`tools/vkbench`), made through the core on any GPU.
 
+use notvm_msl::{reference, Msl, Options, Stage};
 use notvm_mtl::Gpu;
 use notvm_vk::descriptor::Set;
 use notvm_vk::objects::{Buffer, Image, PipelineLayout, View};
@@ -12,6 +13,32 @@ pub const HEIGHT: u32 = 720;
 /// The words of one of `tools/vkbench/shaders`.
 pub fn words(bytes: &[u8]) -> Vec<u32> {
     bytes.as_chunks().0.iter().map(|word| u32::from_le_bytes(*word)).collect()
+}
+
+/// The bench's shaders as written by hand, for as long as the translator does not know them, and so
+/// that what these tests compare does not change when it does.
+pub fn by_hand(words: &[u32], options: &Options<'_>) -> std::result::Result<Msl, notvm_msl::Error> {
+    let (source, entry) = match options.stage {
+        Stage::Vertex => (reference::BENCH_VERTEX, reference::VERTEX_ENTRY),
+        _ => (reference::BENCH_FRAGMENT, reference::FRAGMENT_ENTRY),
+    };
+    let shaders = [bench_vert(), bench_frag(), half_frag()];
+    if !shaders.iter().any(|shader| shader == words) {
+        return Err(notvm_msl::Error::Unsupported("a shader that no hand wrote".into()));
+    }
+    Ok(Msl { source: source.into(), entry: entry.into(), sets: 1, push: true, workgroup: [1; 3] })
+}
+
+pub fn bench_vert() -> Vec<u32> {
+    words(include_bytes!("../../../../tools/vkbench/shaders/bench.vert.spv"))
+}
+
+pub fn bench_frag() -> Vec<u32> {
+    words(include_bytes!("../../../../tools/vkbench/shaders/bench.frag.spv"))
+}
+
+pub fn half_frag() -> Vec<u32> {
+    words(include_bytes!("../../../../tools/vkbench/shaders/half.frag.spv"))
 }
 
 pub struct Scene<G: Gpu> {
@@ -36,6 +63,7 @@ fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
 /// `fill` puts bytes at the start of an allocation; a real front end does it through a pointer.
 pub fn scene<G: Gpu>(gpu: G, fill: impl Fn(usize, &[u8])) -> Result<Scene<G>> {
     let device = Device::new(gpu)?;
+    device.translate_by_hand(by_hand);
     let buffer = |size: u64| -> Result<_> {
         let buffer = device.create_buffer(&BufferDesc { size })?;
         let memory = device.allocate(device.buffer_requirements(buffer)?.size)?;
@@ -51,9 +79,9 @@ pub fn scene<G: Gpu>(gpu: G, fill: impl Fn(usize, &[u8])) -> Result<Scene<G>> {
     let binding = Binding { number: 0, kind: DescriptorKind::UniformBufferDynamic, count: 1 };
     let set_layout = device.create_set_layout(vec![binding])?;
     let layout = device.create_pipeline_layout(&[set_layout], 64)?;
-    let vertex = device.create_shader(&words(include_bytes!("../../../../tools/vkbench/shaders/bench.vert.spv")))?;
-    let full = device.create_shader(&words(include_bytes!("../../../../tools/vkbench/shaders/bench.frag.spv")))?;
-    let half = device.create_shader(&words(include_bytes!("../../../../tools/vkbench/shaders/half.frag.spv")))?;
+    let vertex = device.create_shader(&bench_vert())?;
+    let full = device.create_shader(&bench_frag())?;
+    let half = device.create_shader(&half_frag())?;
     let stage = |shader| StageDesc { shader, entry: "main".into(), specialization: Vec::new() };
     let pipeline = |fragment, write_mask| {
         device.create_pipeline(&PipelineDesc {
