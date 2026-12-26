@@ -46,7 +46,7 @@ Everything is in your own account; nothing needs an administrator, except possib
 | Linux: `~/.config/autostart/notvm-helper.desktop` | an autostart entry | starts it with the desktop session |
 | Linux: `~/.config/systemd/user/notvm-helper.service` | a user unit, enabled | the same, and starts it again if it stops |
 | Linux: `~/.local/share/notvm/printer` | one word, the printer's name | so that `uninstall` removes that printer and no other |
-| Linux: `~/.local/share/notvm/power-before` | one word, a power profile; only while the Mac's Low Power Mode has the machine in `power-saver` | the profile to go back to |
+| Linux: `~/.local/share/notvm/power-before` | one word, a power profile; only while the helper is following the Mac's Low Power Mode | the profile to go back to |
 | Windows: `%LOCALAPPDATA%\notvm\helper.ps1` | a copy of the script | what runs |
 | Windows: `HKCU:\Software\Microsoft\Windows\CurrentVersion\Run`, value `notvm-helper` | a per-user startup entry | starts it when you sign in |
 | Windows: `%LOCALAPPDATA%\notvm\printer.txt` | the printer's name | so that `uninstall` removes that printer and no other |
