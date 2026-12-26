@@ -87,3 +87,14 @@ fn faults() {
     // It ends by faulting with no IDT.
     assert_eq!(run.stops, [Stopped::Shutdown]);
 }
+
+#[test]
+fn paging() {
+    let run = kernel(include_bytes!("../../../tests/x86/kernels/paging.bin"), &alone);
+    let checks = "page-4k page-1g page-2m page-2m-accessed-dirty not-present not-present-cr2 not-present-write \
+                  reserved nx-reserved nx-fetch nx-off-runs wp-off-writes wp-fault wp-unchanged accessed dirty \
+                  accessed-dirty-at-once before-change stale-entry invlpg global-read global-kept global-invlpg \
+                  cr3-forgets smep smap-off-reads smap-read smap-write stac clac";
+    assert_eq!(run.printed, passed(&checks.split_whitespace().collect::<Vec<_>>()));
+    assert_eq!(run.stops, [Stopped::Idle]);
+}
