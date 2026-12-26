@@ -223,10 +223,22 @@ check() {
   esac
 }
 
+autoremove() {
+  if [ -z "$unneeded" ]; then
+    $APT autoremove
+  else
+    say "left installed: packages that nothing needs, some of which were so before this; to clear them: sudo apt-get autoremove"
+  fi
+}
+
 remove() {
+  # autoremove takes every package nothing needs any more. It is run only if there was none before this removal, so
+  # that what goes is what the emulator brought.
+  unneeded=
+  if apt-get -s autoremove 2>/dev/null | grep -q '^Remv '; then unneeded=yes; fi
   if [ "$ENGINE" = box64 ]; then
     $APT remove box64
-    $APT autoremove
+    autoremove
   else
     # Only what is installed: apt-get refuses the whole command for one name it does not know. A removal that fails
     # stops here, with the PPA still there, so that it can be tried again.
@@ -236,7 +248,7 @@ remove() {
     [ -z "$installed" ] || $APT remove $installed
     $SUDO rm -f "$FEX_SOURCES" "$FEX_KEYRING"
     $APT update
-    $APT autoremove
+    autoremove
     say "left alone: ~/.fex-emu and ~/.local/share/fex-emu (FEX's settings and any root file system); delete them by hand if you want the room back"
   fi
   reload_binfmt

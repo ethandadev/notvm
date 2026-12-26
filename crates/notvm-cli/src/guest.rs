@@ -354,12 +354,13 @@ mod tests {
 
     /// The script's own `remove` for FEX, with stand-ins for dpkg-query and apt-get: what was run, and whether it
     /// ended well.
-    fn remove_fex(packages: &str, apt: &str) -> (bool, String) {
-        let start = X86_SCRIPT.find("\nremove() {").unwrap();
-        let function = &X86_SCRIPT[start..start + X86_SCRIPT[start..].find("\n}\n").unwrap() + 3];
+    fn remove_fex(packages: &str, apt: &str, simulated: &str) -> (bool, String) {
+        let start = X86_SCRIPT.find("\nautoremove() {").unwrap();
+        let body = start + X86_SCRIPT[start..].find("\nremove() {").unwrap();
+        let function = &X86_SCRIPT[start..body + X86_SCRIPT[body..].find("\n}\n").unwrap() + 3];
         let script = format!(
             "set -eu\ndpkg-query() {{ printf '{packages}'; }}\napt() {{ echo \"apt $*\"; {apt}\n}}\n\
-             apt-get() {{ :; }}\nreload_binfmt() {{ :; }}\nsay() {{ echo \"$*\"; }}\nsudo_() {{ echo \"$*\"; }}\n\
+             apt-get() {{ echo '{simulated}'; }}\nreload_binfmt() {{ :; }}\nsay() {{ echo \"$*\"; }}\nsudo_() {{ echo \"$*\"; }}\n\
              APT=apt SUDO=sudo_ ENGINE=fex FEX_SOURCES=list FEX_KEYRING=key\n{function}\nremove"
         );
         // bash, not sh: a function may have a hyphen in its name there.
@@ -370,10 +371,18 @@ mod tests {
     #[test]
     fn removing_fex_takes_off_what_is_installed_and_says_when_it_could_not() {
         let installed = "ii  fex-emu-armv8.4\\nrc  fex-emu-armv8.2\\nun  fex-emu-wine\\n";
-        let (good, ran) = remove_fex(installed, ":");
+        let (good, ran) = remove_fex(installed, ":", "");
         assert!(good && ran.contains("apt remove fex-emu-armv8.4\n") && ran.contains("rm -f list key"), "{ran}");
-        let (good, ran) = remove_fex(installed, "return 100");
+        let (good, ran) = remove_fex(installed, "return 100", "");
         assert!(!good && !ran.contains("rm -f"), "{ran}");
+    }
+
+    #[test]
+    fn what_nothing_needed_before_a_removal_is_left_installed() {
+        let (good, ran) = remove_fex("", ":", "");
+        assert!(good && ran.contains("apt autoremove") && !ran.contains("apt remove"), "{ran}");
+        let (good, ran) = remove_fex("", ":", "Remv libfoo [1.0]");
+        assert!(good && !ran.contains("apt autoremove") && ran.contains("sudo apt-get autoremove"), "{ran}");
     }
 
     #[test]
