@@ -139,8 +139,8 @@ struct LargePreview: View {
         .focused($onButton)
         .padding(16)
         .frame(maxWidth: 920, maxHeight: 680)
-        // Round with the screen inside: its 10 and the 16 of padding.
-        .floatingGlass(.rect(cornerRadius: 26), tint: Color(nsColor: .windowBackgroundColor).opacity(0.55))
+        // Round with the screen inside: its 12 and the 16 of padding.
+        .floatingGlass(.rect(cornerRadius: Corner.float), tint: Color(nsColor: .windowBackgroundColor).opacity(0.55))
         .shadow(color: .black.opacity(0.25), radius: 30, y: 16)
         .focusSection()
         .padding(32)
