@@ -398,7 +398,8 @@ struct Machine: Identifiable, Codable, Equatable {
         case .custom:
             if showsGraphicsAdapter { args.append("--gpu") }
             switch hardware.network {
-            case .intel: break
+            // Said aloud for an Arm laptop's machine, whose network the engine would otherwise put on USB.
+            case .intel: if Model.named(self.identity?.model)?.preset != nil { args += ["--nic", "intel"] }
             // The USB adapter needs USB; without it there is no network at all.
             case .usb: args += hardware.usb ? ["--nic", "usb"] : ["--no-net"]
             case .none: args.append("--no-net")

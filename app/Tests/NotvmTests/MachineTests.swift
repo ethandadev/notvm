@@ -119,6 +119,11 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(args.contains("--no-tpm"))
     #expect(args.contains("--no-usb"))
     #expect(!args.contains("--nic"))
+
+    machine.hardware = Machine.Hardware()
+    #expect(!arguments(machine).contains("--nic"))
+    machine.identity = Identity(model: "Surface Laptop 7")
+    #expect(arguments(machine).firstIndex(of: "--nic").map { arguments(machine)[$0 + 1] } == "intel")
 }
 
 @Test func theMicrophoneAndCameraAreOffUnlessAskedFor() {
