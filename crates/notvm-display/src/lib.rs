@@ -338,7 +338,7 @@ impl<I: Input> App<I> {
         if now - self.ticked > Duration::from_secs(5) {
             self.input.release_all();
             if self.immersive.is_some() {
-                self.input.set_immersive(true);
+                self.input.set_immersive(self.current == 0);
                 self.update_capture();
             }
         }
