@@ -83,10 +83,18 @@
 
   ArmCcaBootSyncCryptoLib|ArmVirtPkg/Library/ArmCcaBootSyncCryptoLib/ArmCcaBootSyncCryptoLib.inf
 
+# FPDT records when the loader was loaded and started, which BdsDxe says by reporting its progress.
+[LibraryClasses.common.DXE_DRIVER]
+!ifdef $(NOTVM_LAPTOP)
+  ReportStatusCodeLib|MdeModulePkg/Library/DxeReportStatusCodeLib/DxeReportStatusCodeLib.inf
+!endif
+
 [LibraryClasses.common.SEC, LibraryClasses.common.PEI_CORE, LibraryClasses.common.PEIM]
   PciExpressLib|MdePkg/Library/BasePciExpressLib/BasePciExpressLib.inf
 [BuildOptions]
   *_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES
+  # Clang 22 warns of this in EDK2's OpenSSL stub. A warning only: what is built does not change.
+  *_CLANGDWARF_*_CC_FLAGS = -Wno-unused-but-set-global
   #
   # We need to avoid jump tables in SEC and BASE modules, so that the PE/COFF
   # self-relocation code itself is guaranteed to be position independent.
@@ -108,6 +116,10 @@
 
 [PcdsFixedAtBuild.common]
   gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x8000004F
+
+!ifdef $(NOTVM_LAPTOP)
+  gEfiMdePkgTokenSpaceGuid.PcdReportStatusCodePropertyMask|0x01
+!endif
 
   gEfiMdeModulePkgTokenSpaceGuid.PcdMaxVariableSize|0x8400
 
@@ -273,3 +285,16 @@
   # IoMMU support for Arm CCA
   #
   ArmVirtPkg/ArmCcaIoMmuDxe/ArmCcaIoMmuDxe.inf
+
+  #
+  # The firmware of hardware revision 5 and later: BGRT and FPDT, as a laptop's has
+  #
+!ifdef $(NOTVM_LAPTOP)
+  NotvmPkg/Drivers/NotvmLaptopDxe/NotvmLaptopDxe.inf
+  MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
+  MdeModulePkg/Universal/ReportStatusCodeRouter/RuntimeDxe/ReportStatusCodeRouterRuntimeDxe.inf
+  MdeModulePkg/Universal/Acpi/FirmwarePerformanceDataTableDxe/FirmwarePerformanceDxe.inf {
+    <LibraryClasses>
+      LockBoxLib|MdeModulePkg/Library/LockBoxNullLib/LockBoxNullLib.inf
+  }
+!endif

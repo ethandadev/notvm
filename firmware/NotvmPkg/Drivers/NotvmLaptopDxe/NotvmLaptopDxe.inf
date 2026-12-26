@@ -1,0 +1,40 @@
+## @file
+#  What a laptop's firmware has beside the VMM's tables: a splash picture, which BootGraphicsResourceTableDxe
+#  describes in BGRT, and one OEM ID in every ACPI table. Only in the firmware of hardware revision 5 and later.
+#
+#  SPDX-License-Identifier: MIT
+##
+
+[Defines]
+  INF_VERSION                    = 1.30
+  BASE_NAME                      = NotvmLaptopDxe
+  FILE_GUID                      = 0c7e5a92-4b1d-4f36-a8e0-72d9c5b1f3a4
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = NotvmLaptopDxeEntryPoint
+
+[Sources]
+  NotvmLaptopDxe.c
+
+[Packages]
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gEdkiiPlatformLogoProtocolGuid                        ## PRODUCES
+
+[Guids]
+  gEfiEventAfterReadyToBootGuid                         ## CONSUMES ## Event
+  gEfiAcpiTableGuid                                     ## CONSUMES ## SystemTable
+
+[Depex]
+  TRUE
