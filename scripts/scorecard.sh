@@ -542,7 +542,8 @@ ls /sys/class/backlight/* >/dev/null 2>&1 && have_hw="$have_hw backlight"
 for n in /sys/class/net/*/wireless; do [ -e "$n" ] && have_hw="$have_hw wifi" && break; done
 ls /sys/class/bluetooth/* >/dev/null 2>&1 && have_hw="$have_hw bluetooth"
 ls /dev/video* >/dev/null 2>&1 && have_hw="$have_hw camera"
-[ -s /proc/asound/cards ] && grep -qv 'no soundcards' /proc/asound/cards && have_hw="$have_hw audio"
+# (A file in /proc has no size, so it is read, not asked how long it is.)
+grep -q '^ *[0-9]' /proc/asound/cards 2>/dev/null && have_hw="$have_hw audio"
 if [ -n "$laptop" ] && [ -z "$have_hw" ]; then
   check laptop-hw FAIL "a laptop has a screen backlight, Wi-Fi, Bluetooth, a camera or sound" "chassis type $chassis claims a laptop and none of the five is there"
 else
