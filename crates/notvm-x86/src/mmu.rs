@@ -533,12 +533,22 @@ impl<P: Physical> Mmu<P> {
     }
 
     /// Where the instruction byte at `linear` is, as fetching it finds it: the tables are walked and
-    /// marked if need be.
-    pub fn fetch_address(&mut self, cpu: &Cpu, linear: u64) -> Result<u64, Fault> {
-        match self.peek(cpu, linear, Access::Fetch) {
-            Some(at) => Ok(at),
-            None => Ok(self.translate(cpu, linear, 1, Access::Fetch)?[0].0),
+    /// marked if need be. `None` if the fetch would fault or a table is not plain RAM: then nothing was
+    /// done, and whoever runs the instruction finds out for itself. A chip so sees its reads once.
+    pub fn fetch_address(&mut self, cpu: &Cpu, linear: u64) -> Option<u64> {
+        if let Some(at) = self.peek(cpu, linear, Access::Fetch) {
+            return Some(at);
         }
+        let request = Request::new(cpu, Access::Fetch);
+        let linear = linear & address_mask(cpu, request);
+        let format = paging(cpu)?;
+        if format == Paging::Long && !canonical(linear) {
+            return None;
+        }
+        let walk = self.walk(cpu, format, linear, request, true).ok()?;
+        let at = walk.entry.frame | linear & 0xfff;
+        self.record(walk, false);
+        Some(at)
     }
 
     #[inline]
@@ -577,7 +587,7 @@ impl<P: Physical> Mmu<P> {
         loop {
             let shift = levels[level];
             let at = table + (linear >> shift & index) * u64::from(size);
-            if quiet && self.physical.host(at, false).is_none() {
+            if quiet && self.physical.ram(at).is_none() && self.physical.host(at, false).is_none() {
                 return Err(request.fault(cpu, linear, 0));
             }
             let value = self.physical.read(at, size);

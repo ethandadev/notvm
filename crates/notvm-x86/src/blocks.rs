@@ -118,7 +118,7 @@ impl<P: Physical> Run<'_, P> {
         if !reaches(self.cpu, mode, 1) {
             return None;
         }
-        let at = self.mem.fetch_address(self.cpu, linear(self.cpu, mode)).ok()?;
+        let at = self.mem.fetch_address(self.cpu, linear(self.cpu, mode))?;
         // Walking the tables marks them, and they may be where code is.
         cache.forget_written(&mut self.mem.physical);
         let kept = cache.find(self.mem, at, mode)?;
@@ -138,8 +138,8 @@ impl<P: Physical> Run<'_, P> {
                 // Something cached or forgot a translation: this one may be another now.
                 if self.mem.changes() != changes {
                     match self.mem.fetch_address(self.cpu, linear(self.cpu, mode)) {
-                        Ok(found) if found == at => changes = self.mem.changes(),
-                        // `enter` finds the same, and `step` meets the same fault.
+                        Some(found) if found == at => changes = self.mem.changes(),
+                        // `enter` finds the same, and `step` meets the fault there may be.
                         _ => return None,
                     }
                     if cache.forget_written(&mut self.mem.physical) && !cache.holds(&kept) {

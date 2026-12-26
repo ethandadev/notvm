@@ -29,7 +29,9 @@ pub struct Counts {
     /// How often translated code was entered from Rust, and how often it called for a row.
     pub entered: u64,
     pub misses: u64,
-    /// The misses that no row could answer, and the times code left before an instruction that would have
+    /// The misses that a row answered.
+    pub filled: u64,
+    /// The times code left at an access that no row could answer, and before an instruction that would have
     /// to fault: the interpreter went on from there.
     pub unanswered: u64,
     pub refused: u64,
@@ -43,9 +45,9 @@ pub struct Counts {
 }
 
 /// How often a block start is entered before it is translated. Measured on loops of blocks of five
-/// instructions that are written again after a number of rounds: translating one costs what translated code
-/// saves in some tens of entries, and 64 loses least whatever that number is. To be measured again when
-/// memory access is translated.
+/// instructions that are written again after a number of rounds, with registers only: translating one costs
+/// what translated code saves in some tens of entries, and 64 loses least whatever that number is. To be
+/// measured again when blocks lead straight to each other.
 const HOT: u32 = 64;
 /// The room for translated code.
 const AREA: usize = 32 << 20;
@@ -83,6 +85,7 @@ struct Frame<P> {
     cpu: *const Cpu,
     cache: *const Cache,
     misses: u64,
+    filled: u64,
 }
 
 /// [`Context::helper`]: fill the row for the access at `site`, or say that the code must leave.
@@ -108,7 +111,9 @@ extern "C" fn miss<P: Physical>(context: *mut Context, site: u64, linear: u64) -
         }
         mem.fill(cpu, linear, site.size, site.why).then_some(())
     };
-    u64::from(answered().is_none())
+    let answered = answered().is_some();
+    frame.filled += u64::from(answered);
+    u64::from(!answered)
 }
 
 /// What came of entering translated code.
@@ -278,7 +283,7 @@ impl Native {
             return None;
         }
         notvm_x86::mmu::check_segment(cpu, Mode::Long64, CS as u8, cpu.rip, 1).ok()?;
-        let at = mem.fetch_address(cpu, cpu.rip).ok()?;
+        let at = mem.fetch_address(cpu, cpu.rip)?;
         // Walking the tables marks them, and they may be where code is.
         self.hear(mem);
         let sse = cpu.cr0 & (CR0_EM | CR0_TS) == 0 && cpu.cr4 & CR4_OSFXSR != 0;
@@ -324,12 +329,14 @@ impl Native {
             cpu,
             cache: &self.cache,
             misses: 0,
+            filled: 0,
         };
         // SAFETY: the block lies in this area, which was not cleared since. Its rows answer only for this
         // memory's plain RAM, and the jumps and links only lead to blocks that are kept.
         unsafe { area.enter((&raw mut frame).cast(), code) };
         self.counts.entered += 1;
         self.counts.misses += frame.misses;
+        self.counts.filled += frame.filled;
 
         let c = frame.context;
         // A linked block counts for itself, and so do those it led to.
