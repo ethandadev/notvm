@@ -12,17 +12,7 @@ extension MachineView {
         Section {
             Group {
                 if !text.isEmpty {
-                    ScrollView {
-                        Text(text)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    // Opens at the end and follows what is printed, unless that is turned off. A short one starts at
-                    // the top.
-                    .defaultScrollAnchor(.bottom, for: .initialOffset)
-                    .defaultScrollAnchor(followsConsole ? .bottom : nil, for: .sizeChanges)
-                    .defaultScrollAnchor(.top, for: .alignment)
+                    ConsoleTextView(text: text, follows: followsConsole)
                 } else {
                     ContentUnavailableView {
                         if full.isEmpty {

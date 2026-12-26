@@ -110,6 +110,7 @@ struct MachineView: View {
             // Above the tabs, not between them and the settings, which scroll under the tabs.
             InstalledBanner(machine: machine).id(machine.id)
             HealthStrip(machine: machine, makeBigger: { (tab, showingDisk) = (.general, true) })
+            ShutdownLaterBanner(machine: machine)
             ScrollViewReader { scroll in
                 let page = shownTab ?? tab
                 // Old and new lie over each other as one gives way, and do not split the height between them.
