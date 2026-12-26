@@ -261,3 +261,16 @@ fn the_name_of_the_interface_is_checked_at_the_start() {
         assert!(check_bridge(&args).is_ok(), "{good}");
     }
 }
+
+#[test]
+fn the_gamepad_is_the_plain_one_unless_xinput_is_asked_for() {
+    let pad = |more: &[&str]| {
+        let line = ["--kernel", "k"].iter().chain(more).map(|s| s.to_string()).collect();
+        let args = parse_args(line);
+        (args.gamepad, args.xinput)
+    };
+    assert_eq!(pad(&[]), (false, false));
+    assert_eq!(pad(&["--gamepad"]), (true, false));
+    assert_eq!(pad(&["--gamepad-kind", "xinput"]), (true, true), "naming a kind is asking for the pad");
+    assert_eq!(pad(&["--gamepad", "--gamepad-kind", "hid"]), (true, false));
+}

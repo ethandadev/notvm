@@ -88,7 +88,8 @@ keeps the size the machine has, so the same machine reads 465 GiB.
 **`--stealth` alone: no camera, sound or other laptop hardware.** The machine has a sound controller, but Linux's driver
 did not bind to it in this run (`lspci -k` names no driver for it, and there is no sound card); the run without
 `--stealth` has one. What differs is the Intel display function at 00:02.0, which Intel's sound driver is known to look
-for. That is a fault, not yet fixed.
+for. Fixed from hardware revision 4 on, after this run (see [stealth.md](stealth.md)); a machine of an earlier revision
+still has no sound.
 
 **`--stealth --gpu`: the display adapter is a virtio GPU** (four more FAILs). `lspci` lists "Red Hat, Inc. Virtio 1.0
 GPU", there is a device under `/sys/bus/virtio`, the `virtio_gpu` module loads and dmesg names virtio. See

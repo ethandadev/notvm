@@ -433,6 +433,10 @@ struct MachineCommands: Commands {
             .help("Save the machine as one file, which notvm on another Mac can open")
             .disabled(selected == nil || running || busy)
         Divider()
+        if let selected, DiskPassword.isNeeded(selected.disk) {
+            Button("Change Disk Password…") { Task { await library.changePassword(selected) } }
+                .disabled(!library.canChangePassword(selected))
+        }
         Button("Show Disk in Finder") {
             if let selected {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: selected.disk)])
@@ -1097,6 +1101,10 @@ struct MachineMenu: View {
             .help("Save the machine as one file, which notvm on another Mac can open")
             .disabled(running || busy)
         Divider()
+        if DiskPassword.isNeeded(machine.disk) {
+            Button("Change Disk Password…") { Task { await library.changePassword(machine) } }
+                .disabled(!library.canChangePassword(machine))
+        }
         Button("Show Disk in Finder") {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: machine.disk)])
         }

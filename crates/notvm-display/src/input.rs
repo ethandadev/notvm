@@ -25,6 +25,11 @@ pub trait Input {
     /// The window came to the front, or went behind another.
     fn focus(&self, _focused: bool) {}
     fn key(&self, usage: u8, down: bool);
+    /// Whether the guest has keys for volume, brightness and the microphone ([`notvm_core::media`], which go to
+    /// [`Input::key`] like any other).
+    fn media_keys(&self) -> bool {
+        false
+    }
     /// Relative motion, button mask (bit 0 left, bit 1 right, bit 2 middle) and how far the wheel has turned, in
     /// parts of a [`NOTCH`] (positive scrolls up).
     fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i16);
@@ -234,6 +239,22 @@ impl<I: Input> Translator<I> {
             self.sink.key_in_order(usage, down);
         } else {
             self.sink.key(usage, down);
+        }
+    }
+
+    pub fn media_keys(&self) -> bool {
+        self.sink.media_keys()
+    }
+
+    /// One of the Mac's keys for volume, brightness or the microphone went down or up, as the usage of
+    /// [`notvm_core::media`]. They are not keys of the keyboard: no shortcut is made of them.
+    pub fn media(&mut self, usage: u8, down: bool) {
+        if down {
+            // Command held with it is not to reach the guest as a tap on its own.
+            self.flush_command();
+            self.send(usage, true);
+        } else if self.sent.contains(&usage) {
+            self.send(usage, false);
         }
     }
 

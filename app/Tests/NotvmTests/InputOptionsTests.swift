@@ -19,6 +19,24 @@ private func machine(_ system: Machine.System = .linux) -> Machine {
     #expect(!args.contains("--sandbox"))
 }
 
+@Test func theGameControllerIsTheOrdinaryOneUnlessXInputIsChosen() {
+    var one = Machine(name: "b", system: .linux, disk: "/tmp/b.img")
+    #expect(one.gamePad == .none)
+    one.gamePad = .ordinary
+    #expect(one.inputOptions == ["--gamepad"])
+    one.gamePad = .xinput
+    #expect(one.inputOptions == ["--gamepad-kind", "xinput"])
+    var hidden = one
+    hidden.stealth = true
+    #expect(hidden.inputOptions.isEmpty)
+    // The kind is hardware: a running machine takes it at its next start.
+    var other = one
+    other.gamePad = .ordinary
+    #expect(Library.hardwareDiffers(one, now: other))
+    one.gamePad = .none
+    #expect(one.gamepad == nil && one.xinputGamepad == nil)
+}
+
 @Test func aMachineIsNotOfferedWhatItCannotHave() {
     #expect(!machine(.windows).inputOptions.contains("--fingerprint"))
     var hidden = machine()

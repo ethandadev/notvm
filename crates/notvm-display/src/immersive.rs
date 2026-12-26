@@ -1,14 +1,17 @@
 //! Immersive mode's hold on the Mac: a borderless window over the whole of one display, menu bar and Dock hidden,
 //! the keyboard taken before macOS can act on its shortcuts, the pointer kept on the display, and no sleeping.
+//! A guest with media keys is given the Mac's volume and brightness keys too, and the dictation key, which has a
+//! microphone on it, as its microphone mute.
 //!
 //! All of it belongs to this process, so however the process ends, the Mac is as it was.
 
-use objc2::encode::{Encode, Encoding};
+use notvm_core::media;
+use objc2::encode::{Encode, Encoding, RefEncode};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use std::ffi::{c_char, c_void, CStr, CString};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::Mutex;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
@@ -59,6 +62,17 @@ unsafe impl Encode for Insets {
 }
 
 type Ref = *const c_void;
+
+/// Stands for `struct __CGEvent` where AppKit is to be handed one.
+#[repr(C)]
+struct CGEvent {
+    _opaque: [u8; 0],
+}
+
+// SAFETY: how the Objective-C runtime encodes a pointer to it.
+unsafe impl RefEncode for CGEvent {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__CGEvent", &[]));
+}
 type TapCallback = extern "C" fn(Ref, u32, Ref, *mut c_void) -> Ref;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -213,6 +227,15 @@ impl Immersive {
         Some(held)
     }
 
+    /// Give the guest the Mac's volume, brightness and dictation keys, which `wake` is called for
+    /// ([`take_media`]). Without, the Mac keeps them.
+    pub fn take_media_keys(&self, wake: Box<dyn Fn() + Send>) {
+        if let Ok(mut held) = WAKE.lock() {
+            *held = Some(wake);
+        }
+        MEDIA.store(true, Ordering::SeqCst);
+    }
+
     /// Cover the display, if it or its size has changed, and say what the guest's screen should now be.
     pub fn fit(&mut self) -> Option<Fit> {
         let screen = screen_of(&self.window, self.display.as_deref())?;
@@ -290,6 +313,8 @@ impl Immersive {
     /// Put the window, the Dock and the menu bar back.
     pub fn exit(mut self) {
         self.tap = None;
+        MEDIA.store(false, Ordering::SeqCst);
+        take_media();
         // SAFETY: a live window and the shared application, on the main thread.
         unsafe {
             let _: () = msg_send![&*app(), setPresentationOptions: self.presentation];
@@ -356,6 +381,10 @@ const FLAGS_CHANGED: u32 = 12;
 const MOVES: [u32; 4] = [5, 6, 7, 27];
 const DISABLED_BY_TIMEOUT: u32 = 0xffff_fffe;
 const DISABLED_BY_INPUT: u32 = 0xffff_ffff;
+/// `NSEventTypeSystemDefined`, which is what the keys above the digits are when they are not F keys.
+const SYSTEM_DEFINED: u32 = 14;
+/// The subtype of those that are keys (`NX_SUBTYPE_AUX_CONTROL_BUTTONS`).
+const AUX_KEYS: i16 = 8;
 const KEYCODE_FIELD: u32 = 9;
 const USER_DATA_FIELD: u32 = 42;
 /// Marks an event as one we have passed on ourselves.
@@ -365,6 +394,73 @@ const OPTION_AND_COMMAND: u64 = 1 << 19 | 1 << 20;
 
 static PORT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static BOUNDS: Mutex<Option<Rect>> = Mutex::new(None);
+/// Whether the guest is to have the Mac's media keys, and what was pressed and not yet taken.
+static MEDIA: AtomicBool = AtomicBool::new(false);
+static PRESSED: Mutex<Vec<(u8, bool)>> = Mutex::new(Vec::new());
+/// Wakes the window's loop to take them.
+type Wake = Box<dyn Fn() + Send>;
+static WAKE: Mutex<Option<Wake>> = Mutex::new(None);
+
+/// A key of the system-defined kind, from the event's first number: its `NX_KEYTYPE` in the upper half, and in the
+/// lower whether it went down (0x0a) or up (0x0b) and, in the last bit, whether it is repeating. None for keys the
+/// guest is not given (the playback keys, the keyboard's light). A repeat counts as a press, so that the Mac does not
+/// get it either: the keyboard drops a press of a key that is down, and the guest makes its own repeats.
+fn media_key(data: isize) -> Option<(u8, bool)> {
+    let usage = match data >> 16 & 0xffff {
+        0 => media::VOLUME_UP,
+        1 => media::VOLUME_DOWN,
+        7 => media::MUTE,
+        2 => media::BRIGHTNESS_UP,
+        3 => media::BRIGHTNESS_DOWN,
+        _ => return None,
+    };
+    let down = match data >> 8 & 0xff {
+        0x0a => true,
+        0x0b => false,
+        _ => return None,
+    };
+    Some((usage, down))
+}
+
+/// The same for the keys macOS reports as ordinary ones: brightness on some keyboards, and dictation.
+fn media_code(code: i64) -> Option<u8> {
+    match code {
+        144 => Some(media::BRIGHTNESS_UP),
+        145 => Some(media::BRIGHTNESS_DOWN),
+        176 => Some(media::MIC_MUTE),
+        _ => None,
+    }
+}
+
+/// Keep a media key for the window's loop.
+fn press(key: (u8, bool)) {
+    if let Ok(mut pressed) = PRESSED.lock() {
+        pressed.push(key);
+    }
+    if let Some(wake) = WAKE.lock().ok().as_deref().and_then(Option::as_ref) {
+        wake();
+    }
+}
+
+/// The media keys pressed and released since the last call.
+pub fn take_media() -> Vec<(u8, bool)> {
+    PRESSED.lock().map(|mut pressed| std::mem::take(&mut *pressed)).unwrap_or_default()
+}
+
+/// What a system-defined event says, if it is one of the media keys.
+///
+/// # Safety
+/// `event` is a live `CGEvent`, on the main thread.
+unsafe fn system_key(event: Ref) -> Option<(u8, bool)> {
+    let event: Option<Retained<AnyObject>> = msg_send![class!(NSEvent), eventWithCGEvent: event.cast::<CGEvent>()];
+    let event = event?;
+    let subtype: i16 = msg_send![&*event, subtype];
+    if subtype != AUX_KEYS {
+        return None;
+    }
+    let data: isize = msg_send![&*event, data1];
+    media_key(data)
+}
 
 /// An event tap, ahead of macOS's own shortcuts.
 struct Tap {
@@ -409,11 +505,22 @@ extern "C" fn tapped(_: Ref, kind: u32, event: Ref, _: *mut c_void) -> Ref {
             {
                 return event;
             }
+            let code = CGEventGetIntegerValueField(event, KEYCODE_FIELD);
+            if let Some(usage) = media_code(code).filter(|_| kind != FLAGS_CHANGED && MEDIA.load(Ordering::SeqCst)) {
+                press((usage, kind == KEY_DOWN));
+                return std::ptr::null();
+            }
             // Straight to our own queue, past everything that would act on it first.
             CGEventSetIntegerValueField(event, USER_DATA_FIELD, OURS);
             CGEventPostToPid(std::process::id() as i32, event);
             return std::ptr::null();
         },
+        SYSTEM_DEFINED if MEDIA.load(Ordering::SeqCst) => {
+            if let Some(key) = unsafe { system_key(event) } {
+                press(key);
+                return std::ptr::null();
+            }
+        }
         kind if MOVES.contains(&kind) => {
             if let Some(bounds) = BOUNDS.lock().ok().and_then(|b| *b) {
                 unsafe {
@@ -437,7 +544,8 @@ impl Tap {
         const SESSION: u32 = 1;
         const HEAD: u32 = 0;
         const ACTIVE: u32 = 0;
-        let mask = [KEY_DOWN, KEY_UP, FLAGS_CHANGED].iter().chain(&MOVES).fold(0u64, |m, &kind| m | 1 << kind);
+        let mask =
+            [KEY_DOWN, KEY_UP, FLAGS_CHANGED, SYSTEM_DEFINED].iter().chain(&MOVES).fold(0u64, |m, &kind| m | 1 << kind);
         // SAFETY: a callback of the right shape that keeps no state of its caller's.
         let port = unsafe { CGEventTapCreate(SESSION, HEAD, ACTIVE, mask, tapped, std::ptr::null_mut()) };
         if port.is_null() {
@@ -486,6 +594,46 @@ impl Drop for Tap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_macs_media_keys_are_told_apart() {
+        let event = |code: isize, state: isize| code << 16 | state << 8;
+        assert_eq!(media_key(event(0, 0x0a)), Some((media::VOLUME_UP, true)));
+        assert_eq!(media_key(event(1, 0x0b)), Some((media::VOLUME_DOWN, false)));
+        assert_eq!(media_key(event(7, 0x0a)), Some((media::MUTE, true)));
+        assert_eq!(media_key(event(3, 0x0a)), Some((media::BRIGHTNESS_DOWN, true)));
+        assert_eq!(media_key(event(0, 0x0a) | 1), Some((media::VOLUME_UP, true)), "a repeat stays from the Mac");
+        assert_eq!(media_key(event(16, 0x0a)), None, "play and pause stay with the Mac");
+        assert_eq!(
+            (media_code(176), media_code(144), media_code(0)),
+            (Some(media::MIC_MUTE), Some(media::BRIGHTNESS_UP), None)
+        );
+    }
+
+    /// An event as the tap is handed one, made by AppKit, so that the messages are checked against its methods.
+    #[test]
+    fn a_media_key_is_read_from_an_event() {
+        let data: isize = 2 << 16 | 0x0a << 8;
+        // SAFETY: AppKit makes an event of its own kind, which lives while it is read.
+        let read = unsafe {
+            let made: Option<Retained<AnyObject>> = msg_send![
+                class!(NSEvent),
+                otherEventWithType: SYSTEM_DEFINED as usize,
+                location: Point::default(),
+                modifierFlags: 0usize,
+                timestamp: 0f64,
+                windowNumber: 0isize,
+                context: std::ptr::null::<AnyObject>(),
+                subtype: AUX_KEYS,
+                data1: data,
+                data2: -1isize
+            ];
+            let made = made.expect("an event");
+            let under: *const CGEvent = msg_send![&*made, CGEvent];
+            system_key(under.cast())
+        };
+        assert_eq!(read, Some((media::BRIGHTNESS_UP, true)));
+    }
 
     #[test]
     fn the_pointer_stays_on_the_display_up_to_its_last_pixel() {

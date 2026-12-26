@@ -114,7 +114,9 @@ private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
     tagged.tags = ["work"]
     try keep.add(tagged)
     _ = try machine(keep, "Plain")
-    let window = try await window(of: OverviewView().environment(keep.library), width: 700, height: 600)
+    // Still: the cards of a first look come in one after another, and one that is on its way is not yet level.
+    let view = OverviewView().environment(keep.library).environment(\.stillFrame, true)
+    let window = try await window(of: view, width: 700, height: 600)
     defer { window.contentView = NSView() }
     let found = Element(object: try #require(window.contentView)).all
     let cards = ["Tagged, ", "Plain, "].compactMap { name in found.first { $0.words.hasPrefix(name) } }

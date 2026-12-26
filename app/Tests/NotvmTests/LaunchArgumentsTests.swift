@@ -63,8 +63,8 @@ private let saved: [String] = [
 /// What Start would run for each, as Copy Command says it. The folders differ from run to run and the screen's
 /// density from Mac to Mac, so both are taken out.
 @MainActor @Test func theArgumentsOfAListOfMachinesAreAsTheyWere() throws {
-    try #require(!UserDefaults.standard.bool(forKey: Settings.debugLog))
-    try #require(!UserDefaults.standard.bool(forKey: Immersion.commandAsControl))
+    try #require(!UserDefaults.app.bool(forKey: Settings.debugLog))
+    try #require(!UserDefaults.app.bool(forKey: Immersion.commandAsControl))
     let keep = try Keep("arguments")
     let lines = fixtures().map { machine in
         keep.library.commandLine(machine)

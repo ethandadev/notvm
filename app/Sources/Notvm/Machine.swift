@@ -120,6 +120,8 @@ struct Machine: Identifiable, Codable, Equatable {
     /// A USB gamepad fed from the Mac's game controller, and a fingerprint reader that asks for Touch ID. Nil is none.
     var gamepad: Bool?
     var fingerprint: Bool?
+    /// The gamepad is an XInput one, which rumbles. Nil is the ordinary one.
+    var xinputGamepad: Bool?
     /// Speed limits, in megabits a second.
     var downloadLimit: Int?
     var uploadLimit: Int?

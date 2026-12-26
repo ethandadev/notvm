@@ -23,6 +23,11 @@ pub(super) fn take(a: &mut Args, k: &str, val: &mut dyn FnMut() -> String) -> bo
         },
         "--usb-image" => a.usb_images.push(val()),
         "--gamepad" => a.gamepad = true,
+        "--gamepad-kind" => match val().as_str() {
+            "hid" => (a.gamepad, a.xinput) = (true, false),
+            "xinput" => (a.gamepad, a.xinput) = (true, true),
+            _ => refuse(k),
+        },
         "--light-sensor" => a.light_sensor = true,
         "--fan-noise" => a.fan_noise = true,
         _ => return false,

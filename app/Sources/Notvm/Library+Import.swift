@@ -2,7 +2,19 @@ import Foundation
 
 /// Taking in a disk that was made elsewhere, and a machine as one file, out and in.
 extension Library {
-    static let diskEndings = ["img", "raw", "ndisk"]
+    nonisolated static let diskEndings = ["img", "raw", "ndisk", "nenc"]
+
+    /// The ending `disk` has, in small letters, as another would have an encrypted disk taken for a raw one.
+    nonisolated static func ending(of disk: String) -> String {
+        let named = (disk as NSString).pathExtension.lowercased()
+        return diskEndings.contains(named) ? named : "img"
+    }
+
+    /// The ending of a copy of `disk`: the kind of a disk is told by its name.
+    nonisolated static func copiedEnding(of disk: String) -> String {
+        let ending = (disk as NSString).pathExtension.lowercased()
+        return ["ndisk", "nenc"].contains(ending) ? ending : "img"
+    }
 
     /// Whether the file is a qcow2 or VMDK disk, which a machine gets a copy of: by its name, or by what it holds
     /// when it is called a raw one (cloud images that are qcow2 are often .img).
@@ -331,14 +343,10 @@ extension Library {
         var machine = decoded.imported()
         machine.id = UUID()
         machine.name = unusedName(machine.name)
-        func ending(_ name: String) -> String {
-            let named = (name as NSString).pathExtension
-            return Self.diskEndings.contains(named) ? named : "img"
-        }
-        let disk = disks.appendingPathComponent(machine.id.uuidString).appendingPathExtension(ending(decoded.disk))
+        let disk = disks.appendingPathComponent(machine.id.uuidString).appendingPathExtension(Self.ending(of: decoded.disk))
         var moves = [(decoded.disk, disk)]
         if let second = decoded.secondDisk {
-            let kept = freeDataDisk(for: machine.name, ending: ending(second))
+            let kept = freeDataDisk(for: machine.name, ending: Self.ending(of: second))
             moves.append((second, kept))
             machine.secondDisk = kept.path
         }

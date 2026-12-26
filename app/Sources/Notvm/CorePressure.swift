@@ -21,7 +21,7 @@ enum CorePressure {
     }
 
     /// Whether the person has the app do this. On until it is turned off.
-    static var enabled: Bool { UserDefaults.standard.object(forKey: Settings.easeOff) as? Bool ?? true }
+    static var enabled: Bool { UserDefaults.app.object(forKey: Settings.easeOff) as? Bool ?? true }
 }
 
 extension Library {

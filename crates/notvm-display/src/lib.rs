@@ -280,6 +280,12 @@ impl<I: Input> App<I> {
         }
         self.current = 0;
         self.input.set_immersive(true);
+        if let Some(immersive) = self.immersive.as_ref().filter(|_| self.input.media_keys()) {
+            let wake = self.wake.clone();
+            immersive.take_media_keys(Box::new(move || {
+                let _ = wake.send_event(());
+            }));
+        }
         self.update_capture();
         self.windowed = Some(self.screens[0].fb.picture_size());
         self.screens[0].resized = None;
@@ -700,6 +706,10 @@ impl<I: Input> ApplicationHandler for App<I> {
             self.hint(self.current, what);
         }
         let now = Instant::now();
+        for (usage, down) in immersive::take_media() {
+            self.input.media(usage, down);
+            self.stir();
+        }
         if let Some(fingers) = touches::take() {
             self.input.touches(&fingers.touches, fingers.aspect);
             self.stir();
