@@ -228,7 +228,12 @@ remove() {
     $APT remove box64
     $APT autoremove
   else
-    $APT remove fex-emu-binfmt64 fex-emu-armv8.0 fex-emu-armv8.2 fex-emu-armv8.4 2>/dev/null || true
+    # Only what is installed: apt-get refuses the whole command for one name it does not know. A removal that fails
+    # stops here, with the PPA still there, so that it can be tried again.
+    installed=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'fex-emu-*' 2>/dev/null |
+      awk 'substr($1, 2, 1) !~ /[nc]/ { print $2 }')
+    # shellcheck disable=SC2086 # one word for each package
+    [ -z "$installed" ] || $APT remove $installed
     $SUDO rm -f "$FEX_SOURCES" "$FEX_KEYRING"
     $APT update
     $APT autoremove
