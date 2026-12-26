@@ -98,3 +98,13 @@ fn paging() {
     assert_eq!(run.printed, passed(&checks.split_whitespace().collect::<Vec<_>>()));
     assert_eq!(run.stops, [Stopped::Idle]);
 }
+
+#[test]
+fn legacy_modes() {
+    let run = kernel(include_bytes!("../../../tests/x86/kernels/legacy.bin"), &alone);
+    let checks = "of de ud gp np ss bp bits32-4m bits32-accessed-dirty bits32-not-present bits32-cr2 \
+                  bits32-mapped-again bits32-stale bits32-invlpg pae-2m pae-accessed pae-nx pae-stale pae-invlpg \
+                  pae-pointer-reserved user-cli user-cs user-esp0 user-int user-pf";
+    assert_eq!(run.printed, passed(&checks.split_whitespace().collect::<Vec<_>>()));
+    assert_eq!(run.stops, [Stopped::Idle]);
+}
