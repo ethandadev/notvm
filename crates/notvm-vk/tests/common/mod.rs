@@ -11,7 +11,7 @@ pub const HEIGHT: u32 = 720;
 
 /// The words of one of `tools/vkbench/shaders`.
 pub fn words(bytes: &[u8]) -> Vec<u32> {
-    bytes.chunks_exact(4).map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]])).collect()
+    bytes.as_chunks().0.iter().map(|word| u32::from_le_bytes(*word)).collect()
 }
 
 pub struct Scene<G: Gpu> {
