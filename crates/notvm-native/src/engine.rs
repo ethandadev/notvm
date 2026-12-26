@@ -42,9 +42,11 @@ pub struct Counts {
     pub flushes: u64,
 }
 
-/// How often a block start is entered before it is translated. Translating one costs as much as
-/// interpreting it some tens of times, so code that runs fewer times than that is best left alone.
-const HOT: u32 = 16;
+/// How often a block start is entered before it is translated. Measured on loops of blocks of five
+/// instructions that are written again after a number of rounds: translating one costs what translated code
+/// saves in some tens of entries, and 64 loses least whatever that number is. To be measured again when
+/// memory access is translated.
+const HOT: u32 = 64;
 /// The room for translated code.
 const AREA: usize = 32 << 20;
 /// The longest block, as [`Blocks`] has it.
