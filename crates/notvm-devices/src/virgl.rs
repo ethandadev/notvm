@@ -1110,6 +1110,7 @@ mod tests {
             contexts_are_bounded(&mut gl);
             a_blit_works_when_a_guest_has_all_its_contexts(&mut gl);
             a_refused_context_leaves_the_others_alone(&mut gl);
+            every_context_is_given_back(&mut gl);
         }
 
         // Frames made after others were freed, as when the screen changes size, get the picture too. One of them
@@ -1183,6 +1184,53 @@ mod tests {
         assert_eq!(there(), before);
         MOST_CONTEXTS.store(usual.0, Ordering::SeqCst);
         MOST_CONTEXTS_ONE.store(usual.1, Ordering::SeqCst);
+    }
+
+    /// One that is not counted out again when its program ends would leave a guest without 3D after a day of use. Every
+    /// way out is taken many times more often than the bound has room for, with no more than six contexts at once.
+    fn every_context_is_given_back(gl: &mut Virgl) {
+        const CREATE_SUB_CTX: u32 = 29 | 1 << 16;
+        const DESTROY_SUB_CTX: u32 = 30 | 1 << 16;
+        gl.reset();
+        let there = || CONTEXTS.lock().unwrap().len();
+        let before = there();
+        let usual = (MOST_CONTEXTS.swap(before + 6, Ordering::SeqCst), MOST_CONTEXTS_ONE.swap(4, Ordering::SeqCst));
+        for round in 0..100 {
+            // A program that ends, or crashes, with contexts of its own.
+            assert!(gl.context_create(60, b"ends"), "round {round}");
+            assert!(gl.submit(60, &mut [CREATE_SUB_CTX, 1, CREATE_SUB_CTX, 2, CREATE_SUB_CTX, 3]));
+            // One asked for again is the one there is.
+            assert!(gl.submit(60, &mut [CREATE_SUB_CTX, 3]) && gl.context_create(60, b"again"));
+            assert_eq!(there(), before + 4);
+            // One given back twice, one that never was, the program's first, which stays, and another program's.
+            assert!(gl.context_create(61, b"other") && gl.submit(61, &mut [CREATE_SUB_CTX, 9]));
+            assert!(gl.submit(60, &mut [DESTROY_SUB_CTX, 2, DESTROY_SUB_CTX, 2, DESTROY_SUB_CTX, 77]));
+            assert!(gl.submit(60, &mut [DESTROY_SUB_CTX, 0, DESTROY_SUB_CTX, 9]));
+            assert_eq!(there(), before + 5);
+            // A program over its bound, and one the renderer gave up on after a command that makes no sense.
+            assert!(gl.submit(60, &mut [CREATE_SUB_CTX, 2]) && !gl.submit(60, &mut [CREATE_SUB_CTX, 4]));
+            assert!(!gl.context_create(62, b"no room"));
+            assert!(!gl.submit(60, &mut [28]));
+            gl.context_destroy(60);
+            gl.context_destroy(60);
+            gl.context_destroy(62);
+            assert_eq!(there(), before + 2);
+            // The guest starts again, or loads its driver again, with programs running.
+            if round % 2 == 0 {
+                gl.reset();
+            } else {
+                gl.context_destroy(61);
+            }
+            assert_eq!(there(), before, "round {round}");
+        }
+        MOST_CONTEXTS.store(usual.0, Ordering::SeqCst);
+        MOST_CONTEXTS_ONE.store(usual.1, Ordering::SeqCst);
+        // And with the bounds a guest has.
+        for _ in 0..1000 {
+            assert!(gl.context_create(63, b"day") && gl.submit(63, &mut [CREATE_SUB_CTX, 1]));
+            gl.context_destroy(63);
+        }
+        assert_eq!(there(), before);
     }
 
     /// The guest is not told that a context was refused, and goes on sending commands for it.
