@@ -485,7 +485,8 @@ class Generator:
         default = "0" if element[0] in "uif" and element[1:].isdigit() else f"<{element}>::default()"
         if category == "handle":
             return f"{prefix}{member.field} = r.items({count}, false)?;"
-        return f"{prefix}{member.field} = vec![{default}; r.capacity({count})?];"
+        # The array's length follows: 0 for a null pointer, else the count.
+        return f"{prefix}{member.field} = vec![{default}; r.wanted_items({count})?.unwrap_or(0) as usize];"
 
     def partial_write(self, member, counts, prefix):
         category = self.reg.category(member.type)
@@ -978,6 +979,35 @@ class Generator:
         out.append("_ => \"structure chain\",\n}\n}")
         return "\n".join(out)
 
+    def partial_tests(self):
+        """A round trip of every structure that is sent partly, with and without its arrays."""
+        out = ["use super::*;", "use crate::codec::{Partial, Writer};", "use crate::wire::Reader;", "",
+               "fn round_trip<T: Partial>(value: &T, name: &str) {",
+               "let mut first = Writer::default();", "value.write_partial(&mut first);",
+               "let mut r = Reader::new(&first.bytes);",
+               "let read = T::read_partial(&mut r).unwrap_or_else(|e| panic!(\"{name}: {e:?}\"));",
+               "assert!(r.is_empty(), \"{name}: bytes left over\");",
+               "let mut second = Writer::default();", "read.write_partial(&mut second);",
+               "assert_eq!(first.bytes, second.bytes, \"{name}\");", "}", "",
+               "#[test]", "fn every_partial_structure() {"]
+        for name in (n for n in self.structs if n in self.partial):
+            members = self.reg.types[name].members
+            counts = self.counts(members)
+            arrays = [m for m in members if m.pointers and m.lens and not m.dims
+                      and m.name not in counts and m.name != "pNext"]
+            out.append(f"round_trip(&{name}::default(), \"{name}\");")
+            if not arrays:
+                continue
+            for filled in (True, False):
+                out.append(f"{{\nlet mut value = {name}::default();")
+                for member in arrays:
+                    out.append(f"value.{snake(member.lens[0])} = 2;")
+                    if filled:
+                        out.append(f"value.{member.field} = vec![Default::default(); 2];")
+                out.append(f"round_trip(&value, \"{name}\");\n}}")
+        out.append("}")
+        return "\n".join(out)
+
     def run(self, head):
         files = {}
         imports = ("use crate::codec::{Body, Item, Partial, PartialBody, Visit, VkClearColorValue, VkClearValue};\n"
@@ -1009,10 +1039,11 @@ class Generator:
             if key == "dispatch.rs":
                 used.append("use super::commands::*;")
             files[key] = head + "\n" + "\n".join(used) + "\n\n" + body + "\n"
+        files["partial_tests.rs"] = head + "\n" + self.partial_tests() + "\n"
         files["mod.rs"] = (head + "\n"
                            "//! The types of the commands and structures that `tools/venus-gen/commands.txt` names.\n\n"
                            "#![allow(clippy::all)]\n\n"
-                           "mod commands;\nmod dispatch;\nmod names;\nmod structs;\n\n"
+                           "mod commands;\nmod dispatch;\nmod names;\n#[cfg(test)]\nmod partial_tests;\nmod structs;\n\n"
                            "pub use commands::*;\npub use dispatch::*;\npub use names::structure_name;\n"
                            "pub use structs::*;\n")
         return files

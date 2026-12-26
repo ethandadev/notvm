@@ -73,3 +73,6 @@ vkAllocateMemory device=18 size=4194304 type=1 chain=[1000127001,1000384002] ded
 vkCreateSemaphore type=1 value=5 semaphore=42
 vkQueueSubmit queue=19 chain=[1000207003] signal_values=[6] buffers=[38] signal=[42] fence=20
 vkCmdPipelineBarrier src=1024 dst=4096 src_access=256 dst_access=2048 old=2 new=1 family=4294967295 image=21 layers=1
+vkGetPhysicalDeviceProperties2 physical=17 chain=[56] src=2 src_room=2 dst=1 dst_room=1
+vkGetPhysicalDeviceFormatProperties2 physical=17 format=37 chain=[1000158000] modifiers=0 room=0
+vkGetPhysicalDeviceFormatProperties2 physical=17 format=37 chain=[1000158000] modifiers=2 room=2
