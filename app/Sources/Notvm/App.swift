@@ -42,6 +42,8 @@ struct NotvmApp: App {
         Window("Keyboard Shortcuts", id: "shortcuts") { ShortcutSheet(library: library) }
             .windowResizability(.contentSize)
 
+        Window("Storage", id: "storage") { StoragePage().environment(library) }.defaultSize(width: 620, height: 640).restorationBehavior(.disabled)
+
         SwiftUI.Settings { SettingsView().environment(library) }
         UpdateScene(library: library)
 
