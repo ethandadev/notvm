@@ -412,7 +412,8 @@ extension Library {
             return String(localized: "Only a running Linux or Windows machine can be forked.")
         }
         let started = asStarted(machine)
-        if started.disposable == true {
+        // The record, not `started`, which has the setting as it is now: that one is for the next start.
+        if (launchRecord(of: id) ?? machine).disposable == true {
             return String(localized: "A machine that throws away its changes cannot be forked.")
         }
         if URL(fileURLWithPath: machine.disk).pathExtension.lowercased() == "nenc" {
@@ -454,7 +455,8 @@ extension Library {
         var twin = asStarted(machine)
         twin.id = UUID()
         (twin.template, twin.throwaway, twin.startWithApp, twin.pinned, twin.lastStarted) = (nil, nil, nil, nil, nil)
-        twin.secondDisk = nil
+        // A fork is made only of a run that keeps its changes, and is made to be kept.
+        (twin.secondDisk, twin.disposable) = (nil, nil)
         // Ejected so that the fork could be made: a writable image is one machine's at a time.
         if let installer = twin.installer, driveRecord(of: id)?.ejected == installer { twin.installer = nil }
         // A port of the Mac leads into one machine only, and these go on leading into the first.

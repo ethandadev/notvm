@@ -81,6 +81,15 @@ private final class Forked {
         #expect(Set(names).count == names.count && forked.keep.library.machines.contains { $0.id == id })
     }
 
+    @Test func theRunDecidesWhetherItThrowsAwayItsChangesNotTheSettingSince() async throws {
+        let forked = try Forked("toggled")
+        var changed = forked.machine
+        changed.disposable = true
+        forked.keep.library.update(changed)
+        let id = try #require(await forked.keep.library.fork(forked.machine.id))
+        #expect(forked.keep.library.machines.first { $0.id == id }?.disposable == nil)
+    }
+
     @Test func whatRefusesAForkIsSaidWithoutAsking() async throws {
         let cases: [(String, (inout Machine) -> Void)] = [
             ("second", { $0.secondDisk = "/tmp/data.ndisk" }),
