@@ -67,6 +67,7 @@ struct StoragePage: View {
             }
         }
         .formStyle(.grouped)
+        .roundControls()
         .frame(minWidth: 460, minHeight: 360)
         .toolbar {
             Button("Check Again", systemImage: "arrow.clockwise") { looks += 1 }
@@ -148,10 +149,11 @@ struct StoragePage: View {
                             Button("Trash…") { asking = item }
                                 .accessibilityLabel("Move \(item.name) to the Trash")
                         }
-                        Button("Show in Finder", systemImage: "magnifyingglass") {
+                        Button("Show in Finder", systemImage: "folder") {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
                         }
                         .labelStyle(.iconOnly)
+                        .buttonBorderShape(.circle)
                         .help("Show in Finder")
                     } label: {
                         Text(item.name).lineLimit(1).truncationMode(.middle).help(item.path)
