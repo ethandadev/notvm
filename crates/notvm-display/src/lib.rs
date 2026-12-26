@@ -141,6 +141,20 @@ impl<I: Input> App<I> {
         window.set_title(&format!("{} - {hint}", self.title));
     }
 
+    /// The first time the mouse is captured, say over the picture how to have it back.
+    fn explain_capture(&mut self) {
+        // Immersive mode holds the mouse until it is left, and says so itself.
+        if self.kept.told || self.immersive.is_some() || !self.input.captured() {
+            return;
+        }
+        self.kept.told = true;
+        if let Some(keeper) = &self.keeper {
+            (keeper.tell)("told");
+        }
+        let what = if self.input.touchpad() { "trackpad" } else { "mouse" };
+        self.hint(format!("Press ⌃⌘ (Control+Command) to release the {what}"));
+    }
+
     fn set_zoom(&mut self, zoom: Zoom) {
         if self.immersive.is_some() {
             return;
@@ -474,6 +488,7 @@ impl<I: Input> ApplicationHandler for App<I> {
                 };
                 if self.input.button(bit, state == ElementState::Pressed) {
                     self.update_capture();
+                    self.explain_capture();
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
