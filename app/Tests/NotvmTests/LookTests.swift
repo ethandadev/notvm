@@ -131,3 +131,19 @@ private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
     let stopped = try #require(found.first { $0.words == "Stopped" })
     #expect(try contrast(in: stopped.frame, of: window) >= 4.5)
 }
+
+/// A card with tags is taller than its neighbours, which must not move them down.
+@MainActor
+@Test func theCardsOfARowStartLevel() async throws {
+    let keep = try Keep("level")
+    var tagged = Machine(name: "Tagged", system: .linux, disk: try keep.file("t.img", in: keep.disks).path)
+    tagged.tags = ["work"]
+    try keep.add(tagged)
+    _ = try machine(keep, "Plain")
+    let window = try await window(of: OverviewView().environment(keep.library), width: 700, height: 600)
+    defer { window.contentView = NSView() }
+    let found = Element(object: try #require(window.contentView)).all
+    let cards = ["Tagged, ", "Plain, "].compactMap { name in found.first { $0.words.hasPrefix(name) } }
+    try #require(cards.count == 2)
+    #expect(abs(cards[0].frame.maxY - cards[1].frame.maxY) < 1)
+}

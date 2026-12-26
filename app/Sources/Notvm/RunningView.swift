@@ -225,7 +225,10 @@ struct OverviewView: View {
                                 .accessibilityElement(children: .combine)
                                 .accessibilityAddTraits(.isHeader)
                             }
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: Space.page)],
+                            // Wide enough that the one column of the smallest window fills it, as the downloads do.
+                            // Level at the top, where only some cards of a row have tags.
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 520), spacing: Space.page,
+                                                         alignment: .top)],
                                       spacing: Space.page) {
                                 ForEach(Array(group.machines.enumerated()), id: \.element.id) { order, machine in
                                     OverviewCard(machine: machine, state: state(of: machine),
