@@ -508,6 +508,10 @@ impl Engine {
         }
         let r = self.resources.get(&id).ok_or(ERR_RESOURCE)?;
         let view = area.clip(r.width, r.height);
+        // Nothing can be made of a picture of no size, a screenshot least of all.
+        if view.w == 0 || view.h == 0 {
+            return Err(ERR_PARAMETER);
+        }
         // A page flip comes through here every frame, so the old picture stays until the new one replaces it.
         if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
             self.screen.blank_scanout();
@@ -1383,6 +1387,17 @@ mod tests {
         assert_eq!(engine.queues[0].next_used, 0);
         drop(engine);
         t.gpu.kick = usual;
+    }
+
+    /// A picture of no size cannot be shown, nor taken a screenshot of.
+    #[test]
+    fn a_scanout_of_nothing_is_refused() {
+        let mut t = rig();
+        assert_eq!(t.command(CMD_CREATE_2D, &[1, 2, 4, 2]), RESP_OK);
+        for area in [[0, 0, 0, 2], [0, 0, 4, 0], [4, 0, 4, 2]] {
+            assert_eq!(t.command(CMD_SET_SCANOUT, &[&area[..], &[0, 1]].concat()), ERR_PARAMETER);
+        }
+        assert!(!t.screen.to_png().is_empty());
     }
 
     /// One seed of the fuzz test below: commands, then a queue of garbage.
