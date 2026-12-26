@@ -184,6 +184,13 @@ impl Vcpu {
         // SAFETY: our own vCPU, on the thread that owns it.
         check(unsafe { hv_vcpu_set_trap_debug_exceptions(self.id, on) }, "hv_vcpu_set_trap_debug_exceptions")
     }
+
+    /// Whether the guest's accesses to the debug registers (the breakpoint and watchpoint ones, and MDSCR_EL1) exit
+    /// rather than reaching them, so that it cannot change what a debugger outside has put there.
+    pub fn set_trap_debug_reg_accesses(&self, on: bool) -> Result<(), HvError> {
+        // SAFETY: our own vCPU, on the thread that owns it.
+        check(unsafe { hv_vcpu_set_trap_debug_reg_accesses(self.id, on) }, "hv_vcpu_set_trap_debug_reg_accesses")
+    }
 }
 
 /// In-kernel GICv3. Must be created after the VM and before any vCPU.
