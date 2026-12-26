@@ -172,6 +172,11 @@ cmd_start() {
       local driver=/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json
       [ ! -f "$REPO/build/kosmickrisp/icd/libvulkan_kosmickrisp.dylib" ] || driver=$REPO/build/kosmickrisp/icd
       export VK_DRIVER_FILES=${VK_DRIVER_FILES:-$driver}
+      # A build of ours that is older than a patch does not have it, and would be measured without it.
+      if [ "$VK_DRIVER_FILES" -ef "$REPO/build/kosmickrisp/icd" ] &&
+        ! (cd "$REPO" && . scripts/release-checks.sh && kosmickrisp_current build/kosmickrisp/icd); then
+        echo "warning: build/kosmickrisp is older than the Vulkan patches; run scripts/build-kosmickrisp.sh" >&2
+      fi
     fi
   fi
   local t0=$SECONDS
