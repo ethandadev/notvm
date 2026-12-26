@@ -306,3 +306,18 @@ private final class Number { var value = 4 }
     #expect(number.value == 5, "the click did not reach plus")
     #expect(window.firstResponder === before)
 }
+
+/// A running card's figures are text to VoiceOver, and do not count a time that has hardly begun.
+@MainActor
+@Test func aNewRunsFiguresAreTextAndSayNoMinutes() async throws {
+    let keep = try Keep("figures")
+    let machine = try machine(keep)
+    keep.library.pose(machine.id, .init(
+        running: true, usage: [Usage(cores: 1, memory: 1 << 30)], since: Date.now.addingTimeInterval(-12)))
+    let window = try await window(of: UsageLine(machine: machine).environment(keep.library), width: 500, height: 60)
+    defer { window.contentView = NSView() }
+    let found = Element(object: try #require(window.contentView)).all
+    let figures = try #require(found.first { $0.words.hasPrefix("Processor") })
+    #expect(figures.role == "AXStaticText")
+    #expect(!figures.words.contains("running for"), "\(figures.words)")
+}

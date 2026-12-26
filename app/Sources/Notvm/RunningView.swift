@@ -144,7 +144,8 @@ struct UsageLine: View {
     }
 
     private func words(percent: Int, memory: String, since: Date?) -> String {
-        guard let since else {
+        // Under a minute there is nothing to say of the time, which would read as "0 minutes".
+        guard let since, Date.now.timeIntervalSince(since) >= 60 else {
             return String(localized: "Processor \(percent)% of \(machine.cpus) cores, memory \(memory)")
         }
         let time = Duration.seconds(max(0, Date.now.timeIntervalSince(since)))
