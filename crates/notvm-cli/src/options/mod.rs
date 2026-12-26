@@ -399,10 +399,9 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
         eprintln!("notvm: --refresh is the rate of the screen --gpu gives, which is not given");
         usage();
     }
-    if (a.share_quota.is_some() || a.share_file_max != virtiofs::FILE_MAX) && a.share.is_none() {
-        eprintln!(
-            "notvm: --share-quota and --share-file-max limit what the guest writes into --share, which is not given"
-        );
+    if (a.share_quota.is_some() || a.share_file_max != virtiofs::FILE_MAX) && a.share.is_none() && a.web_share.is_none()
+    {
+        eprintln!("notvm: --share-quota and --share-file-max limit a shared folder, and none is given");
         usage();
     }
     if a.print_open && !a.printing {

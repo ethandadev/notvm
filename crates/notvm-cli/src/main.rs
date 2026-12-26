@@ -194,6 +194,18 @@ fn replug_after_sleep(cable: notvm_devices::e1000::Cable) {
     });
 }
 
+/// When a VPN on the Mac goes up or down, or it moves to another network, replug the cable as after a sleep, so that
+/// the guest asks for its address and name servers again and drops what was made for the old network.
+fn replug_after_route_change(cable: notvm_devices::e1000::Cable) {
+    let watched = notvm_net::routes::on_change(move || {
+        eprintln!("notvm: the Mac's network routes changed: replugging the guest's cable");
+        cable.replug();
+    });
+    if let Err(e) = watched {
+        eprintln!("notvm: cannot watch the Mac's routes: {e}");
+    }
+}
+
 /// Whether `--nested` can be done: the Mac has to offer the hypervisor's level (`supported`); the debugger reads only
 /// the registers of the guest's own level, so it cannot go with it; and nor can the UEFI firmware, which at EL2 never
 /// gets its timer's interrupt from the hypervisor and stops at its boot menu.

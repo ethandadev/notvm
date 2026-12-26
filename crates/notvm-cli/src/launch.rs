@@ -3,9 +3,10 @@
 use crate::{
     actions, broker, capture, check_cpus, check_disks, check_nested, completions, config, confine, control, forward,
     gdb, guest, help_for, img, log_start, make_stage, nvram_flash, open_tpm, parse_args, password, percent_encode,
-    press_power_button, privileges, put_on_bridge, raw_mode, readable, replug_after_sleep, report, restore_terminal,
-    save_screenshot, scorecard, second_serial, serial_device, serial_socket, setup, snapshot, ssh, stealth, stick,
-    supervisor, suspend, usage, usb_mac, usb_type, yes_no, Offers, Suspender, UsbInput, FOCUSED, MOUSE, RUNNING,
+    press_power_button, privileges, put_on_bridge, raw_mode, readable, replug_after_route_change, replug_after_sleep,
+    report, restore_terminal, save_screenshot, scorecard, second_serial, serial_device, serial_socket, setup, snapshot,
+    ssh, stealth, stick, supervisor, suspend, usage, usb_mac, usb_type, yes_no, Offers, Suspender, UsbInput, FOCUSED,
+    MOUSE, RUNNING,
 };
 use notvm_core::boot;
 use notvm_core::bus::Bus;
@@ -187,6 +188,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some((dir, read_only)) => Some(Dav::start(dir.as_ref(), !read_only).map_err(|e| format!("{dir}: {e}"))?),
         None => None,
     };
+    if let Some(dav) = &web_share {
+        dav.limit(args.share_quota, args.share_file_max);
+    }
     if web_share.is_some() {
         let gateway = args.stealth.map_or(std::net::Ipv4Addr::new(10, 0, 2, 2), |seed| stealth::lan(seed).gateway);
         eprintln!("notvm: the shared folder is at http://{gateway}/ in the guest");
@@ -421,6 +425,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         network = Some(nic.nat().clone());
         cable = Some(nic.cable());
         replug_after_sleep(nic.cable());
+        if bridge.is_none() && !args.host_only {
+            replug_after_route_change(nic.cable());
+        }
         if let Some(link) = &bridge {
             put_on_bridge(nic.nat(), link, &args, args.profile.nic_mac)?;
         } else {
