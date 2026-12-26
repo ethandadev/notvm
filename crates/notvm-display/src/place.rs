@@ -34,12 +34,32 @@ pub struct Monitor {
     pub height: f64,
     /// The pixels to a point.
     pub scale: f64,
+    /// Which it is of the monitors with its name and size, from the left and then the top: see [`tell_apart`].
+    pub nth: usize,
 }
 
 impl Monitor {
     /// What tells it from other monitors.
     fn key(&self) -> String {
+        let model = self.model();
+        match self.nth {
+            0 => model,
+            n => format!("{model} #{}", n + 1),
+        }
+    }
+
+    /// Its name and size, which two of a kind share.
+    fn model(&self) -> String {
         format!("{} ({}x{})", self.name, self.width.round(), self.height.round())
+    }
+}
+
+/// Number the monitors that cannot be told apart by name and size: the name macOS gives is the model's.
+pub fn tell_apart(monitors: &mut [Monitor]) {
+    let all: Vec<(String, f64, f64)> = monitors.iter().map(|m| (m.model(), m.x, m.y)).collect();
+    for monitor in monitors {
+        let (model, x, y) = (monitor.model(), monitor.x, monitor.y);
+        monitor.nth = all.iter().filter(|(other, ox, oy)| *other == model && (*ox, *oy) < (x, y)).count();
     }
 }
 
@@ -227,7 +247,7 @@ mod tests {
     const SIZE: (u32, u32) = (1920, 1200);
 
     fn monitor(name: &str, x: f64, y: f64, width: f64, height: f64) -> Monitor {
-        Monitor { name: name.into(), x, y, width, height, scale: 2.0 }
+        Monitor { name: name.into(), x, y, width, height, scale: 2.0, nth: 0 }
     }
 
     /// A laptop's screen with a larger one to its left, whose corner is therefore negative.
@@ -252,6 +272,17 @@ mod tests {
         let moved = [desk[0].clone(), monitor("left", 1512.0, 0.0, 2560.0, 1440.0)];
         let (on, place) = kept.open(&moved, 28.0, SIZE).unwrap();
         assert_eq!((on.x + place.x, on.y + place.y), (2072.0, 300.0));
+    }
+
+    #[test]
+    fn a_window_goes_back_to_the_one_of_two_equal_monitors_it_was_on() {
+        let mut two = [monitor("same", 2560.0, 0.0, 2560.0, 1440.0), monitor("same", 0.0, 0.0, 2560.0, 1440.0)];
+        tell_apart(&mut two);
+        assert_eq!((two[0].nth, two[1].nth), (1, 0));
+        for on in &two {
+            let kept = Kept::parse(&kept(on, (on.x + 140.0, 100.0), (800.0, 600.0)).text());
+            assert_eq!(kept.open(&two, 28.0, SIZE).unwrap().0, on);
+        }
     }
 
     #[test]
