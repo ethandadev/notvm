@@ -400,7 +400,7 @@ impl Setup {
         self.usb.tap_keys(None);
         if end == setup::End::Restart {
             restore_terminal();
-            std::process::exit(notvm_core::machine::RESET_EXIT_CODE);
+            std::process::exit(notvm_core::machine::reset_exit_code());
         }
     }
 }
