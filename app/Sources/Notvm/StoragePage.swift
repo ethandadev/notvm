@@ -91,7 +91,7 @@ struct StoragePage: View {
             }
         } message: { item in
             switch item.kind {
-            case .disk: Text("No machine lists this disk. Its snapshots and saved state go with it. The room is free once the Trash is emptied.")
+            case .disk: Text("No machine uses this disk. Its snapshots and saved state go with it. The room is free once the Trash is emptied.")
             case .installer: Text("No machine uses this file. An installer can be downloaded again, but a copy made to try an image may hold what was written to it. The room is free once the Trash is emptied.")
             case .leftover: Text("This is what an import that did not finish left behind. The room is free once the Trash is emptied.")
             }
@@ -128,7 +128,7 @@ struct StoragePage: View {
                 }
             }
         }
-        items("Disks no machine lists", survey.items.filter { $0.kind == .disk })
+        items("Disks without a machine", survey.items.filter { $0.kind == .disk })
         items("Installers", survey.items.filter { $0.kind == .installer })
         items("Unfinished imports", survey.items.filter { $0.kind == .leftover })
         if let doubt = survey.doubt {
