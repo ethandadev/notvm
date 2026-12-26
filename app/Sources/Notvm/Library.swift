@@ -220,6 +220,7 @@ final class Library {
         store = directory.appendingPathComponent("machines.json")
         machineLogs = environment["NOTVM_LIBRARY"] == nil ? Support.logsFolder.appendingPathComponent("machines") : directory
         load()
+        for machine in machines { _ = forgettingOutgrownSize(machine) }
         // Pictures a notice was showing when the app was quit, or that were being shared.
         try? FileManager.default.removeItem(at: shots)
         for machine in machines {

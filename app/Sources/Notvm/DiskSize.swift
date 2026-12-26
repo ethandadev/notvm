@@ -8,14 +8,17 @@ import Foundation
 /// nothing, for good: a disk that shrinks under a system destroys what is on it.
 extension Library {
     /// `machine` without its recorded size, and the list likewise, where an earlier version of notvm, which shows every
-    /// disk as 500 GB at least, may have run it since: that record would now take some of the drive away. It may have
-    /// where the file is longer than was ever made here, and where the saved state is of a run told no size.
+    /// disk as 500 GB at least, has run it since: that record would now take some of the drive away. It has where its
+    /// last run was told no size, or where the file is longer than was ever made here. The length alone does not tell:
+    /// Btrfs grows onto a larger drive without writing to the new part, and then does not open on a smaller one. That
+    /// version leaves the launch record of a run that is over, and this one takes it away, so every machine is looked
+    /// at as the list is read.
     func forgettingOutgrownSize(_ machine: Machine) -> Machine {
         guard let made = machine.diskBytes else { return machine }
         var found = stat()
         let outgrown = stat(machine.disk, &found) == 0 && UInt64(found.st_size) > max(made, machine.diskGrown ?? 0)
-        let savedWithout = isSuspended(machine) && launchRecord(of: machine.id).map { $0.diskBytes == nil } == true
-        guard outgrown || savedWithout else { return machine }
+        let ranWithout = launchRecord(of: machine.id).map { $0.diskBytes == nil } == true
+        guard outgrown || ranWithout else { return machine }
         if var listed = machines.first(where: { $0.id == machine.id }) {
             listed.diskBytes = nil
             update(listed)

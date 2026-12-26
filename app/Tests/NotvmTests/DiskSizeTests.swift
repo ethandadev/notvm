@@ -272,3 +272,27 @@ private func lengthen(_ path: String, to length: UInt64) throws {
     #expect(keep.listed(machine)?.diskGrown == nil)
     #expect(keep.listed(machine)?.diskBytes == 64 << 30)
 }
+
+/// Run and shut down by 0.9.0, whose launch record stays. Btrfs grows from 300 GB to the 500 it saw without a write past
+/// the 300, and does not open on the smaller drive again.
+@MainActor @Test func aMachineAnEarlierVersionRanIsNotToldItsSizeAgain() throws {
+    let keep = try Keep("size-ran")
+    let machine = try made(keep, 300)
+    var record = machine
+    record.diskBytes = nil
+    let file = keep.library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json")
+    try JSONEncoder().encode(record).write(to: file)
+    let library = try startable(keep)
+    // Known as soon as the list is read: a copy made before the next start is not to have the size either.
+    #expect(library.machines.first?.diskBytes == nil)
+    #expect(!(try toldAtStart(library, machine)).contains("disk_bytes"))
+}
+
+/// One that ran here keeps its size, whether or not its launch record is still there.
+@MainActor @Test func aMachineThatRanHereKeepsItsSize() throws {
+    let keep = try Keep("size-ran-here")
+    let machine = try made(keep, 300)
+    let file = keep.library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json")
+    try JSONEncoder().encode(machine).write(to: file)
+    #expect(try startable(keep).machines.first?.diskBytes == 300 << 30)
+}
