@@ -74,7 +74,7 @@ fn native_does_what_blocks_does() {
                 let counts = *counts.lock().unwrap();
                 println!("{what}: {counts:?}");
                 if long && which != 0 {
-                    assert!(counts.translated > 0, "{what}: nothing translated, {counts:?}");
+                    assert!(counts.translated > 0 && counts.filled > 0, "{what}: nothing translated, {counts:?}");
                 }
             }
         }

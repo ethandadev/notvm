@@ -29,6 +29,8 @@ const TABLES: u64 = 0x2_0000;
 const PAGE_TABLE: u64 = TABLES + 0x3000;
 /// A chip: reading tells the time, writing may ask for the processor.
 const CHIP: u64 = 0x3_0000;
+/// Where paging shows the same memory once more: a multiple of what the TLB holds.
+const ALIAS: u64 = 0x40_0000;
 /// The vector of the interrupt the test gives.
 const VECTOR: u8 = 0x20;
 
@@ -185,11 +187,13 @@ impl Writer {
     }
 
     fn somewhere(&mut self) -> u64 {
-        match self.random.below(4) {
+        let at = match self.random.below(4) {
             0 => CODE + self.random.below(CODE_END - CODE),
             1 => CODE_END - 8 + self.random.below(16),
             _ => DATA + self.random.below(0x3000),
-        }
+        };
+        // Now and then by the other name, whose pages share their TLB entries with these.
+        at + if self.random.one_in(5) { ALIAS } else { 0 }
     }
 
     /// A few instructions on registers only, so that there are blocks of some length to translate.
@@ -200,7 +204,7 @@ impl Writer {
             if self.random.one_in(2) {
                 o.push(0x48);
             }
-            match self.random.below(12) {
+            match self.random.below(16) {
                 0 => o.extend_from_slice(&[self.random.pick(&[0x01, 0x09, 0x11, 0x19, 0x21, 0x29, 0x31, 0x39]), modrm]),
                 1 => o.extend_from_slice(&[self.random.pick(&[0x85, 0x87, 0x89]), modrm]),
                 2 => o.extend_from_slice(&[0xff, self.random.pick(&[0xc0, 0xc8]) | b]),
@@ -229,6 +233,12 @@ impl Writer {
                     let op = self.random.pick(&[0xf8, 0xf9, 0xf5, 0x9f, 0x9e, 0x90, 0x99, 0x98]);
                     o.push(op);
                 }
+                // Loads, stores and both at the data, or now and then wherever a register says.
+                10..=13 => {
+                    o.push(self.random.pick(&[0x89, 0x8b, 0x8b, 0x01, 0x29, 0x31, 0x03, 0x87]));
+                    self.at_base(o, a);
+                }
+                14 => o.push(self.random.pick(&[0x50, 0x58]) + b),
                 _ => o.extend_from_slice(&[0x83, 0xc0 | (self.random.below(8) as u8) << 3 | b, 3]),
             }
         }
@@ -477,6 +487,7 @@ fn start(seed: u64) -> (Vec<u8>, Cpu, u64) {
         entry(&mut ram, TABLES, (TABLES + 0x1000) | 7);
         entry(&mut ram, TABLES + 0x1000, (TABLES + 0x2000) | 7);
         entry(&mut ram, TABLES + 0x2000, PAGE_TABLE | 7);
+        entry(&mut ram, TABLES + 0x2000 + 8 * (ALIAS >> 21), PAGE_TABLE | 7);
         for i in 0..SIZE as u64 >> 12 {
             entry(&mut ram, PAGE_TABLE + 8 * i, i << 12 | 7);
         }
@@ -628,6 +639,7 @@ fn native_does_what_stepper_does() {
         all.dropped += c.dropped;
         all.entered += c.entered;
         all.misses += c.misses;
+        all.filled += c.filled;
         all.unanswered += c.unanswered;
         all.refused += c.refused;
         all.turns += c.turns;
@@ -639,7 +651,8 @@ fn native_does_what_stepper_does() {
     // The programs must get somewhere, translated, for this to say anything.
     assert!(ran > CASES * 2000, "only {ran} instructions in {CASES} cases");
     assert!(all.translated > ran / 10 && all.dropped > CASES, "{all:?}");
+    assert!(all.filled > CASES && all.unanswered > CASES, "{all:?}");
 }
 
 /// Fewer without optimisation, where each takes longer.
-const CASES: u64 = if cfg!(debug_assertions) { 100 } else { 500 };
+const CASES: u64 = if cfg!(debug_assertions) { 50 } else { 500 };
