@@ -18,9 +18,10 @@ private final class Plugged {
         try keep.add(machine)
         self.machine = machine
         keep.library.noteLaunch(of: machine)
-        keep.library.control = { [unowned self] _, request, _ in
-            asked.append(request)
-            return answer
+        // Weak: the app may still ask something after the test has gone.
+        keep.library.control = { [weak self] _, request, _ in
+            self?.asked.append(request)
+            return self?.answer
         }
         run(4242)
     }
