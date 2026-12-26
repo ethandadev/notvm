@@ -1,11 +1,10 @@
 //! Fences, semaphores and the queue's submits.
 //!
-//! The core moves a timeline on when a submit is made, not when the GPU is done with it. So whoever
-//! here learns a value also waits for everything submitted by then.
+//! The core gives a timeline a value once the GPU has reached it, and keeps the GPU's work behind a
+//! submit that waits for a semaphore.
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use ash::vk::{self, Handle};
 use notvm_vk::sync::{Fence, Semaphore};
@@ -293,10 +292,7 @@ pub unsafe extern "system" fn get_semaphore_counter_value(
     result(|| {
         // SAFETY: the caller's promise.
         let (device, out) = unsafe { (device(handle)?, out.as_mut().ok_or(BAD)?) };
-        let value = semaphore(device, one)?.value();
-        // Read first, then waited: whatever signaled that value is done now.
-        device.core.wait_idle().map_err(code)?;
-        *out = value;
+        *out = device.core.semaphore_value(&*semaphore(device, one)?).map_err(code)?;
         Ok(())
     })
 }
@@ -323,36 +319,11 @@ pub unsafe extern "system" fn wait_semaphores(
             .zip(values)
             .map(|(&one, &value)| Ok((semaphore(device, one)?, value)))
             .collect::<VkResult<_>>()?;
+        let waited: Vec<_> = waited.iter().map(|(one, value)| (one.as_ref(), *value)).collect();
         let any = info.flags.contains(vk::SemaphoreWaitFlags::ANY);
-        let done = wait(&waited, any, nanoseconds)?;
-        if done {
-            device.core.wait_idle().map_err(code)?;
-        }
+        let done = device.core.wait_semaphores(&waited, any, nanoseconds).map_err(code)?;
         Ok(if done { vk::Result::SUCCESS } else { vk::Result::TIMEOUT })
     })
-}
-
-/// Waits for all of the values, or for any one of them.
-fn wait(waited: &[(Arc<Semaphore>, u64)], any: bool, nanoseconds: u64) -> VkResult<bool> {
-    let start = Instant::now();
-    let left = || nanoseconds.saturating_sub(start.elapsed().as_nanos().try_into().unwrap_or(u64::MAX));
-    if !any {
-        for (one, value) in waited {
-            if !one.wait(*value, left()).map_err(code)? {
-                return Ok(false);
-            }
-        }
-        return Ok(true);
-    }
-    loop {
-        if waited.is_empty() || waited.iter().any(|(one, value)| one.value() >= *value) {
-            return Ok(true);
-        }
-        if left() == 0 {
-            return Ok(false);
-        }
-        std::thread::sleep(Duration::from_micros(100));
-    }
 }
 
 /// # Safety
@@ -387,15 +358,5 @@ mod tests {
         let handles = [vk::Semaphore::from_raw(1), vk::Semaphore::from_raw(2)];
         assert_eq!(valued(&handles, &[7]), [(handles[0], 7), (handles[1], 0)]);
         assert_eq!(valued(&handles[..1], &[7, 8]), [(handles[0], 7)]);
-    }
-
-    #[test]
-    fn all_values_or_any_one() {
-        let waited = [(Arc::new(Semaphore::timeline(3)), 3), (Arc::new(Semaphore::timeline(0)), 1)];
-        assert_eq!(wait(&waited, false, 1000), Ok(false));
-        assert_eq!(wait(&waited, true, 0), Ok(true));
-        assert_eq!(wait(&waited[1..], true, 1000), Ok(false));
-        waited[1].0.signal(1).unwrap();
-        assert_eq!(wait(&waited, false, 0), Ok(true));
     }
 }
