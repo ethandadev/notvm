@@ -183,6 +183,19 @@ impl Memory for Watched {
 }
 
 #[test]
+fn what_real_mode_left_in_cs_is_privilege_level_zero() {
+    // mov cr0, eax sets PE under a real-mode selector with low bits set; then mov cr3, eax.
+    let (mut cpu, mut ram) = machine(Cpu::real16(), &[]);
+    cpu.seg[CS].selector = 0x1003;
+    ram.put(AT as usize, &[0x0f, 0x22, 0xc0, 0x0f, 0x22, 0xd8]);
+    cpu.gpr[RAX] = 1;
+    for _ in 0..2 {
+        assert_eq!(step(&mut cpu, &mut ram, &mut NoPorts), Ok(()));
+    }
+    assert_eq!((cpu.cpl(), cpu.cr3), (0, 1));
+}
+
+#[test]
 fn a_tlb_hears_of_cr3_and_invlpg() {
     // mov cr3, rax; invlpg [rbx]; then CR3 again with PCIDs and the bit that keeps them.
     let (mut cpu, ram) = machine(Cpu::long64(), &[0x0f, 0x22, 0xd8, 0x0f, 0x01, 0x3b, 0x0f, 0x22, 0xd9]);

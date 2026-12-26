@@ -4,7 +4,7 @@
 //! paging are walked; 5-level paging, protection keys and shadow stacks are not offered. There is one
 //! processor, so accessed and dirty bits are set with an ordinary read and write.
 
-use crate::state::{Access, Cpu, Fault, Memory, Mode, CS, SS};
+use crate::state::{Access, Cpu, Fault, Memory, Mode, SS};
 
 /// The width of a physical address. CPUID leaf 0x8000_0008 must say the same, and leaf 0x8000_0001
 /// that there are 1 GiB pages. The 4 MiB pages of 32-bit paging assume it is 40.
@@ -87,10 +87,7 @@ fn paging(cpu: &Cpu) -> Option<Paging> {
 
 /// The current privilege level.
 fn privilege(cpu: &Cpu) -> u16 {
-    match cpu.mode() {
-        Mode::Real16 => 0,
-        _ => cpu.seg[CS].selector & 3,
-    }
+    cpu.cpl().into()
 }
 
 fn pcid(cpu: &Cpu) -> u16 {
