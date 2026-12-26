@@ -187,6 +187,15 @@ final class Library {
     @ObservationIgnored var moveToTrash: (URL) throws -> Void = {
         try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
     }
+    /// Asks whether a machine that was sent to another Mac is to start here too; tests answer for themselves.
+    @ObservationIgnored var confirmSentStart: @MainActor (String) -> Bool = { words in
+        NSApp?.activate()
+        let alert = NSAlert()
+        alert.messageText = words
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Start Here Anyway"))
+        return alert.runModal() == .alertSecondButtonReturn
+    }
     /// Starts a machine the app has just made, and says whether it is running; tests start nothing.
     @ObservationIgnored var launch: @MainActor (Library, Machine) -> Bool = {
         $0.start($1)
@@ -235,7 +244,7 @@ final class Library {
             await poll()
             noteRunningAtLaunch()
             for machine in machines where machine.startWithApp == true && !running.contains(machine.id) {
-                start(machine)
+                start(machine, unattended: true)
             }
         }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in

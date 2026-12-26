@@ -165,6 +165,37 @@ private final class TwoMacs {
         #expect(macs.from.library.sentMark(of: macs.machine.id)?.started == true)
     }
 
+    @Test func theOriginalDoesNotStartBesideTheCopyWithoutAsking() async throws {
+        let macs = try TwoMacs("twice")
+        _ = try await macs.send(start: false)
+        // A library that can start a machine, with a stand-in for the engine.
+        for path in ["target/release/notvm", "artifacts/notvm-efi.fd"] {
+            let file = macs.from.folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        setenv("NOTVM_LIBRARY", macs.from.library.folder.path, 1)
+        setenv("NOTVM_ROOT", macs.from.folder.path, 1)
+        let library = Library()
+        unsetenv("NOTVM_ROOT")
+        var asked: [String] = []
+        library.confirmSentStart = {
+            asked.append($0)
+            return false
+        }
+        #expect(!library.start(macs.machine))
+        #expect(asked.count == 1 && asked[0].contains("Other Mac"))
+        // Nobody to ask: refused, and the reason is what is said.
+        #expect(!library.start(macs.machine, unattended: true))
+        #expect(asked.count == 1 && library.problem == asked[0])
+        #expect(library.sentMark(of: macs.machine.id) != nil)
+        library.confirmSentStart = { _ in true }
+        #expect(library.start(macs.machine))
+        #expect(library.sentMark(of: macs.machine.id) == nil)
+    }
+
     /// APFS keeps empty parts out of a large file only, so this one is large.
     @Test func theEmptyPartsOfADiskStayEmpty() async throws {
         let macs = try TwoMacs("sparse")

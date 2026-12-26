@@ -113,7 +113,7 @@ extension Library {
     /// Start a machine, or say why not as the problem. False if it was not started, which with no new problem is
     /// because it is started already or its disk is being worked on.
     @discardableResult
-    func start(_ machine: Machine) -> Bool {
+    func start(_ machine: Machine, unattended: Bool = false) -> Bool {
         guard processes[machine.id] == nil, !busy.contains(machine.id) else { return false }
         let cannot = String(localized: "Cannot start “\(machine.name)”")
         guard machine.template != true else {
@@ -134,6 +134,7 @@ extension Library {
                   : String(localized: "Part of notvm is missing. Download notvm again."))
             return false
         }
+        guard mayStartSent(machine, unattended: unattended) else { return false }
         let machine = forgettingOutgrownSize(machine)
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
         guard let output = openLog(of: machine.id) else {

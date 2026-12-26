@@ -109,6 +109,22 @@ extension Library {
         mark { $0.sent[id.uuidString] = nil }
     }
 
+    /// Whether a machine that went to another Mac may start here. The person is asked once, and a yes forgets the mark;
+    /// what starts by itself is refused in the same words.
+    func mayStartSent(_ machine: Machine, unattended: Bool) -> Bool {
+        guard let sent = sentMark(of: machine.id) else { return true }
+        let words = String(localized: """
+            “\(machine.name)” went to “\(sent.to)”, and running both would be the same machine twice.
+            """)
+        if unattended {
+            alert(String(localized: "Cannot start “\(machine.name)”"), words)
+            return false
+        }
+        guard confirmSentStart(words) else { return false }
+        forgetSentMark(of: machine.id)
+        return true
+    }
+
     /// The files a machine is made of, each by the role it has on the other Mac.
     private func transferred(_ machine: Machine, state: Bool) -> [(role: String, file: URL)] {
         var parts: [(String, String)] = [("disk", machine.disk)]
