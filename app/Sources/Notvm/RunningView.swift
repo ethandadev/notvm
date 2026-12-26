@@ -116,8 +116,11 @@ struct UsageLine: View {
 
     private func line(percent: Int, memory: String, since: Date?, graph: Bool) -> some View {
         HStack(spacing: 12) {
-            figure("cpu") { Text(Double(percent) / 100, format: .percent.precision(.fractionLength(0))) }
-            figure("memorychip") { Text(memory) }
+            // Each has the room of its widest, so that which line fits does not change with this second's figures.
+            figure("cpu", widest: Text(1.0, format: .percent.precision(.fractionLength(0)))) {
+                Text(Double(percent) / 100, format: .percent.precision(.fractionLength(0)))
+            }
+            figure("memorychip", widest: Text(DiskSpace.capacity(100_620_000_000))) { Text(memory) }
             if let since {
                 figure("clock") { Text(since, style: .timer) }
             }
@@ -128,10 +131,13 @@ struct UsageLine: View {
     }
 
     /// A symbol and its number, closer than a `Label` sets them, and never cut: that is how the line's width is known.
-    private func figure(_ symbol: String, _ text: () -> Text) -> some View {
+    private func figure(_ symbol: String, widest: Text? = nil, _ text: () -> Text) -> some View {
         HStack(spacing: 4) {
             Image(systemName: symbol)
-            text()
+            ZStack(alignment: .leading) {
+                widest?.hidden()
+                text()
+            }
         }
         .fixedSize()
     }
