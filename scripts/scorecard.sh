@@ -29,6 +29,16 @@ fi
 
 PATH=$PATH:/usr/sbin:/sbin
 
+# The counters program (scorecard-counters.c), which `notvm scorecard` writes into the next line. By hand, name a built
+# one in COUNTERS=.
+COUNTERS_B64=
+COUNTERS=${COUNTERS:-}
+made=
+if [ -n "$COUNTERS_B64" ] && [ "$(uname -m)" = aarch64 ]; then
+  made=$(mktemp) && printf '%s' "$COUNTERS_B64" | base64 -d >"$made" 2>/dev/null && chmod 700 "$made" && COUNTERS=$made
+  trap 'rm -f "$made"' EXIT
+fi
+
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # One line, no tabs, not too long: the evidence of a check.
@@ -361,7 +371,9 @@ else
 fi
 first=$(printf '%s\n' "$D" | head -1 | cut -c1-60)
 timer=$(printf '%s\n' "$D" | grep -iE 'arch_timer|clocksource|sched_clock' | sed 's/^\[[ 0-9.]*\] //' | head -3 | tr '\n' '|')
-check clock-counter INFO "the counter and uptime (the raw counter cannot be read from a shell)" "uptime ${up}s; first dmesg line: $first; $timer"
+counted=
+[ -n "$COUNTERS" ] && counted=$("$COUNTERS" 2>/dev/null)
+check clock-counter INFO "the counter and uptime" "${counted:-the raw counter cannot be read from a shell}; uptime ${up}s; first dmesg line: $first; $timer"
 
 # ---------------------------------------------------------------------------------------------------------------- MAC
 mac_verdict=PASS
@@ -591,8 +603,16 @@ print(int((time.perf_counter() - t) * 1e9 / n))' "$1" "$2"
   fi
 }
 if [ -n "$cfg" ]; then
-  base=$(probe /dev/zero 20000)
-  mmio=$(probe "$cfg" 20000)
+  base= mmio=
+  timed=
+  [ -n "$COUNTERS" ] && timed=$($SUDO "$COUNTERS" "$cfg" 20000 2>/dev/null)
+  for w in $timed; do
+    case $w in call_ns=*) base=${w#*=} ;; file_ns=*) mmio=${w#*=} ;; esac
+  done
+  if [ -z "$base" ] || [ -z "$mmio" ] || [ "$mmio" = 0 ]; then
+    base=$(probe /dev/zero 20000)
+    mmio=$(probe "$cfg" 20000)
+  fi
   if [ -n "$base" ] && [ -n "$mmio" ]; then
     check timing-mmio INFO "timing of a trapping access (PCI config read, ns per read)" "config read ${mmio} ns, plain read ${base} ns, ratio $((mmio / (base + (base == 0)))) (a real PCIe read is under about 2000 ns; informational)"
   else
