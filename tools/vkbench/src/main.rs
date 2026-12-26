@@ -114,6 +114,15 @@ fn gpu_use() -> Option<u32> {
     after.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
+/// How busy the GPU is in a second in which this bench draws nothing. The figure is a mean over
+/// the time since it was last read, so it is read once to start that second: else the run just
+/// ended is in it, and every run looks like one beside a busy GPU.
+fn gpu_use_of_a_second() -> Option<u32> {
+    gpu_use();
+    std::thread::sleep(Duration::from_secs(1));
+    gpu_use()
+}
+
 /// The load of the last minute.
 fn load() -> Option<f64> {
     let mut load = [0.0; 1];
@@ -188,11 +197,9 @@ fn quiet_run(options: &Options, manifest: &Path, directory: &Path) -> Result<Run
     let mut tries = 0;
     loop {
         tries += 1;
-        std::thread::sleep(Duration::from_secs(1));
-        let before = gpu_use();
+        let before = gpu_use_of_a_second();
         let mut run = start(options, manifest, directory)?;
-        std::thread::sleep(Duration::from_secs(1));
-        let after = gpu_use();
+        let after = gpu_use_of_a_second();
         (run.gpu_before, run.gpu_after, run.load) = (before, after, load());
         run.loaded = before.max(after).is_some_and(|used| used > options.max_gpu);
         if !run.loaded || tries == TRIES {
