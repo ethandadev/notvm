@@ -330,6 +330,13 @@ graphics (8086:a7a1, not with `--gpu`), and Intel's USB (8086:51ed) and audio (8
 agrees with itself and with the DMI identity (a ThinkPad X1 Carbon Gen 11 is such a machine). The processor does not
 agree: it says Apple. Looked at, and no identity was found that fixes this:
 
+**Sound beside the display function.** Linux drives the 8086:51ca sound controller only once Intel's graphics driver has
+answered it, and on an Arm machine none does: up to revision 3, a Linux guest under `--stealth` without `--gpu` has no
+sound (`snd_hda_intel: couldn't bind with audio component` in `dmesg`). A machine of
+[hardware revision](#the-hardware-revision) 4 that shows the display function has Broadwell's laptop sound controller in
+its place, 8086:9ca0, whose sound needs no graphics driver: one more part of another generation than the rest. Tried
+with a Debian 13 guest, which played a tone through it; not with Windows.
+
 | Machine to copy | Why it does not work |
 |-----------------|----------------------|
 | A Mac, which has the processor | Its PCIe carries Apple's bridges and add-on chips; its disk and USB are not PCI devices. It starts from neither UEFI alone nor ACPI, so the firmware tables could not be a Mac's |
