@@ -172,7 +172,9 @@ struct MachineHeader: View {
         return GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
                 if running {
-                    Button("Show Window", systemImage: "macwindow") { library.showWindow(of: machine.id) }
+                    Button { library.showWindow(of: machine.id) } label: {
+                        Label("Show Window", systemImage: "macwindow").modifier(WhiteOnBlue())
+                    }
                         .buttonStyle(.glassProminent)
                         .glassEffectID("main", in: glass)
                     if machine.hasControls {
@@ -229,14 +231,17 @@ struct MachineHeader: View {
                     .disabled(suspending)
                 } else {
                     if machine.template == true {
-                        Button("New Machine from Template", systemImage: "plus.square.on.square") {
-                            Task { await library.duplicateAnnounced(machine) }
+                        Button { Task { await library.duplicateAnnounced(machine) } } label: {
+                            Label("New Machine from Template", systemImage: "plus.square.on.square")
+                                .modifier(WhiteOnBlue())
                         }
                         .buttonStyle(.glassProminent)
                         .glassEffectID("main", in: glass)
                         .disabled(busy)
                     } else {
-                        Button(suspended ? "Resume" : "Start", systemImage: "play.fill") { library.start(machine) }
+                        Button { library.start(machine) } label: {
+                            Label(suspended ? "Resume" : "Start", systemImage: "play.fill").modifier(WhiteOnBlue())
+                        }
                             .buttonStyle(.glassProminent)
                             .glassEffectID("main", in: glass)
                             .disabled(busy)
@@ -490,5 +495,16 @@ extension Machine {
         case .linux: .indigo
         case .custom: .teal
         }
+    }
+}
+
+/// The words of a blue glass button in white. The glass mixes its own colour into them, which leaves them a pale cyan
+/// that is hard to read. A button that is off, or in a window behind another, is not blue and keeps the system's colour.
+private struct WhiteOnBlue: ViewModifier {
+    @Environment(\.appearsActive) private var active
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(active && enabled ? AnyShapeStyle(.white) : AnyShapeStyle(.foreground))
     }
 }

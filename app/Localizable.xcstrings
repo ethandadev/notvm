@@ -281,12 +281,32 @@
     "3D acceleration (experimental)" : {
 
     },
+    "A %lld GB disk and the copy that goes with it need %lld GB, and “%@” has %lld GB free. This kind of drive (%@) sets aside the whole of both at once. Free up room." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A %1$lld GB disk and the copy that goes with it need %2$lld GB, and “%3$@” has %4$lld GB free. This kind of drive (%5$@) sets aside the whole of both at once. Free up room."
+          }
+        }
+      }
+    },
     "A %lld GB disk cannot be made on “%@”. This kind of drive (%@) holds no file larger than %lld GB." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "A %1$lld GB disk cannot be made on “%2$@”. This kind of drive (%3$@) holds no file larger than %4$lld GB."
+          }
+        }
+      }
+    },
+    "A %lld GB disk does not fit on “%@”, which has %lld GB free, after the snapshot that is taken first, which there needs as much room as the disk has now. Turn that off in Settings, or free up room." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A %1$lld GB disk does not fit on “%2$@”, which has %3$lld GB free, after the snapshot that is taken first, which there needs as much room as the disk has now. Turn that off in Settings, or free up room."
           }
         }
       }
