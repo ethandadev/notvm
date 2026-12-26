@@ -3,13 +3,14 @@
 
 use super::event::Source;
 use super::far::Link;
+use super::segment::{null, Descriptor};
 use super::{Done, Step, Stop};
 use crate::cpuid::{cpuid, PHYSICAL_BITS};
-use crate::flags::{self, mask};
+use crate::flags::{self, mask, ZF};
 use crate::insn::{Op, Operand};
 use crate::mmu::Invalidate;
-use crate::state::{Access, Fault, Mode, Segment, CS, FS, GS, RAX, RCX, RDX, RSP, SS};
-use crate::sys::{attr, canonical};
+use crate::state::{Access, Fault, Mode, Segment, CS, DS, ES, FS, GS, RAX, RCX, RDX, RSP, SS};
+use crate::sys::{attr, canonical, Table};
 
 const CR0_PE: u64 = 1;
 const CR0_TS: u64 = 1 << 3;
@@ -65,6 +66,22 @@ impl Step<'_> {
             Rdtsc | Rdtscp => Self::time_stamp,
             Rdpmc => Self::performance_counter,
             Cpuid => Self::identify,
+            Lgdt | Lidt => Self::load_table,
+            Sgdt | Sidt => Self::store_table,
+            Sldt | Str => Self::store_selector,
+            Lldt => Self::load_ldt,
+            Ltr => Self::load_task_register,
+            Lar | Lsl | Verr | Verw => Self::probe,
+            Arpl => Self::adjust_privilege,
+            Les | Lds | Lss | Lfs | Lgs => Self::load_far_pointer,
+            Smsw => Self::store_status_word,
+            Lmsw => Self::load_status_word,
+            Clts => Self::clear_task_switched,
+            Invd | Wbinvd | Wbnoinvd => Self::privileged,
+            Invlpg => Self::invalidate_page,
+            Swapgs => Self::swap_gs,
+            Clac | Stac => Self::supervisor_access,
+            Hint => return Some(Ok(())),
             _ => return None,
         };
         // A far transfer changes more than `step` gives back after a fault.
@@ -80,6 +97,14 @@ impl Step<'_> {
     fn privileged(&mut self) -> Done {
         if self.cpu.cpl() != 0 {
             return Err(Fault::Gp(0).into());
+        }
+        Ok(())
+    }
+
+    /// #UD in real mode, where there are no descriptors to speak of.
+    fn protected_only(&self) -> Result<(), Fault> {
+        if self.mode == Mode::Real16 {
+            return Err(Fault::Ud);
         }
         Ok(())
     }
@@ -449,6 +474,202 @@ impl Step<'_> {
         for (n, v) in [(RAX, a), (3, b), (RCX, c), (RDX, d)] {
             self.set_reg(n, 4, v.into());
         }
+        Ok(())
+    }
+
+    /// A memory operand's segment and offset.
+    fn place(&self) -> Result<(u8, u64), Fault> {
+        match self.insn.operands[0] {
+            Operand::Mem { at, .. } => Ok((at.seg, self.offset(&at))),
+            _ => Err(Fault::Ud),
+        }
+    }
+
+    /// The address of the base in a table operand, after its 16-bit limit.
+    fn after_limit(&self, seg: u8, offset: u64) -> u64 {
+        self.linear(seg, offset.wrapping_add(2) & mask(self.insn.adsize))
+    }
+
+    fn load_table(&mut self) -> Done {
+        self.privileged()?;
+        let (seg, offset) = self.place()?;
+        let size = self.insn.opsize;
+        let limit = self.load(self.linear(seg, offset), 2, Access::Read)? as u16;
+        let mut base = self.load(self.after_limit(seg, offset), size.max(4), Access::Read)?;
+        // A 16-bit load takes 24 bits of the base.
+        if size == 2 {
+            base &= 0xff_ffff;
+        }
+        if size == 8 && !canonical(base) {
+            return Err(Fault::Gp(0).into());
+        }
+        let table = Table { base, limit };
+        if self.insn.op == Op::Lgdt {
+            self.cpu.sys.gdtr = table;
+        } else {
+            self.cpu.sys.idtr = table;
+        }
+        Ok(())
+    }
+
+    fn store_table(&mut self) -> Done {
+        let (seg, offset) = self.place()?;
+        let table = if self.insn.op == Op::Sgdt { self.cpu.sys.gdtr } else { self.cpu.sys.idtr };
+        self.store(self.linear(seg, offset), 2, table.limit.into())?;
+        let size = if self.mode == Mode::Long64 { 8 } else { 4 };
+        self.store(self.after_limit(seg, offset), size, table.base)?;
+        Ok(())
+    }
+
+    fn store_selector(&mut self) -> Done {
+        self.protected_only()?;
+        let held = if self.insn.op == Op::Sldt { self.cpu.sys.ldtr } else { self.cpu.sys.tr };
+        self.set(0, held.selector.into())
+    }
+
+    /// A system descriptor from the GDT for LLDT or LTR, with its base completed in long mode.
+    fn system_segment(&mut self, selector: u16, kinds: &[u32]) -> Result<(Descriptor, Segment), Stop> {
+        let mut core = self.core();
+        if selector & 4 != 0 {
+            return Err(core.gp(selector));
+        }
+        let d = core.descriptor(selector, Fault::Gp)?;
+        if d.code_or_data() || !kinds.contains(&d.kind()) {
+            return Err(core.gp(selector));
+        }
+        if !d.present() {
+            return Err(Fault::Np(core.code_of(selector)).into());
+        }
+        let mut s = d.segment(selector);
+        if core.long_mode_active() {
+            s.base |= (core.upper(&d)? & mask(4)) << 32;
+            if !canonical(s.base) {
+                return Err(core.gp(selector));
+            }
+        }
+        Ok((d, s))
+    }
+
+    fn load_ldt(&mut self) -> Done {
+        self.protected_only()?;
+        self.privileged()?;
+        let selector = self.get(0)? as u16;
+        self.cpu.sys.ldtr =
+            if selector & 0xfffc == 0 { null(selector) } else { self.system_segment(selector, &[2])?.1 };
+        Ok(())
+    }
+
+    fn load_task_register(&mut self) -> Done {
+        self.protected_only()?;
+        self.privileged()?;
+        let selector = self.get(0)? as u16;
+        if selector & 0xfffc == 0 {
+            return Err(Fault::Gp(0).into());
+        }
+        // An available TSS: 16-bit (1) or 32-bit (9), and in long mode the 64-bit one only.
+        let kinds: &[u32] = if self.cpu.efer & LMA != 0 { &[9] } else { &[1, 9] };
+        let (mut d, mut s) = self.system_segment(selector, kinds)?;
+        self.core().set_type_bit(&mut d, 2)?;
+        s.attr |= 2;
+        self.cpu.sys.tr = s;
+        Ok(())
+    }
+
+    /// LAR, LSL, VERR and VERW: ZF says whether this level may see or use the selector.
+    fn probe(&mut self) -> Done {
+        use Op::*;
+        self.protected_only()?;
+        let op = self.insn.op;
+        let selector = if matches!(op, Lar | Lsl) { self.get(1)? } else { self.get(0)? } as u16;
+        let cpl = self.cpu.cpl();
+        let long = self.cpu.efer & LMA != 0;
+        let found = if selector & 0xfffc == 0 { None } else { self.core().lookup(selector)? };
+        let found = found.filter(|d| {
+            let seen = d.conforming() || d.dpl() >= cpl.max((selector & 3) as u8);
+            let right = match op {
+                Verr => d.readable(),
+                Verw => d.writable_data(),
+                _ if d.code_or_data() => true,
+                Lar if long => matches!(d.kind(), 2 | 9 | 11 | 12),
+                Lar => matches!(d.kind(), 1..=5 | 9 | 11 | 12),
+                _ if long => matches!(d.kind(), 2 | 9 | 11),
+                _ => matches!(d.kind(), 1..=3 | 9 | 11),
+            };
+            seen && right
+        });
+        if let Some(d) = found {
+            match op {
+                Lar => self.set(0, d.low >> 32 & 0x00f0_ff00)?,
+                Lsl => self.set(0, d.limit().into())?,
+                _ => {}
+            }
+        }
+        self.set_flag(ZF, found.is_some());
+        Ok(())
+    }
+
+    fn adjust_privilege(&mut self) -> Done {
+        self.protected_only()?;
+        let to = self.get_to_change(0)?;
+        let from = self.get(1)?;
+        let raise = to & 3 < from & 3;
+        if raise {
+            self.set(0, to & !3 | from & 3)?;
+        }
+        self.set_flag(ZF, raise);
+        Ok(())
+    }
+
+    fn load_far_pointer(&mut self) -> Done {
+        let (selector, offset) = self.far_pointer(self.insn.operands[1])?;
+        let seg = match self.insn.op {
+            Op::Les => ES,
+            Op::Lds => DS,
+            Op::Lss => SS,
+            Op::Lfs => FS,
+            _ => GS,
+        };
+        self.load_segment(seg as u8, selector)?;
+        self.set(0, offset)
+    }
+
+    fn store_status_word(&mut self) -> Done {
+        self.set(0, self.cpu.cr0)
+    }
+
+    /// LMSW reaches PE, MP, EM and TS, and cannot leave protected mode.
+    fn load_status_word(&mut self) -> Done {
+        self.privileged()?;
+        let v = self.get(0)?;
+        self.write_cr0(self.cpu.cr0 & !0xe | v & 0xf)
+    }
+
+    fn clear_task_switched(&mut self) -> Done {
+        self.privileged()?;
+        self.cpu.cr0 &= !CR0_TS;
+        Ok(())
+    }
+
+    fn invalidate_page(&mut self) -> Done {
+        self.privileged()?;
+        let (seg, offset) = self.place()?;
+        let at = self.linear(seg, offset);
+        self.mem.invalidate(Invalidate::Page { linear: at, pcid: 0 });
+        Ok(())
+    }
+
+    fn swap_gs(&mut self) -> Done {
+        self.privileged()?;
+        core::mem::swap(&mut self.cpu.seg[GS].base, &mut self.cpu.sys.kernel_gs_base);
+        Ok(())
+    }
+
+    /// CLAC and STAC, which SMAP brings.
+    fn supervisor_access(&mut self) -> Done {
+        if self.cpu.cpl() != 0 {
+            return Err(Fault::Ud.into());
+        }
+        self.set_flag(flags::AC, self.insn.op == Op::Stac);
         Ok(())
     }
 }
