@@ -318,16 +318,7 @@ private struct OverviewCard: View {
                     .controlSize(.large)
                     .buttonBorderShape(.circle)
             }
-            Group {
-                if running, library.usage[machine.id] != nil {
-                    UsageLine(machine: machine, sparkline: true)
-                } else {
-                    summary
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
+            CardLine(machine: machine, summary: summary, running: running)
             // As high as the line with its graph, so that the grid does not jump as a machine starts or stops.
             .frame(height: 18, alignment: .leading)
             if let footnote {
@@ -428,6 +419,26 @@ private struct OverviewCard: View {
         case let (last?, nil): return last
         case let (nil, taken?): return String(localized: "\(taken) on disk")
         default: return nil
+        }
+    }
+}
+
+/// What is under a card's name: the figures of a machine at work, or else what it is. A view of its own, because what
+/// it reads changes every second, and the card with its picture must not be built again for that.
+private struct CardLine: View {
+    @Environment(Library.self) private var library
+    let machine: Machine
+    let summary: Text
+    let running: Bool
+
+    var body: some View {
+        if running, library.usage[machine.id] != nil {
+            UsageLine(machine: machine, sparkline: true)
+        } else {
+            summary
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 }
