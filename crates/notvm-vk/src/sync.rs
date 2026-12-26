@@ -216,6 +216,11 @@ impl Semaphore {
         if ready && !self.timeline {
             lock(&self.state).value = 0;
         }
+        if !ready {
+            // The wait that follows looks at this queue, so that the loss of the device ends it
+            // even when nothing was ever submitted with the semaphore.
+            lock(&self.state).queue.get_or_insert_with(|| queue.clone());
+        }
         Ok(ready)
     }
 

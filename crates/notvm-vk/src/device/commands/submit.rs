@@ -187,6 +187,21 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_device_wakes_a_submit_that_waits_for_what_nobody_has_submitted() {
+        for semaphore in [Semaphore::timeline(0), Semaphore::binary()] {
+            let device = device();
+            std::thread::scope(|scope| {
+                let submitter = scope.spawn(|| submit(&device, &[(&semaphore, 1)], &[]));
+                std::thread::sleep(Duration::from_millis(20));
+                let lost = Instant::now();
+                device.gpu().lose();
+                assert_eq!(submitter.join().unwrap(), Err(Error::Lost("told to".into())));
+                assert!(lost.elapsed() < Duration::from_secs(5));
+            });
+        }
+    }
+
+    #[test]
     fn a_lost_device_wakes_who_waits_for_a_semaphore() {
         let device = device();
         let (promised, never) = (Semaphore::timeline(0), Semaphore::timeline(0));
