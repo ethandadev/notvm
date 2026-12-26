@@ -5,7 +5,7 @@ import Testing
 @testable import Notvm
 
 @Test func theWindowIsPutAwayOnlyForALoginLaunchThatChoseIt() throws {
-    let suite = "notvm-test-start-in-menu-bar"
+    let suite = "notvm-test-start-in-menu-bar-\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defaults.removePersistentDomain(forName: suite)
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -31,7 +31,7 @@ import Testing
 @Test(.enabled(if: ProcessInfo.processInfo.environment["NOTVM_ACTION_SNAPSHOTS"]?.isEmpty == false))
 func startupSettingsPictures() async throws {
     let keep = try Keep("startup-settings")
-    let suite = "notvm-test-startup-picture"
+    let suite = "notvm-test-startup-picture-\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(SettingsView.Pane.general.rawValue, forKey: Settings.pane)
