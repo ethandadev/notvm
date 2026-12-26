@@ -630,6 +630,13 @@ For developers in a machine's settings, which turns on the blocking with it.
 | `--no-serial-console` | the firmware tables name no serial console, so systems put theirs on the screen |
 | `--fullscreen` | open the window full screen |
 | `--screenshot <file.png>` | write a picture of the screen to the file every second, and on exit |
+| `--immersive` | open the window in [immersive mode](immersive.md) |
+| `--immersive-display <name>` | the display immersive mode fills, by its name in System Settings |
+| `--shortcuts <list>` | the keys of immersive mode, pausing and shutting down ([how to write them](immersive.md)) |
+| `--web-share <folder>`, `--web-share-ro <folder>` | serve a folder over WebDAV, for a system with no virtiofs; the second is read-only ([more](stealth.md#shared-folders-on-any-system)) |
+| `--no-tpm` | no TPM, where there would be one |
+| `--no-usb` | no USB controller, so no keyboard or pointer either |
+| `--no-usb-display` | with `--stealth`, no USB display adapter |
 | `--sandbox`, `--no-sandbox` | put the process that runs the machine in macOS's sandbox, or leave it out; see [sandbox.md](sandbox.md) |
 
 ## Clipboard and files
