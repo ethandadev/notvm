@@ -107,15 +107,19 @@ reload_binfmt() {
   if command -v systemctl >/dev/null 2>&1; then $SUDO systemctl restart systemd-binfmt 2>/dev/null || true; fi
 }
 
-handler() { # the binfmt_misc entry of the engine, or nothing
-  for name in "$@"; do
-    [ -e "/proc/sys/fs/binfmt_misc/$name" ] && { echo "$name"; return; }
+# The binfmt_misc entry that runs one of these programs, or nothing. It is found by what it runs and not by its name:
+# Debian's box64 registers itself as box64, Ubuntu's as x86_64.
+handler() {
+  for entry in "${BINFMT_DIR:-/proc/sys/fs/binfmt_misc}"/*; do
+    for program in "$@"; do
+      grep -qs "^interpreter .*/$program\$" "$entry" && { echo "${entry##*/}"; return; }
+    done
   done
   return 0
 }
 
 engine_handler() {
-  if [ "$ENGINE" = box64 ]; then handler box64; else handler FEX-x86_64 FEX-x86 FEXInterpreter; fi
+  if [ "$ENGINE" = box64 ]; then handler box64; else handler FEX FEXInterpreter; fi
 }
 
 plan() {
@@ -198,7 +202,7 @@ check() {
   trap 'rm -rf "$dir"' EXIT
   printf '%s' "$HELLO_X86" | base64 -d >"$dir/hello-x86_64"
   chmod +x "$dir/hello-x86_64"
-  if [ -n "$(handler box64)" ] && [ -n "$(handler FEX-x86_64)" ]; then
+  if [ -n "$(handler box64)" ] && [ -n "$(handler FEX FEXInterpreter)" ]; then
     say "note: box64 and FEX are both registered; the kernel runs an x86_64 program with the one registered last"
   fi
   say "binfmt_misc: $h ($(sed -n 's/^interpreter //p' "/proc/sys/fs/binfmt_misc/$h"))"

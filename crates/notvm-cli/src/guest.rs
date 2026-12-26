@@ -317,6 +317,31 @@ mod tests {
         assert!(X86_SCRIPT.contains("FEXRootFSFetcher -y -x --force-ui=tty\n    have_rootfs || die"));
     }
 
+    /// The script's own `handler`, run over entries as the kernel shows them.
+    #[test]
+    fn a_handler_is_found_by_what_it_runs_and_not_by_its_name() {
+        let start = X86_SCRIPT.find("\nhandler() {").unwrap();
+        let function = &X86_SCRIPT[start..start + X86_SCRIPT[start..].find("\n}\n").unwrap() + 3];
+        let dir = std::env::temp_dir().join(format!("notvm-binfmt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("python3.12"), "enabled\ninterpreter /usr/bin/python3.12\n").unwrap();
+        std::fs::write(dir.join("x86_64"), "enabled\ninterpreter /usr/bin/box64\n").unwrap();
+        let ask = |programs: &str| {
+            let out = Command::new("/bin/sh")
+                .args(["-c", &format!("set -eu\n{function}\nhandler {programs}")])
+                .env("BINFMT_DIR", &dir)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let found = (ask("box64"), ask("FEX FEXInterpreter"));
+        std::fs::remove_file(dir.join("python3.12")).unwrap();
+        std::fs::remove_file(dir.join("x86_64")).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(found, ("x86_64\n".to_string(), String::new()));
+    }
+
     #[test]
     fn the_built_in_script_knows_the_modes_and_engines() {
         for word in ["plan)", "apply)", "check)", "remove)", "box64", "fex", "FEX_PPA_FINGERPRINT="] {
