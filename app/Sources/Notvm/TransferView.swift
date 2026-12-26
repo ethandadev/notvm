@@ -173,7 +173,7 @@ final class TransferWindow {
                     connect: { try await link.start() },
                     leaveBehind: { [weak self] why in
                         guard let self else { return false }
-                        return await ask(Question(title: "Send it without all of it?", yes: "Send It", why: why))
+                        return await ask(Question(title: "Some things stay behind. Send it anyway?", yes: "Send It", why: why))
                     },
                     shutDown: { [weak self] why in
                         guard let self else { return false }
@@ -184,8 +184,8 @@ final class TransferWindow {
                     sent: { [weak self] name in
                         self?.progress = nil
                         self?.status = String(localized: """
-                            “\(name)” has it. The one here stays until it has been started there; this window hears of it \
-                            while both stay open.
+                            “\(name)” has it. Keep the one here until it has been started there. This window says when, \
+                            while it stays open on both Macs.
                             """)
                     },
                     used: {

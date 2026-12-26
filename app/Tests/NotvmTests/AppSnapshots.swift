@@ -476,13 +476,13 @@ struct AppSnapshots {
             }),
             Shot(name: "a0-transfer-sent", scene: .transfer { world, window in
                 window.pose(.send, macs: [Samples.longMac], machine: world["Ubuntu 24.04"].id, status: """
-                    “\(Samples.longMac)” has it. The one here stays until it has been started there; this window hears \
-                    of it while both stay open.
+                    “\(Samples.longMac)” has it. Keep the one here until it has been started there. This window says \
+                    when, while it stays open on both Macs.
                     """)
             }),
             Shot(name: "a0-transfer-question", scene: .transfer { world, window in
                 window.pose(.send, macs: ["Mac mini"], machine: world["Ubuntu 24.04"].id, asking: .init(
-                    title: "Send it without all of it?", yes: "Send It",
+                    title: "Some things stay behind. Send it anyway?", yes: "Send It",
                     why: "The shared folder is not included.\n\nThe installer is not included."))
             }),
             Shot(name: "a1-transfer-receive", scene: .transfer { _, window in window.pose(.receive, code: "482913") }),
