@@ -62,6 +62,9 @@
     "%@ is already in use." : {
 
     },
+    "%@ is encrypted, and the app cannot use an encrypted disk as a second disk." : {
+
+    },
     "%@ is missing. Build notvm first (see the README)." : {
 
     },
