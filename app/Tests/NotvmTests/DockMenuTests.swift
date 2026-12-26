@@ -73,3 +73,8 @@ private let machines = [
     let menu = DockMenu.menu(for: entries, target: DockMenuTarget())
     #expect(menu.items.first?.submenu?.items.first?.title == "Suspending…")
 }
+
+@MainActor @Test func theDockMenuOffersOnlyTheWindowOfAMachineBeingSaved() {
+    let entries = DockMenu.entries([machines[1]], state: { _ in .running }, busy: { _ in true }, suspending: { _ in true })
+    #expect(entries.first?.actions == [.showWindow])
+}

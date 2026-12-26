@@ -43,7 +43,10 @@ enum DockMenu {
             guard machine.template != true else { return nil }
             let actions: [Action] = switch state {
             case .running, .paused:
-                if !machine.hasControls || busy(machine) {
+                if suspending(machine) {
+                    // It is not to be told anything while it is saved.
+                    [.showWindow]
+                } else if !machine.hasControls || busy(machine) {
                     [.showWindow, .shutDown]
                 } else {
                     [.showWindow, state == .paused ? .unpause : .pause]

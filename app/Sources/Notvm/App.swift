@@ -280,6 +280,8 @@ struct MachineCommands: Commands {
     private var template: Bool { selected?.template == true }
     private var suspended: Bool { selected.map { library.isSuspended($0) } ?? false }
     private var controls: Bool { selected?.hasControls ?? false }
+    /// Being saved, when it is not to be told anything else.
+    private var suspending: Bool { selected.map { library.suspending.contains($0.id) } ?? false }
 
     var body: some Commands {
         // Under the system's Undo, which stays for what is typed.
@@ -318,7 +320,7 @@ struct MachineCommands: Commands {
             .disabled(selected == nil || running || busy || template)
         Button("Shut Down") { if let selected { library.shutDown(selected.id) } }
             .keyboardShortcut(".")
-            .disabled(!running)
+            .disabled(!running || suspending)
         Button("Restart…") {
             openWindow(id: "main")
             library.restartAsked = selected.map { Restart.Request(machine: $0.id) }
@@ -348,10 +350,10 @@ struct MachineCommands: Commands {
         .disabled(selected == nil && library.previewing == nil)
         Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
             .keyboardShortcut("p")
-            .disabled(!running || !controls)
+            .disabled(!running || !controls || suspending)
         Button("Suspend") { if let selected { library.suspend(selected.id) } }
             .keyboardShortcut("s", modifiers: [.command, .option])
-            .disabled(!running || !controls || selected?.disposable == true)
+            .disabled(!running || !controls || selected?.disposable == true || suspending)
         Button("Suspend All") { Task { await library.suspendAll() } }
             .help("Save every running machine as it is, one after another, and stop it")
             .disabled(library.running.count < 2 || library.suspendingAllAt != nil)
