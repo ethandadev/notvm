@@ -9,10 +9,16 @@
 
 #![forbid(unsafe_code)]
 
+mod cfg;
+mod emit;
 mod error;
 pub mod layout;
+mod names;
+mod parse;
 pub mod reference;
+mod support;
 mod translate;
+mod types;
 
 pub use error::Error;
 pub use layout::{Binding, DescriptorKind, Layout, SetLayout};
