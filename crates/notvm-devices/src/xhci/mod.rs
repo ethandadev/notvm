@@ -771,6 +771,9 @@ impl Inner {
             match dci {
                 1..=31 if hosted => self.wake(slot, dci),
                 1 => self.run_control(slot),
+                2 if matches!(&self.devs[self.slots[slot].port], Some(Attached::Hid(d)) if d.kind == Kind::XInput) => {
+                    self.take_out(slot, dci)
+                }
                 2..=31 => self.poll_in(slot, dci),
                 _ => {}
             }
@@ -864,6 +867,31 @@ impl Inner {
             ring.deq += 16;
         }
         self.slots[slot].eps[1] = ring;
+    }
+
+    /// Read what the guest sends an XInput pad on its interrupt-OUT endpoint: rumble, and the ring of lights.
+    fn take_out(&mut self, slot: usize, dci: usize) {
+        let mut ring = self.slots[slot].eps[dci];
+        if !ring.valid {
+            return;
+        }
+        for _ in 0..RING_MOST {
+            let Some((addr, d)) = self.fetch(&mut ring) else { break };
+            let len = (d[2] & 0x1ffff) as usize;
+            if (d[3] >> 10) & 63 == TRB_NORMAL {
+                let mut message = [0u8; 8];
+                let n = len.min(message.len());
+                self.mread(d[0] as u64 | (d[1] as u64) << 32, &mut message[..n]);
+                if let Some((large, small)) = crate::gamepad::xinput_rumble(&message[..n]) {
+                    crate::gamepad::rumble(large, small);
+                }
+            }
+            if d[3] & (1 << 5) != 0 {
+                self.xfer_event(addr, CC_SUCCESS, 0, dci, slot, false);
+            }
+            ring.deq += 16;
+        }
+        self.slots[slot].eps[dci] = ring;
     }
 
     /// Move pending HID reports into queued interrupt-IN buffers.
@@ -1120,7 +1148,7 @@ impl XhciInput {
     pub fn gamepad(&self, state: PadState) -> bool {
         let mut s = self.0.lock().unwrap();
         let found = s.devs.iter_mut().enumerate().find_map(|(port, device)| match device {
-            Some(Attached::Hid(d)) if d.kind == Kind::Gamepad => Some((port, d)),
+            Some(Attached::Hid(d)) if d.kind.is_pad() => Some((port, d)),
             _ => None,
         });
         let Some((port, d)) = found else { return false };
@@ -1258,10 +1286,19 @@ impl Xhci {
 
     /// Plug a gamepad into a free port, before the guest starts. False if there is none.
     pub fn add_gamepad(&mut self) -> bool {
+        self.add_pad(Kind::Gamepad)
+    }
+
+    /// The same, but an XInput pad, which has rumble.
+    pub fn add_xinput_gamepad(&mut self) -> bool {
+        self.add_pad(Kind::XInput)
+    }
+
+    fn add_pad(&mut self, kind: Kind) -> bool {
         let mut s = self.inner.lock().unwrap();
         let free = (2..USB2_PORTS).find(|&p| s.devs[p].is_none());
         if let Some(port) = free {
-            s.devs[port] = Some(Attached::Hid(HidDevice::new(Kind::Gamepad)));
+            s.devs[port] = Some(Attached::Hid(HidDevice::new(kind)));
             s.reset();
         }
         free.is_some()
@@ -1702,6 +1739,36 @@ mod tests {
         let mut report = [0; 13];
         ram.read(buf, &mut report);
         assert_eq!(report, held.report());
+    }
+
+    #[test]
+    fn an_xinput_pads_rumble_arrives_from_the_guest() {
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 16));
+        let (mut x, _input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        assert!(x.add_xinput_gamepad());
+        let port = (0..NPORTS)
+            .find(|&p| matches!(&x.inner.lock().unwrap().devs[p], Some(Attached::Hid(d)) if d.kind == Kind::XInput))
+            .unwrap();
+        let at = |n: u64| BASE + 0x1000 * n;
+        let (dcbaa, cmd, inp, out, ep0, ring, buf) = (at(1), at(2), at(3), at(4), at(5), at(6), at(7));
+        x.bar_write(0, OP + 0x30, 8, dcbaa);
+        x.bar_write(0, OP + 0x18, 8, cmd | 1);
+        x.bar_write(0, OP, 4, 1);
+        put(&ram, cmd, &[0, 0, 0, 9 << 10 | 1]); // Enable Slot
+        put(&ram, dcbaa + 8, &[out as u32, 0]);
+        put(&ram, inp + 0x24, &[(port as u32 + 1) << 16]);
+        put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, 0]);
+        put(&ram, cmd + 16, &[inp as u32, 0, 0, 11 << 10 | 1 << 24 | 1]); // Address Device
+        x.bar_write(0, DB, 4, 0);
+        put(&ram, inp + 4, &[1 | 1 << 2]);
+        put(&ram, inp + 0x60, &[0, 3 << 3 | 32 << 16, ring as u32 | 1, 0]); // endpoint 1 OUT, interrupt
+        put(&ram, cmd + 32, &[inp as u32, 0, 0, 12 << 10 | 1 << 24 | 1]); // Configure Endpoint
+        x.bar_write(0, DB, 4, 0);
+        ram.write(buf, &[0, 8, 0, 0xc0, 0x40, 0, 0, 0]);
+        put(&ram, ring, &[buf as u32, 0, 8, 1 << 10 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 2);
+        assert_eq!(crate::gamepad::rumbling(), 0xc040);
+        assert_eq!(x.inner.lock().unwrap().slots[1].eps[2].deq, ring + 16, "the buffer was taken");
     }
 
     #[test]
