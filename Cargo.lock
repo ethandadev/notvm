@@ -623,6 +623,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "notvm-venus"
+version = "1.0.0"
+
+[[package]]
 name = "notvm-x86"
 version = "1.0.0"
 

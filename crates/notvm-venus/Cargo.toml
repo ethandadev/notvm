@@ -1,0 +1,10 @@
+[package]
+name = "notvm-venus"
+description = "A decoder of the Venus Vulkan stream (not yet part of notvm)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
