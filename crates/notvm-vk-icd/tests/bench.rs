@@ -540,6 +540,9 @@ fn what_is_not_offered_is_refused() {
         for change in [Change::Blend, Change::Depth, Change::Samples, Change::Lines] {
             assert_eq!(parts.pipeline(&driver, change).map(drop), refused, "{change:?}");
         }
+        let depth = Driver::image_info().format(vk::Format::D32_SFLOAT).usage(vk::ImageUsageFlags::TRANSFER_DST);
+        let answer = device.create_image(&depth, None).map(drop);
+        assert_eq!(answer, Err(vk::Result::ERROR_FORMAT_NOT_SUPPORTED));
         let levels = Driver::image_info().mip_levels(2);
         assert_eq!(device.create_image(&levels, None).map(drop), refused);
         let linear = Driver::image_info().tiling(vk::ImageTiling::LINEAR);
