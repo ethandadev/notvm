@@ -262,6 +262,7 @@ main:
 1:  loop 1b
     cmpq $0, COUNT
     CHECK cr8-holds-timer
+    EXPECT cr8-exception, 6, 0, fault, ud2
     xorl %eax, %eax
     movq %rax, %cr8
     cmpq $1, COUNT

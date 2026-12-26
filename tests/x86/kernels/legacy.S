@@ -1,7 +1,7 @@
 // 32-bit mode: 32-bit paging and then PAE, with 4 KiB and large pages, accessed and dirty bits, INVLPG
 // and NX; and the exception only code outside 64-bit mode can raise (INTO; BOUND is missing from the
-// interpreter, see tests/machine.rs), with a few more for
-// their 32-bit frames, from ring 3 and as a double fault through a task's stack.
+// interpreter, see tests/machine.rs), with a few more for their 32-bit frames, from ring 3 and as a
+// double fault.
 //
 // Like the 64-bit kernels it is entered at BASE with paging off and prints one line a check.
 
@@ -164,6 +164,16 @@ Lstart:
     setne %al
     cmpb $1, %al
     CHECK bits32-invlpg
+    // A page fault with no page fault gate: a double fault. The saved EIP is not defined.
+    andb $0x7f, IDT + 14 * 8 + 5
+    movl $(-1), LASTVEC
+    movl $A(1f), RESUME
+    movl 0x800000, %eax
+1:  cmpl $8, LASTVEC
+    jne 2f
+    cmpl $0, LASTERR
+2:  CHECK bits32-df
+    orb $0x80, IDT + 14 * 8 + 5
     movl %cr0, %eax
     andl $0x7fffffff, %eax
     movl %eax, %cr0

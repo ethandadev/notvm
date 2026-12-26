@@ -102,7 +102,7 @@ fn paging() {
 fn legacy_modes() {
     let run = kernel(include_bytes!("../../../tests/x86/kernels/legacy.bin"), &alone);
     let checks = "of de ud gp np ss bp bits32-4m bits32-accessed-dirty bits32-not-present bits32-cr2 \
-                  bits32-mapped-again bits32-stale bits32-invlpg pae-2m pae-accessed pae-nx pae-stale pae-invlpg \
+                  bits32-mapped-again bits32-stale bits32-invlpg bits32-df pae-2m pae-accessed pae-nx pae-stale pae-invlpg \
                   pae-pointer-reserved user-cli user-cs user-esp0 user-int user-pf";
     assert_eq!(run.printed, passed(&checks.split_whitespace().collect::<Vec<_>>()));
     assert_eq!(run.stops, [Stopped::Idle]);
@@ -115,7 +115,7 @@ fn timers_and_priorities() {
                   periodic-time periodic-stopped deadline-reads-back deadline-time deadline-once \
                   deadline-reads-zero deadline-past deadline-past-at-once masked-timer sti-hlt sti-hlt-after \
                   sti-shadow popf-at-once self-ipi-at-once tpr-holds tpr-shows-in-cr8 tpr-lowered cr8-holds \
-                  cr8-shows-in-tpr cr8-lowered cr8-once cr8-holds-timer cr8-gives-timer nesting ppr-in-service \
+                  cr8-shows-in-tpr cr8-lowered cr8-once cr8-holds-timer cr8-exception cr8-gives-timer nesting ppr-in-service \
                   ppr-after";
     assert_eq!(run.printed, passed(&checks.split_whitespace().collect::<Vec<_>>()));
     assert_eq!(run.stops, [Stopped::Idle]);
