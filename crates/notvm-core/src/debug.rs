@@ -731,7 +731,7 @@ impl Debugger {
         // While its debug registers are ours, the guest has nothing in them.
         if s.cpus[idx].own.is_some() {
             let pc = vcpu.get_reg(HV_REG_PC).unwrap_or(0);
-            if let Some(why) = hit(&s.points, class, pc, address) {
+            if let Some(why) = hit(&s.points, syndrome, pc, address) {
                 return self.report(&mut s, Stop { cpu: idx, why });
             }
             // The breakpoint or watchpoint of a debugger that went away while this processor ran: the guest never
@@ -805,15 +805,21 @@ fn program(vcpu: &Vcpu, cpu: &mut Cpu, points: &[Point], registers: (usize, usiz
     vcpu.set_sys_reg(HV_SYS_REG_MDSCR_EL1, mdscr | MDE)
 }
 
-/// Which of the debugger's points a debug exception of `class` is for: at `pc`, or for data at `address`.
-fn hit(points: &[Point], class: u64, pc: u64, address: u64) -> Option<Why> {
-    match class {
+/// Which of the debugger's points a debug exception with `syndrome` is for: at `pc`, or for data at `address`.
+fn hit(points: &[Point], syndrome: u64, pc: u64, address: u64) -> Option<Why> {
+    match syndrome >> 26 {
         0x30 | 0x31 => {
             let ours = points.iter().any(|p| p.access == Access::Execute && p.address == pc);
             ours.then_some(Why::Breakpoint)
         }
         0x34 | 0x35 => {
-            let watched = || points.iter().filter(|p| p.access != Access::Execute);
+            // Only a point of the access's own direction (WnR, bit 6) can have fired, when there is one: `watch`
+            // and `rwatch` may both be on one address.
+            let access = if syndrome & (1 << 6) != 0 { Access::Write } else { Access::Read };
+            let of_it = |p: &Point| p.access == access || p.access == Access::Any;
+            let all = || points.iter().filter(|p| p.access != Access::Execute);
+            let fits = all().any(|p| of_it(p) && p.near(address));
+            let watched = || all().filter(move |p| !fits || of_it(p));
             // One the address is in goes before one it is only near: the neighbour of what was written.
             let holds = |p: &Point| (p.address..p.address + p.len).contains(&address);
             let exact = watched().find(|p| holds(p));
@@ -1093,15 +1099,23 @@ mod tests {
         let point = |access, address, len| Point { access, address, len };
         let points =
             [point(Access::Execute, 0x1000, 4), point(Access::Write, 0x2000, 4), point(Access::Read, 0x3000, 8)];
-        assert_eq!(hit(&points, 0x30, 0x1000, 0), Some(Why::Breakpoint));
-        assert_eq!(hit(&points, 0x30, 0x1004, 0), None);
-        assert_eq!(hit(&points, 0x34, 0, 0x3004), Some(Why::Watchpoint(Access::Read, 0x3004)));
+        let (breakpoint, read, write) = (0x30 << 26, 0x34 << 26, 0x34 << 26 | 1 << 6);
+        assert_eq!(hit(&points, breakpoint, 0x1000, 0), Some(Why::Breakpoint));
+        assert_eq!(hit(&points, breakpoint, 0x1004, 0), None);
+        assert_eq!(hit(&points, read, 0, 0x3004), Some(Why::Watchpoint(Access::Read, 0x3004)));
         // A wider store that began below what is watched.
-        assert_eq!(hit(&points, 0x34, 0, 0x1ff8), Some(Why::Watchpoint(Access::Write, 0x2000)));
-        assert_eq!(hit(&points[..1], 0x34, 0, 0x2000), None);
-        assert_eq!(hit(&points, 0x3c, 0x1000, 0), None);
+        assert_eq!(hit(&points, write, 0, 0x1ff8), Some(Why::Watchpoint(Access::Write, 0x2000)));
+        assert_eq!(hit(&points[..1], write, 0, 0x2000), None);
+        assert_eq!(hit(&points, 0x3c << 26, 0x1000, 0), None);
         let neighbours = [point(Access::Write, 0x2000, 4), point(Access::Write, 0x2004, 4)];
-        assert_eq!(hit(&neighbours, 0x34, 0, 0x2004), Some(Why::Watchpoint(Access::Write, 0x2004)));
+        assert_eq!(hit(&neighbours, write, 0, 0x2004), Some(Why::Watchpoint(Access::Write, 0x2004)));
+        // `watch` and `rwatch` on one address: the direction of the access says which.
+        let both = [point(Access::Write, 0x2000, 4), point(Access::Read, 0x2000, 4)];
+        assert_eq!(hit(&both, read, 0, 0x2000), Some(Why::Watchpoint(Access::Read, 0x2000)));
+        assert_eq!(hit(&both, write, 0, 0x2000), Some(Why::Watchpoint(Access::Write, 0x2000)));
+        // A load that faults near a watched write, not on it, belongs to the read watch beside it.
+        let beside = [point(Access::Write, 0x2000, 4), point(Access::Read, 0x2008, 4)];
+        assert_eq!(hit(&beside, read, 0, 0x2004), Some(Why::Watchpoint(Access::Read, 0x2008)));
     }
 
     #[test]
