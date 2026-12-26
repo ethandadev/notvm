@@ -407,7 +407,7 @@ A machine of a laptop profile with [hardware revision](#the-hardware-revision) 4
 | USB controller | 17cb:0115 | unsupported: the laptop's USB is part of the chip and not on PCI. The ID is one `pci.ids` gives to nothing; drivers take the controller by its class |
 | Sound controller | 8086:51ca, Intel's | Linux's `snd_hda_intel` takes HD Audio by class from Intel, AMD, ATI and NVIDIA only (`modinfo`), so a Qualcomm ID would mean no sound |
 | Subsystem vendor of the last three | Microsoft 1414, Lenovo 17aa, Dell 1028 | the maker's PCI vendor ID |
-| Network | the TP-Link USB adapter; no Intel network card. `--nic intel` still gives the card | a Snapdragon laptop's network is Qualcomm Wi-Fi, which notvm does not have |
+| Network | the TP-Link USB adapter; no Intel network card. `--nic intel` still gives the card. The adapter's cable is not replugged after the Mac sleeps or its routes change, so a Linux guest does not ask for the time or its address again then | a Snapdragon laptop's network is Qualcomm Wi-Fi, which notvm does not have |
 | Display function (`--stealth`) | none | the laptop's GPU is not on PCI |
 
 A machine that existed before keeps what it had. Still not the laptop's: the sound codec's subsystem (Lenovo's), the

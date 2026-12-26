@@ -32,8 +32,9 @@ mode](sharing.md#the-clock-linux), which needs no server.
 
 The same is done when the Mac's routes change: a VPN goes on or off, or the Mac moves to another network. The guest
 then asks for its address and name servers again. It is not done with `--bridge` or `--host-only`, and it has not been
-tried with a real VPN. The USB network card (`--nic usb`, for Windows) is not replugged, and Windows' own time service
-checks rarely.
+tried with a real VPN. The USB network card (`--nic usb`) is not replugged, neither after sleep nor after a change of
+route. Windows machines have it, and so does every new Arm laptop machine ([hardware revision](stealth.md#the-hardware-revision)
+4); `--nic intel` gives such a machine a card that is replugged. Windows' own time service also checks rarely.
 
 Arch Linux ARM from an NVMe disk:
 
