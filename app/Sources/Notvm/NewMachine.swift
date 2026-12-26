@@ -90,8 +90,11 @@ struct NewMachineView: View {
                     download(fetched)
                 } else {
                     LabeledContent(existingDisk == nil ? "Installer image" : "Existing disk") {
-                        Text(installer?.lastPathComponent ?? "None").lineLimit(1).truncationMode(.middle)
-                        Button("Choose…") { choosing = true }
+                        // In one row: bare, the two are set one under the other.
+                        HStack(spacing: 8) {
+                            Text(installer?.lastPathComponent ?? "None").lineLimit(1).truncationMode(.middle)
+                            Button("Choose…") { choosing = true }.fixedSize()
+                        }
                     }
                     if let installer, IntelImage.looks(like: installer.lastPathComponent) {
                         IntelWarning {
