@@ -127,8 +127,8 @@ pub fn limits() -> vk::PhysicalDeviceLimits {
     vk::PhysicalDeviceLimits {
         max_image_dimension2_d: side,
         max_image_dimension_cube: if pictures.levels { side } else { 0 },
-        max_image_array_layers: if pictures.levels { 2048 } else { 1 },
-        max_sampler_allocation_count: if pictures.samplers { 4000 } else { 0 },
+        max_image_array_layers: if pictures.levels { caps::MAX_IMAGE_LAYERS } else { 1 },
+        max_sampler_allocation_count: if pictures.samplers { caps::MAX_SAMPLERS as u32 } else { 0 },
         max_per_stage_descriptor_samplers: sampled,
         max_per_stage_descriptor_sampled_images: sampled,
         max_descriptor_set_samplers: sampled,
@@ -517,12 +517,13 @@ fn image_features(format: Format, pictures: Pictures) -> [vk::FormatFeatureFlags
         return none;
     }
     let copied = F::TRANSFER_SRC | F::TRANSFER_DST;
+    // A depth image is neither sampled nor laid out in rows.
+    if format.is_depth() {
+        return if pictures.depth { [copied | F::DEPTH_STENCIL_ATTACHMENT, F::empty()] } else { none };
+    }
     let mut read = F::empty();
     if pictures.samplers {
         read |= F::SAMPLED_IMAGE;
-    }
-    if format.is_depth() {
-        return if pictures.depth { [copied | read | F::DEPTH_STENCIL_ATTACHMENT, F::empty()] } else { none };
     }
     if pictures.samplers {
         // Whole numbers are not filtered.
@@ -591,6 +592,11 @@ pub unsafe extern "system" fn get_physical_device_format_properties2(
     });
 }
 
+/// The flags of an image that we know.
+pub const IMAGE_FLAGS: vk::ImageCreateFlags = vk::ImageCreateFlags::from_raw(
+    vk::ImageCreateFlags::CUBE_COMPATIBLE.as_raw() | vk::ImageCreateFlags::MUTABLE_FORMAT.as_raw(),
+);
+
 /// The usages of an image that we know.
 pub const IMAGE_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::TRANSFER_SRC.as_raw()
@@ -630,7 +636,7 @@ fn image_format(
         _ => vk::FormatFeatureFlags::empty(),
     };
     let many = pictures.levels && !linear;
-    let known = if many { vk::ImageCreateFlags::CUBE_COMPATIBLE } else { vk::ImageCreateFlags::empty() };
+    let known = if many { IMAGE_FLAGS } else { vk::ImageCreateFlags::MUTABLE_FORMAT };
     let good = !features.is_empty()
         && kind == vk::ImageType::TYPE_2D
         && usages(features).contains(usage)
@@ -642,7 +648,7 @@ fn image_format(
     Ok(vk::ImageFormatProperties {
         max_extent: vk::Extent3D { width: side, height: side, depth: 1 },
         max_mip_levels: if many { side.ilog2() + 1 } else { 1 },
-        max_array_layers: if many { 2048 } else { 1 },
+        max_array_layers: if many { caps::MAX_IMAGE_LAYERS } else { 1 },
         sample_counts: vk::SampleCountFlags::TYPE_1,
         max_resource_size: caps::MAX_ALLOCATION,
     })
@@ -853,7 +859,8 @@ mod tests {
         let [optimal, linear] = image_features(Format::B8G8R8A8Unorm, all);
         assert!(optimal.contains(F::SAMPLED_IMAGE | F::SAMPLED_IMAGE_FILTER_LINEAR | F::COLOR_ATTACHMENT_BLEND));
         assert!(linear.contains(F::SAMPLED_IMAGE) && !linear.contains(F::COLOR_ATTACHMENT));
-        assert!(image_features(Format::D16Unorm, all)[0].contains(F::DEPTH_STENCIL_ATTACHMENT));
+        let [depth, rows] = image_features(Format::D16Unorm, all);
+        assert!(depth.contains(F::DEPTH_STENCIL_ATTACHMENT) && !depth.contains(F::SAMPLED_IMAGE) && rows.is_empty());
         assert!(!image_features(Format::R32Uint, all)[0].contains(F::SAMPLED_IMAGE_FILTER_LINEAR));
     }
 }

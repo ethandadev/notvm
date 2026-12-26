@@ -24,7 +24,7 @@ pub(crate) unsafe fn image_desc(info: &vk::ImageCreateInfo<'_>) -> VkResult<Imag
         && info.extent.depth == 1
         && info.samples == vk::SampleCountFlags::TYPE_1
         && tiling.contains(&info.tiling)
-        && vk::ImageCreateFlags::CUBE_COMPATIBLE.contains(info.flags)
+        && crate::physical::IMAGE_FLAGS.contains(info.flags)
         && crate::physical::IMAGE_USAGE.contains(info.usage)
         && !external.is_some_and(|external| !external.handle_types.is_empty());
     if !plain {
@@ -37,6 +37,7 @@ pub(crate) unsafe fn image_desc(info: &vk::ImageCreateInfo<'_>) -> VkResult<Imag
         levels: info.mip_levels,
         layers: info.array_layers,
         linear: info.tiling == vk::ImageTiling::LINEAR,
+        mutable: info.flags.contains(vk::ImageCreateFlags::MUTABLE_FORMAT),
         ..ImageDesc::new(format, info.extent.width, info.extent.height)
     })
 }
@@ -289,6 +290,7 @@ mod tests {
         assert_eq!((made.target, made.sampled, made.linear), (true, true, false));
         assert_eq!((made.levels, made.layers, made.format), (3, 6, Format::D32Sfloat));
         assert!(desc(&info.tiling(vk::ImageTiling::LINEAR)).unwrap().linear);
+        assert!(!made.mutable && desc(&info.flags(vk::ImageCreateFlags::MUTABLE_FORMAT)).unwrap().mutable);
         assert_eq!(desc(&info.samples(vk::SampleCountFlags::TYPE_4)), Err(REFUSED));
         assert_eq!(desc(&info.usage(U::STORAGE)), Err(REFUSED));
         let vertex_only = info.format(vk::Format::R32G32B32_SFLOAT);

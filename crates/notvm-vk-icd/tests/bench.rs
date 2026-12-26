@@ -616,9 +616,10 @@ fn what_is_offered_is_little() {
         assert_eq!(families.len(), 1);
         let bgra = instance.get_physical_device_format_properties(driver.physical, FORMAT);
         assert!(bgra.optimal_tiling_features.contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT));
-        assert!(!bgra.optimal_tiling_features.contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND));
+        assert!(bgra.optimal_tiling_features.contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND));
         let depth = instance.get_physical_device_format_properties(driver.physical, vk::Format::D32_SFLOAT);
-        assert!(depth.optimal_tiling_features.is_empty());
+        assert!(depth.optimal_tiling_features.contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT));
+        assert!(!depth.optimal_tiling_features.contains(vk::FormatFeatureFlags::SAMPLED_IMAGE));
 
         // Asked with no room, the count; with too little, `VK_INCOMPLETE`.
         let table = instance.fp_v1_0();
@@ -656,14 +657,13 @@ fn what_is_not_offered_is_refused() {
         let parts = Parts::new(&driver);
         // Without a depth attachment the depth state says nothing.
         parts.pipeline(&driver, Change::Depth).unwrap();
-        for change in [Change::Blend, Change::Samples, Change::Lines] {
+        parts.pipeline(&driver, Change::Blend).unwrap();
+        for change in [Change::Samples, Change::Lines] {
             assert_eq!(parts.pipeline(&driver, change).map(drop), refused, "{change:?}");
         }
-        let levels = Driver::image_info().mip_levels(2);
-        assert_eq!(device.create_image(&levels, None).map(drop), refused);
-        let linear = Driver::image_info().tiling(vk::ImageTiling::LINEAR);
-        assert_eq!(device.create_image(&linear, None).map(drop), refused);
-        assert_eq!(device.create_sampler(&vk::SamplerCreateInfo::default(), None).map(drop), refused);
+        device.create_sampler(&vk::SamplerCreateInfo::default(), None).unwrap();
+        let linear_levels = Driver::image_info().tiling(vk::ImageTiling::LINEAR).mip_levels(2);
+        assert_eq!(device.create_image(&linear_levels, None).map(drop), refused);
         assert_eq!(device.create_query_pool(&vk::QueryPoolCreateInfo::default(), None).map(drop), refused);
         // A command of a kind that is not there makes the end fail, and nothing can be submitted.
         let (pool, commands) = driver.commands();
@@ -679,7 +679,7 @@ fn what_is_not_offered_is_refused() {
         device.end_command_buffer(commands).unwrap();
         device.queue_submit(driver.queue, &submit, vk::Fence::null()).unwrap();
 
-        // A set that was asked to hold what is not offered spoils the buffer that binds it.
+        // A set that was asked to hold what cannot be written spoils the buffer that binds it.
         let sizes =
             [vk::DescriptorPoolSize::default().ty(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC).descriptor_count(1)];
         let info = vk::DescriptorPoolCreateInfo::default().max_sets(1).pool_sizes(&sizes);
@@ -731,8 +731,8 @@ fn what_an_object_would_need_is_answered_without_it() {
         assert!(out.memory_requirements.size >= u64::from(WIDTH * HEIGHT * 4));
         assert_eq!(device.get_device_image_sparse_memory_requirements_len(&info), 0);
         let mut out = dirty();
-        let levels = Driver::image_info().mip_levels(2);
-        let info = vk::DeviceImageMemoryRequirements::default().create_info(&levels);
+        let samples = Driver::image_info().samples(vk::SampleCountFlags::TYPE_4);
+        let info = vk::DeviceImageMemoryRequirements::default().create_info(&samples);
         device.get_device_image_memory_requirements(&info, &mut out);
         assert!(zero(out.memory_requirements));
     }
