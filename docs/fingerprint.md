@@ -134,7 +134,7 @@ not tried from inside it (`--sandbox` turns it on all the same). `--fingerprint-
 file is written through the profile, which was tried.
 
 Where it is: the device is `crates/notvm-devices/src/usb_fingerprint.rs`, the Mac's side `touch_id.rs` there, and the
-options and the verb in `crates/notvm-cli/src/main.rs` and `control.rs`.
+options and the verb in `crates/notvm-cli/src/options/devices.rs` and `control.rs`.
 
 ## Tried
 
