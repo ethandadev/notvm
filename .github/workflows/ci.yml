@@ -61,8 +61,8 @@ jobs:
       # GitHub's Macs are virtual machines themselves. Where one can run a guest all the same, boot Linux on it.
       - name: Boot a guest, if this Mac can
         run: |
-          sysctl kern.hv_support
-          if [ "$(sysctl -n kern.hv_support)" = 1 ]; then
+          sysctl kern.hv_support || echo "this Mac does not know the setting, so it cannot"
+          if [ "$(sysctl -n kern.hv_support 2>/dev/null)" = 1 ]; then
             brew list coreutils >/dev/null 2>&1 || brew install coreutils
             export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"
             ./tests/gate.sh --quick
