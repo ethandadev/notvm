@@ -175,6 +175,12 @@ impl Size {
     }
 }
 
+/// A two's complement field of `bits` bits holding `value`, if it fits.
+fn signed(value: i64, bits: u32) -> Option<u32> {
+    let limit = 1i64 << (bits - 1);
+    (-limit..limit).contains(&value).then(|| (value as u32) & ((1u32 << bits) - 1))
+}
+
 fn check(good: bool, error: Error) -> Result {
     if good {
         Ok(())
@@ -184,18 +190,24 @@ fn check(good: bool, error: Error) -> Result {
 }
 
 mod bits;
+mod branch;
 mod constant;
 mod flags;
 mod int;
 
 pub use bits::*;
+pub use branch::{branch_word, Label, Target};
+use branch::{Fixup, Reach};
 pub use constant::*;
 pub use int::*;
 
-/// Instructions in the making.
+/// Instructions in the making. [`Asm::finish`] joins the branches to their labels.
 #[derive(Debug, Default)]
 pub struct Asm {
     words: Vec<u32>,
+    /// Each label's place, as an index into `words`, once bound.
+    labels: Vec<Option<usize>>,
+    fixups: Vec<Fixup>,
 }
 
 impl Asm {
@@ -203,7 +215,7 @@ impl Asm {
         Asm::default()
     }
 
-    /// The instructions so far.
+    /// The instructions so far. Branches to labels are not joined yet.
     pub fn words(&self) -> &[u32] {
         &self.words
     }
@@ -218,7 +230,9 @@ impl Asm {
         self.words.push(word);
     }
 
-    pub fn finish(self) -> Result<Vec<u32>> {
+    /// The finished instructions, with every branch joined to its label.
+    pub fn finish(mut self) -> Result<Vec<u32>> {
+        self.join()?;
         Ok(self.words)
     }
 }
