@@ -250,3 +250,30 @@ fn a_pipeline_that_fails_is_reported_and_the_other_stays() {
     let Reply::CreateGraphicsPipelines(reply) = answer_to(driver, &steps[..at], &ask) else { panic!("another") };
     assert_eq!((reply.ret, reply.pipelines), (-2, vec![PIPELINE[0], 0]));
 }
+
+#[test]
+fn the_queries_of_peer_memory_and_of_an_image_modifier_reach_the_driver() {
+    let steps = bench(&guest_names(), 1);
+    let created = 1 + steps
+        .iter()
+        .position(|step| matches!(step.command, Command::CreateImage(_)))
+        .expect("an image");
+    let mut context = after(&steps[..created]);
+    let asks = [
+        Command::GetDeviceGroupPeerMemoryFeatures(Box::new(GetDeviceGroupPeerMemoryFeatures {
+            device: DEVICE,
+            ..Default::default()
+        })),
+        Command::GetImageDrmFormatModifierPropertiesEXT(Box::new(GetImageDrmFormatModifierPropertiesEXT {
+            device: DEVICE,
+            image: IMAGE,
+            ..Default::default()
+        })),
+    ];
+    for command in asks {
+        let name = command.name();
+        context.submit(&encode(&[Step { command, reply: true }])).expect(name);
+        let Some(Call::Command(seen)) = context.driver().calls.last() else { panic!("no call") };
+        assert_eq!(seen.name(), name);
+    }
+}

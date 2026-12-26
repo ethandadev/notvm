@@ -41,6 +41,7 @@ vkDestroyDevice
 vkDeviceWaitIdle
 vkGetDeviceQueue
 vkGetDeviceQueue2
+vkGetDeviceGroupPeerMemoryFeatures
 vkQueueSubmit
 vkQueueSubmit2
 vkQueueWaitIdle
@@ -97,6 +98,7 @@ vkGetBufferDeviceAddress
 vkCreateImage
 vkDestroyImage
 vkGetImageSubresourceLayout
+vkGetImageDrmFormatModifierPropertiesEXT
 vkCreateImageView
 vkDestroyImageView
 vkCreateShaderModule
