@@ -35,6 +35,12 @@ struct HelpMenuItems: View {
         Button("Collect Diagnostics…") { report(.collect) }
         Button("Show Logs Folder") { Support.showLogs() }
         Button("Copy Version Information") { Support.copyVersion() }
+        Button("Copy Machine Details") {
+            guard let machine = library.commandTarget else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(Support.machineDetails(machine), forType: .string)
+        }
+        .disabled(library.commandTarget == nil)
         Divider()
         Button("Report a Security Problem") { Support.open(Support.securityPolicy) }
     }
@@ -42,6 +48,23 @@ struct HelpMenuItems: View {
     private func report(_ mode: ReportRequest.Mode) {
         openWindow(id: "main")
         library.reporting = ReportRequest(mode: mode)
+    }
+}
+
+extension Support {
+    /// What a bug report needs of a machine, with no name and no path. Not translated, as others read it.
+    @MainActor static func machineDetails(_ machine: Machine,
+                                          info: [String: Any]? = Bundle.main.infoDictionary) -> String {
+        let lines = versionBlock(info: info).split(separator: "\n")
+        // The last line begins with the Mac's model, such as "Mac15,3".
+        let model = lines.last?.components(separatedBy: ", ").first ?? ""
+        return """
+            \(lines.first ?? "notvm")
+            Mac model: \(model)
+            System: \(machine.system.rawValue)
+            Cores: \(machine.cpus)
+            Memory: \(machine.memoryGB) GB
+            """
     }
 }
 
