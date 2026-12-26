@@ -63,6 +63,16 @@ enum CopyRoom {
         }
     }
 
+    /// The device `path` is on, links followed, or the one it will be on once it is made.
+    static func device(_ path: String) -> dev_t? {
+        var there = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        while there.pathComponents.count > 1, !FileManager.default.fileExists(atPath: there.path) {
+            there.deleteLastPathComponent()
+        }
+        var found = stat()
+        return stat(there.path, &found) == 0 ? found.st_dev : nil
+    }
+
     /// Why `needed` bytes do not fit on `volume`, or nil where they do or that cannot be told.
     static func refusal(needed: Int64, on volume: DiskVolume) -> String? {
         guard let free = volume.free, free < Downloads.adding(needed, spare) else { return nil }
@@ -74,11 +84,14 @@ enum CopyRoom {
 
 extension Library {
     /// Why the disks cannot be copied into `folder`, or nil where they can. On APFS a copy shares its room with what it
-    /// is a copy of, so nothing is asked there.
-    func whyNoRoomToCopy(_ disks: [String], into folder: URL) -> String? {
+    /// is a copy of, so nothing is asked for what is on that volume already. From another one it is written out whole.
+    func whyNoRoomToCopy(_ disks: [String], into folder: URL,
+                         device: (String) -> dev_t? = CopyRoom.device) -> String? {
         let volume = self.volume(of: folder)
-        guard !volume.sparse else { return nil }
+        let target = device(folder.path)
         let files = disks.flatMap { disk in CopyRoom.beside.map { disk + $0 } }
-        return CopyRoom.refusal(needed: CopyRoom.bytes(files, held: false), on: volume)
+            .filter { !volume.sparse || device($0) != target }
+        let needed = CopyRoom.bytes(files, held: false)
+        return needed == 0 ? nil : CopyRoom.refusal(needed: needed, on: volume)
     }
 }

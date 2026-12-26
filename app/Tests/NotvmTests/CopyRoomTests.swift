@@ -21,6 +21,8 @@ private func volume(sparse: Bool, free: Int64?) -> DiskVolume {
     try handle.close()
     keep.library.volumeHolding = { _ in volume(sparse: true, free: 0) }
     #expect(keep.library.whyNoRoomToCopy([disk], into: keep.folder) == nil)
+    // From another volume, APFS shares nothing and the copy is written out.
+    #expect(keep.library.whyNoRoomToCopy([disk], into: keep.folder) { $0 == keep.folder.path ? 1 : 2 } != nil)
     keep.library.volumeHolding = { _ in volume(sparse: false, free: 1 << 29) }
     #expect(keep.library.whyNoRoomToCopy([disk], into: keep.folder) != nil)
     // What an export writes is what the disk holds, which here is next to nothing.
