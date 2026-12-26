@@ -261,37 +261,6 @@ private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
     #expect(size(machine.disk) == 64 << 30)
 }
 
-/// The snapshot taken first is a whole second copy there, and is not to use up the room the grow needs.
-@MainActor @Test func aDiskIsNotSnapshottedWithoutRoomForTheGrowAfterIt() async throws {
-    let keep = try Keep("room-grow-snapshot")
-    let id = try #require(keep.library.create(name: "m", system: .linux, gigabytes: 16, installer: nil, model: nil))
-    let machine = try #require(keep.library.machines.first { $0.id == id })
-    let tool = try keep.file("snapshot", "#!/bin/sh\n[ \"$3\" = save ] && touch \"$0.saved\"\nexit 0\n")
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
-    keep.library.binaryOverride = tool
-    keep.library.lengthenDisk = { url, bytes, _ in try DiskVolume.lengthen(url, to: bytes, sparse: true) }
-    func snapshotTaken() -> Bool { FileManager.default.fileExists(atPath: tool.path + ".saved") }
-
-    // Room for the 16 GB more, and not for the 16 GB of the snapshot with them.
-    onStick(keep, free: 20)
-    await keep.library.growSafely(machine, toGigabytes: 32)
-    let said = try #require(keep.library.problem)
-    for part in ["32 GB", "Stick", "20 GB", "snapshot", "Settings"] { #expect(said.contains(part), "\(said)") }
-    #expect(!snapshotTaken() && size(machine.disk) == 16 << 30)
-
-    // A size that could never fit costs no snapshot either.
-    keep.library.problem = nil
-    await keep.library.growSafely(machine, toGigabytes: 512)
-    #expect(keep.library.problem?.contains("512 GB") == true)
-    #expect(!snapshotTaken())
-
-    onStick(keep, free: 32)
-    keep.library.problem = nil
-    await keep.library.growSafely(machine, toGigabytes: 32)
-    #expect(keep.library.problem == nil)
-    #expect(snapshotTaken() && size(machine.disk) == 32 << 30)
-}
-
 @MainActor @Test func anImportedDiskIsMadeLongerAwayFromTheMainThread() async throws {
     let keep = try Keep("room-import")
     onStick(keep)
@@ -365,4 +334,39 @@ private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
     #expect(Health.macFree(important: 0, plain: 30 << 30) == 30 << 30)
     #expect(Health.macFree(important: 40 << 30, plain: 30 << 30) == 40 << 30)
     #expect(Health.macFree(important: nil, plain: nil) == nil)
+}
+
+// In the suite of the app's own snapshots, which switches them off and on for the whole process: run beside it, this
+// could find them off.
+extension AutoSnapshotTests {
+    /// The snapshot taken first is a whole second copy there, and is not to use up the room the grow needs.
+    @MainActor @Test func aDiskIsNotSnapshottedWithoutRoomForTheGrowAfterIt() async throws {
+        let keep = try Keep("room-grow-snapshot")
+        let id = try #require(keep.library.create(name: "m", system: .linux, gigabytes: 16, installer: nil, model: nil))
+        let machine = try #require(keep.library.machines.first { $0.id == id })
+        let tool = try keep.file("snapshot", "#!/bin/sh\n[ \"$3\" = save ] && touch \"$0.saved\"\nexit 0\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        keep.library.binaryOverride = tool
+        keep.library.lengthenDisk = { url, bytes, _ in try DiskVolume.lengthen(url, to: bytes, sparse: true) }
+        func snapshotTaken() -> Bool { FileManager.default.fileExists(atPath: tool.path + ".saved") }
+
+        // Room for the 16 GB more, and not for the 16 GB of the snapshot with them.
+        onStick(keep, free: 20)
+        await keep.library.growSafely(machine, toGigabytes: 32)
+        let said = try #require(keep.library.problem)
+        for part in ["32 GB", "Stick", "20 GB", "snapshot", "Settings"] { #expect(said.contains(part), "\(said)") }
+        #expect(!snapshotTaken() && size(machine.disk) == 16 << 30)
+
+        // A size that could never fit costs no snapshot either.
+        keep.library.problem = nil
+        await keep.library.growSafely(machine, toGigabytes: 512)
+        #expect(keep.library.problem?.contains("512 GB") == true)
+        #expect(!snapshotTaken())
+
+        onStick(keep, free: 32)
+        keep.library.problem = nil
+        await keep.library.growSafely(machine, toGigabytes: 32)
+        #expect(keep.library.problem == nil)
+        #expect(snapshotTaken() && size(machine.disk) == 32 << 30)
+    }
 }
