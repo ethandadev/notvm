@@ -133,8 +133,6 @@ impl<P: Physical> Run<'_, P> {
 impl<P: Physical> Engine<P> for Blocks {
     fn run(&mut self, cpu: &mut Cpu, mem: &mut Mmu<P>, ports: &mut dyn Ports, signals: &Signals, budget: u64) -> Exit {
         let cache = &mut self.cache;
-        // Written since the last run, by the machine or by the delivery of an interrupt.
-        cache.forget_written(&mut mem.physical);
         let mut run = Run { cpu, mem, ports, signals, left: budget };
         while run.left != 0 {
             if run.signals.wanted(run.cpu) {
