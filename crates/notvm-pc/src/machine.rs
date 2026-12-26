@@ -136,12 +136,17 @@ impl Machine {
     /// holds anything back, it therefore comes out after every instruction: a guest that lowers CR8 gets
     /// what waited before the next one.
     fn go(&mut self, budget: u64) -> Exit {
-        let before = self.board().lapic.priority() >> 4;
+        let before = {
+            let mut board = self.board();
+            board.priority_written = false;
+            board.lapic.priority() >> 4
+        };
         self.cpu.sys.cr8 = before.into();
         let budget = if before == 0 { budget } else { 1 };
         let exit = self.engine.run(&mut self.cpu, &mut self.memory, &mut self.ports, &self.signals, budget);
         let mut board = self.ports.0.lock().unwrap();
-        if self.cpu.sys.cr8 != u64::from(before) {
+        // A write to the register ends the run, so it is newer than any change of CR8.
+        if !board.priority_written && self.cpu.sys.cr8 != u64::from(before) {
             board.lapic.set_priority((self.cpu.sys.cr8 as u8) << 4);
             board.settle();
         }

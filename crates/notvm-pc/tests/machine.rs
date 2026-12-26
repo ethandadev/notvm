@@ -82,6 +82,25 @@ fn a_write_to_cr8_shows_in_the_task_priority_at_once() {
 }
 
 #[test]
+fn the_last_write_of_the_task_priority_wins() {
+    const CR8: &[u8] = b"\xb8\x05\0\0\0\x44\x0f\x22\xc0"; // mov eax, 5; mov cr8, rax
+    for value in [0, 0x30, 0x90] {
+        let tpr = [b"\xc7\x01".as_slice(), &u32::to_le_bytes(value)].concat(); // mov dword [rcx], value
+        for (first, second, want) in [(CR8, &tpr[..], value), (&tpr[..], CR8, 0x50)] {
+            // mov ecx, 0xfee00080; the two writes; hlt
+            let code = [b"\xb9\x80\0\xe0\xfe", first, second, b"\xf4"].concat();
+            for slice in [1, 1000] {
+                let mut m = machine(&code);
+                while m.run(m.time() + slice) == Stopped::Time {
+                    assert!(m.time() < 100);
+                }
+                assert_eq!(m.board().lapic.priority(), want as u8, "{value:#x} {slice} {code:x?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_write_to_a_watched_page_is_told_once() {
     let mut m = machine(b"");
     let memory = &mut m.memory.physical;
