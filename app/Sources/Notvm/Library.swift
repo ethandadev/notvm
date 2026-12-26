@@ -698,7 +698,8 @@ final class Library {
         // What the launch record takes from the list, so that the comparison below cannot see it. None is set on a new
         // machine.
         guard machine.accent == nil, machine.glyph == nil, machine.sshUser?.isEmpty ?? true, machine.advanced.forward.isEmpty,
-              machine.autoSuspend == nil, machine.macSuspend == nil, machine.notifyWhenQuiet == nil else { return false }
+              machine.autoSuspend == nil, machine.macSuspend == nil, machine.notifyWhenQuiet == nil,
+              machine.fullScreen != true, machine.immersive != true, machine.immersion == nil else { return false }
         // Renamed, or its settings changed, since it was started.
         if let started = launchRecord(of: machine.id),
            started.name != machine.name || Self.hardwareDiffers(started, now: machine) { return false }

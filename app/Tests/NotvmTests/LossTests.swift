@@ -79,7 +79,7 @@ import Testing
 }
 
 @MainActor @Test(arguments: ["snapshots", "name", "disk", "settings", "colour", "symbol", "port", "user", "suspend",
-                              "mac rule", "quiet"]) func aTrialThatMayBeMoreIsKept(sign: String) throws {
+                              "mac rule", "quiet", "full screen", "immersive", "immersion"]) func aTrialThatMayBeMoreIsKept(sign: String) throws {
     let keep = try Keep("doubt")
     var machine = try trial(keep)
     try JSONEncoder().encode(machine).write(
@@ -96,6 +96,9 @@ import Testing
     case "suspend": machine.autoSuspend = .init()
     case "mac rule": machine.macSuspend = .init()
     case "quiet": machine.notifyWhenQuiet = 5
+    case "full screen": machine.fullScreen = true
+    case "immersive": machine.immersive = true
+    case "immersion": machine.immersion = .init()
     default: try Data("a system".utf8).write(to: URL(fileURLWithPath: machine.disk))
     }
     keep.library.update(machine)
