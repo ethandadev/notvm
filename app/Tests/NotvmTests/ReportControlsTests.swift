@@ -40,7 +40,7 @@ struct ReportControls {
         for (title, mode) in [("Report a Bug…", ReportRequest.Mode.bug), ("Collect Diagnostics…", .collect)] {
             library.reporting = nil
             try choose(title, of: HelpMenuItems(library: library))
-            try await Task.sleep(for: .milliseconds(50))
+            try await until("the report sheet") { library.reporting != nil }
             #expect(library.reporting?.mode == mode && library.reporting?.machine == nil, "\(title)")
         }
 
@@ -51,7 +51,7 @@ struct ReportControls {
                      AnyView(MachineMenu(machine: machine).environment(library))] {
             library.reporting = nil
             try choose(item, of: menu)
-            try await Task.sleep(for: .milliseconds(50))
+            try await until("the report sheet") { library.reporting != nil }
             #expect(library.reporting?.mode == .bug && library.reporting?.machine == machine.id)
         }
     }
@@ -108,7 +108,7 @@ struct ReportControls {
         window.contentView = host
         defer { window.contentView = NSView() }
         host.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(800))
+        try await until("the sheet's text to be there") { first(NSTextView.self, in: host) != nil }
         let editor = try #require(first(NSTextView.self, in: host))
 
         #expect(window.makeFirstResponder(editor))
@@ -120,11 +120,10 @@ struct ReportControls {
         #expect(!FileManager.default.fileExists(atPath: ran.path), "Return made the report")
 
         try pressReturn(in: window, with: .command)
-        for _ in 0..<100 where !FileManager.default.fileExists(atPath: ran.path) {
-            try await Task.sleep(for: .milliseconds(100))
+        // What was typed is what notvm was given. The file is there before all of it is.
+        try await until("notvm to be given what was typed") {
+            (try? String(contentsOf: ran, encoding: .utf8)) == "one\ntwo"
         }
-        // What was typed is what notvm was given.
-        try await Task.sleep(for: .milliseconds(200))
         #expect((try? String(contentsOf: ran, encoding: .utf8)) == "one\ntwo")
         #expect(!window.isVisible)
     }
@@ -166,7 +165,7 @@ struct ReportControls {
             defer { close(listener) }
             // Not for ever, if nothing is sent.
             var waiting = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-            guard poll(&waiting, 1, 5000) == 1 else { return nil }
+            guard poll(&waiting, 1, 60_000) == 1 else { return nil }
             let connection = accept(listener, nil, nil)
             defer { close(connection) }
             var bytes = [UInt8](repeating: 0, count: 256)
@@ -195,12 +194,12 @@ struct ReportControls {
             of: MachineView(machine: machine).environment(library).defaultAppStorage(store), height: 2000)
         defer { window.contentView = NSView() }
         let page = try #require(window.contentView)
-        try await Task.sleep(for: .milliseconds(1200))
 
         for request in ["log debug\n", "log normal\n"] {
             let fake = try machineListening(on: machine.disk)
             defer { unlink(fake.socket) }
-            #expect(press(switchAfter: "Debug log", in: page), "no switch for the debug log")
+            // The page is not there at once. The switch is pressed the first time it is found, and only then.
+            try await until("the switch for the debug log") { press(switchAfter: "Debug log", in: page) }
             #expect(await fake.line.value == request)
             try await Task.sleep(for: .milliseconds(300))
         }
