@@ -1356,6 +1356,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         accelerated: std::env::var_os("NOTVM_3D").is_some_and(|v| v == "1"),
         vulkan: std::env::var_os("NOTVM_VULKAN").is_some(),
         low_mb: (low >> 20) as u64,
+        second: args.second_disk.as_ref().map(Into::into),
     };
     if let Some(disk) = disk {
         suspend::remove_unfinished(disk);

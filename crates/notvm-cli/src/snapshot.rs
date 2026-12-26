@@ -548,6 +548,7 @@ mod tests {
             accelerated: false,
             vulkan: false,
             low_mb: 0,
+            second: None,
         }
     }
 
