@@ -614,6 +614,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "notvm-native"
+version = "1.1.0"
+dependencies = [
+ "libc",
+ "notvm-pc",
+ "notvm-x86",
+ "notvm-xlate",
+]
+
+[[package]]
 name = "notvm-net"
 version = "1.1.0"
 dependencies = [

@@ -1,0 +1,16 @@
+[package]
+name = "notvm-native"
+description = "The translated code of notvm's PCs run in a process of the Mac itself, for tests and measuring (not part of notvm)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+libc.workspace = true
+notvm-x86.workspace = true
+notvm-xlate.workspace = true
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
+notvm-pc.workspace = true
