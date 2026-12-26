@@ -1,9 +1,9 @@
-//! Reading other programs' disk images, qcow2, VMDK, VDI and VHD, to copy them into notvm's own (a raw file or `.ndisk`). Only
+//! Reading other programs' disk images, qcow2, VMDK, VDI, VHD and VHDX, to copy them into notvm's own (a raw file or `.ndisk`). Only
 //! ever read: a machine never runs on one.
 //!
 //! These files come from anywhere, so every size, offset and table is checked before it is used. Nothing they say may
 //! have another file of the Mac read, save the parts of a split VMDK and the images that others sit on (a qcow2
-//! backing file, the parent of a VMDK snapshot or of a differencing VHD), which have to be in the folder of the image that was chosen, or in a
+//! backing file, the parent of a VMDK snapshot or of a differencing VHD or VHDX), which have to be in the folder of the image that was chosen, or in a
 //! folder below it: a name that goes up with `..`, starts at the root, or is a link is turned down, as is a chain
 //! that comes back to an image it has read or is more than [`MAX_CHAIN`] images long. Encrypted images are turned down.
 use crate::image::{self, Image, Source, MAX_SIZE};
@@ -33,6 +33,7 @@ pub enum Format {
     Vmdk,
     Vdi,
     Vhd,
+    Vhdx,
 }
 
 impl Format {
@@ -43,6 +44,7 @@ impl Format {
             Format::Vmdk => "VMDK",
             Format::Vdi => "VDI",
             Format::Vhd => "VHD",
+            Format::Vhdx => "VHDX",
         }
     }
 }
@@ -74,6 +76,7 @@ pub fn looks_like(path: &Path) -> Option<Format> {
         _ if is_vdi(&head) => Some(Format::Vdi),
         // A fixed one has its mark only at its end, and is the disk itself before it.
         _ if head.starts_with(vhd::MAGIC) => Some(Format::Vhd),
+        _ if head.starts_with(vhdx::MAGIC) => Some(Format::Vhdx),
         _ => None,
     }
 }
@@ -91,7 +94,6 @@ pub fn refuse_packed(path: &Path) -> io::Result<()> {
     let mut head = Vec::new();
     file.take(HEAD as u64).read_to_end(&mut head)?;
     let import = "copy the disk out of it into one of notvm's with `notvm img import <image> <new disk.img>`";
-    let raw = "make a raw copy first with `qemu-img convert -O raw`";
     let (what, instead) = if head.starts_with(b"QFI\xfb") {
         ("a qcow2 image", import)
     } else if head.starts_with(b"KDMV") || head.starts_with(b"# Disk DescriptorFile") {
@@ -104,8 +106,8 @@ pub fn refuse_packed(path: &Path) -> io::Result<()> {
         ("an ESXi snapshot disk", import)
     } else if head.starts_with(vhd::MAGIC) {
         ("a VHD image", import)
-    } else if head.starts_with(b"vhdxfile") {
-        ("a VHDX image", raw)
+    } else if head.starts_with(vhdx::MAGIC) {
+        ("a VHDX image", import)
     } else {
         return Ok(());
     };
@@ -599,6 +601,7 @@ enum Expect {
     Qcow2,
     Vmdk,
     Vhd,
+    Vhdx,
 }
 
 const BACKING_FORMAT: u32 = 0xe279_2aca;
@@ -949,7 +952,7 @@ fn hex(id: &[u8]) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The disk a differencing VHD sits on: the first of the names it gives that there is a file for, which must have the
+/// The disk a differencing VHD or VHDX sits on: the first of the names it gives that there is a file for, which must have the
 /// id it was told to expect.
 fn named_parent(from: &Path, names: &[String], id: &str, expect: Expect, chain: &mut Chain) -> io::Result<Rc<Foreign>> {
     let mut refused = bad("the image keeps only its changes to another one, and does not say which");
@@ -1091,7 +1094,7 @@ enum Reader {
 pub struct Foreign {
     reader: Reader,
     size: u64,
-    /// What the images made on this one carry to know it by: a VMDK's content id, a VHD's id.
+    /// What the images made on this one carry to know it by: a VMDK's content id, a VHD's id, a VHDX's data id.
     cid: Option<String>,
 }
 
@@ -1118,6 +1121,7 @@ impl Foreign {
             let what = match expect {
                 Expect::Qcow2 => "a qcow2",
                 Expect::Vhd => "a VHD",
+                Expect::Vhdx => "a VHDX",
                 _ => "a VMDK",
             };
             bad(format!("{} is not {what} image, as the image that sits on it says", path.display()))
@@ -1166,8 +1170,20 @@ impl Foreign {
             }
             let size = map.size;
             (Reader::Mapped(Format::Vhd, Box::new(map)), size, Some(hex(&id)))
-        } else if head.starts_with(b"vhdxfile") {
-            return Err(unsupported("VHDX disks are not read; convert it first: qemu-img convert -O raw"));
+        } else if head.starts_with(vhdx::MAGIC) {
+            if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Vhdx) {
+                return Err(wrong());
+            }
+            let vhdx::Vhdx { mut map, id, parent } = vhdx::open(file)?;
+            if let Some(link) = parent {
+                let under = named_parent(path, &link.names, &link.id, Expect::Vhdx, chain)?;
+                if !matches!(&under.reader, Reader::Mapped(Format::Vhdx, m) if m.sector == map.sector) {
+                    return Err(bad("the image sits on a disk with sectors of another size"));
+                }
+                map.parent = Some(under);
+            }
+            let size = map.size;
+            (Reader::Mapped(Format::Vhdx, Box::new(map)), size, Some(id))
         } else if is_vdi(&head) {
             if !matches!(expect, Expect::Chosen | Expect::Anything) {
                 return Err(wrong());
@@ -1190,8 +1206,11 @@ impl Foreign {
             }
             (Reader::Raw(Image::Raw(file)), size, None)
         } else if expect == Expect::Chosen {
-            return Err(unsupported(format!("{} is not a qcow2, VMDK, VDI, VHD or raw disk image", path.display())));
-        } else if matches!(expect, Expect::Qcow2 | Expect::Vmdk | Expect::Vhd) {
+            return Err(unsupported(format!(
+                "{} is not a qcow2, VMDK, VDI, VHD, VHDX or raw disk image",
+                path.display()
+            )));
+        } else if matches!(expect, Expect::Qcow2 | Expect::Vmdk | Expect::Vhd | Expect::Vhdx) {
             return Err(wrong());
         } else {
             return Err(unsupported(format!(
@@ -1297,6 +1316,7 @@ mod mapped;
 mod tests;
 mod vdi;
 mod vhd;
+mod vhdx;
 mod zstd;
 
 #[cfg(test)]

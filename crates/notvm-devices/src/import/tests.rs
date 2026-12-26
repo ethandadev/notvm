@@ -486,7 +486,7 @@ fn takes_raw_disks_and_nothing_else() {
     let dir = Dir::new("raw");
     let raw = dir.file("a.raw", &pattern(8192));
     assert_eq!(copies(&dir, &raw), pattern(8192));
-    refused(&dir.file("a.zip", b"PK\x03\x04 and so on"), "not a qcow2, VMDK, VDI, VHD or raw");
+    refused(&dir.file("a.zip", b"PK\x03\x04 and so on"), "not a qcow2, VMDK, VDI, VHD, VHDX or raw");
     refused(&dir.file("a.img", b""), "size of a disk");
     refused(&dir.file("a.vhd", b"conectix"), "cut short");
     refused(&dir.file("a.vmdk", b"COWD\0\0\0\0"), "ESXi");
@@ -805,6 +805,183 @@ fn poke(path: &Path) {
     }
     let n = 512.min(image.size());
     let _ = image.read(&mut buf[..n as usize], image.size() - n);
+}
+
+const MB: usize = 1 << 20;
+
+/// Put a VHDX's checksums right again.
+fn seal_vhdx(bytes: &mut [u8]) {
+    for (at, len) in [(64 << 10, 4096), (128 << 10, 4096), (192 << 10, 64 << 10)] {
+        if let Some(part) = bytes.get_mut(at..at + len) {
+            let sum = vhdx::checksum(part).to_le_bytes();
+            part[4..8].copy_from_slice(&sum);
+        }
+    }
+}
+
+/// A VHDX of four blocks of 1 MiB, built byte by byte from Microsoft's specification (no program that writes VHDX was
+/// to be had): metadata at 1 MiB, the block map at 2 MiB, blocks from 3 MiB. `blocks` are the map's entries, `parent`
+/// the name and data id of what it sits on.
+fn vhdx_image(data_id: u8, blocks: [u64; 4], parent: Option<(&str, &str)>) -> Vec<u8> {
+    let mut v = vec![0; 6 * MB];
+    put(&mut v, 0, b"vhdxfile");
+    for (at, sequence) in [(64 << 10, 1u64), (128 << 10, 2)] {
+        put(&mut v, at, b"head");
+        put(&mut v, at + 8, &sequence.to_le_bytes());
+        put(&mut v, at + 32, &[data_id; 16]);
+        put(&mut v, at + 66, &1u16.to_le_bytes());
+    }
+    let table = 192 << 10;
+    put(&mut v, table, b"regi");
+    put(&mut v, table + 8, &2u32.to_le_bytes());
+    for (n, (id, at)) in [(vhdx::METADATA, MB), (vhdx::BAT, 2 * MB)].into_iter().enumerate() {
+        let entry = table + 16 + n * 32;
+        put(&mut v, entry, &id);
+        put(&mut v, entry + 16, &(at as u64).to_le_bytes());
+        put(&mut v, entry + 24, &(MB as u32).to_le_bytes());
+        put(&mut v, entry + 28, &1u32.to_le_bytes());
+    }
+    let mut parameters = (MB as u32).to_le_bytes().to_vec();
+    parameters.extend(u32::from(parent.is_some() as u8 * 2).to_le_bytes());
+    let mut items = vec![
+        (vhdx::FILE_PARAMETERS, parameters),
+        (vhdx::DISK_SIZE, (4 * MB as u64).to_le_bytes().to_vec()),
+        (vhdx::LOGICAL_SECTOR, 512u32.to_le_bytes().to_vec()),
+    ];
+    if let Some((name, id)) = parent {
+        let pairs = [("parent_linkage", format!("{{{id}}}")), ("relative_path", format!(".\\{name}"))];
+        let mut locator = vec![0; 20 + 12 * pairs.len()];
+        put(&mut locator, 18, &2u16.to_le_bytes());
+        for (n, (key, value)) in pairs.iter().enumerate() {
+            for (half, text) in [(0, *key), (1, value.as_str())] {
+                let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                let at = (locator.len() as u32).to_le_bytes();
+                put(&mut locator, 20 + n * 12 + half * 4, &at);
+                put(&mut locator, 20 + n * 12 + 8 + half * 2, &(wide.len() as u16).to_le_bytes());
+                locator.extend(wide);
+            }
+        }
+        items.push((vhdx::PARENT_LOCATOR, locator));
+    }
+    put(&mut v, MB, b"metadata");
+    put(&mut v, MB + 10, &(items.len() as u16).to_le_bytes());
+    let mut at = 64 << 10;
+    for (n, (id, item)) in items.iter().enumerate() {
+        let entry = MB + 32 + n * 32;
+        put(&mut v, entry, id);
+        put(&mut v, entry + 16, &(at as u32).to_le_bytes());
+        put(&mut v, entry + 20, &(item.len() as u32).to_le_bytes());
+        put(&mut v, entry + 24, &4u32.to_le_bytes());
+        put(&mut v, MB + at, item);
+        at += item.len();
+    }
+    for (n, entry) in blocks.iter().enumerate() {
+        put(&mut v, 2 * MB + n * 8, &entry.to_le_bytes());
+    }
+    seal_vhdx(&mut v);
+    v
+}
+
+/// A VHDX with blocks 0 and 2 written, and the disk it holds.
+fn vhdx_base() -> (Vec<u8>, Vec<u8>) {
+    let mut v = vhdx_image(0x11, [3 << 20 | 6, 2, 4 << 20 | 6, 0], None);
+    put(&mut v, 3 * MB, &pattern(MB));
+    put(&mut v, 4 * MB, &[0x42; MB]);
+    let mut disk = vec![0; 4 * MB];
+    disk[..MB].copy_from_slice(&pattern(MB));
+    disk[2 * MB..3 * MB].fill(0x42);
+    (v, disk)
+}
+
+const BASE_ID: &str = "11111111-1111-1111-1111-111111111111";
+
+/// A differencing VHDX over `base.vhdx`: of block 0, sectors 1 and 2 are its own; block 1 is all its own; block 2 is
+/// zeros; block 3 is the parent's. The bitmap is in the MiB at 3 MiB, entry 4096 of the map.
+fn vhdx_child(name: &str, id: &str) -> Vec<u8> {
+    let mut v = vhdx_image(0x22, [4 << 20 | 7, 5 << 20 | 6, 2, 0], Some((name, id)));
+    put(&mut v, 2 * MB + 4096 * 8, &(3u64 << 20 | 6).to_le_bytes());
+    put(&mut v, 3 * MB, &[0b0000_0110]);
+    put(&mut v, 4 * MB, &[0x5a; MB]);
+    put(&mut v, 5 * MB, &[0x6b; MB]);
+    v
+}
+
+#[test]
+fn reads_vhdx() {
+    let dir = Dir::new("vhdx");
+    let (base, disk) = vhdx_base();
+    let path = dir.file("base.vhdx", &base);
+    assert!(read_all(&path).unwrap() == disk);
+    assert!(copies(&dir, &path) == disk);
+    assert_eq!(looks_like(&path), Some(Format::Vhdx));
+
+    let child = dir.file("child.vhdx", &vhdx_child("base.vhdx", BASE_ID));
+    let mut over = disk;
+    over[512..1536].fill(0x5a);
+    over[MB..2 * MB].fill(0x6b);
+    over[2 * MB..3 * MB].fill(0);
+    assert!(read_all(&child).unwrap() == over);
+    assert!(copies(&dir, &child) == over);
+    refused(&dir.file("a.vhdx", &vhdx_child("base.vhdx", "0")), "ids differ");
+    refused(&dir.file("a.vhdx", &vhdx_child("..\\base.vhdx", BASE_ID)), "does not read because");
+}
+
+#[test]
+fn turns_down_vhdx_it_cannot_read() {
+    let dir = Dir::new("vhdx-bad");
+    let (good, _) = vhdx_base();
+    let check = |places: &[usize], bytes: &[u8], why: &str| {
+        let mut v = good.clone();
+        for &at in places {
+            put(&mut v, at, bytes);
+        }
+        seal_vhdx(&mut v);
+        refused(&dir.file("a.vhdx", &v), why);
+    };
+    check(&[(64 << 10) + 48, (128 << 10) + 48], &[1], "not closed cleanly");
+    check(&[64 << 10, 128 << 10], b"no", "headers are damaged");
+    check(&[192 << 10], b"no", "region tables are damaged");
+    check(&[2 * MB], &(99u64 << 20 | 6).to_le_bytes(), "cut short");
+    check(&[2 * MB], &(3u64 << 20 | 7).to_le_bytes(), "block map is damaged");
+    check(&[MB + (64 << 10)], &3000u32.to_le_bytes(), "layout");
+    // CRC-32C of 32 zero bytes, as RFC 3720 gives it.
+    assert_eq!(vhdx::checksum(&[0; 32]), 0x8a91_36aa);
+    // The older header does when the newer is damaged.
+    let mut v = good.clone();
+    v[(128 << 10) + 100] ^= 1;
+    assert!(Foreign::open(&dir.file("b.vhdx", &v)).is_ok());
+}
+
+/// Damage put into the structures of a VHDX in place (it is too large to write anew for every try), and taken out.
+#[test]
+fn a_damaged_vhdx_is_an_error_and_never_a_panic() {
+    use std::os::unix::fs::FileExt;
+    let dir = Dir::new("damage-vhdx");
+    dir.file("base.vhdx", &vhdx_base().0);
+    let good = vhdx_child("base.vhdx", BASE_ID);
+    let path = dir.file("a.vhdx", &good);
+    let places = [0, 64 << 10, 128 << 10, 192 << 10, MB, MB + (64 << 10), 2 * MB, 2 * MB + 4096 * 8];
+    for seed in crate::fuzz::seeds("vhdx importer", 600) {
+        let mut rng = Rng::new(seed);
+        let mut bytes = good[..3 * MB].to_vec();
+        for _ in 0..1 + rng.below(4) {
+            let at = places[rng.below(places.len() as u64) as usize] + rng.below(256) as usize;
+            let value = rng.value().to_le_bytes();
+            let n = 1 << rng.below(4);
+            bytes[at..at + n].copy_from_slice(&value[..n]);
+        }
+        if rng.below(4) != 0 {
+            seal_vhdx(&mut bytes);
+        }
+        let file = File::options().write(true).open(&path).unwrap();
+        file.write_all_at(&bytes, 0).unwrap();
+        // Now and then cut short as well.
+        if rng.below(16) == 0 {
+            file.set_len(rng.below(good.len() as u64)).unwrap();
+        }
+        poke(&path);
+        file.write_all_at(&good, 0).unwrap();
+    }
 }
 
 #[test]
