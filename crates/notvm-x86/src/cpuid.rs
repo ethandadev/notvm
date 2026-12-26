@@ -34,8 +34,8 @@ pub(crate) fn cpuid(cpu: &Cpu, leaf: u32, sub: u32) -> [u32; 4] {
         0 => [BASIC, u32::from_le_bytes(*b"Genu"), u32::from_le_bytes(*b"ntel"), u32::from_le_bytes(*b"ineI")],
         // Family 6; a CLFLUSH line of 64 bytes, one logical processor.
         1 => [0x0006_0100, 0x0001_0800, FEATURES_C, FEATURES_D | apic],
-        // SMEP and SMAP.
-        7 if sub == 0 => [0, bits(&[7, 20]), 0, 0],
+        // SMEP, INVPCID and SMAP.
+        7 if sub == 0 => [0, bits(&[7, 10, 20]), 0, 0],
         2..=7 => [0; 4],
         0x8000_0000 => [EXTENDED, 0, 0, 0],
         0x8000_0001 => {

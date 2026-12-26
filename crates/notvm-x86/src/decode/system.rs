@@ -34,6 +34,16 @@ pub(super) fn load_far(d: &mut Decoder, m: &ModRm, op: Op) {
     }
 }
 
+/// INVPCID, 66 0F 38 82: the type in a register, the descriptor in 16 bytes of memory.
+pub(super) fn invalidate_pcid(d: &mut Decoder, m: &ModRm) {
+    d.out.opsize = if d.mode == Mode::Long64 { 8 } else { 4 };
+    d.out.op = Op::Invalid;
+    if m.rm.is_memory() {
+        let (a, b) = (d.register(m.reg, d.out.opsize), d.rm(m, 16));
+        d.set(Op::Invpcid, a, b);
+    }
+}
+
 /// The system part of the 0F map.
 pub(super) fn two(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
     let none = Operand::None;

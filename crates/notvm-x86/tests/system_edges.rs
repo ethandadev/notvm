@@ -53,19 +53,20 @@ fn user() -> Cpu {
 #[test]
 fn privileged_instructions_fault_in_ring_three() {
     let gp = [
-        &[0x0f, 0x22, 0xc0][..], // mov cr0, rax
-        &[0x0f, 0x20, 0xd8],     // mov rax, cr3
-        &[0x0f, 0x21, 0xc0],     // mov rax, dr0
-        &[0x0f, 0x30],           // wrmsr
-        &[0x0f, 0x32],           // rdmsr
-        &[0x0f, 0x06],           // clts
-        &[0x0f, 0x09],           // wbinvd
-        &[0x0f, 0x01, 0x10],     // lgdt
-        &[0x0f, 0x01, 0x38],     // invlpg
-        &[0x0f, 0x01, 0xf8],     // swapgs
-        &[0x0f, 0x00, 0xd0],     // lldt ax
-        &[0x0f, 0x00, 0xd8],     // ltr ax
-        &[0x0f, 0x33],           // rdpmc
+        &[0x0f, 0x22, 0xc0][..],         // mov cr0, rax
+        &[0x0f, 0x20, 0xd8],             // mov rax, cr3
+        &[0x0f, 0x21, 0xc0],             // mov rax, dr0
+        &[0x0f, 0x30],                   // wrmsr
+        &[0x0f, 0x32],                   // rdmsr
+        &[0x0f, 0x06],                   // clts
+        &[0x0f, 0x09],                   // wbinvd
+        &[0x0f, 0x01, 0x10],             // lgdt
+        &[0x0f, 0x01, 0x38],             // invlpg
+        &[0x0f, 0x01, 0xf8],             // swapgs
+        &[0x0f, 0x00, 0xd0],             // lldt ax
+        &[0x0f, 0x00, 0xd8],             // ltr ax
+        &[0x0f, 0x33],                   // rdpmc
+        &[0x66, 0x0f, 0x38, 0x82, 0x01], // invpcid rax, [rcx]
     ];
     for code in gp {
         faults(user(), code, Fault::Gp(0));
@@ -210,6 +211,29 @@ fn a_tlb_hears_of_cr3_and_invlpg() {
     assert_eq!(step(&mut cpu, &mut mem, &mut NoPorts), Ok(()));
     assert_eq!(cpu.cr3, 0x3001);
     assert_eq!(mem.1, [Invalidate::Context { pcid: 0 }, Invalidate::Page { linear: 0x7123, pcid: 0 }]);
+}
+
+#[test]
+fn invpcid_reads_its_descriptor_and_says_what_to_forget() {
+    // invpcid rax, [rbx]
+    let (mut cpu, ram) = machine(Cpu::long64(), &[0x66, 0x0f, 0x38, 0x82, 0x03]);
+    let mut mem = Watched(ram, Vec::new());
+    mem.0.put(0x2000, &5u64.to_le_bytes());
+    mem.0.put(0x2008, &0x7123u64.to_le_bytes());
+    (cpu.gpr[RBX], cpu.cr4) = (0x2000, 1 << 17);
+    for kind in 0..4 {
+        (cpu.rip, cpu.gpr[RAX]) = (AT, kind);
+        assert_eq!(step(&mut cpu, &mut mem, &mut NoPorts), Ok(()), "{kind}");
+    }
+    (cpu.rip, cpu.gpr[RAX]) = (AT, 4);
+    assert_eq!(step(&mut cpu, &mut mem, &mut NoPorts), Err(Stop::Fault(Fault::Gp(0))));
+    let want = [
+        Invalidate::Address { linear: 0x7123, pcid: 5 },
+        Invalidate::Context { pcid: 5 },
+        Invalidate::All,
+        Invalidate::AllButGlobal,
+    ];
+    assert_eq!(mem.1, want);
 }
 
 #[test]

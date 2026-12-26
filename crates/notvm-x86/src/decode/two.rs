@@ -31,9 +31,12 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
         0x35 => d.out.op = Op::Sysexit,
         0x37 => d.out.op = Op::Other,
         0x38 => {
-            d.byte()?;
-            d.modrm()?;
+            let third = d.byte()?;
+            let m = d.modrm()?;
             d.out.op = Op::Simd;
+            if third == 0x82 && d.osize_prefix && d.out.rep.is_none() {
+                super::system::invalidate_pcid(d, &m);
+            }
         }
         0x3a => {
             d.byte()?;

@@ -8,7 +8,7 @@ use super::{Done, Step, Stop};
 use crate::cpuid::cpuid;
 use crate::flags::{self, mask, ZF};
 use crate::insn::{Op, Operand};
-use crate::mmu::{control_written, write_cr3, Invalidate};
+use crate::mmu::{control_written, invlpg, invpcid, write_cr3};
 use crate::state::{Access, Fault, Mode, Segment, CS, DS, ES, FS, GS, RAX, RCX, RDX, RSP, SS};
 use crate::sys::{attr, canonical, Table};
 
@@ -77,6 +77,7 @@ impl Step<'_> {
             Clts => Self::clear_task_switched,
             Invd | Wbinvd | Wbnoinvd => Self::privileged,
             Invlpg => Self::invalidate_page,
+            Invpcid => Self::invalidate_pcid,
             Swapgs => Self::swap_gs,
             Clac | Stac => Self::supervisor_access,
             Hint => return Some(Ok(())),
@@ -634,7 +635,18 @@ impl Step<'_> {
         self.privileged()?;
         let (seg, offset) = self.place()?;
         let at = self.linear(seg, offset);
-        self.mem.invalidate(Invalidate::Page { linear: at, pcid: 0 });
+        invlpg(self.cpu, self.mem, at)?;
+        Ok(())
+    }
+
+    fn invalidate_pcid(&mut self) -> Done {
+        self.privileged()?;
+        let kind = self.get(0)?;
+        let Operand::Mem { at, size } = self.insn.operands[1] else { return Err(Fault::Ud.into()) };
+        let start = self.address(at.seg, self.offset(&at), size)?;
+        let first = self.load(start, 8, Access::Read)?;
+        let linear = self.load(start.wrapping_add(8), 8, Access::Read)?;
+        invpcid(self.cpu, self.mem, kind, [first, linear])?;
         Ok(())
     }
 
