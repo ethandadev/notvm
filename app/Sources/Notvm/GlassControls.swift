@@ -345,7 +345,8 @@ private struct StandInButtonStyle: ButtonStyle {
     @Environment(\.colorSchemeContrast) private var contrast
 
     func makeBody(configuration: Configuration) -> some View {
-        let large = size == .large
+        let large = size == .large || size == .extraLarge
+        let extra = size == .extraLarge
         switch kind {
         case .plain, .link:
             configuration.label
@@ -355,8 +356,8 @@ private struct StandInButtonStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: large ? 15 : 13, weight: .medium))
                 .foregroundStyle(kind == .prominent ? .white : Ink.primary(scheme))
-                .padding(.horizontal, large ? 16 : 12)
-                .frame(height: large ? 32 : 26)
+                .padding(.horizontal, extra ? 18 : large ? 16 : 12)
+                .frame(height: extra ? 36 : large ? 32 : 26)
                 .background {
                     Capsule()
                         .fill(kind == .prominent ? AnyShapeStyle(Color.accentColor)
