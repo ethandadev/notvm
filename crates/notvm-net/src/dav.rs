@@ -428,6 +428,7 @@ impl Share {
                 let size = room.size_of(&place);
                 folder::remove(place.dir(), place.name(), 0)?;
                 room.removed(size);
+                drop(room);
                 reply(out, "204 No Content", &[], b"")
             }
             "COPY" | "MOVE" => {
@@ -476,6 +477,8 @@ impl Share {
                 if done.is_ok() && replaced {
                     room.removed(old);
                 }
+                // Not held while the answer goes out, which the guest may be slow to take.
+                drop(room);
                 match done {
                     Ok(()) => reply(out, if target.is_some() { "204 No Content" } else { "201 Created" }, &[], b""),
                     Err(_) => reply(out, "409 Conflict", &[], b""),
