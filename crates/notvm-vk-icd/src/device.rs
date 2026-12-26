@@ -373,6 +373,19 @@ fn requirements(of: notvm_vk::Requirements) -> vk::MemoryRequirements {
 
 // Buffers.
 
+/// The core's description of a buffer, or why there is none.
+///
+/// # Safety
+/// The chain of `info` is good.
+unsafe fn buffer_desc(info: &vk::BufferCreateInfo<'_>) -> VkResult<BufferDesc> {
+    // SAFETY: the caller's promise.
+    let external = unsafe { find::<vk::ExternalMemoryBufferCreateInfo<'_>>(info.p_next) };
+    if !info.flags.is_empty() || external.is_some_and(|external| !external.handle_types.is_empty()) {
+        return Err(REFUSED);
+    }
+    Ok(BufferDesc { size: info.size })
+}
+
 /// # Safety
 /// The pointers are as Vulkan says.
 pub unsafe extern "system" fn create_buffer(
@@ -386,11 +399,8 @@ pub unsafe extern "system" fn create_buffer(
         let (device, info, out) = unsafe { (device(handle_)?, info.as_ref().ok_or(BAD)?, out.as_mut().ok_or(BAD)?) };
         *out = vk::Buffer::null();
         // SAFETY: the caller's chain.
-        let external = unsafe { find::<vk::ExternalMemoryBufferCreateInfo<'_>>(info.p_next) };
-        if !info.flags.is_empty() || external.is_some_and(|external| !external.handle_types.is_empty()) {
-            return Err(REFUSED);
-        }
-        *out = handle(device.core.create_buffer(&BufferDesc { size: info.size }).map_err(code)?);
+        let desc = unsafe { buffer_desc(info) }?;
+        *out = handle(device.core.create_buffer(&desc).map_err(code)?);
         Ok(())
     })
 }
@@ -687,6 +697,72 @@ pub unsafe extern "system" fn get_image_sparse_memory_requirements(
 pub unsafe extern "system" fn get_image_sparse_memory_requirements2(
     _device: vk::Device,
     _info: *const vk::ImageSparseMemoryRequirementsInfo2<'_>,
+    count: *mut u32,
+    _out: *mut vk::SparseImageMemoryRequirements2<'_>,
+) {
+    quietly(|| {
+        // SAFETY: the caller's promise.
+        *unsafe { count.as_mut() }? = 0;
+        Some(())
+    });
+}
+
+// What an object would need, asked without making it. The core is asked by making one and taking it
+// away again. Zeros say that no such object can be made: these commands return nothing.
+
+/// # Safety
+/// The pointers are as Vulkan says.
+pub unsafe extern "system" fn get_device_buffer_memory_requirements(
+    handle: vk::Device,
+    info: *const vk::DeviceBufferMemoryRequirements<'_>,
+    out: *mut vk::MemoryRequirements2<'_>,
+) {
+    quietly(|| {
+        // SAFETY: the caller's promise.
+        let (device, info) = unsafe { (device(handle).ok()?, info.as_ref()?.p_create_info.as_ref()?) };
+        // SAFETY: the caller's promise.
+        let of = unsafe { buffer_desc(info) }.ok().and_then(|desc| {
+            let buffer = device.core.create_buffer(&desc).ok()?;
+            let of = device.core.buffer_requirements(buffer).ok();
+            device.core.destroy_buffer(buffer).ok()?;
+            of
+        });
+        // SAFETY: the caller's promise.
+        unsafe { requirements2(out, of.map(requirements).unwrap_or_default()) };
+        Some(())
+    });
+}
+
+/// # Safety
+/// The pointers are as Vulkan says.
+pub unsafe extern "system" fn get_device_image_memory_requirements(
+    handle: vk::Device,
+    info: *const vk::DeviceImageMemoryRequirements<'_>,
+    out: *mut vk::MemoryRequirements2<'_>,
+) {
+    quietly(|| {
+        // SAFETY: the caller's promise.
+        let (device, info) = unsafe { (device(handle).ok()?, info.as_ref()?.p_create_info.as_ref()?) };
+        // SAFETY: the caller's promise.
+        let of = unsafe { image_desc(info) }.ok().and_then(|desc| {
+            let image = device.core.create_image(&desc).ok()?;
+            let of = device.core.image_requirements(image).ok();
+            device.core.destroy_image(image).ok()?;
+            of
+        });
+        // SAFETY: the caller's promise.
+        unsafe { requirements2(out, of.map(requirements).unwrap_or_default()) };
+        Some(())
+    });
+}
+
+/// As [`get_image_sparse_memory_requirements`].
+///
+/// # Safety
+/// `count` is null or good for a write.
+pub unsafe extern "system" fn get_device_image_sparse_memory_requirements(
+    _device: vk::Device,
+    _info: *const vk::DeviceImageMemoryRequirements<'_>,
     count: *mut u32,
     _out: *mut vk::SparseImageMemoryRequirements2<'_>,
 ) {

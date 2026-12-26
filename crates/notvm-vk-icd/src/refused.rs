@@ -724,25 +724,3 @@ pub unsafe extern "system" fn cmd_set_primitive_restart_enable(commands: vk::Com
     // SAFETY: the caller's promise.
     unsafe { refuse(commands) };
 }
-
-pub extern "system" fn get_device_buffer_memory_requirements(
-    _: vk::Device,
-    _: *const vk::DeviceBufferMemoryRequirements<'_>,
-    _: *mut vk::MemoryRequirements2<'_>,
-) {
-}
-
-pub extern "system" fn get_device_image_memory_requirements(
-    _: vk::Device,
-    _: *const vk::DeviceImageMemoryRequirements<'_>,
-    _: *mut vk::MemoryRequirements2<'_>,
-) {
-}
-
-pub extern "system" fn get_device_image_sparse_memory_requirements(
-    _: vk::Device,
-    _: *const vk::DeviceImageMemoryRequirements<'_>,
-    _: *mut u32,
-    _: *mut vk::SparseImageMemoryRequirements2<'_>,
-) {
-}
