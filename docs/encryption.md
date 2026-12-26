@@ -133,6 +133,8 @@ Read this before relying on it.
   from the drive, and backups and snapshots taken earlier still hold them.
 - **Older copies put back.** Whoever can write to your files can put back an older `.nvram` or `.tpm` of the same
   disk, sealed as it was: that rolls the variables or the TPM back. A suspended machine notices, and does not resume.
+  Someone who also has a copy of the disk's header from before its files were sealed can put that back, and then
+  variables and a TPM state of their own choosing are accepted.
 - **While it runs**, the data key and the guest's memory are in notvm's memory. macOS may swap it (its swap is
   encrypted). A program running as you with debugging rights can read it.
 - **No authentication of the disk's data.** XTS does not notice changes. Someone who can write to the file can garble sectors, put
