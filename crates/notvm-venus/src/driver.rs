@@ -84,8 +84,9 @@ pub trait Driver {
     /// `vkAllocateMemory`. Buffers and command pools have functions of their own.
     fn create(&mut self, command: &Command) -> Result<u64, VkError>;
     /// Makes the pipelines or descriptor sets of a command: one handle for each the guest named,
-    /// 0 for one that could not be made.
-    fn create_many(&mut self, command: &Command) -> Result<Vec<u64>, VkError>;
+    /// 0 for one that could not be made, and the `VkResult` of the whole call. With `VK_SUCCESS`
+    /// no handle may be 0; with an error those that are not 0 still exist.
+    fn create_many(&mut self, command: &Command) -> (Vec<u64>, i32);
     /// Destroys an object that [`create`](Self::create) or [`create_many`](Self::create_many) made.
     /// Destroying an instance, a device or a descriptor pool takes all that is in it along: nothing
     /// of that is destroyed again, one by one.
@@ -133,6 +134,8 @@ pub struct Recorder {
     pub calls: Vec<Call>,
     /// The next `create_buffer` or `create` fails with this.
     pub fail_next: Option<VkError>,
+    /// The next `create_many` makes all but its last object and answers this.
+    pub fail_last_of_many: Option<VkError>,
     /// Fills replies; without it every command succeeds and says nothing.
     pub answer: Option<Answer>,
     last: u64,
@@ -217,16 +220,23 @@ impl Driver for Recorder {
         Ok(handle)
     }
 
-    fn create_many(&mut self, command: &Command) -> Result<Vec<u64>, VkError> {
+    fn create_many(&mut self, command: &Command) -> (Vec<u64>, i32) {
         let count = match command {
             Command::CreateGraphicsPipelines(c) => c.create_infos.len(),
             Command::CreateComputePipelines(c) => c.create_infos.len(),
             Command::AllocateDescriptorSets(c) => c.descriptor_sets.len(),
             _ => 0,
         };
-        let handles: Vec<u64> = (0..count).map(|_| self.handle()).collect();
+        let mut handles: Vec<u64> = (0..count).map(|_| self.handle()).collect();
+        let result = match (self.fail_last_of_many.take(), handles.last_mut()) {
+            (Some(error), Some(last)) => {
+                *last = 0;
+                error
+            }
+            _ => 0,
+        };
         self.note(Call::CreateMany(handles.clone(), Box::new(command.clone())));
-        Ok(handles)
+        (handles, result)
     }
 
     fn destroy(&mut self, kind: Kind, handle: u64) {
