@@ -369,7 +369,11 @@ final class Downloads {
     private func answer(_ request: URLRequest, sameHost: Bool = false) async throws -> (Data, URLResponse) {
         let host = request.url?.host() ?? "the server"
         guard let url = request.url, trusts(url) else { throw Failure.insecure(host) }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        // Not from the cache: Debian, Ubuntu and Archboot do not say how long a list may be kept, and a guess keeps an
+        // old one for days, beside a new listing or a new signature.
+        var fresh = request
+        fresh.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await URLSession.shared.data(for: fresh)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.refused(host) }
         // Nor after being sent somewhere else.
         guard let end = response.url, trusts(end) else { throw Failure.insecure(host) }

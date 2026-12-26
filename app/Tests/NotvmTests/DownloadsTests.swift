@@ -44,9 +44,9 @@ private func server(_ files: [String: Data]) async throws -> (NWListener, URL, O
     try await server { files }
 }
 
-/// The same, with files that can change while it runs.
+/// The same, with files that can change while it runs. `headers` are lines sent with every answer.
 private func server(
-    _ serving: @escaping @Sendable () -> [String: Data]
+    headers: String = "", _ serving: @escaping @Sendable () -> [String: Data]
 ) async throws -> (NWListener, URL, OSAllocatedUnfairLock<[String]>) {
     let listener = try NWListener(using: .tcp, on: .any)
     let asked = OSAllocatedUnfairLock(initialState: [String]())
@@ -58,7 +58,7 @@ private func server(
             asked.withLock { $0.append("\(words[0]) \(words[1])") }
             let body = serving()[String(words[1])]
             let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : "200 OK")\r\n"
-                + "Content-Length: \(body?.count ?? 0)\r\nConnection: close\r\n\r\n"
+                + "Content-Length: \(body?.count ?? 0)\r\nConnection: close\r\n\(headers)\r\n"
             let sent = words[0] == "HEAD" ? Data() : body ?? Data()
             connection.send(content: Data(head.utf8) + sent, isComplete: true, completion: .contentProcessed { _ in
                 connection.cancel()
@@ -711,6 +711,33 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     #expect(library.problem?.contains("Stick") == true)
     #expect(!asked.withLock { $0 }.contains("GET /iso/test-1.10.iso"))
     #expect(library.machines.isEmpty)
+}
+
+@Test @MainActor func aListThatHasChangedOnTheServerIsFetchedAgain() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let before = try distribution(checksum: String(repeating: "0", count: 64))
+    let served = OSAllocatedUnfairLock(initialState: before)
+    // As Debian and Ubuntu answer: when it was last changed, and nothing about how long it may be kept.
+    let (listener, folder, _) = try await server(headers: "Last-Modified: Sat, 01 Aug 2026 00:00:00 GMT\r\n") {
+        served.withLock { $0 }
+    }
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.downloads.trusts = { _ in true }
+    let test = installer(at: folder)
+    func offered() async throws -> Installer.Checksum? {
+        library.downloads.find(test, into: library)
+        try await settle(library.downloads)
+        guard case .offered(let offer) = library.downloads.states[test.id] else { return nil }
+        library.downloads.cancel(test)
+        return offer.checksum
+    }
+    #expect(try await offered() == .sha256(String(repeating: "0", count: 64)))
+    let after = try distribution()
+    served.withLock { $0 = after }
+    let sum = Installer.checksum(of: "test-1.10.iso", in: String(decoding: after["/iso/SHA256SUMS"]!, as: UTF8.self))
+    #expect(try await offered() == .sha256(try #require(sum)))
 }
 
 @Test @MainActor func aSignedListIsTakenOnlyWithTheRightSignature() async throws {
