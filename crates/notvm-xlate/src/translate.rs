@@ -28,6 +28,10 @@ pub enum Order {
 
 /// Translated code.
 ///
+/// A near CALL, JMP or RET whose target turns out not to be canonical is not done: see
+/// [`Context::refused`](crate::Context::refused). One with such a target in the instruction itself
+/// ends the block before it.
+///
 /// It is entered with a `BLR`, x28 pointing at a [`Context`](crate::Context), the guest's registers
 /// in x0 to x15, and returns with them there, the new RIP and RFLAGS in the context. It uses x16,
 /// x17, x19 to x27 and v16, keeps x30 and the stack pointer, and never touches x18.
@@ -132,6 +136,16 @@ mod tests {
         let insns = block(&bytes);
         let other = Block { start: 0, mode: Mode::Prot32, insns: &insns };
         assert_eq!(translate(&other, Order::Tso), Code::default());
+    }
+
+    #[test]
+    fn a_target_in_the_instruction_that_is_not_canonical_ends_the_block_before_it() {
+        // inc eax; then jmp, call or jz past the top of the lower half.
+        for branch in [&[0xebu8, 0x10][..], &[0xe8, 0x10, 0, 0, 0], &[0x74, 0x10]] {
+            let insns = block(&[&[0xff, 0xc0][..], branch].concat());
+            let high = Block { start: 0x7fff_ffff_fff0, mode: Mode::Long64, insns: &insns };
+            assert_eq!(translate(&high, Order::Tso).done, 1);
+        }
     }
 
     #[test]

@@ -517,7 +517,7 @@ impl Generator {
                     self.immediate(4);
                 }
             }
-            // To where R12 to R14 point: canonical addresses.
+            // To where R12 to R14 point: canonical addresses. Others are tried by `refused_targets`.
             3 => {
                 let n = self.r.below(3) as u8;
                 let call = self.r.one_in(2) && !self.left;

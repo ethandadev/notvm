@@ -53,6 +53,7 @@ pub(crate) fn block(
         adsize: 8,
         rip: block.start,
         next: block.start,
+        refusal: None,
     };
     e.asm.ldr(Width::X, SAVED, context(offset_of!(Context, flags))).map_err(|_| 0usize)?;
     let mut ended = false;
@@ -69,6 +70,7 @@ pub(crate) fn block(
     }
     let last = effects.len() - 1;
     e.leave_block(ended).map_err(|_| last)?;
+    e.refusal_tail().map_err(|_| last)?;
     let sites = core::mem::take(&mut e.sites);
     let words = e.asm.finish().map_err(|_| last)?;
     Ok((words, sites))
@@ -114,6 +116,15 @@ pub(crate) struct Emit {
     /// The instruction in hand, and the one after it.
     rip: u64,
     next: u64,
+    /// The way out of an instruction that will not be done, to be written after the block.
+    refusal: Option<Refusal>,
+}
+
+/// A branch already made, and what was so there.
+struct Refusal {
+    out: Label,
+    flags: FlagState,
+    rip: u64,
 }
 
 impl Emit {
@@ -166,8 +177,14 @@ impl Emit {
             self.asm.mov_imm(Size::X, NEXT, self.next)?;
         }
         self.save(Flags::ALL)?;
+        self.leave_with(ZR)
+    }
+
+    /// Put away the flags, the next RIP and `refused`, and return.
+    fn leave_with(&mut self, refused: impl RegZr) -> Result {
         self.asm.str(Width::X, SAVED, context(offset_of!(Context, flags)))?;
         self.asm.str(Width::X, NEXT, context(offset_of!(Context, rip)))?;
+        self.asm.str(Width::X, refused, context(offset_of!(Context, refused)))?;
         self.asm.ret(X30);
         Ok(())
     }

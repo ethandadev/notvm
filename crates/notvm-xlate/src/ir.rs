@@ -131,7 +131,7 @@ pub struct Site {
 }
 
 /// What translated code keeps outside registers. It gets a pointer to one in x28. It reads
-/// `flags`, `fs_base` and `gs_base` and writes `flags` and `rip`; `gpr` is for whoever enters and
+/// `flags`, `fs_base` and `gs_base` and writes `flags`, `rip` and `refused`; `gpr` is for whoever enters and
 /// leaves the code, which loads x0 to x15 from it and stores them back.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -141,4 +141,9 @@ pub struct Context {
     pub flags: u64,
     pub fs_base: u64,
     pub gs_base: u64,
+    /// Not zero when the code left before the last of its [`done`](crate::Code) instructions: a
+    /// CALL, JMP or RET that found its target not canonical. Nothing of that instruction is done:
+    /// registers, memory, the stack and the flags are as before it and `rip` names it, so that the
+    /// interpreter does it and raises the fault. It must not be entered in translated code again.
+    pub refused: u64,
 }

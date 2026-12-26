@@ -90,7 +90,10 @@ pub fn effect(insn: &Insn) -> Option<Effect> {
             if insn.opsize == 2 {
                 return None;
             }
-            return Some(Effect { reads, writes: none, faults: memory || matches!(insn.op, Call | Ret), ends: true });
+            // A target from a register or memory may not be canonical.
+            let far = !matches!(insn.operands[0], Operand::Rel(_));
+            let faults = memory || far || matches!(insn.op, Call | Ret);
+            return Some(Effect { reads, writes: none, faults, ends: true });
         }
         _ => return None,
     };

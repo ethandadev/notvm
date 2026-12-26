@@ -191,6 +191,9 @@ fn lockstep(
     if context.flags != reference.flags {
         wrong += &format!(" flags {:x} not {:x}", context.flags, reference.flags);
     }
+    if context.refused != 0 {
+        wrong += " refused";
+    }
     if context.rip != reference.rip {
         wrong += &format!(" rip {:x} not {:x}", context.rip, reference.rip);
     }
@@ -450,11 +453,53 @@ fn random_blocks(host: &mut Host, order: Order) {
     println!("  {}", kinds.join(", "));
 }
 
+/// CALL, JMP and RET to a target that is not canonical: the code leaves before them, with all as the
+/// interpreter has it where it raises #GP(0).
+fn refused_targets(host: &mut Host, order: Order) {
+    const FAR: u64 = 0x8000_0000_0000;
+    let ways: [&[u8]; 6] = [
+        &[0xff, 0xd0],       // call rax
+        &[0xff, 0xe0],       // jmp rax
+        &[0xc3],             // ret
+        &[0xc2, 0x10, 0x00], // ret 16
+        &[0xff, 0x13],       // call [rbx]
+        &[0xff, 0x23],       // jmp [rbx]
+    ];
+    for way in ways {
+        // add rcx, rdx first, so that flags and a register are there to be kept.
+        let code = [&[0x48, 0x01, 0xd1][..], way].concat();
+        let mut data = vec![0; REGION];
+        data[..8].copy_from_slice(&FAR.to_le_bytes());
+        data[0x800..0x808].copy_from_slice(&FAR.to_le_bytes());
+        let mut gpr = [0; 16];
+        (gpr[0], gpr[1], gpr[2], gpr[3], gpr[4]) = (FAR, u64::MAX, 1, DATA, DATA + 0x800);
+        let cpu = processor(&Start { gpr, flags: 0, fs: 0, gs: 0, data: data.clone() });
+        let insns = decode_from(&code, 0);
+        let translated = translate(&Block { start: CODE, mode: Mode::Long64, insns: &insns }, order);
+        assert_eq!(translated.done, 2, "{way:02x?}");
+        let mut reference = cpu.clone();
+        let mut mem = Flat { code: code.clone(), data: data.clone(), crossed: false };
+        step(&mut reference, &mut mem, &mut NoPorts).expect("the add");
+        let stop = step(&mut reference, &mut mem, &mut NoPorts);
+        assert!(format!("{stop:?}").contains("Gp(0)"), "{way:02x?}: {stop:?}");
+        host.data.copy_from_slice(&data);
+        let mut e = Entry::default();
+        e.context.gpr = cpu.gpr;
+        e.context.flags = cpu.flags;
+        host.run(&translated.words, &mut e);
+        assert_eq!(e.context.refused, 1, "{way:02x?}");
+        assert_eq!(e.context.rip, CODE + 3, "{way:02x?}");
+        assert_eq!((e.context.gpr, e.context.flags), (reference.gpr, reference.flags), "{way:02x?}");
+        assert_eq!(host.data, &mem.data[..], "{way:02x?}");
+    }
+}
+
 #[test]
 fn lockstep_with_the_interpreter() {
     // One test, since the data must be at one fixed address.
     let mut host = Host::new();
     for order in [Order::Tso, Order::Acquire] {
+        refused_targets(&mut host, order);
         recorded(&mut host, order);
         random_blocks(&mut host, order);
     }
