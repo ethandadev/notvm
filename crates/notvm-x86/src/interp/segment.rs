@@ -364,6 +364,10 @@ impl Core<'_> {
     pub fn drop_privileged_segments(&mut self) {
         let cpl = self.cpu.cpl();
         for n in [ES, DS, FS, GS] {
+            // FS and GS keep the base WRMSR or SWAPGS gave them under a null selector.
+            if n >= FS && self.cpu.seg[n].selector & 0xfffc == 0 {
+                continue;
+            }
             let rights = self.cpu.seg[n].attr;
             let conforming = rights & (attr::S | 0xc) == attr::S | 0xc;
             if !conforming && ((rights >> attr::DPL_SHIFT) as u8 & 3) < cpl {

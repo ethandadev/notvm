@@ -5,8 +5,8 @@ mod common;
 
 use common::Ram;
 use notvm_x86::flags::{IF, ZF};
-use notvm_x86::state::{CS, DS, RAX, RBX, RCX, RDX, SS};
-use notvm_x86::{deliver, step, Access, Cpu, Event, Fault, Invalidate, Memory, Ports, Stop};
+use notvm_x86::state::{CS, DS, FS, GS, RAX, RBX, RCX, RDX, SS};
+use notvm_x86::{deliver, step, Access, Cpu, Event, Fault, Invalidate, Memory, Ports, Segment, Stop};
 
 struct NoPorts;
 
@@ -352,6 +352,24 @@ fn a_far_call_stays_inside_the_stack_segment() {
     let mut cpu = Cpu::real16();
     cpu.seg[SS].limit = 0xfff;
     faults(cpu, &[0x9a, 0, 0, 0, 0], Fault::Ss(0));
+}
+
+#[test]
+fn a_return_to_ring_three_keeps_the_base_under_a_null_fs() {
+    let (mut cpu, mut ram) = machine(Cpu::long64(), &[0x48, 0xcf]);
+    for (n, d) in [(1, 0x00af_fa00_0000_ffffu64), (2, 0x00cf_f200_0000_ffff)] {
+        ram.put(0x2000 + 8 * n, &d.to_le_bytes());
+    }
+    cpu.sys.gdtr.base = 0x2000;
+    cpu.sys.gdtr.limit = 23;
+    for (n, v) in [0x1100u64, 0x0b, 2, 0x7000, 0x13].iter().enumerate() {
+        ram.put(0x8000 + 8 * n, &v.to_le_bytes());
+    }
+    for n in [FS, GS] {
+        cpu.seg[n] = Segment { base: 0x5000, attr: 1 << 16, ..Segment::default() };
+    }
+    assert_eq!(step(&mut cpu, &mut ram, &mut NoPorts), Ok(()));
+    assert_eq!((cpu.cpl(), cpu.seg[FS].base, cpu.seg[GS].base), (3, 0x5000, 0x5000));
 }
 
 /// Random system instructions and events on random tables: an answer, and never a panic.
