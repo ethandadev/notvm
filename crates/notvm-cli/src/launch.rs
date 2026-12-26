@@ -355,6 +355,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let battery = notvm_devices::battery::Battery::of_host(args.cpus as u32);
     if args.fan_noise {
         let fan = battery.fan();
+        // For `ctl mute`, which has this to silence even with --no-audio.
+        notvm_core::sound::fan_present();
         // At rest as far as the ear goes, while the machine is muted.
         notvm_display::fan_noise::play(move || if notvm_core::sound::muted() { 0 } else { fan() });
     }

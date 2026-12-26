@@ -452,7 +452,7 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
         };
         return writeln!(out, "helper {state}");
     }
-    if let Some(reply) = sound(line, notvm_core::sound::has_card()) {
+    if let Some(reply) = sound(line, notvm_core::sound::can_mute()) {
         return writeln!(out, "{reply}");
     }
     if line == "address" {
@@ -923,6 +923,9 @@ mod tests {
         assert!(ask(&socket, "status").unwrap().starts_with(&format!("running {} ", std::process::id())));
         assert_eq!(ask(&socket, "ports").unwrap(), "ports 2222:22 8080:80");
         assert_eq!(ask(&socket, "helper").unwrap(), "helper quiet");
+        // No sound card here, but the fan of --fan-noise is heard. Only asked: the flag is another test's to set.
+        notvm_core::sound::fan_present();
+        assert!(ask(&socket, "mute").unwrap().starts_with("muted "));
         assert_eq!(ask(&socket, "shutdown").unwrap(), "ok");
         assert_eq!(ask(&socket, "resize 800x600").unwrap(), "ok");
         assert!(ask(&socket, "resize 801x600").unwrap().contains("cannot"));
