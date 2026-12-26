@@ -434,6 +434,12 @@ impl Emit {
             Operand::Mem { at, .. } if insn.lock => {
                 self.linear(&at, self.adsize, None)?;
                 self.asm.mov(Size::X, T1, accumulator);
+                // A compare that fails stores nothing, so CASAL's release half orders nothing: an
+                // earlier plain STR could pass its load. LOCK CMPXCHG is a full barrier on x86
+                // whether it succeeds or not. (STLR, the other order's store, is ordered by itself.)
+                if self.order == crate::Order::Tso {
+                    self.full_barrier();
+                }
                 self.may_fault();
                 self.asm.cas(width(bytes), crate::arm64::asm::Order::Al, T1, new, ADDR);
                 self.full_barrier();

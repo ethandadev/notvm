@@ -175,6 +175,13 @@ mod tests {
             assert!(add.contains(&DMB_ISH));
             assert!(add.iter().any(|w| w & 0xffe0_fc00 == 0xf8e0_0000));
         }
+        // LOCK CMPXCHG, which may store nothing, has one before it too where stores are plain.
+        for (order, before) in [(Order::Tso, true), (Order::Acquire, false)] {
+            let cas = words(&[0xf0, 0x48, 0x0f, 0xb1, 0x11], order);
+            let at = cas.iter().position(|w| w & 0xffe0_fc00 == 0xc8e0_fc00).unwrap();
+            assert_eq!(cas[..at].contains(&DMB_ISH), before);
+            assert!(cas[at..].contains(&DMB_ISH));
+        }
     }
 
     #[test]
