@@ -206,6 +206,23 @@ fn write_headers(file: &File, header: &[u8; HEADER]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// A change of the header that was cut off between its two copies leaves the one before at 4096, and with a new
+/// password the old one still opens it. Once `password` has opened the first copy, write that over the second if they
+/// differ. `file` is open for writing and held by nobody else.
+pub fn repair_second_header(file: &File, password: &[u8]) -> io::Result<()> {
+    let [first, second] = headers(file)?;
+    if first == second {
+        return Ok(());
+    }
+    let Ok(header) = Header::parse(&first) else { return Ok(()) };
+    let keys = derive(password, &header.salt, header.rounds)?;
+    if !crypto::same(&crypto::hmac_sha256(&keys[32..], &first[..SIGNED]), &first[SIGNED..]) {
+        return Ok(());
+    }
+    file.write_all_at(&first, SECOND_HEADER)?;
+    file.sync_all()
+}
+
 /// A header as 1.0 wrote it.
 #[cfg(test)]
 pub(crate) fn clear_flags(file: &File, password: &[u8], rounds: u32) {
@@ -747,6 +764,27 @@ pub(crate) mod tests {
         disk.read(&mut got, 100).unwrap();
         assert_eq!(&got, b"kept");
         disk.write(b"far", bigger - 3).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_password_change_cut_off_between_the_copies_is_finished_by_the_new_password() {
+        let dir = directory("cut-passwd");
+        let path = dir.join("a.nenc");
+        create(&path, 4 * CLUSTER, PASSWORD, ROUNDS).unwrap();
+        let old = headers(&file(&path)).unwrap()[1];
+        change_password(&file(&path), PASSWORD, b"another password", ROUNDS).unwrap();
+        file(&path).write_all_at(&old, SECOND_HEADER).unwrap();
+        // The old password changes nothing: it must not undo the new one.
+        let cut = std::fs::read(&path).unwrap();
+        repair_second_header(&file(&path), PASSWORD).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), cut);
+        assert!(unlock(&file(&path), PASSWORD).is_ok());
+        repair_second_header(&file(&path), b"another password").unwrap();
+        assert!(unlock(&file(&path), PASSWORD).is_err());
+        assert!(unlock(&file(&path), b"another password").is_ok());
+        let both = headers(&file(&path)).unwrap();
+        assert_eq!(both[0], both[1]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

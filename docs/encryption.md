@@ -130,7 +130,8 @@ million) is refused with an error that says so, before any work is done.
 ## Changing the password
 
 The data key stays; it is wrapped again with a new salt, and both headers are rewritten, one after the other. If the
-power goes between the two, the disk opens with either password until `passwd` is run again.
+power goes between the two, the disk opens with either password until a machine is next started on it with the new one,
+which writes the first copy over the second (or until `passwd` is run again).
 
 Whoever kept a copy of the old file (a backup, a snapshot, `notvm snapshot`) can open **that copy** with the old
 password, and, having the data key from it, could read later versions of this disk too. After a password has leaked,

@@ -112,6 +112,9 @@ fn unlock(disk: Option<&Path>, file: Option<&File>, sealing: &Sealing, keep: boo
         encrypted::size_of(file).map_err(about(disk))?;
         let password = sealing.password.existing()?;
         let key = encrypted::unlock(file, &password).map_err(about(disk))?;
+        if keep {
+            encrypted::repair_second_header(file, &password).map_err(about(disk))?;
+        }
         let (nvram, tpm) = (sealing.nvram, sealing.tpm);
         if keep && sealed::prepare(file, &key, &password, nvram, sealing.flash_size, tpm, encrypted::rounds)? {
             // Read again: the header says more than it did.
@@ -123,7 +126,12 @@ fn unlock(disk: Option<&Path>, file: Option<&File>, sealing: &Sealing, keep: boo
     if let Some(second) = sealing.second {
         let file = File::open(second).map_err(about(second))?;
         encrypted::size_of(&file).map_err(about(second))?;
-        keys.extend_from_slice(&encrypted::unlock(&file, &sealing.password.existing_second()?).map_err(about(second))?);
+        let password = sealing.password.existing_second()?;
+        keys.extend_from_slice(&encrypted::unlock(&file, &password).map_err(about(second))?);
+        // If it can be written and nobody holds it; if not, it opens as it did and is repaired another time.
+        if let Some(file) = crate::snapshot::open_locked(second).ok().filter(|_| keep) {
+            let _ = encrypted::repair_second_header(&file, &password);
+        }
     }
     Ok(Secret::new(keys))
 }
