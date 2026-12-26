@@ -38,6 +38,17 @@ private final class Rig {
 }
 
 @MainActor @Suite(.serialized) struct ShutDownTests {
+    @Test func shutDownAllLeavesAMachineBeingSavedAlone() throws {
+        let rig = try Rig("Saved")
+        let other = try rig.keep.add(Machine(name: "Other", system: .linux, disk: try rig.keep.file("b.img").path))
+        var pressed: [UUID] = []
+        rig.library.powerButton = { pressed.append($1) }
+        rig.library.pose(rig.machine.id, .init(running: true, suspending: true))
+        rig.library.pose(other.id, .init(running: true))
+        rig.library.shutDownAll()
+        #expect(pressed == [other.id])
+    }
+
     @Test func oneThatIgnoresItIsSaidOnceAndNotStoppedByItself() throws {
         let rig = try Rig("Stubborn")
         rig.library.shutDown(rig.machine.id)
