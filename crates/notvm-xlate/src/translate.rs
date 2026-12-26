@@ -185,8 +185,8 @@ mod tests {
 
     #[test]
     fn what_is_not_translated_ends_the_block() {
-        // mov eax, 1; div ecx; inc eax
-        let bytes = [0xb8, 1, 0, 0, 0, 0xf7, 0xf1, 0xff, 0xc0];
+        // mov eax, 1; cpuid; inc eax
+        let bytes = [0xb8, 1, 0, 0, 0, 0x0f, 0xa2, 0xff, 0xc0];
         assert_eq!(code(&bytes, Order::Tso).done, 1);
         assert_eq!(code(&bytes[5..], Order::Tso), Code::default());
         // Nothing but 64-bit code yet.

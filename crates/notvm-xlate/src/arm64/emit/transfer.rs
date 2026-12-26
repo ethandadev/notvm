@@ -1,14 +1,15 @@
 //! Moves, extensions, exchanges, the accumulator's and flags' own instructions, and the stack.
 
-use notvm_x86::{Insn, MemRef, Op, Operand};
+use notvm_x86::{Access, Insn, MemRef, Op, Operand};
 
 use super::{mask, size, Emit};
 use crate::arm64::asm::*;
 use crate::arm64::regs::*;
 use crate::ir::{Flags, Place};
 
-/// SS, for the accesses the stack instructions make.
+/// SS, for the accesses the stack instructions make, and DS.
 const SS: u8 = 2;
+const DS: u8 = 3;
 
 fn stack(disp: i64) -> MemRef {
     MemRef { seg: SS, base: Some(4), index: None, scale: 1, disp, rip: false }
@@ -245,5 +246,134 @@ impl Emit {
         self.on_stack(|e| e.load(T1, &MemRef { base: Some(5), ..stack(0) }, bytes))?;
         self.asm.add_imm(Size::X, rsp, rbp, bytes.into())?;
         self.write_register(Operand::Reg { n: 5, size: bytes }, bytes, T1)
+    }
+
+    /// PUSHF: VM and RF read as zero.
+    pub(super) fn push_flags(&mut self, insn: &Insn) -> Result {
+        self.save(Flags::ALL)?;
+        self.asm.mov(Size::X, T1, SAVED);
+        self.asm.field(Field::Bfi, Size::X, T1, ZR, 16, 2)?;
+        self.push_register(T1, insn.opsize)
+    }
+
+    /// XLAT: AL from the table at rBX.
+    pub(super) fn translate_byte(&mut self, insn: &Insn) -> Result {
+        let table = MemRef { seg: insn.seg.unwrap_or(DS), base: Some(3), ..stack(0) };
+        self.asm.field(Field::Ubfx, Size::X, T1, GUEST[0], 0, 8)?;
+        self.linear(&table, insn.adsize, Some((T1, 0)))?;
+        self.load_at(T1, Addr::off(ADDR, 0), 1)?;
+        self.asm.field(Field::Bfi, Size::X, GUEST[0], T1, 0, 8)
+    }
+
+    /// ENTER with no nesting.
+    pub(super) fn enter(&mut self, insn: &Insn) -> Result {
+        let Operand::Imm(frame) = insn.operands[0] else { return Err(Error::Form) };
+        let (rsp, rbp) = (GUEST[4], GUEST[5]);
+        self.push_register(rbp, 8)?;
+        self.asm.add_imm(Size::X, rbp, rsp, 0)?;
+        self.asm.mov_imm(Size::X, T1, frame & 0xffff)?;
+        self.asm.add_sub(AddSub::Sub, Size::X, rsp, rsp, T1, Shift::Lsl, 0)
+    }
+
+    /// LOOP and JCXZ end a block. NZCV stays, and rCX is counted by the address size.
+    pub(super) fn count_down(&mut self, insn: &Insn) -> Result {
+        let Operand::Rel(by) = insn.operands[0] else { return Err(Error::Form) };
+        let to = self.next.wrapping_add(by as u64);
+        // Left to the interpreter, which faults if it goes there.
+        if (to as i64) << 16 >> 16 != to as i64 {
+            return Err(Error::Form);
+        }
+        if matches!(insn.op, Op::Loope | Op::Loopne) {
+            self.save(Flags::ZF)?;
+        }
+        let (rcx, counted) = (GUEST[1], size(insn.adsize));
+        self.asm.mov_imm(Size::X, NEXT, self.next)?;
+        let out = self.asm.label();
+        if insn.op == Op::Jcxz {
+            self.asm.cbnz(counted, rcx, out)?;
+        } else {
+            self.asm.sub_imm(counted, rcx, rcx, 1)?;
+            self.asm.cbz(counted, rcx, out)?;
+            match insn.op {
+                Op::Loope => self.asm.tbz(SAVED, Flags::ZF.bit(), out)?,
+                Op::Loopne => self.asm.tbnz(SAVED, Flags::ZF.bit(), out)?,
+                _ => {}
+            }
+        }
+        self.asm.mov_imm(Size::X, NEXT, to)?;
+        self.asm.bind(out)
+    }
+
+    /// CMPXCHG8B, and CMPXCHG16B with REX.W: only ZF changes.
+    pub(super) fn compare_exchange_pair(&mut self, insn: &Insn) -> Result {
+        let Operand::Mem { at, .. } = insn.operands[0] else { return Err(Error::Form) };
+        let (rax, rcx, rdx, rbx) = (GUEST[0], GUEST[1], GUEST[2], GUEST[3]);
+        // As LOCK CMPXCHG: where stores are plain, one may not pass a compare that fails.
+        let fence = self.order == crate::Order::Tso && insn.lock;
+        if insn.opsize == 8 {
+            self.linear(&at, self.adsize, None)?;
+            self.asm.and_imm(Size::X, T1, ADDR, 15)?;
+            self.refuse_unless_zero(T1)?;
+            // CASP's registers: T1 and T2 for what is compared, T3 and FLAG for what is stored.
+            self.asm.mov(Size::X, T1, rax);
+            self.asm.mov(Size::X, T2, rdx);
+            self.asm.mov(Size::X, T3, rbx);
+            self.asm.mov(Size::X, FLAG, rcx);
+            if fence {
+                self.full_barrier();
+            }
+            self.may_fault(16, Access::ReadForWrite);
+            self.asm.casp(Size::X, crate::arm64::asm::Order::Al, T1, T3, ADDR)?;
+            self.full_barrier();
+            self.asm.logic(Logic::Eor, Size::X, T3, T1, rax, Shift::Lsl, 0)?;
+            self.asm.logic(Logic::Eor, Size::X, FLAG, T2, rdx, Shift::Lsl, 0)?;
+            self.asm.logic(Logic::Orr, Size::X, T3, T3, FLAG, Shift::Lsl, 0)?;
+            self.zero_flag_of(T3)?;
+            // Where they are equal, nothing changes.
+            self.asm.mov(Size::X, rax, T1);
+            self.asm.mov(Size::X, rdx, T2);
+            return Ok(());
+        }
+        // EDX:EAX in T2, ECX:EBX in T4.
+        self.asm.mov(Size::W, T2, rax);
+        self.asm.field(Field::Bfi, Size::X, T2, rdx, 32, 32)?;
+        self.asm.mov(Size::W, T4, rbx);
+        self.asm.field(Field::Bfi, Size::X, T4, rcx, 32, 32)?;
+        if insn.lock {
+            self.linear(&at, self.adsize, None)?;
+            self.asm.mov(Size::X, T1, T2);
+            if fence {
+                self.full_barrier();
+            }
+            self.may_fault(8, Access::ReadForWrite);
+            self.asm.cas(Width::X, crate::arm64::asm::Order::Al, T1, T4, ADDR);
+            self.full_barrier();
+            self.asm.logic(Logic::Eor, Size::X, T3, T1, T2, Shift::Lsl, 0)?;
+        } else {
+            let modifies = core::mem::replace(&mut self.modifies, true);
+            let loaded = self.load(T1, &at, 8);
+            self.modifies = modifies;
+            loaded?;
+            self.asm.logic(Logic::Eor, Size::X, T3, T1, T2, Shift::Lsl, 0)?;
+            // Memory is written either way, what was there if they differ.
+            self.free_nzcv(Flags::ALL)?;
+            self.asm.subs_imm(Size::X, ZR, T3, 0)?;
+            self.asm.select(Select::Csel, Size::X, T4, T4, T1, Cond::Eq);
+            self.store(T4, &at, 8)?;
+        }
+        self.zero_flag_of(T3)?;
+        self.asm.mov(Size::W, T4, T1);
+        self.asm.select(Select::Csel, Size::X, rax, rax, T4, Cond::Eq);
+        self.asm.shift_imm(ShiftImm::Lsr, Size::X, T4, T1, 32)?;
+        self.asm.select(Select::Csel, Size::X, rdx, rdx, T4, Cond::Eq);
+        Ok(())
+    }
+
+    /// ZF, in Z, says whether `value` is zero; the other flags are saved.
+    fn zero_flag_of(&mut self, value: Reg) -> Result {
+        self.free_nzcv(self.after - Flags::ZF)?;
+        self.asm.subs_imm(Size::X, ZR, value, 0)?;
+        self.set_place(Flags::ZF, Place::Nzcv);
+        Ok(())
     }
 }
