@@ -2353,12 +2353,34 @@ final class Library {
     func growSafely(_ machine: Machine, toGigabytes size: Int) async {
         guard !running.contains(machine.id), activity[machine.id] == nil else { return }
         if AutoSnapshots.beforeRisk, machine.hasControls {
+            // Said before the snapshot, which where it is a whole second copy could use up the room the grow needs.
+            if let why = whyNotGrownAfterSnapshot(machine, toGigabytes: size) {
+                problem = why
+                return
+            }
             activity[machine.id] = String(localized: "Taking a snapshot first…")
             let taken = await autoSnapshot(machine, .grow)
             activity[machine.id] = nil
             guard taken else { return }
         }
         await grow(machine, toGigabytes: size)?.value
+    }
+
+    /// Why there is no room for a snapshot of a raw disk and the grow after it, or nil where there is.
+    private func whyNotGrownAfterSnapshot(_ machine: Machine, toGigabytes size: Int) -> String? {
+        let disk = URL(fileURLWithPath: machine.disk)
+        var found = stat()
+        guard disk.pathExtension != "ndisk", stat(machine.disk, &found) == 0 else { return nil }
+        let (held, asked) = (Int64(found.st_size), Int64(clamping: size) << 30)
+        guard asked > held else { return nil }
+        let volume = volumeHolding(disk.deletingLastPathComponent())
+        if let why = volume.refusal(size, needing: asked - held) { return why }
+        guard !volume.sparse, let free = volume.free, asked > free else { return nil }
+        let has = max(0, free >> 30)
+        return String(localized: """
+            A \(size) GB disk does not fit on “\(volume.name)”, which has \(has) GB free, after the snapshot that is taken \
+            first, which there needs as much room as the disk has now. Turn that off in Settings, or free up room.
+            """)
     }
 
     /// Delete the snapshots the app took by itself, which gives their room back. Not while the machine runs or is being
