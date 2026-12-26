@@ -230,6 +230,9 @@ library! {
     resource_export_blob: fn(u32, *mut u32, *mut c_int) -> c_int;
 }
 
+/// `virgl_renderer_set_fence_fd`: where the renderer process writes when a fence is passed.
+type SetFenceFd = unsafe extern "C" fn(c_int);
+
 /// `virgl_renderer_resource_set_pages`: a resource's memory, and what to call when the library is done with it.
 type SetPages = unsafe extern "C" fn(u32, *const c_void, u64, extern "C" fn(*mut c_void), *mut c_void) -> c_int;
 
@@ -432,6 +435,8 @@ pub struct Virgl {
     f: Functions,
     /// Only in the build of the library from this repository, which can draw from mapped memory.
     set_pages: Option<SetPages>,
+    /// Likewise only there.
+    set_fence_fd: Option<SetFenceFd>,
     fence: u32,
     /// The guest memory list of each attached resource. The library keeps a pointer to it, so it lives here and is
     /// only dropped after the library has let go.
@@ -487,6 +492,9 @@ impl Virgl {
             }
             let set_pages = libc::dlsym(lib, c"virgl_renderer_resource_set_pages".as_ptr());
             let set_pages = (!set_pages.is_null()).then(|| std::mem::transmute::<*mut c_void, SetPages>(set_pages));
+            let set_fence_fd = libc::dlsym(lib, c"virgl_renderer_set_fence_fd".as_ptr());
+            let set_fence_fd =
+                (!set_fence_fd.is_null()).then(|| std::mem::transmute::<*mut c_void, SetFenceFd>(set_fence_fd));
             // virglrenderer calls OpenGL through libepoxy's function pointers, so one of them can be replaced.
             let hook = libc::dlsym(lib, c"epoxy_glShaderSource".as_ptr()) as *mut usize;
             if !hook.is_null() {
@@ -520,6 +528,7 @@ impl Virgl {
             let mut gl = Virgl {
                 f,
                 set_pages,
+                set_fence_fd,
                 fence: 0,
                 attached,
                 thread_bound,
@@ -587,6 +596,18 @@ impl Virgl {
     /// Ask to be told, through `finished_fences`, when a Vulkan context's timeline reaches this point.
     pub fn context_fence(&mut self, context: u32, timeline: u32, fence: u64) -> bool {
         unsafe { (self.f.context_create_fence)(context, 0, timeline, fence) == 0 }
+    }
+
+    /// Have the renderer process write to `fd` whenever a fence of a Vulkan context made from now on is passed. False
+    /// if this library cannot, or there is no Vulkan.
+    ///
+    /// # Safety
+    /// `fd` must stay open as long as contexts are made.
+    pub unsafe fn tell_of_fences(&mut self, fd: c_int) -> bool {
+        let Some(set) = self.set_fence_fd.filter(|_| self.vulkan) else { return false };
+        // SAFETY: a number is kept, and a copy of the descriptor sent along with each new context.
+        unsafe { set(fd) };
+        true
     }
 
     /// The context fences that have been passed since the last call.

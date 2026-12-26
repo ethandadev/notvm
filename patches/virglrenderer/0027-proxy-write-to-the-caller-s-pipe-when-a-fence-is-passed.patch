@@ -1,0 +1,105 @@
+proxy: write to the caller's pipe when a fence is passed
+
+A context of the render server writes to an eventfd when a fence of its is passed, so that a thread of the library can
+wait for it. macOS has no eventfd, and a caller there had to ask again and again: notvm did 10000 times a second. It
+hands over a pipe instead, whose other end it sleeps on.
+
+That a render server has died was only looked for after 100 questions without an answer, which such a caller does not
+ask; it now is at each.
+
+--- a/src/proxy/proxy_context.c
++++ b/src/proxy/proxy_context.c
+@@ -113,7 +113,8 @@ proxy_context_retire_timeline_fences_locked(struct proxy_context *ctx,
+     */
+    if (timeline->cur_seqno == cur_seqno && !list_is_empty(&timeline->fences)) {
+       timeline->cur_seqno_stall_count++;
+-      if (timeline->cur_seqno_stall_count < 100 ||
++      /* one that is woken for fences does not come here often enough to count */
++      if ((proxy_fence_fd < 0 && timeline->cur_seqno_stall_count < 100) ||
+           proxy_socket_is_connected(&ctx->socket))
+          return false;
+ 
+@@ -663,7 +664,9 @@ proxy_context_init(struct proxy_context *ctx, uint32_t ctx_flags)
+       .flags = ctx_flags,
+       .shmem_size = ctx->shmem.size,
+    };
+-   const int req_fds[2] = { ctx->shmem.fd, ctx->sync_thread.fence_eventfd };
++   const int req_fds[2] = { ctx->shmem.fd, ctx->sync_thread.fence_eventfd >= 0
++                                              ? ctx->sync_thread.fence_eventfd
++                                              : proxy_fence_fd };
+    const int req_fd_count = req_fds[1] >= 0 ? 2 : 1;
+    if (!proxy_socket_send_request_with_fds(&ctx->socket, &req, sizeof(req), req_fds,
+                                            req_fd_count)) {
+--- a/src/proxy/proxy_renderer.c
++++ b/src/proxy/proxy_renderer.c
+@@ -54,6 +54,14 @@ proxy_renderer_reset(void)
+    proxy_client_reset(proxy_renderer.client);
+ }
+ 
++int proxy_fence_fd = -1;
++
++void
++proxy_renderer_set_fence_fd(int fd)
++{
++   proxy_fence_fd = fd;
++}
++
+ size_t
+ proxy_get_capset(uint32_t set, void *caps)
+ {
+--- a/src/proxy/proxy_renderer.h
++++ b/src/proxy/proxy_renderer.h
+@@ -27,6 +27,12 @@ proxy_renderer_fini(void);
+ void
+ proxy_renderer_reset(void);
+ 
++/* see virgl_renderer_set_fence_fd */
++extern int proxy_fence_fd;
++
++void
++proxy_renderer_set_fence_fd(int fd);
++
+ size_t
+ proxy_get_capset(uint32_t set, void *caps);
+ 
+@@ -55,6 +61,11 @@ proxy_renderer_reset(void)
+ {
+ }
+ 
++static inline void
++proxy_renderer_set_fence_fd(UNUSED int fd)
++{
++}
++
+ static inline size_t
+ proxy_get_capset(UNUSED uint32_t set, UNUSED void *caps)
+ {
+--- a/src/virglrenderer.c
++++ b/src/virglrenderer.c
+@@ -303,6 +303,11 @@ int virgl_renderer_resource_set_pages(uint32_t res_handle,
+    return 0;
+ }
+ 
++void virgl_renderer_set_fence_fd(int fd)
++{
++   proxy_renderer_set_fence_fd(fd);
++}
++
+ int virgl_renderer_submit_cmd(void *buffer,
+                               int ctx_id,
+                               int ndw)
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -431,6 +431,12 @@ VIRGL_EXPORT int virgl_renderer_resource_set_pages(uint32_t res_handle,
+                                                    virgl_renderer_release_pages release,
+                                                    void *opaque);
+ 
++/* Write to `fd`, which stays the caller's, whenever a fence of a render server's context is passed: 8 bytes each time,
++ * dropped if there is no room. For a caller without eventfd, which can then sleep in poll() instead of asking again and
++ * again. Counts for contexts made afterwards. -1 for no writing.
++ */
++VIRGL_EXPORT void virgl_renderer_set_fence_fd(int fd);
++
+ VIRGL_EXPORT int virgl_renderer_resource_map(uint32_t res_handle, void **map, uint64_t *out_size);
+ 
+ VIRGL_EXPORT int virgl_renderer_resource_unmap(uint32_t res_handle);
