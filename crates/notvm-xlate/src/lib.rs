@@ -1,5 +1,5 @@
-//! The translator of notvm's PCs, step X2 of docs/x86-emulation-plan.md. So far it holds the arm64
-//! assembler the back end writes with, and the shape of what comes in and goes out; nothing in notvm uses it yet.
+//! The translator of notvm's PCs, step X2 of docs/x86-emulation-plan.md: blocks of decoded x86-64
+//! integer instructions to arm64 code. Nothing in notvm uses it yet.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -9,5 +9,7 @@ extern crate alloc;
 pub mod arm64;
 pub mod ir;
 mod translate;
+mod x86;
 
-pub use translate::{translate, Block, Code, Order};
+pub use ir::{Context, FlagState, Flags, Place, Site};
+pub use translate::{translate, translate_with, Block, Code, Order};
