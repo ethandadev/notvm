@@ -266,6 +266,8 @@ struct TransferView: View {
             if !transfer.status.isEmpty {
                 Text(transfer.status).foregroundStyle(.secondary).textSelection(.enabled)
             }
+            // Under the words that say to start it, and apart from what is left of another.
+            if side == .receive { arrivals }
         }
         .formStyle(.grouped)
         .frame(width: 480, height: 420)
@@ -332,13 +334,20 @@ struct TransferView: View {
         } footer: {
             Text("Type this on the Mac that sends. Whoever types it can send a machine to this Mac.")
         }
+    }
+
+    @ViewBuilder private var arrivals: some View {
         if let id = transfer.arrived, let machine = library.machines.first(where: { $0.id == id }) {
             Button("Start “\(machine.name)”") { library.start(machine) }
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity, alignment: .trailing)
                 .disabled(library.running.contains(id))
         }
         if !transfer.busy && !library.unfinishedTransfers.isEmpty {
-            LabeledContent("A machine arrived only in part.") {
-                Button("Discard It") { library.discardUnfinishedTransfers() }
+            Section {
+                LabeledContent("Another machine arrived only in part.") {
+                    Button("Discard It") { library.discardUnfinishedTransfers() }
+                }
             }
         }
     }
