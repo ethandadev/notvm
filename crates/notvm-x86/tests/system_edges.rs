@@ -246,8 +246,8 @@ fn cpuid_says_x86_64_v2_and_no_more() {
     };
     let has = |v: u64, bit: u64| v >> bit & 1 == 1;
     let [a, _, c, d] = ask(1);
-    // Family 6 is in bits 8 to 11; Linux read 0x60100 as family 1.
-    assert_eq!(a, 0x600);
+    // Family 6 is in bits 8 to 11; Linux read 0x60100 as family 1. A model under 3 would say there is no SYSENTER.
+    assert_eq!(a, 0x630);
     // SSE3, SSSE3, CMPXCHG16B, SSE4.1, SSE4.2, POPCNT; CX8, CMOV, FXSR, SSE, SSE2.
     assert!([0, 9, 13, 19, 20, 23].iter().all(|&b| has(c, b)), "{c:x}");
     assert!([8, 15, 24, 25, 26].iter().all(|&b| has(d, b)), "{d:x}");
