@@ -574,6 +574,10 @@ final class Library {
         }
     }
 
+    /// The names given out by `freeDataDisk`, whose files may still be being made: two at once must not get one name, as
+    /// the one that fails takes its files away again.
+    @ObservationIgnored private var promised: Set<String> = []
+
     /// A name in the library's disk folder for the second disk of the machine called `name`, with nothing there yet.
     private func freeDataDisk(for name: String, ending: String) -> URL {
         // A machine's name may hold what a file's cannot, and a leading dot would hide the disk.
@@ -584,10 +588,11 @@ final class Library {
         }
         var found = file("\(plain) data")
         var n = 2
-        while Self.exists(found) {
+        while Self.exists(found) || promised.contains(found.path) {
             found = file("\(plain) data \(n)")
             n += 1
         }
+        promised.insert(found.path)
         return found
     }
 

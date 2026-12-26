@@ -153,3 +153,30 @@ import Testing
     keep.library.remove(machine.id, trash: true)
     #expect(keep.inDisks == ["a.img", "b.img"])
 }
+
+/// Two machines of one name, copied at once: the copy that fails must take away only what it made itself.
+@MainActor @Test func twoCopiesOfOneNameAtOnceKeepTheirSecondDisks() async throws {
+    let keep = try Keep("race")
+    let script = try keep.file("notvm", """
+        #!/bin/sh
+        sleep 0.3
+        if [ -e "$4" ]; then echo "notvm: $4 already exists" >&2; exit 1; fi
+        cp "$2" "$4"
+        """)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+    keep.library.binaryOverride = script
+    var pair: [Machine] = []
+    for name in ["a", "b"] {
+        var machine = Machine(name: "Same", system: .linux, disk: try keep.file("\(name).img").path)
+        machine.secondDisk = try keep.file("\(name) data.ndisk", in: keep.disks).path
+        pair.append(try keep.add(machine))
+    }
+    let (a, b) = (pair[0], pair[1])
+    async let first = keep.library.duplicate(a)
+    async let second = keep.library.duplicate(b)
+    let made = await [first, second]
+    #expect(!made.contains(nil))
+    for twin in keep.library.machines {
+        #expect(twin.secondDisk.map(FileManager.default.fileExists(atPath:)) == true)
+    }
+}
