@@ -1,11 +1,12 @@
 //! A static 64-bit program, run from its first instruction to its exit with stand-ins for the two
 //! system calls it makes. The same C built for the Mac printed tests/x86/recorded/program.txt.
 
-use notvm_x86::state::{RAX, RDI, RDX, RSI, RSP};
-use notvm_x86::{step, Access, Cpu, Fault, Memory, Ports, Stop};
+use notvm_x86::state::{RAX, RCX, RDI, RDX, RSI, RSP};
+use notvm_x86::{step, Access, Cpu, Fault, Memory, Ports};
 
 const CODE: u64 = 0x1_0000_0000;
 const RAM: u64 = 0x2_0000_0000;
+const SYSTEM: u64 = 0x3_0000_0000;
 
 struct Flat {
     code: Vec<u8>,
@@ -52,14 +53,19 @@ fn a_static_program_runs_to_its_exit() {
     let mut mem = Flat { code, ram: vec![0; 0x2_0000] };
     let mut cpu = Cpu::long64();
     cpu.seg[1].selector = 3;
+    // SYSCALL goes to an address that is only looked for, and the system call is done here.
+    cpu.efer |= 1;
+    cpu.sys.lstar = SYSTEM;
     cpu.rip = CODE;
     cpu.gpr[RDI] = RAM;
     cpu.gpr[RSP] = RAM + 0x2_0000 - 8;
     let mut printed = Vec::new();
     for _ in 0..50_000_000u32 {
-        match step(&mut cpu, &mut mem, &mut NoPorts) {
-            Ok(()) => {}
-            Err(Stop::Syscall) => match cpu.gpr[RAX] {
+        if let Err(stop) = step(&mut cpu, &mut mem, &mut NoPorts) {
+            panic!("{stop:?} at {:#x}", cpu.rip);
+        }
+        if cpu.rip == SYSTEM {
+            match cpu.gpr[RAX] {
                 1 => {
                     let (from, length) = (cpu.gpr[RSI], cpu.gpr[RDX]);
                     for at in from..from + length {
@@ -71,8 +77,11 @@ fn a_static_program_runs_to_its_exit() {
                     return;
                 }
                 other => panic!("system call {other}"),
-            },
-            Err(stop) => panic!("{stop:?} at {:#x}", cpu.rip),
+            }
+            // Return as SYSRET would, staying at the program's level.
+            (cpu.rip, cpu.flags) = (cpu.gpr[RCX], cpu.gpr[11]);
+            cpu.seg = Cpu::long64().seg;
+            cpu.seg[1].selector = 3;
         }
     }
     panic!("no exit");

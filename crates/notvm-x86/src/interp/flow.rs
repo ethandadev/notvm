@@ -39,7 +39,6 @@ impl Step<'_> {
             Enter => self.enter(),
             Leave => self.leave(),
             Hlt => self.halt(),
-            Syscall if self.mode == Mode::Long64 => Err(Stop::Syscall),
             In => self.port_in(),
             Out => self.port_out(),
             _ => return None,

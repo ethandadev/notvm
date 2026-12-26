@@ -6,7 +6,20 @@ use super::far::Link;
 use super::{Done, Step, Stop};
 use crate::flags::{self, mask};
 use crate::insn::{Op, Operand};
-use crate::state::{Access, Fault};
+use crate::state::{Access, Fault, Mode, Segment, CS, RCX, RDX, RSP, SS};
+use crate::sys::{attr, canonical};
+
+const SCE: u64 = 1;
+const LMA: u64 = 1 << 10;
+
+/// A flat segment as SYSCALL and SYSENTER make them up, without reading a descriptor.
+fn flat(selector: u16, code: bool, long: bool) -> Segment {
+    let privilege = u32::from(selector & 3) << attr::DPL_SHIFT;
+    let kind = if code { 11 } else { 3 };
+    let size = if long { attr::L } else { attr::DB };
+    let rights = kind | attr::S | attr::P | attr::G | size | privilege;
+    Segment { selector, base: 0, limit: u32::MAX, big: !long, long, expand_down: false, attr: rights }
+}
 
 impl Step<'_> {
     pub(super) fn system(&mut self) -> Option<Done> {
@@ -16,6 +29,10 @@ impl Step<'_> {
             RetFar => Self::return_far,
             Iret => Self::return_from_interrupt,
             Int | Int3 | Int1 | Into => Self::software_interrupt,
+            Syscall => Self::syscall,
+            Sysret => Self::sysret,
+            Sysenter => Self::sysenter,
+            Sysexit => Self::sysexit,
             _ => return None,
         };
         // A far transfer changes more than `step` gives back after a fault.
@@ -25,6 +42,14 @@ impl Step<'_> {
             *self.cpu = keep;
         }
         Some(done)
+    }
+
+    /// #GP unless at privilege level 0.
+    fn privileged(&mut self) -> Done {
+        if self.cpu.cpl() != 0 {
+            return Err(Fault::Gp(0).into());
+        }
+        Ok(())
     }
 
     /// The offset and selector at a memory operand: the offset first, at the operand size.
@@ -87,6 +112,77 @@ impl Step<'_> {
         core.ext = u32::from(source == Source::Int1);
         core.take(number, None, source)?;
         self.next = self.cpu.rip;
+        Ok(())
+    }
+
+    /// SYSCALL, which Intel's processors have in 64-bit code only.
+    fn syscall(&mut self) -> Done {
+        if self.mode != Mode::Long64 || self.cpu.efer & SCE == 0 {
+            return Err(Fault::Ud.into());
+        }
+        let selector = (self.cpu.sys.star >> 32) as u16 & !3;
+        self.cpu.gpr[RCX] = self.next;
+        self.cpu.gpr[11] = self.cpu.flags & !flags::RF;
+        self.cpu.flags &= !(self.cpu.sys.fmask | flags::RF);
+        self.cpu.flags |= 2;
+        self.cpu.seg[CS] = flat(selector, true, true);
+        self.cpu.seg[SS] = flat(selector.wrapping_add(8), false, false);
+        self.next = self.cpu.sys.lstar;
+        Ok(())
+    }
+
+    fn sysret(&mut self) -> Done {
+        if self.mode != Mode::Long64 || self.cpu.efer & SCE == 0 {
+            return Err(Fault::Ud.into());
+        }
+        self.privileged()?;
+        let long = self.insn.opsize == 8;
+        let to = if long { self.cpu.gpr[RCX] } else { self.cpu.gpr[RCX] & mask(4) };
+        // Intel's processors fault here, still at level 0.
+        if !canonical(to) {
+            return Err(Fault::Gp(0).into());
+        }
+        let base = (self.cpu.sys.star >> 48) as u16;
+        let code = if long { base.wrapping_add(16) } else { base };
+        // RF and VM do not come back, and the reserved bits stay as they are.
+        self.cpu.flags = self.cpu.gpr[11] & 0x3c_7fd7 | 2;
+        self.cpu.seg[CS] = flat(code | 3, true, long);
+        self.cpu.seg[SS] = flat(base.wrapping_add(8) | 3, false, false);
+        self.next = to;
+        Ok(())
+    }
+
+    fn sysenter(&mut self) -> Done {
+        let selector = self.cpu.sys.sysenter_cs as u16;
+        if self.mode == Mode::Real16 || selector & 0xfffc == 0 {
+            return Err(Fault::Gp(0).into());
+        }
+        let long = self.cpu.efer & LMA != 0;
+        let width = if long { u64::MAX } else { mask(4) };
+        self.cpu.flags &= !(flags::VM | flags::IF | flags::RF);
+        self.cpu.seg[CS] = flat(selector & !3, true, long);
+        self.cpu.seg[SS] = flat((selector & !3).wrapping_add(8), false, false);
+        self.cpu.gpr[RSP] = self.cpu.sys.sysenter_esp & width;
+        self.next = self.cpu.sys.sysenter_eip & width;
+        Ok(())
+    }
+
+    fn sysexit(&mut self) -> Done {
+        let selector = self.cpu.sys.sysenter_cs as u16;
+        if self.mode == Mode::Real16 || self.cpu.cpl() != 0 || selector & 0xfffc == 0 {
+            return Err(Fault::Gp(0).into());
+        }
+        let long = self.insn.opsize == 8;
+        let width = if long { u64::MAX } else { mask(4) };
+        let (to, sp) = (self.cpu.gpr[RDX] & width, self.cpu.gpr[RCX] & width);
+        if long && !(canonical(to) && canonical(sp)) {
+            return Err(Fault::Gp(0).into());
+        }
+        let base = (selector & !3).wrapping_add(if long { 32 } else { 16 });
+        self.cpu.seg[CS] = flat(base | 3, true, long);
+        self.cpu.seg[SS] = flat(base.wrapping_add(8) | 3, false, false);
+        self.cpu.gpr[RSP] = sp;
+        self.next = to;
         Ok(())
     }
 }

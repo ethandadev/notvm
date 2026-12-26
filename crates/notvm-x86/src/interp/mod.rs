@@ -29,8 +29,6 @@ pub enum Stop {
     Fault(Fault),
     /// HLT has run.
     Halt,
-    /// SYSCALL has run, with RCX and R11 as they were: what it enters is not modelled yet.
-    Syscall,
     /// A fault while delivering a double fault: the processor has shut down.
     Shutdown,
     /// An instruction this interpreter does not have yet. Nothing has changed, and it is not the
