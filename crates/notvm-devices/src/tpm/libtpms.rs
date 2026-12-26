@@ -3,6 +3,7 @@
 //! Loaded at run time, so notvm builds and runs without it; a VM then has no TPM. The TPM's non-volatile state
 //! (keys, counters, NV indexes) is kept in a file of its own and must travel with the disk.
 use super::Engine;
+use crate::sealed::{self, Purpose, Sealer};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -38,9 +39,11 @@ type Process = unsafe extern "C" fn(*mut *mut u8, *mut u32, *mut u32, *mut u8, u
 struct State {
     permanent: Option<Vec<u8>>,
     file: Option<PathBuf>,
+    /// The file is sealed with this, beside an encrypted disk.
+    key: Option<&'static Sealer>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { permanent: None, file: None });
+static STATE: Mutex<State> = Mutex::new(State { permanent: None, file: None, key: None });
 
 fn is_permanent(name: *const c_char) -> bool {
     // SAFETY: libtpms passes a NUL-terminated name.
@@ -75,7 +78,10 @@ extern "C" fn nvram_store(data: *const u8, len: u32, _tpm: u32, name: *const c_c
     let blob = unsafe { std::slice::from_raw_parts(data, len as usize) }.to_vec();
     let mut state = STATE.lock().unwrap();
     if let Some(file) = &state.file {
-        let write = || write_state(file, &blob);
+        let write = || match state.key {
+            Some(key) => write_state(file, &key.seal(Purpose::Tpm, &blob)?),
+            None => write_state(file, &blob),
+        };
         if let Err(e) = write() {
             eprintln!("tpm: cannot save {}: {e}", file.display());
             return TPM_FAIL;
@@ -112,6 +118,15 @@ fn write_state(file: &std::path::Path, blob: &[u8]) -> std::io::Result<()> {
     finish(&mut out).inspect_err(|_| drop(std::fs::remove_file(&new)))
 }
 
+/// The state in a file's `bytes`: as they are, or what was sealed in them.
+fn unsealed(bytes: Vec<u8>, key: Option<&Sealer>) -> std::io::Result<Option<Vec<u8>>> {
+    Ok(match key {
+        _ if bytes.is_empty() => None,
+        Some(key) => Some(key.open(Purpose::Tpm, &bytes)?),
+        None => Some(bytes),
+    })
+}
+
 extern "C" fn nvram_delete(_tpm: u32, _name: *const c_char, _must_exist: u8) -> u32 {
     TPM_SUCCESS
 }
@@ -138,12 +153,14 @@ impl Libtpms {
     pub fn open(file: Option<PathBuf>, save: bool) -> Result<Libtpms, String> {
         if let Some(f) = &file {
             let mut state = STATE.lock().unwrap();
-            state.permanent = match std::fs::read(f) {
-                Ok(b) if !b.is_empty() => Some(b),
-                Ok(_) => None,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(e) => return Err(format!("{}: {e}", f.display())),
+            let about = |e: std::io::Error| format!("{}: {e}", f.display());
+            let bytes = match std::fs::read(f) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(e) => return Err(about(e)),
             };
+            state.key = sealed::for_contents(&bytes).map_err(about)?;
+            state.permanent = unsealed(bytes, state.key).map_err(about)?;
             state.file = save.then(|| f.clone());
         }
         // SAFETY: loading a library and looking up symbols whose signatures are those of libtpms 0.10.
@@ -260,6 +277,16 @@ mod tests {
         let again = tpm.process(&[0x80, 0x01, 0, 0, 0, 12, 0, 0, 0x01, 0x44, 0, 0]);
         assert_eq!(&again[6..10], &[0, 0, 0x01, 0x00], "TPM_RC_INITIALIZE");
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_sealed_state_is_read_only_with_its_key() {
+        let key = Sealer::new(&[9; 64]);
+        let sealed = key.seal(Purpose::Tpm, b"state").unwrap();
+        assert_eq!(unsealed(sealed.clone(), Some(&key)).unwrap().unwrap(), b"state");
+        assert!(unsealed(sealed, Some(&Sealer::new(&[8; 64]))).is_err());
+        assert!(unsealed(b"state".to_vec(), Some(&key)).is_err());
+        assert_eq!(unsealed(Vec::new(), Some(&key)).unwrap(), None);
     }
 
     #[test]
