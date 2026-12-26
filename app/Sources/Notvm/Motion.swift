@@ -126,8 +126,8 @@ struct SlidingPicker<Value: Hashable & Identifiable>: View {
             }
         }
         .padding(3)
-        .background(.quaternary.opacity(0.6), in: .capsule)
-        .contrastEdge(Capsule(style: .circular))
+        // Glass, because it floats over the settings. It brings its own edge under Increase Contrast.
+        .floatingGlass(Capsule(style: .circular))
     }
 }
 
