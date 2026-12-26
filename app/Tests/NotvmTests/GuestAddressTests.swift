@@ -7,7 +7,7 @@ struct GuestAddressTests {
         let nat = try #require(GuestAddress("address 10.0.2.15 nat joined=12"))
         #expect(nat.address == "10.0.2.15")
         #expect(nat.reach == .nat)
-        #expect(nat.joinedWords == "On the network in 12 s")
+        #expect(nat.joinedWords == "Joined the network after 12 s")
         let resumed = try #require(GuestAddress("address 192.168.1.40 bridged"))
         #expect(resumed.reach == .bridged)
         #expect(resumed.joinedWords == nil)

@@ -44,7 +44,7 @@ struct GuestAddress: Equatable, Sendable {
 
     /// That the machine has joined a network, and how soon. Not that it is ready, which nothing here can tell.
     var joinedWords: String? {
-        joined.map { String(localized: "On the network in \($0) s") }
+        joined.map { String(localized: "Joined the network after \($0) s") }
     }
 }
 
