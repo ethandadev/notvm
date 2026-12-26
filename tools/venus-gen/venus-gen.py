@@ -29,6 +29,7 @@ SOURCES = ["vk.xml", "VK_EXT_command_serialization.xml", "VK_MESA_venus_protocol
 
 SCALARS = {
     "uint8_t": "u8",
+    "uint16_t": "u16",
     "int32_t": "i32",
     "uint32_t": "u32",
     "int64_t": "i64",
@@ -290,8 +291,10 @@ class Generator:
                 if candidate.category == "struct"
                 and name in [self.reg.resolve(e) for e in candidate.extends]
                 and other in self.allowed
-                and self.serializable(other)
             ]
+            for other in chain:
+                if not self.serializable(other):
+                    raise ValueError(f"{other} may be chained to {name} and cannot be written")
             self.chains[name] = chain
             todo.extend(chain)
         self.structs = [n for n in self.reg.types if n in reached]
@@ -338,6 +341,8 @@ class Generator:
 
     def shape(self, var):
         """How a member or an input parameter is kept."""
+        if var.type == "uint16_t" and (var.dims or var.pointers):
+            raise ValueError(f"an array of uint16_t is packed on the wire, which is not written: {var.name}")
         if var.dims:
             assert len(var.dims) == 1, var.name
             return "fixed"

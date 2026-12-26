@@ -74,6 +74,17 @@ impl Item for u8 {
     }
 }
 
+/// Two bytes take four as well. Arrays of them would be packed, which no structure we read has.
+impl Item for u16 {
+    const COUNTED: bool = false;
+    fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        Ok(r.u32()? as u16)
+    }
+    fn write(&self, w: &mut Writer) {
+        w.u32(u32::from(*self));
+    }
+}
+
 /// Writes a stream: a reply, or what a guest would send.
 #[derive(Clone, Debug, Default)]
 pub struct Writer {
