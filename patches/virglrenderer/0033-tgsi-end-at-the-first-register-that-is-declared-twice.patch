@@ -1,0 +1,72 @@
+tgsi: end at the first register that is declared twice
+
+A shader's text may declare 65536 registers in a line, over and over, and each was kept, and compared with all of the
+same name before it. A shader of a few hundred bytes took most of a minute under a sanitizer, one of 256 KiB more memory
+than there is. The shader is refused in any case, so refuse it there; and one that declares more than any has, too.
+
+--- a/src/gallium/auxiliary/tgsi/tgsi_sanity.c
++++ b/src/gallium/auxiliary/tgsi/tgsi_sanity.c
+@@ -59,6 +59,7 @@ struct sanity_check_ctx
+    unsigned errors;
+    unsigned warnings;
+    unsigned implied_array_size;
++   unsigned num_declared;
+ 
+    bool print;
+ };
+@@ -374,16 +375,24 @@ iter_instruction(
+    return true;
+ }
+ 
+-static void
++/* More than any shader has: 32 constant buffers of 4096. */
++#define MAX_DECLARED (1 << 18)
++
++/* False when there is no use in going on. */
++static bool
+ check_and_declare(struct sanity_check_ctx *ctx,
+                   scan_register *reg)
+ {
+-   if (is_register_declared( ctx, reg))
+-      report_error( ctx, "%s[%u]: The same register declared more than once",
++   if (is_register_declared( ctx, reg) || ++ctx->num_declared > MAX_DECLARED) {
++      report_error( ctx, "%s[%u]: The same register declared more than once, or too many",
+                     file_names[reg->file], reg->indices[0] );
++      FREE(reg);
++      return false;
++   }
+    cso_hash_insert(ctx->regs_decl,
+                    scan_register_key(reg),
+                    reg);
++   return true;
+ }
+ 
+ 
+@@ -416,7 +425,8 @@ iter_declaration(
+          for (vert = 0; vert < ctx->implied_array_size; ++vert) {
+             scan_register *reg = MALLOC(sizeof(scan_register));
+             fill_scan_register2d(reg, file, i, vert);
+-            check_and_declare(ctx, reg);
++            if (!check_and_declare(ctx, reg))
++               return false;
+          }
+       } else {
+          scan_register *reg = MALLOC(sizeof(scan_register));
+@@ -425,7 +435,8 @@ iter_declaration(
+          } else {
+             fill_scan_register1d(reg, file, i);
+          }
+-         check_and_declare(ctx, reg);
++         if (!check_and_declare(ctx, reg))
++            return false;
+       }
+    }
+ 
+@@ -554,6 +565,7 @@ tgsi_sanity_check(
+    ctx.errors = 0;
+    ctx.warnings = 0;
+    ctx.implied_array_size = 0;
++   ctx.num_declared = 0;
+    ctx.print = debug_get_option_print_sanity();
+ 
+    retval = tgsi_iterate_shader( tokens, &ctx.iter );

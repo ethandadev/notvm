@@ -1,0 +1,20 @@
+vrend: two colours have a back side, not any number
+
+A fragment shader's inputs are looked through for the colours that a vertex
+shader hands on in two versions. An input COLOR[7] was written past the end of
+the table of two, on the stack.
+
+--- a/src/vrend/vrend_shader.c
++++ b/src/vrend/vrend_shader.c
+@@ -7165,8 +7165,9 @@ static void emit_ios_vs(const struct dump_ctx *ctx,
+       enum tgsi_interpolate_loc interp_loc[2] = { TGSI_INTERPOLATE_LOC_CENTER, TGSI_INTERPOLATE_LOC_CENTER};
+       for (int k = 0; k < ctx->key->fs_info.num_interps; k++) {
+          const struct vrend_interp_info *interp_info = &ctx->key->fs_info.interpinfo[k];
+-         if (interp_info->semantic_name == TGSI_SEMANTIC_COLOR ||
+-             interp_info->semantic_name == TGSI_SEMANTIC_BCOLOR) {
++         if ((interp_info->semantic_name == TGSI_SEMANTIC_COLOR ||
++              interp_info->semantic_name == TGSI_SEMANTIC_BCOLOR) &&
++             interp_info->semantic_index < ARRAY_SIZE(interpolators)) {
+             interpolators[interp_info->semantic_index] = interp_info->interpolate;
+             interp_loc[interp_info->semantic_index] = interp_info->location;
+          }
