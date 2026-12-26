@@ -122,6 +122,8 @@ and a calm word, the first not already taken. A running machine cannot be snapsh
   system does not shut down, no snapshot is taken.
 - **Shut Down All** and **Suspend All** are in the Machine menu when two or more machines run. Quitting offers **Suspend
   and Quit** when every running machine can be suspended.
+- A system that has not acted on **Shut Down** in 90 seconds is said at the foot of the window, with **Force Stop…**,
+  which asks first. The power is never cut by itself.
 
 These are checked by tests. They have not been tried with a real guest in the built app.
 
