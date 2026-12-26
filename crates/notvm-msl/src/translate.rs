@@ -551,6 +551,9 @@ pub fn translate(words: &[u32], options: &Options<'_>) -> Result<Msl, Error> {
     }
 
     let resources = resources(&module, options.layout, &usage, &mut msl)?;
+    // No statement is longer than a few names, so this is far above what a real shader needs.
+    let most = 1 << 16 | words.len().saturating_mul(192);
+    let check = |length: usize| if length > most { Err(Error::Limit("the size of the output")) } else { Ok(()) };
     let mut writer = Writer {
         m: &module,
         layout: options.layout,
@@ -560,9 +563,7 @@ pub fn translate(words: &[u32], options: &Options<'_>) -> Result<Msl, Error> {
         compute: stage == Stage::Compute,
         fragment: stage == Stage::Fragment,
     };
-    // No statement is longer than a few names, so this is far above what a real shader needs.
-    let most = 1 << 16 | words.len().saturating_mul(192);
-    let check = |length: usize| if length > most { Err(Error::Limit("the size of the output")) } else { Ok(()) };
+    writer.types.most = most;
 
     let mut globals = String::new();
     let mut start = String::new();
