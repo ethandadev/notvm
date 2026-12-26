@@ -134,6 +134,18 @@ final class Downloads {
             : String(localized: "Checking that the download is complete and genuine")
     }
 
+    /// What is said of an offered image of `installer`: what will show that it is its makers' own.
+    func trustWords(_ installer: Installer) -> String {
+        if installer.system == .macos {
+            return String(localized: """
+                Apple publishes no signature or checksum for this download. The macOS installer checks it.
+                """)
+        }
+        return signedBy(installer) == nil
+            ? String(localized: "Its makers publish no signature for this download. Only its checksum is checked.")
+            : String(localized: "Its makers’ signature is checked.")
+    }
+
     /// What the Mac has free where the library is, as last measured. Nil when it has not been, or cannot be.
     private(set) var macFree: Int64?
     /// Asks the Mac; tests answer for it.
