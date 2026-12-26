@@ -4,7 +4,8 @@ Everything the app does, and more, from a terminal. If the app has no switch for
 machine's **More options** (Advanced tab, For developers). New here? Start with the [README](../README.md); to build
 notvm, see [Developing](developing.md).
 
-The command-line program needs an Apple silicon Mac (M1 or newer) on macOS 15 or later. [Developing](developing.md)
+The command-line program needs an Apple silicon Mac (M1 or newer) on macOS 15 or later: it is built and
+its tests run on 15, but the machines these pages tell of were run on 26. [Developing](developing.md)
 says what it takes to build it.
 
 Press `Ctrl-A x` to quit a running machine. Add `--timings` to print boot phase times and VM exit counts, and, when the machine ends, what the guest's processors spent on each device's registers (accesses, time waiting for the device, time in it).
