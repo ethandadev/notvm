@@ -10,8 +10,8 @@
 #
 # SIGN_IDENTITY and NOTARY_PROFILE are build-app.sh's. NOTVM_FIRMWARE=file gives firmware built from the commit, which is
 # needed only if the firmware's source has changed since the last release; otherwise the last release's is used.
-# What comes out is in build/release-<version>. Needs gh, meson, ninja and what build-app.sh needs, and takes about ten
-# minutes, most of them waiting for Apple.
+# What comes out is in build/release-<version>. Needs gh, meson, ninja and what build-app.sh needs, and takes seven to
+# ten minutes, some of them waiting for Apple.
 set -eu
 REPO=ethandadev/notvm
 TAP=ethandadev/homebrew-tap
@@ -92,9 +92,6 @@ WORK=$(mktemp -d "${NOTVM_RELEASE_TMP:-/private/tmp}/notvm-release.XXXXXX")
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
-OUT=$ROOT/build/release-$version
-rm -rf "$OUT"
-mkdir -p "$OUT"
 SRC=$WORK/notvm
 git clone --quiet --local --no-checkout "$ROOT" "$SRC"
 git -C "$SRC" checkout --quiet --detach "$commit"
@@ -122,6 +119,11 @@ case $passed in
     *success*) ok "CI passed" ;;
     *) soft ci "CI has not passed for $short (it says: ${passed:-nothing yet})" ;;
 esac
+
+# Only now, so that a commit turned down leaves what an earlier one made.
+OUT=$ROOT/build/release-$version
+rm -rf "$OUT"
+mkdir -p "$OUT"
 
 step "This Mac"
 security find-identity -v -p codesigning | grep -qF "$SIGN_IDENTITY" || stop "the keychain does not have SIGN_IDENTITY"
