@@ -16,6 +16,12 @@ impl Quiet {
         Quiet(PciConfig::new(INTEL, 0xa706, 0x060000, LENOVO, 0x2315, 0))
     }
 
+    /// The host bridge of an Arm laptop's machine, with the maker's subsystem vendor.
+    pub fn arm_host_bridge(maker: u16) -> Quiet {
+        use notvm_core::laptops::{PCI_HOST_BRIDGE, QUALCOMM};
+        Quiet(PciConfig::new(QUALCOMM, PCI_HOST_BRIDGE, 0x060000, maker, 0x0001, 0))
+    }
+
     /// The display controller of the same processor, at device 2 as Intel's always is. The screen itself is the
     /// plain framebuffer the firmware set up: Intel's driver is not built for Arm, and the newer one leaves this
     /// generation alone unless told otherwise, so nothing tries to drive it.
