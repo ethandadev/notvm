@@ -151,14 +151,16 @@ may refuse it, in which case the library quietly uploads as before.
 Apple M3 Max, its own 120 Hz display, Debian 13 guest (kernel 6.12) with 3D, the window 1920×1200. Other test
 machines and builds ran meanwhile (load average 16 to 40). `NOTVM_FRAME_TIMES=1` makes the window say every five
 seconds how its pictures fell among the screen's refreshes; `scripts/bench/flips.py` flips pages in the guest at a
-known rate. What is counted is what was handed to the window server.
+known rate. What is counted is what was handed to the window server. The meter of these runs counted one picture too
+many in each report's rate; the single rates below are worked out again from the gaps (0.2 a second less), not measured
+again, and the ranges, given in whole pictures, stand.
 
 | The guest flips | Pictures a second | Refreshes from one picture to the next | Without the display link (`NOTVM_VSYNC=0`) |
 |---|---|---|---|
-| 60 a second | 60.2 | 2, all 301 of a report | 60.2 a second |
-| 120 a second | 120.2 and 113.8 | 1 for 602 of 602, then 1 for 538 and 2 for 32 | 77 to 81 a second |
+| 60 a second | 60.0 | 2, all 301 of a report | 60.0 a second |
+| 120 a second | 120.0 and 113.6 | 1 for 602 of 602, then 1 for 538 and 2 for 32 | 77 to 81 a second |
 | as fast as it can (277 a second) | 105 to 107 | 1 for 519 and 516, the rest longer (the Mac busy) | 85 to 109 a second |
-| `glxgears` drawing over 1,000 times a second | 120.2 | 1, all 602 of a report | not measured |
+| `glxgears` drawing over 1,000 times a second | 120.0 | 1, all 602 of a report | not measured |
 
 **The guest's flush is not tied to the display**, and on this kernel cannot be from the Mac: it asks for no fence with
 the flush of what a screen shows (none of thousands, from Xorg on virgl, from page flips of dumb buffers, or of

@@ -140,7 +140,8 @@ impl Meter {
              3+ {more}, same {same}; guest changes passed over {}; waited ms p50 {:.2} p95 {:.2} max {:.2}",
             self.shown,
             over.as_secs_f64(),
-            f64::from(self.shown) / over.as_secs_f64(),
+            // The clock starts with the first picture, so the time holds one gap fewer than there are pictures.
+            f64::from(self.shown.saturating_sub(1)) / over.as_secs_f64(),
             period.map_or(0.0, |p| p.as_secs_f64() * 1000.0),
             self.passed,
             ms(at(50)),
@@ -365,9 +366,29 @@ mod tests {
         }
         let now = start + REPORT + millisecond * 2;
         let report = meter.shown(&pacer, now, now, Some(8)).expect("time for a report");
-        assert!(report.starts_with("frames: 6 in 5.0 s (1.2/s), refresh 16.00 ms"), "{report}");
+        assert!(report.starts_with("frames: 6 in 5.0 s (1.0/s), refresh 16.00 ms"), "{report}");
         assert!(report.contains("by 1 refresh 1, 2 1, 3+ 1, same 1; guest changes passed over 2"), "{report}");
         assert!(report.ends_with("p50 2.00 p95 2.00 max 2.00"), "{report}");
+    }
+
+    #[test]
+    fn the_meter_says_the_rate_of_the_pictures_it_was_given() {
+        let start = Instant::now();
+        let period = Duration::from_nanos(8_333_333);
+        let mut pacer = Pacer::new(period);
+        pacer.tick(start, period);
+        let mut meter = Meter::default();
+        // Two reports, one after the other: the second starts its own clock and count.
+        let reports: Vec<String> = (0..1300u32)
+            .filter_map(|picture| {
+                let now = start + period * picture;
+                meter.shown(&pacer, now, now, None)
+            })
+            .collect();
+        assert_eq!(reports.len(), 2);
+        for report in &reports {
+            assert!(report.contains("(120.0/s)"), "{report}");
+        }
     }
 
     #[test]
