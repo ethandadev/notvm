@@ -1,0 +1,52 @@
+import Foundation
+import Testing
+
+@testable import Notvm
+
+/// An archive of `members`, in that order, made by the same `tar` an export uses.
+private func archive(_ members: [(String, Data)], in folder: URL) throws -> URL {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for (name, data) in members { try data.write(to: folder.appendingPathComponent(name)) }
+    let file = folder.appendingPathComponent("machine.notvm")
+    let tar = Process()
+    tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+    tar.arguments = ["-c", "-f", file.path, "-C", folder.path] + members.map { "./" + $0.0 }
+    try tar.run()
+    tar.waitUntilExit()
+    #expect(tar.terminationStatus == 0)
+    return file
+}
+
+private func folder() -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("preview-\(UUID().uuidString)")
+}
+
+private let settings = Data(#"{"name":"Debian <1>","system":"Linux","cpus":4,"memoryGB":8}"#.utf8)
+private let picture = Data(repeating: 9, count: 3000)
+
+@Test func theFrontOfAnExportSaysWhatItIs() throws {
+    let dir = folder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = try archive([(MachinePreview.pictureName, picture), (MachinePreview.settingsName, settings),
+                            ("disk.img", Data(count: 1 << 20))], in: dir)
+    let preview = try #require(MachinePreview.read(file))
+    #expect(preview == MachinePreview(name: "Debian <1>", system: "Linux", processors: 4, memoryGB: 8, picture: picture))
+    #expect(preview.html.contains("Debian &lt;1&gt;") && preview.html.contains("cid:screen"))
+    #expect(preview.html.contains("Linux · 4 processors · 8 GB of memory"))
+}
+
+@Test func anEarlierExportHasNoPictureAndOtherFilesNoPreview() throws {
+    let dirs = [folder(), folder(), folder()]
+    defer { for dir in dirs { try? FileManager.default.removeItem(at: dir) } }
+    let old = try archive([(MachinePreview.settingsName, settings)], in: dirs[0])
+    #expect(try #require(MachinePreview.read(old)).picture == nil)
+    // Settings that are not at the front are not gone looking for.
+    let other = try archive([("disk.img", picture), (MachinePreview.settingsName, settings)], in: dirs[1])
+    #expect(MachinePreview.read(other) == nil)
+    try FileManager.default.createDirectory(at: dirs[2], withIntermediateDirectories: true)
+    let junk = dirs[2].appendingPathComponent("junk.notvm")
+    for bytes in [Data(), Data("not a tar".utf8), Data(repeating: 0xff, count: 4096)] {
+        try bytes.write(to: junk)
+        #expect(MachinePreview.read(junk) == nil)
+    }
+}
