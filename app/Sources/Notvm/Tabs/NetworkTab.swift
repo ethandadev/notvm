@@ -93,7 +93,7 @@ private struct BridgedCommand: View {
             LabeledContent("Without port forwards, printers or a network shared folder") {
                 Button("Copy Command") { library.copyCommandLine(machine, bridge: picked) }
                     .accessibilityLabel("Copy Bridge Command")
-                    .disabled(picked.isEmpty)
+                    .disabled(picked.isEmpty || library.isSuspended(machine))
             }
         }
     }
