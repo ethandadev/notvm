@@ -1552,7 +1552,9 @@ final class Library {
     /// `machine` with the hardware of its launch record put back, when that is not what it has now.
     private func asLaunched(_ machine: Machine) -> Machine? {
         guard let started = launchRecord(of: machine.id) else { return nil }
-        let kept = Self.keepingLaunchedHardware(started, now: machine)
+        var kept = Self.keepingLaunchedHardware(started, now: machine)
+        // The record may be of a run between the two whose changes were thrown away, which this one's are not to be.
+        (kept.disposable, kept.throwaway, kept.template) = (machine.disposable, machine.throwaway, machine.template)
         return kept == machine ? nil : kept
     }
 

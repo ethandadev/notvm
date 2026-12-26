@@ -180,3 +180,19 @@ import Testing
         #expect(twin.secondDisk.map(FileManager.default.fileExists(atPath:)) == true)
     }
 }
+
+/// The settings a suspended machine is started with again are its hardware, never that its changes are thrown away.
+@MainActor @Test func resumingAsSuspendedDoesNotThrowChangesAway() throws {
+    let keep = try Keep("again")
+    var machine = Machine(name: "A", system: .linux, disk: try keep.file("a.img").path)
+    machine.cpus = 2
+    try keep.add(machine)
+    var started = machine
+    (started.cpus, started.disposable) = (3, true)
+    try JSONEncoder().encode(started).write(
+        to: keep.library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json"))
+    keep.library.launch = { _, _ in true }
+    keep.library.resumeAsSuspended(machine.id)
+    #expect(keep.listed(machine)?.cpus == 3)
+    #expect(keep.listed(machine)?.disposable != true)
+}
