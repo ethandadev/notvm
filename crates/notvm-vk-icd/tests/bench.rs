@@ -496,6 +496,40 @@ fn a_timeline_is_waited_for_signaled_and_read() {
     driver.end();
 }
 
+/// Before, the first submit sat in `vkQueueSubmit` and lost the device after ten seconds.
+#[test]
+fn a_submit_that_waits_for_the_host_returns_and_is_made_by_the_signal() {
+    let driver = Driver::new();
+    let device = &driver.device;
+    // SAFETY: good structures and handles.
+    unsafe {
+        let mut kind = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+        let info = vk::SemaphoreCreateInfo::default().push_next(&mut kind);
+        let timeline = device.create_semaphore(&info, None).unwrap();
+        let fences = [(); 2].map(|()| device.create_fence(&vk::FenceCreateInfo::default(), None).unwrap());
+        let at = |value: u64| [vk::SemaphoreSubmitInfo::default().semaphore(timeline).value(value)];
+        let (one, two, three) = (at(1), at(2), at(3));
+        let submit = [vk::SubmitInfo2::default().wait_semaphore_infos(&one).signal_semaphore_infos(&two)];
+        device.queue_submit2(driver.queue, &submit, fences[0]).unwrap();
+        // It waits for nothing, and still keeps its place behind the first.
+        let submit = [vk::SubmitInfo2::default().signal_semaphore_infos(&three)];
+        device.queue_submit2(driver.queue, &submit, fences[1]).unwrap();
+        assert_eq!(device.get_semaphore_counter_value(timeline), Ok(0));
+        assert_eq!(device.get_fence_status(fences[0]), Ok(false));
+        assert_eq!(device.get_fence_status(fences[1]), Ok(false));
+
+        device.signal_semaphore(&vk::SemaphoreSignalInfo::default().semaphore(timeline).value(1)).unwrap();
+        device.wait_for_fences(&fences, true, u64::MAX).unwrap();
+        assert_eq!(device.get_semaphore_counter_value(timeline), Ok(3));
+        device.queue_wait_idle(driver.queue).unwrap();
+        for fence in fences {
+            device.destroy_fence(fence, None);
+        }
+        device.destroy_semaphore(timeline, None);
+    }
+    driver.end();
+}
+
 #[test]
 fn a_sync_file_of_minus_one_is_taken_and_given() {
     let driver = Driver::new();

@@ -110,6 +110,8 @@ pub unsafe extern "system" fn get_semaphore_fd(
         // Giving the payload away takes it, as a wait does.
         let semaphore = binary(device, info.semaphore)?;
         let waits: &[_] = &[(semaphore.as_ref(), 0)];
+        // The signal may be in a batch that is set aside.
+        crate::sync::wait_idle(device)?;
         let batch = Submit { waits, commands: Vec::new(), signals: &[] };
         device.core.submit(vec![batch], None).map_err(code)?;
         device.core.wait_idle().map_err(code)?;

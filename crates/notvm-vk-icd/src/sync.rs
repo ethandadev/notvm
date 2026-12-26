@@ -2,9 +2,16 @@
 //!
 //! The core gives a timeline a value once the GPU has reached it, and keeps the GPU's work behind a
 //! submit that waits for a semaphore.
+//!
+//! The core waits on the processor for what no submit has promised, and only the host can signal
+//! that here, maybe from the very thread that is submitting. So a batch that waits for such a value
+//! is set aside with all that is given to the queue after it, and `vkSignalSemaphore` makes them.
+//! A later batch is held back even if it depends on nothing: whoever waits for it before signaling
+//! waits in vain.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
+use std::time::Duration;
 
 use ash::vk::{self, Handle};
 use notvm_vk::sync::{Fence, Semaphore};
@@ -191,6 +198,90 @@ unsafe fn asked2(info: &vk::SubmitInfo2<'_>) -> VkResult<Asked> {
     })
 }
 
+type Named = Vec<(Arc<Semaphore>, u64)>;
+
+/// A batch that the core has not been given yet.
+struct Batch {
+    waits: Named,
+    commands: Vec<vk::CommandBuffer>,
+    signals: Named,
+    fence: Option<Arc<Fence>>,
+    /// The call that brought it has returned without it being made.
+    held: bool,
+}
+
+/// The queue's batches that are set aside, the oldest first.
+#[derive(Default)]
+pub struct Waiting {
+    batches: VecDeque<Batch>,
+    /// A batch that was set aside could not be made, and what waits for it never ends.
+    lost: bool,
+}
+
+/// # Safety
+/// The command buffers are of this device and used by no other thread now.
+unsafe fn make(device: &Device, batch: &Batch) -> VkResult {
+    let commands = batch
+        .commands
+        .iter()
+        // SAFETY: the caller's promise; `submit` saw that no buffer is in a batch twice.
+        .map(|&buffer| unsafe { commands(buffer) }.map(|commands| &mut commands.core).ok_or(BAD))
+        .collect::<VkResult<Vec<&mut CommandBuffer<Gpu>>>>()?;
+    // The core takes references: the batch keeps the semaphores until it returns.
+    fn name(list: &Named) -> Vec<(&Semaphore, u64)> {
+        list.iter().map(|(one, value)| (one.as_ref(), *value)).collect()
+    }
+    let (waits, signals) = (name(&batch.waits), name(&batch.signals));
+    let one = Submit { waits: &waits, commands, signals: &signals };
+    device.core.submit(vec![one], batch.fence.as_deref()).map_err(code)
+}
+
+/// Gives the core the batches from the oldest on, up to one that waits for a value that only the
+/// host can still bring.
+///
+/// # Safety
+/// The command buffers of the batches are of this device and used by no other thread now.
+unsafe fn flush(device: &Device, waiting: &mut Waiting) -> VkResult {
+    if waiting.lost {
+        return Err(vk::Result::ERROR_DEVICE_LOST);
+    }
+    while let Some(next) = waiting.batches.front() {
+        for (one, value) in &next.waits {
+            if one.is_timeline() && !device.core.submits_at_once(one, *value).map_err(code)? {
+                waiting.batches.iter_mut().for_each(|batch| batch.held = true);
+                return Ok(());
+            }
+        }
+        let Some(next) = waiting.batches.pop_front() else { break };
+        // SAFETY: the caller's promise.
+        if let Err(error) = unsafe { make(device, &next) } {
+            waiting.batches.clear();
+            waiting.lost = next.held;
+            return Err(if next.held { vk::Result::ERROR_DEVICE_LOST } else { error });
+        }
+    }
+    Ok(())
+}
+
+/// `vkQueueWaitIdle` and `vkDeviceWaitIdle`: what is set aside counts too.
+pub fn wait_idle(device: &Device) -> VkResult {
+    loop {
+        {
+            let waiting = device.waiting();
+            if waiting.lost {
+                return Err(vk::Result::ERROR_DEVICE_LOST);
+            }
+            if waiting.batches.is_empty() {
+                break;
+            }
+        }
+        // Fails once the device is lost, or nothing might ever end this.
+        device.core.wait_idle().map_err(code)?;
+        std::thread::sleep(Duration::from_micros(100));
+    }
+    device.core.wait_idle().map_err(code)
+}
+
 /// Looks the handles up and gives the batches to the core.
 ///
 /// # Safety
@@ -205,35 +296,31 @@ unsafe fn submit(device: &Device, asked: Vec<Asked>, fence_: vk::Fence) -> VkRes
         list.iter().map(find).collect::<VkResult<Vec<_>>>()
     };
     let mut seen = HashSet::new();
-    let mut lists = Vec::with_capacity(asked.len());
-    let mut buffers = Vec::with_capacity(asked.len());
-    for batch in &asked {
-        lists.push((semaphores(&batch.waits)?, semaphores(&batch.signals)?));
-        let these = batch
-            .commands
-            .iter()
-            .map(|&buffer| {
-                // The core is given each buffer once: twice would be two names for one thing.
-                if !seen.insert(buffer.as_raw()) {
-                    return Err(REFUSED);
-                }
-                // SAFETY: the caller's promise, and no other reference to this one.
-                unsafe { commands(buffer) }.map(|commands| &mut commands.core).ok_or(BAD)
-            })
-            .collect::<VkResult<Vec<&mut CommandBuffer<Gpu>>>>()?;
-        buffers.push(these);
+    let mut batches = Vec::with_capacity(asked.len());
+    for batch in asked {
+        // The core is given each buffer once: twice would be two names for one thing.
+        if !batch.commands.iter().all(|buffer| seen.insert(buffer.as_raw())) {
+            return Err(REFUSED);
+        }
+        let (waits, signals) = (semaphores(&batch.waits)?, semaphores(&batch.signals)?);
+        batches.push(Batch { waits, commands: batch.commands, signals, fence: None, held: false });
     }
-    // The core takes references: the semaphores are kept by `lists` until it returns.
-    fn name(list: &[(Arc<Semaphore>, u64)]) -> Vec<(&Semaphore, u64)> {
-        list.iter().map(|(one, value)| (one.as_ref(), *value)).collect()
+    if let Some(fence) = fence {
+        match batches.last_mut() {
+            Some(last) => last.fence = Some(fence),
+            None => batches.push(Batch {
+                waits: Vec::new(),
+                commands: Vec::new(),
+                signals: Vec::new(),
+                fence: Some(fence),
+                held: false,
+            }),
+        }
     }
-    let named: Vec<_> = lists.iter().map(|(waits, signals)| (name(waits), name(signals))).collect();
-    let batches = buffers
-        .into_iter()
-        .zip(&named)
-        .map(|(commands, (waits, signals))| Submit { waits, commands, signals })
-        .collect();
-    device.core.submit(batches, fence.as_deref()).map_err(code)
+    let mut waiting = device.waiting();
+    waiting.batches.extend(batches);
+    // SAFETY: the caller's promise, and Vulkan's that a pending buffer is left alone.
+    unsafe { flush(device, &mut waiting) }
 }
 
 /// # Safety
@@ -335,7 +422,10 @@ pub unsafe extern "system" fn signal_semaphore(
     result(|| {
         // SAFETY: the caller's promise.
         let (device, info) = unsafe { (device(handle)?, info.as_ref().ok_or(BAD)?) };
-        semaphore(device, info.semaphore)?.signal(info.value).map_err(code)
+        semaphore(device, info.semaphore)?.signal(info.value).map_err(code)?;
+        let mut waiting = device.waiting();
+        // SAFETY: Vulkan's promise that a pending buffer is left alone, and alive.
+        unsafe { flush(device, &mut waiting) }
     })
 }
 
@@ -345,7 +435,7 @@ pub unsafe extern "system" fn queue_wait_idle(handle: vk::Queue) -> vk::Result {
     result(|| {
         // SAFETY: the caller's promise; a queue lives as long as its device.
         let device = unsafe { &*object::<Queue>(handle).ok_or(BAD)?.device };
-        device.core.wait_idle().map_err(code)
+        wait_idle(device)
     })
 }
 

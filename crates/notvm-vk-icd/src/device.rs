@@ -12,11 +12,13 @@ use crate::handle::*;
 use crate::image::image_desc;
 use crate::instance::Physical;
 use crate::render_pass::{Framebuffer, Pass};
+use crate::sync::Waiting;
 use crate::Gpu;
 
 pub struct Device {
     pub core: Core<Gpu>,
     front: Mutex<Front>,
+    waiting: Mutex<Waiting>,
     queue: *mut Dispatch<Queue>,
 }
 
@@ -49,6 +51,11 @@ pub struct Front {
 impl Device {
     pub fn front(&self) -> MutexGuard<'_, Front> {
         self.front.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Taken before `front`, never while it is held.
+    pub fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -214,7 +221,7 @@ pub unsafe extern "system" fn create_device(
         let gpu = crate::open().map_err(|_| vk::Result::ERROR_INITIALIZATION_FAILED)?;
         let core = Core::new(gpu).map_err(code)?;
         let queue = make(Queue { device: std::ptr::null() });
-        let device = make(Device { core, front: Mutex::default(), queue });
+        let device = make(Device { core, front: Mutex::default(), waiting: Mutex::default(), queue });
         // SAFETY: both were just made, and nobody else has them.
         unsafe { (*queue).body.device = &(*device).body };
         *out = dispatchable(device);
@@ -271,7 +278,7 @@ pub unsafe extern "system" fn get_device_queue2(
 /// The device is null or one of ours.
 pub unsafe extern "system" fn device_wait_idle(handle: vk::Device) -> vk::Result {
     // SAFETY: the caller's promise.
-    result(|| unsafe { device(handle) }?.core.wait_idle().map_err(code))
+    result(|| crate::sync::wait_idle(unsafe { device(handle) }?))
 }
 
 // Memory.
