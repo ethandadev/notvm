@@ -577,6 +577,10 @@ impl notvm_display::Input for UsbInput {
         }
     }
 
+    fn media_keys(&self) -> bool {
+        self.0.as_ref().is_some_and(|usb| usb.has_media_keys())
+    }
+
     fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i16) {
         if let Some(usb) = &self.0 {
             usb.mouse(dx, dy, buttons, wheel);
