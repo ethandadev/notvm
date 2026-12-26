@@ -357,14 +357,11 @@ impl Gpu for Metal {
             let pipeline = MTL4RenderPipelineDescriptor::new();
             let vertex = function(&desc.vertex)?;
             pipeline.setVertexFunctionDescriptor(Some(&vertex));
-            match &desc.fragment {
-                Some(fragment) => {
-                    let fragment = function(fragment)?;
-                    pipeline.setFragmentFunctionDescriptor(Some(&fragment));
-                }
-                // Rasterization stays on: Metal refuses a vertex function that returns a position
-                // without it. The colour attachments are masked off instead.
-                None => {}
+            // Without one, rasterization stays on: Metal refuses a vertex function that returns a
+            // position without it. The colour attachments are masked off below instead.
+            if let Some(fragment) = &desc.fragment {
+                let fragment = function(fragment)?;
+                pipeline.setFragmentFunctionDescriptor(Some(&fragment));
             }
             pipeline.setInputPrimitiveTopology(match desc.topology {
                 Topology::Points => MTLPrimitiveTopologyClass::Point,
