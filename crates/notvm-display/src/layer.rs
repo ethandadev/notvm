@@ -89,8 +89,28 @@ impl Layer {
             let _: () = msg_send![class!(CATransaction), begin];
             let _: () = msg_send![class!(CATransaction), setDisableActions: true];
             let _: () = msg_send![&*self.layer, setFrame: below];
+            let _: () = msg_send![&*self.layer, setMagnificationFilter: &*string("linear")];
             // Width and height follow the window's.
             let _: () = msg_send![&*self.layer, setAutoresizingMask: 2u32 | 16];
+            let _: () = msg_send![class!(CATransaction), commit];
+        }
+    }
+
+    /// Put the picture at this place, in points from the window's top left corner.
+    pub fn frame(&self, x: f64, y: f64, width: f64, height: f64) {
+        // SAFETY: as above.
+        unsafe {
+            let bounds: Rect = msg_send![&*self.back, bounds];
+            let flipped: bool = msg_send![&*self.back, isGeometryFlipped];
+            let y = if flipped { y } else { bounds.size.height - y - height };
+            let rect = Rect { origin: Point { x, y }, size: Size { width, height } };
+            let _: () = msg_send![class!(CATransaction), begin];
+            let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+            let _: () = msg_send![&*self.layer, setFrame: rect];
+            // It is placed anew at each change of the window.
+            let _: () = msg_send![&*self.layer, setAutoresizingMask: 0u32];
+            // Pixels twice the size stay square.
+            let _: () = msg_send![&*self.layer, setMagnificationFilter: &*string("nearest")];
             let _: () = msg_send![class!(CATransaction), commit];
         }
     }

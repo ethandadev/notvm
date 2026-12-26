@@ -15,6 +15,7 @@
 
 use crate::shortcuts::{modifier, Shortcuts};
 use crate::text::{Stroke, Typing};
+use crate::view::Zoom;
 use std::collections::BTreeSet;
 use winit::event::TouchPhase;
 use winit::keyboard::KeyCode;
@@ -127,6 +128,8 @@ pub enum Action {
     Paste,
     FullScreen,
     CopyScreen,
+    /// Show the picture fitted to the window, at 100% or at 200%.
+    Zoom(Zoom),
     /// Enter immersive mode, or leave it.
     Immersive,
     Pause,
@@ -339,6 +342,9 @@ impl<I: Input> Translator<I> {
             let action = match letter {
                 KEY_F => Some(Action::FullScreen),
                 KEY_C => Some(Action::CopyScreen),
+                KEY_0 => Some(Action::Zoom(Zoom::Fit)),
+                KEY_1 => Some(Action::Zoom(Zoom::Actual)),
+                KEY_2 => Some(Action::Zoom(Zoom::Double)),
                 KEY_BACKSPACE => None,
                 _ => None,
             };
@@ -655,6 +661,10 @@ impl<I: Input> Translator<I> {
 
 const CAPS_LOCK: u8 = 57;
 const KEY_V: u8 = 25;
+// The digits of the top row, by place or by what they type.
+const KEY_1: u8 = 30;
+const KEY_2: u8 = 31;
+const KEY_0: u8 = 39;
 const KEY_C: u8 = 6;
 const KEY_F: u8 = 9;
 const KEY_BACKSPACE: u8 = 42;
@@ -1065,6 +1075,20 @@ mod tests {
         t.key(KeyCode::SuperLeft, None, false);
         t.key(KeyCode::ControlLeft, None, false);
         assert_eq!(taken(&log), ["key 224 true", "key 224 false"]);
+    }
+
+    #[test]
+    fn control_command_and_a_digit_choose_the_size_of_the_picture() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        t.key(KeyCode::ControlLeft, None, true);
+        t.key(KeyCode::SuperLeft, None, true);
+        for (code, zoom) in
+            [(KeyCode::Digit0, Zoom::Fit), (KeyCode::Digit1, Zoom::Actual), (KeyCode::Digit2, Zoom::Double)]
+        {
+            assert_eq!(t.key(code, None, true), Some(Action::Zoom(zoom)));
+            t.key(code, None, false);
+        }
     }
 
     #[test]

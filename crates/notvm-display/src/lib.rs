@@ -9,10 +9,12 @@ mod input;
 mod layer;
 mod mackeys;
 mod pace;
+pub mod place;
 pub mod record;
 mod shortcuts;
 mod text;
 mod touches;
+mod view;
 mod vsync;
 
 pub use input::{Finger, Input, MOST_FINGERS, POINTER_MAX, TOUCH_HEIGHT, TOUCH_WIDTH};
@@ -24,14 +26,16 @@ use input::{guest_position, Action, Translator};
 use layer::Layer;
 use notvm_core::fb::Framebuffer;
 use pace::{Pacer, Quiet};
+use place::{Keeper, Kept, Monitor, Place};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use view::{Area, Zoom};
 use vsync::Vsync;
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::Key;
@@ -49,6 +53,8 @@ const HINT: Duration = Duration::from_secs(5);
 const LOOK: Duration = Duration::from_secs(1);
 /// The longest the window sleeps when the guest says when its picture changes.
 const IDLE: Duration = Duration::from_millis(100);
+/// How long a window has to stay put before its place is kept.
+const STAY: Duration = Duration::from_secs(1);
 
 /// What can be asked of the window from another thread, through [`Looks::remote`].
 pub const IMMERSIVE_ON: u8 = 1;
@@ -102,6 +108,12 @@ struct App<I> {
     picture: (u32, u32),
     /// Wakes the loop, for the fingers on the trackpad.
     wake: winit::event_loop::EventLoopProxy<()>,
+    zoom: Zoom,
+    /// Where the window's place is kept, and what was read from there.
+    keeper: Option<Keeper>,
+    kept: Kept,
+    /// The window was moved, resized or zoomed at this time, and its place is still to be kept.
+    moved_at: Option<Instant>,
 }
 
 impl<I: Input> App<I> {
@@ -129,6 +141,69 @@ impl<I: Input> App<I> {
         window.set_title(&format!("{} - {hint}", self.title));
     }
 
+    fn set_zoom(&mut self, zoom: Zoom) {
+        if self.immersive.is_some() {
+            return;
+        }
+        self.zoom = zoom;
+        if let Some((window, _)) = &self.window {
+            self.resized = Some((window.inner_size(), Instant::now()));
+        }
+        self.moved_at = Some(Instant::now());
+        self.lay_out();
+        self.hint(zoom.words().to_string());
+    }
+
+    /// Where the picture shows, in the window's pixels.
+    fn picture_area(&self, size: PhysicalSize<u32>) -> Area {
+        // The picture starts below the strip beside a notch.
+        let top = self.fit.map_or(0.0, |f| f.top * f.scale);
+        let area = Area { x: 0.0, y: top, width: f64::from(size.width), height: f64::from(size.height) - top };
+        let zoom = if self.immersive.is_some() { Zoom::Fit } else { self.zoom };
+        view::shown(area, self.picture, zoom)
+    }
+
+    /// Put the picture's layer where the pointer takes it to be.
+    fn lay_out(&self) {
+        let Some((window, layer)) = &self.window else { return };
+        if self.immersive.is_some() || self.zoom == Zoom::Fit {
+            layer.arrange(self.fit.map_or(0.0, |f| f.top));
+        } else {
+            let area = self.picture_area(window.inner_size());
+            let scale = window.scale_factor();
+            layer.frame(area.x / scale, area.y / scale, area.width / scale, area.height / scale);
+        }
+    }
+
+    /// Note the picture's size, and lay it out again if that has changed.
+    fn pictured(&mut self, size: (u32, u32)) {
+        if self.picture != size {
+            self.picture = size;
+            self.lay_out();
+        }
+    }
+
+    /// Keep where the window is, unless it fills a screen, which is not a place to come back to.
+    fn keep_place(&mut self) {
+        let Some((window, _)) = &self.window else { return };
+        if self.immersive.is_some() || self.enter_at.is_some() || window.fullscreen().is_some() {
+            return;
+        }
+        if window.is_minimized() == Some(true) {
+            return;
+        }
+        let (Some(monitor), Ok(corner)) = (window.current_monitor(), window.outer_position()) else { return };
+        let scale = window.scale_factor();
+        let corner = corner.to_logical::<f64>(scale);
+        let size = window.inner_size().to_logical::<f64>(scale);
+        let place = Place::of(&measured(&monitor), (corner.x, corner.y), (size.width, size.height), self.zoom);
+        let line = place.line();
+        self.kept.take(&line);
+        if let Some(keeper) = &self.keeper {
+            (keeper.tell)(&line);
+        }
+    }
+
     fn act(&mut self, action: Action) {
         match action {
             Action::ReleaseMouse => self.update_capture(),
@@ -139,6 +214,7 @@ impl<I: Input> App<I> {
                     window.set_fullscreen(full);
                 }
             }
+            Action::Zoom(zoom) => self.set_zoom(zoom),
             Action::Immersive if self.immersive.is_some() => self.leave(),
             Action::Immersive => self.enter(),
             Action::Pause => {
@@ -225,9 +301,7 @@ impl<I: Input> App<I> {
             self.fb.resize(width, height);
         }
         self.input.set_immersive(false);
-        if let Some((_, layer)) = &self.window {
-            layer.arrange(0.0);
-        }
+        self.lay_out();
         self.hint_until = None;
         self.say(None);
         self.update_capture();
@@ -274,6 +348,10 @@ impl<I: Input> App<I> {
             if let Some(immersive) = &mut self.immersive {
                 immersive.retry_keyboard();
             }
+        }
+        if self.moved_at.is_some_and(|at| now >= at + STAY) {
+            self.moved_at = None;
+            self.keep_place();
         }
         if self.hint_until.is_some_and(|until| now >= until) {
             self.hint_until = None;
@@ -323,6 +401,15 @@ impl<I: Input> ApplicationHandler for App<I> {
             .with_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)))
             .with_inner_size(PhysicalSize::new(self.fb.width, self.fb.height));
         let window = event_loop.create_window(attributes).expect("cannot open a window");
+        let monitors: Vec<Monitor> = event_loop.available_monitors().map(|m| measured(&m)).collect();
+        let scale = window.scale_factor();
+        let bar = f64::from(window.outer_size().height.saturating_sub(window.inner_size().height)) / scale;
+        if let Some((monitor, place)) = self.kept.open(&monitors, bar) {
+            // The corner first: the size in points then means the same on that monitor's density.
+            window.set_outer_position(LogicalPosition::new(monitor.x + place.x, monitor.y + place.y));
+            let _ = window.request_inner_size(LogicalSize::new(place.width, place.height));
+            self.zoom = place.zoom;
+        }
         let mut layer = Layer::new(&window, self.fb.width, self.fb.height).expect("cannot draw in the window");
         let (width, height) = self.fb.read_pixels(&mut self.shown);
         self.picture = (width, height);
@@ -401,20 +488,21 @@ impl<I: Input> ApplicationHandler for App<I> {
             WindowEvent::PinchGesture { delta, phase, .. } => self.input.pinch(delta, phase),
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some((window, _)) = &self.window {
-                    let size = window.inner_size();
-                    // The picture starts below the strip beside a notch.
-                    let top = self.fit.map_or(0.0, |f| f.top * f.scale);
+                    let area = self.picture_area(window.inner_size());
                     self.input.moved(guest_position(
-                        (f64::from(size.width), f64::from(size.height) - top),
+                        (area.width, area.height),
                         (f64::from(self.picture.0), f64::from(self.picture.1)),
-                        (position.x, position.y - top),
+                        (position.x - area.x, position.y - area.y),
                     ));
                 }
             }
             // In immersive mode the display says what size the guest should be, not the window.
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 && self.immersive.is_none() => {
                 self.resized = Some((size, Instant::now()));
+                self.moved_at = Some(Instant::now());
+                self.lay_out();
             }
+            WindowEvent::Moved(_) => self.moved_at = Some(Instant::now()),
             WindowEvent::Focused(focused) => {
                 self.input.release_all();
                 self.input.focus(focused);
@@ -449,7 +537,8 @@ impl<I: Input> ApplicationHandler for App<I> {
         if let Some((size, _)) = self.resized.filter(|(_, at)| now - *at >= SETTLE) {
             self.resized = None;
             // Without an adapter that can change, the picture is scaled to the window, as before.
-            self.fb.resize(size.width, size.height);
+            let (width, height) = self.zoom.guest_size(size.width, size.height);
+            self.fb.resize(width, height);
         }
         let changes = self.fb.changes();
         // A change that can be noticed is shown at once, unless one was in this refresh of the screen already.
@@ -459,11 +548,12 @@ impl<I: Input> ApplicationHandler for App<I> {
         }
         let held = self.pacer.wait(now).filter(|_| due);
         let mut shown = false;
+        let mut picture = self.picture;
         if let Some((_, layer)) = self.window.as_mut().filter(|_| due && held.is_none()) {
             self.next_frame = now + FRAME;
             self.seen = changes;
             if let Some(surface) = self.fb.surface() {
-                self.picture = self.fb.picture_size();
+                picture = self.fb.picture_size();
                 layer.show_surface(&surface);
                 shown = true;
                 self.showing_surface = true;
@@ -471,7 +561,7 @@ impl<I: Input> ApplicationHandler for App<I> {
                 let (width, height) = self.fb.read_pixels(&mut self.frame);
                 if self.frame != self.shown || self.showing_surface {
                     std::mem::swap(&mut self.frame, &mut self.shown);
-                    self.picture = (width, height);
+                    picture = (width, height);
                     layer.show(&self.shown, width, height);
                     shown = true;
                     self.showing_surface = false;
@@ -484,6 +574,7 @@ impl<I: Input> ApplicationHandler for App<I> {
                 self.next_frame = now + self.quiet.wait(now, FRAME);
             }
         }
+        self.pictured(picture);
         if shown {
             self.pacer.shown(now);
             if let Some(vsync) = &mut self.vsync {
@@ -494,6 +585,20 @@ impl<I: Input> ApplicationHandler for App<I> {
         let wait = if changes.is_some() { now + IDLE } else { self.next_frame.max(now + Duration::from_millis(1)) };
         // One held back is shown when its turn comes, whether or not anything wakes the loop.
         event_loop.set_control_flow(ControlFlow::WaitUntil(held.unwrap_or(wait)));
+    }
+}
+
+/// A monitor in points, each counted by its own density, as macOS arranges them.
+fn measured(monitor: &winit::monitor::MonitorHandle) -> Monitor {
+    let scale = monitor.scale_factor();
+    let corner = monitor.position().to_logical::<f64>(scale);
+    let size = monitor.size().to_logical::<f64>(scale);
+    Monitor {
+        name: monitor.name().unwrap_or_default(),
+        x: corner.x,
+        y: corner.y,
+        width: size.width,
+        height: size.height,
     }
 }
 
@@ -565,7 +670,13 @@ pub fn run(
     translator.set_swap_command(looks.swap_command);
     translator.set_by_character(looks.by_character);
     let now = Instant::now();
+    let keeper = place::keeper();
+    let kept = keeper.as_ref().map(|k| place::read(&k.file)).unwrap_or_default();
     let mut app = App {
+        zoom: Zoom::Fit,
+        keeper,
+        kept,
+        moved_at: None,
         input: translator,
         on_pause: Box::new(on_pause),
         on_drop: Box::new(on_drop),

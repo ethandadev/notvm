@@ -1,0 +1,260 @@
+//! Where a machine's window was, on each monitor it has been on, kept beside its disk as `<disk>.window`.
+//!
+//! All sizes are in points, which mean the same on screens of any density, and a place is counted from its monitor's
+//! own corner, so that monitors can be arranged anew. The sandboxed process does not write the file: it hands each
+//! line to whoever [`keep_in`] was given.
+
+use crate::view::Zoom;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// The most monitors kept.
+const MOST: usize = 8;
+/// The most of the file that is read.
+const MOST_BYTES: u64 = 4096;
+/// The line that says the keys that release the mouse have been told.
+const TOLD: &str = "told";
+
+/// A monitor as it is now: its name and size, and where its corner is among the others.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Monitor {
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Monitor {
+    /// What tells it from other monitors.
+    fn key(&self) -> String {
+        format!("{} ({}x{})", self.name, self.width.round(), self.height.round())
+    }
+}
+
+/// The window on one monitor: its corner counted from the monitor's, and the size inside its frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub zoom: Zoom,
+    monitor: String,
+}
+
+impl Place {
+    /// The place of a window whose frame's corner is at `corner`, on `monitor`.
+    pub fn of(monitor: &Monitor, corner: (f64, f64), size: (f64, f64), zoom: Zoom) -> Place {
+        Place {
+            x: (corner.0 - monitor.x).round(),
+            y: (corner.1 - monitor.y).round(),
+            width: size.0.round(),
+            height: size.1.round(),
+            zoom,
+            monitor: monitor.key(),
+        }
+    }
+
+    pub fn line(&self) -> String {
+        let Place { x, y, width, height, zoom, monitor } = self;
+        format!("{x} {y} {width} {height} {} {monitor}", zoom.number())
+    }
+
+    fn parse(line: &str) -> Option<Place> {
+        let mut parts = line.splitn(6, ' ');
+        let mut number = || parts.next()?.parse::<f64>().ok().filter(|n| n.abs() <= 100_000.0);
+        let (x, y, width, height) = (number()?, number()?, number()?, number()?);
+        let zoom = Zoom::from_number(parts.next()?.parse().ok()?)?;
+        let monitor = parts.next()?;
+        let named = !monitor.is_empty() && monitor.len() <= 100 && !monitor.chars().any(char::is_control);
+        (width >= 1.0 && height >= 1.0 && named).then(|| Place { x, y, width, height, zoom, monitor: monitor.into() })
+    }
+}
+
+/// What the file holds, the monitor last used first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Kept {
+    pub told: bool,
+    places: Vec<Place>,
+}
+
+impl Kept {
+    /// What can be made of `text`; a line that says nothing is left out.
+    pub fn parse(text: &str) -> Kept {
+        let places = text.lines().filter_map(Place::parse).take(MOST).collect();
+        Kept { told: text.lines().any(|l| l == TOLD), places }
+    }
+
+    pub fn text(&self) -> String {
+        let told = self.told.then(|| TOLD.to_string());
+        told.into_iter().chain(self.places.iter().map(Place::line)).map(|l| l + "\n").collect()
+    }
+
+    /// Take in one line, as the window's process sends it. False if it says nothing.
+    pub fn take(&mut self, line: &str) -> bool {
+        if line == TOLD {
+            self.told = true;
+            return true;
+        }
+        let Some(place) = Place::parse(line) else { return false };
+        self.places.retain(|p| p.monitor != place.monitor);
+        self.places.insert(0, place);
+        self.places.truncate(MOST);
+        true
+    }
+
+    /// Where to open, given the monitors there are: on the one last used that is still there, and wholly on it.
+    /// `bar` is the height of the window's title bar. `None` if none of them has been used.
+    pub fn open<'a>(&self, monitors: &'a [Monitor], bar: f64) -> Option<(&'a Monitor, Place)> {
+        self.places.iter().find_map(|place| {
+            let monitor = monitors.iter().find(|m| m.key() == place.monitor)?;
+            Some((monitor, within(place.clone(), monitor, bar)))
+        })
+    }
+}
+
+/// `place`, made small enough for `monitor` and moved so that none of it is off it.
+fn within(mut place: Place, monitor: &Monitor, bar: f64) -> Place {
+    place.width = place.width.min(monitor.width);
+    place.height = place.height.min(monitor.height - bar).max(1.0);
+    place.x = place.x.min(monitor.width - place.width).max(0.0);
+    place.y = place.y.min(monitor.height - place.height - bar).max(0.0);
+    place
+}
+
+/// The file beside `disk`.
+pub fn file_of(disk: &Path) -> PathBuf {
+    let mut name = disk.as_os_str().to_owned();
+    name.push(".window");
+    name.into()
+}
+
+/// What `file` holds: nothing if it is not there or cannot be read.
+pub fn read(file: &Path) -> Kept {
+    let mut bytes = Vec::new();
+    match fs::File::open(file).and_then(|f| f.take(MOST_BYTES).read_to_end(&mut bytes)) {
+        Ok(_) => Kept::parse(&String::from_utf8_lossy(&bytes)),
+        Err(_) => Kept::default(),
+    }
+}
+
+/// Take `line` into `file`, which is replaced by a rename: a link in its place is not written through.
+pub fn write(file: &Path, line: &str) -> io::Result<()> {
+    let mut kept = read(file);
+    if !kept.take(line) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut part = file.as_os_str().to_owned();
+    part.push(format!(".{}.tmp", std::process::id()));
+    let part = PathBuf::from(part);
+    let _ = fs::remove_file(&part);
+    let mut new = fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
+    io::Write::write_all(&mut new, kept.text().as_bytes())?;
+    fs::rename(&part, file)
+}
+
+/// Where the window's place is read from, and who writes it.
+pub(crate) struct Keeper {
+    pub file: PathBuf,
+    pub tell: Box<dyn Fn(&str) + Send>,
+}
+
+static KEEPER: Mutex<Option<Keeper>> = Mutex::new(None);
+
+/// Have the window that [`crate::run`] opens next go where `file` says, and hand `tell` each line to be taken into
+/// it, with [`write`].
+pub fn keep_in(file: PathBuf, tell: impl Fn(&str) + Send + 'static) {
+    *KEEPER.lock().unwrap() = Some(Keeper { file, tell: Box::new(tell) });
+}
+
+pub(crate) fn keeper() -> Option<Keeper> {
+    KEEPER.lock().unwrap().take()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(name: &str, x: f64, y: f64, width: f64, height: f64) -> Monitor {
+        Monitor { name: name.into(), x, y, width, height }
+    }
+
+    /// A laptop's screen with a larger one to its left, whose corner is therefore negative.
+    fn desk() -> [Monitor; 2] {
+        [monitor("built in", 0.0, 0.0, 1512.0, 982.0), monitor("left", -2560.0, -200.0, 2560.0, 1440.0)]
+    }
+
+    fn kept(monitor: &Monitor, corner: (f64, f64), size: (f64, f64)) -> Kept {
+        let mut kept = Kept::default();
+        assert!(kept.take(&Place::of(monitor, corner, size, Zoom::Fit).line()));
+        kept
+    }
+
+    #[test]
+    fn a_window_left_of_the_main_screen_goes_back_there() {
+        let desk = desk();
+        let kept = kept(&desk[1], (-2000.0, 100.0), (1280.0, 800.0));
+        let (on, place) = kept.open(&desk, 28.0).unwrap();
+        assert_eq!((on.x + place.x, on.y + place.y, place.width, place.height), (-2000.0, 100.0, 1280.0, 800.0));
+        // And still there once the monitors have been arranged anew.
+        let moved = [desk[0].clone(), monitor("left", 1512.0, 0.0, 2560.0, 1440.0)];
+        let (on, place) = kept.open(&moved, 28.0).unwrap();
+        assert_eq!((on.x + place.x, on.y + place.y), (2072.0, 300.0));
+    }
+
+    #[test]
+    fn a_monitor_that_is_gone_is_passed_over_for_one_used_before() {
+        let desk = desk();
+        let mut kept = kept(&desk[0], (10.0, 40.0), (800.0, 600.0));
+        kept.take(&Place::of(&desk[1], (-2000.0, 100.0), (1920.0, 1200.0), Zoom::Double).line());
+        assert_eq!(kept.open(&desk, 28.0).unwrap().0.name, "left");
+        let (on, place) = kept.open(&desk[..1], 28.0).unwrap();
+        assert_eq!((on.name.as_str(), place.x, place.width), ("built in", 10.0, 800.0));
+        assert_eq!(kept.open(&[monitor("projector", 0.0, 0.0, 1920.0, 1080.0)], 28.0), None);
+    }
+
+    #[test]
+    fn a_window_is_never_off_its_monitor() {
+        let desk = desk();
+        for (corner, size) in [((1400.0, 900.0), (800.0, 600.0)), ((-500.0, -500.0), (4000.0, 3000.0))] {
+            let (on, p) = kept(&desk[0], corner, size).open(&desk, 28.0).unwrap();
+            assert!(p.x >= 0.0 && p.y >= 0.0, "{p:?}");
+            assert!(p.x + p.width <= on.width && p.y + p.height + 28.0 <= on.height, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_monitor_has_one_place_and_only_so_many_are_kept() {
+        let mut kept = Kept::default();
+        for n in 0..20 {
+            let m = monitor(&format!("m{n}"), 0.0, 0.0, 1000.0, 800.0);
+            kept.take(&Place::of(&m, (0.0, 0.0), (500.0, 400.0), Zoom::Fit).line());
+            kept.take(&Place::of(&m, (1.0, 1.0), (500.0, 400.0), Zoom::Actual).line());
+        }
+        kept.take(TOLD);
+        assert_eq!((kept.places.len(), kept.places[0].x), (MOST, 1.0));
+        assert_eq!(Kept::parse(&kept.text()), kept);
+    }
+
+    #[test]
+    fn a_line_that_says_nothing_is_not_taken() {
+        for line in ["", "1 2 3", "1 2 0 5 0 m", "1 2 NaN 5 0 m", "1 2 3 4 7 m", "1 2 3 4 0 ", "1 2 3 4 0 a\tb"] {
+            assert!(!Kept::default().take(line), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn the_file_takes_one_line_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("notvm-window-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = file_of(&dir.join("disk.img"));
+        write(&file, TOLD).unwrap();
+        write(&file, "1 2 300 200 1 a monitor").unwrap();
+        assert!(write(&file, "nonsense").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "told\n1 2 300 200 1 a monitor\n");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
