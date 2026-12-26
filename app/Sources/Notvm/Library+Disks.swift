@@ -131,11 +131,12 @@ extension Library {
             == disks.resolvingSymlinksInPath().path
     }
 
-    /// The other machines that have `machine`'s second disk, as their disk or their second one.
-    func alsoUsingSecondDisk(of machine: Machine) -> [Machine] {
+    /// The other machines of `among`, the listed ones unless said, that have `machine`'s second disk, as their disk or
+    /// their second one.
+    func alsoUsingSecondDisk(of machine: Machine, among: [Machine]? = nil) -> [Machine] {
         guard let second = machine.secondDisk else { return [] }
         let path = Self.standardized(second)
-        return machines.filter { other in
+        return (among ?? machines).filter { other in
             other.id != machine.id
                 && [other.disk, other.secondDisk].contains { $0.map(Self.standardized) == path }
         }

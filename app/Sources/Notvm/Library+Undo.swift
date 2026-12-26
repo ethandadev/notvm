@@ -33,6 +33,8 @@ extension Library {
         guard removed.canBeRestored, reinsert(removed.machine, at: removed.index) else { return nil }
         // An older one put back by its notice leaves the last one where it is.
         if lastRemoved?.machine.id == removed.machine.id { lastRemoved = nil }
+        // Listed again, what it has is what the list says now.
+        TakenOff.machines.removeAll { $0.id == removed.machine.id }
         return removed.machine.id
     }
 

@@ -485,3 +485,36 @@ final class Keep {
     #expect(keep.read(machine.disk + ".deleted") != nil)
     #expect(said.isEmpty && keep.library.problem == nil)
 }
+
+@MainActor @Test func aRemovedMachinesDisksStayForUndo() throws {
+    let keep = try Keep("removed")
+    var first = Machine(name: "A", system: .linux, disk: try keep.file("a.img", in: keep.disks).path)
+    first.secondDisk = try keep.file("shared data.ndisk", in: keep.disks).path
+    var second = Machine(name: "B", system: .linux, disk: try keep.file("b.img", in: keep.disks).path)
+    second.secondDisk = first.secondDisk
+    var third = Machine(name: "C", system: .linux, disk: try keep.file("c.img", in: keep.disks).path)
+    third.secondDisk = first.disk
+    try keep.add(first)
+    try keep.add(third)
+    let removed = try #require(keep.library.removeKeepingDisk(first.id))
+    // A's disk is C's second disk.
+    keep.library.remove(third.id, trash: true)
+    #expect(removed.canBeRestored)
+    // And the data disk A had is not only B's to take along.
+    try keep.add(second)
+    keep.library.remove(second.id, trash: true)
+    #expect(keep.inDisks == ["a.img", "shared data.ndisk"])
+}
+
+@MainActor @Test func aSecondDiskThatIsARemovedMachinesDiskKeepsItFromTheTrash() throws {
+    let keep = try Keep("lent")
+    let first = Machine(name: "A", system: .linux, disk: try keep.file("a.img", in: keep.disks).path)
+    var second = Machine(name: "B", system: .linux, disk: try keep.file("b.img", in: keep.disks).path)
+    second.secondDisk = first.disk
+    try keep.add(second)
+    try keep.add(first)
+    // B, which has A's disk too, is taken off first; then A with its disk.
+    _ = try #require(keep.library.removeKeepingDisk(second.id))
+    keep.library.remove(first.id, trash: true)
+    #expect(keep.inDisks == ["a.img", "b.img"])
+}

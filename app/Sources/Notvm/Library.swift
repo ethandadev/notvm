@@ -782,22 +782,24 @@ final class Library {
     }
 
     /// Whether "Move Disk to Trash" takes the second disk too: one among the library's disks, which no other machine
-    /// has and nothing is using. One from elsewhere is the person's own.
+    /// has, nor one taken off the list that can be put back, and nothing is using. One from elsewhere is the person's own.
     func trashesSecondDisk(of machine: Machine) -> Bool {
         guard owns(machine), let second = machine.secondDisk, isInDisks(second),
               FileManager.default.fileExists(atPath: second) else { return false }
-        return alsoUsingSecondDisk(of: machine).isEmpty && !Self.inUse(second)
+        return alsoUsingSecondDisk(of: machine, among: machines + TakenOff.machines).isEmpty && !Self.inUse(second)
     }
 
     /// What `notvm-mac` keeps beside a disk: the machine's boot memory, model and number.
     nonisolated static let macFiles = [".aux", ".hardware", ".machine"]
 
     /// Whether the app made the disk, rather than being pointed at it, and no other machine has it, as its disk or its
-    /// second one.
+    /// second one. Nor may one taken off the list have it as its second disk, which putting that back would miss.
     func owns(_ machine: Machine) -> Bool {
         URL(fileURLWithPath: machine.disk).deletingLastPathComponent().standardizedFileURL == disks.standardizedFileURL
             && machines.filter { $0.disk == machine.disk }.count == 1
-            && !machines.contains { $0.secondDisk.map(Self.standardized) == Self.standardized(machine.disk) }
+            && !(machines + TakenOff.machines).contains {
+                $0.secondDisk.map(Self.standardized) == Self.standardized(machine.disk)
+            }
     }
 
     func move(_ from: IndexSet, to: Int) {
