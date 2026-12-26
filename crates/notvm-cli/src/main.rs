@@ -69,22 +69,6 @@ static FOCUSED: std::sync::LazyLock<Arc<AtomicBool>> = std::sync::LazyLock::new(
 /// The machine, for the console's way of quitting, which is set up before there is one.
 static RUNNING: std::sync::OnceLock<Arc<Machine>> = std::sync::OnceLock::new();
 
-/// What a machine that passes for an Arm laptop (`preset` in `--profile`) gets where nothing was asked for: the
-/// laptop's number of processors and its memory, cut to what this Mac has, and SMBIOS's memory size follows the
-/// machine's. A machine with no laptop is not touched.
-fn laptop_defaults(a: &mut Args) {
-    let Some(laptop) = a.profile.laptop else { return };
-    if !a.cpus_given {
-        let host = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
-        a.cpus = laptop.default_cpus.min(host).clamp(1, boot::MAX_CPUS);
-    }
-    if !a.mem_given {
-        let host_mib = sysctl_number("hw.memsize").map_or(8 << 10, |bytes| (bytes >> 20) as usize);
-        a.mem_mb = (laptop.default_mem_mib as usize).min(host_mib / 2).max(128);
-    }
-    a.profile.ram_bytes = (a.mem_mb as u64) << 20;
-}
-
 fn sysctl_number(name: &str) -> Option<u64> {
     let out = std::process::Command::new("/usr/sbin/sysctl").args(["-n", name]).output().ok()?;
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
@@ -110,28 +94,6 @@ fn list_usb() -> ! {
         }
     }
     std::process::exit(0);
-}
-
-/// What to say when the clock of `--clock` can be put right over the network: a guest's time service would undo it.
-fn clock_warning(a: &Args) -> Option<String> {
-    let at = a.clock?;
-    if !a.net || a.host_only {
-        return None;
-    }
-    let date = notvm_core::date::format_rfc3339(at);
-    Some(if a.bridge.is_some() || a.vm_network.is_some() {
-        format!(
-            "the clock starts at {date}, but the guest's network does not pass the NAT, which alone can drop time \
-             servers: the guest may set its clock right"
-        )
-    } else if !a.block_ntp {
-        format!(
-            "the clock starts at {date}, but the guest can ask a time server and set it right: --block-ntp drops \
-             what it sends them (or turn time sync off in the guest)"
-        )
-    } else {
-        return None;
-    })
 }
 
 /// Whether `--bridge` can go with the rest of what is asked for. The guest on the Mac's own network has its own address

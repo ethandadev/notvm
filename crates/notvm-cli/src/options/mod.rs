@@ -1,13 +1,15 @@
 //! The command line: what notvm is asked to do, and the text that says what it can be asked.
 
+mod machine;
 #[cfg(test)]
 mod tests;
 mod usage;
 
-use crate::{address_of, check_bridge, clock_warning, laptop_defaults, list_usb, mebibytes, parse_forward};
+use crate::{address_of, check_bridge, list_usb, mebibytes, parse_forward};
 use crate::{gdb, password, setup, stealth};
 use notvm_devices::virtiofs;
 
+use machine::{clock_warning, laptop_defaults};
 use usage::refuse;
 pub(crate) use usage::{help_for, usage};
 
@@ -261,21 +263,13 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
     let mut it = arguments.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().unwrap_or_else(|| refuse(&k));
+        if machine::take(&mut a, &k, &mut val) {
+            continue;
+        }
         match k.as_str() {
-            "--kernel" => a.kernel = val(),
-            "--initrd" => a.initrd = Some(val()),
-            "--cmdline" => a.cmdline = val(),
-            "--mem" => {
-                a.mem_mb = val().parse().unwrap_or_else(|_| refuse(&k));
-                a.mem_given = true;
-            }
             "--disk" => a.disk = Some(val()),
             "--disposable" => a.disposable = true,
             "--discard-state" => a.discard_state = true,
-            "--firmware" => a.firmware = Some(val()),
-            "--nvram" => a.nvram = Some(val()),
-            "--no-tpm" => a.tpm = false,
-            "--secure-boot" => a.secure_boot = true,
             "--no-net" => a.net = false,
             "--nic" => match val().as_str() {
                 "intel" => a.usb_nic = false,
@@ -294,13 +288,9 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
             "--vm-network" => a.vm_network = Some(val()),
             "--bridge" => a.bridge = Some(val()),
             "--gpu" => a.gpu = true,
-            "--balloon" => a.balloon = true,
             "--no-usb" => a.usb = false,
             "--no-audio" => a.audio = false,
             "--microphone" => a.microphone = true,
-            "--background" => a.background = true,
-            "--cores" => a.cores = notvm_core::cores::Cores::parse(&val()).unwrap_or_else(|| refuse(&k)),
-            "--battery-saver" => a.battery_saver = true,
             "--net-down" => a.net_down = Some(val().parse().unwrap_or_else(|_| refuse(&k))),
             "--net-up" => a.net_up = Some(val().parse().unwrap_or_else(|_| refuse(&k))),
             "--camera" => a.camera = true,
@@ -313,21 +303,6 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
             "--no-usb-display" => a.no_usb_display = true,
             "--fingerprint" => a.fingerprint = true,
             "--fingerprint-ctl-only" => (a.fingerprint, a.fingerprint_ctl_only) = (true, true),
-            "--no-serial-console" => a.no_serial_console = true,
-            "--nested" => a.nested = true,
-            "--local-clock" => a.local_clock = true,
-            "--clock" => {
-                a.clock = Some(notvm_core::date::parse_rfc3339(&val()).unwrap_or_else(|e| {
-                    eprintln!("notvm: --clock: {e}");
-                    std::process::exit(2)
-                }))
-            }
-            "--clock-run" => match val().as_str() {
-                "running" => a.clock_frozen = Some(false),
-                "frozen" => a.clock_frozen = Some(true),
-                _ => refuse(&k),
-            },
-            "--block-ntp" => a.block_ntp = true,
             "--helper" => a.helper = true,
             "--printing" => a.printing = true,
             "--print-on" => a.print_on = Some(val()),
@@ -401,28 +376,6 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
                 let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
                 a.profile.nic_mac = parts.try_into().unwrap_or_else(|_| refuse(&k));
             }
-            // Read above.
-            "--stealth" => {}
-            "--profile" => {
-                let path = val();
-                let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-                    eprintln!("notvm: cannot read {path}: {e}");
-                    std::process::exit(2)
-                });
-                if let Err(e) = a.profile.apply_overrides(&text) {
-                    eprintln!("notvm: {path}: {e}");
-                    std::process::exit(2);
-                }
-            }
-            "--cpus" => {
-                a.cpus = val().parse().unwrap_or_else(|_| refuse(&k));
-                a.cpus_given = true;
-            }
-            "--midr" => match val().as_str() {
-                "profile" => a.midr_profile = true,
-                "apple" => a.midr_profile = false,
-                _ => refuse(&k),
-            },
             "--gdb" => a.gdb = Some(gdb::At::parse(&val()).unwrap_or_else(|| refuse(&k))),
             "--gdb-wait" => a.gdb_wait = true,
             "--sandbox" => a.sandbox = Some(true),
