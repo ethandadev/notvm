@@ -817,6 +817,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
                 nat: network.clone(),
                 cable: cable.clone(),
                 own_disks: args.disk.iter().chain(&args.second_disk).map(Into::into).collect(),
+                drives: args.usb_images.iter().map(Into::into).collect(),
                 finger: finger.clone(),
                 sealed,
             },

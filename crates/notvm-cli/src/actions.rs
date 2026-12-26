@@ -106,6 +106,8 @@ pub(crate) struct Offers {
     pub(crate) cable: Option<notvm_devices::e1000::Cable>,
     /// The machine's NVMe disks, which are not to be attached a second time as USB drives.
     pub(crate) own_disks: Vec<std::path::PathBuf>,
+    /// The drive images the machine was started with.
+    pub(crate) drives: Vec<std::path::PathBuf>,
     /// The fingerprint reader's fingers, with `--fingerprint`.
     pub(crate) finger: Option<Finger>,
     /// The disk is encrypted, so the memory is not to be written to a file.
@@ -122,7 +124,8 @@ pub(crate) fn actions(
     window: Option<Arc<AtomicU8>>,
     offers: Offers,
 ) -> control::Actions {
-    let Offers { helper, nat, cable, own_disks, finger, sealed } = offers;
+    let Offers { helper, nat, cable, own_disks, drives, finger, sealed } = offers;
+    let opened = opened_as(&drives);
     use control::Request;
     let paused = machine.clone();
     let machine = machine.clone();
@@ -184,9 +187,9 @@ pub(crate) fn actions(
                     Ok(())
                 }))?
             }
-            Request::Attach(path) => attach(usb()?, &path, &own_disks)?,
+            Request::Attach(path) => attach(usb()?, &path, &own_disks, &opened)?,
             Request::Detach(path) => {
-                detach(usb()?, &path)?;
+                detach(usb()?, &path, &opened)?;
                 stick::detached(&path);
             }
             Request::UsbStick { paths, writable } => stick::make(usb()?, &stick::plan(&paths, writable)?)?,
@@ -283,16 +286,29 @@ pub(crate) fn actions(
     }
 }
 
+/// The volume and number of the file each drive was made from, by the name it was opened as: the file at that name
+/// may be renamed or replaced while the drive is in.
+type Opened = std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, (u64, u64)>>;
+
+fn file_at(path: &std::path::Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).map(|m| (m.dev(), m.ino()))
+}
+
+/// What is known of the drives of a machine that has just opened `images`.
+fn opened_as(images: &[std::path::PathBuf]) -> Opened {
+    Opened::new(images.iter().filter_map(|path| Some((path.clone(), file_at(path).ok()?))).collect())
+}
+
 /// Plug the drive image at `path` into the running machine.
 fn attach(
     usb: &notvm_devices::xhci::XhciInput,
     path: &std::path::Path,
     own_disks: &[std::path::PathBuf],
+    opened: &Opened,
 ) -> Result<(), String> {
-    use std::os::unix::fs::MetadataExt;
-    let file = |p: &std::path::Path| std::fs::metadata(p).map(|m| (m.dev(), m.ino()));
-    let wanted = file(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if own_disks.iter().any(|disk| file(disk).is_ok_and(|disk| disk == wanted)) {
+    let wanted = file_at(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if own_disks.iter().any(|disk| file_at(disk).is_ok_and(|disk| disk == wanted)) {
         return Err("that is one of this machine's own disks".into());
     }
     if suspend::file_of(path).exists() {
@@ -302,20 +318,33 @@ fn attach(
     if usb.is_attached(wanted.0, wanted.1) {
         return Err("that file is already attached".into());
     }
+    let mut opened = opened.lock().unwrap();
+    // Its name is all there is to eject the other one by, should its file be gone.
+    if opened.get(path).is_some_and(|&(volume, file)| usb.is_attached(volume, file)) {
+        return Err("another drive was attached by that name; eject it first".into());
+    }
     let drive = notvm_devices::usb_disk::UsbDisk::open(path).map_err(|e| e.to_string())?;
-    usb.plug(Arc::new(drive))
+    usb.plug(Arc::new(drive))?;
+    opened.insert(path.to_owned(), wanted);
+    Ok(())
 }
 
 /// Pull out the drive made from the image at `path`.
-fn detach(usb: &notvm_devices::xhci::XhciInput, path: &std::path::Path) -> Result<(), String> {
-    use std::os::unix::fs::MetadataExt;
-    let file = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    usb.unplug(file.dev(), file.ino())
+fn detach(usb: &notvm_devices::xhci::XhciInput, path: &std::path::Path, opened: &Opened) -> Result<(), String> {
+    let named = file_at(path);
+    let (volume, file) = match named {
+        Ok((volume, file)) if usb.is_attached(volume, file) => (volume, file),
+        _ => match opened.lock().unwrap().get(path) {
+            Some(&was) => was,
+            None => named.map_err(|e| format!("{}: {e}", path.display()))?,
+        },
+    };
+    usb.unplug(volume, file)
 }
 
 #[cfg(test)]
 mod hotplug_tests {
-    use super::{attach, detach};
+    use super::{attach, detach, opened_as};
     use notvm_devices::xhci::Xhci;
     use std::sync::Arc;
 
@@ -335,26 +364,53 @@ mod hotplug_tests {
             (file("stick.img", &[0; 4096]), file("foreign.img", b"QFI\xfb\0\0\0\x03"), file("asleep.img", &[0; 4096]));
         file("asleep.img.suspend", b"memory");
         std::os::unix::fs::symlink(&own[0], dir.join("link.img")).unwrap();
-        let refused = |path: &std::path::Path| attach(&usb, path, &own).unwrap_err();
+        let opened = opened_as(&[]);
+        let refused = |path: &std::path::Path| attach(&usb, path, &own, &opened).unwrap_err();
         assert!(refused(&own[0]).contains("own disks"));
         assert!(refused(&dir.join("link.img")).contains("own disks"));
         assert!(refused(&qcow).contains("qcow2"));
         assert!(refused(&asleep).contains("suspended"));
         assert!(refused(&dir).contains("not a file"));
         assert!(!refused(&dir.join("not-there.img")).is_empty());
-        attach(&usb, &stick, &own).unwrap();
+        attach(&usb, &stick, &own, &opened).unwrap();
         assert!(refused(&stick).contains("already attached") && usb.writable_drives());
-        detach(&usb, &stick).unwrap();
-        assert!(detach(&usb, &stick).unwrap_err().contains("not attached"));
+        detach(&usb, &stick, &opened).unwrap();
+        assert!(detach(&usb, &stick, &opened).unwrap_err().contains("not attached"));
         // Let go of at once, and so free to be attached again. A program another test is starting holds a copy of the
         // open file, and its lock with it, for a moment.
         let free = (0..500).any(|_| {
-            attach(&usb, &stick, &own).is_ok() || {
+            attach(&usb, &stick, &own, &opened).is_ok() || {
                 std::thread::sleep(std::time::Duration::from_millis(10));
                 false
             }
         });
         assert!(free);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_drive_whose_file_is_moved_or_replaced_is_still_ejected() {
+        let dir = std::env::temp_dir().join(format!("notvm-moved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ram = Arc::new(notvm_core::mem::GuestRam::new(0x4000_0000, 1 << 16));
+        let (_xhci, usb) = Xhci::with_irq(ram, Box::new(|_| {}));
+        let (stick, moved) = (dir.join("stick.img"), dir.join("moved.img"));
+        std::fs::write(&stick, [0; 4096]).unwrap();
+        let opened = opened_as(&[]);
+        attach(&usb, &stick, &[], &opened).unwrap();
+        std::fs::rename(&stick, &moved).unwrap();
+        detach(&usb, &stick, &opened).unwrap();
+        assert!(!usb.writable_drives());
+
+        // One the machine was started with, with another file now at its name.
+        std::fs::write(&stick, [0; 4096]).unwrap();
+        attach(&usb, &stick, &[], &opened).unwrap();
+        let started = opened_as(std::slice::from_ref(&stick));
+        std::fs::rename(&stick, &moved).unwrap();
+        std::fs::write(&stick, [0; 4096]).unwrap();
+        assert!(attach(&usb, &stick, &[], &opened).unwrap_err().contains("eject it first"));
+        detach(&usb, &stick, &started).unwrap();
+        assert!(!usb.writable_drives());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
