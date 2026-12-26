@@ -1,5 +1,7 @@
 //! Descriptor pools and sets. Which sets are of which pool is kept here.
 
+use std::collections::HashSet;
+
 use ash::vk::{self, Handle};
 use notvm_vk::{DescriptorKind, Id, PoolDesc, Range, Value, Write};
 
@@ -37,12 +39,14 @@ pub unsafe extern "system" fn create_descriptor_pool(
 /// Frees every set of a pool. False when there is no such pool.
 fn empty(device: &Device, pool: vk::DescriptorPool) -> VkResult {
     let mut front = device.front();
-    let sets = std::mem::take(front.pool_sets.get_mut(&pool.as_raw()).ok_or(BAD)?);
-    for set in &sets {
-        front.bad_sets.remove(set);
+    let sets = front.pool_sets.get(&pool.as_raw()).ok_or(BAD)?;
+    let sets: Vec<_> = sets.iter().copied().map(Id::from_bits).collect();
+    device.core.free_sets(id(pool), &sets).map_err(code)?;
+    // Only now: a set the core would not free stays the pool's, for the next reset.
+    for set in front.pool_sets.get_mut(&pool.as_raw()).map(std::mem::take).unwrap_or_default() {
+        front.bad_sets.remove(&set);
     }
-    let sets: Vec<_> = sets.into_iter().map(Id::from_bits).collect();
-    device.core.free_sets(id(pool), &sets).map_err(code)
+    Ok(())
 }
 
 /// # Safety
@@ -116,12 +120,13 @@ pub unsafe extern "system" fn free_descriptor_sets(
         let mut front = device.front();
         let ours = front.pool_sets.get_mut(&pool.as_raw()).ok_or(BAD)?;
         // Only what is of this pool: the null handle and sets already freed are passed over.
-        let gone: Vec<_> = sets.iter().filter(|set| ours.remove(&set.as_raw())).copied().collect();
-        for set in &gone {
-            front.bad_sets.remove(&set.as_raw());
-        }
-        let gone: Vec<_> = gone.into_iter().map(id).collect();
-        device.core.free_sets(id(pool), &gone).map_err(code)
+        let gone: HashSet<u64> = sets.iter().map(|set| set.as_raw()).filter(|set| ours.contains(set)).collect();
+        let ids: Vec<_> = gone.iter().copied().map(Id::from_bits).collect();
+        device.core.free_sets(id(pool), &ids).map_err(code)?;
+        // Forgotten only once the core has freed them.
+        ours.retain(|set| !gone.contains(set));
+        front.bad_sets.retain(|set| !gone.contains(set));
+        Ok(())
     })
 }
 
@@ -216,5 +221,27 @@ mod tests {
         let sampler = values(vk::DescriptorType::SAMPLER).unwrap();
         assert!(matches!(sampler[..], [Value::Sampler { sampler }] if sampler == Id::from_bits(6)));
         assert!(values(vk::DescriptorType::STORAGE_IMAGE).is_none());
+    }
+
+    #[cfg(feature = "fake")]
+    #[test]
+    fn a_set_the_core_did_not_free_stays_the_pools() {
+        let core = notvm_vk::Device::new(crate::open().unwrap()).unwrap();
+        let layout = core.create_set_layout(Vec::new()).unwrap();
+        let pool = core.create_pool(&PoolDesc { max_sets: 1, descriptors: 1 }).unwrap();
+        let set = core.allocate_sets(pool, &[layout]).unwrap()[0].to_bits();
+        let made: vk::Device = dispatchable(Device::make(core));
+        // SAFETY: just made, and ended below.
+        let device = unsafe { device(made) }.unwrap();
+        let sets = || device.front().pool_sets[&pool.to_bits()].clone();
+        device.front().pool_sets.insert(pool.to_bits(), HashSet::from([set]));
+        device.front().bad_sets.insert(set);
+        // The core cannot say any more what the GPU is done with.
+        device.core.gpu().lose();
+        assert!(empty(device, handle(pool)).is_err());
+        assert_eq!(sets(), HashSet::from([set]));
+        assert!(device.front().bad_sets.contains(&set));
+        // SAFETY: the last use.
+        unsafe { crate::device::destroy_device(made, std::ptr::null()) };
     }
 }

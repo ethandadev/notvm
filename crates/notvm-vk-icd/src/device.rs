@@ -49,6 +49,15 @@ pub struct Front {
 }
 
 impl Device {
+    /// A device and its queue, until `destroy_device`.
+    pub fn make(core: Core<Gpu>) -> *mut Dispatch<Self> {
+        let queue = make(Queue { device: std::ptr::null() });
+        let device = make(Self { core, front: Mutex::default(), waiting: Mutex::default(), queue });
+        // SAFETY: both were just made, and nobody else has them.
+        unsafe { (*queue).body.device = &(*device).body };
+        device
+    }
+
     pub fn front(&self) -> MutexGuard<'_, Front> {
         self.front.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -220,11 +229,7 @@ pub unsafe extern "system" fn create_device(
         }
         let gpu = crate::open().map_err(|_| vk::Result::ERROR_INITIALIZATION_FAILED)?;
         let core = Core::new(gpu).map_err(code)?;
-        let queue = make(Queue { device: std::ptr::null() });
-        let device = make(Device { core, front: Mutex::default(), waiting: Mutex::default(), queue });
-        // SAFETY: both were just made, and nobody else has them.
-        unsafe { (*queue).body.device = &(*device).body };
-        *out = dispatchable(device);
+        *out = dispatchable(Device::make(core));
         Ok(())
     })
 }
