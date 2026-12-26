@@ -46,20 +46,27 @@ cp app/Resources/Film.mp4 "$APP/Contents/Resources/Film.mp4"
 # The app's strings, in every language the catalog has.
 xcrun xcstringstool compile app/Localizable.xcstrings --output-directory "$APP/Contents/Resources"
 # What Shortcuts and Spotlight read to find the app's actions. Xcode makes it in its own build; swift build does not, so it
-# is made here from what the compiler wrote down. If it fails, the app still builds, without the actions being seen.
+# is made here from what the compiler wrote down. If it fails, a build for this Mac goes on, without the actions being
+# seen, and a release build stops.
 appintents_metadata() (
     list=$(mktemp -d) || return 1
     trap 'rm -rf "$list"' EXIT
-    find app/.build -path '*/Notvm.build/Release/*' -name '*.swiftconstvalues' >"$list/const.txt" || return 1
-    [ -s "$list/const.txt" ] || { echo "no constant values from the compiler" >&2; return 1; }
+    # Where the compiler's notes are depends on which build system SwiftPM uses: the older one (Swift 6.3 and before)
+    # keeps them beside the program, the newer one in a tree of its own.
+    notes=$(swift build -c release --package-path app --show-bin-path)/Notvm.build
+    [ -d "$notes" ] || notes=app/.build/out/Intermediates.noindex/Notvm.build/Release
+    find "$notes" -name '*.swiftconstvalues' >"$list/const.txt" || return 1
+    [ -s "$list/const.txt" ] || { echo "no constant values from the compiler in $notes" >&2; return 1; }
     find "$ROOT/app/Sources/Notvm" -name '*.swift' >"$list/sources.txt" || return 1
     rm -rf "$APP/Contents/Resources/Metadata.appintents"
+    # It says much when all is well, so that is shown only when it fails.
     xcrun appintentsmetadataprocessor --output "$APP/Contents/Resources" \
         --toolchain-dir "$(dirname "$(dirname "$(dirname "$(xcrun -f swiftc)")")")" --module-name Notvm \
         --sdk-root "$(xcrun --show-sdk-path)" \
         --xcode-version "$(xcodebuild -version | awk '/Build version/ { print $3 }')" --platform-family macOS \
         --deployment-target 26.0 --target-triple arm64-apple-macosx26.0 \
-        --source-file-list "$list/sources.txt" --swift-const-vals-list "$list/const.txt" >/dev/null 2>&1 || return 1
+        --source-file-list "$list/sources.txt" --swift-const-vals-list "$list/const.txt" >"$list/log" 2>&1 ||
+        { cat "$list/log" >&2; return 1; }
     [ -f "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata" ] || return 1
 )
 appintents_metadata || shortfall "no App Intents metadata; Shortcuts will not see the app's actions"
