@@ -509,30 +509,35 @@ rest of what is not protected.
 
 `img import` copies the disk in another program's image into a new raw or `.ndisk` disk; the original is not changed
 and nothing runs on it. It goes by what the file holds, so a qcow2 cloud image called `.img` is read as one.
-(`img convert` goes by the name alone, and does the same for names that end in `.qcow2` or `.vmdk`.) In the app, give
+(`img convert` goes by the name alone, and does the same for names that end in `.qcow2`, `.vmdk`, `.vdi`, `.vhd` or
+`.vhdx`.) In the app, which takes only qcow2 and VMDK so far, give
 the file to Use an Existing Disk, drop it on the window, or choose it as the image of a new machine: the app copies it
 to a disk of its own first.
 
 Such an image is never attached as it is: `--disk`, `--second-disk`, `--usb-image` (and the app's second disk) turn down
-a file that holds a qcow2, VMDK, VHD or VHDX image, whatever it is called, because a machine writing to it as a raw
+a file that holds a qcow2, VMDK, VDI, VHD or VHDX image (but for a fixed VHD, which is the disk followed by a footer), whatever it is called, because a machine writing to it as a raw
 disk would destroy it. So does `img grow`. This goes by the first bytes of the file, so a disk that a guest itself
 formatted as one of these is turned down too.
 
 | Read | Not read |
 | --- | --- |
-| qcow2 versions 2 and 3, compressed with zlib or zstd or not; with internal snapshots, the current state only; on top of a backing file (qcow2, VMDK, or one said to be raw) | subclusters (`extended_l2`), an external data file, encryption, qcow version 1, a backing file in another format (qed, vpc, ...) |
-| VMDK: monolithicSparse, streamOptimized (the one inside an `.ova`, once unpacked with `tar -x`), flat, and split into parts; a snapshot's delta on top of its parent VMDK (in the descriptor or embedded) | ESXi's COWD and SE sparse, raw device mappings, encryption |
-| raw (`.img`, `.raw`) | VHD, VHDX, VDI |
+| qcow2 versions 2 and 3, compressed with zlib or zstd or not, with subclusters or not, with the data in a file of its own or not; with internal snapshots, the current state only; on top of a backing file (qcow2, VMDK, or one said to be raw) | encryption, qcow version 1, a backing file in another format (qed, vpc, ...) |
+| VMDK: monolithicSparse, streamOptimized (the one inside an `.ova`, once unpacked with `tar -x`), flat, and split into parts; a snapshot's delta on top of its parent VMDK (in the descriptor or embedded); ESXi's COWD (`VMFSSPARSE`), chosen by its `.vmdk` descriptor | ESXi's SE sparse, raw device mappings, encryption |
+| VHD: fixed, dynamic, and differencing over its parent | |
+| VHDX: fixed, dynamic, and differencing over its parent | one that was not closed cleanly (its log is not replayed) |
+| VDI: dynamic and fixed | a snapshot's VDI (its parent is only known to VirtualBox) |
+| raw (`.img`, `.raw`) | |
 
 For what is not read, `qemu-img convert` (not part of notvm) makes a plain qcow2 or raw file that is. A split VMDK is
 chosen by the small `.vmdk` that lists the parts, which have to be `.vmdk` files in the same folder. The copy stops if
 it would leave less than 1 GiB free.
 
-**Images that sit on others.** A qcow2 image with a backing file, and a VMDK snapshot, hold only what changed; the rest
+**Images that sit on others.** A qcow2 image with a backing file, a VMDK snapshot, and a differencing VHD or VHDX hold only what changed; the rest
 is in the image under them. `img import` opens the whole chain and writes one flat disk, so the result does not need
 the others. Choose the top image (the newest). The images under it have to be where the top one names them, and only
 there: in the folder of the image you chose, or in a folder below it, by a relative name (`base.qcow2`,
-`bases/ubuntu.qcow2`). A name that goes up with `..`, begins at the root of the disk, is a link (or goes through a
+`bases/ubuntu.qcow2`; the same goes for the file a qcow2 image keeps its data in, and a differencing VHD or VHDX must
+find its parent with the id it was made on). A name that goes up with `..`, begins at the root of the disk, is a link (or goes through a
 folder that is a link to somewhere else), or is a protocol or device (`nbd://`, `json:`, `file:`) is turned down,
 and the error names it; copy the images together into one folder, or join them with `qemu-img convert` first. A chain
 that comes back to an image it already read, or is more than 16 images long, is turned down. A qcow2 image says in its
@@ -556,8 +561,11 @@ These readers were written from the formats' descriptions. What they were tried 
   parents that were damaged. Of these, one chain has also been read as qemu made it (below); no VMDK parent has.
 - Of whole files made by other programs: Debian's compressed qcow2 cloud image (booted to its login prompt), and
   images of a 1 GB ext4 disk written by `qemu-img` 10.0.13, whose imports had the SHA-256 of the original: qcow2 plain,
-  with zlib and with zstd, a chain of three qcow2 files, and VMDK monolithicSparse and streamOptimized. None from VMware
-  or VirtualBox.
+  with zlib and with zstd, a chain of three qcow2 files, and VMDK monolithicSparse and streamOptimized. None from VMware.
+  VirtualBox 7.1.10 (`vbox-img`) wrote the images the tests keep: VDI and VHD, each fixed and dynamic, and VMDK
+  monolithicSparse and streamOptimized.
+- **qcow2 subclusters and external data files, COWD, VHDX, and differencing VHD and VHDX**: **only against images built
+  byte by byte** by the tests, from the published formats.
 
 Check that an imported system starts before you delete the original. A system installed for an Intel or AMD computer
 does not start on an Apple silicon Mac, whatever its format; one set up for another hypervisor's devices may need
