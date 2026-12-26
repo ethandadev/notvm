@@ -77,6 +77,10 @@ network is on USB. A machine that shows Intel's quiet display function (`--steal
 controller 8086:9ca0 ([why](#intel-parts-under-an-apple-processor)); no other machine is shown anything new. A machine of revision 4 that was suspended by 1.2 is not resumed by 1.0.0 or 1.1.0, which say the same
 and leave the file for 1.2.
 
+Revision 5, which a machine made by 1.4 gets, adds a second interface to the USB keyboard, with keys for volume, mute,
+brightness and microphone mute; the ACPI tables are unchanged. A machine of revision 5 that was suspended by 1.4 is not
+resumed by 1.2 or earlier, which say the same and leave the file for 1.4.
+
 **To give a machine that exists the new hardware**, when its guest can take new hardware (Linux can; Windows may ask
 for its drivers again, or to be activated again), shut it down (a suspended machine keeps the hardware it was suspended
 with, so do not suspend it) and add the line to its file:
