@@ -85,15 +85,21 @@ USB passthrough.
 | System | Tested so far |
 |---|---|
 | **Debian 13** | Works: installed, and tested the most |
-| **Arch Linux ARM** | Works, with a KDE Plasma desktop and 3D |
-| **OpenBSD 8.0** | Works: installed, text only |
-| **Windows 11 ARM** | Installs and runs to the desktop on machines made by 0.9.0. No 3D. On new 1.0.0 machines, only the start of its installer was tried |
-| **Ubuntu 26.04, Fedora 45, FreeBSD 15.2** | Their ready-made images boot, with network and disk. Installers and desktops not tried |
-| **NixOS 26.11, Alpine** | Boot to a shell. Not installed |
+| **Fedora KDE Plasma 45** | Works: installed, with its desktop, sound and 3D |
+| **Kali, Void, NixOS, Chimera, Alpine** | Work: installed, with a small desktop and 3D. On Alpine no sound was tried |
+| **Ubuntu Server 26.10, Rocky Linux 10.3, Gentoo** | Work: installed, text only |
+| **Arch Linux ARM** | Works, with a KDE Plasma desktop and 3D. Not tried again since 1.0.0 |
+| **FreeBSD 15.2** | Works: installed, text only. The screen keeps its size when the window changes |
+| **OpenBSD 8.0** | Works, with its own small desktop, once installed over the serial console. The screen keeps its size |
+| **OpenWrt 25.12** | Runs, but has no network until you add a driver |
+| **Windows 11 ARM** | Installs and runs to the desktop on machines made by 0.9.0. No 3D. On new 1.0.0 machines, only the start of its installer was tried. Not tried with 1.1.0 |
+| **openSUSE Tumbleweed** | Only its installer was started |
 | **macOS** | Not proven: no installation finished in a test yet |
 | **Systems for Intel PCs** | Don't run |
 
-Only ARM (arm64) systems run. [The details, and which apps and games were tried](docs/compatibility.md)
+Only ARM (arm64) systems run. The Linux and BSD systems were tried with 1.1.0 or a test build of it, except Arch. Of 98
+programs in Debian, most of them tried with that test build and the rest with 1.0.0, 70 worked, 7 had a problem, 1 did
+not work, and 20 were only started or not tried. [The details](docs/compatibility.md)
 
 ## What you can do with it
 
