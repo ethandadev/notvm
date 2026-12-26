@@ -734,7 +734,7 @@ final class Library {
             room = near
             made = near.appendingPathComponent(file.lastPathComponent)
         } catch {
-            problem = String(localized: "Could not export “\(machine.name)”: \(error.localizedDescription)")
+            problem = Self.exportFailure(machine.name, error, keeping: Self.exists(file))
             return false
         }
         func beside(_ disk: URL) -> [String] {
@@ -761,10 +761,25 @@ final class Library {
                 try FileManager.default.moveItem(at: made, to: file)
             }
         } catch {
-            problem = Self.exportFailure(machine.name, saying: error.localizedDescription, keeping: Self.exists(file))
+            problem = Self.exportFailure(machine.name, error, keeping: Self.exists(file))
             return false
         }
         return true
+    }
+
+    /// Whether `error` says that a volume has no room left. Its own words for that name the wrong file.
+    nonisolated static func saysFull(_ error: Error) -> Bool {
+        var error: NSError? = error as NSError
+        while let now = error {
+            if now.domain == NSCocoaErrorDomain && now.code == NSFileWriteOutOfSpaceError { return true }
+            if now.domain == NSPOSIXErrorDomain && [ENOSPC, EDQUOT].contains(Int32(now.code)) { return true }
+            error = now.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+
+    nonisolated static func exportFailure(_ name: String, _ error: Error, keeping: Bool) -> String {
+        exportFailure(name, saying: saysFull(error) ? "No space left" : error.localizedDescription, keeping: keeping)
     }
 
     /// Why an export did not work, in words, and that an earlier one is still there when one is.

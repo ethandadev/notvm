@@ -193,6 +193,15 @@ final class Keep {
     #expect(Library.exportFailure("A", saying: "tar: boom", keeping: false) == "Could not export “A”: Tar: boom.")
 }
 
+@Test func aFullVolumeIsSaidWhateverTheSystemCallsIt() {
+    let posix = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+    let wrapped = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [NSUnderlyingErrorKey: posix])
+    for error in [CocoaError(.fileWriteOutOfSpace), posix, wrapped] as [Error] {
+        #expect(Library.exportFailure("A", error, keeping: false) == "There is not enough room to export “A”.")
+    }
+    #expect(!Library.saysFull(CocoaError(.fileWriteNoPermission)))
+}
+
 @MainActor @Test func anExportAndImportCarryTheSecondDiskAndWhoTheMachineIs() async throws {
     let keep = try Keep("trip")
     try keep.fakeTool()
