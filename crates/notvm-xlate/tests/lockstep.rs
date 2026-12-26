@@ -134,8 +134,36 @@ struct Ran {
     sites: usize,
 }
 
-/// The interpreter and translated code over one block that starts at `at`, compared. `None` when
-/// nothing of it was translated, or when ordered instructions cannot make one of its accesses.
+/// Why a block was not compared.
+#[derive(Debug)]
+enum Skipped {
+    /// Nothing of it was translated.
+    NotTranslated,
+    /// Ordered instructions cannot make one of its accesses, which crosses 16 bytes.
+    Crosses16,
+}
+
+/// What may be left to the interpreter in the recorded cases.
+const INTERPRETED: [&str; 16] = [
+    "cmps",
+    "cmpxchg8b",
+    "div",
+    "idiv",
+    "enter",
+    "jcxz",
+    "lods",
+    "loop",
+    "loope",
+    "loopne",
+    "movs",
+    "popf",
+    "pushf",
+    "scas",
+    "stos",
+    "xlatb",
+];
+
+/// The interpreter and translated code over one block that starts at `at`, compared.
 fn lockstep(
     host: &mut Host,
     cpu: &Cpu,
@@ -143,13 +171,13 @@ fn lockstep(
     code: &[u8],
     order: Order,
     check_sites: bool,
-) -> Option<Result<Ran, String>> {
+) -> Result<Result<Ran, String>, Skipped> {
     let at = (cpu.rip - CODE) as usize;
     let insns = decode_from(code, at);
     let block = Block { start: cpu.rip, mode: Mode::Long64, insns: &insns };
     let translated: Code = translate(&block, order);
     if translated.done == 0 {
-        return None;
+        return Err(Skipped::NotTranslated);
     }
     let mut reference = cpu.clone();
     let mut mem = Flat { code: code.to_vec(), data: data.to_vec(), crossed: false };
@@ -162,13 +190,13 @@ fn lockstep(
         }
         mem.crossed = false;
         if let Err(stop) = step(&mut reference, &mut mem, &mut NoPorts) {
-            return Some(Err(format!("the interpreter stopped: {stop:?} at {:x}", reference.rip)));
+            return Ok(Err(format!("the interpreter stopped: {stop:?} at {:x}", reference.rip)));
         }
         let locked = insn.lock || insn.op == Op::Xchg;
         locked_crossing |= mem.crossed && (locked || order == Order::Acquire);
     }
     if locked_crossing {
-        return None;
+        return Err(Skipped::Crosses16);
     }
     let entry = |host: &mut Host| {
         host.data.copy_from_slice(data);
@@ -225,7 +253,7 @@ fn lockstep(
     if !wrong.is_empty() {
         let names: Vec<String> =
             insns[..translated.done].iter().map(|i| format!("{} {:?}", i.op.name(), i.operands)).collect();
-        return Some(Err(format!(
+        return Ok(Err(format!(
             "{order:?}: {:02x?} regs {:x?} flags {:x}:{wrong}\n{}",
             &code[at..],
             cpu.gpr,
@@ -234,7 +262,7 @@ fn lockstep(
         )));
     }
     let sites = if check_sites { translated.faults.len() } else { 0 };
-    Some(Ok(Ran { cpu: reference, mem, words: translated.words.len(), done: translated.done, sites }))
+    Ok(Ok(Ran { cpu: reference, mem, words: translated.words.len(), done: translated.done, sites }))
 }
 
 /// The flags this instruction leaves undefined, from the state before it, and whether it defines the
@@ -306,7 +334,7 @@ fn replay(
         let ran = lockstep(host, &cpu, &data, &case.code, order, true);
         let mut mem = Flat { code: case.code.clone(), data: data.clone(), crossed: false };
         match ran {
-            Some(ran) => {
+            Ok(ran) => {
                 let ran = ran?;
                 // The counts that leave flags undefined come from the state on the way.
                 for _ in 0..ran.done {
@@ -318,11 +346,16 @@ fn replay(
                 translated += ran.done;
                 words += ran.words;
             }
-            None => {
+            Err(why) => {
                 let insn = note(&cpu);
                 step(&mut cpu, &mut mem, &mut NoPorts).map_err(|e| format!("{e:?}"))?;
-                if order == Order::Acquire && mem.crossed || insn.lock && mem.crossed {
+                // XCHG with memory is locked without the prefix.
+                let locked = insn.lock || insn.op == Op::Xchg;
+                if matches!(why, Skipped::Crosses16) || mem.crossed && (locked || order == Order::Acquire) {
                     return Ok(None);
+                }
+                if !INTERPRETED.contains(&insn.op.name()) {
+                    return Err(format!("{:02x?}: {} was not translated", case.code, insn.op.name()));
                 }
                 data = mem.data;
                 left += 1;
@@ -403,8 +436,10 @@ fn random_blocks(host: &mut Host, order: Order) {
         let insns = decode_from(&code, 0);
         // The fault table is read and tried on one block in sixteen.
         match lockstep(host, &cpu, &start.data, &code, order, n % 16 == 0) {
-            None => skipped += 1,
-            Some(Ok(ran)) => {
+            Err(Skipped::Crosses16) => skipped += 1,
+            // Every kind that is generated is translated.
+            Err(Skipped::NotTranslated) => panic!("seed {}: nothing translated of {insns:?}", seed.wrapping_add(n)),
+            Ok(Ok(ran)) => {
                 assert_eq!(ran.done, insns.len(), "seed {}: left {:?}", seed.wrapping_add(n), insns[ran.done]);
                 run += 1;
                 instructions += ran.done;
@@ -439,12 +474,12 @@ fn random_blocks(host: &mut Host, order: Order) {
                     );
                 }
             }
-            Some(Err(why)) => panic!("seed {}: {why}", seed.wrapping_add(n)),
+            Ok(Err(why)) => panic!("seed {}: {why}", seed.wrapping_add(n)),
         }
     }
     println!(
         "random blocks, {order:?}, seeds from {seed}: {run} blocks, {instructions} instructions, no difference; \
-         {skipped} left out; {sites} fault sites tried; arm64 words for each x86 instruction: {:.2} with lazy flags, \
+         {skipped} left out for an access across 16 bytes; {sites} fault sites tried; arm64 words for each x86 instruction: {:.2} with lazy flags, \
          {:.2} with all kept",
         words as f64 / instructions as f64,
         kept as f64 / instructions as f64
