@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import Notvm
@@ -63,4 +63,25 @@ private let ofTheUsualNetwork = [
     (apart.id, apart.reach) = (UUID(), .hostOnly)
     (unplugged.id, unplugged.offline) = (UUID(), true)
     #expect(one.neighbours(in: [one, two, apart, unplugged]) == ["two"])
+}
+
+@Test func aBridgedCommandLeavesOutWhatTheGatewayServes() {
+    var machine = served()
+    machine.reach = .machines
+    let args = machine.arguments(firmware: "/f", capture: "/c", lan: "/l/lan", bridge: "en0")
+    #expect(args.firstIndex(of: "--bridge").map { args[$0 + 1] } == "en0")
+    for option in ["--sandbox", "--vm-network", "--host-only", "--web-share-ro", "--helper", "--printing", "--forward", "--block-ntp"] {
+        #expect(!args.contains(option))
+    }
+    #expect(args.contains("--net-down") && args.contains("--share-ro"))
+}
+
+@MainActor @Test func theCommandCopiedForABridgeIsAnAdministrators() throws {
+    let keep = try Keep("bridge")
+    let machine = Machine(name: "a", system: .linux, disk: "/tmp/a.img")
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    keep.library.copyCommandLine(machine, to: pasteboard, bridge: "en7")
+    let copied = try #require(pasteboard.string(forType: .string))
+    #expect(copied.hasPrefix("sudo ") && copied.contains("--bridge en7"))
 }

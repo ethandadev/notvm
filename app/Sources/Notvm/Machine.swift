@@ -355,10 +355,11 @@ struct Machine: Identifiable, Codable, Equatable {
     }
 
     /// The command line of `notvm` for this machine. `verbose` is the app's debug log for every machine, and `lan`
-    /// the folder that the machines of the private network meet in.
+    /// the folder that the machines of the private network meet in. `bridge` is an interface of the Mac's to put the
+    /// machine on instead, which takes `sudo` and so is only ever copied, never started from here.
     func arguments(
         firmware: String, capture: String, identity: String? = nil, window: [String] = [], verbose: Bool = false,
-        lan: String = ""
+        lan: String = "", bridge: String? = nil
     ) -> [String] {
         if system == .macos { return macArguments() }
         var args = [
@@ -367,7 +368,8 @@ struct Machine: Identifiable, Codable, Equatable {
             // Or an installer may run on the serial console while the window shows its boot menu.
             "--no-serial-console",
         ]
-        args += sandboxOption
+        // Not tried inside the sandbox with a bridge, so left to `notvm`, which keeps it out.
+        args += bridge == nil ? sandboxOption : sandboxOption.filter { $0 != "--sandbox" }
         if touchpad == true {
             args += ["--pointer", "touchpad"]
         } else if captureMouse == true {
@@ -401,9 +403,14 @@ struct Machine: Identifiable, Codable, Equatable {
         }
         if offline == true, !args.contains("--no-net") { args.append("--no-net") }
         // The usual network's own: none of it goes with the private one.
-        let usual = reach != .machines
-        let served = usual && !args.contains("--no-net")
-        if let reach, !args.contains("--no-net") { args += reach == .hostOnly ? ["--host-only"] : ["--vm-network", lan] }
+        let usual = reach != .machines || bridge != nil
+        // What the NAT serves at its gateway, which a bridged guest has not got either.
+        let served = usual && bridge == nil && !args.contains("--no-net")
+        if let bridge {
+            args += ["--bridge", bridge]
+        } else if let reach, !args.contains("--no-net") {
+            args += reach == .hostOnly ? ["--host-only"] : ["--vm-network", lan]
+        }
         if usual, let downloadLimit { args += ["--net-down", String(downloadLimit)] }
         if usual, let uploadLimit { args += ["--net-up", String(uploadLimit)] }
         if background == true { args.append("--background") }
@@ -431,7 +438,7 @@ struct Machine: Identifiable, Codable, Equatable {
         if disposable == true { args.append("--disposable") }
         if hidden { args.append("--stealth") }
         let extra = advanced
-        if usual { for ports in extra.ports { args += ["--forward", ports] } }
+        if usual, bridge == nil { for ports in extra.ports { args += ["--forward", ports] } }
         if extra.capture { args += ["--pcap", capture] }
         if extra.timings { args.append("--timings") }
         if extra.debugLog == true || verbose { args.append("--verbose") }

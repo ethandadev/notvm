@@ -42,12 +42,12 @@ extension Library {
         try text.write(to: identityFile(of: machine.id), atomically: true, encoding: .utf8)
     }
 
-    private func arguments(_ machine: Machine) -> [String] {
+    private func arguments(_ machine: Machine, bridge: String? = nil) -> [String] {
         let named = machine.hardwareProfile != nil
         return machine.arguments(
             firmware: firmware.path, capture: capture(of: machine.id).path,
             identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options(for: machine) + density,
-            verbose: UserDefaults.standard.bool(forKey: Settings.debugLog), lan: lanFolder.path)
+            verbose: UserDefaults.standard.bool(forKey: Settings.debugLog), lan: lanFolder.path, bridge: bridge)
     }
 
     /// The density the machine's screen says it has: twice the usual on a Retina display, so that the system in it
@@ -57,8 +57,9 @@ extension Library {
         return scale > 1 ? ["--dpi", String(Int(110 * scale))] : []
     }
 
-    /// Put the command on the clipboard, with what it needs to work when pasted into a terminal.
-    func copyCommandLine(_ machine: Machine, to pasteboard: NSPasteboard = .general) {
+    /// Put the command on the clipboard, with what it needs to work when pasted into a terminal. With `bridge`, the
+    /// command that starts the machine on that network instead, as an administrator.
+    func copyCommandLine(_ machine: Machine, to pasteboard: NSPasteboard = .general, bridge: String? = nil) {
         let machine = forgettingOutgrownSize(machine)
         do {
             try writeIdentity(of: machine)
@@ -67,7 +68,8 @@ extension Library {
             return
         }
         pasteboard.clearContents()
-        pasteboard.setString(commandLine(machine), forType: .string)
+        let command = commandLine(machine, bridge: bridge)
+        pasteboard.setString(bridge == nil ? command : "sudo " + command, forType: .string)
         Notices.shared.post(String(localized: "Command copied"), symbol: "doc.on.doc")
     }
 
@@ -76,9 +78,9 @@ extension Library {
         return machine.vulkan == true ? ["NOTVM_3D": "1", "NOTVM_VULKAN": "1"] : ["NOTVM_3D": "1"]
     }
 
-    func commandLine(_ machine: Machine) -> String {
+    func commandLine(_ machine: Machine, bridge: String? = nil) -> String {
         let set = Self.environment(for: machine).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value) " }.joined()
-        let words = [program(for: machine).path] + arguments(machine)
+        let words = [program(for: machine).path] + arguments(machine, bridge: bridge)
         return set + words.map { word in
             word.allSatisfy { $0.isLetter || $0.isNumber || "-_./:".contains($0) }
                 ? word : "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
