@@ -553,7 +553,7 @@ mod tests {
                 };
                 // Characters of 8 by 16, most cells filled.
                 let cell = noise[(y / 16) * w + x / 8];
-                if cell % 3 != 0 && (2..13).contains(&(y % 16)) && (1..7).contains(&(x % 8)) && n & 1 == 1 {
+                if !cell.is_multiple_of(3) && (2..13).contains(&(y % 16)) && (1..7).contains(&(x % 8)) && n & 1 == 1 {
                     text[at] = 0xc0_c0c0;
                 }
                 let grain = |shift: u32| (n >> shift & 0xff) % 24;
