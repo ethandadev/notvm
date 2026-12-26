@@ -51,7 +51,10 @@ struct State {
     set: Set,
     /// The last reading, for when the Mac gives none.
     lux: u32,
-    sent: Option<(Instant, u32)>,
+    /// When the Mac was last asked for a report, whether or not one was sent.
+    read: Option<Instant>,
+    /// The reading last sent.
+    sent: Option<u32>,
 }
 
 type Source = Box<dyn Fn() -> Option<u32> + Send + Sync>;
@@ -69,7 +72,7 @@ impl LightSensor {
 
     fn new(source: Source) -> LightSensor {
         let set = Set { reporting: 0, power: 0, interval_ms: 1000, sensitivity: 0 };
-        LightSensor { state: Mutex::new(State { set, lux: 0, sent: None }), source }
+        LightSensor { state: Mutex::new(State { set, lux: 0, read: None, sent: None }), source }
     }
 
     fn input(&self, state: &mut State) -> [u8; 7] {
@@ -89,16 +92,17 @@ impl LightSensor {
             return None;
         }
         let interval = Duration::from_millis(set.interval_ms.max(FASTEST).into());
-        if state.sent.is_some_and(|(at, _)| now.saturating_duration_since(at) < interval) {
+        if state.read.is_some_and(|at| now.saturating_duration_since(at) < interval) {
             return None;
         }
+        state.read = Some(now);
         let report = self.input(&mut state);
         let lux = state.lux;
         let least = u32::from(set.sensitivity / 100).max(1);
-        if state.sent.is_some_and(|(_, last)| last.abs_diff(lux) < least) {
+        if state.sent.is_some_and(|last| last.abs_diff(lux) < least) {
             return None;
         }
-        state.sent = Some((now, lux));
+        state.sent = Some(lux);
         Some(report)
     }
 
@@ -177,7 +181,7 @@ impl HostDevice for LightSensor {
                 Some(set) => {
                     let mut state = self.state.lock().unwrap();
                     // The next report is sent whatever the light does.
-                    (state.set, state.sent) = (set, None);
+                    (state.set, state.read, state.sent) = (set, None, None);
                     Outcome::Done(data.len())
                 }
                 None => Outcome::Stall,
@@ -218,7 +222,8 @@ impl HostDevice for LightSensor {
         }
         let set = parse_feature(r.bytes()?).ok_or_else(damaged)?;
         r.finish()?;
-        self.state.lock().unwrap().set = set;
+        let mut state = self.state.lock().unwrap();
+        (state.set, state.read, state.sent) = (set, None, None);
         Ok(())
     }
 }
@@ -317,12 +322,29 @@ mod tests {
         lux.store(104, Ordering::Relaxed);
         assert_eq!(s.due(at(300)), None, "less than the 5 lux asked for");
         lux.store(105, Ordering::Relaxed);
-        assert!(s.due(at(300)).is_some());
-        lux.store(900, Ordering::Relaxed);
-        assert_eq!(s.due(at(400)), None, "too soon");
         assert!(s.due(at(500)).is_some());
+        lux.store(900, Ordering::Relaxed);
+        assert_eq!(s.due(at(600)), None, "too soon");
+        assert!(s.due(at(700)).is_some());
         set(&s, ALL_EVENTS, 4, 0);
         assert_eq!(s.due(at(5000)), None, "asleep");
+    }
+
+    #[test]
+    fn steady_light_is_read_no_oftener_than_the_guest_asked() {
+        let reads = Arc::new(AtomicU32::new(0));
+        let count = reads.clone();
+        let s = LightSensor::new(Box::new(move || {
+            count.fetch_add(1, Ordering::Relaxed);
+            Some(100)
+        }));
+        set(&s, ALL_EVENTS, FULL_POWER, 0);
+        let start = Instant::now();
+        for pass in 0..200 {
+            s.due(start + Duration::from_millis(pass * 50));
+        }
+        // Ten seconds at one reading every 200 ms.
+        assert_eq!(reads.load(Ordering::Relaxed), 50);
     }
 
     #[test]
