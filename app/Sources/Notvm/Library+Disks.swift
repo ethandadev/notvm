@@ -395,3 +395,115 @@ extension Library {
         Task { await ejectDrive(drive, from: id) }
     }
 }
+
+extension Library {
+    /// What a running machine was started with where that is known, as the copy of its memory fits nothing else.
+    private func asStarted(_ machine: Machine) -> Machine { asLaunched(machine) ?? machine }
+
+    /// Why the running machine `id` cannot be forked, as far as the app can tell, or nil. The engine has the last word.
+    func whyNotForked(_ id: UUID) -> String? {
+        guard let machine = machines.first(where: { $0.id == id }), running.contains(id), machine.hasControls else {
+            return String(localized: "Only a running Linux or Windows machine can be forked.")
+        }
+        let started = asStarted(machine)
+        if started.disposable == true {
+            return String(localized: "A machine that throws away its changes cannot be forked.")
+        }
+        if URL(fileURLWithPath: machine.disk).pathExtension.lowercased() == "nenc" {
+            return String(localized: """
+                Its disk is encrypted, and a fork would write the machine’s memory, secrets included, in the clear.
+                """)
+        }
+        if started.secondDisk != nil {
+            return String(localized: """
+                It has a second disk, which both machines would write to. Shut it down, detach the second disk on its \
+                General tab, and start it again.
+                """)
+        }
+        if started.advanced.options.split(separator: " ").contains("--nvram") {
+            return String(localized: "Its options keep the UEFI variables elsewhere (--nvram), which a fork cannot copy.")
+        }
+        if let drive = drives(of: id).first(where: \.writable) {
+            let name = (drive.path as NSString).lastPathComponent
+            return String(localized: "It can write to the drive “\(name)”. Eject that first.")
+        }
+        if suspending.contains(id) { return String(localized: "The machine is being suspended.") }
+        return nil
+    }
+
+    /// Make a second machine of the running one, which carries on from this moment when it is started, and list it
+    /// after the first. The first runs on.
+    @discardableResult
+    func fork(_ id: UUID) async -> UUID? {
+        guard let machine = machines.first(where: { $0.id == id }), activity[id] == nil else { return nil }
+        let cannot = String(localized: "Cannot fork “\(machine.name)”")
+        if let why = whyNotForked(id) {
+            alert(cannot, why)
+            return nil
+        }
+        if let why = whyNoRoomToCopy([machine.disk], into: disks) {
+            alert(cannot, why)
+            return nil
+        }
+        var twin = asStarted(machine)
+        twin.id = UUID()
+        twin.name = unusedName(String(localized: "\(machine.name) fork"))
+        (twin.template, twin.throwaway, twin.startWithApp, twin.pinned, twin.lastStarted) = (nil, nil, nil, nil, nil)
+        twin.secondDisk = nil
+        // A port of the Mac leads into one machine only, and these go on leading into the first.
+        if twin.developer != nil { twin.advanced.forward = "" }
+        let kind = URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" ? "ndisk" : "img"
+        twin.disk = disks.appendingPathComponent("\(twin.id.uuidString).\(kind)").path
+        try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
+
+        activity[id] = String(localized: "Forking…")
+        defer { activity[id] = nil }
+        // As long as `notvm ctl` waits: all of the memory is written.
+        let answer = await control(machine.disk, "fork \(twin.disk)", 600_000)
+        guard answer == "ok" else {
+            // Nothing is taken away here: the engine does that when it fails, and without an answer it may yet succeed.
+            alert(cannot, Self.driveComplaint(answer))
+            return nil
+        }
+        // What the setup screen of the machine was told, which the engine does not know of.
+        try? FileManager.default.copyItem(atPath: machine.disk + ".setup", toPath: twin.disk + ".setup")
+        let after = machines.firstIndex { $0.id == id }.map { $0 + 1 } ?? machines.count
+        machines.insert(twin, at: after)
+        save()
+        return twin.id
+    }
+
+    /// Say what a fork is, or why there cannot be one, and make it.
+    func forkWithAlert(_ id: UUID) {
+        guard let machine = machines.first(where: { $0.id == id }), activity[id] == nil else { return }
+        if let why = whyNotForked(id) {
+            alert(String(localized: "Cannot fork “\(machine.name)”"), why)
+            return
+        }
+        let question = NSAlert()
+        question.messageText = String(localized: "Fork “\(machine.name)”?")
+        var words = String(localized: """
+            A new machine is listed beside this one, which carries on from this moment when you start it. This one \
+            holds still while its memory is written, then runs on.
+
+            The two have the same names and network address, and write to the same shared folder. A second disk or a \
+            drive the machine can write to stands in the way of a fork.
+            """)
+        if !machine.advanced.ports.isEmpty {
+            words += " " + String(localized: "Forwarded ports stay with this one.")
+        }
+        question.informativeText = words
+        question.addButton(withTitle: String(localized: "Fork"))
+        question.addButton(withTitle: String(localized: "Cancel"))
+        guard question.runModal() == .alertFirstButtonReturn else { return }
+        Task { await forkAnnounced(id) }
+    }
+
+    /// Fork, and offer to show what was made.
+    private func forkAnnounced(_ id: UUID) async {
+        guard let twin = await fork(id), let made = machines.first(where: { $0.id == twin }) else { return }
+        Notices.shared.post(String(localized: "Made “\(made.name)”"), symbol: "arrow.triangle.branch", action: .init(
+            title: String(localized: "Show")
+        ) { [weak self] in self?.page = .machine(twin) })
+    }
+}
