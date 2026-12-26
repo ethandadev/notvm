@@ -133,6 +133,39 @@ pub(crate) fn punch(file: &File, off: u64, len: u64) {
     unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) };
 }
 
+/// Whether the file system of `file` says truly where the file has holes. Only of APFS is that taken for granted: a
+/// hole that is not one would lose a write.
+fn tells_holes(file: &File) -> bool {
+    let mut volume = std::mem::MaybeUninit::<libc::statfs>::zeroed();
+    // SAFETY: an open descriptor, and room for what is asked.
+    if unsafe { libc::fstatfs(file.as_raw_fd(), volume.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    // SAFETY: filled by the call above, and all zeros before it.
+    let volume = unsafe { volume.assume_init() };
+    volume.f_fstypename.iter().map(|&c| c as u8).take_while(|&c| c != 0).eq(*b"apfs")
+}
+
+fn all_zeros(buf: &[u8]) -> bool {
+    buf.chunks(128).all(|chunk| chunk.iter().fold(0, |any, &byte| any | byte) == 0)
+}
+
+/// Whether all of `[off, off+len)` is inside the file and in a hole of it.
+fn is_hole(file: &File, off: u64, len: u64) -> bool {
+    let Some(end) = off.checked_add(len) else { return false };
+    tells_holes(file)
+        && file.metadata().is_ok_and(|m| end <= m.len())
+        && next_in_file(file, off).is_ok_and(|data| data.is_none_or(|data| data >= end))
+}
+
+/// Write `buf` at `off`. Zeros over a hole are there already, and writing them would only take up room.
+pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
+    if all_zeros(buf) && is_hole(file, off, buf.len() as u64) {
+        return Ok(());
+    }
+    file.write_all_at(buf, off)
+}
+
 fn invalid(what: &str) -> Error {
     Error::new(ErrorKind::InvalidData, what.to_string())
 }
@@ -480,7 +513,7 @@ impl Image {
 
     pub fn write(&mut self, buf: &[u8], off: u64) -> io::Result<()> {
         match self {
-            Image::Raw(file) => file.write_all_at(buf, off),
+            Image::Raw(file) => write_at(file, buf, off),
             Image::Cow(cow) => cow.write(buf, off),
             Image::Encrypted(disk) => disk.write(buf, off),
         }
@@ -978,6 +1011,37 @@ mod tests {
         create(&dir.join("full.ndisk"), 1 << 38, None).unwrap();
         assert_eq!(open(&dir.join("full.ndisk")).unwrap().size().unwrap(), 1 << 38);
         assert!(create(&dir.join("big.ndisk"), MAX_SIZE + 1, None).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Bytes the file takes up on the host, with what is still in memory written out.
+    fn allocated(file: &File) -> u64 {
+        file.sync_all().unwrap();
+        file.metadata().unwrap().blocks() * 512
+    }
+
+    fn raw(dir: &Path, len: u64) -> File {
+        let file = File::options().read(true).write(true).create_new(true).open(dir.join("a.img")).unwrap();
+        file.set_len(len).unwrap();
+        file
+    }
+
+    #[test]
+    fn zeros_written_over_a_hole_take_no_room() {
+        let dir = directory("zero-holes");
+        let file = raw(&dir, 16 << 20);
+        write_at(&file, &vec![0; 1 << 20], 1 << 20).unwrap();
+        write_at(&file, &[0; 512], 8 << 20).unwrap();
+        assert_eq!(allocated(&file), 0);
+        write_at(&file, &[9; 4096], 4 << 20).unwrap();
+        // Over data, and over data and a hole together, they are written.
+        write_at(&file, &[0; 8192], (4 << 20) - 4096).unwrap();
+        let mut back = vec![0xee; 4096];
+        read_zero_filled(&file, &mut back, 4 << 20).unwrap();
+        assert_eq!(back, [0; 4096]);
+        // At and past the end a write makes the file longer, whatever it holds.
+        write_at(&file, &[0; 1024], (16 << 20) - 512).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), (16 << 20) + 512);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
