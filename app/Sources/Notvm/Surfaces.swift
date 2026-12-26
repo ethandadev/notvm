@@ -23,6 +23,15 @@ extension View {
     }
 }
 
+/// The radii of panels: an outer corner is the inner one plus the space between them.
+enum Corner {
+    static let inner: CGFloat = 8
+    static let panel: CGFloat = 12
+    static let notice: CGFloat = 18
+    static let card: CGFloat = 24
+    static let float: CGFloat = 28
+}
+
 extension View {
     /// Capsules for every button inside; a single icon asks for a circle itself. Once at each window's root,
     /// outside its sheets and popovers, so that they are round too.
