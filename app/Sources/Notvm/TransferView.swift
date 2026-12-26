@@ -101,6 +101,8 @@ final class TransferWindow {
     private func take(_ connection: NWConnection, into library: Library) {
         guard !busy, wrong < Self.guesses, listener != nil else { return connection.cancel() }
         busy = true
+        // Of the machine before this one: what goes wrong with the next is to be said.
+        (arrived, status) = (nil, "")
         let link = TransferLink(connection)
         self.link = link
         let used = code
