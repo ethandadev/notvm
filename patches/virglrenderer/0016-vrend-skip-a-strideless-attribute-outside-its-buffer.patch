@@ -1,0 +1,19 @@
+vrend: skip an attribute without a stride that is outside its buffer
+
+glMapBufferRange returns NULL when the guest's vertex buffer ends before the
+attribute, and reading through that crashed the process.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -5137,6 +5137,11 @@
+          void *data;
+          /* for 0 stride we are kinda screwed */
+          data = glMapBufferRange(GL_ARRAY_BUFFER, vbo->base.buffer_offset, ve->nr_chan * sizeof(GLfloat), GL_MAP_READ_BIT);
++         if (!data) {
++            /* the attribute is not inside the buffer: it keeps the value it had */
++            disable_bitmask |= (1 << loc);
++            continue;
++         }
+ 
+          const bool integers = vrend_state.use_integer &&
+                                util_format_is_pure_integer(ve->base.src_format) &&

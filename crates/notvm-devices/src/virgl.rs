@@ -1039,6 +1039,11 @@ mod tests {
             gl.resource_unref(handle);
         }
 
+        // What only our own build of the renderer refuses; another may crash.
+        if std::env::var_os("NOTVM_VIRGL_LIBRARY").is_some() {
+            draws_with_an_attribute_outside_its_buffer(&mut gl);
+        }
+
         // Frames made after others were freed, as when the screen changes size, get the picture too. One of them
         // may well be where an old one was.
         let target = ResourceArgs {
@@ -1072,6 +1077,65 @@ mod tests {
         }
         gl.resource_unref(4);
         assert_eq!(black, 0, "frames that did not get the picture");
+    }
+
+    /// The command that makes shader `handle` of `kind` (0 vertex, 1 fragment) from its text.
+    fn shader(handle: u32, kind: u32, text: &str) -> Vec<u32> {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.resize((bytes.len() + 1).next_multiple_of(4), 0);
+        let words = bytes.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+        let mut command = vec![1 | 4 << 8 | (5 + bytes.len() as u32 / 4) << 16, handle, kind, text.len() as u32 + 1];
+        command.extend([300, 0]);
+        command.extend(words);
+        command
+    }
+
+    /// An attribute without a stride is read by the renderer itself, which crashed when the guest's buffer ended
+    /// before it.
+    fn draws_with_an_attribute_outside_its_buffer(gl: &mut Virgl) {
+        const FLOATS: u32 = 31;
+        const INTEGERS: u32 = 229;
+        for (context, format) in [(20, FLOATS), (21, INTEGERS)] {
+            assert!(gl.context_create(context, b"strideless"));
+            let args = ResourceArgs { height: 1, depth: 1, array_size: 1, ..ResourceArgs::default() };
+            assert!(gl.resource_create(ResourceArgs {
+                handle: 20,
+                target: 2,
+                format: 1,
+                bind: 2,
+                width: 64,
+                height: 64,
+                ..args
+            }));
+            assert!(gl.resource_create(ResourceArgs { handle: 21, format: 64, bind: 16, width: 64, ..args }));
+            gl.context_attach(context, 20);
+            gl.context_attach(context, 21);
+            let bits = |v: f32| v.to_bits();
+            let mut setup = [
+                shader(1, 0, "VERT\nDCL IN[0]\nDCL OUT[0], POSITION\n  0: MOV OUT[0], IN[0]\n  1: END\n"),
+                shader(
+                    2,
+                    1,
+                    "FRAG\nDCL OUT[0], COLOR\nIMM[0] FLT32 { 1.0, 1.0, 1.0, 1.0}\n  0: MOV OUT[0], IMM[0]\n  1: END\n",
+                ),
+                vec![31 | 2 << 16, 1, 0, 31 | 2 << 16, 2, 1],
+                // One attribute, from the start of a vertex of buffer 0.
+                vec![1 | 5 << 8 | 5 << 16, 3, 0, 0, 0, format, 2 | 5 << 8 | 1 << 16, 3],
+                // The picture to draw into.
+                vec![1 | 8 << 8 | 5 << 16, 4, 20, 1, 0, 0, 5 | 3 << 16, 1, 0, 4],
+                // A stride of 0, and an offset past the 64 bytes the buffer has.
+                vec![6 | 3 << 16, 0, 4096, 21],
+                vec![4 | 7 << 16, 0, bits(32.0), bits(32.0), bits(0.5), bits(32.0), bits(32.0), bits(0.5)],
+            ]
+            .concat();
+            assert!(gl.submit(context, &mut setup));
+            // Whether the context lives on is OpenGL's affair; this process does.
+            gl.submit(context, &mut [8 | 12 << 16, 0, 3, 4, 0, 1, 0, 0, 0, 0, 0, 3, 0]);
+            gl.finish();
+            gl.context_destroy(context);
+            gl.resource_unref(20);
+            gl.resource_unref(21);
+        }
     }
 
     #[test]
