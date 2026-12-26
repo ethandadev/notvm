@@ -53,15 +53,17 @@ impl Emit {
             return self.write(to, bytes, v);
         }
         let changed = shift_writes(op);
-        // The common case, a shift by a number that nobody asks about.
-        if let (Some(n), Operand::Reg { n: r, .. }, Op::Shl | Op::Shr | Op::Sar) = (known, to, op) {
-            if bytes >= 4 && self.after & changed == Flags::NONE {
-                let how = match op {
-                    Op::Shl => ShiftImm::Lsl,
-                    Op::Shr => ShiftImm::Lsr,
-                    _ => ShiftImm::Asr,
-                };
-                self.asm.shift_imm(how, size(bytes), GUEST[usize::from(r)], v, n)?;
+        // The common case, a shift or a turn by a number that nobody asks about.
+        if let (Some(n), Operand::Reg { n: r, .. }, true) = (known, to, bytes >= 4) {
+            if self.after & changed == Flags::NONE && !matches!(op, Op::Rcl | Op::Rcr) {
+                let (s, d) = (size(bytes), GUEST[usize::from(r)]);
+                match op {
+                    Op::Shl => self.asm.shift_imm(ShiftImm::Lsl, s, d, v, n)?,
+                    Op::Shr => self.asm.shift_imm(ShiftImm::Lsr, s, d, v, n)?,
+                    Op::Sar => self.asm.shift_imm(ShiftImm::Asr, s, d, v, n)?,
+                    Op::Rol => self.asm.extr(s, d, v, v, bits - n)?,
+                    _ => self.asm.extr(s, d, v, v, n)?,
+                }
                 self.set_place(self.effect.writes, Place::Saved);
                 return Ok(());
             }
