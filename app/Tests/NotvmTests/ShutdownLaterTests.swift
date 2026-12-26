@@ -130,3 +130,10 @@ private func run(_ plan: inout ShutdownPlan, load: Double = 0, paused: Bool = fa
     for _ in 0..<2000 { now += 1; watch.tick(library, now: now) }
     #expect(pressed == 0 && watch.plans[id]?.warned == false)
 }
+
+@Test func workSeenBeforeTheChoiceCounts() {
+    var seen = Quiet()
+    for second in -120...0 { seen.add(load: 0.8, now: start.addingTimeInterval(Double(second))) }
+    var plan = ShutdownPlan(.finished, now: start, quiet: seen)
+    #expect(run(&plan, from: 1, to: 600).first?.1 == .warn)
+}

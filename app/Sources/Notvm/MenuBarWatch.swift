@@ -49,7 +49,9 @@ final class MenuBarWatch {
     func shutDownLater(_ id: UUID, _ when: ShutdownPlan.When, in library: Library, now: Date = .now) {
         guard library.running.contains(id) else { return }
         cancel(id)
-        kept[id] = ShutdownPlan(when, now: now)
+        // Work already seen counts. Not of one that has gone quiet, which would be warned of at once.
+        let seen = loads[id].flatMap { $0.isBusy ? $0 : nil }
+        kept[id] = ShutdownPlan(when, now: now, quiet: seen ?? Quiet())
         show(id)
         start(library)
     }

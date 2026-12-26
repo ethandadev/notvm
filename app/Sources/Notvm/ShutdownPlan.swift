@@ -29,13 +29,15 @@ struct ShutdownPlan: Equatable {
     /// The time it shuts down at. Nil while it is not known, as the work has not finished.
     private(set) var due: Date?
     private(set) var warned = false
-    private var quiet = Quiet()
+    private var quiet: Quiet
     private var looked: Date?
     /// When it was last seen to run again, after a pause or a sleep of the Mac, which do not count as quiet.
     private var awake: Date?
 
-    init(_ when: When, now: Date) {
+    /// `quiet` is what has been seen of the machine so far, where it is at work.
+    init(_ when: When, now: Date, quiet: Quiet = Quiet()) {
         self.when = when
+        self.quiet = quiet
         if case .minutes(let minutes) = when { due = now.addingTimeInterval(Double(minutes) * 60) }
         looked = now
     }
