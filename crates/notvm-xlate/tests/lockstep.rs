@@ -392,6 +392,8 @@ fn random_blocks(host: &mut Host, order: Order) {
     let blocks = variable("NOTVM_XLATE_BLOCKS", if cfg!(debug_assertions) { 4_000 } else { 40_000 });
     let seed = variable("NOTVM_XLATE_SEED", 1);
     let (mut run, mut instructions, mut words, mut kept, mut sites, mut skipped) = (0u64, 0, 0, 0, 0, 0u64);
+    // How many instructions of each kind ran.
+    let mut kinds: BTreeMap<String, u64> = BTreeMap::new();
     for n in 0..blocks {
         let (code, start) = random::block(seed.wrapping_add(n), order);
         let cpu = processor(&start);
@@ -405,6 +407,16 @@ fn random_blocks(host: &mut Host, order: Order) {
                 instructions += ran.done;
                 words += ran.words;
                 sites += ran.sites;
+                for i in &insns {
+                    let memory = i.operands.iter().any(|o| matches!(o, Operand::Mem { .. }));
+                    let kind = format!(
+                        "{}{}{}",
+                        if i.lock { "lock " } else { "" },
+                        i.op.name(),
+                        if memory && i.op != Op::Lea { " mem" } else { "" }
+                    );
+                    *kinds.entry(kind).or_default() += 1;
+                }
                 let block = Block { start: CODE, mode: Mode::Long64, insns: &insns };
                 kept += translate_with(&block, order, true).words.len();
                 // With every flag kept it must still agree.
@@ -434,6 +446,8 @@ fn random_blocks(host: &mut Host, order: Order) {
         words as f64 / instructions as f64,
         kept as f64 / instructions as f64
     );
+    let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{k} {n}")).collect();
+    println!("  {}", kinds.join(", "));
 }
 
 #[test]

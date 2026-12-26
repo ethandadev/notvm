@@ -6,7 +6,7 @@
 use notvm_x86::flags::{AF, CF, DF, OF, PF, SF, ZF};
 use notvm_xlate::Order;
 
-use super::{Start, DATA, REGION};
+use super::{Start, CODE, DATA, REGION};
 
 struct Random(u64);
 
@@ -50,7 +50,13 @@ const WRITTEN: [u8; 11] = [0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 15];
 #[derive(Clone, Copy)]
 enum Rm {
     Reg(u8),
-    Mem { base: u8, index: bool, disp: i32 },
+    Mem {
+        base: u8,
+        index: bool,
+        disp: i32,
+    },
+    /// Relative to the next instruction, which lands this far into the data.
+    Rip(u64),
 }
 
 struct Generator {
@@ -61,6 +67,8 @@ struct Generator {
     segment: u8,
     /// The stack and RBP are spent, after a LEAVE.
     left: bool,
+    /// Where a RIP-relative displacement waits for its instruction's end, and its target.
+    relative: Option<(usize, u64)>,
 }
 
 impl Generator {
@@ -77,6 +85,13 @@ impl Generator {
     fn memory(&mut self, size: u8, plain_registers: bool, aligned: bool) -> Rm {
         // After a LEAVE, RBP holds what was popped. A high byte has no other base to use.
         assert!(!(plain_registers && self.left));
+        if !plain_registers && self.r.one_in(12) {
+            let mut at = 0x700 + self.r.below(0x100);
+            if aligned || self.order == Order::Acquire {
+                at &= !(u64::from(size) - 1);
+            }
+            return Rm::Rip(at);
+        }
         let base = match () {
             () if plain_registers => 5,
             () if self.left => self.r.pick(&[14, 4]),
@@ -109,7 +124,7 @@ impl Generator {
     fn put(&mut self, size: u8, prefix: &[u8], opcode: &[u8], reg: u8, rm: Rm, high: bool) {
         self.code.extend_from_slice(prefix);
         let segment = std::mem::take(&mut self.segment);
-        if segment != 0 && matches!(rm, Rm::Mem { .. }) {
+        if segment != 0 && matches!(rm, Rm::Mem { .. } | Rm::Rip(_)) {
             self.code.push(segment);
         }
         if size == 2 {
@@ -118,6 +133,7 @@ impl Generator {
         let (b, x) = match rm {
             Rm::Reg(n) => (n >> 3, 0),
             Rm::Mem { base, index, .. } => (base >> 3, u8::from(index)),
+            Rm::Rip(_) => (0, 0),
         };
         let mut rex = 0x40 | u8::from(size == 8) << 3 | (reg >> 3) << 2 | x << 1 | b;
         if high {
@@ -130,6 +146,11 @@ impl Generator {
         }
         self.code.extend_from_slice(opcode);
         match rm {
+            Rm::Rip(at) => {
+                self.code.push((reg & 7) << 3 | 5);
+                self.relative = Some((self.code.len(), at));
+                self.code.extend([0; 4]);
+            }
             Rm::Reg(n) => self.code.push(0xc0 | (reg & 7) << 3 | n & 7),
             Rm::Mem { base, index, disp } => {
                 let short = (-128..128).contains(&disp) && !self.r.one_in(8);
@@ -147,6 +168,20 @@ impl Generator {
                 self.code.extend_from_slice(if short { &bytes[..1] } else { &bytes });
             }
         }
+    }
+
+    /// Fill in the displacement of a RIP-relative operand, now that the instruction has ended. A
+    /// segment's base, already in the address, is taken off again.
+    fn finish_relative(&mut self, fs: u64, gs: u64) {
+        let Some((field, at)) = self.relative.take() else { return };
+        let segment = self.code[..field].iter().rev().skip(1).take(6).find(|b| matches!(b, 0x64 | 0x65));
+        let base = match segment {
+            Some(0x64) => fs,
+            Some(0x65) => gs,
+            _ => 0,
+        };
+        let disp = (DATA - CODE + at).wrapping_sub(base).wrapping_sub(self.code.len() as u64) as u32;
+        self.code[field..field + 4].copy_from_slice(&disp.to_le_bytes());
     }
 
     fn immediate(&mut self, bytes: u8) {
@@ -443,6 +478,9 @@ impl Generator {
                     if self.r.one_in(4) {
                         self.code.push(0xc9);
                         self.left = true;
+                    } else if self.r.one_in(4) {
+                        // PUSH RSP; POP RSP
+                        self.code.extend([0x54, 0x5c]);
                     } else {
                         self.code.extend([0x66, 0x6a, self.r.next() as u8, 0x66, 0x59]);
                     }
@@ -528,14 +566,16 @@ pub fn block(seed: u64, order: Order) -> (Vec<u8>, Start) {
         chunk.copy_from_slice(&r.value().to_le_bytes());
     }
     let count = 1 + r.below(20);
-    let mut g = Generator { r, order, code: Vec::new(), segment: 0, left: false };
+    let mut g = Generator { r, order, code: Vec::new(), segment: 0, left: false, relative: None };
     for _ in 1..count {
         g.instruction();
+        g.finish_relative(fs, gs);
     }
     let before = g.code.len();
     g.ending();
     if g.code.len() == before {
         g.instruction();
+        g.finish_relative(fs, gs);
     }
     // A block that the last choices left empty.
     if g.code.is_empty() {
