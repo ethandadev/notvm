@@ -143,6 +143,15 @@ struct Inner {
     forwards: Mutex<Vec<(u16, u16)>>,
     /// How many pings are being waited for.
     pings: AtomicUsize,
+    /// The address of the adapter as it was made, which the guest's DHCP messages name.
+    adapter_mac: OnceLock<[u8; 6]>,
+    /// The address a DHCP answer last gave the guest, until it says or asks something that means it is gone.
+    leased: Mutex<Option<Ipv4Addr>>,
+    /// Seconds from `born` to the first such answer.
+    joined: OnceLock<u64>,
+    born: Instant,
+    /// Set for a guest that was carried on from where it was saved, whose answers do not date from a start.
+    resumed: OnceLock<()>,
     /// The most flows of each kind at once.
     caps: Caps,
     /// Lets tests reach a listener on the Mac's IPv6 loopback, which the guest never may.
@@ -191,6 +200,34 @@ impl HostAccess {
             HostAccess::Everything => true,
         }
     }
+}
+
+/// Where an address the guest was given is good.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reach {
+    /// Behind the NAT: an address private to this machine.
+    Nat,
+    /// On the Mac's own network (see [`Nat::bridge`]).
+    Bridged,
+    /// On a network of machines (see [`Nat::join`]).
+    Machines,
+}
+
+/// The guest's IPv4 address, as DHCP gave it (see [`Nat::lease`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lease {
+    pub address: Ipv4Addr,
+    pub reach: Reach,
+    /// Seconds from the start of this run to the first answer; None for a guest that was resumed.
+    pub joined: Option<u64>,
+}
+
+/// The network whose guest's address is asked for from outside (see [`Nat::report`]).
+static REPORTED: OnceLock<Nat> = OnceLock::new();
+
+/// The lease of the reported network: None for a machine with no network, `Some(None)` while its guest has none.
+pub fn reported() -> Option<Option<Lease>> {
+    REPORTED.get().map(Nat::lease)
 }
 
 /// Counts a ping while it lives, wherever its thread ends.
@@ -248,6 +285,7 @@ fn from_wire(inner: &std::sync::Weak<Inner>, frame: &[u8], wait: bool) -> bool {
         return true;
     }
     nat.record(frame);
+    nat.overhear(frame, false);
     // Waiting here holds back the wire's own thread, which is what a slow line does.
     nat.pace(frame.len());
     if wait {
@@ -255,6 +293,10 @@ fn from_wire(inner: &std::sync::Weak<Inner>, frame: &[u8], wait: bool) -> bool {
     }
     !matches!(nat.0.tx.try_send(frame.to_vec()), Err(TrySendError::Disconnected(_)))
 }
+
+const DHCP_ACK: u8 = 5;
+const DHCP_NAK: u8 = 6;
+const DHCP_RELEASE: u8 = 7;
 
 /// The type of the DHCP message `d`, the payload of its datagram: None if it is no such message.
 fn dhcp_type(d: &[u8]) -> Option<u8> {
@@ -456,6 +498,7 @@ impl Nat {
     pub fn new(tx: SyncSender<Vec<u8>>, guest_mac: [u8; 6]) -> Nat {
         let nat = Nat::with_caps(tx, CAPS);
         *nat.0.guest_mac.lock().unwrap() = guest_mac;
+        let _ = nat.0.adapter_mac.set(guest_mac);
         nat
     }
 
@@ -485,6 +528,11 @@ impl Nat {
             bridged: OnceLock::new(),
             forwards: Mutex::new(Vec::new()),
             pings: AtomicUsize::new(0),
+            adapter_mac: OnceLock::new(),
+            leased: Mutex::new(None),
+            joined: OnceLock::new(),
+            born: Instant::now(),
+            resumed: OnceLock::new(),
             caps,
             #[cfg(test)]
             loopback6: Default::default(),
@@ -665,6 +713,66 @@ impl Nat {
         self.0.forwards.lock().unwrap().clone()
     }
 
+    /// Have [`reported`] tell of this network's guest. `resumed` for one carried on from where it was saved.
+    pub fn report(&self, resumed: bool) {
+        if resumed {
+            let _ = self.0.resumed.set(());
+        }
+        let _ = REPORTED.set(self.clone());
+    }
+
+    /// The address DHCP has given the guest in this run and that it has not since let go of.
+    pub fn lease(&self) -> Option<Lease> {
+        let address = (*self.0.leased.lock().unwrap())?;
+        let reach = match () {
+            _ if self.bridged() => Reach::Bridged,
+            _ if self.switched() => Reach::Machines,
+            _ => Reach::Nat,
+        };
+        Some(Lease { address, reach, joined: self.0.joined.get().copied() })
+    }
+
+    /// A DHCP answer has given the guest `address`.
+    fn take_lease(&self, address: Ipv4Addr) {
+        if self.0.resumed.get().is_none() {
+            self.0.joined.get_or_init(|| self.0.born.elapsed().as_secs());
+        }
+        *self.0.leased.lock().unwrap() = Some(address);
+    }
+
+    /// What the guest's own DHCP message says of the address it had: given back, or, asked for with none of its own
+    /// filled in (as after a restart or on another network), not its to use until an answer comes.
+    fn heard_from_guest(&self, kind: u8, message: &[u8]) {
+        if self.its_own(message) && (kind == DHCP_RELEASE || message[12..16] == [0; 4]) {
+            *self.0.leased.lock().unwrap() = None;
+        }
+    }
+
+    /// Whether a DHCP message is about the adapter, and not another machine or one made up inside the guest.
+    fn its_own(&self, message: &[u8]) -> bool {
+        self.0.adapter_mac.get().is_some_and(|mac| message[28..34] == *mac)
+    }
+
+    /// What a frame that goes by on a wire, where the answers are not ours, says of the guest's address.
+    fn overhear(&self, frame: &[u8], from_guest: bool) {
+        let udp = parse_ipv4(frame).filter(|ip| ip.proto == PROTO_UDP && !ip.fragmented());
+        let Some(udp) = udp.map(|ip| ip.payload).filter(|udp| udp.len() >= 8) else { return };
+        let ports: [u8; 4] = if from_guest { [0, 68, 0, 67] } else { [0, 67, 0, 68] };
+        let message = &udp[8..];
+        let Some(kind) = (udp[..4] == ports).then(|| dhcp_type(message)).flatten() else { return };
+        if from_guest {
+            self.heard_from_guest(kind, message);
+        } else if message[0] == 2 && self.its_own(message) {
+            let given = Ipv4Addr::new(message[16], message[17], message[18], message[19]);
+            match kind {
+                // None is given in the answer to a guest that only asked what else there is to know.
+                DHCP_ACK if !given.is_unspecified() => self.take_lease(given),
+                DHCP_NAK => *self.0.leased.lock().unwrap() = None,
+                _ => {}
+            }
+        }
+    }
+
     fn send_frame(&self, ethertype: u16, payload: &[u8]) {
         let mac = *self.0.guest_mac.lock().unwrap();
         self.send_frame_to(mac, ethertype, payload);
@@ -843,6 +951,7 @@ impl Nat {
         src_mac.copy_from_slice(&frame[6..12]);
         *self.0.guest_mac.lock().unwrap() = src_mac;
         if let Some(switch) = self.0.switch.get() {
+            self.overhear(frame, true);
             // As on a slow line, what is over the speed is dropped.
             if self.admit(frame.len()) {
                 switch.send(frame);
@@ -1211,9 +1320,10 @@ impl Nat {
 
     fn dhcp(&self, d: &[u8]) {
         let Some(msg_type) = dhcp_type(d).filter(|_| d[0] == 1) else { return };
+        self.heard_from_guest(msg_type, d);
         let reply_type = match msg_type {
-            1 => 2, // DISCOVER -> OFFER
-            3 => 5, // REQUEST -> ACK
+            1 => 2,        // DISCOVER -> OFFER
+            3 => DHCP_ACK, // REQUEST -> ACK
             _ => return,
         };
         let mut r = vec![0u8; 240];
@@ -1228,6 +1338,10 @@ impl Nat {
         r[28..44].copy_from_slice(&d[28..44]); // chaddr
         r[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
         notvm_core::debug_limited!(5, "net", "DHCP: answered");
+        // Before the answer goes, so that no one who has seen it asks and is told of no address.
+        if reply_type == DHCP_ACK {
+            self.take_lease(lan.guest);
+        }
         let opt = |r: &mut Vec<u8>, code: u8, val: &[u8]| {
             r.push(code);
             r.push(val.len() as u8);
@@ -1949,6 +2063,86 @@ mod tests {
         assert_eq!(b[0], 2);
         assert_eq!(&b[16..20], &GUEST_IP.octets());
         assert_eq!(&b[4..8], &[1, 2, 3, 4]);
+    }
+
+    /// A DHCP message of this type about `mac`, holding `has` and given `given`, in a frame between these ports.
+    fn dhcp_frame(kind: u8, mac: [u8; 6], has: [u8; 4], given: [u8; 4], ports: (u16, u16)) -> Vec<u8> {
+        let mut d = vec![0u8; 240];
+        d[0] = if ports.0 == 67 { 2 } else { 1 };
+        d[12..16].copy_from_slice(&has);
+        d[16..20].copy_from_slice(&given);
+        d[28..34].copy_from_slice(&mac);
+        d[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
+        d.extend_from_slice(&[53, 1, kind, 255]);
+        let udp = udp_datagram(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, ports.0, ports.1, &d);
+        let packet = ipv4_packet(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, PROTO_UDP, &udp);
+        eth_frame([0xff; 6], mac, ETH_IPV4, &packet)
+    }
+
+    fn asks(kind: u8, has: [u8; 4]) -> Vec<u8> {
+        dhcp_frame(kind, GMAC, has, [0; 4], (68, 67))
+    }
+
+    fn answers(kind: u8, mac: [u8; 6], given: [u8; 4]) -> Vec<u8> {
+        dhcp_frame(kind, mac, [0; 4], given, (67, 68))
+    }
+
+    fn address(nat: &Nat) -> Option<Ipv4Addr> {
+        nat.lease().map(|lease| lease.address)
+    }
+
+    #[test]
+    fn the_address_is_known_from_the_answer_to_a_request_and_not_from_an_offer() {
+        let (nat, _rx) = setup();
+        nat.handle(&asks(1, [0; 4]));
+        assert_eq!(nat.lease(), None);
+        nat.handle(&asks(3, [0; 4]));
+        let lease = nat.lease().unwrap();
+        assert_eq!((lease.address, lease.reach), (GUEST_IP, Reach::Nat));
+        assert!(lease.joined.is_some_and(|seconds| seconds < 5));
+        // A renewal keeps it; asking afresh, giving it back and declining it do not.
+        nat.handle(&asks(8, GUEST_IP.octets()));
+        assert_eq!(address(&nat), Some(GUEST_IP));
+        for gone in [asks(1, [0; 4]), asks(7, GUEST_IP.octets()), asks(4, [0; 4])] {
+            nat.handle(&asks(3, GUEST_IP.octets()));
+            assert_eq!(address(&nat), Some(GUEST_IP));
+            nat.handle(&gone);
+            assert_eq!(address(&nat), None);
+        }
+    }
+
+    #[test]
+    fn a_resumed_guest_has_an_address_but_no_time_to_it() {
+        let (nat, _rx) = setup();
+        nat.0.resumed.set(()).unwrap();
+        nat.handle(&asks(3, [0; 4]));
+        assert_eq!(nat.lease(), Some(Lease { address: GUEST_IP, reach: Reach::Nat, joined: None }));
+    }
+
+    #[test]
+    fn a_bridged_guests_address_is_the_one_the_network_gave_it_last() {
+        let (nat, _rx) = setup_closed();
+        let link = Arc::new(FakeLink::default());
+        nat.bridge(link.clone());
+        nat.handle(&asks(3, [0; 4]));
+        assert_eq!(nat.lease(), None, "nothing has answered");
+        // Offers, another machine's answer, and one that gives nothing.
+        link.arrives(&answers(2, GMAC, [192, 168, 1, 40]));
+        link.arrives(&answers(5, ROUTER, [192, 168, 1, 41]));
+        link.arrives(&answers(5, GMAC, [0; 4]));
+        assert_eq!(nat.lease(), None);
+        link.arrives(&answers(5, GMAC, [192, 168, 1, 42]));
+        let lease = nat.lease().unwrap();
+        assert_eq!((lease.address, lease.reach), (Ipv4Addr::new(192, 168, 1, 42), Reach::Bridged));
+        // A second lease takes its place, and the time to the first stays.
+        link.arrives(&answers(5, GMAC, [192, 168, 7, 3]));
+        assert_eq!(nat.lease(), Some(Lease { address: Ipv4Addr::new(192, 168, 7, 3), ..lease }));
+        // Refused on another network, or asking there with no answer: the old address is not kept.
+        link.arrives(&answers(6, GMAC, [0; 4]));
+        assert_eq!(nat.lease(), None);
+        link.arrives(&answers(5, GMAC, [192, 168, 1, 42]));
+        nat.handle(&asks(3, [0; 4]));
+        assert_eq!(nat.lease(), None);
     }
 
     #[test]
