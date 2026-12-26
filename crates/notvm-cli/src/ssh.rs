@@ -7,7 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const USAGE: &str = "usage: notvm ssh [<user>@]<machine> [-- <ssh arguments>]
+pub const USAGE: &str = "usage: notvm ssh [<user>@]<machine> [-- <ssh arguments>]
   <machine>  the name of a machine in the app, or the disk of a running machine (a path, or its file name without
              the extension). The machine must be running, with an ssh server.
   after --   handed to ssh as they are: a command to run, -i <key>, -L 8080:localhost:80 …";

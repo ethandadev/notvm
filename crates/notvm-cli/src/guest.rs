@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 
 const X86_SCRIPT: &str = include_str!("../../../scripts/x86-setup.sh");
 
-const USAGE: &str = "usage: notvm guest x86-setup --ssh <user>@<host>[:<port>] [--identity <key>] [options]
+pub const USAGE: &str = "usage: notvm guest x86-setup --ssh <user>@<host>[:<port>] [--identity <key>] [options]
        notvm guest x86-setup <disk> --user <name> [--identity <key>] [options]
 
 Sets up a running arm64 Linux machine to run x86_64 Linux programs: installs an emulator and registers it with

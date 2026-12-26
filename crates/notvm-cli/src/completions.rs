@@ -259,6 +259,8 @@ pub(crate) fn library_list() -> Option<PathBuf> {
     }
 }
 
+pub const USAGE: &str = "usage: notvm completions zsh|bash|fish";
+
 /// `notvm completions …`
 pub fn command(args: &[String]) -> ! {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -273,7 +275,7 @@ pub fn command(args: &[String]) -> ! {
             names_in(&list).join("\n") + "\n"
         }
         _ => {
-            eprintln!("usage: notvm completions zsh|bash|fish");
+            eprintln!("{USAGE}");
             std::process::exit(2);
         }
     };

@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 const VERSION: &str = env!("NOTVM_VERSION");
 const SCRIPT: &str = include_str!("../../../scripts/scorecard.sh");
 
-const USAGE: &str = "usage: notvm scorecard --ssh <user>@<host>[:<port>] [--identity <key>] [options]
+pub const USAGE: &str = "usage: notvm scorecard --ssh <user>@<host>[:<port>] [--identity <key>] [options]
        notvm scorecard <disk> --user <name> [--identity <key>] [options]
 
 Runs the virtualization detectors inside a running Linux machine and prints a Markdown table of PASS, FAIL and INFO

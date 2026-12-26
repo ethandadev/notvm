@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime};
 
 const VERSION: &str = env!("NOTVM_VERSION");
 
-const USAGE: &str = "usage: notvm report [<machine name | id | disk | machine.toml>] [--out <folder or .zip>] [--without settings,log,serial,crashes,system-crashes,system-log] [--hide-made-up] [--with-screenshot] [--title <text>] [--description <text> | --description-file <file or ->] [--log <file>] [--issue-url]";
+pub const USAGE: &str = "usage: notvm report [<machine name | id | disk | machine.toml>] [--out <folder or .zip>] [--without settings,log,serial,crashes,system-crashes,system-log] [--hide-made-up] [--with-screenshot] [--title <text>] [--description <text> | --description-file <file or ->] [--log <file>] [--issue-url]";
 
 /// How much of each kind a report takes. All of it together is far below the 25 MB GitHub takes.
 const LOG: usize = 200 << 10;

@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: notvm img create <new.ndisk> [--size <GB>] [--backing <disk>]
+pub const USAGE: &str = "usage: notvm img create <new.ndisk> [--size <GB>] [--backing <disk>]
        notvm img create --encrypt <new.nenc> [--size <GB>]
        notvm img convert <disk> <new disk>    (raw or .ndisk, by their names; reads .qcow2 and .vmdk too)
        notvm img import <image> <new disk>    (qcow2, VMDK or raw, whatever the file is called)

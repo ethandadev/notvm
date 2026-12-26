@@ -373,7 +373,7 @@ pub fn list(disk: &Path) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-const USAGE: &str = "usage: notvm snapshot <disk> save|delete <name>
+pub const USAGE: &str = "usage: notvm snapshot <disk> save|delete <name>
        notvm snapshot <disk> restore <name> [--discard-current] [--discard-state]
        notvm snapshot <disk> list|tree
        notvm snapshot <disk> duplicate <new disk>
