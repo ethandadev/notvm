@@ -34,11 +34,11 @@ enum MachineTab: String, CaseIterable, Identifiable {
     private static let rememberedKey = "machineTabs"
 
     /// The part of a machine's page that was last open, if one was.
-    static func remembered(for id: UUID, in store: UserDefaults = .standard) -> MachineTab? {
+    static func remembered(for id: UUID, in store: UserDefaults = .app) -> MachineTab? {
         (store.dictionary(forKey: rememberedKey) as? [String: String])?[id.uuidString].flatMap(MachineTab.init(rawValue:))
     }
 
-    static func remember(_ tab: MachineTab, for id: UUID, in store: UserDefaults = .standard) {
+    static func remember(_ tab: MachineTab, for id: UUID, in store: UserDefaults = .app) {
         var kept = (store.dictionary(forKey: rememberedKey) as? [String: String]) ?? [:]
         guard kept[id.uuidString] != tab.rawValue else { return }
         kept[id.uuidString] = tab.rawValue
@@ -47,7 +47,7 @@ enum MachineTab: String, CaseIterable, Identifiable {
 
     /// Have the page of a machine open on `tab` next time it is shown, whatever it was left on before: what a machine
     /// remembers is read after the page's own last choice, so both are set.
-    static func show(_ tab: MachineTab, for id: UUID, in store: UserDefaults = .standard) {
+    static func show(_ tab: MachineTab, for id: UUID, in store: UserDefaults = .app) {
         store.set(tab.rawValue, forKey: "machineTab")
         remember(tab, for: id, in: store)
     }

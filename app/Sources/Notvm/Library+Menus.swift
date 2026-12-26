@@ -73,7 +73,7 @@ extension Library {
     /// Say `text` under `title` in a notification, when notifications are wanted and the main window, where the notice
     /// would be, is not on the screen. False leaves it to the notice.
     func notifyIfUnseen(_ title: String, _ text: String, id: String) -> Bool {
-        guard UserDefaults.standard.object(forKey: Settings.notify) as? Bool ?? true, !mainWindowShown() else {
+        guard UserDefaults.app.object(forKey: Settings.notify) as? Bool ?? true, !mainWindowShown() else {
             return false
         }
         notify(title, text, id)

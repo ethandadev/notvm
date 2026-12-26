@@ -62,10 +62,13 @@
     "%@ is already in use." : {
 
     },
+    "%@ is encrypted, and the app cannot use an encrypted disk as a second disk." : {
+
+    },
     "%@ is missing. Build notvm first (see the README)." : {
 
     },
-    "%@ is not a disk notvm can use. It takes .img, .raw and .ndisk files, and copies qcow2 and VMDK disks into one of its own." : {
+    "%@ is not a disk notvm can use. It takes .img, .raw, .ndisk and .nenc files, and copies qcow2 and VMDK disks into one of its own." : {
 
     },
     "%@ is not a machine exported by notvm." : {
@@ -775,6 +778,15 @@
     "Change Details…" : {
 
     },
+    "Change Disk Password…" : {
+
+    },
+    "Change Password" : {
+
+    },
+    "Change the disk password of “%@”" : {
+
+    },
     "Change the machine’s name here in the list" : {
 
     },
@@ -790,7 +802,13 @@
     "Changed in the last few minutes" : {
 
     },
+    "Changed the disk password of “%@”" : {
+
+    },
     "Changes are waiting. Restart, or shut the machine down and start it, to apply them. Suspending it undoes changes to the hardware." : {
+
+    },
+    "Changing password…" : {
 
     },
     "Check Again" : {
@@ -947,6 +965,9 @@
 
     },
     "Copied" : {
+
+    },
+    "Copies and snapshots made before still open with the old password." : {
 
     },
     "Copies and snapshots share what has not changed between them, so deleting one may free less than its size." : {
@@ -1121,6 +1142,9 @@
 
     },
     "Current" : {
+
+    },
+    "Current password" : {
 
     },
     "Custom" : {
@@ -1403,6 +1427,9 @@
 
     },
     "EliteBook" : {
+
+    },
+    "Encrypt the disk" : {
 
     },
     "End" : {
@@ -1948,7 +1975,10 @@
     "Its disk file is missing: %@. Move the file back, or remove this machine." : {
 
     },
-    "Its disk is encrypted, and a fork would write the machine’s memory, secrets included, in the clear." : {
+    "Its disk is encrypted." : {
+
+    },
+    "Its disk is encrypted. Start it in notvm to type the password, or have notvm keep it in your Keychain." : {
 
     },
     "Its disk was in use." : {
@@ -1979,6 +2009,9 @@
 
     },
     "Joined the network after %lld s" : {
+
+    },
+    "Keep it in my Keychain" : {
 
     },
     "Keep the Mac awake while a machine runs" : {
@@ -2419,6 +2452,12 @@
     "New messages appear here. The log keeps everything." : {
 
     },
+    "New password" : {
+
+    },
+    "New password again" : {
+
+    },
     "Newest macOS" : {
 
     },
@@ -2498,6 +2537,9 @@
 
     },
     "No window opens when notvm starts at login. Needs the menu bar item." : {
+
+    },
+    "Nobody can recover this password, not even notvm. If it is lost, so is everything on the disk." : {
 
     },
     "Nobody’s here yet. When they are, please don’t tell them." : {
@@ -2694,6 +2736,9 @@
 
     },
     "Orange" : {
+
+    },
+    "Ordinary" : {
 
     },
     "Page Down" : {
@@ -3290,6 +3335,9 @@
 
     },
     "See what’s running, and open it, from anywhere." : {
+
+    },
+    "Seen as an Xbox 360 controller, which games on Windows expect." : {
 
     },
     "Send" : {
@@ -3981,6 +4029,9 @@
     "The Console tab on its page says why." : {
 
     },
+    "The Keychain refused it, so “%@” will ask again." : {
+
+    },
     "The Mac isn’t reaching the internet. Check the connection, then try again." : {
 
     },
@@ -4202,6 +4253,18 @@
 
     },
     "The other Mac did not answer as notvm does." : {
+
+    },
+    "The password is too long, or holds a line break." : {
+
+    },
+    "The password needs at least 8 characters." : {
+
+    },
+    "The password was not changed" : {
+
+    },
+    "The password was not kept" : {
 
     },
     "The process that runs the machine can then open only the files the machine was given, so a machine that gets out of its virtual hardware still finds none of yours. Turn it off only for a machine that does not work with it on; dropping a file on the window needs it off." : {
@@ -4526,6 +4589,9 @@
     "Unfinished imports and transfers" : {
 
     },
+    "Unlock" : {
+
+    },
     "Unmute" : {
 
     },
@@ -4737,6 +4803,9 @@
 
     },
     "Working on %@" : {
+
+    },
+    "XInput, with rumble" : {
 
     },
     "Yellow" : {

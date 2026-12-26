@@ -33,7 +33,7 @@ final class DockPicture {
 
     nonisolated static func due(last: Date, now: Date) -> Bool { now.timeIntervalSince(last) >= interval }
 
-    nonisolated static func enabled(_ defaults: UserDefaults = .standard) -> Bool { !defaults.bool(forKey: offKey) }
+    nonisolated static func enabled(_ defaults: UserDefaults = .app) -> Bool { !defaults.bool(forKey: offKey) }
 
     /// Called once a tick. Looks at the screen at most every few seconds, away from the main thread.
     func refresh(library: Library, now: Date = .now) {
@@ -51,8 +51,10 @@ final class DockPicture {
         let disk = machine.disk
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("notvm-dock-\(id.uuidString).png")
         Task {
-            let taken = await Task.detached {
-                Control.ask(disk, "screenshot 480 \(file.path)", within: 1500) == "ok" ? try? Data(contentsOf: file) : nil
+            let taken = await Task.detached { () -> Data? in
+                defer { DiskPassword.discardPicture(file, of: disk) }
+                return Control.ask(disk, "screenshot 480 \(file.path)", within: 1500) == "ok"
+                    ? try? Data(contentsOf: file) : nil
             }.value
             asking = false
             guard let taken, Self.enabled(), take(taken, of: id) else { return }

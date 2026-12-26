@@ -1,0 +1,151 @@
+venus: refuse the sync file of a semaphore nothing signals
+
+A guest may ask for a semaphore's sync file only once the signal is submitted. When it asks before, the Mac's driver
+waits for ever in vkGetSemaphoreFdKHR. On macOS the contexts are threads of one server behind one lock, so that wait
+stops the 3D of every program in the guest, and the server outlives the machine with the disk's lock in hand. Remember
+which semaphores have a signal submitted, and end the context that asks for another. A submit the driver refuses,
+as every one of a lost device does, signals nothing: after one, the device's semaphores have no sync file. (Where the
+guest does not wait for a submit's result, a lost device already ends its context.)
+
+--- a/src/venus/vkr_device.h
++++ b/src/venus/vkr_device.h
+@@ -26,6 +26,9 @@
+ 
+    mtx_t object_mutex;
+    struct list_head objects;
++
++   /* a submit the driver refused left signals that will never come */
++   bool submit_failed;
+ };
+ VKR_DEFINE_OBJECT_CAST(device, VK_OBJECT_TYPE_DEVICE, VkDevice)
+ 
+--- a/src/venus/vkr_queue.c
++++ b/src/venus/vkr_queue.c
+@@ -363,6 +363,14 @@
+    struct vkr_context *ctx = dispatch->data;
+    vkr_context_set_fatal(ctx);
+    return;
++}
++
++/* to be called before the handles are replaced */
++static void
++vkr_semaphores_set_submitted(uint32_t count, const VkSemaphore *semaphores, bool submitted)
++{
++   for (uint32_t i = 0; i < count; i++)
++      vkr_semaphore_from_handle(semaphores[i])->signal_submitted = submitted;
+ }
+ 
+ static void
+@@ -372,6 +380,13 @@
+    TRACE_FUNC();
+    struct vkr_queue *queue = vkr_queue_from_handle(args->queue);
+    struct vn_device_proc_table *vk = &queue->device->proc_table;
++
++   for (uint32_t i = 0; i < args->submitCount; i++) {
++      const VkSubmitInfo *info = &args->pSubmits[i];
++      vkr_semaphores_set_submitted(info->waitSemaphoreCount, info->pWaitSemaphores, false);
++      vkr_semaphores_set_submitted(info->signalSemaphoreCount, info->pSignalSemaphores,
++                                   true);
++   }
+ 
+    vn_replace_vkQueueSubmit_args_handle(args);
+ 
+@@ -379,6 +394,9 @@
+    args->ret =
+       vk->QueueSubmit(args->queue, args->submitCount, args->pSubmits, args->fence);
+    mtx_unlock(&queue->vk_mutex);
++
++   if (args->ret != VK_SUCCESS)
++      queue->device->submit_failed = true;
+ }
+ 
+ static void
+@@ -389,12 +407,22 @@
+    struct vkr_queue *queue = vkr_queue_from_handle(args->queue);
+    struct vn_device_proc_table *vk = &queue->device->proc_table;
+ 
++   for (uint32_t i = 0; i < args->bindInfoCount; i++) {
++      const VkBindSparseInfo *info = &args->pBindInfo[i];
++      vkr_semaphores_set_submitted(info->waitSemaphoreCount, info->pWaitSemaphores, false);
++      vkr_semaphores_set_submitted(info->signalSemaphoreCount, info->pSignalSemaphores,
++                                   true);
++   }
++
+    vn_replace_vkQueueBindSparse_args_handle(args);
+ 
+    mtx_lock(&queue->vk_mutex);
+    args->ret =
+       vk->QueueBindSparse(args->queue, args->bindInfoCount, args->pBindInfo, args->fence);
+    mtx_unlock(&queue->vk_mutex);
++
++   if (args->ret != VK_SUCCESS)
++      queue->device->submit_failed = true;
+ }
+ 
+ static void
+@@ -414,12 +442,23 @@
+    struct vkr_queue *queue = vkr_queue_from_handle(args->queue);
+    struct vn_device_proc_table *vk = &queue->device->proc_table;
+ 
++   for (uint32_t i = 0; i < args->submitCount; i++) {
++      const VkSubmitInfo2 *info = &args->pSubmits[i];
++      for (uint32_t j = 0; j < info->waitSemaphoreInfoCount; j++)
++         vkr_semaphores_set_submitted(1, &info->pWaitSemaphoreInfos[j].semaphore, false);
++      for (uint32_t j = 0; j < info->signalSemaphoreInfoCount; j++)
++         vkr_semaphores_set_submitted(1, &info->pSignalSemaphoreInfos[j].semaphore, true);
++   }
++
+    vn_replace_vkQueueSubmit2_args_handle(args);
+ 
+    mtx_lock(&queue->vk_mutex);
+    args->ret =
+       vk->QueueSubmit2(args->queue, args->submitCount, args->pSubmits, args->fence);
+    mtx_unlock(&queue->vk_mutex);
++
++   if (args->ret != VK_SUCCESS)
++      queue->device->submit_failed = true;
+ }
+ 
+ static void
+@@ -553,6 +592,17 @@
+    struct vn_device_proc_table *vk = &dev->proc_table;
+    int fd = -1;
+ 
++   /* The driver would wait for ever, and every other context for this one: a guest has to submit
++    * the signal first (VUID-VkSemaphoreGetFdInfoKHR-handleType-03254).
++    */
++   struct vkr_semaphore *sem = vkr_semaphore_from_handle(args->semaphore);
++   if (!sem || !sem->signal_submitted || dev->submit_failed) {
++      vkr_log("a semaphore nothing signals has no sync file");
++      vkr_context_set_fatal(ctx);
++      return;
++   }
++   sem->signal_submitted = false;
++
+    vn_replace_vkWaitSemaphoreResourceMESA_args_handle(args);
+ 
+    const VkSemaphoreGetFdInfoKHR info = {
+@@ -579,6 +629,11 @@
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   struct vkr_semaphore *sem =
++      vkr_semaphore_from_handle(args->pImportSemaphoreResourceInfo->semaphore);
++   if (sem)
++      sem->signal_submitted = true;
++
+    vn_replace_vkImportSemaphoreResourceMESA_args_handle(args);
+ 
+    const VkImportSemaphoreResourceInfoMESA *res_info = args->pImportSemaphoreResourceInfo;
+--- a/src/venus/vkr_queue.h
++++ b/src/venus/vkr_queue.h
+@@ -58,6 +58,9 @@
+ 
+ struct vkr_semaphore {
+    struct vkr_object base;
++
++   /* whether a signal was submitted, or imported, that nothing has waited for yet */
++   bool signal_submitted;
+ };
+ VKR_DEFINE_OBJECT_CAST(semaphore, VK_OBJECT_TYPE_SEMAPHORE, VkSemaphore)
+ 

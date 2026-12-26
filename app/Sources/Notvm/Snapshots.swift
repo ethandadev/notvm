@@ -35,7 +35,7 @@ struct SnapshotsView: View {
     private var names: [String] { SnapshotOrder.newestFirst(library.snapshots[machine.id] ?? [], dates: dates) }
     /// The snapshot last restored, if it is still there.
     private var restored: String? {
-        UserDefaults.standard.string(forKey: SnapshotOrder.restoredKey(machine.id))
+        UserDefaults.app.string(forKey: SnapshotOrder.restoredKey(machine.id))
             .flatMap { names.contains($0) ? $0 : nil }
     }
     private var suggestion: String {
@@ -145,7 +145,7 @@ struct SnapshotsView: View {
         ) { [restoring] in
             Button("Restore") {
                 guard let restoring else { return }
-                UserDefaults.standard.set(restoring, forKey: SnapshotOrder.restoredKey(machine.id))
+                UserDefaults.app.set(restoring, forKey: SnapshotOrder.restoredKey(machine.id))
                 Task { await library.snapshot("restore", restoring, of: machine) }
             }
         } message: {
@@ -384,7 +384,7 @@ extension Library {
         let done = await snapshotTool([machine.disk, "rename", old, new]) != nil
         // The command line takes the picture along; what the app itself remembers of the name is its own to move.
         let key = SnapshotOrder.restoredKey(machine.id)
-        if done, UserDefaults.standard.string(forKey: key) == old { UserDefaults.standard.set(new, forKey: key) }
+        if done, UserDefaults.app.string(forKey: key) == old { UserDefaults.app.set(new, forKey: key) }
         await loadSnapshots(machine)
         activity[machine.id] = nil
     }

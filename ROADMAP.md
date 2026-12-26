@@ -119,9 +119,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   of three, and two kinds of VMDK. None made by VMware or VirtualBox has been tried. Still not read:
   subclusters, an external data file, encryption, VHD, VHDX, VDI)
 - [x] Export a VM as a single file (Export… in the machine settings makes a `.notvm` file; drop it on the window to open it). It takes the disk, a second disk that notvm keeps, the hardware identity and the setup screen choices, not the saved state
-- [ ] Disk encryption (partly: `.nenc` disks, AES-256-XTS under a password, from the command line
-  ([docs/encryption.md](docs/encryption.md)); tried with a Debian guest; the UEFI variables and TPM state
-  stay in the clear, no suspend or fork, not in the app)
+- [ ] Disk encryption (partly: `.nenc` disks, AES-256-XTS under a password, with the UEFI variables, TPM state and
+  suspended memory sealed too, from the command line and in the app ([docs/encryption.md](docs/encryption.md)); tried
+  with a Debian guest, not with Windows; in the app only for a disk it makes empty, and not for a second disk)
 
 ## Networking
 
@@ -148,7 +148,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Snapshots and a snapshot tree (of a machine that is off, in the app and from the command line; a
   second disk is not included)
 - [x] Instant fork of a running VM (Fork… in the app, `notvm ctl <disk> fork`, and `notvm snapshot <disk> fork` for a
-  suspended one; tried with a Debian guest, not with 3D or Windows; not with a second, encrypted or writable USB disk)
+  suspended one; tried with a Debian guest, not with 3D or Windows; not with a second or writable USB disk)
 - [x] Disposable mode
 - [x] Autostart at login ("Open notvm when you log in", with a machine's "Start when notvm opens")
 - [x] Headless mode (the command line without `--window`, driven by `notvm ctl`)

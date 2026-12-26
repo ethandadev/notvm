@@ -117,7 +117,7 @@ struct PressTests {
         keep.library.binaryOverride = tool
         let disk = try keep.file("s.img", "first", in: keep.disks)
         let machine = try keep.add(Machine(name: "Debian", system: .linux, disk: disk.path))
-        defer { UserDefaults.standard.removeObject(forKey: SnapshotOrder.restoredKey(machine.id)) }
+        defer { UserDefaults.app.removeObject(forKey: SnapshotOrder.restoredKey(machine.id)) }
         let suite = "notvm.tests.press.\(UUID().uuidString)"
         let store = try #require(UserDefaults(suiteName: suite))
         defer { store.removePersistentDomain(forName: suite) }

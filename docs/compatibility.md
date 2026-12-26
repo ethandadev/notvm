@@ -109,8 +109,21 @@ So Zink is the way for programs that need OpenGL 4.3, but for everything that ru
   then virglrenderer's "Illegal resource"). The count is now 65,536; the 2 GiB total in bytes is unchanged and is what
   bounds the Mac's memory.
 
+- **Godot's particles froze the window** (`patches/virglrenderer/0023`, `0025`) with the Compatibility renderer: "Unknown
+  1282", then "Illegal command buffer". The host ended a transform feedback while another program was in use, which
+  Apple's OpenGL refuses. A copy of what such a feedback wrote could also come too early.
+- **Cool Retro Term lost letters** (`0026`), and before `0022` kept old ones for ever. Qt copies its cache of letters to
+  a larger picture, and the guest drew from the new one before the copy was in it.
+- **One program could stop the 3D of all** (`0024`): on Vulkan, by asking for the sync file of a semaphore nobody
+  signals, or after its own device was lost. Now only that program loses its device.
+
 ### Not notvm's
 
+- **Chromium's WebGPU over Vulkan** (`--enable-unsafe-webgpu --use-vulkan=native`, `--use-angle=vulkan`) loses its GPU
+  process once and goes on without the Mac's GPU. Chromium asks for a semaphore of a kind (`OPAQUE_FD`) that Mesa's
+  Venus says it doesn't have, the Mac's driver refuses it, and Venus doesn't tell Chromium.
+- **GZDoom started straight into a map** (`+map map01`, `-warp 1`) is black on OpenGL, with Mesa's software drawing too.
+  From its menu it is drawn right.
 - **No NTP.** `systemd-timesyncd` in the guest never synchronised, but the Mac could not reach NTP servers on port 123
   either (this network blocks it). The guest's clock was 0.14 s behind the Mac's after 15 minutes, which is within the
   one second the RTC gives at boot.
