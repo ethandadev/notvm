@@ -44,13 +44,9 @@ fn answer(_: &Command, reply: &mut Reply) -> i32 {
     0
 }
 
-/// The calls a [`Recorder`] should have had, and the handles it gave, by the guest's ids.
-struct Expected {
-    calls: Vec<Call>,
-    handles: HashMap<u64, u64>,
-}
+/// The calls a [`Recorder`] should have had.
 
-fn expect(steps: usize, draws: u64) -> Expected {
+fn expect(steps: usize, draws: u64) -> Vec<Call> {
     // What the driver gives out: its own counter, in the order of creation.
     let mut handles = HashMap::from([(0, 0), (PHYSICAL, 0x0d15_0000), (QUEUE, 0x0c00_0000)]);
     let made = [
@@ -171,7 +167,7 @@ fn expect(steps: usize, draws: u64) -> Expected {
             _ => {}
         }
     }
-    Expected { calls, handles }
+    calls
 }
 
 #[test]
@@ -191,10 +187,10 @@ fn the_whole_bench() {
 
     let expected = expect(steps.len(), DRAWS);
     let calls = &context.driver().calls;
-    for (i, (got, want)) in calls.iter().zip(&expected.calls).enumerate() {
+    for (i, (got, want)) in calls.iter().zip(&expected).enumerate() {
         assert_eq!(got, want, "call {i}");
     }
-    assert_eq!(calls.len(), expected.calls.len());
+    assert_eq!(calls.len(), expected.len());
 
     // The replies, in order.
     let mut written = vec![0; 64 << 10];
