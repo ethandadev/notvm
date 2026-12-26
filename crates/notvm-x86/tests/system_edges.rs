@@ -338,6 +338,14 @@ fn a_system_operand_stays_inside_its_segment() {
     }
 }
 
+#[test]
+fn a_null_data_segment_holds_nothing() {
+    // mov ds, ax with a null selector, then mov eax, [0].
+    let (mut cpu, mut ram) = machine(Cpu::prot32(), &[0x8e, 0xd8, 0xa1, 0, 0, 0, 0]);
+    assert_eq!(step(&mut cpu, &mut ram, &mut NoPorts), Ok(()));
+    assert_eq!(step(&mut cpu, &mut ram, &mut NoPorts), Err(Stop::Fault(Fault::Gp(0))));
+}
+
 /// Random system instructions and events on random tables: an answer, and never a panic.
 #[test]
 fn random_system_state_never_panics() {

@@ -4,7 +4,8 @@
 //! paging are walked; 5-level paging, protection keys and shadow stacks are not offered. There is one
 //! processor, so accessed and dirty bits are set with an ordinary read and write.
 
-use crate::state::{Access, Cpu, Fault, Memory, Mode, SS};
+use crate::state::{Access, Cpu, Fault, Memory, Mode, Segment, SS};
+use crate::sys::attr;
 
 /// The width of a physical address. CPUID leaf 0x8000_0008 must say the same, and leaf 0x8000_0001
 /// that there are 1 GiB pages. The 4 MiB pages of 32-bit paging assume it is 40.
@@ -103,32 +104,40 @@ fn canonical(linear: u64) -> bool {
     ((linear as i64) << 16 >> 16) as u64 == linear
 }
 
-/// Whether `size` bytes at `offset` may be reached through segment register `seg`: inside its limit,
-/// or in 64-bit code at a canonical address. #SS(0) for the stack segment, else #GP(0).
+/// Whether `size` bytes at `offset` may be reached through segment register `seg`: inside its limit
+/// and not null, or in 64-bit code at a canonical address. #SS(0) for the stack segment, else #GP(0).
 ///
-/// The segment's type and a null selector are not checked.
+/// The segment's type is not checked.
 pub fn check_segment(cpu: &Cpu, mode: Mode, seg: u8, offset: u64, size: u8) -> Result<(), Fault> {
     let n = usize::from(seg);
     let s = &cpu.seg[n];
     let more = u64::from(size) - 1;
-    let ok = if mode == Mode::Long64 {
-        // Only FS and GS have a base.
-        let first = if n >= 4 { s.base.wrapping_add(offset) } else { offset };
-        canonical(first) && canonical(first.wrapping_add(more))
-    } else {
-        let last = offset.saturating_add(more);
-        if s.expand_down {
-            let top = if s.big { u32::MAX.into() } else { 0xffff };
-            offset > u64::from(s.limit) && last <= top
-        } else {
-            // A flat segment wraps at 4 GiB.
-            s.limit == u32::MAX || last <= u64::from(s.limit)
+    let ok = match mode {
+        Mode::Long64 => {
+            // Only FS and GS have a base.
+            let first = if n >= 4 { s.base.wrapping_add(offset) } else { offset };
+            canonical(first) && canonical(first.wrapping_add(more))
         }
+        // What a null selector left behind holds nothing.
+        Mode::Prot16 | Mode::Prot32 if s.attr & attr::UNUSABLE != 0 => false,
+        _ => within_limit(s, offset, size),
     };
     match ok {
         true => Ok(()),
         false if n == SS => Err(Fault::Ss(0)),
         false => Err(Fault::Gp(0)),
+    }
+}
+
+/// Whether `size` bytes at `offset` lie inside a segment's limit, outside 64-bit code.
+pub(crate) fn within_limit(s: &Segment, offset: u64, size: u8) -> bool {
+    let last = offset.saturating_add(u64::from(size) - 1);
+    if s.expand_down {
+        let top = if s.big { u32::MAX.into() } else { 0xffff };
+        offset > u64::from(s.limit) && last <= top
+    } else {
+        // A flat segment wraps at 4 GiB.
+        s.limit == u32::MAX || last <= u64::from(s.limit)
     }
 }
 
