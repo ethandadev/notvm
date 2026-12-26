@@ -380,6 +380,10 @@ impl Gpu for Metal {
                 attachment.setPixelFormat(pixel_format(color.format)?);
                 attachment.setWriteMask(write_mask(color.write_mask));
             }
+            // One at a time in the process: Apple's compiler crashed or hung (M3 Max, macOS 26)
+            // when two threads made pipelines at once.
+            static COMPILING: Mutex<()> = Mutex::new(());
+            let _compiling = lock(&COMPILING);
             let raw = self
                 .compiler
                 .newRenderPipelineStateWithDescriptor_compilerTaskOptions_error(&pipeline, None)
