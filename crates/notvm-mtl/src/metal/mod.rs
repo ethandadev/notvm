@@ -38,12 +38,19 @@ extern "C" {}
 const BUFFER_INDICES: u32 = 31;
 const MAX_SIDE: u32 = 16384;
 
+/// The set of everything the GPU may reach.
+struct Residency(Mutex<Retained<ProtocolObject<dyn MTLResidencySet>>>);
+
+// SAFETY: the set is only used under the lock.
+unsafe impl Send for Residency {}
+// SAFETY: as above.
+unsafe impl Sync for Residency {}
+
 /// The Mac's GPU.
 pub struct Metal {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     compiler: Retained<ProtocolObject<dyn MTL4Compiler>>,
-    /// Everything the GPU may reach.
-    residency: Mutex<Retained<ProtocolObject<dyn MTLResidencySet>>>,
+    residency: Arc<Residency>,
     /// Something for a barrier's own encoder to write.
     scratch: Retained<ProtocolObject<dyn MTLBuffer>>,
     loss: Arc<Loss>,
@@ -51,7 +58,7 @@ pub struct Metal {
 }
 
 // SAFETY: `MTLDevice` is `Send + Sync`. Apple documents the compiler and buffers as safe to use
-// from several threads; the residency set is only used under its lock.
+// from several threads.
 unsafe impl Send for Metal {}
 // SAFETY: as above.
 unsafe impl Sync for Metal {}
@@ -80,7 +87,7 @@ impl Metal {
                 memory: device.recommendedMaxWorkingSetSize(),
             };
             let loss = Arc::default();
-            Ok(Self { device, compiler, residency: Mutex::new(residency), scratch, loss, info })
+            Ok(Self { device, compiler, residency: Arc::new(Residency(Mutex::new(residency))), scratch, loss, info })
         })
     }
 }
@@ -126,6 +133,21 @@ fn inside(offset: u64, len: u64, size: u64) -> Result<()> {
 pub struct Texture {
     raw: Retained<ProtocolObject<dyn MTLTexture>>,
     desc: TextureDesc,
+    /// Where an attachment is named. Its heap makes it resident already, but Metal's validation
+    /// looks for the texture itself.
+    named: Option<Arc<Residency>>,
+}
+
+impl Drop for Texture {
+    fn drop(&mut self) {
+        if let Some(residency) = &self.named {
+            let residency = lock(&residency.0);
+            autoreleasepool(|_| {
+                residency.removeAllocation(ProtocolObject::from_ref(&*self.raw));
+                residency.commit();
+            });
+        }
+    }
 }
 
 // SAFETY: Apple documents textures as safe to use from several threads.
@@ -292,7 +314,7 @@ impl Gpu for Metal {
     }
 
     fn set_resident(&self, add: &[&Heap], remove: &[&Heap]) -> Result<()> {
-        let residency = lock(&self.residency);
+        let residency = lock(&self.residency.0);
         autoreleasepool(|_| {
             for heap in remove {
                 residency.removeAllocation(allocation(heap));
@@ -323,7 +345,13 @@ impl Gpu for Metal {
             // SAFETY: the offset is aligned and the texture ends inside the heap, checked above.
             let raw = unsafe { heap.raw.newTextureWithDescriptor_offset(&descriptor, offset as usize) }
                 .ok_or(Error::OutOfMemory)?;
-            Ok(Texture { raw, desc: *desc })
+            let named = desc.target.then(|| {
+                let residency = lock(&self.residency.0);
+                residency.addAllocation(ProtocolObject::from_ref(&*raw));
+                residency.commit();
+                self.residency.clone()
+            });
+            Ok(Texture { raw, desc: *desc, named })
         })
     }
 
@@ -399,7 +427,7 @@ impl Gpu for Metal {
         autoreleasepool(|_| {
             let raw = self.device.newMTL4CommandQueue().ok_or(Error::OutOfMemory)?;
             let event = self.device.newSharedEvent().ok_or(Error::OutOfMemory)?;
-            raw.addResidencySet(&lock(&self.residency));
+            raw.addResidencySet(&lock(&self.residency.0));
             Ok(Queue { raw, shared: self.loss.queue(event) })
         })
     }
