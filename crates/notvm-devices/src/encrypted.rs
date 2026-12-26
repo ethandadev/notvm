@@ -33,11 +33,15 @@ const MOST_ROUNDS: u32 = 20_000_000;
 /// How long deriving the key is to take.
 const DERIVATION_MSEC: u32 = 1000;
 
-/// What a password opens: the key a disk's data is encrypted with, followed by the disk's size as the header that
-/// the password vouched for gives it. The header the file is read by later may be another, changed one.
+/// In the header's flags: the UEFI variables and the TPM's state beside the disk are sealed with its key, and ones
+/// in the clear are not to be taken for them.
+const STATE_SEALED: u32 = 1;
+
+/// What a password opens: the key a disk's data is encrypted with, followed by the disk's size and flags as the header
+/// that the password vouched for gives them. The header the file is read by later may be another, changed one.
 pub type DataKey = Secret;
 /// The bytes a [`DataKey`] has.
-pub const UNLOCKED: usize = KEY + 8;
+pub const UNLOCKED: usize = KEY + 8 + 4;
 const KEY: usize = 64;
 
 /// Whether `path` is named as an encrypted disk. As with `.ndisk`, it is the name that says, never the contents.
@@ -52,6 +56,8 @@ pub fn rounds() -> u32 {
 
 struct Header {
     size: u64,
+    /// In bytes that 1.0 left zero and did not look at.
+    flags: u32,
     rounds: u32,
     salt: [u8; 32],
     wrapped: [u8; 72],
@@ -65,13 +71,13 @@ fn derive(password: &[u8], salt: &[u8], rounds: u32) -> io::Result<Secret> {
 }
 
 impl Header {
-    fn seal(size: u64, key: &[u8], password: &[u8], rounds: u32) -> io::Result<[u8; HEADER]> {
+    fn seal(size: u64, flags: u32, key: &[u8], password: &[u8], rounds: u32) -> io::Result<[u8; HEADER]> {
         let mut salt = [0; 32];
         crypto::random(&mut salt)?;
         let keys = derive(password, &salt, rounds)?;
         let wrapped = crypto::wrap(&keys[..32], key)?;
         let wrapped = wrapped.try_into().map_err(|_| Error::other("the key is not 64 bytes"))?;
-        Ok(Header { size, rounds, salt, wrapped }.bytes(&keys[32..]))
+        Ok(Header { size, flags, rounds, salt, wrapped }.bytes(&keys[32..]))
     }
 
     fn bytes(&self, mac_key: &[u8]) -> [u8; HEADER] {
@@ -82,6 +88,7 @@ impl Header {
         h[16..20].copy_from_slice(&(CLUSTER as u32).to_le_bytes());
         h[20..24].copy_from_slice(&KDF_PBKDF2_SHA512.to_le_bytes());
         h[24..28].copy_from_slice(&self.rounds.to_le_bytes());
+        h[28..32].copy_from_slice(&self.flags.to_le_bytes());
         h[32..40].copy_from_slice(&self.size.to_le_bytes());
         h[40..72].copy_from_slice(&self.salt);
         h[72..144].copy_from_slice(&self.wrapped);
@@ -112,7 +119,13 @@ impl Header {
         if size == 0 || size > MAX_SIZE || !size.is_multiple_of(CLUSTER) || rounds == 0 {
             return Err(invalid("the encrypted disk's header is damaged"));
         }
-        Ok(Header { size, rounds, salt: h[40..72].try_into().unwrap(), wrapped: h[72..144].try_into().unwrap() })
+        Ok(Header {
+            size,
+            flags: u32_at(28),
+            rounds,
+            salt: h[40..72].try_into().unwrap(),
+            wrapped: h[72..144].try_into().unwrap(),
+        })
     }
 }
 
@@ -133,8 +146,8 @@ pub fn size_of(file: &File) -> io::Result<u64> {
     Ok(Header::parse(&first).or_else(|e| Header::parse(&second).map_err(|_| e))?.size)
 }
 
-/// The data key of the disk in `file`, and the disk's size, both vouched for by the password.
-fn open_header(file: &File, password: &[u8]) -> io::Result<(DataKey, u64)> {
+/// The data key of the disk in `file`, the disk's size and its flags, all vouched for by the password.
+fn open_header(file: &File, password: &[u8]) -> io::Result<(DataKey, u64, u32)> {
     let mut unreadable = None;
     let mut refused = false;
     for bytes in headers(file)? {
@@ -148,7 +161,7 @@ fn open_header(file: &File, password: &[u8]) -> io::Result<(DataKey, u64)> {
         let keys = derive(password, &header.salt, header.rounds)?;
         let mac = crypto::hmac_sha256(&keys[32..], &bytes[..SIGNED]);
         if crypto::same(&mac, &bytes[SIGNED..]) {
-            return Ok((crypto::unwrap(&keys[..32], &header.wrapped)?, header.size));
+            return Ok((crypto::unwrap(&keys[..32], &header.wrapped)?, header.size, header.flags));
         }
         refused = true;
     }
@@ -160,11 +173,29 @@ fn open_header(file: &File, password: &[u8]) -> io::Result<(DataKey, u64)> {
 
 /// The key to the disk at `path`, opened as `file`.
 pub fn unlock(file: &File, password: &[u8]) -> io::Result<DataKey> {
-    let (key, size) = open_header(file, password)?;
+    let (key, size, flags) = open_header(file, password)?;
     let mut unlocked = Vec::with_capacity(UNLOCKED);
     unlocked.extend_from_slice(&key);
     unlocked.extend_from_slice(&size.to_le_bytes());
+    unlocked.extend_from_slice(&flags.to_le_bytes());
     Ok(Secret::new(unlocked))
+}
+
+/// The data key (two AES-256 keys) in what [`unlock`] gave, and whether the state beside the disk is sealed.
+pub(crate) fn parts(unlocked: &[u8]) -> io::Result<(&[u8], u64, bool)> {
+    if unlocked.len() != UNLOCKED {
+        return Err(invalid("not the key of an encrypted disk"));
+    }
+    let size = u64::from_le_bytes(unlocked[KEY..KEY + 8].try_into().unwrap());
+    let flags = u32::from_le_bytes(unlocked[KEY + 8..].try_into().unwrap());
+    Ok((&unlocked[..KEY], size, flags & STATE_SEALED != 0))
+}
+
+/// Say in the header that the state beside the disk is sealed now. `file` is open for writing and held by nobody
+/// else.
+pub fn set_state_sealed(file: &File, password: &[u8], rounds: u32) -> io::Result<()> {
+    let (key, size, flags) = open_header(file, password)?;
+    write_headers(file, &Header::seal(size, flags | STATE_SEALED, &key, password, rounds)?)
 }
 
 fn write_headers(file: &File, header: &[u8; HEADER]) -> io::Result<()> {
@@ -173,6 +204,13 @@ fn write_headers(file: &File, header: &[u8; HEADER]) -> io::Result<()> {
     file.sync_all()?;
     file.write_all_at(header, SECOND_HEADER)?;
     file.sync_all()
+}
+
+/// A header as 1.0 wrote it.
+#[cfg(test)]
+pub(crate) fn clear_flags(file: &File, password: &[u8], rounds: u32) {
+    let (key, size, _) = open_header(file, password).unwrap();
+    write_headers(file, &Header::seal(size, 0, &key, password, rounds).unwrap()).unwrap();
 }
 
 /// Make a new, empty encrypted disk of `size` bytes at `path`, which must not exist. `rounds` is [`rounds`] outside
@@ -194,7 +232,8 @@ pub fn create(path: &Path, size: u64, password: &[u8], rounds: u32) -> io::Resul
         crypto::random(&mut bytes)?;
     }
     let key = Secret::new(bytes);
-    let header = Header::seal(size, &key, password, rounds)?;
+    // Nothing is beside a new disk, so nothing is ever to be taken from there in the clear.
+    let header = Header::seal(size, STATE_SEALED, &key, password, rounds)?;
     let file = File::options().write(true).create_new(true).mode(0o600).open(path)?;
     let written = write_headers(&file, &header).and_then(|()| file.set_len(DATA));
     if written.is_err() {
@@ -208,13 +247,13 @@ pub fn change_password(file: &File, old: &[u8], new: &[u8], rounds: u32) -> io::
     if new.is_empty() {
         return Err(invalid("the password is empty"));
     }
-    let (key, size) = open_header(file, old)?;
-    write_headers(file, &Header::seal(size, &key, new, rounds)?)
+    let (key, size, flags) = open_header(file, old)?;
+    write_headers(file, &Header::seal(size, flags, &key, new, rounds)?)
 }
 
 /// Make the disk hold `size` bytes, which must be more than it holds now. Its data does not move.
 pub fn grow(file: &File, size: u64, password: &[u8], rounds: u32) -> io::Result<()> {
-    let (key, old) = open_header(file, password)?;
+    let (key, old, flags) = open_header(file, password)?;
     let size = size.next_multiple_of(CLUSTER);
     if size <= old {
         return Err(invalid("a disk can only be made bigger"));
@@ -222,7 +261,7 @@ pub fn grow(file: &File, size: u64, password: &[u8], rounds: u32) -> io::Result<
     if size > MAX_SIZE {
         return Err(invalid("the size must be at most 2 TiB"));
     }
-    write_headers(file, &Header::seal(size, &key, password, rounds)?)
+    write_headers(file, &Header::seal(size, flags, &key, password, rounds)?)
 }
 
 fn map_bytes(size: u64) -> usize {
@@ -243,10 +282,7 @@ pub struct Encrypted {
 
 impl Encrypted {
     pub fn open(file: File, unlocked: &[u8]) -> io::Result<Encrypted> {
-        let Some((key, size)) = unlocked.split_last_chunk::<8>() else {
-            return Err(invalid("not the key of an encrypted disk"));
-        };
-        let size = u64::from_le_bytes(*size);
+        let (key, size, _) = parts(unlocked)?;
         if size == 0 || size > MAX_SIZE || !size.is_multiple_of(CLUSTER) {
             return Err(invalid("not the key of an encrypted disk"));
         }
