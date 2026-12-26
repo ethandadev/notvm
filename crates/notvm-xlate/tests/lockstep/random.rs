@@ -329,15 +329,12 @@ impl Generator {
                     self.immediate(1);
                 }
             }
-            // SHLD and SHRD. A word is never shifted by more than it has.
+            // SHLD and SHRD, also by more than a word has, where the manuals leave all of it open.
             21 => {
                 let op = self.r.pick(&[0xa4, 0xa5, 0xac, 0xad]);
-                let size = if op & 1 == 1 && wide == 2 { 4 } else { wide };
-                self.two(size, &[], &[0x0f, op], false, false);
+                self.two(wide, &[], &[0x0f, op], false, false);
                 if op & 1 == 0 {
-                    let most = if size == 2 { 17 } else { 256 };
-                    let count = self.r.below(most) as u8;
-                    self.code.push(count);
+                    self.immediate(1);
                 }
             }
             // BT and friends.
