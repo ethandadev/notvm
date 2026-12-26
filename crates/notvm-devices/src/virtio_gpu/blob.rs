@@ -303,12 +303,12 @@ impl Engine {
         if req.len() < SET_SCANOUT_BLOB_SIZE {
             return Err(ERR_PARAMETER);
         }
-        let (area, scanout, id) = (rect(req, 24), le32(req, 40), le32(req, 44));
-        if scanout != 0 {
+        let (area, m, id) = (rect(req, 24), le32(req, 40) as usize, le32(req, 44));
+        if m >= self.monitors.len() {
             return Err(ERR_PARAMETER);
         }
         if id == 0 {
-            self.blank();
+            self.blank(m);
             return Ok(());
         }
         let blob = self.blobs.get(&id).ok_or(ERR_RESOURCE)?;
@@ -319,26 +319,33 @@ impl Engine {
             return Err(ERR_PARAMETER);
         }
         // A page flip must not blank the screen first.
-        if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
-            self.blank();
+        if self.monitors[m].scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
+            self.blank(m);
         }
         // Frames of the GPU's that are still on their way would come after this picture.
-        self.held.retain(|(_, held)| !matches!(held, Held::Frame(_)));
-        self.screen.set_picture_size(view.w, view.h);
-        self.scanout = Some((id, view));
-        self.picture = Some(picture);
+        self.held.retain(|(_, held)| !matches!(held, Held::Frame(to, _) if *to == m));
+        let monitor = &mut self.monitors[m];
+        monitor.screen.set_picture_size(view.w, view.h);
+        monitor.scanout = Some((id, view));
+        monitor.picture = Some(picture);
         Ok(())
     }
 
-    /// Copy the changed part of blob `id` to the screen, if it is the one shown.
+    /// Copy the changed part of blob `id` to the screens that show it.
     pub(super) fn flush_blob(&mut self, area: Rect, id: u32) -> Result<(), u32> {
-        let (Some((shown, view)), Some(picture)) = (self.scanout, self.picture) else { return Ok(()) };
-        if shown != id {
-            return Ok(());
+        for m in self.showing(id) {
+            self.copy_blob(m, area)?;
         }
+        Ok(())
+    }
+
+    /// Copy the changed part of the blob monitor `m` shows to its screen.
+    fn copy_blob(&mut self, m: usize, area: Rect) -> Result<(), u32> {
+        let monitor = &self.monitors[m];
+        let (Some((id, view)), Some(picture)) = (monitor.scanout, monitor.picture) else { return Ok(()) };
         let blob = self.blobs.get(&id).ok_or(ERR_RESOURCE)?;
         // A whole frame of the GPU's on the screen is replaced whole, or the rest of the picture would be black.
-        let area = if self.screen.surface().is_some() { view } else { area.clip(picture.width, picture.height) };
+        let area = if monitor.screen.surface().is_some() { view } else { area.clip(picture.width, picture.height) };
         let (x0, y0) = (area.x.max(view.x), area.y.max(view.y));
         let (x1, y1) = ((area.x + area.w).min(view.x + view.w), (area.y + area.h).min(view.y + view.h));
         if x0 >= x1 || y0 >= y1 {
@@ -357,7 +364,7 @@ impl Engine {
                 p & 0x00ff_ffff
             }));
         }
-        self.screen.write_scanout(x0 - view.x, y0 - view.y, x1 - x0, &pixels);
+        monitor.screen.write_scanout(x0 - view.x, y0 - view.y, x1 - x0, &pixels);
         Ok(())
     }
 
@@ -496,7 +503,7 @@ mod tests {
         let mut second = show(all, 1, [4, 2], 2, 16, 0);
         second[40] = 1; // there is one scanout
         assert_eq!(e.set_scanout_blob(&second), Err(ERR_PARAMETER));
-        assert_eq!(e.scanout.map(|s| s.0), None);
+        assert_eq!(e.monitors[0].scanout.map(|s| s.0), None);
         assert_eq!(screen.changes(), None, "the screen was not touched");
         // Up to the last byte of the blob is inside it.
         assert_eq!(e.set_scanout_blob(&show(all, 1, [4, 2], 2, 16, 4096 - 32)), Ok(()));

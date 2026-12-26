@@ -126,10 +126,36 @@ struct Queue {
     next_used: u16,
 }
 
+/// The most monitors the virtio specification has room for.
+const MAX_MONITORS: usize = 16;
+
+/// One monitor plugged into the adapter.
+struct Monitor {
+    screen: Arc<Framebuffer>,
+    /// Resource shown on the screen and the part of it that is shown.
+    scanout: Option<(u32, Rect)>,
+    /// How the pixels lie, when what is shown is a blob.
+    picture: Option<blob::Picture>,
+    /// Frames a second the monitor takes.
+    refresh: u32,
+    /// The size of the screen the monitor is, which the guest is asked to use.
+    wanted: (u32, u32),
+    /// Surfaces that frames drawn by the GPU are copied into, in turn.
+    frames: Vec<Arc<Surface>>,
+}
+
+impl Monitor {
+    fn new(screen: Arc<Framebuffer>) -> Monitor {
+        let wanted = (screen.width, screen.height);
+        Monitor { screen, scanout: None, picture: None, refresh: 60, wanted, frames: Vec::new() }
+    }
+}
+
 /// The part of the device that executes commands.
 struct Engine {
     ram: Arc<GuestRam>,
-    screen: Arc<Framebuffer>,
+    /// In the guest's order of scanouts; there is at least one.
+    monitors: Vec<Monitor>,
     /// The machine is being saved: commands wait.
     frozen: bool,
     queues: [Queue; QUEUES],
@@ -140,19 +166,10 @@ struct Engine {
     contexts: BTreeMap<u32, journal::Context>,
     /// Failed 3D commands reported so far.
     failures: u32,
-    /// Resource shown on the screen and the part of it that is shown.
-    scanout: Option<(u32, Rect)>,
-    /// How the pixels lie, when what is shown is a blob.
-    picture: Option<blob::Picture>,
+    /// The picture of the cursor last shown. The cursor is on one monitor at a time.
     cursor_resource: u32,
-    /// Frames a second the monitor takes.
-    refresh: u32,
-    /// The rate was chosen by the user, whatever the screen's is.
+    /// The rate was chosen by the user, whatever the screens' are.
     pinned: bool,
-    /// The size of the screen the adapter is plugged into, which the guest is asked to use.
-    wanted: (u32, u32),
-    /// Surfaces that frames drawn by the GPU are copied into, in turn.
-    frames: Vec<Arc<Surface>>,
     /// Set by a command whose effect may only be told once the GPU has reached this mark.
     hold: Option<u64>,
     /// The same for a Vulkan context's fence: context, timeline and fence.
@@ -172,8 +189,8 @@ struct Engine {
 enum Held {
     /// Answer a fenced command.
     Reply { queue: usize, head: u16, response: Vec<(u64, u32)>, reply: Vec<u8> },
-    /// Show a frame that is being copied.
-    Frame(Arc<Surface>),
+    /// Show a frame that is being copied, on the monitor of this number.
+    Frame(usize, Arc<Surface>),
 }
 
 /// `value`, or the error for a state file that cannot be right if `wrong` says so.
@@ -320,7 +337,7 @@ impl Engine {
                     self.complete(queue, head, &response, &reply);
                     any = true;
                 }
-                Some((_, Held::Frame(frame))) => self.screen.present(frame),
+                Some((_, Held::Frame(m, frame))) => self.monitors[m].screen.present(frame),
                 None => break,
             }
         }
@@ -421,10 +438,7 @@ impl Engine {
             CMD_ATTACH_BACKING => self.attach(req),
             CMD_DETACH_BACKING => self.detach(le32(req, 24)),
             CMD_UPDATE_CURSOR => self.update_cursor(req),
-            CMD_MOVE_CURSOR => {
-                self.screen.move_cursor(le32(req, 28), le32(req, 32));
-                Ok(Vec::new())
-            }
+            CMD_MOVE_CURSOR => self.move_cursor(req).map(|_| Vec::new()),
             _ => Err(ERR_UNSPEC),
         };
         let (status, body) = match result {
@@ -436,7 +450,8 @@ impl Engine {
     }
 
     fn edid(&self, req: &[u8]) -> Vec<u8> {
-        let blob = edid::edid(self.wanted.0, self.wanted.1, self.refresh).filter(|_| le32(req, 24) == 0);
+        let number = le32(req, 24) as usize;
+        let blob = self.monitors.get(number).and_then(|m| edid::edid_for(number, m.wanted.0, m.wanted.1, m.refresh));
         let Some(blob) = blob else { return response(req, ERR_PARAMETER, &[]) };
         // `size`, padding, then room for 1024 bytes.
         let mut body = vec![0u8; 8 + 1024];
@@ -446,11 +461,73 @@ impl Engine {
     }
 
     fn display_info(&self) -> Vec<u8> {
-        let mut out = vec![0u8; 16 * 24];
-        out[8..12].copy_from_slice(&self.wanted.0.to_le_bytes());
-        out[12..16].copy_from_slice(&self.wanted.1.to_le_bytes());
-        out[16..20].copy_from_slice(&1u32.to_le_bytes()); // enabled
+        let mut out = vec![0u8; MAX_MONITORS * 24];
+        // The place of each is left at 0, 0: the guest arranges its monitors itself.
+        for (one, m) in out.chunks_exact_mut(24).zip(&self.monitors) {
+            one[8..12].copy_from_slice(&m.wanted.0.to_le_bytes());
+            one[12..16].copy_from_slice(&m.wanted.1.to_le_bytes());
+            one[16..20].copy_from_slice(&1u32.to_le_bytes()); // enabled
+        }
         out
+    }
+
+    /// The numbers of the monitors that show resource `id`, which can be several: X draws all of them from one.
+    fn showing(&self, id: u32) -> Vec<usize> {
+        let shows = |m: &Monitor| m.scanout.is_some_and(|(s, _)| s == id);
+        self.monitors.iter().enumerate().filter(|(_, m)| shows(m)).map(|(number, _)| number).collect()
+    }
+
+    /// Stop showing anything on monitor `m`, including frames still on their way to it.
+    fn blank(&mut self, m: usize) {
+        self.held.retain(|(_, held)| !matches!(held, Held::Frame(to, _) if *to == m));
+        let monitor = &mut self.monitors[m];
+        monitor.scanout = None;
+        monitor.picture = None;
+        monitor.screen.blank_scanout();
+    }
+
+    /// The monitor a cursor command names. With one monitor the number is not looked at.
+    fn cursor_monitor(&self, req: &[u8]) -> Result<usize, u32> {
+        match le32(req, 24) as usize {
+            _ if self.monitors.len() == 1 => Ok(0),
+            m if m < self.monitors.len() => Ok(m),
+            _ => Err(ERR_PARAMETER),
+        }
+    }
+
+    /// Show the cursor on monitor `m` and on no other. The monitors whose picture that changes.
+    fn put_cursor(&mut self, m: usize, cursor: Cursor) -> Vec<usize> {
+        let mut changed = vec![m];
+        for (other, monitor) in self.monitors.iter().enumerate() {
+            if other != m && monitor.screen.cursor_at().is_some() {
+                monitor.screen.set_cursor(None);
+                changed.push(other);
+            }
+        }
+        self.monitors[m].screen.set_cursor(Some(cursor));
+        changed
+    }
+
+    /// Take the cursor off monitor `m`. The others keep theirs: a guest hides it on each monitor it is not on.
+    fn hide_cursor(&mut self, m: usize) -> Vec<usize> {
+        self.monitors[m].screen.set_cursor(None);
+        if self.monitors.iter().all(|m| m.screen.cursor_at().is_none()) {
+            self.cursor_resource = 0;
+        }
+        vec![m]
+    }
+
+    /// The monitors whose picture the move changes.
+    fn move_cursor(&mut self, req: &[u8]) -> Result<Vec<usize>, u32> {
+        let m = self.cursor_monitor(req)?;
+        let mut changed = vec![m];
+        if self.monitors[m].screen.cursor_at().is_none() {
+            if let Some(cursor) = self.monitors.iter().find_map(|m| m.screen.cursor()) {
+                changed = self.put_cursor(m, cursor);
+            }
+        }
+        self.monitors[m].screen.move_cursor(le32(req, 28), le32(req, 32));
+        Ok(changed)
     }
 
     fn create(&mut self, req: &[u8]) -> Result<Vec<u8>, u32> {
@@ -479,9 +556,8 @@ impl Engine {
 
     fn unref(&mut self, id: u32) -> Result<Vec<u8>, u32> {
         self.resources.remove(&id).ok_or(ERR_RESOURCE)?;
-        if self.scanout.is_some_and(|(s, _)| s == id) {
-            self.scanout = None;
-            self.screen.blank_scanout();
+        for m in self.showing(id) {
+            self.blank(m);
         }
         Ok(Vec::new())
     }
@@ -521,13 +597,12 @@ impl Engine {
     }
 
     fn set_scanout(&mut self, req: &[u8]) -> Result<Vec<u8>, u32> {
-        let (area, scanout, id) = (rect(req, 24), le32(req, 40), le32(req, 44));
-        if scanout != 0 {
+        let (area, m, id) = (rect(req, 24), le32(req, 40) as usize, le32(req, 44));
+        if m >= self.monitors.len() {
             return Err(ERR_PARAMETER);
         }
         if id == 0 {
-            self.scanout = None;
-            self.screen.blank_scanout();
+            self.blank(m);
             return Ok(Vec::new());
         }
         let r = self.resources.get(&id).ok_or(ERR_RESOURCE)?;
@@ -536,12 +611,13 @@ impl Engine {
         if view.w == 0 || view.h == 0 {
             return Err(ERR_PARAMETER);
         }
+        let monitor = &mut self.monitors[m];
         // A page flip comes through here every frame, so the old picture stays until the new one replaces it.
-        if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
-            self.screen.blank_scanout();
+        if monitor.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
+            monitor.screen.blank_scanout();
         }
-        self.screen.set_picture_size(view.w, view.h);
-        self.scanout = Some((id, view));
+        monitor.screen.set_picture_size(view.w, view.h);
+        monitor.scanout = Some((id, view));
         // The guest flushes what it wants shown.
         Ok(Vec::new())
     }
@@ -550,15 +626,15 @@ impl Engine {
         if !self.resources.contains_key(&id) {
             return Err(ERR_RESOURCE);
         }
-        if self.scanout.is_some_and(|(s, _)| s == id) {
-            self.show(area)?;
+        for m in self.showing(id) {
+            self.show(m, area)?;
         }
         Ok(Vec::new())
     }
 
-    /// Copy `area` (in resource coordinates) of the scanout resource to the screen.
-    fn show(&self, area: Rect) -> Result<Vec<u8>, u32> {
-        let Some((id, view)) = self.scanout else { return Ok(Vec::new()) };
+    /// Copy `area` (in resource coordinates) of the resource monitor `m` shows to its screen.
+    fn show(&self, m: usize, area: Rect) -> Result<Vec<u8>, u32> {
+        let Some((id, view)) = self.monitors[m].scanout else { return Ok(Vec::new()) };
         let r = self.resources.get(&id).ok_or(ERR_RESOURCE)?;
         let area = area.clip(r.width, r.height);
         // The overlap of the changed area and the shown part.
@@ -571,7 +647,7 @@ impl Engine {
                 let src = &r.pixels[start + x0 as usize..start + x1 as usize];
                 pixels.extend(src.iter().map(|&p| if r.rgb { swap_red_blue(p) } else { p } & 0x00ff_ffff));
             }
-            self.screen.write_scanout(x0 - view.x, y0 - view.y, x1 - x0, &pixels);
+            self.monitors[m].screen.write_scanout(x0 - view.x, y0 - view.y, x1 - x0, &pixels);
         }
         Ok(Vec::new())
     }
@@ -579,17 +655,18 @@ impl Engine {
     fn update_cursor(&mut self, req: &[u8]) -> Result<Vec<u8>, u32> {
         let (x, y, id) = (le32(req, 28), le32(req, 32), le32(req, 40));
         let (hot_x, hot_y) = (le32(req, 44), le32(req, 48));
-        self.cursor_resource = id;
+        let m = self.cursor_monitor(req)?;
         if id == 0 {
-            self.screen.set_cursor(None);
+            self.hide_cursor(m);
             return Ok(Vec::new());
         }
+        self.cursor_resource = id;
         let r = self.resources.get(&id).ok_or(ERR_RESOURCE)?;
         if r.width != CURSOR_SIZE || r.height != CURSOR_SIZE {
             return Err(ERR_PARAMETER);
         }
         let pixels = r.pixels.iter().map(|&p| if r.rgb { swap_red_blue(p) } else { p }).collect();
-        self.screen.set_cursor(Some(Cursor { x, y, hot_x, hot_y, pixels }));
+        self.put_cursor(m, Cursor { x, y, hot_x, hot_y, pixels });
         Ok(Vec::new())
     }
 }
@@ -645,6 +722,8 @@ enum Work {
 pub struct VirtioGpu {
     accelerated: bool,
     vulkan: bool,
+    /// How many monitors there are.
+    monitors: u32,
     /// Where the guest has put the memory window, as of its last command.
     window: Arc<AtomicU64>,
     cfg: PciConfig,
@@ -701,24 +780,20 @@ impl VirtioGpu {
             cfg.add_vendor_capability(&blob::window_capability());
         }
         let window = Arc::new(AtomicU64::new(0));
-        let wanted = (screen.width, screen.height);
-        let adapter = screen.clone();
+        let mut screens = vec![screen.clone()];
+        screens.extend(screen.other_monitors());
+        screens.truncate(MAX_MONITORS);
         let engine = Arc::new(Mutex::new(Engine {
-            wanted,
             ram,
             frozen: false,
-            screen,
+            monitors: screens.iter().cloned().map(Monitor::new).collect(),
             queues: [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES],
             resources: HashMap::new(),
             hosted: HashMap::new(),
             contexts: BTreeMap::new(),
             failures: 0,
-            scanout: None,
-            picture: None,
             cursor_resource: 0,
-            refresh: 60,
             pinned: false,
-            frames: Vec::new(),
             hold: None,
             held: VecDeque::new(),
             hold_context: None,
@@ -826,56 +901,63 @@ impl VirtioGpu {
         let (accelerated, vulkan) = has_3d.recv().unwrap_or((false, false));
         // Until a window says how often its screen refreshes. Drawing on the CPU does not keep up with a faster
         // monitor, so one without 3D or a window is left at 60.
-        engine.lock().unwrap().refresh = if accelerated { 120 } else { 60 };
+        let rate = if accelerated { 120 } else { 60 };
+        engine.lock().unwrap().monitors.iter_mut().for_each(|m| m.refresh = rate);
         let events = Arc::new(Mutex::new((0u32, 0u8)));
-        // Held weakly: the screen outlives the adapter, which holds the screen.
-        let (resized, event, interrupt) = (Arc::downgrade(&engine), events.clone(), irq.clone());
-        adapter.on_resize(Box::new(move |width, height| {
-            let Some(engine) = resized.upgrade() else { return };
-            {
-                let mut engine = engine.lock().unwrap();
-                if engine.frozen || engine.wanted == (width, height) {
-                    return;
+        for (number, screen) in screens.iter().enumerate() {
+            // Held weakly: the screen outlives the adapter, which holds the screen.
+            let (resized, event, interrupt) = (Arc::downgrade(&engine), events.clone(), irq.clone());
+            screen.on_resize(Box::new(move |width, height| {
+                let Some(engine) = resized.upgrade() else { return };
+                {
+                    let mut engine = engine.lock().unwrap();
+                    if engine.frozen || engine.monitors[number].wanted == (width, height) {
+                        return;
+                    }
+                    engine.monitors[number].wanted = (width, height);
                 }
-                engine.wanted = (width, height);
-            }
-            announce(&event, &interrupt);
-        }));
-        let (rated, event, interrupt) = (Arc::downgrade(&engine), events.clone(), irq.clone());
-        adapter.on_screen_rate(Box::new(move |millihertz| {
-            let Some(engine) = rated.upgrade() else { return };
-            {
-                let mut engine = engine.lock().unwrap();
-                let rate = rate_for(millihertz);
-                if engine.frozen || engine.pinned || engine.refresh == rate {
-                    return;
+                announce(&event, &interrupt);
+            }));
+            let (rated, event, interrupt) = (Arc::downgrade(&engine), events.clone(), irq.clone());
+            screen.on_screen_rate(Box::new(move |millihertz| {
+                let Some(engine) = rated.upgrade() else { return };
+                {
+                    let mut engine = engine.lock().unwrap();
+                    let rate = rate_for(millihertz);
+                    if engine.frozen || engine.pinned || engine.monitors[number].refresh == rate {
+                        return;
+                    }
+                    engine.monitors[number].refresh = rate;
                 }
-                engine.refresh = rate;
-            }
-            announce(&event, &interrupt);
-        }));
+                announce(&event, &interrupt);
+            }));
+        }
         let regs =
             Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
-        VirtioGpu { accelerated, vulkan, cfg, regs, events, engine, irq, kick, rung, window }
+        let monitors = screens.len() as u32;
+        VirtioGpu { accelerated, vulkan, cfg, regs, events, engine, irq, kick, rung, monitors, window }
     }
 
     /// Have the monitor take `hz` frames a second whatever the screen does. For before the guest starts.
     pub fn pin_refresh(&self, hz: u32) {
         let mut engine = self.engine.lock().unwrap();
-        (engine.refresh, engine.pinned) = (hz, true);
+        engine.monitors.iter_mut().for_each(|m| m.refresh = hz);
+        engine.pinned = true;
     }
 
     fn reset(&mut self) {
         let mut e = self.engine.lock().unwrap();
         e.queues = [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES];
         e.resources.clear();
-        e.scanout = None;
-        e.picture = None;
         // What waits for the GPU was asked for in the old rings. The thread that empties the rest may come to it only
         // after the next driver has set up its own.
         e.held.clear();
         e.context_held.clear();
-        e.screen.end_scanout();
+        for monitor in &mut e.monitors {
+            monitor.scanout = None;
+            monitor.picture = None;
+            monitor.screen.end_scanout();
+        }
         drop(e);
         let _ = self.kick.send(Work::Reset);
         // A doorbell from before the reset does not stand for one after it.
@@ -1008,7 +1090,7 @@ impl PciFunction for VirtioGpu {
             DEVICE_CFG..NOTIFY => {
                 let mut c = [0u8; 16];
                 c[..4].copy_from_slice(&self.events.lock().unwrap().0.to_le_bytes()); // events to read
-                c[8..12].copy_from_slice(&1u32.to_le_bytes()); // scanouts
+                c[8..12].copy_from_slice(&self.monitors.to_le_bytes()); // scanouts
                 let sets = if self.accelerated { accel::capsets(self.vulkan).len() as u32 } else { 0 };
                 c[12..16].copy_from_slice(&u32::to_le_bytes(sets)); // capability sets
                 extract(&c, off - DEVICE_CFG, size)
@@ -1068,8 +1150,11 @@ mod tests {
     }
 
     fn rig_with(want_3d: bool) -> Rig {
+        rig_on(Arc::new(Framebuffer::new(4, 2)), want_3d)
+    }
+
+    fn rig_on(screen: Arc<Framebuffer>, want_3d: bool) -> Rig {
         let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
-        let screen = Arc::new(Framebuffer::new(4, 2));
         let (tx, irq) = channel();
         let mut gpu = VirtioGpu::with_irq(
             ram.clone(),
@@ -1126,6 +1211,120 @@ mod tests {
         }
     }
 
+    /// An adapter with two monitors of 4 by 2, and the second's screen.
+    fn two() -> (Rig, Arc<Framebuffer>) {
+        let first = Arc::new(Framebuffer::new(4, 2));
+        let second = first.add_monitor();
+        (rig_on(first, false), second)
+    }
+
+    fn pixels(screen: &Framebuffer) -> Vec<u32> {
+        let mut p = Vec::new();
+        screen.read_pixels(&mut p);
+        p
+    }
+
+    /// Resource `id`, `width` by 2, whose pixels count up from `from`, transferred.
+    fn picture_of(t: &mut Rig, id: u32, width: u32, from: u32) {
+        let at = PIXELS + u64::from(id) * 0x1000;
+        (0..width * 2).for_each(|i| t.ram.write(at + u64::from(i) * 4, &(from + i).to_le_bytes()));
+        assert_eq!(t.command(CMD_CREATE_2D, &[id, 2, width, 2]), RESP_OK);
+        assert_eq!(t.command(CMD_ATTACH_BACKING, &[id, 1, at as u32, (at >> 32) as u32, width * 8, 0]), RESP_OK);
+        assert_eq!(t.command(CMD_TRANSFER, &[0, 0, width, 2, 0, 0, id, 0]), RESP_OK);
+    }
+
+    #[test]
+    fn each_monitor_is_stated_with_an_edid_of_its_own() {
+        let (mut t, _second) = two();
+        assert_eq!(t.gpu.bar_read(0, DEVICE_CFG + 8, 4), 2);
+        assert_eq!(t.command(CMD_GET_DISPLAY_INFO, &[]), RESP_DISPLAY_INFO);
+        let mut info = [0u8; 3 * 24];
+        t.ram.read(RESP + 24, &mut info);
+        for (m, enabled) in [(0, 1), (1, 1), (2, 0)] {
+            assert_eq!(le32(&info, m * 24 + 16), enabled);
+        }
+        assert_eq!((le32(&info, 24 + 8), le32(&info, 24 + 12)), (4, 2));
+        let mut blobs = Vec::new();
+        for m in 0..2 {
+            assert_eq!(t.command(CMD_GET_EDID, &[m, 0]), RESP_EDID);
+            let mut blob = [0u8; 128];
+            t.ram.read(RESP + 24 + 8, &mut blob);
+            assert_eq!(blob.iter().fold(0u8, |sum, &b| sum.wrapping_add(b)), 0);
+            blobs.push(blob);
+        }
+        assert_eq!((&blobs[0][12..16], &blobs[0][77..90]), (&[0; 4][..], &b"LEN L156\n    "[..]));
+        assert_eq!((&blobs[1][12..16], &blobs[1][77..90]), (&[1, 0, 0, 0][..], &b"LEN L156 2\n  "[..]));
+        assert_eq!(t.command(CMD_GET_EDID, &[2, 0]), ERR_PARAMETER);
+        // The second's size changes by itself, and the guest is told.
+        let screen = t.gpu.engine.lock().unwrap().monitors[1].screen.clone();
+        screen.resize(800, 600);
+        let wanted: Vec<_> = t.gpu.engine.lock().unwrap().monitors.iter().map(|m| m.wanted).collect();
+        assert_eq!(wanted, [(4, 2), (800, 600)]);
+        assert_eq!(t.gpu.events.lock().unwrap().1, 1);
+    }
+
+    /// As X does: one picture, and each monitor shows a part of it.
+    #[test]
+    fn two_monitors_show_parts_of_one_resource_and_lose_it_together() {
+        let (mut t, second) = two();
+        picture_of(&mut t, 1, 8, 10);
+        assert_eq!(t.command(CMD_SET_SCANOUT, &[0, 0, 4, 2, 0, 1]), RESP_OK);
+        assert_eq!(t.command(CMD_SET_SCANOUT, &[4, 0, 4, 2, 1, 1]), RESP_OK);
+        assert_eq!(t.command(CMD_SET_SCANOUT, &[4, 0, 4, 2, 2, 1]), ERR_PARAMETER);
+        assert_eq!(t.command(CMD_FLUSH, &[0, 0, 8, 2, 1, 0]), RESP_OK);
+        assert_eq!(t.picture(), [10, 11, 12, 13, 18, 19, 20, 21]);
+        assert_eq!(pixels(&second), [14, 15, 16, 17, 22, 23, 24, 25]);
+        assert_eq!(t.command(CMD_UNREF, &[1, 0]), RESP_OK);
+        assert_eq!((t.picture(), pixels(&second)), (vec![0; 8], vec![0; 8]));
+    }
+
+    #[test]
+    fn a_resource_for_each_monitor_is_flushed_to_its_own() {
+        let (mut t, second) = two();
+        picture_of(&mut t, 1, 4, 10);
+        picture_of(&mut t, 2, 4, 30);
+        assert_eq!(t.command(CMD_SET_SCANOUT, &[0, 0, 4, 2, 0, 1]), RESP_OK);
+        assert_eq!(t.command(CMD_SET_SCANOUT, &[0, 0, 4, 2, 1, 2]), RESP_OK);
+        assert_eq!(t.command(CMD_FLUSH, &[0, 0, 4, 2, 2, 0]), RESP_OK);
+        assert_eq!((t.picture()[0], pixels(&second)[0]), (0, 30));
+        assert_eq!(t.command(CMD_FLUSH, &[0, 0, 4, 2, 1, 0]), RESP_OK);
+        assert_eq!((t.picture()[0], pixels(&second)[0]), (10, 30));
+        // Switching one off leaves the other.
+        assert_eq!(t.command(CMD_SET_SCANOUT, &[0, 0, 0, 0, 1, 0]), RESP_OK);
+        assert_eq!((t.picture()[0], pixels(&second)[0]), (10, 0));
+    }
+
+    #[test]
+    fn the_cursor_is_on_one_monitor_at_a_time() {
+        let (mut t, second) = two();
+        assert_eq!(t.command(CMD_CREATE_2D, &[1, 2, CURSOR_SIZE, CURSOR_SIZE]), RESP_OK);
+        let on = |t: &Rig| (t.screen.cursor_at(), second.cursor_at());
+        assert_eq!(t.command(CMD_UPDATE_CURSOR, &[0, 1, 2, 0, 1, 5, 6]), RESP_OK);
+        assert_eq!(on(&t), (Some((1, 2, 5, 6)), None));
+        assert_eq!(t.command(CMD_UPDATE_CURSOR, &[1, 3, 1, 0, 1, 5, 6]), RESP_OK);
+        assert_eq!(on(&t), (None, Some((3, 1, 5, 6))));
+        // Hiding it where it is not changes nothing where it is.
+        assert_eq!(t.command(CMD_UPDATE_CURSOR, &[0, 0, 0, 0, 0, 0, 0]), RESP_OK);
+        assert_eq!(on(&t), (None, Some((3, 1, 5, 6))));
+        assert_eq!(t.gpu.engine.lock().unwrap().cursor_resource, 1);
+        // A move takes it along.
+        assert_eq!(t.command(CMD_MOVE_CURSOR, &[0, 2, 1, 0, 1, 0, 0]), RESP_OK);
+        assert_eq!(on(&t), (Some((2, 1, 5, 6)), None));
+        assert_eq!(t.command(CMD_MOVE_CURSOR, &[9, 0, 0, 0, 0, 0, 0]), ERR_PARAMETER);
+        assert_eq!(t.command(CMD_UPDATE_CURSOR, &[0, 0, 0, 0, 0, 0, 0]), RESP_OK);
+        assert_eq!(on(&t), (None, None));
+    }
+
+    /// With one monitor the number in a cursor command was never looked at.
+    #[test]
+    fn one_monitor_takes_a_cursor_whatever_number_the_command_names() {
+        let mut t = rig();
+        assert_eq!(t.command(CMD_CREATE_2D, &[1, 2, CURSOR_SIZE, CURSOR_SIZE]), RESP_OK);
+        assert_eq!(t.command(CMD_UPDATE_CURSOR, &[7, 1, 2, 0, 1, 0, 0]), RESP_OK);
+        assert_eq!(t.screen.cursor_at(), Some((1, 2, 0, 0)));
+        assert_eq!(t.gpu.bar_read(0, DEVICE_CFG + 8, 4), 1);
+    }
+
     #[test]
     fn draws_what_the_guest_flushes() {
         let mut t = rig();
@@ -1153,7 +1352,7 @@ mod tests {
     /// The rate the EDID the guest is given states.
     fn stated_rate(t: &mut Rig) -> u64 {
         // The rig's screen is too small for its clock to be stated closely.
-        t.gpu.engine.lock().unwrap().wanted = (1920, 1200);
+        t.gpu.engine.lock().unwrap().monitors[0].wanted = (1920, 1200);
         assert_eq!(t.command(CMD_GET_EDID, &[0, 0]), RESP_EDID);
         let mut d = [0u8; 18];
         t.ram.read(RESP + 24 + 8 + 54, &mut d);
@@ -1498,6 +1697,9 @@ mod tests {
         ];
         let mut rng = Rng::new(seed);
         let screen = Arc::new(Framebuffer::new(64, 32));
+        if seed % 2 == 0 {
+            screen.add_monitor();
+        }
         let gpu = VirtioGpu::with_irq(rng.ram(), screen.clone(), Box::new(|_| {}), false);
         let mut engine = gpu.engine.lock().unwrap();
         for _ in 0..200 {
