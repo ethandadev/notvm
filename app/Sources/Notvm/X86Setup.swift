@@ -171,6 +171,7 @@ struct X86SetupPage: View {
     let machine: Machine
     @Bindable var setup: X86Setup
     @State private var choosingKey = false
+    @State private var confirmingRemove = false
 
     private var running: Bool { library.running.contains(machine.id) }
     private var ready: Bool { running && Machine.isLoginName(setup.user) && !setup.isRunning }
@@ -209,7 +210,7 @@ struct X86SetupPage: View {
                     Button("Set Up") { run(.apply) }.buttonStyle(.borderedProminent)
                     Spacer()
                     Button("Try It") { run(.check) }
-                    Button("Remove") { run(.remove) }
+                    Button("Remove") { confirmingRemove = true }
                 }
                 .disabled(!ready)
                 if !running { Text("Start the machine first.").foregroundStyle(.secondary) }
@@ -240,6 +241,11 @@ struct X86SetupPage: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 460, minHeight: 360)
+        .confirmationDialog("Remove \(setup.engine.name) from this machine?", isPresented: $confirmingRemove) {
+            Button("Remove", role: .destructive) { run(.remove) }
+        } message: {
+            Text("x86-64 programs will no longer run in it until it is set up again.")
+        }
         .fileImporter(isPresented: $choosingKey, allowedContentTypes: [.item]) {
             if case .success(let file) = $0 { setup.key = file.path }
         }
