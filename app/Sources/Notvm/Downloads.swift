@@ -545,6 +545,8 @@ final class Downloads {
                 do {
                     try await Self.check(destination, against: offer.seal, of: installer)
                 } catch let failure as Failure {
+                    // Called off while it was being checked: the file stays, which a machine may be installing from.
+                    try Task.checkCancellation()
                     try FileManager.default.removeItem(at: destination)
                     throw failure
                 }

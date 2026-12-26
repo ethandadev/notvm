@@ -800,6 +800,35 @@ func aListWhoseSignatureIsNotThereIsSaidToLackIt(how: String) async throws {
     #expect(!asked.withLock { $0 }.contains { $0.hasSuffix("test-1.10.iso") })
 }
 
+@Test @MainActor func cancellingTheCheckOfAKeptImageLeavesItsFile() async throws {
+    let signer = try Signer()
+    var files = try distribution()
+    let image = try #require(files["/iso/test-1.10.iso"])
+    // Another key's signature: a check that is let finish would delete the file.
+    files["/iso/test-1.10.iso.asc"] = try Signer().signature(over: image)
+    let (listener, folder, _) = try await server(files)
+    defer { listener.cancel() }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let library = library(dir)
+    library.downloads.trusts = { _ in true }
+    library.downloads.signedBy = { _ in .image(suffix: ".asc", key: signer.key) }
+    let kept = library.installers.appendingPathComponent("test-1.10.iso")
+    try FileManager.default.createDirectory(at: library.installers, withIntermediateDirectories: true)
+    try image.write(to: kept)
+    let wanted = installer(at: folder)
+    library.downloads.find(wanted, into: library)
+    try await settle(library.downloads)
+
+    #expect(library.downloads.download(wanted, into: library))
+    #expect(library.downloads.states[wanted.id] == .checking)
+    library.downloads.cancel(wanted)
+    // The check goes on unwatched; long enough for it to end.
+    try await Task.sleep(for: .seconds(1))
+    #expect(FileManager.default.fileExists(atPath: kept.path))
+    #expect(library.downloads.states[wanted.id] == nil)
+}
+
 /// An image signed by its makers: offered only with its signature, taken only if that is right, whether it has just
 /// come or was kept.
 @Test(arguments: ["right", "another key", "no signature", "kept and changed"]) @MainActor
