@@ -191,8 +191,14 @@ pub unsafe extern "system" fn create_device(
         let (info, out) = unsafe { (info.as_ref().ok_or(BAD)?, out.as_mut().ok_or(BAD)?) };
         // SAFETY: the caller's promise.
         unsafe { object::<Physical>(physical) }.ok_or(vk::Result::ERROR_INITIALIZATION_FAILED)?;
-        if info.enabled_extension_count != 0 {
-            return Err(vk::Result::ERROR_EXTENSION_NOT_PRESENT);
+        // SAFETY: the caller's promise.
+        let names = unsafe { array(info.pp_enabled_extension_names, info.enabled_extension_count) }.ok_or(BAD)?;
+        for &name in names {
+            // SAFETY: the caller's promise: each is a C string.
+            let name = (!name.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(name) }).ok_or(BAD)?;
+            if !crate::external::EXTENSIONS.contains(&name) {
+                return Err(vk::Result::ERROR_EXTENSION_NOT_PRESENT);
+            }
         }
         // SAFETY: the caller's promise.
         unsafe { check_features(info) }?;

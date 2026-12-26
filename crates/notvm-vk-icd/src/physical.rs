@@ -761,40 +761,6 @@ pub unsafe extern "system" fn get_physical_device_external_buffer_properties(
 
 /// # Safety
 /// The pointers are as Vulkan says.
-pub unsafe extern "system" fn get_physical_device_external_fence_properties(
-    _physical: vk::PhysicalDevice,
-    _info: *const vk::PhysicalDeviceExternalFenceInfo<'_>,
-    out: *mut vk::ExternalFenceProperties<'_>,
-) {
-    quietly(|| {
-        // SAFETY: the caller's promise.
-        let out = unsafe { out.as_mut() }?;
-        let next = out.p_next;
-        *out = Default::default();
-        out.p_next = next;
-        Some(())
-    });
-}
-
-/// # Safety
-/// The pointers are as Vulkan says.
-pub unsafe extern "system" fn get_physical_device_external_semaphore_properties(
-    _physical: vk::PhysicalDevice,
-    _info: *const vk::PhysicalDeviceExternalSemaphoreInfo<'_>,
-    out: *mut vk::ExternalSemaphoreProperties<'_>,
-) {
-    quietly(|| {
-        // SAFETY: the caller's promise.
-        let out = unsafe { out.as_mut() }?;
-        let next = out.p_next;
-        *out = Default::default();
-        out.p_next = next;
-        Some(())
-    });
-}
-
-/// # Safety
-/// The pointers are as Vulkan says.
 pub unsafe extern "system" fn get_physical_device_tool_properties(
     _physical: vk::PhysicalDevice,
     count: *mut u32,
@@ -807,7 +773,7 @@ pub unsafe extern "system" fn get_physical_device_tool_properties(
     })
 }
 
-/// No extensions: what works is all of Vulkan 1.3's own.
+/// What works is all of Vulkan 1.3's own, and the two of `external.rs`.
 ///
 /// # Safety
 /// The pointers are as Vulkan says.
@@ -822,7 +788,7 @@ pub unsafe extern "system" fn enumerate_device_extension_properties(
             return Err(vk::Result::ERROR_LAYER_NOT_PRESENT);
         }
         // SAFETY: the caller's promise.
-        Ok(unsafe { enumerate(&[], count, out) })
+        Ok(unsafe { enumerate(&crate::external::extension_properties(), count, out) })
     })
 }
 

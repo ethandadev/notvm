@@ -9,6 +9,7 @@ mod command;
 mod descriptor;
 mod device;
 mod draw;
+mod external;
 mod handle;
 mod image;
 mod instance;

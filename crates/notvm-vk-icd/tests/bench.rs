@@ -485,6 +485,43 @@ fn a_timeline_is_waited_for_signaled_and_read() {
 }
 
 #[test]
+fn a_sync_file_of_minus_one_is_taken_and_given() {
+    let driver = Driver::new();
+    let device = &driver.device;
+    let instance = &driver.instance;
+    let semaphores_fd = ash::khr::external_semaphore_fd::Device::new(instance, device);
+    let fences_fd = ash::khr::external_fence_fd::Device::new(instance, device);
+    // SAFETY: good structures and handles.
+    unsafe {
+        let kind = vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD;
+        let info = vk::PhysicalDeviceExternalSemaphoreInfo::default().handle_type(kind);
+        let mut properties = vk::ExternalSemaphoreProperties::default();
+        instance.get_physical_device_external_semaphore_properties(driver.physical, &info, &mut properties);
+        assert!(properties.external_semaphore_features.contains(vk::ExternalSemaphoreFeatureFlags::IMPORTABLE));
+
+        let semaphore = device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).unwrap();
+        let import = vk::ImportSemaphoreFdInfoKHR::default().semaphore(semaphore).handle_type(kind).fd(-1);
+        semaphores_fd.import_semaphore_fd(&import).unwrap();
+        let get = vk::SemaphoreGetFdInfoKHR::default().semaphore(semaphore).handle_type(kind);
+        assert_eq!(semaphores_fd.get_semaphore_fd(&get), Ok(-1));
+        assert!(semaphores_fd.import_semaphore_fd(&import.fd(0)).is_err());
+
+        let kind = vk::ExternalFenceHandleTypeFlags::SYNC_FD;
+        let fence = device.create_fence(&vk::FenceCreateInfo::default(), None).unwrap();
+        let import = vk::ImportFenceFdInfoKHR::default().fence(fence).handle_type(kind).fd(-1);
+        fences_fd.import_fence_fd(&import).unwrap();
+        assert_eq!(device.wait_for_fences(&[fence], true, u64::MAX), Ok(()));
+        let get = vk::FenceGetFdInfoKHR::default().fence(fence).handle_type(kind);
+        assert_eq!(fences_fd.get_fence_fd(&get), Ok(-1));
+        // Giving it away left the fence unsignaled.
+        assert_eq!(device.get_fence_status(fence), Ok(false));
+        device.destroy_fence(fence, None);
+        device.destroy_semaphore(semaphore, None);
+    }
+    driver.end();
+}
+
+#[test]
 fn destroyed_handles_name_nothing() {
     let driver = Driver::new();
     let device = &driver.device;
@@ -611,7 +648,7 @@ fn what_is_offered_is_little() {
         assert_eq!(features.features.geometry_shader, vk::FALSE);
         assert_eq!((eleven.multiview, thirteen.synchronization2, thirteen.dynamic_rendering), (0, 1, 1));
 
-        assert!(instance.enumerate_device_extension_properties(driver.physical).unwrap().is_empty());
+        assert_eq!(instance.enumerate_device_extension_properties(driver.physical).unwrap().len(), 2);
         let families = instance.get_physical_device_queue_family_properties(driver.physical);
         assert_eq!(families.len(), 1);
         let bgra = instance.get_physical_device_format_properties(driver.physical, FORMAT);

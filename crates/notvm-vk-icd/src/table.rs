@@ -4,7 +4,8 @@
 use ash::vk;
 
 use crate::{
-    command, descriptor, device, draw, image, instance, physical, pipeline, refused, render_pass, sampler, sync,
+    command, descriptor, device, draw, external, image, instance, physical, pipeline, refused, render_pass, sampler,
+    sync,
 };
 
 /// Whom a command is asked of.
@@ -58,8 +59,8 @@ commands! {
     Instance PFN_vkGetPhysicalDeviceMemoryProperties2 "vkGetPhysicalDeviceMemoryProperties2" physical::get_physical_device_memory_properties2,
     Instance PFN_vkGetPhysicalDeviceSparseImageFormatProperties2 "vkGetPhysicalDeviceSparseImageFormatProperties2" physical::get_physical_device_sparse_image_format_properties2,
     Instance PFN_vkGetPhysicalDeviceExternalBufferProperties "vkGetPhysicalDeviceExternalBufferProperties" physical::get_physical_device_external_buffer_properties,
-    Instance PFN_vkGetPhysicalDeviceExternalFenceProperties "vkGetPhysicalDeviceExternalFenceProperties" physical::get_physical_device_external_fence_properties,
-    Instance PFN_vkGetPhysicalDeviceExternalSemaphoreProperties "vkGetPhysicalDeviceExternalSemaphoreProperties" physical::get_physical_device_external_semaphore_properties,
+    Instance PFN_vkGetPhysicalDeviceExternalFenceProperties "vkGetPhysicalDeviceExternalFenceProperties" external::get_physical_device_external_fence_properties,
+    Instance PFN_vkGetPhysicalDeviceExternalSemaphoreProperties "vkGetPhysicalDeviceExternalSemaphoreProperties" external::get_physical_device_external_semaphore_properties,
     Instance PFN_vkGetPhysicalDeviceToolProperties "vkGetPhysicalDeviceToolProperties" physical::get_physical_device_tool_properties,
     Device PFN_vkDestroyDevice "vkDestroyDevice" device::destroy_device,
     Device PFN_vkGetDeviceQueue "vkGetDeviceQueue" device::get_device_queue,
@@ -79,6 +80,10 @@ commands! {
     Device PFN_vkGetImageMemoryRequirements "vkGetImageMemoryRequirements" image::get_image_memory_requirements,
     Device PFN_vkGetImageSparseMemoryRequirements "vkGetImageSparseMemoryRequirements" image::get_image_sparse_memory_requirements,
     Device PFN_vkQueueBindSparse "vkQueueBindSparse" refused::queue_bind_sparse,
+    Device PFN_vkImportFenceFdKHR "vkImportFenceFdKHR" external::import_fence_fd,
+    Device PFN_vkGetFenceFdKHR "vkGetFenceFdKHR" external::get_fence_fd,
+    Device PFN_vkImportSemaphoreFdKHR "vkImportSemaphoreFdKHR" external::import_semaphore_fd,
+    Device PFN_vkGetSemaphoreFdKHR "vkGetSemaphoreFdKHR" external::get_semaphore_fd,
     Device PFN_vkCreateFence "vkCreateFence" sync::create_fence,
     Device PFN_vkDestroyFence "vkDestroyFence" sync::destroy_fence,
     Device PFN_vkResetFences "vkResetFences" sync::reset_fences,
