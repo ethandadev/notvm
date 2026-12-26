@@ -73,7 +73,8 @@ another version wrote the file, and leaves it for 1.1. Older revisions can be re
 
 Revision 4, which a machine made by 1.2 gets, changes only a machine of an [Arm laptop profile](#arm-laptop-profiles):
 its drive is the laptop's kind, its host bridge and USB controller say Qualcomm, it has no Intel display function and its
-network is on USB.
+network is on USB. A machine of revision 4 that was suspended by 1.2 is not resumed by 1.0.0 or 1.1.0, which say the same
+and leave the file for 1.2.
 
 **To give a machine that exists the new hardware**, when its guest can take new hardware (Linux can; Windows may ask
 for its drivers again, or to be activated again), shut it down (a suspended machine keeps the hardware it was suspended
