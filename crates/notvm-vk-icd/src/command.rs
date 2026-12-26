@@ -463,7 +463,8 @@ fn attachment(of: &vk::RenderingAttachmentInfo<'_>) -> Option<Attachment<Gpu>> {
         vk::AttachmentLoadOp::DONT_CARE => Load::DontCare,
         _ => return None,
     };
-    let store = of.store_op == vk::AttachmentStoreOp::STORE;
+    // `NONE` keeps what was there when nothing was written, so it cannot be thrown away.
+    let store = of.store_op != vk::AttachmentStoreOp::DONT_CARE;
     Some(Attachment { view: id(of.image_view), load, store })
 }
 
@@ -689,5 +690,21 @@ pub unsafe extern "system" fn cmd_copy_buffer_to_image2(
             }
             Some(())
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ash::vk::Handle;
+
+    use super::*;
+
+    #[test]
+    fn only_dont_care_lets_an_attachment_be_thrown_away() {
+        use vk::AttachmentStoreOp as Op;
+        for (op, kept) in [(Op::STORE, true), (Op::NONE, true), (Op::DONT_CARE, false)] {
+            let of = vk::RenderingAttachmentInfo::default().image_view(vk::ImageView::from_raw(1)).store_op(op);
+            assert_eq!(attachment(&of).map(|attachment| attachment.store), Some(kept), "{}", op.as_raw());
+        }
     }
 }
