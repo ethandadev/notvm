@@ -825,16 +825,12 @@ impl Nat {
                     if self.expires6(&ip) {
                         return;
                     }
-                    let (src, dst) = (IpAddr::V6(ip.src), IpAddr::V6(ip.dst));
-                    match ip.next {
-                        PROTO_ICMPV6 => self.icmp6(&ip),
-                        PROTO_UDP => {
-                            if let Some(code) = self.udp(src, dst, ip.payload) {
-                                self.icmp6_error(&ip, 1, code);
-                            }
-                        }
-                        PROTO_TCP if !ip.dst.is_multicast() => self.tcp(src, dst, ip.payload),
-                        _ => {}
+                    if ip.next != PROTO_FRAGMENT6 {
+                        return self.ipv6(&ip);
+                    }
+                    if let Some((next, data)) = ip.fragment().and_then(|f| self.reassemble(&f)) {
+                        let packet = ipv6_packet(ip.src, ip.dst, next, ip.hop_limit, &data);
+                        self.ipv6(&Ipv6 { next, payload: &data, packet: &packet, ..ip });
                     }
                 }
             }
@@ -850,6 +846,20 @@ impl Nat {
             }
             PROTO_ICMP => self.icmp(ip),
             PROTO_TCP => self.tcp(src, dst, ip.payload),
+            _ => {}
+        }
+    }
+
+    fn ipv6(&self, ip: &Ipv6<'_>) {
+        let (src, dst) = (IpAddr::V6(ip.src), IpAddr::V6(ip.dst));
+        match ip.next {
+            PROTO_ICMPV6 => self.icmp6(ip),
+            PROTO_UDP => {
+                if let Some(code) = self.udp(src, dst, ip.payload) {
+                    self.icmp6_error(ip, 1, code);
+                }
+            }
+            PROTO_TCP if !ip.dst.is_multicast() => self.tcp(src, dst, ip.payload),
             _ => {}
         }
     }

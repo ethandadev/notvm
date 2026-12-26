@@ -226,6 +226,23 @@ pub struct Ipv6<'a> {
     pub packet: &'a [u8],
 }
 
+impl<'a> Ipv6<'a> {
+    /// The piece of a datagram this packet holds, if it begins with a fragment header.
+    pub fn fragment(&self) -> Option<Fragment<'a>> {
+        let (header, data) = self.payload.split_first_chunk::<8>().filter(|_| self.next == PROTO_FRAGMENT6)?;
+        let place = u16::from_be_bytes([header[2], header[3]]);
+        Some(Fragment {
+            src: self.src.into(),
+            dst: self.dst.into(),
+            id: u32::from_be_bytes([header[4], header[5], header[6], header[7]]),
+            proto: header[0],
+            offset: usize::from(place & !7),
+            more: place & 1 != 0,
+            data,
+        })
+    }
+}
+
 pub fn parse_ipv6(frame: &[u8]) -> Option<Ipv6<'_>> {
     if frame.len() < 54 || u16::from_be_bytes([frame[12], frame[13]]) != ETH_IPV6 {
         return None;
@@ -313,6 +330,10 @@ impl Reassembly {
         // All but the last come in eights, as offsets are counted in them.
         if f.data.is_empty() || end > longest || (f.more && !f.data.len().is_multiple_of(8)) {
             return None;
+        }
+        // One that is the whole of its datagram has nothing to do with any that wait (RFC 6946).
+        if f.offset == 0 && !f.more {
+            return Some((f.proto, f.data.to_vec()));
         }
         let key = (f.src, f.dst, f.id, if f.src.is_ipv4() { f.proto } else { 0 });
         let mut w = self.remove(&key).unwrap_or(Waiting {
@@ -461,6 +482,16 @@ mod tests {
     }
 
     #[test]
+    fn a_fragment_that_is_all_of_its_datagram_disturbs_no_other() {
+        let data = whole(32);
+        let now = Instant::now();
+        let mut r = Reassembly::default();
+        assert!(r.add(now, &fragment(1, 0, true, &data[..16])).is_none());
+        assert_eq!(r.add(now, &fragment(1, 0, false, &data[..8])), Some((PROTO_UDP, data[..8].to_vec())));
+        assert_eq!(r.add(now, &fragment(1, 16, false, &data[16..])), Some((PROTO_UDP, data.clone())));
+    }
+
+    #[test]
     fn a_datagram_with_a_hole_waits_and_no_longer_than_thirty_seconds() {
         let data = whole(64);
         let now = Instant::now();
@@ -481,7 +512,7 @@ mod tests {
             fragment(1, 0, true, &data[..32]),
             fragment(1, 24, true, &data[..16]),
             fragment(1, 8, true, &data[..8]),
-            fragment(1, 0, false, &data[..64]),
+            fragment(1, 8, false, &data[..56]),
         ] {
             let mut r = Reassembly::default();
             assert!(r.add(now, &first).is_none());
