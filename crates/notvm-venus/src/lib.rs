@@ -12,3 +12,4 @@ pub mod wire;
 mod error;
 pub use error::Error;
 pub mod handles;
+pub mod driver;
