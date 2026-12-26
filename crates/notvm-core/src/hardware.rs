@@ -17,7 +17,10 @@ pub const V1_1: u32 = 3;
 /// function, and its network on USB. Its sound controller stays Intel's. A machine that shows Intel's quiet display
 /// function (`--stealth` without `--gpu`) has the sound controller 8086:9ca0; no other machine is shown anything new.
 pub const V1_2: u32 = 4;
+/// The USB keyboard has a second interface with the volume, brightness and microphone keys, as a keyboard with media
+/// keys does.
+pub const V1_4: u32 = 5;
 /// The newest revision this version knows.
-pub const CURRENT: u32 = V1_2;
+pub const CURRENT: u32 = V1_4;
 
-const _: () = assert!(V0_9 >= 1 && V0_9 < V1_0 && V1_0 < V1_1 && V1_1 < V1_2 && CURRENT == V1_2);
+const _: () = assert!(V0_9 >= 1 && V0_9 < V1_0 && V1_0 < V1_1 && V1_1 < V1_2 && V1_2 < V1_4 && CURRENT == V1_4);

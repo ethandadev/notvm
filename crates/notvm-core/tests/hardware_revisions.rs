@@ -105,3 +105,9 @@ fn only_a_machine_with_an_identity_of_its_own_changes_between_the_revisions() {
         assert!(differs(&format!("own-laptop-{}", laptop.id)));
     }
 }
+
+/// Hardware 1.4 changes a USB device and nothing a guest reads from the tables, so the fixtures of 1.1 hold for it.
+#[test]
+fn the_media_keys_change_no_table() {
+    check(hardware::V1_4, include_str!("fixtures/hardware_v1_1.txt"));
+}
