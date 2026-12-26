@@ -344,7 +344,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     bus.add(boot::RTC_BASE, 0x1000, Arc::new(Mutex::new(clock)));
     let battery = notvm_devices::battery::Battery::of_host(args.cpus as u32);
     if args.fan_noise {
-        notvm_display::fan_noise::play(battery.fan());
+        let fan = battery.fan();
+        // At rest as far as the ear goes, while the machine is muted.
+        notvm_display::fan_noise::play(move || if notvm_core::sound::muted() { 0 } else { fan() });
     }
     bus.add(
         boot::BATTERY_BASE,

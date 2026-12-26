@@ -858,7 +858,7 @@ iio-sensor-proxy). On a Mac whose sensor cannot be read notvm says so and the gu
 for, and `--stealth` refuses it.
 
 `--fan-noise` plays, on the Mac's sound output, the noise of the fan speed the guest is told, which follows how hard the
-guest works. At rest it is silent. It is off unless asked for.
+guest works. At rest it is silent, and `notvm ctl <disk> mute on` silences it too. It is off unless asked for.
 
 `--gamepad` gives the machine a USB gamepad: fifteen buttons, a direction pad, two sticks and two triggers. It is off
 unless asked for.
