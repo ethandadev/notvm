@@ -183,7 +183,12 @@ fn locator(item: &[u8]) -> io::Result<Parent> {
         match key.as_str() {
             "relative_path" => {
                 let name = value.replace('\\', "/");
-                names.push(name.strip_prefix("./").unwrap_or(&name).to_string());
+                let name = name.strip_prefix("./").unwrap_or(&name);
+                names.push(name.to_string());
+                // And the file's own name, for images that have been put together since. The id says if it is right.
+                if let Some((_, last)) = name.rsplit_once('/') {
+                    names.push(last.to_string());
+                }
             }
             "parent_linkage" => id = Some(value.trim_matches(['{', '}']).to_ascii_lowercase()),
             _ => {}

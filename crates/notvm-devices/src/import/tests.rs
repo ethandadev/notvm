@@ -960,7 +960,9 @@ fn reads_vhdx() {
     assert!(read_all(&child).unwrap() == over);
     assert!(copies(&dir, &child) == over);
     refused(&dir.file("a.vhdx", &vhdx_child("base.vhdx", "0")), "ids differ");
-    refused(&dir.file("a.vhdx", &vhdx_child("..\\base.vhdx", BASE_ID)), "does not read because");
+    // A parent named somewhere else is found once it is beside the child, by its own name and id.
+    assert!(read_all(&dir.file("moved.vhdx", &vhdx_child("..\\base.vhdx", BASE_ID))).unwrap() == over);
+    refused(&dir.file("a.vhdx", &vhdx_child("..\\gone.vhdx", BASE_ID)), "is not there");
 }
 
 #[test]
