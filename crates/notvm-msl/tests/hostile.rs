@@ -247,6 +247,45 @@ fn an_array_of_nothing_between_stages_is_refused_at_once() {
     assert!(matches!(got, Err(Error::Unsupported(_))), "{got:?}");
 }
 
+/// One storage buffer at 0.0.
+fn one_buffer() -> Layout {
+    let buffer = Binding { number: 0, kind: DescriptorKind::StorageBuffer, count: 1 };
+    Layout::new(vec![SetLayout::new(vec![buffer]).unwrap()], 0).unwrap()
+}
+
+/// The declarations of a block, the type `block`, in the storage buffer 0.0 as variable 90.
+fn buffer_of(block: u32) -> Vec<(u16, Vec<u32>)> {
+    vec![
+        (71, vec![block, 2]),
+        (71, vec![90, 34, 0]),
+        (71, vec![90, 33, 0]),
+        (32, vec![91, 12, block]),
+        (59, vec![91, 90, 12]),
+    ]
+}
+
+#[test]
+fn strides_that_mean_nothing_do_not_multiply_the_output() {
+    const MEMBERS: u32 = 500;
+    // The structure 6 has many floats; the block 7 has it many times, each with another
+    // MatrixStride.
+    let mut declarations = vec![(22, vec![5, 32])];
+    let mut inner = vec![6];
+    let mut outer = vec![7];
+    for i in 0..MEMBERS {
+        declarations.push((72, vec![6, i, 35, i * 4]));
+        declarations.push((72, vec![7, i, 35, i * 4 * MEMBERS]));
+        declarations.push((72, vec![7, i, 7, 16 + i]));
+        inner.push(5);
+        outer.push(6);
+    }
+    declarations.extend([(30, inner), (30, outer)]);
+    declarations.extend(buffer_of(7));
+    let words = module(5, &[], &declarations, &[(61, vec![7, 92, 90])]);
+    let source = hand(&words, Stage::Compute, &one_buffer()).unwrap();
+    assert!(source.len() < 200_000, "{} bytes", source.len());
+}
+
 #[test]
 fn spoiled_shaders_are_refused_or_translated_in_proportion() {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
