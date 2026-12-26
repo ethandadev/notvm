@@ -159,9 +159,11 @@ final class TransferLink: @unchecked Sendable {
 ///   hides its bit behind 16 random bytes until it is opened.
 /// - Somebody between the two Macs has a key of his own with each, and both commitments bind the pair of keys their
 ///   maker saw, so nothing can be passed on. He must guess each bit before the other side opens it, and the first wrong
-///   one ends the pairing. The receiving Mac then makes a new code. His chance is about 1 in 500,000 for one code (a
-///   little more than 1 in 2^20, since he may learn the first bits from the sender before going on against the receiver).
-/// - A code is good for one pairing; after three wrong ones the window stops listening.
+///   one ends the pairing. The receiving Mac then makes a new code. His chance is about 1 in 50,000 for one code: he
+///   may learn k bits from the sender with chance 2^-k and then guess the other 20 - k at the receiver, 21 in 2^20 in
+///   all.
+/// - A code is good for one pairing, on both Macs: once the sending one has opened its first bit it takes that code no
+///   more, since a false receiver learns a bit each time. After three wrong ones the receiving window stops listening.
 enum TransferPairing {
     static let digits = 6
     private static let rounds = 20
@@ -178,9 +180,10 @@ enum TransferPairing {
         return digitsOnly
     }
 
-    /// The sending side. On return the link is sealed.
-    static func initiate(_ link: TransferLink, code: String) async throws {
-        try await pair(link, code: code, sending: true)
+    /// The sending side. On return the link is sealed. `opening` is called before the first bit of the code is
+    /// opened: from then on the code is used, whatever comes of this.
+    static func initiate(_ link: TransferLink, code: String, opening: () async -> Void = {}) async throws {
+        try await pair(link, code: code, sending: true, opening: opening)
     }
 
     /// The receiving side. Throws `wrongCode` when the other side guessed wrong, which burns the code.
@@ -188,7 +191,9 @@ enum TransferPairing {
         try await pair(link, code: code, sending: false)
     }
 
-    private static func pair(_ link: TransferLink, code: String, sending: Bool) async throws {
+    private static func pair(
+        _ link: TransferLink, code: String, sending: Bool, opening: () async -> Void = {}
+    ) async throws {
         guard let number = Int(code) else { throw TransferError.wrongCode }
         let mine = Curve25519.KeyAgreement.PrivateKey()
         let public32 = mine.publicKey.rawRepresentation
@@ -224,6 +229,7 @@ enum TransferPairing {
             if sending {
                 try await link.send(commit)
                 their = try await link.receive(most: 32)
+                if round == 0 { await opening() }
                 try await link.send(nonce)
                 // A receiver that found our bit wrong says nothing more than an empty frame.
                 let opened = try await link.receive(most: 16)
