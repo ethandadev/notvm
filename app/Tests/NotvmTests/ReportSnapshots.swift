@@ -69,7 +69,7 @@ struct ReportSnapshots {
             ("report-9-made-whole", AnyView(sheet(ofWindows, .init(made: made, whole: true))), 460, nil),
             // The General tab, which the debug log's switch is at the end of.
             ("settings", AnyView(SettingsView()), 480, nil),
-            ("machine-advanced", AnyView(MachineView(machine: debian)), 720, 900),
+            ("machine-advanced", AnyView(MachineView(machine: debian).environment(\.stillFrame, true)), 720, 900),
         ]
         library.page = .overview
         store.set(MachineTab.advanced.rawValue, forKey: "machineTab")

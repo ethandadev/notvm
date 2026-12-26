@@ -56,7 +56,7 @@ func keepingPictures() async throws {
         NSApplication.shared.appearance = NSAppearance(named: appearance)
         try draw(try await hosted(HealthStrip(machine: machine), 640, 70), "banner-\(mode).png", appearance)
         try draw(try await hosted(WorkingNotes(), 640, 90), "notice-\(mode).png", appearance)
-        try draw(try await hosted(MachineView(machine: machine), 700, 1800), "page-\(mode).png", appearance)
+        try draw(try await hosted(MachineView(machine: machine).environment(\.stillFrame, true), 700, 1800), "page-\(mode).png", appearance)
         let alerts = [
             "export": Library.exportAlert([
                 "The saved state is not included. The machine will start as if its power had been cut.",
