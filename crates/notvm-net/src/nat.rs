@@ -147,6 +147,8 @@ struct Inner {
     adapter_mac: OnceLock<[u8; 6]>,
     /// The address a DHCP answer last gave the guest, until it says or asks something that means it is gone.
     leased: Mutex<Option<Ipv4Addr>>,
+    /// The number of the last DHCP request the guest sent over a wire, which the answer to it repeats.
+    asked: Mutex<Option<[u8; 4]>>,
     /// Seconds from `born` to the first such answer.
     joined: OnceLock<u64>,
     born: Instant,
@@ -530,6 +532,7 @@ impl Nat {
             pings: AtomicUsize::new(0),
             adapter_mac: OnceLock::new(),
             leased: Mutex::new(None),
+            asked: Mutex::new(None),
             joined: OnceLock::new(),
             born: Instant::now(),
             resumed: OnceLock::new(),
@@ -761,8 +764,16 @@ impl Nat {
         let message = &udp[8..];
         let Some(kind) = (udp[..4] == ports).then(|| dhcp_type(message)).flatten() else { return };
         if from_guest {
+            // A DISCOVER or a REQUEST.
+            if matches!(kind, 1 | 3) && self.its_own(message) {
+                *self.0.asked.lock().unwrap() = Some(message[4..8].try_into().unwrap());
+            }
             self.heard_from_guest(kind, message);
         } else if message[0] == 2 && self.its_own(message) {
+            // Any neighbour can see the adapter's address and send an answer no one asked for, which the guest ignores.
+            if *self.0.asked.lock().unwrap() != Some(message[4..8].try_into().unwrap()) {
+                return;
+            }
             let given = Ipv4Addr::new(message[16], message[17], message[18], message[19]);
             match kind {
                 // None is given in the answer to a guest that only asked what else there is to know.
@@ -2087,6 +2098,14 @@ mod tests {
         dhcp_frame(kind, mac, [0; 4], given, (67, 68))
     }
 
+    /// The same frame as part of the exchange with this number, which [`dhcp_frame`] leaves at zero.
+    fn numbered(mut frame: Vec<u8>, xid: u8) -> Vec<u8> {
+        // Past the Ethernet, IPv4 and UDP headers. The datagram goes unsummed, as IPv4 lets it.
+        frame[14 + 20 + 6..14 + 20 + 8].fill(0);
+        frame[14 + 20 + 8 + 4] = xid;
+        frame
+    }
+
     fn address(nat: &Nat) -> Option<Ipv4Addr> {
         nat.lease().map(|lease| lease.address)
     }
@@ -2124,8 +2143,12 @@ mod tests {
         let (nat, _rx) = setup_closed();
         let link = Arc::new(FakeLink::default());
         nat.bridge(link.clone());
+        link.arrives(&answers(5, GMAC, [192, 168, 1, 66]));
+        assert_eq!(nat.lease(), None, "nothing has been asked");
         nat.handle(&asks(3, [0; 4]));
         assert_eq!(nat.lease(), None, "nothing has answered");
+        link.arrives(&numbered(answers(5, GMAC, [192, 168, 1, 66]), 9));
+        assert_eq!(nat.lease(), None, "that answers someone else's question");
         // Offers, another machine's answer, and one that gives nothing.
         link.arrives(&answers(2, GMAC, [192, 168, 1, 40]));
         link.arrives(&answers(5, ROUTER, [192, 168, 1, 41]));
@@ -2137,6 +2160,8 @@ mod tests {
         // A second lease takes its place, and the time to the first stays.
         link.arrives(&answers(5, GMAC, [192, 168, 7, 3]));
         assert_eq!(nat.lease(), Some(Lease { address: Ipv4Addr::new(192, 168, 7, 3), ..lease }));
+        link.arrives(&numbered(answers(6, GMAC, [0; 4]), 9));
+        assert_eq!(address(&nat), Some(Ipv4Addr::new(192, 168, 7, 3)), "nor is a refusal of another question");
         // Refused on another network, or asking there with no answer: the old address is not kept.
         link.arrives(&answers(6, GMAC, [0; 4]));
         assert_eq!(nat.lease(), None);
