@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "libc",
  "notvm-core",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "libc",
  "notvm-hv",
@@ -587,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-devices"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "block2 0.6.2",
  "libc",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-display"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "notvm-core",
  "objc2 0.6.5",
@@ -608,14 +608,14 @@ dependencies = [
 
 [[package]]
 name = "notvm-hv"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "notvm-net"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "libc",
  "notvm-core",
@@ -624,15 +624,15 @@ dependencies = [
 
 [[package]]
 name = "notvm-venus"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "notvm-x86"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "notvm-xlate"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "num_enum"
