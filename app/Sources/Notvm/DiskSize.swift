@@ -36,6 +36,42 @@ extension Library {
     }
 }
 
+/// The volume a disk is to be made on.
+struct DiskVolume: Equatable, Sendable {
+    var name: String
+    var format: String
+    /// Whether a file takes room only as it is written to. APFS does that; HFS+ and ExFAT set all of it aside.
+    var sparse: Bool
+    var free: Int64?
+
+    /// The volume `folder` is on, or will be on once it is made. What cannot be told reads as the startup disk would.
+    static func holding(_ folder: URL) -> DiskVolume {
+        var there = folder.resolvingSymlinksInPath()
+        while there.pathComponents.count > 1, !FileManager.default.fileExists(atPath: there.path) {
+            there.deleteLastPathComponent()
+        }
+        let values = try? there.resourceValues(forKeys: [
+            .volumeSupportsSparseFilesKey, .volumeLocalizedNameKey, .volumeLocalizedFormatDescriptionKey,
+            .volumeAvailableCapacityKey,
+        ])
+        // `macFree` counts what the Mac could free up itself, and is 0 for any volume but the startup one.
+        let free = [Health.macFree(at: there.path), values?.volumeAvailableCapacity.map(Int64.init)]
+            .compactMap { $0 }.max()
+        return DiskVolume(
+            name: values?.volumeLocalizedName ?? "", format: values?.volumeLocalizedFormatDescription ?? "",
+            sparse: values?.volumeSupportsSparseFiles ?? true, free: free)
+    }
+
+    /// The size a disk gets when none is picked: the setting, but where the whole disk is set aside at once only a
+    /// size the person chose that fits, or else what earlier versions made, 64 GB, or less with 2 GB left over.
+    static func defaultGigabytes(setting: Int, chosen: Bool, on volume: DiskVolume) -> Int {
+        guard !volume.sparse, let free = volume.free else { return volume.sparse ? setting : min(setting, 64) }
+        if chosen, Int64(setting) <= free >> 30 { return setting }
+        let spare = max(0, free - DownloadRoom.spare) >> 30
+        return max(16, min(64, Int(spare) / 16 * 16))
+    }
+}
+
 extension Machine {
     /// The drive of notvm's own name that holds about so much, if Samsung made one: within a tenth, which is what
     /// `scripts/scorecard.sh` looks for. For any other size the drive keeps its usual name.
