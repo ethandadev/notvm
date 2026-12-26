@@ -297,9 +297,14 @@ fn file_at(path: &std::path::Path) -> std::io::Result<(u64, u64)> {
     std::fs::metadata(path).map(|m| (m.dev(), m.ino()))
 }
 
+/// A drive's name as it is remembered: in full, as `notvm ctl` sends it, however it was typed.
+fn name_of(path: &std::path::Path) -> std::path::PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
+}
+
 /// What is known of the drives of a machine that has just opened `images`.
 fn opened_as(images: &[std::path::PathBuf]) -> Opened {
-    Opened::new(images.iter().filter_map(|path| Some((path.clone(), file_at(path).ok()?))).collect())
+    Opened::new(images.iter().filter_map(|path| Some((name_of(path), file_at(path).ok()?))).collect())
 }
 
 /// Plug the drive image at `path` into the running machine.
@@ -322,12 +327,12 @@ fn attach(
     }
     let mut opened = opened.lock().unwrap();
     // Its name is all there is to eject the other one by, should its file be gone.
-    if opened.get(path).is_some_and(|&(volume, file)| usb.is_attached(volume, file)) {
+    if opened.get(&name_of(path)).is_some_and(|&(volume, file)| usb.is_attached(volume, file)) {
         return Err("another drive was attached by that name; eject it first".into());
     }
     let drive = notvm_devices::usb_disk::UsbDisk::open(path).map_err(|e| e.to_string())?;
     usb.plug(Arc::new(drive))?;
-    opened.insert(path.to_owned(), wanted);
+    opened.insert(name_of(path), wanted);
     Ok(())
 }
 
@@ -336,7 +341,7 @@ fn detach(usb: &notvm_devices::xhci::XhciInput, path: &std::path::Path, opened: 
     let named = file_at(path);
     let (volume, file) = match named {
         Ok((volume, file)) if usb.is_attached(volume, file) => (volume, file),
-        _ => match opened.lock().unwrap().get(path) {
+        _ => match opened.lock().unwrap().get(&name_of(path)) {
             Some(&was) => was,
             None => named.map_err(|e| format!("{}: {e}", path.display()))?,
         },
@@ -349,6 +354,14 @@ mod hotplug_tests {
     use super::{attach, detach, opened_as};
     use notvm_devices::xhci::Xhci;
     use std::sync::Arc;
+
+    #[test]
+    fn a_drive_named_from_the_folder_it_was_started_in_is_known_by_its_full_name() {
+        // Tests run in the crate's folder.
+        let opened = opened_as(&["Cargo.toml".into()]);
+        let full = std::env::current_dir().unwrap().join("Cargo.toml");
+        assert!(opened.lock().unwrap().contains_key(&full));
+    }
 
     #[test]
     fn only_a_free_image_of_the_right_kind_is_attached() {
