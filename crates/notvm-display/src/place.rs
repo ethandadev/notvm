@@ -165,12 +165,17 @@ impl Kept {
         true
     }
 
-    /// Where to open, given the monitors there are: on the one last used that is still there, and wholly on it.
+    /// Where to open, given the monitors there are: on the one last used that is still there, and wholly on it. Of
+    /// two of a kind, the one that is left stands for the one that is gone.
     /// `bar` is the height of the window's title bar, and `screen` the guest screen the machine is started with: a size
     /// kept under another gives way to that one. `None` if none of the monitors has been used.
     pub fn open<'a>(&self, monitors: &'a [Monitor], bar: f64, screen: (u32, u32)) -> Option<(&'a Monitor, Place)> {
         self.places.iter().find_map(|place| {
-            let monitor = monitors.iter().find(|m| m.key() == place.monitor)?;
+            let monitor = monitors.iter().find(|m| m.key() == place.monitor).or_else(|| {
+                monitors
+                    .iter()
+                    .find(|m| place.monitor.strip_prefix(&m.model()).is_some_and(|rest| rest.starts_with(" #")))
+            })?;
             let mut place = place.clone();
             if place.screen != Some(screen) {
                 place.width = f64::from(screen.0) / monitor.scale;
@@ -282,6 +287,19 @@ mod tests {
         for on in &two {
             let kept = Kept::parse(&kept(on, (on.x + 140.0, 100.0), (800.0, 600.0)).text());
             assert_eq!(kept.open(&two, 28.0, SIZE).unwrap().0, on);
+        }
+    }
+
+    #[test]
+    fn the_one_of_two_equal_monitors_that_is_left_stands_for_the_other() {
+        let mut two = [monitor("same", 0.0, 0.0, 2560.0, 1440.0), monitor("same", 2560.0, 0.0, 2560.0, 1440.0)];
+        tell_apart(&mut two);
+        for on in &two {
+            let kept = kept(on, (on.x + 140.0, 100.0), (800.0, 600.0));
+            // Whichever was unplugged, the one left is the first of its kind.
+            let one = [monitor("same", 0.0, 0.0, 2560.0, 1440.0)];
+            let (_, place) = kept.open(&one, 28.0, SIZE).unwrap();
+            assert_eq!((place.x, place.y), (140.0, 100.0));
         }
     }
 
