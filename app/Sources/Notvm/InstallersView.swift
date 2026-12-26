@@ -184,7 +184,7 @@ struct InstallersView: View {
             Button("Show in Finder", systemImage: "folder") { reveal(offer) }
             Button("Delete Download…", systemImage: "trash", role: .destructive) { deleting = installer }
         } label: {
-            Label("Downloaded file", systemImage: "ellipsis").labelStyle(.iconOnly).frame(width: 16, height: 16)
+            Label { Text("Downloaded file") } icon: { Image.roundMenuDots }.labelStyle(.iconOnly)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)

@@ -38,6 +38,18 @@ extension View {
     func roundControls() -> some View { buttonBorderShape(.capsule) }
 }
 
+extension Image {
+    /// The dots of a round menu, in a square as large as a round button's symbol: a menu takes no frame from its label,
+    /// and without one its circle comes out smaller than a button's.
+    static var roundMenuDots: Image {
+        Image(size: CGSize(width: 16, height: 16)) { context in
+            let dots = Text(Image(systemName: "ellipsis")).font(.system(size: 13, weight: .semibold))
+            context.draw(context.resolve(dots), at: CGPoint(x: 8, y: 8))
+        }
+        .renderingMode(.template)
+    }
+}
+
 /// Words that warn, or say what failed, in the text's own colour with only the triangle tinted: whole sentences in
 /// orange or red are hard to read in light mode.
 struct WarningLabel: View {

@@ -100,8 +100,7 @@ struct SnapshotTimeline: View {
             }
             // What a right click offers, for the keyboard and VoiceOver too.
             Menu { actions(name) } label: {
-                Label("Actions for \(title)", systemImage: "ellipsis").labelStyle(.iconOnly)
-                    .frame(width: 16, height: 16)
+                Label { Text("Actions for \(title)") } icon: { Image.roundMenuDots }.labelStyle(.iconOnly)
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
