@@ -23,6 +23,7 @@ use crate::vswitch::VSwitch;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -195,6 +196,16 @@ struct Ping(Arc<Inner>);
 impl Drop for Ping {
     fn drop(&mut self) {
         self.0.pings.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Let `socket` send the longest datagrams there are: macOS refuses more than 9216 bytes unless asked.
+fn roomy(socket: &UdpSocket) {
+    let size: libc::c_int = 1 << 17;
+    let length = std::mem::size_of_val(&size) as libc::socklen_t;
+    // SAFETY: the option is an int, and `size` is one for as long as the call.
+    unsafe {
+        libc::setsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, (&raw const size).cast(), length);
     }
 }
 
@@ -1073,6 +1084,7 @@ impl Nat {
                         SocketAddr::V6(_) => "[::]:0",
                     };
                     let Ok(s) = UdpSocket::bind(any) else { return None };
+                    roomy(&s);
                     // A question for a name is answered at once or not at all; anything else may take longer.
                     let _ = s.set_read_timeout(Some(Duration::from_secs(if dport == 53 { 10 } else { 60 })));
                     let s = Arc::new(s);
