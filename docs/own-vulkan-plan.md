@@ -1,6 +1,7 @@
 # Our own Vulkan on Metal: the plan
 
 Design and experiments, 25 December 2026. Gate G0 is decided, and V0 is reached: "What V0 measured".
+What is being built now: "The second milestone, in tasks".
 What runs today is in [vulkan-plan.md](vulkan-plan.md), [directx-on-linux.md](directx-on-linux.md) and [gl-on-angle.md](gl-on-angle.md).
 
 ## The decision
@@ -334,6 +335,56 @@ The 2,000 draws as the only row, 11 runs in turn: patched 0.961, Homebrew's 26.3
   asked), recording 10,000 heavy draws 0.76 ms (1.0 asked), submitting nothing and waiting 0.062 ms (0.11 asked). A
   thousand allocations of 64 KB and the next frame take 2.1 ms in new memory (3 asked), but 5.4 ms in memory used before,
   which has to be cleared.
+
+## The second milestone, in tasks
+
+V1 (vkcube in a Linux guest), the speed that G2 asks for, and the first joint of step D, cut for **four engineers at
+once** (27 December 2026). All of it starts from and ends on branches; `vulkan-step` holds the seams below, on V0 and
+the main of that day.
+
+### The seams
+
+| Between | Where | What it fixes |
+|---|---|---|
+| draws and everything else | `record.rs`, `encode.rs`, `device/commands.rs` and `metal/frame.rs` have the draws; `record/passes.rs`, `encode/passes.rs`, `device/commands/submit.rs` and `metal/frame/pass.rs` the passes, copies and submits | two people work on one path without one file |
+| the core and the GPU | `notvm-mtl/src/api.rs` | levels, layers, linear textures, views, samplers, depth, blending, copies between textures; `set_address` names its stages; `write_with` writes in place. `fake.rs` has all of it, `metal/` refuses it |
+| the front ends and the core | `notvm-vk/src/types.rs`, `Device::{create_view, create_sampler, linear_rows}` | the same things in Vulkan's sense. The core refuses them until **pictures** is in |
+| the interface's draws | `notvm-vk-icd/src/draw.rs` | apart from the rest of the commands |
+| the decoder and the core | the new crate `notvm-venus-driver`: `CoreDriver` | it is a `Driver` of the decoder, and refuses everything |
+
+The rules of the first milestone's seams hold: public signatures stay, only a file's owner adds to it, nobody adds a
+dependency.
+
+### The tasks
+
+| Task | Owns |
+|---|---|
+| **speed** | in `crates/notvm-vk/`: `src/record.rs`, `src/encode.rs`, `src/device/commands.rs`, `src/memory/`, `examples/`, `tests/log.rs`, `tests/bench.rs`; `crates/notvm-mtl/src/metal/frame.rs`; `crates/notvm-vk-icd/src/draw.rs` |
+| **pictures** | the rest of `crates/notvm-mtl/`; in `crates/notvm-vk/src/`: `record/`, `encode/`, `device.rs`, `types.rs`, `objects.rs`, `descriptor.rs`, `pipeline.rs`, `format.rs`, `caps.rs`; the other files of `crates/notvm-vk/tests/`; `crates/notvm-msl/` |
+| **guest** | `crates/notvm-vk-icd/` but for `src/draw.rs`; `tools/vkbench/` |
+| **decoder** | `crates/notvm-venus-driver/`, `crates/notvm-venus/`, `tools/venus-gen/`; in `crates/notvm-vk/src/`: `device/commands/submit.rs`, `queue.rs`, `sync.rs` |
+
+- **speed.** First a table of addresses for each stage, then roots written in place, then one block of roots with an
+  offset. *Done when* the 2,000 heavy draws take 25% less than patched KosmicKrisp in runs in turn, or a profile shows
+  what is left and why it cannot go; the 10,000 are no slower than the patched driver's in any case.
+- **pictures.** Textures with levels and layers, views, samplers, depth, blending, linear images, copies between them,
+  in the core and in Metal. *Done when* a textured, blended cube with depth has the right pixels on the GPU, Metal's
+  validation is silent, and no random command names memory outside what it was given.
+- **guest.** Render passes, samplers and the rest of what vkcube calls, in the interface; our driver loaded by
+  virglrenderer's render server. *Done when* a guest's `vulkaninfo` names our driver and draws with it, and, with
+  pictures merged, vkcube is right for ten minutes.
+- **decoder.** `CoreDriver` on the core. *Done when* the bench's stream, with its real shaders, draws the picture whose
+  hash the bench has through the Vulkan loader, and the cost of a heavy draw from bytes to Metal is measured. Also two
+  faults of V0 in the core: a wait for a semaphore does not order the GPU's work (`Queue::order` is never called), and a
+  timeline's value is seen before the GPU is done.
+
+**Putting it together:** speed, pictures, decoder, guest; then vkcube, and the bench again.
+
+**G2 is close to the floor.** With the last numbers (patched 0.660 ms after the other rows) it asks for 0.495 ms at 2,000
+draws; raw Metal 4 took 0.48 to 0.49 ms, on another day and with less other work. Ours spends about 0.30 ms of its 0.73
+after recording, so recording would have to fall from 0.43 to about 0.19 ms, some 97 ns a draw, where raw Metal needs
+about 90. If speed ends near that and still misses the gate, whether to go on is the owner's decision, not the
+engineer's.
 
 ## Risks
 
