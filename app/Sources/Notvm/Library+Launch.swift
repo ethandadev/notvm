@@ -188,6 +188,7 @@ extension Library {
         Self.log.info("a machine ended with status \(status)")
         processes[id] = nil
         inputs[id] = nil
+        noteTransferRun(id, status: status)
         refresh()
         stateRevision += 1
         let cut = forced.remove(id) != nil

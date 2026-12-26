@@ -111,7 +111,7 @@ final class TransferWindow {
                     arrived: { [weak self] id in
                         self?.arrived = id
                         self?.progress = nil
-                        self?.status = String(localized: "It has arrived. Start it once, and the other Mac is told.")
+                        self?.status = String(localized: "It has arrived. Start it: the other Mac is told once it has run for half a minute.")
                     })
             } catch TransferError.wrongCode {
                 wrong += 1
