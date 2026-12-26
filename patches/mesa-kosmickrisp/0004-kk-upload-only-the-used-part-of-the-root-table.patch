@@ -1,0 +1,114 @@
+kk: upload only the used part of the root table
+
+Any change copied the whole root table, over 2 KiB, to new memory.  Copy the
+push constants, sets and dynamic buffers only as far as they have been written.
+The dynamic buffers move to the end so that the allocation can be shorter too.
+
+A shader that reads push constants that were never pushed, or a set that was
+never bound, reads old memory now where it read zeros.  Vulkan does not allow
+either.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 22f4bf7..ff11536 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -551,6 +551,9 @@ kk_bind_descriptor_sets(struct kk_descriptor_state *desc,
+    assert(dyn_buffer_start <= KK_MAX_DYNAMIC_BUFFERS);
+    assert(next_dyn_offset <= info->dynamicOffsetCount);
+ 
++   desc->set_count =
++      MAX2(desc->set_count, info->firstSet + info->descriptorSetCount);
++   desc->dynamic_count = MAX2(desc->dynamic_count, dyn_buffer_start);
+    desc->root_dirty = true;
+ }
+ 
+@@ -640,6 +643,7 @@ kk_push_constants(UNUSED struct kk_cmd_buffer *cmd,
+                   const VkPushConstantsInfoKHR *info)
+ {
+    memcpy(desc->root.push + info->offset, info->pValues, info->size);
++   desc->push_size = MAX2(desc->push_size, info->offset + info->size);
+    desc->root_dirty = true;
+ }
+ 
+@@ -767,13 +771,27 @@ kk_upload_descriptor_root(struct kk_cmd_buffer *cmd,
+ {
+    struct kk_descriptor_state *desc = kk_get_descriptors_state(cmd, bind_point);
+    struct kk_root_descriptor_table *root = &desc->root;
+-   struct kk_ptr root_ptr = kk_pool_alloc(cmd, sizeof(*root), 8u);
++   /* The table is over 2 KiB, most of it arrays that a draw uses little of.
++    * What was never bound or pushed is not copied: a shader may not read it. */
++   const uint32_t push_end =
++      offsetof(struct kk_root_descriptor_table, push) + desc->push_size;
++   const uint32_t sets_B = desc->set_count * sizeof(root->sets[0]);
++   const uint32_t tail =
++      offsetof(struct kk_root_descriptor_table, set_dynamic_buffer_start);
++   const uint32_t end =
++      offsetof(struct kk_root_descriptor_table, dynamic_buffers) +
++      desc->dynamic_count * sizeof(root->dynamic_buffers[0]);
++   struct kk_ptr root_ptr = kk_pool_alloc(cmd, end, 8u);
+    if (unlikely(!root_ptr.gpu))
+       return 0u;
+ 
+    root->addr = root_ptr.gpu;
+ 
+-   memcpy(root_ptr.cpu, root, sizeof(*root));
++   uint8_t *dst = root_ptr.cpu;
++   memcpy(dst, root, push_end);
++   memcpy(dst + offsetof(struct kk_root_descriptor_table, sets), root->sets,
++          sets_B);
++   memcpy(dst + tail, (const uint8_t *)root + tail, end - tail);
+    desc->root_dirty = false;
+ 
+    return root_ptr.gpu;
+@@ -792,6 +810,7 @@ kk_cmd_buffer_flush_push_descriptors(struct kk_cmd_buffer *cmd,
+ 
+       desc->root.sets[set_idx] = push_gpu.gpu;
+       desc->set_sizes[set_idx] = sizeof(push_set->data);
++      desc->set_count = MAX2(desc->set_count, set_idx + 1);
+    }
+ 
+    desc->root_dirty = true;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 22189bb..c27485f 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -55,17 +55,24 @@ struct kk_root_descriptor_table {
+    /* Descriptor set base addresses */
+    uint64_t sets[KK_MAX_SETS];
+ 
+-   /* Dynamic buffer bindings */
+-   struct kk_buffer_address dynamic_buffers[KK_MAX_DYNAMIC_BUFFERS];
+-
+    /* Start index in dynamic_buffers where each set starts */
+    uint8_t set_dynamic_buffer_start[KK_MAX_SETS];
++
++   /* Dynamic buffer bindings. Last, so that an upload can stop after the ones
++    * in use (kk_upload_descriptor_root). */
++   struct kk_buffer_address dynamic_buffers[KK_MAX_DYNAMIC_BUFFERS];
+ };
+ 
+ struct kk_descriptor_state {
+    bool root_dirty;
+    struct kk_root_descriptor_table root;
+ 
++   /* How far the root's push constants, sets and dynamic buffers have been
++    * written since recording began. Only that much is uploaded. */
++   uint32_t push_size;
++   uint32_t set_count;
++   uint32_t dynamic_count;
++
+    uint32_t set_sizes[KK_MAX_SETS];
+    struct kk_descriptor_set *sets[KK_MAX_SETS];
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_meta.c b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+index 9163df5..f5bbfed 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_meta.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+@@ -155,6 +155,7 @@ kk_meta_end(struct kk_cmd_buffer *cmd, struct kk_meta_save *save,
+    if (save->desc0) {
+       desc->sets[0] = save->desc0;
+       desc->root.sets[0] = save->desc0->addr;
++      desc->set_count = MAX2(desc->set_count, 1);
+       desc->set_sizes[0] = save->desc0->size;
+       desc->push_dirty &= ~BITFIELD_BIT(0);
+    } else if (save->has_push_desc0) {
