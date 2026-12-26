@@ -453,7 +453,6 @@ extension Library {
         }
         var twin = asStarted(machine)
         twin.id = UUID()
-        twin.name = unusedName(String(localized: "\(machine.name) fork"))
         (twin.template, twin.throwaway, twin.startWithApp, twin.pinned, twin.lastStarted) = (nil, nil, nil, nil, nil)
         twin.secondDisk = nil
         // Ejected so that the fork could be made: a writable image is one machine's at a time.
@@ -475,6 +474,8 @@ extension Library {
         }
         // What the setup screen of the machine was told, which the engine does not know of.
         try? FileManager.default.copyItem(atPath: machine.disk + ".setup", toPath: twin.disk + ".setup")
+        // Now, as another machine may have taken a name while the memory was written.
+        twin.name = unusedName(String(localized: "\(machine.name) fork"))
         let after = machines.firstIndex { $0.id == id }.map { $0 + 1 } ?? machines.count
         machines.insert(twin, at: after)
         save()

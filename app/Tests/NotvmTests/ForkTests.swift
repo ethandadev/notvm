@@ -68,6 +68,19 @@ private final class Forked {
         #expect(forked.keep.library.machines.first { $0.id == id }?.installer == nil)
     }
 
+    @Test func theNameIsOneStillFreeOnceTheForkIsWritten() async throws {
+        let forked = try Forked("name")
+        let other = Machine(name: "Debian name fork", system: .linux, disk: try forked.keep.file("b.img").path)
+        forked.keep.library.control = { [keep = forked.keep] _, request, _ in
+            guard request.hasPrefix("fork ") else { return "ok" }
+            try? keep.add(other)
+            return "ok"
+        }
+        let id = try #require(await forked.keep.library.fork(forked.machine.id))
+        let names = forked.keep.library.machines.map(\.name)
+        #expect(Set(names).count == names.count && forked.keep.library.machines.contains { $0.id == id })
+    }
+
     @Test func whatRefusesAForkIsSaidWithoutAsking() async throws {
         let cases: [(String, (inout Machine) -> Void)] = [
             ("second", { $0.secondDisk = "/tmp/data.ndisk" }),
