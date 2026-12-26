@@ -52,7 +52,6 @@ struct DiskSecrets {
     /// The saved password of a machine, if one was asked to be kept.
     var saved: (UUID) -> String? = { DiskKeychain.read($0.uuidString) }
     var save: (UUID, String) -> Bool = { DiskKeychain.save($1, account: $0.uuidString) }
-    var forget: (UUID) -> Void = { DiskKeychain.forget($0.uuidString) }
     /// Ask for the password of the machine of this name: it, and whether to keep it. Nil when cancelled.
     var ask: @MainActor (String) -> (password: String, remember: Bool)? = { DiskAlerts.unlock($0) }
     /// Ask for a disk's old password and its new one. Nil when cancelled.
@@ -148,7 +147,7 @@ extension Library {
     /// The password that opens `machine`'s disk: the saved one, or the one asked for. Nil, with the reason said where
     /// there is one, when there is none. `unattended` asks nothing.
     func diskPassword(for machine: Machine, unattended: Bool) -> String? {
-        if let saved = diskSecrets.saved(machine.id) { return saved }
+        if let saved = savedPassword(of: machine) { return saved }
         let cannot = String(localized: "Cannot start “\(machine.name)”")
         if unattended {
             alert(cannot, String(localized: """
@@ -157,12 +156,26 @@ extension Library {
             return nil
         }
         guard let answer = diskSecrets.ask(machine.name) else { return nil }
-        if answer.remember { keep(answer.password, for: machine) }
+        toKeep[machine.id] = answer.remember ? answer.password : nil
         return answer.password
     }
 
+    private func savedPassword(of machine: Machine) -> String? {
+        unopened.contains(machine.id) ? nil : diskSecrets.saved(machine.id)
+    }
+
+    /// The password typed for `id` has opened its disk: keep it, if that was asked.
+    func opened(_ id: UUID) {
+        guard let password = toKeep.removeValue(forKey: id),
+              let machine = machines.first(where: { $0.id == id }) else { return }
+        keep(password, for: machine)
+    }
+
     private func keep(_ password: String, for machine: Machine) {
-        guard !diskSecrets.save(machine.id, password) else { return }
+        if diskSecrets.save(machine.id, password) {
+            unopened.remove(machine.id)
+            return
+        }
         alert(String(localized: "The password was not kept"),
               String(localized: "The Keychain refused it, so “\(machine.name)” will ask again."))
     }
@@ -222,7 +235,7 @@ extension Library {
 
     /// Make an encrypted disk larger, which notvm does with its password.
     func growEncrypted(_ machine: Machine, toGigabytes size: Int) -> Task<Void, Never>? {
-        guard let password = diskSecrets.saved(machine.id) ?? diskSecrets.ask(machine.name)?.password else { return nil }
+        guard let password = savedPassword(of: machine) ?? diskSecrets.ask(machine.name)?.password else { return nil }
         let billions = ((UInt64(size) << 30) + 999_999_999) / 1_000_000_000
         activity[machine.id] = String(localized: "Growing disk…")
         return Task {

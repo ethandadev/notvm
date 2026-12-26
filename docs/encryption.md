@@ -32,8 +32,8 @@ FileVault is what covers that.
 
 New Machine has “Encrypt the disk” for a disk the app makes empty, with your own installer image or none. Starting
 such a machine asks for the password. “Keep it in my Keychain” saves it there (service `notvm disk`, the machine's
-number as the account); without that it is kept nowhere. A saved password that no longer opens the disk is forgotten
-and asked for again. A start with nobody to ask, from Shortcuts or with the app, needs a saved one. “Change Disk
+number as the account) once it has opened the disk; without that it is kept nowhere. A saved password that does not
+open the disk stays saved, as an older snapshot may need it, and another is asked for. A start with nobody to ask, from Shortcuts or with the app, needs a saved one. “Change Disk
 Password…” is in the machine's menu. The app hands the password to notvm on standard input.
 
 ## The password

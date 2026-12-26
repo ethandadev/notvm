@@ -10,6 +10,7 @@ import Testing
     let library: Library
     var kept: [UUID: String] = [:]
     var asked = 0
+    var remember = false
 
     init(status: Int = 0, complaint: String = "") throws {
         setenv("NOTVM_LIBRARY", dir.path, 1)
@@ -29,8 +30,7 @@ import Testing
         library.diskSecrets = DiskSecrets(
             saved: { [unowned self] in kept[$0] },
             save: { [unowned self] in kept[$0] = $1; return true },
-            forget: { [unowned self] in kept[$0] = nil },
-            ask: { [unowned self] _ in asked += 1; return ("typed password", false) },
+            ask: { [unowned self] _ in asked += 1; return ("typed password", remember) },
             askChange: { _ in ("old password", "new password") })
     }
 
@@ -99,4 +99,23 @@ import Testing
     #expect(!DiskPassword.isWrong(nil))
     #expect(Library.copiedEnding(of: "/x/a.nenc") == "nenc" && Library.copiedEnding(of: "/x/a.ndisk") == "ndisk")
     #expect(Library.copiedEnding(of: "/x/a.raw") == "img")
+}
+
+@Test @MainActor func aSavedPasswordThatDoesNotOpenTheDiskIsKeptAndAnotherAskedFor() async throws {
+    let fixture = try Fixture()
+    let machine = try #require(await fixture.make(remember: true))
+    let log = fixture.library.log(of: machine.id)
+    try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try "notvm: Wrong password, or the disk's header was changed or damaged.\n"
+        .write(to: log, atomically: true, encoding: .utf8)
+    fixture.library.loadConsole(machine.id)
+    fixture.library.ended(machine.id, status: 1)
+    #expect(fixture.kept == [machine.id: "first password"])
+    fixture.remember = true
+    #expect(fixture.library.diskPassword(for: machine, unattended: false) == "typed password")
+    #expect(fixture.asked == 1)
+    #expect(fixture.kept == [machine.id: "first password"], "not before it has opened the disk")
+    fixture.library.opened(machine.id)
+    #expect(fixture.kept == [machine.id: "typed password"])
+    #expect(fixture.library.diskPassword(for: machine, unattended: true) == "typed password")
 }

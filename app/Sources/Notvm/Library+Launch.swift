@@ -216,7 +216,9 @@ extension Library {
         finishInstall(id)
         // A saved password that no longer opens the disk is asked for again, and says nothing of the saved state.
         let locked = failed && DiskPassword.isWrong(why)
-        if locked { diskSecrets.forget(id) }
+        if locked { unopened.insert(id) }
+        if status == 0 { opened(id) }
+        toKeep[id] = nil
         // Only a resume that failed leaves a saved state that other settings would fit.
         var resume = false
         if failed, !locked, !thrownAway, let machine, machine.disposable != true,

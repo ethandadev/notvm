@@ -197,6 +197,10 @@ final class Library {
         return alert.runModal() == .alertSecondButtonReturn
     }
     @ObservationIgnored var diskSecrets = DiskSecrets()
+    /// Machines whose saved password did not open the disk. It stays saved, as an older copy of the disk may need it.
+    @ObservationIgnored var unopened: Set<UUID> = []
+    /// Typed passwords to be kept once they have opened their disk.
+    @ObservationIgnored var toKeep: [UUID: String] = [:]
     /// Starts a machine the app has just made, and says whether it is running; tests start nothing.
     @ObservationIgnored var launch: @MainActor (Library, Machine) -> Bool = {
         $0.start($1)
@@ -690,7 +694,6 @@ final class Library {
                 problem = String(localized: "Could not move the second disk to the Trash: \(error.localizedDescription)")
             }
         }
-        if trash && DiskPassword.isNeeded(machine.disk) { diskSecrets.forget(machine.id) }
         forget(machine)
     }
 
@@ -1687,6 +1690,8 @@ final class Library {
             answers[id]?.muted = statuses[id]?.muted
         }
         if statuses != answers { statuses = answers }
+        // A machine that answers has opened its disk.
+        for id in toKeep.keys where answers[id] != nil { opened(id) }
         Recordings.shared.match(answers)
         if running != found {
             for id in found.subtracting(running) {
