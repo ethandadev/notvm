@@ -436,7 +436,7 @@ impl<P: Physical> Mmu<P> {
             if e.page == page
                 && (e.global || e.pcid == id)
                 && permits(cpu, e.rights, request)
-                && (!request.store || e.dirty)
+                && (!request.write || e.dirty)
             {
                 return Ok(Found { at: e.frame | linear & 0xfff, walk: None });
             }

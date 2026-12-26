@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use notvm_x86::flags::AC;
 use notvm_x86::mmu::{check_segment, control_written, invlpg, invpcid, write_cr3, PHYSICAL_BITS};
-use notvm_x86::state::{CS, DS, RCX, RDI, RSP, SS};
+use notvm_x86::state::{CS, DS, RBX, RCX, RDI, RSP, SS};
 use notvm_x86::{step, Access, Cpu, Fault, Memory, Mmu, Mode, Physical, Ports, Segment, Stop};
 
 const PG: u64 = 1 << 31;
@@ -755,6 +755,21 @@ fn instructions_through_paging() {
     m.mmu.physical.write(0x10_1fff, 1, 0xb8);
     m.cpu.rip = 0x1fff;
     assert_eq!(run(&mut m), Err(Stop::Fault(Fault::Pf { addr: 0x2000, code: 16 })));
+}
+
+#[test]
+fn a_check_before_writing_reads_the_tables_again() {
+    // cmpxchg8b [rdi] over two pages, the second made read-only while its translation is cached.
+    let mut m = running(Format::Long, &[0x0f, 0xc7, 0x0f]);
+    m.cpu.cr0 |= WP;
+    m.map(0x3_0000, 0x20_0000, P | W);
+    let second = m.map(0x3_1000, 0x30_0000, P | W);
+    m.read(0x3_1000, 1, Access::Read).unwrap();
+    m.poke(second, 0x30_0000 | P);
+    m.cpu.gpr[RDI] = 0x3_0ffc;
+    m.cpu.gpr[RBX] = 0x77;
+    assert_eq!(run(&mut m), Err(Stop::Fault(Fault::Pf { addr: 0x3_1000, code: 3 })));
+    assert_eq!(m.mmu.physical.read(0x20_0ffc, 4), 0);
 }
 
 #[test]
