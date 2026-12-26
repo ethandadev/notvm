@@ -219,6 +219,19 @@ mod tests {
         }
     }
 
+    /// The guest's own clock stands still while suspended; this one is what it can be set right by afterwards.
+    #[test]
+    fn a_resumed_clock_shows_the_time_it_is_now() {
+        let mut w = Writer::default();
+        let mut r = Pl031::new();
+        let before = r.read(DR, 4) as u32;
+        r.save(&mut w).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        let mut back = Pl031::new();
+        back.restore(&mut Reader::new(&w.0)).unwrap();
+        assert!(back.read(DR, 4) as u32 >= before + 2);
+    }
+
     #[test]
     fn a_state_saved_before_clocks_could_stop_still_resumes() {
         let mut w = Writer::default();
