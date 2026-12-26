@@ -253,6 +253,59 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     #expect(try Data(contentsOf: kept) == files["/iso/test-1.10.iso"])
 }
 
+/// macOS has no published checksum, so its size is all there is to tell a whole image from part of one.
+@Test @MainActor func aKeptImageWithoutAChecksumIsTakenOnlyWhole() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let image = Data(repeating: 7, count: 1 << 16)
+    let (listener, folder, asked) = try await server(["/iso/mac.ipsw": image])
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.launch = { _, _ in true }
+    let test = installer(at: folder)
+    let kept = library.installers.appendingPathComponent("mac.ipsw")
+    try FileManager.default.createDirectory(at: library.installers, withIntermediateDirectories: true)
+    try image.prefix(1000).write(to: kept)
+    #expect(!Downloads.isKept(kept, bytes: Int64(image.count), checksum: nil), "offered as if it were all here")
+    library.downloads.lookUp = { _ in
+        Downloads.Offer(file: "mac.ipsw", url: folder.appendingPathComponent("mac.ipsw"), checksum: nil,
+                        bytes: Int64(image.count), kept: false)
+    }
+    for _ in 0..<2 {
+        library.downloads.find(test, into: library)
+        try await settle(library.downloads)
+        library.downloads.download(test, into: library)
+        try await settle(library.downloads)
+        #expect(try Data(contentsOf: kept) == image)
+    }
+    // A whole one is not fetched again.
+    #expect(asked.withLock { $0 } == ["GET /iso/mac.ipsw"])
+    #expect(Downloads.isKept(kept, bytes: Int64(image.count), checksum: nil))
+    #expect(Downloads.isKept(kept, bytes: nil, checksum: nil), "a size that is not known holds nothing up")
+}
+
+/// What came is not of the size that was offered: nothing is made of it.
+@Test @MainActor func aDownloadWithoutAChecksumIsHeldToItsSize() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (listener, folder, _) = try await server(["/iso/mac.ipsw": Data("Sign in to this network".utf8)])
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.launch = { _, _ in true }
+    let test = installer(at: folder)
+    library.downloads.lookUp = { _ in
+        Downloads.Offer(file: "mac.ipsw", url: folder.appendingPathComponent("mac.ipsw"), checksum: nil,
+                        bytes: 1 << 16, kept: false)
+    }
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    library.downloads.download(test, into: library)
+    try await settle(library.downloads)
+    #expect(library.downloads.states[test.id] == .failed(Downloads.Failure.corrupt.localizedDescription))
+    #expect(library.machines.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: library.installers.appendingPathComponent("mac.ipsw").path))
+}
+
 /// An installer that says it has checksums is not offered when its image is not in the list.
 @Test @MainActor func anImageMissingFromTheListOfChecksumsIsNotOffered() async throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
