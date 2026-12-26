@@ -1,4 +1,5 @@
-//! Recording the screen to an MP4 file (H.264) with AVFoundation, spoken to through the Objective-C runtime. It reads
+//! Recording the screen to an .mp4 file (H.264 in a QuickTime container, the one AVFoundation can reliably write in
+//! parts) with AVFoundation, spoken to through the Objective-C runtime. It reads
 //! the framebuffer itself, so it needs no window. With its sound, what the guest plays is a second track, in AAC
 //! ([`sound`]).
 //!
@@ -22,7 +23,7 @@ mod sound;
 #[link(name = "AVFoundation", kind = "framework")]
 extern "C" {
     static AVMediaTypeVideo: &'static AnyObject;
-    static AVFileTypeMPEG4: &'static AnyObject;
+    static AVFileTypeQuickTimeMovie: &'static AnyObject;
     static AVVideoCodecKey: &'static AnyObject;
     static AVVideoCodecTypeH264: &'static AnyObject;
     static AVVideoWidthKey: &'static AnyObject;
@@ -64,6 +65,9 @@ const BGRA: u32 = u32::from_be_bytes(*b"BGRA");
 const TIMESCALE: i32 = 1000;
 /// Between two looks at the screen: 30 pictures a second at most.
 const EVERY: Duration = Duration::from_millis(33);
+/// How often what has been written is made a part that plays by itself: a process that is killed, or a disk that fills,
+/// loses no more than about this much of the end.
+const FRAGMENT: Duration = Duration::from_secs(1);
 /// The largest picture the H.264 encoder takes. A larger screen is made smaller.
 const LARGEST: (u32, u32) = (4096, 2304);
 
@@ -159,9 +163,10 @@ impl Movie {
             let url: Retained<AnyObject> = msg_send![class!(NSURL), fileURLWithPath: &*string];
             let mut error: *mut AnyObject = std::ptr::null_mut();
             let writer: Option<Retained<AnyObject>> = msg_send![
-                class!(AVAssetWriter), assetWriterWithURL: &*url, fileType: AVFileTypeMPEG4, error: &mut error
+                class!(AVAssetWriter), assetWriterWithURL: &*url, fileType: AVFileTypeQuickTimeMovie, error: &mut error
             ];
             let writer = writer.ok_or_else(|| describe(error))?;
+            let _: () = msg_send![&*writer, setMovieFragmentInterval: at(FRAGMENT)];
             let settings = dictionary(&[
                 (AVVideoCodecKey, AVVideoCodecTypeH264),
                 (AVVideoWidthKey, &number(size.0)),
@@ -633,6 +638,55 @@ mod tests {
         assert!(Recording::start(Arc::new(Framebuffer::new(64, 64)), &dir.join("a.mov"), None, false).is_err());
         let nowhere = dir.join("no-such-folder/a.mp4");
         assert!(Recording::start(Arc::new(Framebuffer::new(64, 64)), &nowhere, None, false).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Run by the test below in a process of its own, which it kills.
+    #[test]
+    fn to_be_killed() {
+        let Some(path) = std::env::var_os("NOTVM_TEST_RECORD_TO") else { return };
+        let fb = Arc::new(Framebuffer::new(160, 120));
+        let recording = Recording::start(fb.clone(), Path::new(&path), None, true).unwrap();
+        for step in 0..1500u32 {
+            fb.write_scanout(step % 144, 0, 16, &[step.wrapping_mul(0x0004_0201); 16 * 16]);
+            notvm_core::sound::heard(&[0; 4 * 960], 48_000, 2);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(recording);
+    }
+
+    #[test]
+    fn what_a_killed_process_leaves_plays() {
+        let dir = scratch("killed");
+        let path = dir.join("cut.mp4");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "record::tests::to_be_killed"])
+            .env("NOTVM_TEST_RECORD_TO", &path)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_secs(8));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let part = dir.join(format!("cut.mp4.{}.part.mp4", child.id()));
+        let found = tracks(&part);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().all(|(_, seconds)| *seconds >= 3.0), "{found:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_recording_of_several_parts_is_finished_whole() {
+        let dir = scratch("parts");
+        let fb = Arc::new(Framebuffer::new(160, 120));
+        let path = dir.join("parts.mp4");
+        let recording = Recording::start(fb.clone(), &path, None, false).unwrap();
+        for step in 1..=5u32 {
+            std::thread::sleep(Duration::from_millis(700));
+            fb.write_scanout(step * 16, 0, 16, &[0x00ff_ff00; 16 * 16]);
+        }
+        recording.stop().unwrap();
+        assert!(tracks(&path)[0].1 >= 3.4);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
