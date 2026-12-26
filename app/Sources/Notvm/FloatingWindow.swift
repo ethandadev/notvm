@@ -112,8 +112,7 @@ struct FloatingView: View {
     private func content(of machine: Machine) -> some View {
         let running = library.running.contains(machine.id)
         let paused = library.statuses[machine.id]?.paused == true
-        let state = running ? (paused ? MachineState.paused : .running).title
-            : (library.isSuspended(machine) ? MachineState.suspended : .off).title
+        let state = library.stateWords(of: machine)
         let picture = posed ?? live?.picture(of: machine.id) ?? library.pictures[machine.id]
         return VStack(spacing: 0) {
             // In the title bar's place, which is what the window is dragged by.
