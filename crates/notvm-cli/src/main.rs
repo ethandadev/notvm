@@ -11,6 +11,7 @@ mod privileges;
 mod report;
 mod scorecard;
 mod setup;
+mod shot;
 mod snapshot;
 mod ssh;
 mod stealth;
@@ -2296,8 +2297,9 @@ fn actions(
                 }))?
             }
             Request::Screenshot { path, width } => {
-                let png = screen()?.to_png_within(width.unwrap_or(u32::MAX));
-                write_whole(&path, &png).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                let picture = screen()?.picture_within(width.unwrap_or(u32::MAX));
+                shot::keep(&path, &picture, |png| write_whole(&path, png))
+                    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
             }
         }
         Ok(())
@@ -2504,12 +2506,12 @@ fn save_screenshot(fb: &Framebuffer, path: &str) {
     let tmp = format!("{path}.tmp");
     // Made anew: a link left under that name, in a folder others can write to, is not followed.
     let _ = std::fs::remove_file(&tmp);
-    let write = || {
+    let write = |png: &[u8]| {
         let mut file = create_private(std::path::Path::new(&tmp), std::path::Path::new(path))?;
-        std::io::Write::write_all(&mut file, &fb.to_png())?;
+        std::io::Write::write_all(&mut file, png)?;
         std::fs::rename(&tmp, path)
     };
-    if let Err(e) = write() {
+    if let Err(e) = shot::keep(std::path::Path::new(path), &fb.picture_within(u32::MAX), write) {
         eprintln!("notvm: cannot write {path}: {e}");
     }
 }

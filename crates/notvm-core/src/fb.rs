@@ -257,19 +257,34 @@ impl Framebuffer {
 
     /// The current picture as a PNG file.
     pub fn to_png(&self) -> Vec<u8> {
-        self.to_png_within(u32::MAX)
+        self.picture_within(u32::MAX).png()
     }
 
-    /// The same, made smaller by a whole factor until it is no wider than `width`.
-    pub fn to_png_within(&self, width: u32) -> Vec<u8> {
+    /// The current picture, made smaller by a whole factor until it is no wider than `width`.
+    pub fn picture_within(&self, width: u32) -> Picture {
         let mut pixels = Vec::new();
         let (wide, high) = self.read_pixels(&mut pixels);
         let factor = wide.div_ceil(width.max(1)).clamp(1, wide.min(high).max(1));
         if factor == 1 {
-            return png(wide, high, &pixels);
+            return Picture { width: wide, height: high, pixels };
         }
-        let small = shrink(&pixels, wide as usize, (wide / factor) as usize, (high / factor) as usize, factor);
-        png(wide / factor, high / factor, &small)
+        let pixels = shrink(&pixels, wide as usize, (wide / factor) as usize, (high / factor) as usize, factor);
+        Picture { width: wide / factor, height: high / factor, pixels }
+    }
+}
+
+/// A copy of the screen. Two that hash alike make the same file.
+#[derive(Hash)]
+pub struct Picture {
+    width: u32,
+    height: u32,
+    pixels: Vec<u32>,
+}
+
+impl Picture {
+    /// As a PNG file.
+    pub fn png(&self) -> Vec<u8> {
+        png(self.width, self.height, &self.pixels)
     }
 }
 
@@ -530,7 +545,7 @@ mod tests {
     fn png_holds_the_guest_pixels() {
         let fb = Framebuffer::new(2, 1);
         fb.mem.write(FB_BASE, &[0x33, 0x22, 0x11, 0x00, 0xff, 0x00, 0x00, 0x00]); // x8r8g8b8, little endian
-        assert_eq!(decoded(&fb.to_png(), "guest"), (2, 1, vec![0x11_22_33, 0x00_00ff]));
+        assert_eq!(decoded(&fb.picture_within(u32::MAX).png(), "guest"), (2, 1, vec![0x11_22_33, 0x00_00ff]));
     }
 
     /// The time and size of a picture:
