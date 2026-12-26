@@ -162,6 +162,7 @@ fn case<G: Gpu + 'static>(seed: u64, open: fn() -> notvm_mtl::Result<G>, frames:
 }
 
 /// A few `vkDestroy*` of what the scene made.
+#[allow(clippy::needless_update)] // One macro for structures that have other fields and none.
 fn destroys(random: &mut Random) -> Vec<Step> {
     use notvm_venus::generated::*;
     macro_rules! destroy {

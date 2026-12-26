@@ -114,15 +114,10 @@ fn buffer_with_memory(steps: &mut Vec<Step>, size: u64, usage: u32, id: u64, bac
 }
 
 fn module(id: u64, code: &[u8]) -> Step {
-    let words: Vec<u32> =
-        code.chunks_exact(4).map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]])).collect();
+    let words: Vec<u32> = code.as_chunks::<4>().0.iter().map(|&word| u32::from_le_bytes(word)).collect();
     asks(cmd!(CreateShaderModule {
         device: DEVICE,
-        create_info: VkShaderModuleCreateInfo {
-            code_size: code.len() as u64,
-            code: words,
-            ..Default::default()
-        },
+        create_info: VkShaderModuleCreateInfo { code_size: code.len() as u64, code: words, ..Default::default() },
         shader_module: id,
     }))
 }
@@ -449,7 +444,7 @@ pub fn frame(row: Row) -> Vec<Step> {
     for i in 0..draws {
         if changing {
             if i % 10 == 0 {
-                steps.push(pipeline((i / 10 & 1) as usize));
+                steps.push(pipeline(((i / 10) & 1) as usize));
             }
             matrix[12] = i as f32 * 1e-4;
             steps.extend([vertices(u64::from(i & 15) * 48), set((i & 255) * STRIDE), push(&matrix)]);

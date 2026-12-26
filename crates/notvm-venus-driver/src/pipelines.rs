@@ -47,7 +47,7 @@ pub(crate) fn rect(of: &VkRect2D) -> Option<Rect> {
     Some(Rect { x, y, width: of.extent.width, height: of.extent.height })
 }
 
-fn stage<G: Gpu>(info: &VkPipelineShaderStageCreateInfo) -> VkResult<StageDesc> {
+fn stage(info: &VkPipelineShaderStageCreateInfo) -> VkResult<StageDesc> {
     let name = info.name.as_deref().filter(|_| info.flags == 0 && info.next.is_empty()).ok_or(REFUSED)?;
     let entry = std::str::from_utf8(name).map_err(|_| UNKNOWN)?.trim_end_matches('\0').to_owned();
     let mut specialization = Vec::new();
@@ -129,7 +129,7 @@ fn description<G: Gpu>(info: &VkGraphicsPipelineCreateInfo) -> VkResult<Pipeline
             0x10 => &mut fragment,
             _ => return Err(REFUSED),
         };
-        *place = Some(stage::<G>(one)?);
+        *place = Some(stage(one)?);
     }
     let dynamic: &[i32] = info.dynamic_state.as_ref().map_or(&[], |state| &state.dynamic_states);
     if dynamic.iter().any(|state| ![VIEWPORT, SCISSOR, BLEND_CONSTANTS].contains(state)) {
