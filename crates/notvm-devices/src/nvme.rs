@@ -12,7 +12,6 @@ use notvm_core::state::{damaged, Reader, Writer};
 use notvm_hv::Gic;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
-use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
@@ -310,7 +309,7 @@ impl Shared {
 
     fn write_disk(&self, buf: &[u8], off: u64) -> std::io::Result<()> {
         match &self.raw {
-            Some(file) => file.write_all_at(buf, off),
+            Some(file) => image::write_at(file, buf, off),
             None => self.disk.lock().unwrap().write(buf, off),
         }
     }
@@ -1103,6 +1102,19 @@ mod tests {
         assert!(back[256 << 10..768 << 10].iter().all(|&b| b == 0));
         assert!(back[768 << 10..].iter().all(|&b| b == 0xab));
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_write_of_zeros_over_a_hole_of_a_raw_disk_takes_no_room() {
+        use std::os::unix::fs::MetadataExt;
+        let file = tempfile();
+        file.set_len(4 << 20).unwrap();
+        let watch = file.try_clone().unwrap();
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let n = Nvme::new(ram, file, 40, |_, _| (), "model", "serial", 4 << 20).unwrap();
+        n.shared.write_disk(&vec![0; 1 << 20], 1 << 20).unwrap();
+        watch.sync_all().unwrap();
+        assert_eq!(watch.metadata().unwrap().blocks(), 0);
     }
 
     /// The blocks identify reports for a raw file of `length` bytes and a profile that says `nominal`.
