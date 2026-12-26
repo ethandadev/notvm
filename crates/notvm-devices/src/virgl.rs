@@ -9,7 +9,7 @@ use notvm_core::surface::Surface;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::OnceLock;
@@ -301,16 +301,42 @@ extern "C" fn write_fence(_: *mut c_void, fence: u32) {
 /// The context every other one shares its objects with, so that frames can be copied out of any of them.
 static ROOT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
+/// The most OpenGL contexts all of a guest's programs may have at once, and the most one of them may. Each is a context
+/// of the Mac's, whose GPU gives out only so many: a guest that made them without end took the GPU from every program
+/// on the Mac. A program of the guest's has one for itself and one for each it makes; browsers keep to 16 or 32 for
+/// the pages they show, and a desktop of a hundred programs fits.
+static MOST_CONTEXTS: AtomicUsize = AtomicUsize::new(256);
+static MOST_CONTEXTS_ONE: AtomicUsize = AtomicUsize::new(64);
+
+/// The most programs of a guest's that may use Vulkan at once. The renderer process bounds what each may make.
+const MOST_VULKAN: usize = 128;
+
+/// The OpenGL contexts there are, and which of the guest's contexts each was made for.
+static CONTEXTS: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new());
+
+/// Which of the guest's contexts the renderer is working for. 0 is the renderer's own.
+static WORKING_FOR: AtomicU32 = AtomicU32::new(0);
+
 extern "C" fn create_gl_context(cookie: *mut c_void, _: c_int, _: *const GlContextParam) -> CglObject {
+    let owner = WORKING_FOR.load(Ordering::SeqCst);
+    let mut contexts = CONTEXTS.lock().unwrap();
+    let own = contexts.iter().filter(|(_, of)| *of == owner).count();
+    if owner != 0
+        && (contexts.len() >= MOST_CONTEXTS.load(Ordering::SeqCst) || own >= MOST_CONTEXTS_ONE.load(Ordering::SeqCst))
+    {
+        return std::ptr::null_mut();
+    }
     let mut context = std::ptr::null_mut();
     // SAFETY: `cookie` is the pixel format given to `init`.
     if unsafe { CGLCreateContext(cookie, ROOT.load(Ordering::SeqCst), &mut context) } != 0 {
         return std::ptr::null_mut();
     }
+    contexts.push((context as usize, owner));
     context
 }
 
 extern "C" fn destroy_gl_context(_: *mut c_void, context: CglObject) {
+    CONTEXTS.lock().unwrap().retain(|&(one, _)| one != context as usize);
     // SAFETY: a context this module created.
     unsafe { CGLDestroyContext(context) };
 }
@@ -540,6 +566,7 @@ impl Virgl {
     pub fn vulkan_context_create(&mut self, id: u32, name: &[u8]) -> bool {
         // SAFETY: a name of the length given.
         let ok = self.vulkan
+            && self.venus.len() < MOST_VULKAN
             && unsafe {
                 (self.f.context_create_with_flags)(id, CAPSET_VENUS, name.len() as u32, name.as_ptr().cast()) == 0
             };
@@ -617,7 +644,9 @@ impl Virgl {
         // starts, and what making the new one raised is pending in the new one, which is current when this returns.
         clear_gl_errors();
         // SAFETY: a name of the length given.
+        WORKING_FOR.store(id, Ordering::SeqCst);
         let made = unsafe { (self.f.context_create)(id, name.len() as u32, name.as_ptr() as *const c_char) == 0 };
+        WORKING_FOR.store(0, Ordering::SeqCst);
         clear_gl_errors();
         // Making a context leaves it current without the library noting that: it goes on believing the one used last
         // is, and that one's next commands would run in the new one. There the first drawing finds nothing to draw
@@ -643,8 +672,10 @@ impl Virgl {
         // One context does not see another's unfinished work: `make_current` has the GPU wait for it.
         // What an earlier call of ours left pending (resource creation, transfers, copies) is not the guest's doing.
         clear_gl_errors();
+        WORKING_FOR.store(context, Ordering::SeqCst);
         unsafe {
             let ok = (self.f.submit_cmd)(commands.as_mut_ptr() as *mut c_void, context as c_int, n) == 0;
+            WORKING_FOR.store(0, Ordering::SeqCst);
             // The guest's context is still current. Mark the end of this drawing instead of waiting for it: only
             // those who need to see it do.
             let sync = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -1042,6 +1073,7 @@ mod tests {
         // What only our own build of the renderer refuses; another may crash.
         if std::env::var_os("NOTVM_VIRGL_LIBRARY").is_some() {
             draws_with_an_attribute_outside_its_buffer(&mut gl);
+            contexts_are_bounded(&mut gl);
         }
 
         // Frames made after others were freed, as when the screen changes size, get the picture too. One of them
@@ -1088,6 +1120,33 @@ mod tests {
         command.extend([300, 0]);
         command.extend(words);
         command
+    }
+
+    /// Every OpenGL context the guest makes is one of the Mac's, which has only so many for all its programs.
+    fn contexts_are_bounded(gl: &mut Virgl) {
+        const CREATE_SUB_CTX: u32 = 29 | 1 << 16;
+        let there = || CONTEXTS.lock().unwrap().len();
+        let before = there();
+        let usual = (MOST_CONTEXTS.swap(before + 5, Ordering::SeqCst), MOST_CONTEXTS_ONE.swap(3, Ordering::SeqCst));
+        // One program: its own, two more, and no fourth.
+        assert!(gl.context_create(30, b"many"));
+        assert!(gl.submit(30, &mut [CREATE_SUB_CTX, 1, CREATE_SUB_CTX, 2]));
+        assert!(!gl.submit(30, &mut [CREATE_SUB_CTX, 3]));
+        assert_eq!(there(), before + 3);
+        // All of them: two more programs, and no third.
+        assert!(gl.context_create(31, b"a") && gl.context_create(32, b"b"));
+        assert!(!gl.context_create(33, b"c"));
+        assert!(!gl.submit(31, &mut [CREATE_SUB_CTX, 1]));
+        assert_eq!(there(), before + 5);
+        // What is given back can be had again, and the others were not disturbed.
+        assert!(gl.submit(32, &mut [0]));
+        gl.context_destroy(30);
+        assert!(gl.context_create(33, b"c"));
+        assert!(gl.submit(33, &mut [CREATE_SUB_CTX, 1]));
+        (31..34).for_each(|id| gl.context_destroy(id));
+        assert_eq!(there(), before);
+        MOST_CONTEXTS.store(usual.0, Ordering::SeqCst);
+        MOST_CONTEXTS_ONE.store(usual.1, Ordering::SeqCst);
     }
 
     /// An attribute without a stride is read by the renderer itself, which crashed when the guest's buffer ended

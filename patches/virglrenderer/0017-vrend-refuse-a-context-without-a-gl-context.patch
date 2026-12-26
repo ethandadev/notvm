@@ -1,0 +1,97 @@
+vrend: refuse a context when there is no GL context for it
+
+Going on without one makes GL calls with no current context, which crashes on
+macOS.  The caller refuses one when the guest has had its share of them, and the
+driver when it has no more.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -8143,6 +8143,15 @@
+    grctx->shader_cfg.has_vs_viewport_index = has_feature(feat_vs_viewport_index);
+ 
+    vrend_renderer_create_sub_ctx(grctx, 0);
++   if (!grctx->sub) {
++      /* nothing was made with it yet, and vrend_destroy_context needs a GL context */
++#ifdef ENABLE_VIDEO
++      vrend_video_destroy_context(grctx->video);
++#endif
++      vrend_ctx_resource_fini_table(grctx->res_hash);
++      FREE(grctx);
++      return NULL;
++   }
+    vrend_renderer_set_sub_ctx(grctx, 0);
+ 
+    int glver = get_glsl_version();
+@@ -13414,26 +13423,34 @@
+    }
+ }
+ 
+-void vrend_renderer_create_sub_ctx(struct vrend_context *ctx, int sub_ctx_id)
++bool vrend_renderer_create_sub_ctx(struct vrend_context *ctx, int sub_ctx_id)
+ {
+    struct virgl_gl_ctx_param ctx_params;
+    GLuint i;
+ 
+    list_for_each_entry(struct vrend_sub_context, sub, &ctx->sub_ctxs, head) {
+       if (sub->sub_ctx_id == sub_ctx_id) {
+-         return;
++         return true;
+       }
+    }
+-
+-   struct vrend_sub_context *sub = CALLOC_STRUCT(vrend_sub_context);
+-   if (!sub)
+-      return;
+ 
+    ctx_params.shared = (ctx->ctx_id == 0 && sub_ctx_id == 0) ? false : true;
+    ctx_params.major_ver = vrend_state.gl_major_ver;
+    ctx_params.minor_ver = vrend_state.gl_minor_ver;
+    ctx_params.compat_ctx = !vrend_state.use_core_profile && !vrend_state.use_gles;
+-   sub->gl_context = vrend_clicbs->create_gl_context(0, &ctx_params);
++   virgl_gl_context gl_context = vrend_clicbs->create_gl_context(0, &ctx_params);
++   if (!gl_context) {
++      virgl_error("Unable to create a GL context\n");
++      return false;
++   }
++
++   struct vrend_sub_context *sub = CALLOC_STRUCT(vrend_sub_context);
++   if (!sub) {
++      vrend_clicbs->destroy_gl_context(gl_context);
++      return false;
++   }
++
++   sub->gl_context = gl_context;
+    sub->parent = ctx;
+    vrend_clicbs->make_current(sub->gl_context);
+ 
+@@ -13480,6 +13497,7 @@
+       ctx->sub0 = sub;
+ 
+    vrend_set_tweak_from_env(&ctx->sub->tweaks);
++   return true;
+ }
+ 
+ unsigned vrend_context_has_debug_flag(const struct vrend_context *ctx, enum virgl_debug_flags flag)
+--- a/src/vrend/vrend_renderer.h
++++ b/src/vrend/vrend_renderer.h
+@@ -579,7 +579,7 @@
+ void vrend_renderer_get_cap_set(uint32_t cap_set, uint32_t *max_ver,
+                                 uint32_t *max_size);
+ 
+-void vrend_renderer_create_sub_ctx(struct vrend_context *ctx, int sub_ctx_id);
++bool vrend_renderer_create_sub_ctx(struct vrend_context *ctx, int sub_ctx_id);
+ void vrend_renderer_destroy_sub_ctx(struct vrend_context *ctx, int sub_ctx_id);
+ void vrend_renderer_set_sub_ctx(struct vrend_context *ctx, int sub_ctx_id);
+ 
+--- a/src/vrend/vrend_decode.c
++++ b/src/vrend/vrend_decode.c
+@@ -1228,8 +1228,7 @@
+ 
+    uint32_t ctx_sub_id = get_buf_entry(buf, 1);
+ 
+-   vrend_renderer_create_sub_ctx(ctx, ctx_sub_id);
+-   return 0;
++   return vrend_renderer_create_sub_ctx(ctx, ctx_sub_id) ? 0 : ENOMEM;
+ }
+ 
+ static int vrend_decode_destroy_sub_ctx(struct vrend_context *ctx, const uint32_t *buf, uint32_t length)
