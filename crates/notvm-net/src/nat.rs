@@ -1358,7 +1358,8 @@ impl Nat {
         r[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
         notvm_core::debug_limited!(5, "net", "DHCP: answered");
         // Before the answer goes, so that no one who has seen it asks and is told of no address.
-        if reply_type == DHCP_ACK {
+        // Only the adapter's own request counts, as only its own messages take the address away again.
+        if reply_type == DHCP_ACK && self.its_own(d) {
             self.take_lease(lan.guest);
         }
         let opt = |r: &mut Vec<u8>, code: u8, val: &[u8]| {
@@ -2136,6 +2137,14 @@ mod tests {
             nat.handle(&gone);
             assert_eq!(address(&nat), None);
         }
+    }
+
+    #[test]
+    fn behind_the_nat_only_the_adapters_own_request_gives_an_address() {
+        let (nat, _rx) = setup();
+        let other = [2, 9, 9, 9, 9, 9];
+        nat.handle(&dhcp_frame(3, other, [0; 4], [0; 4], (68, 67)));
+        assert_eq!(nat.lease(), None);
     }
 
     #[test]
