@@ -33,6 +33,8 @@ print("the guest inside ran, at EL1")
 PY
 }
 
+# A machine that is running already is someone else's: the trap below must not stop it.
+[ "$(lab status)" = "not running" ] || { echo "nested_uefi: the lab machine is running: stop it first" >&2; exit 1; }
 trap 'lab stop >/dev/null 2>&1 || true' EXIT
 lab start --opt --nested
 inside
