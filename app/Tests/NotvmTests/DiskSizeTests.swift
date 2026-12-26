@@ -117,13 +117,16 @@ private func length(_ path: String) throws -> UInt64 {
         #expect(machine.diskBytes == UInt64(size) << 30)
         #expect(try length(machine.disk) == UInt64(size) << 30)
     }
-    // An image that holds more than was picked keeps all it holds.
+    // An image that holds more than was picked keeps all it holds, and is told no size: it may be an old disk of
+    // notvm's own, whose system saw 500 GB and never wrote the end of it.
     let large = try FileHandle(forWritingTo: image)
     try large.truncate(atOffset: 40 << 30)
     try large.close()
     try Data("#!/bin/sh\ntruncate -s 40g \"$4\"\n".utf8).write(to: tool)
     let id = try #require(await keep.library.importDisk(image, gigabytes: 16, model: nil))
-    #expect(keep.library.machines.first { $0.id == id }?.diskBytes == 40 << 30)
+    let kept = try #require(keep.library.machines.first { $0.id == id })
+    #expect(kept.diskBytes == nil && kept.hardwareProfile?.contains("disk_bytes") != true)
+    #expect(try length(kept.disk) == 40 << 30)
 }
 
 @MainActor @Test func aDiskAddedAsItIsHasNoSizeRecorded() throws {

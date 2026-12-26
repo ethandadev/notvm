@@ -477,17 +477,19 @@ final class Library {
             return nil
         }
         guard await tool(["img", "import", image.path, disk.path]) != nil else { return nil }
+        // Told only for an image that fits in what was picked. A larger one may be an old disk of notvm's own, whose
+        // system saw 500 GB: with nothing said it is shown that, or all of the file if that is more.
         do {
             let file = try FileHandle(forWritingTo: disk)
             defer { try? file.close() }
             let asked = UInt64(gigabytes ?? Settings.newDisk) << 30
-            if try file.seekToEnd() < asked { try file.truncate(atOffset: asked) }
+            let held = try file.seekToEnd()
+            if held < asked { try file.truncate(atOffset: asked) }
+            if held <= asked { machine.diskBytes = asked }
         } catch {
             // The disk is whole, only not as large as was asked.
             problem = String(localized: "Could not make the disk bigger: \(error.localizedDescription)")
         }
-        // What the file came to: an image that holds more than was asked for keeps all of it.
-        machine.diskBytes = (try? FileManager.default.attributesOfItem(atPath: disk.path))?[.size] as? UInt64
         machine.disk = disk.path
         // Once the copy is made: another image copied at the same time may have taken the name by now.
         if name == nil { machine.name = unusedName(machine.name) }
