@@ -641,6 +641,10 @@ version = "1.1.0"
 [[package]]
 name = "notvm-xlate"
 version = "1.1.0"
+dependencies = [
+ "libc",
+ "notvm-x86",
+]
 
 [[package]]
 name = "num_enum"
