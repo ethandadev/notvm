@@ -60,22 +60,28 @@ struct MenuBarIcon: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        MenuBarLabel(running: library.running.count)
-            .onAppear { library.showMainWindow = { openWindow(id: "main") } }
+        MenuBarLabel(running: library.running.count, busy: !MenuBarWatch.shared.busy.isEmpty)
+            .onAppear {
+                library.showMainWindow = { openWindow(id: "main") }
+                MenuBarWatch.shared.start(library)
+            }
     }
 }
 
 /// The menu bar icon, with the number of machines that run beside it when any do.
 struct MenuBarLabel: View {
     let running: Int
+    /// Whether any of them is at work, which a dot says.
+    var busy = false
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(nsImage: LaptopMark.image)
+            Image(nsImage: busy ? BusyMark.image : LaptopMark.image)
             if running > 0 { Text(running, format: .number).monospacedDigit() }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(running > 0 ? Text("notvm, \(running) running") : Text("notvm"))
+        .accessibilityLabel(running == 0 ? Text("notvm")
+            : busy ? Text("notvm, \(running) running, busy") : Text("notvm, \(running) running"))
     }
 }
 
