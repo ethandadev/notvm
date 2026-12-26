@@ -66,13 +66,15 @@ Spotlight and Siri by `NotvmShortcuts`.
 The code is in `Intents.swift`. Shortcuts and Spotlight find App Intents by a `Metadata.appintents` folder in the app's
 Resources, which Xcode's build step makes and `swift build` does not. `scripts/build-app.sh` makes it: it builds with the
 compiler writing down constant values of the intents (`-emit-const-values`, for the protocols in
-`scripts/appintents-protocols.json`) and runs Apple's `appintentsmetadataprocessor` over them into
-`Contents/Resources/Metadata.appintents`, before the app is signed. If that fails, a build for your own Mac goes on with a warning, and a release build stops.
+`scripts/appintents-protocols.json`), runs Apple's `appintentsmetadataprocessor` over them into
+`Contents/Resources/Metadata.appintents`, before the app is signed, and checks that every intent of the sources is in
+what was written. If that fails, a build for your own Mac goes on with a warning, and a release build stops.
 
-What was tried: the same commands, run by hand on a scratch release build of this checkout, wrote the metadata with the
-five actions and `MachineEntity`, and the phrases of `NotvmShortcuts`. What was not tried: `build-app.sh` itself was
-not run after this change, and no built app has been opened in Shortcuts or Spotlight, so it is not known that they
-list the actions (Shortcuts may also want the app to have been launched once, and to be in `/Applications`).
+The two build systems of SwiftPM keep the compiler's notes in different places. 1.0.0's script knew only the newer one,
+so with Swift 6.2 and 6.3 (CI's Xcode 26.6) it made an app without the actions. `build-app.sh` was run whole with
+Xcode 26.0.1 (Swift 6.2) and with Xcode 27.2 (Swift 6.4), and both apps had the five actions; so has the released
+1.0.0. What was not tried: no built app has been opened in Shortcuts or Spotlight, so it is not known that they list the
+actions (Shortcuts may also want the app to have been launched once, and to be in `/Applications`).
 
 ## The Dock icon shows the screen
 
@@ -205,3 +207,20 @@ In the app:
 | ⌘? | Documentation |
 
 The full list, including the keys inside a machine's window and in immersive mode, is in Help, Keyboard Shortcuts.
+
+## Tried since 1.0.0
+
+Some of what the 1.0.0 release notes list as not tried, as far as it goes without a screen:
+
+- **A Mac without Homebrew**, imitated: the released app's `notvm` started a Debian 13 machine while `sandbox-exec`
+  refused every read under `/opt/homebrew` and `/usr/local` (with `--no-sandbox`, as one sandbox cannot go inside
+  another). The machine booted and had its TPM, and the TPM's libraries came from the app. No library or helper in the
+  app links to anything outside it and macOS. Not covered: the app itself, 3D, Vulkan and USB, and a real Mac that never
+  had Homebrew.
+- **Disks in other programs' formats**, written by `qemu-img` 10.0.13, not by VMware or VirtualBox: `notvm img import`
+  gave the original's contents byte for byte from VMDK monolithicSparse, streamOptimized, monolithicFlat,
+  twoGbMaxExtentSparse and twoGbMaxExtentFlat (3 GB), and from a monolithicSparse snapshot on its parent. It refused
+  VDI, VHD (growing and fixed) and VHDX, which it does not read, and made no disk of them.
+- **Building without the App Intents flags**: the app builds (Xcode 27.2).
+- **The welcome's film**: the released app's copy decodes to its end without an error (52.5 seconds, 1920×1080). It was
+  not played in the app.
