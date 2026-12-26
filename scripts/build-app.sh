@@ -200,6 +200,21 @@ if [ -f artifacts/notvm-efi.fd ]; then
 else
     shortfall "artifacts/notvm-efi.fd is missing (scripts/build-firmware.sh); the app will not start machines"
 fi
+# Quick Look's preview of an exported machine. swift build makes no app extensions, so it is compiled here: the one
+# file of the extension with the app's reader of exports, entered through Foundation. It goes in before the app is
+# signed, and is signed with its own entitlements either way, as macOS loads no extension that is not sandboxed.
+APPEX=$APP/Contents/PlugIns/NotvmQuickLook.appex
+rm -rf "$APPEX"
+mkdir -p "$APPEX/Contents/MacOS"
+xcrun swiftc -O -swift-version 5 -target arm64-apple-macos26.0 -parse-as-library -application-extension \
+    -module-name NotvmQuickLook -Xlinker -e -Xlinker _NSExtensionMain \
+    -o "$APPEX/Contents/MacOS/NotvmQuickLook" app/QuickLook/PreviewProvider.swift app/Sources/Notvm/MachinePreview.swift
+cp app/QuickLook/Info.plist "$APPEX/Contents/Info.plist"
+# It has the app's version, whatever its own file says.
+for key in CFBundleShortVersionString CFBundleVersion; do
+    plutil -replace "$key" -string "$(plutil -extract "$key" raw app/Info.plist)" "$APPEX/Contents/Info.plist"
+done
+sign app/QuickLook/QuickLook.entitlements app/QuickLook/QuickLook.entitlements "$APPEX"
 sign "" app/App.entitlements "$APP"
 echo "built $APP"
 # notarize <file to send> <what to staple>: Apple's ticket is put on the thing itself, so that a Mac without a network can
