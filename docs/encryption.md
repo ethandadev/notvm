@@ -155,7 +155,7 @@ Read this before relying on it.
 ## Not supported
 
 A `.nenc` disk cannot be a USB drive or the image under a `.ndisk`. In the app, a machine whose installer notvm
-downloads, or that is made from another program's disk, cannot be encrypted as it is made, and the app cannot use an encrypted disk as
-a second disk. `notvm img passwd` or `img grow` changes the disk file, so a machine that is
-suspended on it then refuses to resume. `img convert` to a new `.nenc` makes a new key, and `img import` and
+downloads, or that is made from another program's disk, cannot be encrypted as it is made, and the app cannot use an
+encrypted disk as a second disk. `notvm img passwd` or `img grow` changes the disk file, so a machine that is suspended
+on it then refuses to resume. `img convert` to a new `.nenc` makes a new key, and `img import` and
 `img convert` seal or open the `.nvram` and `.tpm` for the new disk. A suspended state is not carried over.
