@@ -2,6 +2,11 @@
 //!
 //! This is step X0 of docs/x86-emulation-plan.md. The interpreter is the reference a later translator
 //! is compared with, so it is written for clarity. Nothing in notvm uses it yet.
+//!
+//! Interpreted: integer arithmetic, moves, the stack, near jumps and calls, strings and port I/O.
+//! Not yet (`step` says `Stop::Unsupported`): x87, SIMD, far transfers, loading segments outside
+//! real mode, interrupt delivery, system instructions and the BCD adjustments. There is no paging,
+//! and segment limits are not checked.
 
 #![no_std]
 #![forbid(unsafe_code)]
