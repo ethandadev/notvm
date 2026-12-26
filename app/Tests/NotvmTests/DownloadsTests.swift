@@ -775,3 +775,53 @@ private func blake2bInstaller(at folder: URL) -> Installer {
         }
     }
 }
+
+/// An image signed by its makers: offered only with its signature, taken only if that is right, whether it has just
+/// come or was kept.
+@Test(arguments: ["right", "another key", "no signature", "kept and changed"]) @MainActor
+func aSignedImageIsTakenOnlyWithTheRightSignature(how: String) async throws {
+    let signer = try Signer()
+    var files = try distribution()
+    let image = try #require(files["/iso/test-1.10.iso"])
+    if how != "no signature" {
+        files["/iso/test-1.10.iso.asc"] = try (how == "another key" ? Signer() : signer).signature(over: image)
+    }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let library = library(dir)
+    library.downloads.trusts = { _ in true }
+    library.downloads.signedBy = { _ in .image(suffix: ".asc", key: signer.key) }
+    let kept = library.installers.appendingPathComponent("test-1.10.iso")
+    if how == "kept and changed" {
+        // Kept, with a list that agrees with it and not with the signature: what a taken-over server could serve.
+        let other = Data("another image".utf8)
+        try FileManager.default.createDirectory(at: library.installers, withIntermediateDirectories: true)
+        try other.write(to: kept)
+        let hash = SHA256.hash(data: other).map { String(format: "%02x", $0) }.joined()
+        files["/iso/SHA256SUMS"] = Data("\(hash)  test-1.10.iso\n".utf8)
+    }
+    // Where the list agrees with the image, it is the signature alone that says no.
+    let (listener, folder, asked) = try await server(files)
+    defer { listener.cancel() }
+    let wanted = installer(at: folder)
+    library.downloads.find(wanted, into: library)
+    try await settle(library.downloads)
+
+    if how == "no signature" {
+        #expect(library.downloads.states[wanted.id]
+            == .failed(Downloads.Failure.unsignedImage(wanted.shortName).localizedDescription))
+        #expect(!asked.withLock { $0 }.contains { $0.hasSuffix("test-1.10.iso") })
+        return
+    }
+    #expect(library.downloads.download(wanted, into: library))
+    try await settle(library.downloads)
+    if how == "right" {
+        #expect(library.downloads.states[wanted.id] == nil)
+        #expect(try Data(contentsOf: kept) == image)
+    } else {
+        #expect(library.downloads.states[wanted.id]
+            == .failed(Downloads.Failure.badImage(wanted.shortName).localizedDescription))
+        #expect(!FileManager.default.fileExists(atPath: kept.path))
+        #expect(library.machines.isEmpty)
+    }
+}
