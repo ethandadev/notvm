@@ -14,6 +14,9 @@ use std::path::{Component, Path, PathBuf};
 pub(crate) const DEPTH: usize = 128;
 /// The most links followed for one path.
 const LINKS: usize = 32;
+/// The most entries [`Folder::size`] counts.
+const ENTRIES: u64 = 2_000_000;
+
 /// What a file is, as the system says it.
 #[derive(Clone, Copy)]
 pub(crate) struct Stat(libc::stat);
@@ -224,6 +227,31 @@ pub(crate) fn copy(dir: RawFd, name: &CStr, to: RawFd, new: &CStr, depth: usize)
     Ok(())
 }
 
+/// The lengths of the files of `name` in `dir`, added up, a link not followed. Where there is too much to count
+/// (too deep, too many) it is `u64::MAX`, so that a quota is not got round by hiding files from the count.
+pub(crate) fn size(dir: RawFd, name: &CStr) -> u64 {
+    fn add(dir: RawFd, name: &CStr, depth: usize, left: &mut u64) -> Option<u64> {
+        *left = left.checked_sub(1)?;
+        // What is not there, or cannot be looked at, counts for nothing.
+        let Ok(about) = stat_at(dir, name) else { return Some(0) };
+        if about.is_file() {
+            return Some(about.len());
+        }
+        if !about.is_dir() {
+            return Some(0);
+        }
+        if depth >= DEPTH {
+            return None;
+        }
+        let Ok(inside) = open_dir(dir, name) else { return Some(0) };
+        let Ok(children) = names(inside.as_raw_fd(), c".") else { return Some(0) };
+        children
+            .iter()
+            .try_fold(0u64, |sum, child| Some(sum.saturating_add(add(inside.as_raw_fd(), child, depth + 1, left)?)))
+    }
+    add(dir, name, 0, &mut { ENTRIES }).unwrap_or(u64::MAX)
+}
+
 /// The shared folder, held open.
 pub(crate) struct Folder {
     root: OwnedFd,
@@ -238,6 +266,10 @@ impl Folder {
             CString::new(path.as_os_str().as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
         let root = open_dir(libc::AT_FDCWD, &name)?;
         Ok(Folder { root, path })
+    }
+
+    pub(crate) fn fd(&self) -> RawFd {
+        self.root.as_raw_fd()
     }
 
     /// Walk to `path`, relative to the folder. Links on the way are followed as long as they stay inside; a link at
@@ -369,6 +401,19 @@ mod tests {
         let place = folder.walk(Path::new("was/b"), false).unwrap();
         assert!(open_file(place.dir(), place.name()).is_err());
         assert!(create_new(place.dir(), place.name()).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sizes_count_files_and_not_what_links_lead_to() {
+        let dir = folder("size");
+        let share = dir.join("share");
+        symlink(dir.join("secret"), share.join("out")).unwrap();
+        let folder = Folder::open(&share).unwrap();
+        assert_eq!(size(folder.fd(), c"."), 6);
+        let deep = (0..=DEPTH).fold(share.clone(), |path, _| path.join("d"));
+        fs::create_dir_all(deep).unwrap();
+        assert_eq!(size(folder.fd(), c"."), u64::MAX);
         fs::remove_dir_all(dir).unwrap();
     }
 }
