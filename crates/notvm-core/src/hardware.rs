@@ -10,7 +10,9 @@ pub const V0_9: u32 = 1;
 /// What a machine made by this version is shown: the PCI Express capabilities, the NVMe 1.3 identity and Samsung's
 /// NQN, and, for a machine with an identity of its own, the laptop's SMBIOS types, battery, memory and graphics names.
 pub const V1_0: u32 = 2;
+/// The NVMe drive offers Write Zeroes, and says that what is deallocated reads as zeros.
+pub const V1_1: u32 = 3;
 /// The newest revision this version knows.
-pub const CURRENT: u32 = V1_0;
+pub const CURRENT: u32 = V1_1;
 
-const _: () = assert!(V0_9 < V1_0 && V0_9 >= 1 && CURRENT == V1_0);
+const _: () = assert!(V0_9 >= 1 && V0_9 < V1_0 && V1_0 < V1_1 && CURRENT == V1_1);

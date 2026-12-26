@@ -65,7 +65,7 @@ fn a_laptop_profile_sets_the_defaults_that_were_not_asked_for_and_nothing_for_ot
 
 #[test]
 fn the_hardware_a_machine_is_shown_is_the_revision_beside_its_disk() {
-    use notvm_core::hardware::{CURRENT, V0_9};
+    use notvm_core::hardware::{V0_9, V1_0};
     let dir = std::env::temp_dir().join(format!("notvm-revision-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -91,7 +91,7 @@ fn the_hardware_a_machine_is_shown_is_the_revision_beside_its_disk() {
     assert_eq!(nine.profile.gpu_renderer(), None);
     // One made now, and one that was given the line.
     let now = machine("now.img", Some("00000000000000ab\ndefault\nhardware 2\n"), &[]);
-    assert_eq!((now.profile.hardware, now.profile.has_own_hardware()), (CURRENT, true));
+    assert_eq!((now.profile.hardware, now.profile.has_own_hardware()), (V1_0, true));
     assert!(now.profile.gpu_renderer().is_some());
     std::fs::remove_dir_all(dir).unwrap();
 }

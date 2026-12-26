@@ -84,6 +84,12 @@ fn a_machine_made_now_shows_the_new_hardware() {
     check(hardware::V1_0, include_str!("fixtures/hardware_v1_0.txt"));
 }
 
+/// What changed for 1.1 is the NVMe drive's alone (`notvm-devices`): the tables are those of 1.0.
+#[test]
+fn a_machine_with_the_hardware_of_1_1_has_the_tables_of_1_0() {
+    check(hardware::V1_1, include_str!("fixtures/hardware_v1_0.txt"));
+}
+
 #[test]
 fn only_a_machine_with_an_identity_of_its_own_changes_between_the_revisions() {
     let (old, new) = (lines(hardware::V0_9), lines(hardware::V1_0));

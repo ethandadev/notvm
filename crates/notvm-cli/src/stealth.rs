@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn a_machine_has_the_hardware_its_file_says_and_the_old_ones_that_of_v0_9_0() {
-        use notvm_core::hardware::{CURRENT, V0_9};
+        use notvm_core::hardware::{CURRENT, V0_9, V1_0};
         let dir = folder("hardware");
         let disk = |name: &str, text: Option<&str>| {
             let disk = dir.join(name);
@@ -392,7 +392,7 @@ mod tests {
         // Made by 0.8 with --stealth, by 0.9 as a new machine, and by this one.
         assert_eq!(hardware(&disk("a.img", Some("00000000000000ab\n")), true), Some(V0_9));
         assert_eq!(hardware(&disk("b.img", Some("00000000000000ab\ndefault\n")), false), Some(V0_9));
-        assert_eq!(hardware(&disk("c.img", Some("00000000000000ab\ndefault\nhardware 2\n")), false), Some(CURRENT));
+        assert_eq!(hardware(&disk("c.img", Some("00000000000000ab\ndefault\nhardware 2\n")), false), Some(V1_0));
         // A machine the file of which only says --stealth is not shown it without, whatever the revision.
         assert_eq!(hardware(&disk("d.img", Some("00000000000000ab\nhardware 2\n")), false), None);
         // A new disk gets the newest, and so does a machine with nothing kept.
