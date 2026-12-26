@@ -43,6 +43,10 @@ fn confined(root: &Path) {
     refused(fs::write(at("given"), "changed"));
     fs::write(at("given-to-write"), "changed").unwrap();
     fs::write(at("made"), "made").unwrap();
+    // A screenshot of a screen that has not changed is only dated anew.
+    let dated = |name: &str| fs::File::options().write(true).open(at(name))?.set_modified(std::time::UNIX_EPOCH);
+    dated("made").unwrap();
+    refused(dated("given"));
     fs::write(at("share/new"), "made").unwrap();
     assert_eq!(fs::read(at("share-ro/file")).unwrap(), b"read only");
     refused(fs::write(at("share-ro/file"), "changed"));
@@ -70,6 +74,7 @@ fn confined(root: &Path) {
     let grant = Extension::consume(&token).unwrap();
     assert_eq!(fs::read(at("later")).unwrap(), b"later");
     fs::write(at("later"), "changed later").unwrap();
+    dated("later").unwrap();
     refused(fs::read(at("secret")));
     drop(grant);
     refused(fs::read(at("later")));
