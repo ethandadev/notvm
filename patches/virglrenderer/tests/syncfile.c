@@ -1,5 +1,5 @@
 // Sync files of semaphores in a guest with Vulkan (Venus). A program may ask for one once the signal is submitted; one
-// that asks before must lose only its own device, not stop the 3D of every other program.
+// that asks before, or after its device was lost, must lose only its own device, not stop the 3D of every other program.
 //
 //   cc -O1 -o syncfile syncfile.c -lvulkan
 //   ./syncfile
@@ -39,7 +39,10 @@ static void open_device(void)
    float one = 1;
    VkDeviceQueueCreateInfo q = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &one};
    const char *extension = "VK_KHR_external_semaphore_fd";
-   VkPhysicalDeviceVulkan13Features f = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .synchronization2 = 1};
+   VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+                                           .timelineSemaphore = 1};
+   VkPhysicalDeviceVulkan13Features f = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, &f12,
+                                         .synchronization2 = 1};
    VkDeviceCreateInfo di = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f, .queueCreateInfoCount = 1, .pQueueCreateInfos = &q,
                             .enabledExtensionCount = 1, .ppEnabledExtensionNames = &extension};
    TRY(vkCreateDevice(gpu, &di, 0, &device));
@@ -116,6 +119,30 @@ static int too_early(void)
    return 0;
 }
 
+// A timeline signal of a value that is not greater than its own loses the Mac's device. The driver then refuses the
+// next submit, so that signal never comes. The submits are made to wait for their results: without that, the renderer
+// ends the program at the first refused one, and it never gets as far as asking.
+static int after_loss(void)
+{
+   setenv("VN_PERF", "no_async_queue_submit", 1);
+   open_device();
+   VkSemaphoreTypeCreateInfo type = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
+                                     .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
+   VkSemaphoreCreateInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &type};
+   VkSemaphore timeline, b = semaphore();
+   TRY(vkCreateSemaphore(device, &si, 0, &timeline));
+   uint64_t value = 0;
+   VkTimelineSemaphoreSubmitInfo values = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+                                           .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = &value};
+   VkSubmitInfo bad = {VK_STRUCTURE_TYPE_SUBMIT_INFO, &values, .signalSemaphoreCount = 1,
+                       .pSignalSemaphores = &timeline};
+   vkQueueSubmit(queue, 1, &bad, 0);
+   VkSubmitInfo next = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .signalSemaphoreCount = 1, .pSignalSemaphores = &b};
+   vkQueueSubmit(queue, 1, &next, 0);
+   close(sync_file(b));
+   return 0;
+}
+
 // the child's exit code, or -1 if it had to be killed after 20 seconds or ended by a signal
 static int run(int (*test)(void))
 {
@@ -137,5 +164,8 @@ int main(void)
    run(too_early); // however it ends
    int after = run(proper) != 0;
    printf("another program after one that asked too early: %s\n", after ? "WRONG" : "right");
-   return wrong + after;
+   run(after_loss); // however it ends
+   int lost = run(proper) != 0;
+   printf("another program after one that asked after its device was lost: %s\n", lost ? "WRONG" : "right");
+   return wrong + after + lost;
 }

@@ -115,7 +115,7 @@ So Zink is the way for programs that need OpenGL 4.3, but for everything that ru
 - **Cool Retro Term lost letters** (`0026`), and before `0022` kept old ones for ever. Qt copies its cache of letters to
   a larger picture, and the guest drew from the new one before the copy was in it.
 - **One program could stop the 3D of all** (`0024`): on Vulkan, by asking for the sync file of a semaphore nobody
-  signals. Now only that program loses its device.
+  signals, or after its own device was lost. Now only that program loses its device.
 
 ### Not notvm's
 
