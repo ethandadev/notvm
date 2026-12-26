@@ -67,3 +67,9 @@ private let machines = [
     #expect(items[0].image?.isTemplate == false)
     #expect(items[1].image == nil)
 }
+
+@MainActor @Test func theDockMenuSaysSuspendingWhileAMachineIsSaved() {
+    let entries = DockMenu.entries([machines[1]], state: { _ in .paused }, busy: { _ in true }, suspending: { _ in true })
+    let menu = DockMenu.menu(for: entries, target: DockMenuTarget())
+    #expect(menu.items.first?.submenu?.items.first?.title == "Suspending…")
+}
