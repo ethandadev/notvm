@@ -440,7 +440,8 @@ mod tests {
         let before = fs::read(&path).unwrap();
         store_flash(&file, &key(1), &vec![4; size], 4).unwrap();
         let after = fs::read(&path).unwrap();
-        let at = 4 % 2 * slot_length(size) as usize;
+        // The fourth write, an even one, goes over the first slot.
+        let at = 0;
         for cut in 0..sealed_length(8 + size) {
             let mut torn = before.clone();
             torn.resize(torn.len().max(at + cut), 0);
