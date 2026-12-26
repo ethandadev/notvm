@@ -19,6 +19,23 @@
 
 set -eu
 
+# Setting up and removing go on to their end when the connection to the guest is lost (a closed window, a stopped ssh):
+# apt cut off halfway leaves packages half installed. The work runs on its own, writing to a file that is followed here.
+case ${1:-} in
+  apply | remove)
+    if [ -z "${X86_SETUP_WORKER:-}" ]; then
+      log=$(mktemp)
+      X86_SETUP_WORKER=1 nohup sh "$0" "$@" >"$log" 2>&1 </dev/null &
+      worker=$!
+      tail -n +1 -f --pid="$worker" "$log"
+      status=0
+      wait "$worker" || status=$?
+      rm -f "$log"
+      exit "$status"
+    fi
+    ;;
+esac
+
 MODE=${1:-plan}
 ENGINE=${2:-box64}
 ROOTFS=${3:-}
