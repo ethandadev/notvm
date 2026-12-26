@@ -17,7 +17,7 @@ use std::io::{self, Error, ErrorKind};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 
 pub const EXTENSION: &str = "ndisk";
 const MAGIC: &[u8; 8] = b"NOTVMDSK";
@@ -179,24 +179,34 @@ pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
     write_part_of_a_block(file, buf, off)
 }
 
-/// Writes that begin or end inside a host block, one at a time: a failed one punches blocks it does not fill, which
-/// another such write must not be in.
-static PART_WRITES: Mutex<()> = Mutex::new(());
+/// Held by writes that begin or end inside a host block. One into a hole has it alone: if it fails it punches blocks
+/// it does not fill, which no other such write must be in. The others, which punch nothing, share it.
+static PART_WRITES: RwLock<()> = RwLock::new(());
 
 /// A write that fills only part of its first or last block. On APFS with the disk full, such a write into a hole can
 /// fail and leave bytes nobody wrote in the rest of the block: the block is made a hole again, so that it reads as the
 /// zeros it did.
 fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
-    let _one = PART_WRITES.lock().unwrap_or_else(|e| e.into_inner());
     let end = off.saturating_add(buf.len() as u64);
     let block = |at: u64| at / HOST_PAGE * HOST_PAGE;
     let was_hole = |part: bool, at: u64| (part && is_hole(file, at, HOST_PAGE)).then_some(at);
-    let first = was_hole(!off.is_multiple_of(HOST_PAGE) || end < off + HOST_PAGE, block(off));
-    let last = block(end.saturating_sub(1));
-    let last = was_hole(!end.is_multiple_of(HOST_PAGE) && last != block(off), last);
+    let holes = || {
+        let first = was_hole(!off.is_multiple_of(HOST_PAGE) || end < off + HOST_PAGE, block(off));
+        let last = block(end.saturating_sub(1));
+        [first, was_hole(!end.is_multiple_of(HOST_PAGE) && last != block(off), last)]
+    };
+    {
+        let _shared = PART_WRITES.read().unwrap_or_else(|e| e.into_inner());
+        if holes() == [None, None] {
+            return file.write_all_at(buf, off);
+        }
+    }
+    let _alone = PART_WRITES.write().unwrap_or_else(|e| e.into_inner());
+    // Looked at again: another may have filled them meanwhile, and then they are not to be punched.
+    let found = holes();
     let written = file.write_all_at(buf, off);
     if written.is_err() {
-        for at in [first, last].into_iter().flatten() {
+        for at in found.into_iter().flatten() {
             punch(file, at, HOST_PAGE);
         }
     }
