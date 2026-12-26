@@ -116,7 +116,11 @@ struct ChecklistSection: View {
                     HStack {
                         Text("\(list.done) of \(list.count) done").foregroundStyle(.secondary)
                         Spacer()
-                        Button("Hide Checklist") { hidden = true }
+                        Button {
+                            hidden = true
+                        } label: {
+                            Text("Hide Checklist").frame(minHeight: 20).contentShape(.rect)
+                        }
                             .buttonStyle(.link)
                             .help("Hides it for this machine. It also goes by itself once every step is done.")
                     }

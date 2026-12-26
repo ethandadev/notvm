@@ -228,3 +228,34 @@ private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
     keep.library.preview(machine.id)
     #expect(try await !sort())
 }
+
+/// A button that is only a symbol is at least 20 points each way, or it is hard to hit.
+@MainActor
+@Test func theMachinePagesSmallButtonsCanBeHit() async throws {
+    let keep = try Keep("targets")
+    var machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img", in: keep.disks).path)
+    machine.tags = ["work"]
+    machine.developer = Machine.Developer(forward: "2222:22")
+    try keep.add(machine)
+    keep.library.stillLife = true
+    let suite = "notvm.tests.targets.\(UUID().uuidString)"
+    let store = try #require(UserDefaults(suiteName: suite))
+    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    var small: [String] = []
+    var met: Set<String> = []
+    let names = ["Copy the disk’s path", "Show the disk in Finder", "Remove the tag work",
+                 "Remove the forwarding of port 2222", "No color", "Hide Checklist"]
+    for tab in MachineTab.allCases {
+        store.set(tab.rawValue, forKey: "machineTab")
+        let view = MachineView(machine: machine).environment(keep.library).defaultAppStorage(store)
+        let window = try await window(of: view, width: 700, height: 2400)
+        defer { window.contentView = NSView() }
+        for element in Element(object: try #require(window.contentView)).all where element.role == "AXButton" || element.role == "AXLink" {
+            guard let name = names.first(where: { element.words == $0 }) else { continue }
+            met.insert(name)
+            if element.frame.width < 20 || element.frame.height < 20 { small.append("\(name) \(element.frame.size)") }
+        }
+    }
+    #expect(small == [])
+    #expect(met == Set(names))
+}
