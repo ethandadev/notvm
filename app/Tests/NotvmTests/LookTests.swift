@@ -102,7 +102,7 @@ private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
                                   width: 700, height: 232, dark: true)
     defer { window.contentView = NSView() }
     let found = Element(object: try #require(window.contentView)).all
-    let stopped = try #require(found.first { $0.words == "Stopped" })
+    let stopped = try #require(found.first { $0.words == "Off" })
     #expect(try contrast(in: stopped.frame, of: window) >= 4.5)
 }
 

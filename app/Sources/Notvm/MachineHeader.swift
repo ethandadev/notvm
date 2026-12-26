@@ -153,7 +153,7 @@ struct MachineHeader: View {
                 Image(systemName: suspended ? "moon.zzz.fill" : "power")
                     .foregroundStyle(suspended ? Color.indigo : Color.secondary)
                     .accessibilityHidden(true)
-                Text(suspended ? "Suspended. Resume carries on where it was." : "Stopped")
+                Text(suspended ? "Suspended. Resume carries on where it was." : "Off")
             }
         }
         .font(.callout)
