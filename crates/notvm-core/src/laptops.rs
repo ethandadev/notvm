@@ -87,10 +87,9 @@ pub const QUALCOMM: u16 = 0x17cb;
 pub const PCI_HOST_BRIDGE: u16 = 0x0111;
 pub const PCI_XHCI: u16 = 0x0115;
 
-/// The OEM drive these laptops are given: Samsung's PM9B1, which a Surface Laptop 7 is sold with. The name, and the
-/// bytes of a 512 GB drive.
+/// The OEM drive these laptops are given: Samsung's PM9B1, which a Surface Laptop 7 is sold with. This is the name
+/// of its 512 GB model. The disk keeps the size the machine has.
 const DRIVE_512: &str = "SAMSUNG MZVL4512HBLU-00B07";
-const DRIVE_512_BYTES: u64 = 512_110_190_592;
 
 pub static ALL: [Laptop; 3] = [
     Laptop {
@@ -272,7 +271,6 @@ impl HardwareProfile {
         if self.is_arm_hardware() {
             let mut draw = crate::smbios::Draw(self.seed.unwrap_or(0) ^ 0x0064_7269_7665);
             self.disk_serial = format!("S65DNE0R{}", draw.of(b"0123456789", 6));
-            self.disk_bytes = DRIVE_512_BYTES;
             self.use_oem_drive();
         }
     }
@@ -568,12 +566,17 @@ mod tests {
             }
             let p = made(l, V1_2, "");
             assert!(p.is_arm_hardware(), "{}", l.id);
-            assert_eq!((p.disk_model.as_str(), p.disk_bytes), (DRIVE_512, DRIVE_512_BYTES));
+            // The drive's size stays what the machine had: a disk that shrinks destroys what is on it.
+            assert_eq!((p.disk_model.as_str(), p.disk_bytes), (DRIVE_512, usual.disk_bytes));
             assert!(p.disk_serial.starts_with("S65DNE0R") && p.disk_serial.len() == 14, "{}", p.disk_serial);
             // The app's line for a drive of another size, and a name somebody chose.
             let app = made(l, V1_2, "disk_model = \"Samsung SSD 970 EVO Plus 1TB\"\ndisk_bytes = 1000204886016");
             assert_eq!((app.disk_model.as_str(), app.disk_bytes), ("SAMSUNG MZVL41T0HBLB-00B07", 1_000_204_886_016));
             assert_eq!(made(l, V1_2, "disk_model = \"Mine\"").disk_model, "Mine");
+            // A second file with only the preset, after the app's size.
+            let mut second = app;
+            second.apply_overrides(&format!("preset = \"{}\"", l.id)).unwrap();
+            assert_eq!(second.disk_bytes, 1_000_204_886_016);
         }
         // No identity of its own, no laptop, or neither: nothing new.
         let mut p = HardwareProfile::default();

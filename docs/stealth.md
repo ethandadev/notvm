@@ -401,7 +401,7 @@ A machine of a laptop profile with [hardware revision](#the-hardware-revision) 4
 
 | Device | What it is | Source |
 |---|---|---|
-| Drive | Samsung PM9B1: `SAMSUNG MZVL4512HBLU-00B07`, 144d:a80b, Samsung's subsystem NQN; 256 GB and 1 TB models for disks of those sizes | cited: [Notebookcheck](https://www.notebookcheck.net/Microsoft-Surface-Laptop-7-13-8-Copilot-review-Thanks-to-Snapdragon-X-Elite-finally-a-serious-MacBook-Air-competitor.857051.0.html) found a 512 GB PM9B1 in a Surface Laptop 7. For the other two laptops unsupported. The serial number's shape and the 256 GB and 1 TB model strings are unsupported; the firmware revision is still the 970 EVO Plus's |
+| Drive | Samsung PM9B1: `SAMSUNG MZVL4512HBLU-00B07`, 144d:a80b, Samsung's subsystem NQN; 256 GB and 1 TB models for disks of those sizes; the disk keeps the size the machine has | cited: [Notebookcheck](https://www.notebookcheck.net/Microsoft-Surface-Laptop-7-13-8-Copilot-review-Thanks-to-Snapdragon-X-Elite-finally-a-serious-MacBook-Air-competitor.857051.0.html) found a 512 GB PM9B1 in a Surface Laptop 7. For the other two laptops unsupported. The serial number's shape and the 256 GB and 1 TB model strings are unsupported; the firmware revision is still the 970 EVO Plus's |
 | Host bridge | 17cb:0111 | cited: `pci.ids` names it the SC8380XP (Snapdragon X) PCIe root complex |
 | USB controller | 17cb:0115 | unsupported: the laptop's USB is part of the chip and not on PCI. The ID is one `pci.ids` gives to nothing; drivers take the controller by its class |
 | Sound controller | 8086:51ca, Intel's | Linux's `snd_hda_intel` takes HD Audio by class from Intel, AMD, ATI and NVIDIA only (`modinfo`), so a Qualcomm ID would mean no sound |

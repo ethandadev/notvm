@@ -65,6 +65,9 @@ Every row's evidence, per profile, is in [scorecard/](scorecard/): `default.md`,
 those files is the one the binary was built from. The table this one replaces was from 0.8.0, with 30 checks
 and 4 processors in every machine; it is in the history of this file.
 
+The three laptop runs were made while their preset still set a 512.1 GB drive (476 GiB in their disk line). The drive now
+keeps the size the machine has, so the same machine reads 465 GiB.
+
 ## What each FAIL means
 
 **Every profile**
