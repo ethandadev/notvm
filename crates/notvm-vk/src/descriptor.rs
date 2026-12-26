@@ -1,15 +1,18 @@
 //! Descriptor pools and sets. A pool is one slice of memory, and a set is a range of it that holds
 //! what [`notvm_msl::layout`] says: 16 bytes for each descriptor.
 //!
-//! A set keeps its pool's memory alive, so that no address of a set ever leads to memory of
-//! somebody else, even when the guest destroys the pool too early.
+//! No descriptor leads to memory of somebody else, whatever the guest does:
 //!
+//! - A set keeps its pool's memory, and the memory behind each buffer descriptor that was written,
+//!   until the descriptor is written again or the set is gone. A list keeps what the sets it binds
+//!   held then ([`Contents`]).
 //! - A list was checked against what its sets held: dynamic offsets against the size of the buffer.
 //!   So it is not submitted once one of them was written or freed ([`Contents::unchanged`]).
 //! - A set that a submit uses is neither written nor freed until the GPU is done.
 //!
 //! Images and samplers in descriptors are a later milestone: they are refused here.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -65,6 +68,7 @@ impl<G: Gpu> Pool<G> {
         self.sets_left = sets_left;
         let held = Held {
             slack: vec![0; layout.dynamic_count() as usize].into(),
+            buffers: (0..size / u64::from(DESCRIPTOR_SIZE)).map(|_| None).collect(),
             contents: None,
         };
         Ok(Set {
@@ -142,6 +146,8 @@ pub(crate) struct Held<G: Gpu> {
     /// For each dynamic descriptor, the largest dynamic offset that keeps its range inside its
     /// buffer. 0 while it names nothing.
     slack: Box<[u64]>,
+    /// For each descriptor, the memory it names.
+    buffers: Box<[Option<Arc<Slice<G>>>]>,
     /// Made when a list first asks after a write.
     contents: Option<Arc<Contents<G>>>,
 }
@@ -157,8 +163,8 @@ impl<G: Gpu> Held<G> {
 pub(crate) struct Contents<G: Gpu> {
     stamp: Arc<Stamp>,
     changes: u64,
-    /// The pool's memory. Only kept alive.
-    _memory: Arc<Slice<G>>,
+    /// The pool's memory and the buffers', each once. Only kept alive.
+    _memory: Vec<Arc<Slice<G>>>,
 }
 
 impl<G: Gpu> Contents<G> {
@@ -192,9 +198,13 @@ impl<G: Gpu> Set<G> {
 
     /// What a list keeps of it, with `held` its own.
     pub(crate) fn contents(&self, held: &mut Held<G>) -> Arc<Contents<G>> {
-        let contents = held.contents.get_or_insert_with(|| {
+        let Held { buffers, contents, .. } = held;
+        let contents = contents.get_or_insert_with(|| {
+            let mut seen = HashSet::new();
+            let memory = std::iter::once(&self.memory).chain(buffers.iter().flatten());
+            let memory = memory.filter(|slice| seen.insert(Arc::as_ptr(slice))).cloned().collect();
             let changes = self.stamp.changes.load(Ordering::Relaxed);
-            Arc::new(Contents { stamp: self.stamp.clone(), changes, _memory: self.memory.clone() })
+            Arc::new(Contents { stamp: self.stamp.clone(), changes, _memory: memory })
         });
         contents.clone()
     }
@@ -204,6 +214,7 @@ struct Checked<'a, G: Gpu> {
     set: &'a Set<G>,
     at: u32,
     bytes: [u8; DESCRIPTOR_SIZE as usize],
+    buffer: Arc<Slice<G>>,
     /// The index of a dynamic descriptor and its new slack.
     dynamic: Option<(u32, u64)>,
 }
@@ -219,9 +230,12 @@ pub(crate) fn write<G: Gpu>(objects: &Objects<G>, writes: &[Write<'_, G>], compl
     if checked.iter().any(|write| write.set.stamp.in_use(completed)) {
         return Err(Error::Invalid("write of a set in use"));
     }
-    for Checked { set, at, bytes, dynamic } in checked {
+    for Checked { set, at, bytes, buffer, dynamic } in checked {
         let mut held = set.held();
         set.memory.write(set.offset + u64::from(at), &bytes)?;
+        if let Some(place) = held.buffers.get_mut((at / DESCRIPTOR_SIZE) as usize) {
+            *place = Some(buffer);
+        }
         if let Some((index, slack)) = dynamic {
             if let Some(place) = held.slack.get_mut(index as usize) {
                 *place = slack;
@@ -277,6 +291,7 @@ fn check<'a, G: Gpu>(objects: &'a Objects<G>, write: &Write<'_, G>, out: &mut Ve
             return Err(Error::Invalid("descriptor offset"));
         }
         let (address, size) = buffer.address(range)?;
+        let (memory, _) = buffer.memory.as_ref().ok_or(Error::Invalid("buffer without memory"))?;
         if size == 0 {
             return Err(Error::Invalid("descriptor of no bytes"));
         }
@@ -286,7 +301,7 @@ fn check<'a, G: Gpu>(objects: &'a Objects<G>, write: &Write<'_, G>, out: &mut Ve
         let place = (before + element) * DESCRIPTOR_SIZE;
         let slack = buffer.size - range.offset - size;
         let dynamic = binding.kind.is_dynamic().then_some((dynamic_before + element, slack));
-        out.push(Checked { set, at: place, bytes, dynamic });
+        out.push(Checked { set, at: place, bytes, buffer: memory.clone(), dynamic });
         element += 1;
     }
     Ok(())
