@@ -81,6 +81,7 @@ pub fn step(cpu: &mut Cpu, mem: &mut dyn Memory, ports: &mut dyn Ports) -> Resul
         }
         other => {
             s.cpu.rip = s.next;
+            s.cpu.sys.tsc = s.cpu.sys.tsc.wrapping_add(1);
             // RF lasts one instruction, the one IRET returned to.
             if s.insn.op != Op::Iret {
                 s.cpu.flags &= !flags::RF;

@@ -4,14 +4,38 @@
 use super::event::Source;
 use super::far::Link;
 use super::{Done, Step, Stop};
-use crate::cpuid::cpuid;
+use crate::cpuid::{cpuid, PHYSICAL_BITS};
 use crate::flags::{self, mask};
 use crate::insn::{Op, Operand};
-use crate::state::{Access, Fault, Mode, Segment, CS, RAX, RCX, RDX, RSP, SS};
+use crate::mmu::Invalidate;
+use crate::state::{Access, Fault, Mode, Segment, CS, FS, GS, RAX, RCX, RDX, RSP, SS};
 use crate::sys::{attr, canonical};
 
+const CR0_PE: u64 = 1;
+const CR0_TS: u64 = 1 << 3;
+const CR0_ET: u64 = 1 << 4;
+const CR0_NW: u64 = 1 << 29;
+const CR0_CD: u64 = 1 << 30;
+const CR0_PG: u64 = 1 << 31;
+/// PE, MP, EM, TS, ET, NE, WP, AM, NW, CD and PG. The rest of the low half reads as zero.
+const CR0_BITS: u64 = 0x3f | 1 << 16 | 1 << 18 | CR0_NW | CR0_CD | CR0_PG;
+
+const CR4_TSD: u64 = 1 << 2;
+const CR4_DE: u64 = 1 << 3;
+const CR4_PSE: u64 = 1 << 4;
+const CR4_PAE: u64 = 1 << 5;
+const CR4_PGE: u64 = 1 << 7;
+const CR4_PCE: u64 = 1 << 8;
+const CR4_PCIDE: u64 = 1 << 17;
+const CR4_SMEP: u64 = 1 << 20;
+const CR4_SMAP: u64 = 1 << 21;
+/// What CPUID offers: TSD to OSXMMEXCPT, PCIDE, SMEP and SMAP.
+const CR4_BITS: u64 = 0x7fc | CR4_PCIDE | CR4_SMEP | CR4_SMAP;
+
 const SCE: u64 = 1;
+const LME: u64 = 1 << 8;
 const LMA: u64 = 1 << 10;
+const NXE: u64 = 1 << 11;
 
 /// A flat segment as SYSCALL and SYSENTER make them up, without reading a descriptor.
 fn flat(selector: u16, code: bool, long: bool) -> Segment {
@@ -34,6 +58,12 @@ impl Step<'_> {
             Sysret => Self::sysret,
             Sysenter => Self::sysenter,
             Sysexit => Self::sysexit,
+            MovCr => Self::control_register,
+            MovDr => Self::debug_register,
+            Rdmsr => Self::read_msr,
+            Wrmsr => Self::write_msr,
+            Rdtsc | Rdtscp => Self::time_stamp,
+            Rdpmc => Self::performance_counter,
             Cpuid => Self::identify,
             _ => return None,
         };
@@ -186,6 +216,232 @@ impl Step<'_> {
         self.cpu.gpr[RSP] = sp;
         self.next = to;
         Ok(())
+    }
+
+    fn control_register(&mut self) -> Done {
+        let writes = matches!(self.insn.operands[0], Operand::Imm(_));
+        let (which, register) = match self.insn.operands {
+            [Operand::Imm(n), Operand::Reg { n: r, .. }, _] | [Operand::Reg { n: r, .. }, Operand::Imm(n), _] => (n, r),
+            _ => return Err(Fault::Ud.into()),
+        };
+        if !matches!(which, 0 | 2 | 3 | 4 | 8) {
+            return Err(Fault::Ud.into());
+        }
+        self.privileged()?;
+        if !writes {
+            let v = match which {
+                0 => self.cpu.cr0,
+                2 => self.cpu.cr2,
+                3 => self.cpu.cr3,
+                4 => self.cpu.cr4,
+                _ => self.cpu.sys.cr8,
+            };
+            self.set_reg(register.into(), self.insn.opsize, v);
+            return Ok(());
+        }
+        let v = self.reg(register.into(), self.insn.opsize);
+        match which {
+            0 => self.write_cr0(v)?,
+            2 => self.cpu.cr2 = v,
+            3 => self.write_cr3(v)?,
+            4 => self.write_cr4(v)?,
+            _ if v > 15 => return Err(Fault::Gp(0).into()),
+            _ => self.cpu.sys.cr8 = v,
+        }
+        Ok(())
+    }
+
+    /// Setting PG with LME set turns long mode on; clearing it turns it off.
+    fn write_cr0(&mut self, v: u64) -> Done {
+        let gp = Err(Fault::Gp(0).into());
+        let old = self.cpu.cr0;
+        let paging = v & CR0_PG != 0;
+        if v >> 32 != 0 || paging && v & CR0_PE == 0 || v & CR0_NW != 0 && v & CR0_CD == 0 {
+            return gp;
+        }
+        if paging && old & CR0_PG == 0 && self.cpu.efer & LME != 0 {
+            if self.cpu.cr4 & CR4_PAE == 0 || self.cpu.seg[CS].long {
+                return gp;
+            }
+            self.cpu.efer |= LMA;
+        }
+        if !paging && old & CR0_PG != 0 {
+            if self.mode == Mode::Long64 || self.cpu.cr4 & CR4_PCIDE != 0 {
+                return gp;
+            }
+            self.cpu.efer &= !LMA;
+        }
+        if v & CR0_PE != 0 && old & CR0_PE == 0 {
+            self.cpu.seg[CS].attr |= attr::FROM_REAL;
+        }
+        self.cpu.cr0 = v & CR0_BITS | CR0_ET;
+        self.mem.invalidate(Invalidate::All);
+        Ok(())
+    }
+
+    fn write_cr3(&mut self, v: u64) -> Done {
+        let pcid = self.cpu.cr4 & CR4_PCIDE != 0;
+        // Bit 63 asks to keep the new address space's translations, and is not stored.
+        let keep = pcid && v >> 63 != 0;
+        let v = if pcid { v & !(1 << 63) } else { v };
+        if self.cpu.efer & LMA != 0 && v >> PHYSICAL_BITS != 0 {
+            return Err(Fault::Gp(0).into());
+        }
+        self.cpu.cr3 = v;
+        if !keep {
+            self.mem.invalidate(Invalidate::AllButGlobal);
+        }
+        Ok(())
+    }
+
+    fn write_cr4(&mut self, v: u64) -> Done {
+        let gp = Err(Fault::Gp(0).into());
+        let old = self.cpu.cr4;
+        let long = self.cpu.efer & LMA != 0;
+        if v & !CR4_BITS != 0 || long && v & CR4_PAE == 0 {
+            return gp;
+        }
+        if v & CR4_PCIDE != 0 && old & CR4_PCIDE == 0 && (!long || self.cpu.cr3 & 0xfff != 0) {
+            return gp;
+        }
+        self.cpu.cr4 = v;
+        if (old ^ v) & (CR4_PSE | CR4_PAE | CR4_PGE | CR4_PCIDE | CR4_SMEP | CR4_SMAP) != 0 {
+            self.mem.invalidate(Invalidate::All);
+        }
+        Ok(())
+    }
+
+    fn debug_register(&mut self) -> Done {
+        let writes = matches!(self.insn.operands[0], Operand::Imm(_));
+        let (mut which, register) = match self.insn.operands {
+            [Operand::Imm(n), Operand::Reg { n: r, .. }, _] | [Operand::Reg { n: r, .. }, Operand::Imm(n), _] => {
+                (n as usize, r)
+            }
+            _ => return Err(Fault::Ud.into()),
+        };
+        // DR4 and DR5 are DR6 and DR7 unless CR4.DE says they are nothing.
+        if which > 7 || matches!(which, 4 | 5) && self.cpu.cr4 & CR4_DE != 0 {
+            return Err(Fault::Ud.into());
+        }
+        self.privileged()?;
+        if matches!(which, 4 | 5) {
+            which += 2;
+        }
+        if writes {
+            let v = self.reg(register.into(), self.insn.opsize);
+            if which >= 6 && v >> 32 != 0 {
+                return Err(Fault::Gp(0).into());
+            }
+            self.cpu.sys.dr[which] = v;
+        } else {
+            self.set_reg(register.into(), self.insn.opsize, self.cpu.sys.dr[which]);
+        }
+        Ok(())
+    }
+
+    /// EDX:EAX.
+    fn pair(&self) -> u64 {
+        self.reg(RDX, 4) << 32 | self.reg(RAX, 4)
+    }
+
+    fn set_pair(&mut self, v: u64) {
+        self.set_reg(RAX, 4, v);
+        self.set_reg(RDX, 4, v >> 32);
+    }
+
+    fn read_msr(&mut self) -> Done {
+        self.privileged()?;
+        let cpu = &*self.cpu;
+        let v = match self.reg(RCX, 4) as u32 {
+            0x10 => cpu.sys.tsc,
+            0x1b if cpu.sys.apic_base != 0 => cpu.sys.apic_base,
+            // The platform, the microcode's revision, machine checks and MTRRs: none of each.
+            0x17 | 0x8b | 0xfe | 0x179 | 0x17a => 0,
+            0x174 => cpu.sys.sysenter_cs,
+            0x175 => cpu.sys.sysenter_esp,
+            0x176 => cpu.sys.sysenter_eip,
+            0x1a0 => cpu.sys.misc_enable,
+            0x277 => cpu.sys.pat,
+            0x2ff => cpu.sys.mtrr_def_type,
+            0xc000_0080 => cpu.efer,
+            0xc000_0081 => cpu.sys.star,
+            0xc000_0082 => cpu.sys.lstar,
+            0xc000_0083 => cpu.sys.cstar,
+            0xc000_0084 => cpu.sys.fmask,
+            0xc000_0100 => cpu.seg[FS].base,
+            0xc000_0101 => cpu.seg[GS].base,
+            0xc000_0102 => cpu.sys.kernel_gs_base,
+            0xc000_0103 => cpu.sys.tsc_aux,
+            _ => return Err(Fault::Gp(0).into()),
+        };
+        self.set_pair(v);
+        Ok(())
+    }
+
+    fn write_msr(&mut self) -> Done {
+        self.privileged()?;
+        let gp = Fault::Gp(0);
+        let v = self.pair();
+        let address = || if canonical(v) { Ok(v) } else { Err(gp) };
+        let paging = self.cpu.cr0 & CR0_PG != 0;
+        let cpu = &mut *self.cpu;
+        match cpu.gpr[RCX] as u32 {
+            0x10 => cpu.sys.tsc = v,
+            0x1b if cpu.sys.apic_base != 0 => cpu.sys.apic_base = v,
+            0x8b => {}
+            0x174 => cpu.sys.sysenter_cs = v,
+            0x175 => cpu.sys.sysenter_esp = address()?,
+            0x176 => cpu.sys.sysenter_eip = address()?,
+            0x1a0 => cpu.sys.misc_enable = v,
+            0x277 => {
+                // Each of the eight types must be one there is: 0, 1, 4, 5, 6 or 7.
+                if v.to_le_bytes().iter().any(|&t| t > 7 || t == 2 || t == 3) {
+                    return Err(gp.into());
+                }
+                cpu.sys.pat = v;
+            }
+            0x2ff => cpu.sys.mtrr_def_type = v,
+            0xc000_0080 => {
+                if v & !(SCE | LME | LMA | NXE) != 0 || paging && (v ^ cpu.efer) & LME != 0 {
+                    return Err(gp.into());
+                }
+                // LMA is the processor's to set.
+                let changed = (v ^ cpu.efer) & NXE != 0;
+                cpu.efer = v & !LMA | cpu.efer & LMA;
+                if changed {
+                    self.mem.invalidate(Invalidate::All);
+                }
+            }
+            0xc000_0081 => cpu.sys.star = v,
+            0xc000_0082 => cpu.sys.lstar = address()?,
+            0xc000_0083 => cpu.sys.cstar = address()?,
+            0xc000_0084 => cpu.sys.fmask = v & mask(4),
+            0xc000_0100 => cpu.seg[FS].base = address()?,
+            0xc000_0101 => cpu.seg[GS].base = address()?,
+            0xc000_0102 => cpu.sys.kernel_gs_base = address()?,
+            0xc000_0103 => cpu.sys.tsc_aux = v & mask(4),
+            _ => return Err(gp.into()),
+        }
+        Ok(())
+    }
+
+    fn time_stamp(&mut self) -> Done {
+        if self.cpu.cr4 & CR4_TSD != 0 {
+            self.privileged()?;
+        }
+        self.set_pair(self.cpu.sys.tsc);
+        if self.insn.op == Op::Rdtscp {
+            self.set_reg(RCX, 4, self.cpu.sys.tsc_aux);
+        }
+        Ok(())
+    }
+
+    /// There are no performance counters, so every number is a bad one.
+    fn performance_counter(&mut self) -> Done {
+        if self.cpu.cr4 & CR4_PCE == 0 {
+            self.privileged()?;
+        }
+        Err(Fault::Gp(0).into())
     }
 
     fn identify(&mut self) -> Done {
