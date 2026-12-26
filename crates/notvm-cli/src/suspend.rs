@@ -10,7 +10,7 @@
 use notvm_core::boot::NVRAM_SIZE;
 use notvm_core::bus::Bus;
 use notvm_core::cpus::Processors;
-use notvm_core::hardware::{V1_1, V1_2};
+use notvm_core::hardware::{V1_1, V1_2, V1_4};
 use notvm_core::ramfile;
 use notvm_core::state::{Reader, Writer};
 use notvm_devices::sealed::{self, Purpose, Sealer};
@@ -34,6 +34,9 @@ const WITH_MONITORS: u32 = 7;
 /// Sealed: what an encrypted disk's machine writes, and all it reads. A number no release without sealing knows,
 /// whatever the hardware, and its header always says how many monitors there are.
 const SEALED: u32 = 8;
+/// Set in the number, whichever it is, for a machine shown [`V1_4`] or later: the layout is that number's, and no
+/// release without the media keys knows the sum, so none runs such a guest on with its keyboard changed.
+const HARDWARE_1_4: u32 = 0x100;
 /// The one before the second disk was told of, still resumable: its header goes from the disk straight to the low bank.
 const WITHOUT_SECOND: u32 = 3;
 /// The one before the low bank of memory, still resumable: its header ends before saying how large that is.
@@ -220,7 +223,8 @@ fn write_with(
             V1_1.. => WITH_HARDWARE_1_1,
             _ => VERSION,
         };
-        file.write_all(&version.to_le_bytes())?;
+        let newest = if hardware >= V1_4 { HARDWARE_1_4 } else { 0 };
+        file.write_all(&(version | newest).to_le_bytes())?;
         let body = |out: &mut dyn Write| -> io::Result<()> {
             for data in [&header.0, &cpus.0, &devices.0] {
                 part(out, data)?;
@@ -260,7 +264,7 @@ fn low_memory_with(key: Option<&Sealer>, disk: &Path) -> Option<u64> {
     if start[..8] != MAGIC[..] {
         return None;
     }
-    let version = u32::from_le_bytes(start[8..].try_into().unwrap());
+    let version = u32::from_le_bytes(start[8..].try_into().unwrap()) & !HARDWARE_1_4;
     let header = match (key, version) {
         (None, OLDER) => return Some(0),
         (None, VERSION | WITHOUT_SECOND | WITH_HARDWARE_1_1 | WITH_HARDWARE_1_2 | WITH_MONITORS) => {
@@ -297,9 +301,12 @@ fn open_with(key: Option<&Sealer>, disk: &Path, shape: &Shape) -> Result<Option<
     let mut rest = BufReader::new(file);
     let mut start = [0; 12];
     rest.read_exact(&mut start).map_err(|_| refuse("it is cut short"))?;
-    let version = u32::from_le_bytes(start[8..].try_into().unwrap());
+    let number = u32::from_le_bytes(start[8..].try_into().unwrap());
+    let version = number & !HARDWARE_1_4;
+    // Only the numbers this release writes are ever written with the addition.
     let versions = [SEALED, WITH_MONITORS, WITH_HARDWARE_1_2, WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND, OLDER];
-    if start[..8] != MAGIC[..] || !versions.contains(&version) {
+    let known = if number == version { &versions[..] } else { &versions[..3] };
+    if start[..8] != MAGIC[..] || !known.contains(&version) {
         return Err(refuse("another version of notvm wrote it"));
     }
     let mut rest: Box<dyn Read> = match (key, version == SEALED) {
@@ -654,7 +661,7 @@ mod tests {
         };
         let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
         // 1.0.0 reads versions 4, 3 and 2, and 1.1.0 version 5 as well.
-        for (hardware, version) in [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6)] {
+        for (hardware, version) in [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6), (V1_4, 0x106)] {
             write(&disk, &shape, hardware, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
             assert_eq!(fs::read(file_of(&disk)).unwrap()[8..12], version.to_le_bytes(), "hardware {hardware}");
             assert_eq!(low_memory(&disk), Some(256));
@@ -694,13 +701,14 @@ mod tests {
         header.extend([0; 17]);
         let low = 256u64.to_le_bytes();
         let refused = |shape: &Shape| open(&disk, shape).err().expect("refused");
-        for (hardware, of_one) in [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6)] {
+        for (hardware, of_one) in [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6), (V1_4, 0x106)] {
             for monitors in 1..=4 {
                 let shape = Shape { monitors, ..one.clone() };
                 write(&disk, &shape, hardware, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
                 let bytes = fs::read(file_of(&disk)).unwrap();
                 // Several monitors are 7 whatever the hardware; 1.1.0 reads nothing above 5.
-                let version = if monitors > 1 { 7 } else { of_one };
+                let several = if hardware == V1_4 { 0x107 } else { 7 };
+                let version = if monitors > 1 { several } else { of_one };
                 let count = if monitors > 1 { monitors.to_le_bytes().to_vec() } else { Vec::new() };
                 let told = [&header[..], &count, &low].concat();
                 let start = [&MAGIC[..], &version.to_le_bytes(), &(told.len() as u64).to_le_bytes(), &told].concat();
