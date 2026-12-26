@@ -1,0 +1,31 @@
+#version 450
+// Loops of every shape, with continue and break, and a shared array across a barrier.
+layout(local_size_x = 8) in;
+layout(set = 0, binding = 0, std430) buffer Out { int r[]; };
+layout(set = 0, binding = 1, std430) readonly buffer In { int limit; };
+shared int seen[8];
+void main() {
+    int me = int(gl_LocalInvocationIndex);
+    int sum = 0;
+    for (int i = 0; i < limit; i++) {
+        if (i % 3 == 0) continue;
+        if (i > me + 10) break;
+        sum += i;
+    }
+    int nested = 0;
+    for (int i = 0; i < 5; ++i) {
+        for (int j = 0; ; ++j) {
+            if (j > i) break;
+            if (j == 2) continue;
+            nested += j + 1;
+        }
+        if (i == 3) break;
+    }
+    int k = 0;
+    do { k += 2; if (k == 8) continue; k += 1; } while (k < limit);
+    int w = 0;
+    while (true) { w++; if (w >= me) break; }
+    seen[me] = sum;
+    barrier();
+    r[me] = seen[(me + 1) % 8] * 1000000 + nested * 10000 + k * 100 + w;
+}

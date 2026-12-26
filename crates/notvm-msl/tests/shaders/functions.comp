@@ -1,0 +1,34 @@
+#version 450
+// Functions: out and inout parameters, structures and arrays passed and returned, early returns.
+layout(local_size_x = 1) in;
+struct S { ivec2 p; int q[3]; };
+layout(set = 0, binding = 0, std430) buffer Out { int r[]; };
+layout(set = 0, binding = 1, std430) readonly buffer In { int a; };
+int base = 5;
+S make(int n) { S s; s.p = ivec2(n, n + 1); s.q = int[3](n * 2, n * 3, n * 4); return s; }
+int total(S s) { return s.p.x + s.p.y + s.q[0] + s.q[1] + s.q[2]; }
+void split(int v, out int lo, inout int hi) { lo = v & 255; hi += v >> 8; base += 1; }
+int first_over(int limit) {
+    for (int i = 0; i < 100; i++)
+        for (int j = 0; j < 10; j++)
+            if (i * 10 + j > limit) return i * 100 + j;
+    return -1;
+}
+void main() {
+    S s = make(a);
+    r[0] = total(s);
+    s.q[a % 3] = 1000;
+    r[1] = total(s);
+    int lo;
+    int hi = 7;
+    split(a * 1000, lo, hi);
+    r[2] = lo;
+    r[3] = hi;
+    r[4] = base;
+    r[5] = first_over(a * 7);
+    ivec4 v = ivec4(1, 2, 3, 4);
+    v[a % 4] = 50;
+    v.zx = ivec2(8, 9);
+    r[6] = v.x + 100 * v.y + 10000 * v.z + 1000000 * v.w;
+    r[7] = v[a % 4];
+}

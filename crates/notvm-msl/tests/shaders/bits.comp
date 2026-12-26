@@ -1,0 +1,31 @@
+#version 450
+// Shifts and bit fields.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Out { uint r[]; };
+layout(set = 0, binding = 1, std430) readonly buffer In { uint u; int s; int off; int bits; };
+void main() {
+    int i = 0;
+    r[i++] = u << 3;
+    r[i++] = u >> bits;
+    r[i++] = uint(s >> 4);
+    r[i++] = uint(s) >> 4;
+    r[i++] = uint(s << off);
+    r[i++] = u & 0xff00ff00u;
+    r[i++] = u | 1u;
+    r[i++] = u ^ uint(s);
+    r[i++] = ~u;
+    r[i++] = bitfieldExtract(u, off, bits);
+    r[i++] = uint(bitfieldExtract(s, off, bits));
+    r[i++] = bitfieldInsert(u, uint(s), off, bits);
+    r[i++] = bitfieldReverse(u);
+    r[i++] = uint(bitCount(u));
+    r[i++] = uint(findLSB(u));
+    r[i++] = uint(findMSB(u));
+    r[i++] = uint(findMSB(s));
+    r[i++] = uint(findLSB(0u));
+    r[i++] = uint(findMSB(0));
+    uvec2 v = uvec2(u, u >> 1) >> uvec2(1u, 2u);
+    r[i++] = v.x + v.y;
+    r[i++] = floatBitsToUint(uintBitsToFloat(u));
+    r[i++] = bitfieldExtract(u, 0, 32);
+}
