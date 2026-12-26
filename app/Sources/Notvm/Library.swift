@@ -1803,12 +1803,12 @@ final class Library {
 
     /// Put the machine's hardware names, if it has any of its own, where `arguments` points.
     private func writeIdentity(of machine: Machine) throws {
-        guard let text = machine.identity?.profile(seed: machine.id) else { return }
+        guard let text = machine.hardwareProfile else { return }
         try text.write(to: identityFile(of: machine.id), atomically: true, encoding: .utf8)
     }
 
     private func arguments(_ machine: Machine) -> [String] {
-        let named = machine.identity?.profile(seed: machine.id) != nil
+        let named = machine.hardwareProfile != nil
         return machine.arguments(
             firmware: firmware.path, capture: capture(of: machine.id).path,
             identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options(for: machine) + density,
