@@ -155,7 +155,9 @@ drops, sending again goes on from what already arrived.
 
 The original stays, and its page says where the machine was sent. Do not run both: they are the same machine to a
 network. A saved state goes along only to the same chip and version of notvm; otherwise you are asked whether to send the
-machine as if its power had been cut. What cannot go, such as a second disk outside the library, is named first.
+machine as if its power had been cut. What cannot go, such as snapshots, a shared folder or a second disk outside the
+library, is named first. A machine that is offline or limited to this Mac stays so. One on the private network arrives
+offline; turn Offline off to put it on that network.
 
 This was tried in tests between two libraries on one Mac, not between two Macs, and its window has not been looked at.
 

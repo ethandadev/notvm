@@ -117,6 +117,18 @@ extension Library {
             let path = (second as NSString).abbreviatingWithTildeInPath
             warnings.append(String(localized: "The second disk at \(path) is not included."))
         }
+        if let snapshots = try? FileManager.default.contentsOfDirectory(atPath: machine.disk + ".snapshots"),
+           !snapshots.isEmpty {
+            warnings.append(String(localized: "Snapshots are not included."))
+        }
+        if let share = machine.share {
+            let path = (share as NSString).abbreviatingWithTildeInPath
+            warnings.append(String(localized: "The shared folder \(path) is not shared by the copy."))
+        }
+        if machine.system != .macos, machine.reach == .machines, machine.offline != true {
+            warnings.append(String(localized:
+                "This machine is on the private network. The copy starts offline, until Offline is turned off for it."))
+        }
         // The serial numbers of a copy are its own, and typed names are not carried at all.
         if machine.system != .macos,
            machine.stealth == true || (machine.identity != nil && machine.identity != Identity()) {

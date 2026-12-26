@@ -1006,6 +1006,20 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     unknown.name = "\n\u{7}"
     #expect(unknown.imported().name == "Imported machine")
     #expect(clean.immersion == nil && clean.developer == nil)
+    // What a machine may not reach stays so.
+    #expect(clean.reach == nil && clean.offline == nil)
+    var confined = hostile
+    confined.reach = .hostOnly
+    #expect(confined.imported().reach == .hostOnly && confined.imported().offline == nil)
+    #expect(confined.imported().arguments(firmware: "f", capture: "c").contains("--host-only"))
+    confined.offline = true
+    #expect(confined.imported().arguments(firmware: "f", capture: "c").contains("--no-net"))
+    // The private network has other machines on it, which an archive is not to join by itself.
+    confined.offline = nil
+    confined.reach = .machines
+    let apart = confined.imported()
+    #expect(apart.reach == .machines && apart.offline == true)
+    #expect(!apart.arguments(firmware: "f", capture: "c").contains("--vm-network"))
     // Nothing of what the archive set reaches the program.
     let arguments = clean.arguments(firmware: "f", capture: "c")
     #expect(!arguments.contains("--share-rw") && !arguments.contains("--forward") && !arguments.contains("--usb"))
