@@ -1076,7 +1076,13 @@ impl Nat {
                     let (me, rs) = (self.clone(), s.clone());
                     let started = spawn("nat-udp", move || {
                         let mut buf = vec![0u8; 65536];
-                        while let Ok((n, _)) = rs.recv_from(&mut buf) {
+                        let same = |a: SocketAddr, b: SocketAddr| (a.ip(), a.port()) == (b.ip(), b.port());
+                        while let Ok((n, from)) = rs.recv_from(&mut buf) {
+                            // Anybody who finds the port can write to it, and the guest would take that for the answer
+                            // of who it asked. The Mac's name server may have changed since the first question.
+                            if !same(from, to) && !me.destination(dst, dport).is_some_and(|now| same(from, now)) {
+                                continue;
+                            }
                             me.pace(n);
                             let d = udp_datagram(dst, guest, dport, sport, &buf[..n]);
                             me.send_l4(dst, guest, PROTO_UDP, &d);
@@ -2480,6 +2486,23 @@ mod tests {
         let (open, _rx) = setup();
         open.handle(&udp_from_guest(GUEST_IP.into(), GW_IP.into(), 123, b"what time is it"));
         assert_eq!(open.0.udp.lock().unwrap().len(), 1);
+    }
+
+    /// The Mac's socket takes datagrams from anybody who finds its port. Only what the guest wrote to has its answer.
+    #[test]
+    fn a_datagram_from_a_stranger_is_no_answer() {
+        let (nat, rx) = setup();
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        server.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let port = server.local_addr().unwrap().port();
+        nat.handle(&udp_from_guest(GUEST_IP.into(), GW_IP.into(), port, b"question"));
+        let (_, asked_from) = server.recv_from(&mut [0u8; 16]).unwrap();
+        let stranger = UdpSocket::bind("127.0.0.1:0").unwrap();
+        stranger.send_to(b"a lie", ("127.0.0.1", asked_from.port())).unwrap();
+        server.send_to(b"the truth", asked_from).unwrap();
+        let frame = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(&parse_ipv4(&frame).unwrap().payload[8..], b"the truth");
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
     }
 
     #[test]

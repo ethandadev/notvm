@@ -99,12 +99,14 @@ struct SnapshotTimeline: View {
                     .help(SnapshotOrder.absolute(date))
             }
             // What a right click offers, for the keyboard and VoiceOver too.
-            Menu("Actions for \(title)", systemImage: "ellipsis.circle") { actions(name) }
-                .labelStyle(.iconOnly)
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Restore or delete this snapshot")
+            Menu { actions(name) } label: {
+                Label { Text("Actions for \(title)") } icon: { Image.roundMenuDots }.labelStyle(.iconOnly)
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonBorderShape(.circle)
+            .fixedSize()
+            .help("Restore or delete this snapshot")
         }
         .contextMenu { actions(name) }
         .accessibilityElement(children: .contain)

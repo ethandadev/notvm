@@ -1410,15 +1410,20 @@ func thePublishedReleasePassesAndReplacesAnOlderCopy() throws {
         #expect(try FileManager.default.attributesOfItem(atPath: dmg.path)[.size] as? Int == release.size)
     }
 
+    // The version its name says, and ones before and after it.
+    let name = dmg.deletingPathExtension().lastPathComponent
+    let this = try #require(AppVersion(String(name.trimmingPrefix("notvm-"))))
+    let (earlier, later) = (version("0.0.1"), version("999.0"))
+
     let folder = try scratch("published")
     defer { try? FileManager.default.removeItem(at: folder) }
-    let version050 = AppExpectation(
-        identifier: "dev.ethanda.notvm", team: team, version: version("0.5.0"), newerThan: version("0.4.0"),
+    let wantedCopy = AppExpectation(
+        identifier: "dev.ethanda.notvm", team: team, version: this, newerThan: earlier,
         system: AppVersion(ProcessInfo.processInfo.operatingSystemVersion))
     // The older copy stands in an Applications folder of its own.
     let applications = folder.appendingPathComponent("Applications")
     try FileManager.default.createDirectory(at: applications, withIntermediateDirectories: true)
-    let installed = try fakeApp(in: applications, version: "0.4.0")
+    let installed = try fakeApp(in: applications, version: earlier.description)
     try adHoc(installed)
 
     func stage(_ wanted: AppExpectation, image: URL = dmg) throws -> UpdateInstallation.Staged {
@@ -1432,27 +1437,27 @@ func thePublishedReleasePassesAndReplacesAnOlderCopy() throws {
 
     // Everything that must turn it down does.
     func refused(_ error: UpdateError, _ change: (inout AppExpectation) -> Void) {
-        var wanted = version050
+        var wanted = wantedCopy
         change(&wanted)
         #expect(throws: error) { try stage(wanted).discard() }
     }
     refused(.wrongDeveloper) { $0.team = "AAAAAAAAAA" }
     refused(.wrongApp) { $0.identifier = "dev.ethanda.other" }
-    refused(.wrongVersion) { $0.version = version("0.6.0") }
-    refused(.notNewer) { $0.newerThan = version("0.5.0") }
-    refused(.notNewer) { $0.newerThan = version("0.6.0") }
-    refused(.needsNewerMacOS(version: "0.5.0", needed: "26.0", have: "15.0")) { $0.system = version("15.0") }
+    refused(.wrongVersion) { $0.version = later }
+    refused(.notNewer) { $0.newerThan = this }
+    refused(.notNewer) { $0.newerThan = later }
+    refused(.needsNewerMacOS(version: this.description, needed: "26.0", have: "15.0")) { $0.system = version("15.0") }
 
     // An image changed by a byte is turned down before it is mounted.
     let broken = folder.appendingPathComponent("broken.dmg")
     var bytes = try Data(contentsOf: dmg)
     bytes[bytes.count / 2] ^= 0xff
     try bytes.write(to: broken)
-    #expect { try stage(version050, image: broken).discard() } throws: { isInvalidSignature($0) }
+    #expect { try stage(wantedCopy, image: broken).discard() } throws: { isInvalidSignature($0) }
 
     // As it is, it passes: signature, developer, notarization and version.
-    let staged = try stage(version050)
-    var another = version050
+    let staged = try stage(wantedCopy)
+    var another = wantedCopy
     another.team = "AAAAAAAAAA"
     #expect(throws: UpdateError.wrongDeveloper) { try AppCheck.app(staged.app, another) }
 
@@ -1467,10 +1472,10 @@ func thePublishedReleasePassesAndReplacesAnOlderCopy() throws {
     try FileManager.default.createDirectory(at: changed.deletingLastPathComponent(),
                                             withIntermediateDirectories: true)
     try FileManager.default.moveItem(at: plain, to: changed)
-    #expect { try AppCheck.app(changed, version050) } throws: { isInvalidSignature($0) }
+    #expect { try AppCheck.app(changed, wantedCopy) } throws: { isInvalidSignature($0) }
 
     try staged.install()
-    try AppCheck.app(installed, version050)
+    try AppCheck.app(installed, wantedCopy)
     #expect(CodeSignature.identity(of: installed)?.team == team)
     #expect(!exists(staged.folder))
     // Its own signature says what the next one must be, and it takes itself for up to date.

@@ -75,6 +75,8 @@ final class Library {
     var restarts: [UUID: Restart] = [:]
     /// The restart being asked about.
     var restartAsked: Restart.Request?
+    /// The machine whose ssh is to be set up, as a menu asks its page to.
+    var sshAsked: UUID?
     /// The machine whose screen floats in the small window, and what opens and closes that window; tests do neither.
     var floating: UUID?
     @ObservationIgnored var showFloating: (Library) -> Void = { FloatingPanel.show($0) }
@@ -253,13 +255,22 @@ final class Library {
             let data = try Data(contentsOf: store)
             do {
                 let entries = try JSONDecoder().decode([ListEntry].self, from: data)
-                machines = entries.compactMap(\.machine)
+                // An earlier version left the mark on machines that were kept.
+                machines = entries.compactMap(\.machine).map { Self.keptIfKept($0) }
                 if machines.count < entries.count { keepUnreadable(data, lost: entries.count - machines.count) }
             } catch {
                 setListAside()
             }
-        } catch CocoaError.fileReadNoSuchFile {
+        } catch CocoaError.fileReadNoSuchFile where FileManager.default.fileExists(atPath: folder.path) {
             findMachines()
+        } catch CocoaError.fileReadNoSuchFile {
+            // The folder is a link to a drive that is not there, or could not be made. The list on that drive may come
+            // back while the app is open, and an empty one is not to be written over it.
+            listIsKept = true
+            problem = String(localized: """
+                The library folder \(folder.path) cannot be found. If it is on another drive, connect the drive and open \
+                notvm again. Changes will not be saved until then.
+                """)
         } catch {
             listIsKept = true
             problem = String(localized: """
@@ -360,8 +371,17 @@ final class Library {
 
     func update(_ machine: Machine) {
         guard let index = machines.firstIndex(where: { $0.id == machine.id }), machines[index] != machine else { return }
-        machines[index] = machine
+        machines[index] = Self.keptIfKept(machine, before: machines[index])
         save()
+    }
+
+    /// `machine` without the mark of one made to be thrown away, unless it is that still and was (`before`) all along.
+    /// Once kept, it is to stay so: with the mark left on, discarding the changes of one run would delete its disk.
+    nonisolated static func keptIfKept(_ machine: Machine, before: Machine? = nil) -> Machine {
+        guard machine.throwaway != nil, !machine.isThrowaway || before.map({ !$0.isThrowaway }) ?? false else { return machine }
+        var kept = machine
+        kept.throwaway = nil
+        return kept
     }
 
     @discardableResult
@@ -396,7 +416,7 @@ final class Library {
     @discardableResult
     func reinsert(_ machine: Machine, at index: Int) -> Bool {
         guard !machines.contains(where: { $0.id == machine.id || $0.disk == machine.disk }) else { return false }
-        machines.insert(machine, at: max(0, min(index, machines.count)))
+        machines.insert(Self.keptIfKept(machine), at: max(0, min(index, machines.count)))
         save()
         return true
     }
@@ -554,6 +574,10 @@ final class Library {
         }
     }
 
+    /// The names given out by `freeDataDisk`, whose files may still be being made: two at once must not get one name, as
+    /// the one that fails takes its files away again.
+    @ObservationIgnored private var promised: Set<String> = []
+
     /// A name in the library's disk folder for the second disk of the machine called `name`, with nothing there yet.
     private func freeDataDisk(for name: String, ending: String) -> URL {
         // A machine's name may hold what a file's cannot, and a leading dot would hide the disk.
@@ -564,10 +588,11 @@ final class Library {
         }
         var found = file("\(plain) data")
         var n = 2
-        while Self.exists(found) {
+        while Self.exists(found) || promised.contains(found.path) {
             found = file("\(plain) data \(n)")
             n += 1
         }
+        promised.insert(found.path)
         return found
     }
 
@@ -951,7 +976,8 @@ final class Library {
             twin.name = unusedName(String(localized: "\(machine.name) copy"))
         }
         // A copy is made to be kept.
-        if twin.isThrowaway { (twin.throwaway, twin.disposable) = (nil, nil) }
+        if twin.isThrowaway { twin.disposable = nil }
+        twin.throwaway = nil
         twin.secondDisk = nil
         // The kind of a disk is told by its name, so the copy keeps the ending.
         let kind = URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" ? "ndisk" : "img"
@@ -1020,6 +1046,11 @@ final class Library {
         guard !running.contains(id), !busy.contains(id), let machine = machines.first(where: { $0.id == id }) else {
             return
         }
+        // One that is too busy to answer is not counted as running, and holds its disk all the same.
+        guard !(trash && owns(machine) && Self.inUse(machine.disk)) else {
+            problem = String(localized: "The disk of “\(machine.name)” is in use, so it was not moved to the Trash. Shut the machine down first.")
+            return
+        }
         // Asked before anything goes, while the machine is still listed.
         let second = trash && trashesSecondDisk(of: machine) ? machine.secondDisk : nil
         if trash && owns(machine) {
@@ -1054,11 +1085,35 @@ final class Library {
     /// What is kept beside a disk.
     private static let besideDisk = [".nvram", ".tpm", ".identity", ".setup", ".suspend", ".snapshots"] + macFiles
 
-    /// Delete a throwaway machine for good, its disk included: the app made every file of it.
+    /// Whether a throwaway machine is still nothing but a trial of an image, with nothing in it to lose. It runs on a
+    /// copy of its disk, so the disk itself is as empty as it was made: one that takes any room has been used as an
+    /// ordinary machine's. Any sign that the person has made it theirs counts against it, as does what cannot be told.
+    func isUntouchedTrial(_ machine: Machine) -> Bool {
+        guard machine.isThrowaway, machine.template != true, machine.startWithApp != true, machine.pinned != true,
+              machine.secondDisk == nil, machine.notes?.isEmpty ?? true, machine.tags?.isEmpty ?? true else { return false }
+        // Renamed, or its settings changed, since it was started.
+        if let started = launchRecord(of: machine.id),
+           started.name != machine.name || Self.hardwareDiffers(started, now: machine) { return false }
+        for kept in [".suspend", ".snapshots"] where Self.exists(URL(fileURLWithPath: machine.disk + kept)) { return false }
+        var found = stat()
+        return lstat(machine.disk, &found) == 0 && found.st_mode & S_IFMT == S_IFREG && found.st_blocks == 0
+    }
+
+    /// Delete a throwaway machine with its disk: the app made every file of it. One that may be more than a trial by now
+    /// is kept instead, and is no longer one to throw away.
     private func discard(_ machine: Machine) {
+        guard isUntouchedTrial(machine) else {
+            if let index = machines.firstIndex(where: { $0.id == machine.id }) {
+                machines[index].throwaway = nil
+                save()
+            }
+            return
+        }
         if owns(machine) {
-            for suffix in [""] + Self.besideDisk {
-                try? FileManager.default.removeItem(atPath: machine.disk + suffix)
+            for suffix in [""] + Self.besideDisk where Self.exists(URL(fileURLWithPath: machine.disk + suffix)) {
+                let file = URL(fileURLWithPath: machine.disk + suffix)
+                // Not every drive has a Trash. The disk was seen above to have nothing on it.
+                do { try moveToTrash(file) } catch { try? FileManager.default.removeItem(at: file) }
             }
         }
         let id = machine.id
@@ -1067,11 +1122,11 @@ final class Library {
         dismissStickNotices(of: id)
         (statuses[id], since[id], usage[id], history[id], consoles[id], pictures[id], gone[id]) =
             (nil, nil, nil, nil, nil, nil, nil)
-        forget(machine)
+        forget(machine, trial: true)
     }
 
-    /// Take a machine off the list, with what the app itself kept about it.
-    private func forget(_ machine: Machine) {
+    /// Take a machine off the list, with what the app itself kept about it. `trial` is one that was thrown away.
+    private func forget(_ machine: Machine, trial: Bool = false) {
         let id = machine.id
         // Its screen, traffic, names and consoles.
         for kept in [picture(of: id), capture(of: id), identityFile(of: id), launched(id)] + logFiles(of: id) {
@@ -1083,7 +1138,9 @@ final class Library {
            URL(fileURLWithPath: installer).deletingLastPathComponent().standardizedFileURL
                == throwaways.standardizedFileURL,
            !machines.contains(where: { $0.installer == installer }) {
-            try? FileManager.default.removeItem(atPath: installer)
+            let copy = URL(fileURLWithPath: installer)
+            // A stick can be written to, so that of a machine that was kept may hold work.
+            if trial { try? FileManager.default.removeItem(at: copy) } else { try? moveToTrash(copy) }
         }
         if page == .machine(id) { page = machines.first.map { .machine($0.id) } }
         save()
@@ -1115,10 +1172,12 @@ final class Library {
     /// What `notvm-mac` keeps beside a disk: the machine's boot memory, model and number.
     nonisolated static let macFiles = [".aux", ".hardware", ".machine"]
 
-    /// Whether the app made the disk, rather than being pointed at it.
+    /// Whether the app made the disk, rather than being pointed at it, and no other machine has it, as its disk or its
+    /// second one.
     func owns(_ machine: Machine) -> Bool {
         URL(fileURLWithPath: machine.disk).deletingLastPathComponent().standardizedFileURL == disks.standardizedFileURL
             && machines.filter { $0.disk == machine.disk }.count == 1
+            && !machines.contains { $0.secondDisk.map(Self.standardized) == Self.standardized(machine.disk) }
     }
 
     func move(_ from: IndexSet, to: Int) {
@@ -1493,7 +1552,9 @@ final class Library {
     /// `machine` with the hardware of its launch record put back, when that is not what it has now.
     private func asLaunched(_ machine: Machine) -> Machine? {
         guard let started = launchRecord(of: machine.id) else { return nil }
-        let kept = Self.keepingLaunchedHardware(started, now: machine)
+        var kept = Self.keepingLaunchedHardware(started, now: machine)
+        // The record may be of a run between the two whose changes were thrown away, which this one's are not to be.
+        (kept.disposable, kept.throwaway, kept.template) = (machine.disposable, machine.throwaway, machine.template)
         return kept == machine ? nil : kept
     }
 
@@ -1860,7 +1921,7 @@ final class Library {
         stateRevision += 1
         let cut = forced.remove(id) != nil
         let machine = machines.first { $0.id == id }
-        let thrownAway = machine?.isThrowaway == true
+        let thrownAway = machine.map(isUntouchedTrial) ?? false
         let failed = !cut && status != 0
         // One that stopped with an error did not shut down, and is not started again.
         let restarting = failed ? restarts.removeValue(forKey: id) : nil
@@ -1868,7 +1929,8 @@ final class Library {
         // Before a throwaway machine goes, and its console and log with it.
         let report = failed ? Self.crashReport(in: consoles[id] ?? "", folder: crashFolder) : nil
         let kept = failed && thrownAway ? machine.flatMap { keepForReport($0) } : nil
-        if let machine, thrownAway { discard(machine) } else { settleLaunchRecord(of: id) }
+        if let machine, machine.isThrowaway { discard(machine) }
+        if !thrownAway { settleLaunchRecord(of: id) }
         // Only a resume that failed leaves a saved state that other settings would fit.
         var resume = false
         if failed, !thrownAway, let machine, machine.disposable != true,

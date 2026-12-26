@@ -97,7 +97,8 @@ written under is `<file>.<process>.tmp`.
 
 With `--print-open`, a document the guest prints to the PDF printer is shown in Preview by the supervisor, which opens
 it only if it is a regular file in the prints folder, not over 64 MiB, whose first bytes are those of a PDF, JPEG or
-PNG, not more than once a second. Without `--print-open` nothing is opened. The sandboxed process cannot start Preview.
+PNG. The machine asks for that at most once in 5 seconds, and the supervisor does it at most once a second whatever
+the machine asks. Without `--print-open` nothing is opened. The sandboxed process cannot start Preview.
 
 ## A machine with a window
 
@@ -191,8 +192,9 @@ was and is worth reporting with the refusal from step 12.
   profile line stands between the process and them except the permission the app was granted. Left out, with the
   message `notvm: the machine's process is not sandboxed: --camera has not been tried in it`. `--sandbox` turns it on
   all the same, for trying. A machine of the app with either is run unconfined.
-- **`--bridge`**, whose vmnet connection is made before the sandbox and whose needs afterwards are not known (and the
-  machine runs as root).
+- **`--bridge`**, whose vmnet connection is made before the sandbox and whose needs afterwards are not known.
+- **`--fingerprint`**, whose Touch ID prompt is the system's and has not been tried from inside the sandbox.
+  `--fingerprint-ctl-only`, which shows no prompt, is confined.
 - **Vulkan** (`NOTVM_VULKAN`), which starts a render server that has a sandbox of its own and has not been run
   inside this one.
 

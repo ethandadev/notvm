@@ -78,7 +78,7 @@ private struct Arrive: ViewModifier {
 }
 
 extension View {
-    func tilts(by degrees: Double = 9, lift: Double = 1.025, corner: CGFloat = 10, casts: Bool = true) -> some View {
+    func tilts(by degrees: Double = 9, lift: Double = 1.025, corner: CGFloat = Corner.panel, casts: Bool = true) -> some View {
         modifier(Tilt(degrees: degrees, lift: lift, corner: corner, casts: casts))
     }
 

@@ -327,7 +327,7 @@ struct OnboardingView: View {
                     // The welcome's own muted ink, which stays readable over the aurora, where the system's
                     // secondary colour does not.
                     Button("Skip", action: close)
-                        .welcomeButton(.plain)
+                        .actionButton(.plain)
                         .foregroundStyle(contrast == .increased ? Ink.primary(scheme) : Ink.muted(scheme))
                         .keyboardShortcut(.cancelAction)
                 }
@@ -822,7 +822,7 @@ struct OnboardingFooter: View {
             HStack(spacing: 18) {
                 ZStack(alignment: .leading) {
                     Button("Back", action: back)
-                        .welcomeButton(.glass)
+                        .actionButton(.glass)
                         .controlSize(.large)
                         .keyboardShortcut("[", modifiers: .command)
                         .opacity(step == .hello ? 0 : 1)
@@ -835,7 +835,7 @@ struct OnboardingFooter: View {
                 if let notNow {
                     // As quiet as Skip on the steps before, whose place it takes.
                     Button("Not Now", action: notNow)
-                        .welcomeButton(.plain)
+                        .actionButton(.plain)
                         .foregroundStyle(contrast == .increased ? Ink.primary(scheme) : Ink.muted(scheme))
                         .controlSize(.large)
                         .keyboardShortcut(.cancelAction)
@@ -859,7 +859,7 @@ struct OnboardingFooter: View {
         Button(action: next) {
             Text(primary).contentTransition(.opacity)
         }
-        .welcomeButton(.prominent)
+        .actionButton(.prominent)
         .controlSize(.large)
         .keyboardShortcut(.defaultAction)
         .disabled(!canGoOn)

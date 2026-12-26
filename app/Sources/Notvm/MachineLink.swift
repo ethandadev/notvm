@@ -9,7 +9,9 @@ struct MachineLink: Equatable {
 
     init?(_ url: URL) {
         guard url.scheme == "notvm", let host = url.host, let verb = Verb(rawValue: host) else { return nil }
-        let name = url.path.split(separator: "/", maxSplits: 1).first.map(String.init)?.removingPercentEncoding
+        // Split before it is decoded, and decoded once: a name may hold a "/" or a "%" of its own.
+        let name = url.path(percentEncoded: true).split(separator: "/", maxSplits: 1).first
+            .map(String.init)?.removingPercentEncoding
         guard let name, !name.isEmpty else { return nil }
         self.verb = verb
         self.machine = name

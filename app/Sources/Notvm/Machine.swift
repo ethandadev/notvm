@@ -315,7 +315,13 @@ struct Machine: Identifiable, Codable, Equatable {
     /// is for the person who owns the Mac to give, so everything else starts as it does for a new machine. The disk is
     /// left for the caller, which knows where the file went.
     func imported() -> Machine {
-        let title = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
+        // The name goes on a command line that can be copied into a terminal, which acts on control characters.
+        let shown = name.unicodeScalars.filter {
+            ![.control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
+                && !$0.properties.isBidiControl
+        }
+        let title = String(String(String.UnicodeScalarView(shown))
+            .trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
         var clean = Machine(name: title.isEmpty ? "Imported machine" : title, system: system, disk: "")
         clean.cpus = min(max(cpus, 1), ProcessInfo.processInfo.processorCount)
         clean.memoryGB = min(max(memoryGB, 1), max(Machine.mostMemoryGB, 2))

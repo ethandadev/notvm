@@ -180,13 +180,15 @@ struct InstallersView: View {
 
     /// What can be done with the file of a download that is kept.
     private func keptMenu(_ installer: Installer, _ offer: Downloads.Offer) -> some View {
-        Menu("Downloaded file", systemImage: "ellipsis.circle") {
+        Menu {
             Button("Show in Finder", systemImage: "folder") { reveal(offer) }
             Button("Delete Download…", systemImage: "trash", role: .destructive) { deleting = installer }
+        } label: {
+            Label { Text("Downloaded file") } icon: { Image.roundMenuDots }.labelStyle(.iconOnly)
         }
-        .labelStyle(.iconOnly)
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
         .menuIndicator(.hidden)
+        .buttonBorderShape(.circle)
         .fixedSize()
         .help("Show the downloaded file, or delete it to free its room")
         .accessibilityLabel("Downloaded file of \(installer.name)")
@@ -197,8 +199,10 @@ struct InstallersView: View {
     }
 
     private func cancel(_ installer: Installer) -> some View {
-        Button("Cancel", systemImage: "xmark.circle") { library.downloads.cancel(installer) }
-            .labelStyle(.iconOnly).buttonStyle(.plain)
+        Button { library.downloads.cancel(installer) } label: {
+            Label("Cancel", systemImage: "xmark").labelStyle(.iconOnly).frame(width: 16, height: 16)
+        }
+            .buttonBorderShape(.circle)
             .help("Cancel")
             .accessibilityLabel("Cancel \(installer.name)")
     }

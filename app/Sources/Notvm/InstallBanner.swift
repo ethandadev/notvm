@@ -73,7 +73,7 @@ struct InstalledBanner: View {
     }
 
     private var banner: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.title2)
                 .foregroundStyle(.green)
@@ -88,13 +88,27 @@ struct InstalledBanner: View {
             Spacer(minLength: 0)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { buttons }
-                VStack(alignment: .trailing, spacing: 6) { buttons }
+                VStack(alignment: .trailing, spacing: 8) { buttons }
             }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            Button {
+                state = InstallBanner.State.answered.rawValue
+            } label: {
+                Image(systemName: "xmark").font(.caption.weight(.semibold))
+                    .frame(width: 20, height: 20)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
-        .contrastEdge(.rect(cornerRadius: 10))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Corner.panel))
+        .contrastEdge(.rect(cornerRadius: Corner.panel))
+        .buttonBorderShape(.capsule)
         .accessibilityElement(children: .contain)
         .onAppear {
             // The tick bounces the first time it is seen, and not on coming back to the page.
@@ -121,7 +135,5 @@ struct InstalledBanner: View {
             state = InstallBanner.State.answered.rawValue
         }
         .disabled(busy)
-        Button("Dismiss") { state = InstallBanner.State.answered.rawValue }
-            .buttonStyle(.borderless)
     }
 }

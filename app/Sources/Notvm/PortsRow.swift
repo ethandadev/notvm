@@ -91,12 +91,12 @@ struct PortsRow: View {
 
     var body: some View {
         LabeledContent("Ports") {
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .trailing, spacing: 8) {
                 if rows.isEmpty {
                     Text("None forwarded").foregroundStyle(.secondary)
                 }
                 ForEach(rows) { row($0) }
-                HStack(spacing: 12) {
+                HStack(spacing: 8) {
                     Button("Add Port…") { adding = true }
                         .disabled(frozen)
                         .help(frozen ? "Resume the machine and shut it down first, or discard its saved state."
@@ -109,7 +109,6 @@ struct PortsRow: View {
                             .help(command)
                     }
                 }
-                .buttonStyle(.link)
             }
         }
         .task(id: running) { await refresh() }
@@ -210,13 +209,17 @@ struct AddPortForm: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Add", action: submit)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(problem != nil)
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { dismiss() }
+                        .actionButton(.glass)
+                        .keyboardShortcut(.cancelAction)
+                    Button("Add", action: submit)
+                        .actionButton(.prominent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(problem != nil)
+                }
             }
         }
         .padding(16)

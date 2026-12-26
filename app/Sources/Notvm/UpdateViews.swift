@@ -46,6 +46,7 @@ struct UpdateWindow: View {
             .frame(width: 520, alignment: .leading)
             // A picture has no window to watch.
             .background { if !stillFrame { CloseProbe { updater.windowClosed() }.accessibilityHidden(true) } }
+            .roundControls()
     }
 
     private func close() {
@@ -71,7 +72,7 @@ struct UpdateWindow: View {
             bar(nil)
             buttons {
                 Spacer()
-                Button("Cancel") { close() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { close() }.actionButton(.glass).keyboardShortcut(.cancelAction)
             }
         case .upToDate(let version):
             header(String(localized: "notvm is up to date"),
@@ -101,8 +102,8 @@ struct UpdateWindow: View {
                    String(localized: "Quit notvm and open it again to use it."))
             buttons {
                 Spacer()
-                Button("Later") { close() }.keyboardShortcut(.cancelAction)
-                Button("Relaunch Now") { updater.relaunch() }.buttonStyle(.borderedProminent)
+                Button("Later") { close() }.actionButton(.glass).keyboardShortcut(.cancelAction)
+                Button("Relaunch Now") { updater.relaunch() }.actionButton(.prominent)
             }
         case .failed(let message, let offer):
             failed(message, offer)
@@ -133,18 +134,19 @@ struct UpdateWindow: View {
                 updater.skip()
                 close()
             }
+            .actionButton(.glass)
             Spacer()
-            Button("Later") { close() }.keyboardShortcut(.cancelAction)
+            Button("Later") { close() }.actionButton(.glass).keyboardShortcut(.cancelAction)
             if offer.refusal != nil {
                 Button("Open Release Page") {
                     openURL(release.page)
                     close()
                 }
-                .buttonStyle(.borderedProminent)
+                .actionButton(.prominent)
             } else {
                 // No Return for these: the window can open by itself, under someone's typing.
                 Button("Install and Relaunch") { updater.install(library: library) }
-                    .buttonStyle(.borderedProminent)
+                    .actionButton(.prominent)
                     .disabled(!now.isEmpty)
             }
         }
@@ -155,12 +157,13 @@ struct UpdateWindow: View {
             : String(localized: "The update was not installed"), message)
         buttons {
             Button("Open Release Page") { openURL(offer?.release.page ?? UpdateAddresses.releases) }
+                .actionButton(.glass)
             Spacer()
-            Button("Close") { close() }.keyboardShortcut(.cancelAction)
+            Button("Close") { close() }.actionButton(.glass).keyboardShortcut(.cancelAction)
             Button("Try Again") {
                 if offer == nil { updater.check(userInitiated: true) } else { updater.install(library: library) }
             }
-            .buttonStyle(.borderedProminent)
+            .actionButton(.prominent)
             // Trying an install again is one too.
             .keyboardShortcut(offer == nil ? .defaultAction : nil)
         }
@@ -169,7 +172,7 @@ struct UpdateWindow: View {
     private var cancelButton: some View {
         buttons {
             Spacer()
-            Button("Cancel") { updater.cancel() }.keyboardShortcut(.cancelAction)
+            Button("Cancel") { updater.cancel() }.actionButton(.glass).keyboardShortcut(.cancelAction)
         }
     }
 
@@ -203,9 +206,9 @@ struct UpdateWindow: View {
                 ScrollView { text }.frame(height: 250)
             }
         }
-        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 10))
-        .clipShape(.rect(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: Corner.panel))
+        .clipShape(.rect(cornerRadius: Corner.panel))
+        .overlay(RoundedRectangle(cornerRadius: Corner.panel).strokeBorder(.separator))
         // A name for the box, without its taking the place of the words in it.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Release notes")
@@ -235,7 +238,9 @@ struct UpdateWindow: View {
     }
 
     private func buttons(@ViewBuilder _ content: () -> some View) -> some View {
-        HStack(spacing: 8, content: content).controlSize(.large).padding(.top, 4)
+        GlassEffectContainer(spacing: 8) { HStack(spacing: 8, content: content) }
+            .controlSize(.large)
+            .padding(.top, 4)
     }
 }
 
@@ -268,7 +273,7 @@ private struct CloseProbe: NSViewRepresentable {
 private extension Button {
     /// The one Return presses.
     func prominent() -> some View {
-        buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+        actionButton(.prominent).keyboardShortcut(.defaultAction)
     }
 }
 
@@ -289,10 +294,12 @@ struct UpdateQuestion: View {
                 """)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Button("Don’t Check") { answer(false) }.keyboardShortcut(.cancelAction)
-                // Nor is the question, which also comes by itself, answered yes by Return.
-                Button("Check Automatically") { answer(true) }.buttonStyle(.borderedProminent)
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button("Don’t Check") { answer(false) }.actionButton(.glass).keyboardShortcut(.cancelAction)
+                    // Nor is the question, which also comes by itself, answered yes by Return.
+                    Button("Check Automatically") { answer(true) }.actionButton(.prominent)
+                }
             }
             .controlSize(.large)
             .padding(.top, 6)

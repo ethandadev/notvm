@@ -9,7 +9,8 @@ enum DownloadRoom {
     /// needs none, and an unknown size or free space holds nothing up. macOS takes as much again once installed.
     static func shortfall(bytes: Int64?, kept: Bool, macos: Bool, free: Int64?) -> Int64? {
         guard !kept, let bytes, let free else { return nil }
-        let needed = (macos ? bytes * 2 : bytes) + spare
+        // The size is whatever the server said, which need not be one that can be added to.
+        let needed = [bytes, macos ? bytes : 0, spare].reduce(0, Downloads.adding)
         return free < needed ? needed - free : nil
     }
 

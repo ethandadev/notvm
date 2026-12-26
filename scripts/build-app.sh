@@ -3,8 +3,8 @@
 #
 # It is signed for this Mac only, unless told otherwise:
 #   SIGN_IDENTITY="Developer ID Application: …"  signs with that certificate, with the hardened runtime Apple asks for
-#   NOTARY_PROFILE=name                          with --dmg, also notarizes the image, using the credentials saved by
-#                                                `xcrun notarytool store-credentials name`
+#   NOTARY_PROFILE=name                          with --dmg, also notarizes the app and the image, using the credentials
+#                                                saved by `xcrun notarytool store-credentials name`
 #   HARDENED=1                                   the hardened runtime without a certificate, to try it out
 set -e
 # What was asked for is kept here, because `set --` below takes over the arguments.
@@ -188,8 +188,27 @@ else
 fi
 sign "" app/App.entitlements "$APP"
 echo "built $APP"
+# notarize <file to send> <what to staple>: Apple's ticket is put on the thing itself, so that a Mac without a network can
+# tell that it was notarized. A ticket can take a moment to be there after Apple has accepted, so it is asked for again.
+notarize() {
+    xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait
+    # Fails unless Apple accepted it.
+    for attempt in 1 2 3 4; do
+        xcrun stapler staple "$2" && return 0
+        sleep 15
+    done
+    echo "error: Apple's ticket could not be put on $2" >&2
+    return 1
+}
 # `--dmg` also makes a disk image to install from.
 if [ -n "$WANT_DMG" ]; then
+    # The app by itself first: it is copied out of the image, and leaves the image's ticket behind.
+    if [ -n "$NOTARY_PROFILE" ]; then
+        rm -f build/notvm.zip
+        ditto -c -k --keepParent "$APP" build/notvm.zip
+        notarize build/notvm.zip "$APP"
+        rm -f build/notvm.zip
+    fi
     rm -f build/notvm.dmg
     ./scripts/make-dmg.sh "$APP" build/notvm.dmg
     echo "built build/notvm.dmg"
@@ -197,9 +216,7 @@ if [ -n "$WANT_DMG" ]; then
         codesign --force --sign "$IDENTITY" --timestamp build/notvm.dmg
     fi
     if [ -n "$NOTARY_PROFILE" ]; then
-        xcrun notarytool submit build/notvm.dmg --keychain-profile "$NOTARY_PROFILE" --wait
-        # Fails unless Apple accepted it.
-        xcrun stapler staple build/notvm.dmg
+        notarize build/notvm.dmg build/notvm.dmg
         echo "notarized build/notvm.dmg"
     fi
 fi

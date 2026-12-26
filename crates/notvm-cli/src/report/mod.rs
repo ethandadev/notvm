@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime};
 
 const VERSION: &str = env!("NOTVM_VERSION");
 
-const USAGE: &str = "usage: notvm report [<machine name | id | disk | machine.toml>] [--out <folder or .zip>] [--without settings,log,serial,crashes,system-crashes,system-log] [--hide-made-up] [--with-screenshot] [--title <text>] [--description <text> | --description-file <file or ->] [--log <file>] [--issue-url]";
+pub const USAGE: &str = "usage: notvm report [<machine name | id | disk | machine.toml>] [--out <folder or .zip>] [--without settings,log,serial,crashes,system-crashes,system-log] [--hide-made-up] [--with-screenshot] [--title <text>] [--description <text> | --description-file <file or ->] [--log <file>] [--issue-url]";
 
 /// How much of each kind a report takes. All of it together is far below the 25 MB GitHub takes.
 const LOG: usize = 200 << 10;
@@ -225,12 +225,14 @@ struct Logs {
 fn add_logs(report: &mut Report, options: &Options, env: &Env, subject: &Subject) -> Result<Logs, String> {
     let without = |part| options.without.contains(&part);
     let logs_folder = env.home.join("Library/Logs/notvm");
+    // One that was named may be a link; one that is looked for may not.
+    let named = options.log.as_ref().map(|log| log.canonicalize().unwrap_or_else(|_| log.clone()));
     let [current, previous] = match subject {
         Subject::Listed(listed) => {
             let [current, previous] = machine::logs_of(listed, &env.library, env.library_is_set, &logs_folder);
-            [Some(options.log.clone().unwrap_or(current)), Some(previous)]
+            [Some(named.unwrap_or(current)), Some(previous)]
         }
-        _ => [options.log.clone(), None],
+        _ => [named, None],
     };
     let asked_for = options.log.is_some();
     let read = |file: &Option<PathBuf>| file.as_deref().and_then(|file| logs::tail(file, SEARCHED));

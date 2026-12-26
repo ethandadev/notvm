@@ -253,6 +253,59 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     #expect(try Data(contentsOf: kept) == files["/iso/test-1.10.iso"])
 }
 
+/// macOS has no published checksum, so its size is all there is to tell a whole image from part of one.
+@Test @MainActor func aKeptImageWithoutAChecksumIsTakenOnlyWhole() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let image = Data(repeating: 7, count: 1 << 16)
+    let (listener, folder, asked) = try await server(["/iso/mac.ipsw": image])
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.launch = { _, _ in true }
+    let test = installer(at: folder)
+    let kept = library.installers.appendingPathComponent("mac.ipsw")
+    try FileManager.default.createDirectory(at: library.installers, withIntermediateDirectories: true)
+    try image.prefix(1000).write(to: kept)
+    #expect(!Downloads.isKept(kept, bytes: Int64(image.count), checksum: nil), "offered as if it were all here")
+    library.downloads.lookUp = { _ in
+        Downloads.Offer(file: "mac.ipsw", url: folder.appendingPathComponent("mac.ipsw"), checksum: nil,
+                        bytes: Int64(image.count), kept: false)
+    }
+    for _ in 0..<2 {
+        library.downloads.find(test, into: library)
+        try await settle(library.downloads)
+        library.downloads.download(test, into: library)
+        try await settle(library.downloads)
+        #expect(try Data(contentsOf: kept) == image)
+    }
+    // A whole one is not fetched again.
+    #expect(asked.withLock { $0 } == ["GET /iso/mac.ipsw"])
+    #expect(Downloads.isKept(kept, bytes: Int64(image.count), checksum: nil))
+    #expect(Downloads.isKept(kept, bytes: nil, checksum: nil), "a size that is not known holds nothing up")
+}
+
+/// What came is not of the size that was offered: nothing is made of it.
+@Test @MainActor func aDownloadWithoutAChecksumIsHeldToItsSize() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (listener, folder, _) = try await server(["/iso/mac.ipsw": Data("Sign in to this network".utf8)])
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.launch = { _, _ in true }
+    let test = installer(at: folder)
+    library.downloads.lookUp = { _ in
+        Downloads.Offer(file: "mac.ipsw", url: folder.appendingPathComponent("mac.ipsw"), checksum: nil,
+                        bytes: 1 << 16, kept: false)
+    }
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    library.downloads.download(test, into: library)
+    try await settle(library.downloads)
+    #expect(library.downloads.states[test.id] == .failed(Downloads.Failure.corrupt.localizedDescription))
+    #expect(library.machines.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: library.installers.appendingPathComponent("mac.ipsw").path))
+}
+
 /// An installer that says it has checksums is not offered when its image is not in the list.
 @Test @MainActor func anImageMissingFromTheListOfChecksumsIsNotOffered() async throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -437,6 +490,9 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     #expect(short(nil, free: 0) == nil)
     #expect(short(bytes, free: nil) == nil)
     #expect(short(bytes, kept: true, free: 0) == nil)
+    // A server may say any size at all.
+    #expect(short(.max, free: 0) == .max)
+    #expect(short(.max, macos: true, free: gigabyte) == .max - gigabyte)
     #expect(DownloadRoom.words(free: 42 * gigabyte, shortfall: nil) == "42 GB free on this Mac")
     #expect(DownloadRoom.words(free: gigabyte, shortfall: 2 * gigabyte + 1)
         == "1 GB free on this Mac. Not enough room. Free up about 3 GB.")
@@ -480,6 +536,10 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     #expect(downloads.overall?.percent == 75)
     #expect(downloads.overall?.words == "Downloading 2 installers, 75 percent")
     #expect(downloads.cards.map(\.id) == [debian.id, ubuntu.id])
+    // Sizes that no server means are still added up.
+    downloads.pose(debian, .fetching(DownloadProgress(done: 109, total: .max)))
+    #expect(downloads.overall?.percent == 0)
+    downloads.pose(debian, .fetching(DownloadProgress(done: 109, total: 1000)))
     // What is checked has come in whole.
     downloads.pose(ubuntu, .checking)
     #expect(downloads.overall?.percent == 77)

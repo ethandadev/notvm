@@ -375,6 +375,10 @@ struct MachineCommands: Commands {
         } else {
             Button("Record the Screen…") { if let selected { library.startRecording(of: selected.id, sound: false) } }
                 .disabled(!running || !controls || paused)
+            Button("Record the Screen with Sound…") {
+                if let selected { library.startRecording(of: selected.id, sound: true) }
+            }
+            .disabled(!running || !controls || paused)
         }
         Divider()
         Button("Take Snapshot") {
@@ -415,6 +419,19 @@ struct MachineCommands: Commands {
         Button("Copy ssh Command") { if let selected { library.copySSHCommand(of: selected) } }
             .help("Copy the command that signs in to the machine over ssh")
             .disabled(selected?.sshCommand() == nil)
+        if let selected, selected.canForwardPorts, selected.sshPort == nil {
+            Button("Set Up SSH…") {
+                openWindow(id: "main")
+                library.closePreview()
+                library.page = .machine(selected.id)
+                library.sshAsked = selected.id
+            }
+            .help("Forward a port of this Mac to the machine’s ssh server")
+        } else {
+            Button("Open ssh in Terminal") { if let selected { library.openSSH(of: selected) } }
+                .help("Sign in to the machine over ssh, in Terminal")
+                .disabled(!running || selected?.sshCommand() == nil)
+        }
         ReportMachineButton(library: library, machine: selected?.id)
         Divider()
         Button("Remove…") {
@@ -790,6 +807,7 @@ struct ContentView: View {
         .modifier(Warnings())
         .modifier(UpdatePrompts())
         .modifier(SpokenChanges())
+        .roundControls()
     }
 }
 
@@ -937,14 +955,28 @@ struct NoMachines: View {
         } description: {
             Text("Make a new machine, or drop a disk image or an installer here.")
         } actions: {
-            if let next = OnboardingView.continuing(system: library.preferredSystem, installerID: library.preferredInstaller) {
-                Button(next) { library.creating = true }
-                    .buttonStyle(.borderedProminent)
+            // Two rows, as the four do not fit on one in the smallest window.
+            VStack(spacing: 12) {
+                if let next = OnboardingView.continuing(system: library.preferredSystem,
+                                                        installerID: library.preferredInstaller) {
+                    Button(next) { library.creating = true }
+                        .actionButton(.prominent)
+                }
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button("New Machine…") { library.creating = true }
+                            .actionButton(.glass)
+                        Button("Use an Existing Disk…") { library.adding = true }
+                            .actionButton(.glass)
+                        // No ellipsis: it only goes to the page.
+                        Button("Get an Installer") { library.page = .installers }
+                            .actionButton(.glass)
+                    }
+                    // At their words' width: the space offered here is narrower, and would cut them.
+                    .fixedSize()
+                }
             }
-            Button("New Machine…") { library.creating = true }
-            Button("Use an Existing Disk…") { library.adding = true }
-            // No ellipsis: it only goes to the page.
-            Button("Get an Installer") { library.page = .installers }
+            .controlSize(.large)
         }
     }
 }

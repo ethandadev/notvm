@@ -1,4 +1,10 @@
-# Graphics benchmarks
+# Benchmarks
+
+Graphics first, then [heat](#heat-what-an-idle-and-a-busy-machine-cost-the-mac-16-december-2026), [disk and
+network](#disk-and-network-input-and-output-17-december-2026) and [the processor against the Mac
+itself](#against-the-mac-itself-12-december-2026).
+
+## Graphics
 
 Measured on 15 December 2026: M3 Max, macOS 26, 4 guest cores, 4 GiB, Arch Linux ARM (Mesa 26.3, kernel 7.3.8) booted
 through UEFI from a clone of the project's test image, headless, `--gpu` with `NOTVM_3D=1` (OpenGL through virglrenderer,
@@ -431,3 +437,23 @@ reader read `/usr`, and the guest trimming its disk (`fstrim`, 14.8 GiB):
 Not tried: a guest with more than two vCPUs, Windows, a disk that is not raw (`.ndisk` and encrypted disks take one
 thread at a time, as before, and are covered by the unit tests only), and a real power cut of the Mac.
 
+## Against the Mac itself (12 December 2026)
+
+On battery, the same programs built with clang on both sides. An early build, before 0.3.0, on the M3 Max; not measured
+again since.
+
+| | Mac | notvm | |
+|---|---|---|---|
+| Integer, one core | 407 million/s | 405 million/s | 99% |
+| Integer, four cores | 1,601 million/s | 1,588 million/s | 99% |
+| Floating point, one core | 27.1 GFLOPS | 26.3 GFLOPS | 97% |
+| Memory copy | 52 GB/s | 48 GB/s | 92% |
+| Memory latency, random | 112 ns | 152 ns | 74% |
+| GPU compute (Vulkan) | 6,742 GFLOPS | 6,523 GFLOPS | 97% |
+| GPU memory copy | 124 GB/s | 118 GB/s | 95% |
+| GPU round trips, empty work | 12,300 /s | 5,600 /s | 46% |
+
+The network between the Mac and a machine ran at about 1.8 GB/s down and 1.7 GB/s up.
+
+These, and the README's table against Apple's Virtualization.framework, come from `run.py`, `host.py` and `net.py` in
+[scripts/bench](../scripts/bench).

@@ -10,6 +10,8 @@ import Testing
         let files = [URL(fileURLWithPath: "/tmp/a.txt"), URL(string: "https://example.com/x")!,
                      URL(fileURLWithPath: "/tmp/bad\nname")]
         #expect(Library.sendable(files) == ["/tmp/a.txt"])
+        // Swift takes the two together for one character, which is neither of them.
+        #expect(Library.sendable([URL(fileURLWithPath: "/tmp/bad\r\nname")]).isEmpty)
     }
 
     @Test func onlyOneImageOnItsOwnAsksWhatItIsFor() {

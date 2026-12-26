@@ -26,6 +26,13 @@ extension AnyTransition {
         .asymmetric(insertion: .opacity.combined(with: .offset(y: 14)), removal: .opacity)
     }
 
+    /// One tab's page giving way to another's: the new one comes in from the side its tab is on. The old one is gone
+    /// quickly, so that two pages of words are not read one through the other.
+    static func sideways(forward: Bool) -> AnyTransition {
+        .asymmetric(insertion: .opacity.combined(with: .offset(x: forward ? 24 : -24)),
+                    removal: .opacity.animation(.easeOut(duration: 0.12)))
+    }
+
     /// `transition`, or only a fade where motion is to be reduced.
     static func moving(_ transition: AnyTransition, still: Bool) -> AnyTransition {
         still ? .opacity.animation(.fade) : transition

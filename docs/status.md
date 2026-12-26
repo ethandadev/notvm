@@ -72,7 +72,7 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
   so filling one would add a GPU copy to remove none. This is reasoning from how Core Animation works, not a
   measurement; worth another look if a measurement shows the layer path slower, such as in full screen
 - [x] Two-way clipboard (with an optional script in the guest)
-- [x] Vulkan frames reach the compositor without the guest's copy; the Mac still uploads each frame once
+- [x] Vulkan frames reach the compositor without a copy by the guest or by the Mac's processor; the Mac's GPU copies each once
   ([vulkan-plan.md](vulkan-plan.md#frames-without-a-copy-in-the-guest))
 
 ## Stage D: Windows 11 ARM

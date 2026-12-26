@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Testing
+import os
 
 @testable import Notvm
 
@@ -332,6 +333,7 @@ private func arguments(_ machine: Machine) -> [String] {
     defer { try? FileManager.default.removeItem(at: dir) }
     setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
     let library = Library()
+    library.moveToTrash = { try FileManager.default.removeItem(at: $0) }
     var started: [Machine] = []
     library.launch = {
         started.append($1)
@@ -369,6 +371,7 @@ private func arguments(_ machine: Machine) -> [String] {
     let image = dir.appendingPathComponent("live.iso")
     try Data(count: 4).write(to: image)
 
+    library.moveToTrash = { try FileManager.default.removeItem(at: $0) }
     library.launch = { _, _ in false }
     let refused = await library.tryOut(image)
     #expect(refused == nil && library.machines.isEmpty)
@@ -416,9 +419,46 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(try Installer.sha256(of: file) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 }
 
+/// A machine that has hung takes no request either, which a long one waits for once the socket is full.
+@Test(.timeLimit(.minutes(1))) func aLongRequestToAMachineThatReadsNothingIsGivenUp() async throws {
+    let disk = FileManager.default.temporaryDirectory.appendingPathComponent("hung-\(UUID().uuidString).img")
+    try Data().write(to: disk)
+    defer { try? FileManager.default.removeItem(at: disk) }
+    let real = try #require(realpath(disk.path, nil))
+    defer { free(real) }
+    let folder = "/tmp/notvm-\(getuid())"
+    mkdir(folder, 0o700)
+    let path = folder + "/" + Control.socketName(String(cString: real))
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+    let listener = socket(AF_UNIX, SOCK_STREAM, 0)
+    defer {
+        close(listener)
+        unlink(path)
+    }
+    let bound = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    try #require(bound == 0 && listen(listener, 1) == 0)
+    let answered = OSAllocatedUnfairLock(initialState: false)
+    Thread.detachNewThread {
+        _ = Control.ask(disk.path, "type " + String(repeating: "a", count: 60_000), within: 200)
+        answered.withLock { $0 = true }
+    }
+    for _ in 0..<50 where !answered.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(100)) }
+    #expect(answered.withLock { $0 }, "still waiting")
+}
+
 @Test func linksNameAVerbAndAMachine() {
     #expect(MachineLink(URL(string: "notvm://start/Debian")!) == MachineLink(URL(string: "notvm://start/Debian")!))
     #expect(MachineLink(URL(string: "notvm://pause/My%20Mac")!)?.machine == "My Mac")
+    // A name is written in the address once, as `notvm run` writes it, and read back once.
+    #expect(MachineLink(URL(string: "notvm://start/50%25%20off")!)?.machine == "50% off")
+    #expect(MachineLink(URL(string: "notvm://start/100%2525")!)?.machine == "100%25")
+    #expect(MachineLink(URL(string: "notvm://start/Work%2FHome")!)?.machine == "Work/Home")
     #expect(MachineLink(URL(string: "notvm://stop/Debian")!)?.verb == .stop)
     #expect(MachineLink(URL(string: "notvm://resume/Debian")!)?.verb == .resume)
     #expect(MachineLink(URL(string: "notvm://screenshot/Debian")!)?.verb == .screenshot)
@@ -955,6 +995,11 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     var unknown = hostile
     unknown.identity = Identity(model: "No Such Laptop")
     #expect(unknown.imported().identity == nil)
+    // Nothing in a name that a terminal would act on, or that changes how the words around it read.
+    unknown.name = "Deb\u{3}\u{1b}ian\r\n\u{202e}12 👩‍💻"
+    #expect(unknown.imported().name == "Debian12 👩‍💻")
+    unknown.name = "\n\u{7}"
+    #expect(unknown.imported().name == "Imported machine")
     #expect(clean.immersion == nil && clean.developer == nil)
     // Nothing of what the archive set reaches the program.
     let arguments = clean.arguments(firmware: "f", capture: "c")

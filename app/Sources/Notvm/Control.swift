@@ -95,6 +95,10 @@ enum Control {
         return found
     }
 
+    /// Whether `text` can stand in a request, which a line break would end. Looked for byte by byte: a carriage return
+    /// and a line feed together are one character to Swift, and equal to neither of them.
+    static func isOneLine(_ text: String) -> Bool { !text.utf8.contains { $0 == 10 || $0 == 13 } }
+
     /// Send one request to the machine running `disk`. Nil when none is.
     static func ask(_ disk: String, _ request: String, within milliseconds: Int32 = 200) -> String? {
         guard let real = realpath(disk, nil) else { return nil }
@@ -114,6 +118,7 @@ enum Control {
         // A machine that has hung must not take the app with it. One that has gone must not kill the app by signal.
         var wait = timeval(tv_sec: Int(milliseconds / 1000), tv_usec: (milliseconds % 1000) * 1000)
         setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
         var on: Int32 = 1
         setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         let connected = withUnsafePointer(to: &address) {

@@ -1275,6 +1275,9 @@
     "Forward Port %@" : {
 
     },
+    "Forward a port of this Mac to the machine’s ssh server" : {
+
+    },
     "Framework" : {
 
     },
@@ -1913,6 +1916,12 @@
     "Model name" : {
 
     },
+    "More" : {
+
+    },
+    "More for this machine" : {
+
+    },
     "More options" : {
 
     },
@@ -2411,9 +2420,6 @@
 
     },
     "Record the Screen…" : {
-
-    },
-    "Record the screen" : {
 
     },
     "Recording %@" : {
@@ -2943,6 +2949,9 @@
     "Shut down “%@”, take a snapshot and start it again?" : {
 
     },
+    "Shut down, restart or force stop" : {
+
+    },
     "Shut the machine down and start it again first." : {
 
     },
@@ -2962,6 +2971,9 @@
 
     },
     "Sidebar order" : {
+
+    },
+    "Sign in to the machine over ssh, in Terminal" : {
 
     },
     "Size" : {

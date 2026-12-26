@@ -29,9 +29,8 @@ after 0.9.0 was released; it still reported 0.9.0, as the version number had not
 that became 1.0.0, not 0.9.0 as released. Nothing here has been rerun on a 1.0.0 build, and the tables below keep the
 results as they were found.
 
-Tried on 2026-12-18 (and the games, Godot and Wine on 2026-12-19) with notvm 0.8.0 and 0.9.0 (this checkout, `./build.sh`, `NOTVM_BIN=target/release/notvm`) and
-virglrenderer 1.3.0 built by `scripts/build-virgl.sh` with the patches in `patches/virglrenderer` (0012 is new, see
-below). Guest: the Debian 13 lab machine ([lab-vm.md](lab-vm.md)), arm64, kernel 6.12.121, Mesa 25.0.7 for OpenGL and
+The Mac's side was virglrenderer 1.3.0 built by `scripts/build-virgl.sh` with the patches in `patches/virglrenderer`.
+Guest: the Debian 13 lab machine ([lab-vm.md](lab-vm.md)), arm64, kernel 6.12.121, Mesa 25.0.7 for OpenGL and
 26.1.6 (backports) for Vulkan. Host: M3 Max, macOS 26. The guest ran headless, with no window on the Mac.
 
 Most runs used 2 vCPUs and 4 GiB (`--cpus 2 --mem 4096`). The first few used 4 vCPUs while `apt` was installing in the
@@ -61,8 +60,8 @@ Vulkan). **Works**: did what was asked. **Issue**: worked, with the problem desc
 | Chromium | 156 | any | works | `--headless --screenshot` of the same page at 1280x800: 12.9 s. Logs D-Bus errors (no session bus over ssh), harmless |
 | Blender | 4.3.2 | `--vulkan` | issue | Opens and works with the guest's software OpenGL: `LIBGL_ALWAYS_SOFTWARE=1 blender` (llvmpipe, OpenGL 4.5, slow viewport). On the GPU it cannot: Blender 4 needs OpenGL 4.3 with storage buffers, and macOS's OpenGL 4.1 has none (`MESA_GL_VERSION_OVERRIDE=4.3` gets past the version check, then Blender quits: "0 SSBO binding locations"); its Vulkan backend refuses Venus, which has no geometry shaders. `blender -b` (no display) runs: 1.4 s. **On the GPU via Zink:** with Mesa 26.1's Zink over Venus and `MESA_GL_VERSION_OVERRIDE=4.3`, Blender opens on the Mac's GPU and EEVEE renders the default scene in about 12 s (30.5 s on llvmpipe); the viewport works in Solid, Material Preview and Wireframe (also with X-ray). Solid with X-ray aborts on the selected object's outline (an adjacency draw without the geometryShader feature, which Metal cannot do); with Overlays > "Outline Selected" off it works, and with the opt-in patched Zink (`scripts/build-zink-guest.sh`) it no longer aborts but draws every edge as the outline. With the opt-in patched KosmicKrisp on the Mac (geometry shaders emulated with compute, `scripts/build-kosmickrisp.sh`, then `VK_DRIVER_FILES=<its folder>`) the guest's `vulkaninfo` shows `geometryShader = true` and Solid + X-ray + Outline Selected draws only the silhouette. See [gl-on-angle.md](gl-on-angle.md) |
 | glmark2 | 2023.01 | `--vulkan` | works | build, texture, phong and refract scenes off screen, 3 s each: score 1395 (1431 before patch 0012) |
-| vkcube | 1.4.304 | `--vulkan` | works | 600 frames on Venus ("Virtio-GPU Venus (Apple M3 Max)") |
-| vkmark | 2025.01 | `--vulkan` | works | the whole suite at 1280x720 scored 346, run while `apt` was busy in the guest; benchmarks.md has 947 on an idle machine |
+| vkcube | 1.4.304 | `--vulkan` | works | 600 frames on Venus ("Virtio-GPU Venus (Apple M3 Max)"); about 280 FPS (MangoHud's log, 14 s) |
+| vkmark | 2025.01 | `--vulkan` | works | the whole suite at 1280x720 scored 346, run while `apt` was busy in the guest; benchmarks.md has 947 on an idle machine, and 1465 with 1.0.0's faster path |
 | SuperTuxKart | 1.4 | `--vulkan` | works | the lighthouse profile run: 118 FPS (30 s, 4 vCPUs) and 114 FPS (10 s, 2 vCPUs); it renders through OpenGL ES 3.0 |
 | 0 A.D. | 0.27.0 | `--vulkan` | works | the recorded replay with its Vulkan renderer (`scripts/bench/game-bench.sh vulkan 0ad-vk 1`, 4 vCPUs): 57.5 FPS |
 | OpenArena | 0.8.8 | `--vulkan` | works (started only) | starts in a window on an OpenGL 4.1 core context and draws its intro; not played |
@@ -75,7 +74,6 @@ Vulkan). **Works**: did what was asked. **Issue**: worked, with the problem desc
 | X-Moto | 0.6.3 | `--vulkan` | works (started only) | profile screen on virgl |
 | Hedgewars | 1.0.2 | `--vulkan` | works (started only) | its menu (Qt) |
 | OpenTTD | 14.1 | `--vulkan` | works (started only) | starts and offers to download its free graphics set (not installed with `--no-install-recommends`) |
-| vkcube | 1.4.304 | `--vulkan` | works | about 280 FPS on Venus (MangoHud's log, 14 s) |
 | Windows programs (Wine) | 10.0 | `--vulkan` | issue | see "Windows programs and DirectX" below |
 | Sound | | | not tried | the lab machine runs with `--no-audio`; a run with the sound card would play through the Mac's speakers |
 
@@ -150,7 +148,7 @@ that Debian does not package), and Direct3D 10 and 11 need what macOS's graphics
   shaders then failed in Wine itself ("Failed to parse DXBC" from shaders Wine's own compiler made).
 - **wined3d over Vulkan** (`WINE_D3D_CONFIG=renderer=vulkan`) refuses Venus (`DXGI_ERROR_UNSUPPORTED`), and **DXVK**
   needs geometry shaders, which Venus does not have (KosmicKrisp, under it, has none, as Metal has none; an opt-in
-  patched KosmicKrisp has them, emulated with compute, and DXVK has not been tried on it: [gl-on-angle.md](gl-on-angle.md)) Debian's
+  patched KosmicKrisp has them, emulated with compute, and DXVK has not been tried on it: [gl-on-angle.md](gl-on-angle.md)). Debian's
   DXVK package, built the old Winelib way, did not load into Wine 10 at all.
 
 So older Direct3D 9-class programs built for ARM64 have a chance through wined3d; Direct3D 10/11 games do not, until
@@ -158,7 +156,7 @@ there are geometry shaders on Metal or an OpenGL past 4.1.
 
 ### Not tried
 
-Blender Cycles and EEVEE renders, long game runs and repeated benchmarks (kept out to keep the Mac cool and quiet),
+Blender Cycles, long game runs and repeated benchmarks (kept out to keep the Mac cool and quiet),
 Xonotic (not in Debian 13), playing the games past their menus, x86 Windows programs (FEX or box64 with Wine), sound (`aplay`, `pw-play`), Docker itself (Podman was used), and Firefox or
 Chromium with a full desktop session.
 

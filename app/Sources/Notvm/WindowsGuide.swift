@@ -22,7 +22,7 @@ struct WindowsGuide: View {
                 .accessibilityElement(children: .combine)
             }
             Link("Open Microsoft’s Page", destination: Installer.windowsPage)
-                .buttonStyle(.borderedProminent)
+                .actionButton(.prominent)
         }
         .padding(18)
         .frame(width: 360, alignment: .leading)

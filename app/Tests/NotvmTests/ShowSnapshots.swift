@@ -64,6 +64,7 @@ func showPictures() async throws {
     }
     try await pictures.draw("add-port", 300, 190) {
         AddPortForm(forward: "2222:22", live: nil, add: { _ in }, host: "2222", guest: "80")
+            .environment(\.stillFrame, true)
     }
     let screen = NSImage(size: NSSize(width: 640, height: 400), flipped: false) { rect in
         NSGradient(starting: .systemIndigo, ending: .systemTeal)?.draw(in: rect, angle: 30)

@@ -139,8 +139,8 @@ struct LargePreview: View {
         .focused($onButton)
         .padding(16)
         .frame(maxWidth: 920, maxHeight: 680)
-        // Round with the screen inside: its 10 and the 16 of padding.
-        .floatingGlass(.rect(cornerRadius: 26), tint: Color(nsColor: .windowBackgroundColor).opacity(0.55))
+        // Round with the screen inside: its 12 and the 16 of padding.
+        .floatingGlass(.rect(cornerRadius: Corner.float), tint: Color(nsColor: .windowBackgroundColor).opacity(0.55))
         .shadow(color: .black.opacity(0.25), radius: 30, y: 16)
         .focusSection()
         .padding(32)
@@ -181,7 +181,7 @@ struct LargePreview: View {
             }
         }
         .aspectRatio(CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
-        .clipShape(.rect(cornerRadius: 10))
+        .clipShape(.rect(cornerRadius: Corner.panel))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(picture == nil ? "No picture of \(machine.name)" : "Screen of \(machine.name)")
@@ -190,10 +190,12 @@ struct LargePreview: View {
     }
 
     private func button(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(title, systemImage: symbol, action: action)
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .help(title)
+        Button(action: action) {
+            Label(title, systemImage: symbol).labelStyle(.iconOnly).frame(width: 16, height: 16)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.circle)
+        .help(title)
     }
 
     private func close() -> KeyPress.Result {

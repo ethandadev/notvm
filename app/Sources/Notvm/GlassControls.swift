@@ -293,8 +293,8 @@ extension View {
         modifier(WelcomeGlass(shape: shape, interactive: interactive))
     }
 
-    /// One of the welcome's button styles, or a drawn stand-in for it in a picture of the welcome.
-    func welcomeButton(_ kind: WelcomeButtonKind) -> some View { modifier(WelcomeButton(kind: kind)) }
+    /// Liquid Glass or a plain style for a button that stands alone, or a drawn stand-in for it in a picture of the app.
+    func actionButton(_ kind: ActionButtonKind) -> some View { modifier(ActionButton(kind: kind)) }
 }
 
 private struct WelcomeGlass<S: Shape>: ViewModifier {
@@ -317,10 +317,10 @@ private struct WelcomeGlass<S: Shape>: ViewModifier {
     }
 }
 
-enum WelcomeButtonKind { case glass, prominent, plain, link }
+enum ActionButtonKind { case glass, prominent, plain, link }
 
-private struct WelcomeButton: ViewModifier {
-    let kind: WelcomeButtonKind
+private struct ActionButton: ViewModifier {
+    let kind: ActionButtonKind
     @Environment(\.stillFrame) private var stillFrame
 
     func body(content: Content) -> some View {
@@ -337,15 +337,17 @@ private struct WelcomeButton: ViewModifier {
     }
 }
 
-/// What a button looks like in a picture of the welcome: its label where it would be, on roughly its own shape.
+/// What a button looks like in a picture of the app: its label where it would be, on roughly its own shape.
 private struct StandInButtonStyle: ButtonStyle {
-    let kind: WelcomeButtonKind
+    let kind: ActionButtonKind
     @Environment(\.controlSize) private var size
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let large = size == .large
+        let large = size == .large || size == .extraLarge
+        let extra = size == .extraLarge
         switch kind {
         case .plain, .link:
             configuration.label
@@ -355,14 +357,16 @@ private struct StandInButtonStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: large ? 15 : 13, weight: .medium))
                 .foregroundStyle(kind == .prominent ? .white : Ink.primary(scheme))
-                .padding(.horizontal, large ? 16 : 12)
-                .frame(height: large ? 32 : 26)
+                .padding(.horizontal, extra ? 18 : large ? 16 : 12)
+                .frame(height: extra ? 36 : large ? 32 : 26)
                 .background {
                     Capsule()
                         .fill(kind == .prominent ? AnyShapeStyle(Color.accentColor)
                               : AnyShapeStyle(.white.opacity(scheme == .dark ? 0.12 : 0.75)))
                         .shadow(color: .black.opacity(0.1), radius: 6, y: 2)
                 }
+                .contrastEdge(Capsule(style: .circular))
+                .opacity(enabled ? 1 : 0.4)
         }
     }
 }

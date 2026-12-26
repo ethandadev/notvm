@@ -156,15 +156,16 @@ struct ShortcutSheet: View {
                 Section(group.title) {
                     ForEach(group.rows) { row in
                         LabeledContent {
-                            HStack(spacing: 3) {
+                            HStack(spacing: 4) {
                                 ForEach(Array(row.caps.enumerated()), id: \.offset) { _, cap in
                                     Text(cap)
                                         .font(.system(.callout, design: .rounded, weight: .medium))
-                                        .frame(minWidth: 22)
+                                        // One letter is nearly a circle, a word a capsule.
+                                        .frame(minWidth: 16)
                                         .padding(.horizontal, 4)
-                                        .padding(.vertical, 2)
-                                        .background(.quaternary.opacity(0.7), in: .rect(cornerRadius: 6))
-                                        .contrastEdge(.rect(cornerRadius: 6))
+                                        .frame(height: 22)
+                                        .background(.quaternary.opacity(0.7), in: Capsule(style: .circular))
+                                        .contrastEdge(Capsule(style: .circular))
                                 }
                             }
                             .accessibilityElement(children: .ignore)
@@ -180,6 +181,7 @@ struct ShortcutSheet: View {
         // As tall as it was where there is room; where a display is set to larger text, shorter, and the form scrolls.
         .frame(width: 460)
         .frame(minHeight: 320, idealHeight: 640, maxHeight: 640)
+        .roundControls()
     }
 }
 

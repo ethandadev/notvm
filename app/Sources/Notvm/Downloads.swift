@@ -88,14 +88,20 @@ final class Downloads {
         }.sorted { $0.id < $1.id }
     }
 
+    /// Two sizes together, or the largest there is: what a server says of a size may be anything.
+    nonisolated static func adding(_ one: Int64, _ other: Int64) -> Int64 {
+        let (sum, over) = one.addingReportingOverflow(other)
+        return over ? .max : sum
+    }
+
     private func summarize() {
         let coming = states.filter { Self.isTransfer($0.value) }
         var (done, total) = (Int64(0), Int64(0))
         for (id, state) in coming {
             if case .fetching(let progress) = state, let size = progress.total {
-                (done, total) = (done + min(progress.done, size), total + size)
+                (done, total) = (Self.adding(done, min(progress.done, size)), Self.adding(total, size))
             } else if state == .checking, let size = asked[id]?.bytes {
-                (done, total) = (done + size, total + size)
+                (done, total) = (Self.adding(done, size), Self.adding(total, size))
             }
         }
         let now = coming.isEmpty ? nil : Overall(
@@ -409,8 +415,20 @@ final class Downloads {
         }
         let file = url.lastPathComponent
         let bytes = try await length(of: url)
-        let kept = FileManager.default.fileExists(atPath: folder.appendingPathComponent(file).path)
+        let kept = Self.isKept(folder.appendingPathComponent(file), bytes: bytes, checksum: wanted)
         return Offer(file: file, url: url, checksum: wanted, bytes: bytes, kept: kept)
+    }
+
+    /// Whether `file` is an image fetched before. One with no checksum to hold it to has to be as large as the server
+    /// says, if it does: a copy that was broken off would otherwise be taken for the whole for good.
+    nonisolated static func isKept(_ file: URL, bytes: Int64?, checksum: Installer.Checksum?) -> Bool {
+        FileManager.default.fileExists(atPath: file.path) && (checksum != nil || isWhole(file, bytes: bytes))
+    }
+
+    nonisolated private static func isWhole(_ file: URL, bytes: Int64?) -> Bool {
+        guard let bytes else { return true }
+        let size = try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber
+        return size?.int64Value == bytes
     }
 
     private func fetch(_ offer: Offer, of installer: Installer, into folder: URL) async throws -> URL {
@@ -420,6 +438,8 @@ final class Downloads {
             if let wanted = offer.checksum,
                try await Task.detached(operation: { try wanted.matches(destination) }).value == false {
                 try Task.checkCancellation()
+                try FileManager.default.removeItem(at: destination)
+            } else if !Self.isKept(destination, bytes: offer.bytes, checksum: offer.checksum) {
                 try FileManager.default.removeItem(at: destination)
             } else {
                 return destination
@@ -439,6 +459,8 @@ final class Downloads {
         if let wanted = offer.checksum {
             let matches = try await Task.detached { try wanted.matches(temporary) }.value
             guard matches else { throw Failure.corrupt }
+        } else if !Self.isWhole(temporary, bytes: offer.bytes) {
+            throw Failure.corrupt
         }
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: temporary, to: destination)

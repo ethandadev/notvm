@@ -133,7 +133,7 @@ struct DisguisePage: View {
                     .font(.system(size: 13, weight: .medium))
                     .contentTransition(.opacity)
             }
-            .welcomeButton(.link)
+            .actionButton(.link)
             .arrives(3)
             Text("Only the names it reports change, not the hardware. New Linux and Windows machines start with these; change them on a machine’s Hardware tab.")
                 .font(.callout)
@@ -187,7 +187,7 @@ struct SuspendPage: View {
                         Label(asleep ? "Resume" : "Suspend", systemImage: asleep ? "play.fill" : "moon.zzz.fill")
                             .contentTransition(.symbolEffect(.replace))
                     }
-                    .welcomeButton(.glass)
+                    .actionButton(.glass)
                     .controlSize(.large)
                     .focused($focused)
                 }
@@ -359,12 +359,12 @@ struct ReadyPage: View {
                     }
                     HStack(spacing: 14) {
                         Button(file == nil ? "Choose a File…" : "Choose Another…", action: choose)
-                            .welcomeButton(.link)
+                            .actionButton(.link)
                         if intel {
-                            Button("Get an ARM64 Installer", action: getARM64).welcomeButton(.link)
+                            Button("Get an ARM64 Installer", action: getARM64).actionButton(.link)
                         } else if windows {
                             WindowsGuideButton(title: "How to Get Windows 11…")
-                                .welcomeButton(.link)
+                                .actionButton(.link)
                         }
                     }
                 }
@@ -376,7 +376,7 @@ struct ReadyPage: View {
                         .lineLimit(1).truncationMode(.middle)
                     RoomNote(installer: installer, offer: offer)
                     Button("Change Details…", action: changeDetails)
-                        .welcomeButton(.link)
+                        .actionButton(.link)
                         .accessibilityHint("Opens New Machine, to choose the name, the disk size and more")
                 }
                 .frame(maxWidth: 480)

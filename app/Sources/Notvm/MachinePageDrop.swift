@@ -52,8 +52,8 @@ struct DropHighlight: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 14).fill(.tint.opacity(0.08))
-            RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [6]))
+            RoundedRectangle(cornerRadius: Corner.panel).fill(.tint.opacity(0.08))
+            RoundedRectangle(cornerRadius: Corner.panel).strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [6]))
             Label(words, systemImage: "arrow.down.doc")
                 .font(.headline)
                 .padding(.horizontal, 16)

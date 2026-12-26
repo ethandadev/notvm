@@ -294,7 +294,7 @@ struct HealthStrip: View {
         let failure = library.scheduledFailures[machine.id]
         // Not while the restart that puts them in place is under way.
         let waiting = library.restarts[machine.id] == nil && library.changesWaiting(machine) == true
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             if waiting {
                 banner("arrow.clockwise", .secondary, Self.waitingWords, fix: restartNow)
             }
@@ -396,15 +396,17 @@ struct HealthStrip: View {
         _ symbol: String, _ color: Color, _ text: LocalizedStringResource, fix: (Health.Fix, () -> Void)? = nil,
         dismiss: (() -> Void)? = nil
     ) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: symbol)
                 .foregroundStyle(color)
                 .accessibilityHidden(true)
-            Text(text).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let (fix, perform) = fix {
                 Button(fix.title, action: perform)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .fixedSize()
                     .disabled(fix.refused != nil)
                     .help(fix.refused ?? "")
                     .accessibilityHint(fix.refused ?? "")
@@ -414,16 +416,20 @@ struct HealthStrip: View {
                     dismiss()
                 } label: {
                     Image(systemName: "xmark").font(.caption.weight(.semibold))
+                        .frame(width: 20, height: 20)
+                        .contentShape(.circle)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
                 .help("Dismiss")
                 .accessibilityLabel("Dismiss")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
-        .contrastEdge(.rect(cornerRadius: 10))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Corner.panel))
+        .contrastEdge(.rect(cornerRadius: Corner.panel))
+        .buttonBorderShape(.capsule)
         .accessibilityElement(children: .contain)
         .transition(.moving(.rise, still: still))
     }

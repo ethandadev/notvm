@@ -1,9 +1,14 @@
 # Command line
 
-Everything the app does, and more, from a terminal. New here? Start with the [README](../README.md); to build notvm, see [Developing](developing.md).
+Everything the app does, and more, from a terminal. If the app has no switch for an option, type the option into the
+machine's **More options** (Advanced tab, For developers). New here? Start with the [README](../README.md); to build
+notvm, see [Developing](developing.md).
 
-The command-line program needs an Apple silicon Mac (M1 or newer) on macOS 15 or later. [Developing](developing.md)
+The command-line program needs an Apple silicon Mac (M1 or newer) on macOS 15 or later: it is built and
+its tests run on 15, but the machines these pages tell of were run on 26. [Developing](developing.md)
 says what it takes to build it.
+
+`notvm --help` lists the options and commands, and `notvm <command> --help` what one command takes.
 
 Press `Ctrl-A x` to quit a running machine. Add `--timings` to print boot phase times and VM exit counts, and, when the machine ends, what the guest's processors spent on each device's registers (accesses, time waiting for the device, time in it).
 
@@ -188,6 +193,9 @@ notvm ctl disk.img fork twin.img          # a second machine from this moment (s
 notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
 notvm ctl disk.img usb-stick ~/Photos     # a USB stick made of files and folders
 notvm ctl disk.img record demo.mp4        # film the screen (--sound for its sound), and record stop
+notvm ctl disk.img immersive on           # immersive mode of a machine with a window, and off
+notvm ctl disk.img touch scroll down 40   # fingers on the touchpad (docs/touchpad.md has the rest)
+notvm ctl disk.img log debug              # more in the log while it runs, and log normal
 ```
 
 While paused the guest's clock stands still too, so it sees no gap; its time of day is that much behind until it next
@@ -272,7 +280,8 @@ window it says 60, or 120 with 3D. `--refresh <Hz>` (50 to 120) sets it for good
 CPU, so a moving picture at 120 Hz takes it more work than at 60, and it may not keep up; `--refresh 60` goes back. A
 picture that stands still costs no more.
 
-Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
+Linux with `--gpu` is offered a new resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
+The desktop has to take it: KDE Plasma does, a plain Openbox session stayed as it was although `ctl resize` answered `ok`.
 Elsewhere the picture is scaled to the window.
 
 ## Network
@@ -630,6 +639,13 @@ For developers in a machine's settings, which turns on the blocking with it.
 | `--no-serial-console` | the firmware tables name no serial console, so systems put theirs on the screen |
 | `--fullscreen` | open the window full screen |
 | `--screenshot <file.png>` | write a picture of the screen to the file every second, and on exit |
+| `--immersive` | open the window in [immersive mode](immersive.md) |
+| `--immersive-display <name>` | the display immersive mode fills, by its name in System Settings |
+| `--shortcuts <list>` | the keys of immersive mode, pausing and shutting down ([how to write them](immersive.md)) |
+| `--web-share <folder>`, `--web-share-ro <folder>` | serve a folder over WebDAV, for a system with no virtiofs; the second is read-only ([more](stealth.md#shared-folders-on-any-system)) |
+| `--no-tpm` | no TPM, where there would be one |
+| `--no-usb` | no USB controller, so no keyboard or pointer either |
+| `--no-usb-display` | with `--stealth`, no USB display adapter |
 | `--sandbox`, `--no-sandbox` | put the process that runs the machine in macOS's sandbox, or leave it out; see [sandbox.md](sandbox.md) |
 
 ## Clipboard and files
@@ -667,7 +683,7 @@ While it runs:
   dropped on the machine's window (not when it is sandboxed) is saved to the guest's Downloads. A folder travels as a zip that the script unpacks (with bsdtar, unzip or Python on Linux); the zip is
   removed from the Mac's temporary folder when the guest has it, and after two hours if it never does.
 - A file put into the "To Mac" folder on the guest's desktop is saved to the Mac's Downloads, marked as downloaded. A
-  run takes at most 4 GB of them, and at most 2 GB in one file.
+  run takes at most 2 GiB and 200 files, and at most 512 MiB in one file ([how to change that](sharing.md#what-it-is-safe-against-and-what-it-is-not)).
 - Folders in "To Mac" are not sent; compress them first.
 - On Linux, notifications shown in the guest are also shown on the Mac (at most one every two seconds). This needs
   `dbus-monitor`, which desktops come with. Not on Windows.

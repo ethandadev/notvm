@@ -534,7 +534,7 @@ pub fn list() -> ! {
     }
 }
 
-const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|suspend
+pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|suspend
        notvm ctl <disk> ports                                (the ports forwarded to the guest, one to a line)
        notvm ctl <disk> helper                               (whether the helper script in the guest is running)
        notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)

@@ -23,6 +23,33 @@ extension View {
     }
 }
 
+/// The radii of panels: an outer corner is the inner one plus the space between them.
+enum Corner {
+    static let inner: CGFloat = 8
+    static let panel: CGFloat = 12
+    static let notice: CGFloat = 18
+    static let card: CGFloat = 24
+    static let float: CGFloat = 28
+}
+
+extension View {
+    /// Capsules for every button inside; a single icon asks for a circle itself. Once at each window's root,
+    /// outside its sheets and popovers, so that they are round too.
+    func roundControls() -> some View { buttonBorderShape(.capsule) }
+}
+
+extension Image {
+    /// The dots of a round menu, in a square as large as a round button's symbol: a menu takes no frame from its label,
+    /// and without one its circle comes out smaller than a button's.
+    static var roundMenuDots: Image {
+        Image(size: CGSize(width: 16, height: 16)) { context in
+            let dots = Text(Image(systemName: "ellipsis")).font(.system(size: 13, weight: .semibold))
+            context.draw(context.resolve(dots), at: CGPoint(x: 8, y: 8))
+        }
+        .renderingMode(.template)
+    }
+}
+
 /// Words that warn, or say what failed, in the text's own colour with only the triangle tinted: whole sentences in
 /// orange or red are hard to read in light mode.
 struct WarningLabel: View {

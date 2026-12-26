@@ -43,7 +43,7 @@ struct FilmButton: View {
         Button(action: action) {
             Label("Watch the Film", systemImage: "play.fill")
         }
-        .welcomeButton(.glass)
+        .actionButton(.glass)
         .controlSize(.large)
         .accessibilityHint("Plays a short film about notvm, with sound")
     }
@@ -62,7 +62,7 @@ struct FilmScreen: View {
             HStack {
                 Spacer()
                 Button("Done", action: done)
-                    .welcomeButton(.glass)
+                    .actionButton(.glass)
                     .controlSize(.large)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityHint("Closes the film")

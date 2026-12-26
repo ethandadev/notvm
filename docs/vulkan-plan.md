@@ -77,8 +77,8 @@ The guest's driver shares a frame with its compositor only if the renderer offer
 The Metal drivers have no such thing, so the renderer offers the name to the guest and keeps it from the driver
 (`patches/virglrenderer/0008`). Memory already reaches notvm as Mach memory entries, so notvm hands those pages to
 virglrenderer, whose OpenGL side fills the compositor's texture straight from them (`0009`). The guest's copies are
-gone; the Mac still uploads each frame once. Removing that too would need IOSurface-backed images in the renderer,
-which KosmicKrisp has no way to take.
+gone. Since 1.0.0 the processor's upload is gone too: an IOSurface is laid over those pages and the GPU copies from it
+into the texture ([benchmarks.md](benchmarks.md) has the numbers and the cases that still upload).
 
 ## Approaches
 
