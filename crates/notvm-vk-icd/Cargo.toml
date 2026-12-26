@@ -10,6 +10,10 @@ repository.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# The driver on the GPU that draws nothing, for tests of the interface alone.
+fake = []
+
 [dependencies]
 notvm-msl.workspace = true
 notvm-mtl.workspace = true
