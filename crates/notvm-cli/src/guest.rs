@@ -313,6 +313,14 @@ mod tests {
     }
 
     #[test]
+    fn a_fex_set_up_that_fails_takes_its_ppa_off_again() {
+        assert!(X86_SCRIPT.contains(r#"$APT update || fex_failed "#));
+        assert!(X86_SCRIPT.contains(r#"fex-emu-binfmt64 || fex_failed "#));
+        assert!(X86_SCRIPT.contains(r#"$SUDO rm -f "$FEX_SOURCES" "$FEX_KEYRING"
+  die "#));
+    }
+
+    #[test]
     fn the_root_file_system_is_fetched_without_a_window_and_looked_for() {
         assert!(X86_SCRIPT.contains("FEXRootFSFetcher -y -x --force-ui=tty\n    have_rootfs || die"));
     }
