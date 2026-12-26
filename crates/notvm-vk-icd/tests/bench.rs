@@ -634,6 +634,33 @@ fn what_an_object_would_need_is_answered_without_it() {
 }
 
 #[test]
+fn what_is_chained_to_an_answer_is_written() {
+    let driver = Driver::new();
+    let device = &driver.device;
+    // SAFETY: good structures and handles.
+    unsafe {
+        let mut count = vk::DescriptorSetVariableDescriptorCountLayoutSupport::default();
+        count.max_variable_descriptor_count = 0xdead;
+        let mut support = vk::DescriptorSetLayoutSupport::default().push_next(&mut count);
+        device.get_descriptor_set_layout_support(&vk::DescriptorSetLayoutCreateInfo::default(), &mut support);
+        assert_eq!(count.max_variable_descriptor_count, 0);
+
+        // The feedback is cleared even of a pipeline that is refused.
+        let dirty = vk::PipelineCreationFeedback { flags: vk::PipelineCreationFeedbackFlags::VALID, duration: 77 };
+        let (mut whole, mut stages) = (dirty, [dirty; 2]);
+        let mut feedback = vk::PipelineCreationFeedbackCreateInfo::default()
+            .pipeline_creation_feedback(&mut whole)
+            .pipeline_stage_creation_feedbacks(&mut stages);
+        let info = [vk::GraphicsPipelineCreateInfo::default().push_next(&mut feedback)];
+        assert!(device.create_graphics_pipelines(vk::PipelineCache::null(), &info, None).is_err());
+        for one in [whole, stages[0], stages[1]] {
+            assert_eq!((one.flags.as_raw(), one.duration), (0, 0));
+        }
+    }
+    driver.end();
+}
+
+#[test]
 fn a_name_is_not_an_extension() {
     let entry = entry();
     let names: [&CStr; 1] = [c"VK_KHR_surface"];

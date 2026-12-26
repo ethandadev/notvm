@@ -122,6 +122,16 @@ pub unsafe extern "system" fn get_descriptor_set_layout_support(
         let bindings = unsafe { bindings(info) };
         let fits = bindings.is_ok_and(|bindings| notvm_msl::SetLayout::new(bindings).is_ok());
         out.supported = fits.into();
+        // SAFETY: the caller's chain.
+        for one in unsafe { chain(out.p_next) } {
+            // SAFETY: the structure's type says what it is, and it is the caller's to be written.
+            unsafe {
+                if (*one).s_type == vk::StructureType::DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_LAYOUT_SUPPORT {
+                    let count = one.cast_mut().cast::<vk::DescriptorSetVariableDescriptorCountLayoutSupport<'_>>();
+                    (*count).max_variable_descriptor_count = 0;
+                }
+            }
+        }
         Some(())
     });
 }
@@ -500,6 +510,25 @@ unsafe fn pipeline(device: &Device, info: &vk::GraphicsPipelineCreateInfo<'_>) -
     Ok(handle(device.core.create_pipeline(&desc).map_err(code)?))
 }
 
+/// Nothing is measured: every feedback that was asked for is left without its `VALID` bit.
+///
+/// # Safety
+/// `info` and its chain are good.
+unsafe fn no_feedback(info: &vk::GraphicsPipelineCreateInfo<'_>) {
+    // SAFETY: the caller's promise.
+    let Some(asked) = (unsafe { find::<vk::PipelineCreationFeedbackCreateInfo<'_>>(info.p_next) }) else { return };
+    // SAFETY: the caller's places, `pipeline_stage_creation_feedback_count` of them for the stages.
+    unsafe {
+        if let Some(whole) = asked.p_pipeline_creation_feedback.as_mut() {
+            *whole = Default::default();
+        }
+        let stages = asked.p_pipeline_stage_creation_feedbacks;
+        if !stages.is_null() {
+            std::ptr::write_bytes(stages, 0, asked.pipeline_stage_creation_feedback_count as usize);
+        }
+    }
+}
+
 /// Each pipeline that cannot be made is the null handle; the answer is the first reason.
 ///
 /// # Safety
@@ -522,6 +551,8 @@ pub unsafe extern "system" fn create_graphics_pipelines(
         unsafe { std::ptr::write_bytes(out, 0, infos.len()) };
         let mut first = Ok(());
         for (i, info) in infos.iter().enumerate() {
+            // SAFETY: the caller's promise.
+            unsafe { no_feedback(info) };
             // SAFETY: the caller's promise; inside the `count` handles.
             match unsafe { pipeline(device, info) } {
                 // SAFETY: as above.
