@@ -150,13 +150,6 @@ extension NSWindow {
         try await click(text, { element(text) }, until: done)
     }
 
-    /// Press the button that says `text` the way VoiceOver presses it: a destructive one takes no click made by hand.
-    func pressAsVoiceOver(_ text: String) throws {
-        let button = try #require(element(text), "no \(text)")
-        #expect(button.enabled)
-        _ = button.object.perform(NSSelectorFromString("accessibilityPerformPress"))
-    }
-
     /// Answer the question this window asks, with AppKit's own button, and wait for it to go. A destructive one takes
     /// no click made by hand.
     @MainActor

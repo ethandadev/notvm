@@ -142,11 +142,16 @@ struct PressTests {
         try await window.answer("Restore")
         try await until("the disk to go back") { keep.read(disk.path) == "first" && idle() }
 
-        try window.pressAsVoiceOver("Delete snapshot mine")
-        try await window.answer("Cancel")
-        #expect(kept())
-        try window.pressAsVoiceOver("Delete snapshot mine")
-        try await window.answer("Delete")
+        // Delete is in the row's menu, which SwiftUI fills only as it opens on the screen: the page is asked instead.
+        window.dismiss()
+        keep.library.asked = .delete("mine")
+        for answer in ["Cancel", "Delete"] {
+            let page = FrontWindow(view, width: 700, height: 1800)
+            defer { page.dismiss() }
+            #expect(kept())
+            try await page.answer(answer)
+            if answer == "Cancel" { #expect(kept()) }
+        }
         try await until("the snapshot to go") { !kept() && idle() }
     }
 
