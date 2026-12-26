@@ -199,8 +199,8 @@ mod tests {
 
     #[test]
     fn what_is_not_translated_ends_the_block() {
-        // mov eax, 1; div ecx; inc eax
-        let bytes = [0xb8, 1, 0, 0, 0, 0xf7, 0xf1, 0xff, 0xc0];
+        // mov eax, 1; cpuid; inc eax
+        let bytes = [0xb8, 1, 0, 0, 0, 0x0f, 0xa2, 0xff, 0xc0];
         assert_eq!(code(&bytes, Order::Tso).done, 1);
         assert_eq!(code(&bytes[5..], Order::Tso), Code::default());
         // Nothing but 64-bit code yet.
@@ -252,6 +252,17 @@ mod tests {
             let at = cas.iter().position(|w| w & 0xffe0_fc00 == 0xc8e0_fc00).unwrap();
             assert_eq!(cas[..at].contains(&DMB_ISH), before);
             assert!(cas[at..].contains(&DMB_ISH));
+        }
+    }
+
+    #[test]
+    fn without_sse_a_block_ends_before_the_first_xmm_instruction() {
+        // inc eax; pxor xmm0, xmm0; inc eax
+        let insns = block(&[0xff, 0xc0, 0x66, 0x0f, 0xef, 0xc0, 0xff, 0xc0]);
+        let b = Block { start: 0x1000, mode: Mode::Long64, insns: &insns };
+        for (sse, done) in [(true, 3), (false, 1)] {
+            let options = Options { sse, ..Options::new(Order::Tso) };
+            assert_eq!(translate_for(&b, &options).done, done);
         }
     }
 
