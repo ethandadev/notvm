@@ -14,7 +14,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${NOTVM_FUZZ_OUT:-$ROOT/build/fuzz-virgl}
 LLVM=${LLVM:-$(brew --prefix llvm)/bin}
-export ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1:quarantine_size_mb=64:abort_on_error=0
+export ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1:quarantine_size_mb=64:abort_on_error=0:log_path="$OUT/said/fault"
 
 fuzzer() {
     local source
@@ -36,7 +36,7 @@ build() {
 }
 
 run() {
-    mkdir -p "$OUT/corpus" "$OUT/found"
+    mkdir -p "$OUT/corpus" "$OUT/found" "$OUT/said"
     # Short inputs choose nothing, so begin with some long ones of noise.
     if [ -z "$(ls -A "$OUT/corpus")" ]; then
         for n in $(seq 1 60); do head -c $((n * 200)) /dev/urandom >"$OUT/corpus/noise-$n"; done
@@ -51,6 +51,6 @@ case ${1:-} in
     build) build ;;
     fuzzer) fuzzer ;;
     run) shift; run "$@" ;;
-    again) shift; exec "$OUT/streams" -timeout=60 "$@" ;;
+    again) shift; export ASAN_OPTIONS=${ASAN_OPTIONS%:log_path=*}; exec "$OUT/streams" -timeout=60 "$@" ;;
     *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
