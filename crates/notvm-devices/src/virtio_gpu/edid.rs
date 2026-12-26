@@ -41,21 +41,27 @@ fn sayable(width: u32, height: u32, refresh: u32) -> u32 {
     }
 }
 
-/// A monitor of `width`×`height` at `refresh` Hz. That is one block of 128 bytes where its timing fields can say it,
+/// [`edid_for`] the first monitor.
+pub fn edid(width: u32, height: u32, refresh: u32) -> Option<Vec<u8>> {
+    edid_for(0, width, height, refresh)
+}
+
+/// A monitor of `width`×`height` at `refresh` Hz. `number` counts the monitors of one adapter from 0: each after the
+/// first has a name and a serial number of its own, by which desktops tell them apart. That is one block of 128 bytes where its timing fields can say it,
 /// and otherwise a second, DisplayID block: the fields end at 4095 pixels and 655 MHz, and a 5K display, or a 4K one
 /// at 120 Hz, is past that. `None` if the size cannot be described either way.
-pub fn edid(width: u32, height: u32, refresh: u32) -> Option<Vec<u8>> {
+pub fn edid_for(number: usize, width: u32, height: u32, refresh: u32) -> Option<Vec<u8>> {
     if width == 0 || height == 0 || width > 16384 || height > 16384 {
         return None;
     }
     let refresh = sayable(width, height, refresh);
     let fits = width <= 4095 && height <= 4095 && timing(width, height, refresh).0 <= MAX_CLOCK;
     if fits {
-        return Some(base(width, height, refresh, None)?.to_vec());
+        return Some(base(number, width, height, refresh, None)?.to_vec());
     }
     // The first block then holds a mode a quarter of the size, for whatever does not read the second.
     let second = Some((width, height, refresh));
-    let first = base((width / 2).min(4088), (height / 2).min(4088), 60, second)?;
+    let first = base(number, (width / 2).min(4088), (height / 2).min(4088), 60, second)?;
     Some([first, extension(width, height, refresh)].concat())
 }
 
@@ -94,7 +100,7 @@ fn limits(modes: impl IntoIterator<Item = (u64, u32)>) -> [u8; 3] {
 }
 
 /// The first block. `second` is the mode that a further block states, if there is one, so that the range covers it.
-fn base(width: u32, height: u32, refresh: u32, second: Option<(u32, u32, u32)>) -> Option<[u8; 128]> {
+fn base(number: usize, width: u32, height: u32, refresh: u32, second: Option<(u32, u32, u32)>) -> Option<[u8; 128]> {
     let own = |refresh| timing(width, height, refresh);
     let (clock, vblank) = [refresh, 60].into_iter().map(own).find(|&(clock, _)| clock <= MAX_CLOCK)?;
     let second_mode = second.map(|(width, height, refresh)| (timing(width, height, refresh).0, width));
@@ -106,6 +112,8 @@ fn base(width: u32, height: u32, refresh: u32, second: Option<(u32, u32, u32)>) 
     e[..8].copy_from_slice(&[0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0]);
     e[8..10].copy_from_slice(&0x30aeu16.to_be_bytes()); // "LEN"
     e[10..12].copy_from_slice(&0x40a9u16.to_le_bytes()); // product
+                                                         // The first monitor says no serial number, as when there could be only one.
+    e[12..16].copy_from_slice(&(number as u32).to_le_bytes());
     e[16..20].copy_from_slice(&[12, 33, 1, 4]); // week 12 of 2023, EDID 1.4
     e[20..25].copy_from_slice(&[0xa5, (wide_mm / 10) as u8, (high_mm / 10) as u8, 120, 0x06]);
     e[25..35].copy_from_slice(&[0xee, 0x91, 0xa3, 0x54, 0x4c, 0x99, 0x26, 0x0f, 0x50, 0x54]); // sRGB
@@ -123,7 +131,13 @@ fn base(width: u32, height: u32, refresh: u32, second: Option<(u32, u32, u32)>) 
 
     // Name, then the range of rates, then nothing.
     e[72..77].copy_from_slice(&[0, 0, 0, 0xfc, 0]);
-    e[77..90].copy_from_slice(b"LEN L156\n    ");
+    let mut name = *b"LEN L156\n    ";
+    if number > 0 {
+        let text = format!("LEN L156 {}\n", number + 1);
+        name = [b' '; 13];
+        name.iter_mut().zip(text.bytes()).for_each(|(to, from)| *to = from);
+    }
+    e[77..90].copy_from_slice(&name);
     e[90..95].copy_from_slice(&[0, 0, 0, 0xfd, 0]);
     e[94] = flags;
     e[95..108].copy_from_slice(&[48, 125, 30, line, fastest, 0, 0x0a, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20]);

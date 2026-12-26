@@ -204,8 +204,8 @@ impl Engine {
                 }
                 gl.resource_unref(id);
                 self.contexts.values_mut().for_each(|c| c.forget(id));
-                if self.scanout.is_some_and(|(s, _)| s == id) {
-                    self.blank();
+                for m in self.showing(id) {
+                    self.blank(m);
                 }
                 Ok(())
             }
@@ -230,23 +230,24 @@ impl Engine {
                 Ok(())
             }
             CMD_SET_SCANOUT => {
-                let (area, scanout, id) = (rect(req, 24), le32(req, 40), le32(req, 44));
-                if scanout != 0 {
+                let (area, m, id) = (rect(req, 24), le32(req, 40) as usize, le32(req, 44));
+                if m >= self.monitors.len() {
                     return Err(ERR_PARAMETER);
                 }
                 if id == 0 {
-                    self.blank();
+                    self.blank(m);
                     return Ok(());
                 }
                 let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
                 let view = shown(area, &r.args)?;
                 // As in 2D: a page flip must not blank the screen first.
-                if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
-                    self.blank();
+                if self.monitors[m].scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
+                    self.blank(m);
                 }
-                self.screen.set_picture_size(view.w, view.h);
-                self.scanout = Some((id, view));
-                self.picture = None;
+                let monitor = &mut self.monitors[m];
+                monitor.screen.set_picture_size(view.w, view.h);
+                monitor.scanout = Some((id, view));
+                monitor.picture = None;
                 // The guest flushes what it wants shown; copying it back from the GPU here too would do it twice.
                 Ok(())
             }
@@ -258,8 +259,10 @@ impl Engine {
                 if !self.hosted.contains_key(&id) {
                     return Err(ERR_RESOURCE);
                 }
-                if self.scanout.is_some_and(|(s, _)| s == id) && !self.hand_over(gl)? {
-                    self.present(gl, rect(req, 24))?;
+                for m in self.showing(id) {
+                    if !self.hand_over(gl, m)? {
+                        self.present(gl, m, rect(req, 24))?;
+                    }
                 }
                 Ok(())
             }
@@ -351,12 +354,12 @@ impl Engine {
                 Ok(())
             }
             CMD_UPDATE_CURSOR => {
-                self.host_cursor(gl, req)?;
-                self.redraw(gl)
+                let changed = self.host_cursor(gl, req)?;
+                self.redraw(gl, &changed)
             }
             CMD_MOVE_CURSOR => {
-                self.screen.move_cursor(le32(req, 28), le32(req, 32));
-                self.redraw(gl)
+                let changed = self.move_cursor(req)?;
+                self.redraw(gl, &changed)
             }
             CMD_CREATE_BLOB => self.create_blob(gl, req, context),
             CMD_UNMAP_BLOB => self.unmap_blob(id),
@@ -383,14 +386,6 @@ impl Engine {
             .collect()
     }
 
-    /// Stop showing the scanout, including frames of it still on their way.
-    pub(super) fn blank(&mut self) {
-        self.scanout = None;
-        self.picture = None;
-        self.held.retain(|(_, held)| !matches!(held, Held::Frame(_)));
-        self.screen.blank_scanout();
-    }
-
     fn host_create(&mut self, gl: &mut dyn Renderer, args: ResourceArgs) -> Result<(), u32> {
         if args.handle == 0 || self.hosted.contains_key(&args.handle) || self.blobs.contains_key(&args.handle) {
             return Err(ERR_RESOURCE);
@@ -404,50 +399,54 @@ impl Engine {
         Ok(())
     }
 
-    /// Show the scanout resource as a whole frame, which stays on the GPU all the way to the window. False if the
-    /// shown part is not the size of the window's picture, which that path does not do.
-    pub(super) fn hand_over(&mut self, gl: &mut dyn Renderer) -> Result<bool, u32> {
-        let Some((id, view)) = self.scanout else { return Ok(false) };
+    /// Show the resource of monitor `m` as a whole frame, which stays on the GPU all the way to the window. False
+    /// if the shown part is not the size of the window's picture, which that path does not do.
+    pub(super) fn hand_over(&mut self, gl: &mut dyn Renderer, m: usize) -> Result<bool, u32> {
+        let Some((id, view)) = self.monitors[m].scanout else { return Ok(false) };
         // A blob on the screen has no texture; its flushes copy it.
-        if self.blobs.contains_key(&id) || (view.w, view.h) != self.screen.picture_size() {
+        if self.blobs.contains_key(&id) || (view.w, view.h) != self.monitors[m].screen.picture_size() {
             return Ok(false);
         }
+        let frames = &mut self.monitors[m].frames;
         // Frames of the size before are no use any more.
-        if self.frames.first().is_some_and(|f| (f.width(), f.height()) != (view.w as usize, view.h as usize)) {
-            self.frames.clear();
+        if frames.first().is_some_and(|f| (f.width(), f.height()) != (view.w as usize, view.h as usize)) {
+            frames.clear();
         }
-        if self.frames.is_empty() {
+        if frames.is_empty() {
             let new = || Surface::new(view.w as usize, view.h as usize).map(Arc::new);
-            self.frames = (0..4).map(|_| new()).collect::<Option<_>>().ok_or(ERR_NO_MEMORY)?;
+            *frames = (0..4).map(|_| new()).collect::<Option<_>>().ok_or(ERR_NO_MEMORY)?;
         }
         // Let no more than two frames queue up behind the GPU.
-        if self.held.iter().filter(|(_, held)| matches!(held, Held::Frame(_))).count() >= 2 {
+        let queued = |held: &Held| matches!(held, Held::Frame(to, _) if *to == m);
+        if self.held.iter().filter(|(_, held)| queued(held)).count() >= 2 {
             gl.finish();
         }
         // One that is neither on show here nor still being read by the window server, if there is one.
+        let frames = &self.monitors[m].frames;
         let spare = |f: &&Arc<Surface>| Arc::strong_count(f) == 1;
-        let free = self.frames.iter().filter(spare).find(|f| !f.in_use()).or_else(|| self.frames.iter().find(spare));
+        let free = frames.iter().filter(spare).find(|f| !f.in_use()).or_else(|| frames.iter().find(spare));
         let frame = free.ok_or(ERR_UNSPEC)?.clone();
         if !gl.present(id, view.x, view.y, &frame) {
             return Err(ERR_UNSPEC);
         }
-        self.held.push_back((gl.mark(), Held::Frame(frame)));
+        self.held.push_back((gl.mark(), Held::Frame(m, frame)));
         Ok(true)
     }
 
-    /// The cursor is part of the frame, so moving it takes a new one.
-    fn redraw(&mut self, gl: &mut dyn Renderer) -> Result<(), u32> {
-        let showing_frames =
-            self.screen.surface().is_some() || self.held.iter().any(|(_, held)| matches!(held, Held::Frame(_)));
-        if showing_frames {
-            self.hand_over(gl)?;
+    /// The cursor is part of the frame, so moving it takes a new one on the monitors it changes.
+    fn redraw(&mut self, gl: &mut dyn Renderer, monitors: &[usize]) -> Result<(), u32> {
+        for &m in monitors {
+            let on_its_way = |(_, held): &(u64, Held)| matches!(held, Held::Frame(to, _) if *to == m);
+            if self.monitors[m].screen.surface().is_some() || self.held.iter().any(on_its_way) {
+                self.hand_over(gl, m)?;
+            }
         }
         Ok(())
     }
 
-    /// Read the changed part of the scanout resource back from the GPU into the window's picture.
-    pub(super) fn present(&mut self, gl: &mut dyn Renderer, area: Rect) -> Result<(), u32> {
-        let Some((id, view)) = self.scanout else { return Ok(()) };
+    /// Read the changed part of the resource monitor `m` shows back from the GPU into the window's picture.
+    pub(super) fn present(&mut self, gl: &mut dyn Renderer, m: usize, area: Rect) -> Result<(), u32> {
+        let Some((id, view)) = self.monitors[m].scanout else { return Ok(()) };
         let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
         let area = area.clip(r.args.width, r.args.height);
         let (x0, y0) = (area.x.max(view.x), area.y.max(view.y));
@@ -470,15 +469,16 @@ impl Engine {
             return Err(ERR_UNSPEC);
         }
         pixels.iter_mut().for_each(|p| *p &= 0x00ff_ffff);
-        self.screen.write_scanout(part.x - view.x, part.y - view.y, part.w, &pixels);
+        self.monitors[m].screen.write_scanout(part.x - view.x, part.y - view.y, part.w, &pixels);
         Ok(())
     }
 
-    fn host_cursor(&mut self, gl: &mut dyn Renderer, req: &[u8]) -> Result<(), u32> {
+    /// The monitors whose picture the command changes.
+    fn host_cursor(&mut self, gl: &mut dyn Renderer, req: &[u8]) -> Result<Vec<usize>, u32> {
         let (x, y, id) = (le32(req, 28), le32(req, 32), le32(req, 40));
+        let m = self.cursor_monitor(req)?;
         if id == 0 {
-            self.screen.set_cursor(None);
-            return Ok(());
+            return Ok(self.hide_cursor(m));
         }
         let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
         if r.args.width != CURSOR_SIZE || r.args.height != CURSOR_SIZE {
@@ -492,8 +492,7 @@ impl Engine {
             return Err(ERR_UNSPEC);
         }
         let (hot_x, hot_y) = (le32(req, 44), le32(req, 48));
-        self.screen.set_cursor(Some(Cursor { x, y, hot_x, hot_y, pixels }));
-        Ok(())
+        Ok(self.put_cursor(m, Cursor { x, y, hot_x, hot_y, pixels }))
     }
 }
 

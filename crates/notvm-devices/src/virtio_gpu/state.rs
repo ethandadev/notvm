@@ -33,18 +33,37 @@ impl Engine {
                 w.u32(len);
             }
         }
-        w.bool(self.scanout.is_some());
-        if let Some((id, view)) = self.scanout {
+        self.save_scanout(0, w);
+        w.u32(self.cursor_resource);
+        self.save_cursor(0, w);
+        self.save_wanted(0, w);
+        // The other monitors come last, so that what one monitor saves is what it always was.
+        for m in 1..self.monitors.len() {
+            self.save_scanout(m, w);
+            self.save_cursor(m, w);
+            self.save_wanted(m, w);
+        }
+    }
+
+    fn save_scanout(&self, m: usize, w: &mut Writer) {
+        let scanout = self.monitors[m].scanout;
+        w.bool(scanout.is_some());
+        if let Some((id, view)) = scanout {
             [id, view.x, view.y, view.w, view.h].iter().for_each(|&v| w.u32(v));
         }
-        w.u32(self.cursor_resource);
-        let cursor = self.screen.cursor_at();
+    }
+
+    fn save_cursor(&self, m: usize, w: &mut Writer) {
+        let cursor = self.monitors[m].screen.cursor_at();
         w.bool(cursor.is_some());
         if let Some((x, y, hot_x, hot_y)) = cursor {
             [x, y, hot_x, hot_y].iter().for_each(|&v| w.u32(v));
         }
-        w.u32(self.wanted.0);
-        w.u32(self.wanted.1);
+    }
+
+    fn save_wanted(&self, m: usize, w: &mut Writer) {
+        w.u32(self.monitors[m].wanted.0);
+        w.u32(self.monitors[m].wanted.1);
     }
 
     fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
@@ -70,12 +89,25 @@ impl Engine {
             let backing = (0..r.u32()?).map(|_| Ok((r.u64()?, r.u32()?))).collect::<Result<Vec<_>, String>>()?;
             self.resources.insert(id, Resource { width, height, rgb, pixels, backing });
         }
-        self.scanout = None;
+        self.restore_scanout(0, r)?;
+        self.cursor_resource = r.u32()?;
+        self.restore_cursor(0, r)?;
+        self.monitors[0].wanted = (r.u32()?, r.u32()?);
+        for m in 1..self.monitors.len() {
+            self.restore_scanout(m, r)?;
+            self.restore_cursor(m, r)?;
+            self.monitors[m].wanted = (r.u32()?, r.u32()?);
+        }
+        Ok(())
+    }
+
+    fn restore_scanout(&mut self, m: usize, r: &mut Reader) -> Result<(), String> {
+        self.monitors[m].scanout = None;
         if r.bool()? {
             let id = r.u32()?;
             let view = Rect { x: r.u32()?, y: r.u32()?, w: r.u32()?, h: r.u32()? };
-            self.screen.set_picture_size(view.w, view.h);
-            self.scanout = Some((id, view));
+            self.monitors[m].screen.set_picture_size(view.w, view.h);
+            self.monitors[m].scanout = Some((id, view));
             // Put the picture back: what the Mac showed is not part of the guest's memory. One on the GPU is put
             // back once it has been made again.
             if let Some(shown) = self.resources.get(&id) {
@@ -83,10 +115,13 @@ impl Engine {
                 if view.x as u64 + view.w as u64 > width as u64 || view.y as u64 + view.h as u64 > height as u64 {
                     return Err(damaged());
                 }
-                self.show(Rect { x: 0, y: 0, w: width, h: height }).map_err(|_| damaged())?;
+                self.show(m, Rect { x: 0, y: 0, w: width, h: height }).map_err(|_| damaged())?;
             }
         }
-        self.cursor_resource = r.u32()?;
+        Ok(())
+    }
+
+    fn restore_cursor(&mut self, m: usize, r: &mut Reader) -> Result<(), String> {
         if r.bool()? {
             let (x, y, hot_x, hot_y) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
             let image = self.resources.get(&self.cursor_resource);
@@ -94,10 +129,9 @@ impl Engine {
             if let Some(image) = image.filter(|i| (i.width, i.height) == (CURSOR_SIZE, CURSOR_SIZE)) {
                 let pixels =
                     image.pixels.iter().map(|&p| if image.rgb { super::swap_red_blue(p) } else { p }).collect();
-                self.screen.set_cursor(Some(Cursor { x, y, hot_x, hot_y, pixels }));
+                self.monitors[m].screen.set_cursor(Some(Cursor { x, y, hot_x, hot_y, pixels }));
             }
         }
-        self.wanted = (r.u32()?, r.u32()?);
         Ok(())
     }
 }
@@ -168,6 +202,57 @@ mod tests {
         bytes[..4].copy_from_slice(&kind.to_le_bytes());
         fields.iter().for_each(|f| bytes.extend_from_slice(&f.to_le_bytes()));
         bytes
+    }
+
+    #[test]
+    fn every_monitor_is_back_after_a_restore_and_one_saves_what_it_did() {
+        const BASE: u64 = 0x4000_0000;
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 16));
+        let adapter =
+            |screen: &Arc<Framebuffer>| VirtioGpu::with_irq(ram.clone(), screen.clone(), Box::new(|_| {}), false);
+        let screen = Arc::new(Framebuffer::new(64, 64));
+        let second = screen.add_monitor();
+        let before = adapter(&screen);
+        let pixels: Vec<u8> = (0..8u32).flat_map(|p| (p * 0x11).to_le_bytes()).collect();
+        ram.write(BASE, &pixels);
+        {
+            let mut e = before.engine.lock().unwrap();
+            e.execute(&command(CMD_CREATE_2D, &[1, 1, 4, 2]));
+            e.execute(&command(CMD_ATTACH_BACKING, &[1, 1, BASE as u32, 0, 32, 0]));
+            e.execute(&command(CMD_TRANSFER, &[0, 0, 4, 2, 0, 0, 1, 0]));
+            e.execute(&command(CMD_SET_SCANOUT, &[0, 0, 2, 2, 0, 1]));
+            e.execute(&command(CMD_SET_SCANOUT, &[2, 0, 2, 2, 1, 1]));
+            e.execute(&command(CMD_FLUSH, &[0, 0, 4, 2, 1, 0]));
+            e.execute(&command(CMD_CREATE_2D, &[2, 1, 64, 64]));
+            e.execute(&command(CMD_UPDATE_CURSOR, &[1, 1, 1, 0, 2, 0, 0]));
+            e.monitors[1].wanted = (800, 600);
+        }
+        let mut w = Writer::default();
+        before.save_state(&mut w).unwrap();
+
+        let shown = Arc::new(Framebuffer::new(64, 64));
+        let other = shown.add_monitor();
+        let mut after = adapter(&shown);
+        let mut r = Reader::new(&w.0);
+        after.restore_state(&mut r).unwrap();
+        r.finish().unwrap();
+        for (was, is) in [(&screen, &shown), (&second, &other)] {
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            assert_eq!(was.read_pixels(&mut a), is.read_pixels(&mut b));
+            assert_eq!((a, was.cursor_at()), (b, is.cursor_at()));
+        }
+        assert_eq!(after.engine.lock().unwrap().monitors[1].wanted, (800, 600));
+
+        // One monitor writes nothing about others.
+        let lone = Arc::new(Framebuffer::new(64, 64));
+        let one = adapter(&lone);
+        let mut w = Writer::default();
+        one.save_state(&mut w).unwrap();
+        let pair = Arc::new(Framebuffer::new(64, 64));
+        pair.add_monitor();
+        let mut both = Writer::default();
+        adapter(&pair).save_state(&mut both).unwrap();
+        assert_eq!(both.0.len(), w.0.len() + 1 + 1 + 8, "a second monitor adds only its own part at the end");
     }
 
     #[test]

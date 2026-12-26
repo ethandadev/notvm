@@ -69,11 +69,27 @@ impl Engine {
             w.u32(id);
             context.save(w);
         }
-        let cursor = self.screen.cursor();
+        self.save_host_cursor(0, w);
+        // As in 2D, the other monitors come last.
+        (1..self.monitors.len()).for_each(|m| self.save_host_cursor(m, w));
+        Ok(())
+    }
+
+    fn save_host_cursor(&self, m: usize, w: &mut Writer) {
+        let cursor = self.monitors[m].screen.cursor();
         w.bool(cursor.is_some());
         if let Some(c) = cursor {
             [c.x, c.y, c.hot_x, c.hot_y].iter().for_each(|&v| w.u32(v));
             w.bytes(&c.pixels.iter().flat_map(|p| p.to_le_bytes()).collect::<Vec<_>>());
+        }
+    }
+
+    fn restore_host_cursor(&mut self, m: usize, r: &mut Reader) -> Result<(), String> {
+        if r.bool()? {
+            let (x, y, hot_x, hot_y) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
+            let bytes = damaged_if(r.bytes()?, |b| b.len() != (CURSOR_SIZE * CURSOR_SIZE * 4) as usize)?;
+            let pixels = bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
+            self.monitors[m].screen.set_cursor(Some(Cursor { x, y, hot_x, hot_y, pixels }));
         }
         Ok(())
     }
@@ -138,21 +154,19 @@ impl Engine {
             }
             self.contexts.insert(id, context);
         }
-        if r.bool()? {
-            let (x, y, hot_x, hot_y) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
-            let bytes = damaged_if(r.bytes()?, |b| b.len() != (CURSOR_SIZE * CURSOR_SIZE * 4) as usize)?;
-            let pixels = bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
-            self.screen.set_cursor(Some(Cursor { x, y, hot_x, hot_y, pixels }));
+        for m in 0..self.monitors.len() {
+            self.restore_host_cursor(m, r)?;
         }
-        // Put the picture back on the window.
-        if let Some((id, view)) = self.scanout {
+        // Put the pictures back on the windows.
+        for m in 0..self.monitors.len() {
+            let Some((id, view)) = self.monitors[m].scanout else { continue };
             let shown = damaged_if(self.hosted.get(&id), Option::is_none)?.map(|s| (s.args.width, s.args.height));
             let (width, height) = shown.unwrap_or_default();
             if view.x as u64 + view.w as u64 > width as u64 || view.y as u64 + view.h as u64 > height as u64 {
                 return Err(notvm_core::state::damaged());
             }
-            if !matches!(self.hand_over(gl), Ok(true)) {
-                let _ = self.present(gl, Rect { x: 0, y: 0, w: width, h: height });
+            if !matches!(self.hand_over(gl, m), Ok(true)) {
+                let _ = self.present(gl, m, Rect { x: 0, y: 0, w: width, h: height });
             }
         }
         Ok(())
