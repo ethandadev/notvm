@@ -111,6 +111,12 @@ private func image(on backing: String) -> Data {
     #expect(try kept(keep, ".import-1") == .inUse)
     close(descriptor)
     #expect(try kept(keep, ".import-1") == nil)
+
+    // One that only reads, as from a disc or the image underneath another, holds a shared one.
+    let reading = open(copy.path, O_RDONLY)
+    #expect(flock(reading, LOCK_SH | LOCK_NB) == 0)
+    #expect(try kept(keep, "coming.img") == .inUse)
+    close(reading)
 }
 
 @MainActor @Test func aRemovedMachineAndALastRunKeepTheirDisks() throws {

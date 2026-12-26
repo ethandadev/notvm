@@ -321,7 +321,8 @@ struct StorageSurvey: Sendable, Equatable {
         let descriptor = open(path, O_RDONLY | O_NONBLOCK)
         guard descriptor >= 0 else { return false }
         defer { close(descriptor) }
-        if flock(descriptor, LOCK_SH | LOCK_NB) != 0 { return true }
+        // Asked for alone, as a program that only reads holds a shared lock, which another shared one goes beside.
+        if flock(descriptor, LOCK_EX | LOCK_NB) != 0 { return true }
         flock(descriptor, LOCK_UN)
         return false
     }
