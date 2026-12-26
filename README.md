@@ -100,14 +100,19 @@ Only ARM (arm64) systems run. [The details, and which apps and games were tried]
 **In the app**
 
 - **Suspend** a running machine and pick it up later with everything still open. It can also suspend by itself when idle.
-- **Go back**: take a snapshot before an update and restore it if the update goes wrong.
+- **Go back**: take a snapshot before an update and restore it if the update goes wrong. They can
+  be renamed, and seen as a tree.
 - **Try something risky** in a throwaway machine that is gone when you shut it down.
+- **Fork a running machine** into a second one that carries on from the same moment.
 - **Copy a machine**, keep one as a template, or export it as one `.notvm` file for another Mac.
 - **Fill the screen**: <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>↩</kbd> hands over the display and the whole keyboard, ⌘Tab
   included. [Immersive mode](docs/immersive.md)
 - **Move files**: share a folder from your Mac, or drop files on a running machine's page. A small optional script adds a
   shared clipboard. [Sharing](docs/sharing.md)
-- **Lend it your camera, microphone, trackpad or a USB device.** All are off until you turn them on.
+- **Lend it your camera, microphone, trackpad, game controller or a USB device**, or Touch ID as a
+  [fingerprint reader](docs/fingerprint.md). All are off until you turn them on. No real controller or finger was tried yet.
+- **Plug in disk images** while it runs, as a CD or a USB stick.
+- **Cut it off** from the internet, or give several machines a private network of their own.
 - **Record the screen** to an MP4, with the machine's sound if you like.
 - **Choose what it calls itself**, Arm laptops included: Surface Laptop 7, ThinkPad T14s, XPS 13.
 - **Hold it back**: limit its network, keep it on the efficiency cores. Its process runs in a macOS
@@ -116,10 +121,7 @@ Only ARM (arm64) systems run. [The details, and which apps and games were tried]
 
 **From the command line only, for now**
 
-- [Encrypted disks](docs/encryption.md), and a [fork of a machine](docs/command-line.md#copies-and-forks), even a running one.
-- A private network between machines, or one with nothing beyond your Mac.
-- A game controller, a serial port, and disk images plugged in while the machine runs.
-- A [fingerprint reader](docs/fingerprint.md) answered by Touch ID. The Touch ID prompt itself is untried.
+- [Encrypted disks](docs/encryption.md), a serial port, and the Mac's light sensor.
 - [x86-64 programs in a Linux machine](docs/x86-programs.md), through box64: `notvm guest x86-setup`.
 - `notvm scorecard`, which shows [what virtualization detectors still see](docs/scorecard.md).
 
@@ -167,8 +169,8 @@ taken](docs/benchmarks.md)
 - **Use several monitors.** That is [planned](docs/monitors-plan.md).
 - **Join your network as a computer of its own**, except with `--bridge` and `sudo`, which has not been tried on a real
   network.
-- **Confine everything.** Machines with the camera, the microphone or Vulkan run outside the sandbox, and it has not
-  been tried in a window yet. [What it covers](docs/sandbox.md)
+- **Confine everything.** Machines with the camera, the microphone, the fingerprint reader or Vulkan run outside the
+  sandbox, and it has not been tried in a window yet. [What it covers](docs/sandbox.md)
 
 ## Updating
 
