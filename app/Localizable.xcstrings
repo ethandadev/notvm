@@ -2850,6 +2850,9 @@
     "Press keys…" : {
 
     },
+    "Pretend to Be Unplugged" : {
+
+    },
     "Previous machine" : {
 
     },
@@ -3819,6 +3822,9 @@
     "Stop" : {
 
     },
+    "Stop Pretending to Be Unplugged" : {
+
+    },
     "Stop Recording" : {
 
     },
@@ -3983,6 +3989,12 @@
 
     },
     "Tell me when it finishes working" : {
+
+    },
+    "Tell the machine it runs on its battery, whatever the Mac does" : {
+
+    },
+    "Tell the machine what the Mac’s power really does" : {
 
     },
     "Template" : {

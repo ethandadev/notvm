@@ -65,6 +65,7 @@ struct MachineToolsItems: View {
         Button("Send Control-Alt-Delete", systemImage: "keyboard") { library.sendControlAltDelete(machine.id) }
             .disabled(paused)
         MuteButton(library: library, machine: machine.id)
+        UnpluggedButton(library: library, machine: machine.id)
         Button(floating ? "Close Small Window" : "Float Small Window", systemImage: floating ? "pip.exit" : "pip.enter") {
             library.toggleFloating(machine.id)
         }

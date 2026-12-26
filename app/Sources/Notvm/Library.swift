@@ -1710,6 +1710,9 @@ final class Library {
         for (id, answer) in answers where answer.muted == nil && answer.pid == statuses[id]?.pid {
             answers[id]?.muted = statuses[id]?.muted
         }
+        for (id, answer) in answers where answer.unplugged == nil && answer.pid == statuses[id]?.pid {
+            answers[id]?.unplugged = statuses[id]?.unplugged
+        }
         if statuses != answers { statuses = answers }
         // A machine that answers has opened its disk.
         for id in toKeep.keys where answers[id] != nil { opened(id) }
