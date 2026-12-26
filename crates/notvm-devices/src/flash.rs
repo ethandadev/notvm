@@ -4,6 +4,10 @@
 //! instruction it likes; a command write puts it into a mode where every access has to be seen. So the owner
 //! maps it into the guest for the first and unmaps it for the second ([`Flash::new`]'s `map` callback). Writes
 //! always trap. Programming can only clear bits; erasing a block sets them again.
+//!
+//! Beside an encrypted disk the file is sealed (see [`crate::sealed`]): the whole flash, twice, written in turn
+//! after each command that changed it.
+use crate::sealed::{self, Sealer};
 use notvm_core::bus::Device;
 use notvm_core::mem::GuestRam;
 use notvm_core::state::{damaged, Reader, Writer};
@@ -43,6 +47,10 @@ pub struct Flash {
     mode: Mode,
     status: u32,
     buffer: Vec<(u64, u32)>,
+    /// What the file is sealed with, and how often it has been written.
+    sealed: Option<(&'static Sealer, u64)>,
+    /// The sealed file is behind.
+    dirty: bool,
     /// Called with `true` to make the array directly readable by the guest, `false` to trap its reads.
     map: Box<dyn FnMut(bool) + Send>,
 }
@@ -51,8 +59,25 @@ impl Flash {
     /// A flash of `mem.size` bytes at `mem`'s address, kept in `file` (nothing is saved without one).
     /// An empty or short file reads as erased.
     pub fn new(mem: GuestRam, file: Option<File>, map: Box<dyn FnMut(bool) + Send>) -> std::io::Result<Flash> {
+        let key = match &file {
+            Some(f) => sealed::for_contents(&sealed::flash_start(f, mem.size)?)?,
+            None => None,
+        };
+        Flash::with_key(mem, file, key, map)
+    }
+
+    fn with_key(
+        mem: GuestRam,
+        file: Option<File>,
+        key: Option<&'static Sealer>,
+        map: Box<dyn FnMut(bool) + Send>,
+    ) -> std::io::Result<Flash> {
         let mut image = vec![0xffu8; mem.size];
-        if let Some(f) = &file {
+        let mut kept = None;
+        if let (Some(f), Some(key)) = (&file, key) {
+            let (held, written) = sealed::load_flash(f, key, mem.size)?;
+            (image, kept) = (held, Some((key, written)));
+        } else if let Some(f) = &file {
             let have = (f.metadata()?.len() as usize).min(mem.size);
             f.read_exact_at(&mut image[..have], 0)?;
             if have < mem.size {
@@ -60,8 +85,17 @@ impl Flash {
             }
         }
         mem.write(mem.base, &image);
-        let mut flash =
-            Flash { base: mem.base, mem, file, mode: Mode::Array, status: STATUS_READY, buffer: Vec::new(), map };
+        let mut flash = Flash {
+            base: mem.base,
+            mem,
+            file,
+            mode: Mode::Array,
+            status: STATUS_READY,
+            buffer: Vec::new(),
+            sealed: kept,
+            dirty: false,
+            map,
+        };
         (flash.map)(true);
         Ok(flash)
     }
@@ -78,10 +112,26 @@ impl Flash {
         self.mem.write(self.base + off, data);
         // The guest maps the flash uncached, so what we wrote has to leave the host's caches.
         unsafe { sys_dcache_flush(self.mem.host_ptr().add(off as usize).cast(), data.len()) };
-        if let Some(f) = &self.file {
+        if self.sealed.is_some() {
+            self.dirty = true;
+        } else if let Some(f) = &self.file {
             if let Err(e) = f.write_all_at(data, off) {
                 eprintln!("flash: cannot save: {e}");
                 self.status |= error;
+            }
+        }
+    }
+
+    /// Seal what the command just done changed.
+    fn commit(&mut self) {
+        let (Some((key, written)), Some(f), true) = (&mut self.sealed, &self.file, self.dirty) else { return };
+        let mut image = vec![0; self.mem.size];
+        self.mem.read(self.base, &mut image);
+        match sealed::store_flash(f, key, &image, *written + 1) {
+            Ok(()) => (*written, self.dirty) = (*written + 1, false),
+            Err(e) => {
+                eprintln!("flash: cannot save: {e}");
+                self.status |= STATUS_PROGRAM_ERROR;
             }
         }
     }
@@ -225,6 +275,7 @@ impl Device for Flash {
             }
             Mode::Array | Mode::Status | Mode::Id => self.command(cmd),
         }
+        self.commit();
     }
 }
 
@@ -302,6 +353,28 @@ mod tests {
         assert_eq!(array(&mut f, 0), 0xcafe_f00d);
         assert_eq!(array(&mut f, 4), 0xffff_ffff);
         assert_eq!(std::fs::metadata(&path).unwrap().len(), SIZE as u64);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_sealed_flash_holds_its_contents_and_shows_none_of_them() {
+        let path = std::env::temp_dir().join(format!("notvm-flash-sealed-{}", std::process::id()));
+        let key: &'static Sealer = Box::leak(Box::new(Sealer::new(&[5; 64])));
+        let open = || {
+            let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path);
+            let mem = GuestRam::new(0x400_0000, SIZE);
+            Flash::with_key(mem, Some(file.unwrap()), Some(key), Box::new(|_| {})).unwrap()
+        };
+        let mut f = open();
+        for (at, value) in [(0, 0xcafe_f00d), (0x20000, 0x5ec2_e75e)] {
+            cmd(&mut f, at, 0x40);
+            f.write(at, 4, value);
+        }
+        drop(f);
+        let kept = std::fs::read(&path).unwrap();
+        assert!(!kept.windows(4).any(|w| w == 0xcafe_f00du32.to_le_bytes()));
+        let mut f = open();
+        assert_eq!((array(&mut f, 0), array(&mut f, 0x20000)), (0xcafe_f00d, 0x5ec2_e75e));
         std::fs::remove_file(path).unwrap();
     }
 
