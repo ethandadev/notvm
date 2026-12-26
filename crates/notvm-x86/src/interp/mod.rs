@@ -2,6 +2,7 @@
 
 mod flow;
 mod int;
+mod string;
 
 use crate::decode::decode;
 use crate::flags;
@@ -108,6 +109,9 @@ impl Step<'_> {
             return done;
         }
         if let Some(done) = self.flow() {
+            return done;
+        }
+        if let Some(done) = self.string() {
             return done;
         }
         Err(Stop::Unsupported(self.insn.op))
