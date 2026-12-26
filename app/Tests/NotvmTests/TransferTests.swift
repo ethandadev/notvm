@@ -82,8 +82,7 @@ private final class TwoMacs {
                 try await to.library.receiveMachine(
                     over: two, code: code, host: receiver, progress: { _ in },
                     arrived: { id in
-                        guard start, let at = to.library.machines.firstIndex(where: { $0.id == id }) else { return }
-                        to.library.machines[at].lastStarted = Date()
+                        if start { to.library.noteTransferRun(id, status: 0) }
                     }, every: .milliseconds(5))
                 return nil
             } catch {
@@ -143,9 +142,26 @@ private final class TwoMacs {
         #expect(macs.from.library.sentMark(of: macs.machine.id)?.started == false)
         #expect(macs.to.library.unfinishedTransfers.isEmpty)
         // Sent again once it has been started there: nothing goes again, and the mark says so.
-        macs.to.library.machines[0].lastStarted = Date()
+        macs.to.library.noteTransferRun(copy.id, status: 0)
         let again = try await macs.send()
         #expect(again.sender == nil && macs.to.library.machines.count == 1)
+        #expect(macs.from.library.sentMark(of: macs.machine.id)?.started == true)
+    }
+
+    @Test func aCopyThatFailedToStartDoesNotCountAsStarted() async throws {
+        let macs = try TwoMacs("failed")
+        _ = try await macs.send(start: false)
+        let copy = try #require(macs.to.library.machines.first)
+        // The engine refuses at once.
+        macs.to.library.markStarted(copy.id)
+        macs.to.library.since[copy.id] = .now
+        macs.to.library.ended(copy.id, status: 1)
+        _ = try await macs.send(start: false)
+        #expect(macs.from.library.sentMark(of: macs.machine.id)?.started == false)
+        // One that was up for a while did start, however it ended.
+        macs.to.library.since[copy.id] = .now - 60
+        macs.to.library.ended(copy.id, status: 1)
+        _ = try await macs.send(start: false)
         #expect(macs.from.library.sentMark(of: macs.machine.id)?.started == true)
     }
 

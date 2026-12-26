@@ -75,7 +75,11 @@ struct TransferMarks: Codable, Equatable {
     struct Received: Codable, Equatable {
         var machine: UUID
         var stamp: Data
+        /// The copy has run: a start that failed at once does not count, as the original is still needed then.
+        var ran: Bool?
     }
+    /// How long a copy has to run to count as started, where it has not ended well.
+    static let ranLongEnough: TimeInterval = 30
     var sent: [String: Sent] = [:]
     var received: [String: Received] = [:]
 }
@@ -359,7 +363,17 @@ extension Library {
     }
 
     private func hasStarted(_ id: UUID) -> Bool {
-        running.contains(id) || machines.first { $0.id == id }?.lastStarted != nil
+        if running.contains(id) { noteTransferRun(id, status: nil) }
+        return transferMarks.received.values.contains { $0.machine == id && $0.ran == true }
+    }
+
+    /// Note that a machine which came from another Mac has run: it ended well, or has been up for a while.
+    func noteTransferRun(_ id: UUID, status: Int32?) {
+        guard status == 0 || since[id].map({ -$0.timeIntervalSinceNow >= TransferMarks.ranLongEnough }) == true,
+              let (offer, received) = transferMarks.received.first(where: { $0.value.machine == id }),
+              received.ran != true
+        else { return }
+        mark { $0.received[offer]?.ran = true }
     }
 
     /// The part of receiving in which the files come and the machine is made of them.
