@@ -34,28 +34,29 @@ extension MachineView {
             Text("Only other machines (private)").tag(Machine.Reach?.some(.machines))
         } label: {
             Text("Reaches")
-            reachWords
+            if !reachWords.isEmpty { Text(verbatim: reachWords) }
         }
         .disabled(!machine.isConnected)
     }
 
-    /// Under the choice, in its own row.
-    @ViewBuilder private var reachWords: some View {
+    /// Under the choice, in its own row. One text, as a row makes each further one smaller.
+    private var reachWords: String {
+        var words: [String] = []
         if machine.isConnected, machine.reach == .hostOnly {
-            Text("The machine can talk to this Mac and to nothing beyond it, the internet included.")
+            words.append(String(localized: "The machine can talk to this Mac and to nothing beyond it, the internet included."))
         }
         if machine.isConnected, machine.reach == .machines {
-            Text("Machines set to this reach only each other, and you give them their addresses inside them.")
+            words.append(String(localized: "Machines set to this reach only each other, and you give them their addresses inside them."))
             let others = machine.neighbours(in: library.machines)
-            if others.isEmpty {
-                Text("No other machine is on it yet.")
-            } else {
-                Text("Also on it: \(others.formatted(.list(type: .and))).")
-            }
+            words.append(others.isEmpty
+                ? String(localized: "No other machine is on it yet.")
+                : String(localized: "Also on it: \(others.formatted(.list(type: .and)))."))
         }
         if let share = machine.share, machine.hasNetwork {
-            Text("The shared folder “\(URL(fileURLWithPath: share).lastPathComponent)” is served to this machine over this network.")
+            let folder = URL(fileURLWithPath: share).lastPathComponent
+            words.append(String(localized: "The shared folder “\(folder)” is served to this machine over this network."))
         }
+        return words.joined(separator: " ")
     }
 
     private func speed(_ label: LocalizedStringKey, _ limit: Binding<Int?>) -> some View {
