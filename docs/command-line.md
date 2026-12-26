@@ -28,9 +28,12 @@ the Intel network card's cable out for two seconds and puts it back, as a laptop
 guest's time service asks its server again: systemd-timesyncd does so as soon as the link is back (seen with
 `notvm ctl <disk> replug`; a real sleep has not been tried). That sets the clock only if the server can be reached. A
 Linux guest can instead set it from the clock chip with the [helper script's `clock` mode](sharing.md#the-clock-linux),
-which needs no server. `replug` also helps after a VPN on the Mac goes on or off, since the guest asks for its address
-and name servers again. The USB network card (`--nic usb`, for Windows) is not replugged, and Windows' own time
-service checks rarely.
+which needs no server.
+
+The same is done when the Mac's routes change: a VPN goes on or off, or the Mac moves to another network. The guest
+then asks for its address and name servers again. It is not done with `--bridge` or `--host-only`, and it has not been
+tried with a real VPN. The USB network card (`--nic usb`, for Windows) is not replugged, and Windows' own time service
+checks rarely.
 
 Arch Linux ARM from an NVMe disk:
 
@@ -783,8 +786,11 @@ names that differ only in case (Linux source trees have some) cannot both exist 
   of the quota when that is less than the Mac's. Changes the Mac makes to the folder while the guest has it mounted are
   not counted until it mounts again, and a folder of more than 2 million entries is counted as less than it is.
 
-Both go with `--share` only. `--web-share` (WebDAV) is not limited by them, and the app, which shares a folder both
-ways, passes neither: to use a quota, start the machine from the command line.
+Both limit `--web-share` too: an upload or copy past the quota is answered "507 Insufficient Storage", and a file past
+the longest "413 Content Too Large", with nothing of it kept. There the folder is counted when the machine starts and
+again before anything is refused. A quota also refuses everything in a folder with more than 2 million entries or
+folders more than 128 deep. The app, which shares a folder both ways, passes neither: to use a quota, start the machine
+from the command line.
 
 ## Nested virtualization
 

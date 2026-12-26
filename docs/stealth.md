@@ -290,6 +290,7 @@ the sound controller (and with 3D the virtio display) does not. The other eight 
 `--web-share <dir>` (or `--web-share-ro`) serves a folder to the guest at `http://10.0.2.2/`, or the router's address
 with `--stealth`, as a WebDAV folder. Windows (Map network drive), Linux (`dav://` in the file manager), BSD and macOS
 open it without extra drivers. Only the guest can reach it, and nothing outside the folder can be reached through it.
+`--share-quota` and `--share-file-max` [limit it](command-line.md) as they limit `--share`.
 Windows itself limits files fetched this way to 50 MB unless its `FileSizeLimitInBytes` setting is raised.
 
 ## Known residual tells
