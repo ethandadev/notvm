@@ -97,22 +97,30 @@ const EDGE: f64 = 2.0;
 /// Where on the picture a place in the window is: the picture is scaled to fit and centred, so there may be bars
 /// beside it, and a place on a bar counts as the nearest edge.
 pub fn guest_position(window: (f64, f64), picture: (f64, f64), at: (f64, f64)) -> (u16, u16) {
+    let ((x, y), scale) = on_picture(window, picture, at);
+    (along(x * scale, picture.0 * scale), along(y * scale, picture.1 * scale))
+}
+
+/// The same place in the picture's pixels, outside them if it is on a bar or outside the window, and how many times
+/// their size the picture is shown.
+pub fn on_picture(window: (f64, f64), picture: (f64, f64), at: (f64, f64)) -> ((f64, f64), f64) {
     let scale = (window.0 / picture.0).min(window.1 / picture.1);
-    let along = |window: f64, picture: f64, at: f64| {
-        let shown = picture * scale;
-        // The first pixel is 0 and the last is the far edge, and the pointer within a pixel or two of either
-        // (a Retina pixel is half a point) is on it.
-        let last = (shown - 1.0).max(1.0);
-        let at = at - (window - shown) / 2.0;
-        if at <= EDGE {
-            return 0;
-        }
-        if at >= last - EDGE {
-            return POINTER_MAX;
-        }
-        ((at / last).clamp(0.0, 1.0) * f64::from(POINTER_MAX)).round() as u16
-    };
-    (along(window.0, picture.0, at.0), along(window.1, picture.1, at.1))
+    let within = |window: f64, picture: f64, at: f64| (at - (window - picture * scale) / 2.0) / scale;
+    ((within(window.0, picture.0, at.0), within(window.1, picture.1, at.1)), scale)
+}
+
+/// The tablet's place for a point `at` along something shown `shown` long.
+pub fn along(at: f64, shown: f64) -> u16 {
+    // The first pixel is 0 and the last is the far edge, and the pointer within a pixel or two of either (a Retina
+    // pixel is half a point) is on it.
+    let last = (shown - 1.0).max(1.0);
+    if at <= EDGE {
+        return 0;
+    }
+    if at >= last - EDGE {
+        return POINTER_MAX;
+    }
+    ((at / last).clamp(0.0, 1.0) * f64::from(POINTER_MAX)).round() as u16
 }
 
 /// The part of a motion that pushes outward against the edge of the screen the pointer is on, if any.
