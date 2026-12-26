@@ -81,8 +81,8 @@ const STORE: &[u8] = b"\xb9\xa0\x86\x01\0\x48\x01\xc8\x48\x89\x04\x25\0\0\x02\0\
 /// Identity paging of all of RAM in 4 KiB pages.
 fn page(ram: &mut Ram, cpu: &mut Cpu) {
     let mut put = |at: u64, value: u64| ram.write(at, 8, value);
-    put(TABLES, TABLES + 0x1000 | 7);
-    put(TABLES + 0x1000, TABLES + 0x2000 | 7);
+    put(TABLES, (TABLES + 0x1000) | 7);
+    put(TABLES + 0x1000, (TABLES + 0x2000) | 7);
     for table in 0..(RAM as u64 >> 21) {
         let at = TABLES + 0x3000 + table * 0x1000;
         put(TABLES + 0x2000 + table * 8, at | 7);
