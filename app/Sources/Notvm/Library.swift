@@ -684,7 +684,8 @@ final class Library {
     }
 
     /// What is kept beside a disk.
-    private static let besideDisk = [".nvram", ".tpm", ".identity", ".setup", ".suspend", ".snapshots", ".window", ".fingerprint"] + macFiles
+    private static let besideDisk = [".nvram", ".tpm", ".identity", ".setup", ".suspend", ".suspend.partial", ".snapshots", ".window",
+                                     ".fingerprint"] + macFiles
 
     /// When the file was last written to, in seconds since 1970.
     private nonisolated static func written(_ path: String) -> Int? {
