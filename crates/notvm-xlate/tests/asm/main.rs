@@ -1,0 +1,13 @@
+//! Every form of the assembler against clang's.
+//!
+//! Each test writes instructions two ways: by calling the assembler, and as the text clang's assembler
+//! takes. The committed tables (`*.tbl`) hold, for every form, how many cases there are and a hash of
+//! clang's bytes for them; `cargo test` compares ours with those and needs no clang.
+//! `scripts/xlate-asm-table.sh` makes the tables again: it assembles the text with clang, compares word by
+//! word, and checks that clang refuses what we refuse.
+
+mod table;
+
+mod int;
+
+pub use table::*;

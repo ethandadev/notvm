@@ -1,0 +1,8 @@
+and.imm.W 1369 42282b999385384f
+orr.imm.W 1369 61a935e3c7fc212f
+eor.imm.W 1369 5f93452b38e6010f
+ands.imm.W 1369 08de6ae655fe3fef
+and.imm.X 5401 4c1d7d78c9da7d53
+orr.imm.X 5401 b74a412a4dd7a3f3
+eor.imm.X 5401 721914a026010993
+ands.imm.X 5401 649909a656661b33

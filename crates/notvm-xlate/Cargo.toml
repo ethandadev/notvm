@@ -1,0 +1,10 @@
+[package]
+name = "notvm-xlate"
+description = "The translator of notvm's PCs: x86 code to arm64 (not yet part of notvm)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
