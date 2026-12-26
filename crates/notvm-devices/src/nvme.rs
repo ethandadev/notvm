@@ -201,6 +201,8 @@ struct Work {
     open: BTreeMap<u64, bool>,
     /// How many of those processors are carrying out.
     here: usize,
+    /// How many flushes there are among them.
+    flushes: usize,
     next: u64,
     threads: usize,
     closed: bool,
@@ -246,7 +248,9 @@ impl Shared {
                 return Err(job);
             }
         }
-        work.open.insert(job.seq, job.cmd[0] == 0x00);
+        let flush = job.cmd[0] == 0x00;
+        work.flushes += usize::from(flush);
+        work.open.insert(job.seq, flush);
         work.waiting.push_back(job);
         drop(work);
         self.wake.notify_one();
@@ -255,8 +259,9 @@ impl Shared {
 
     /// Take this command for the processor that rang the doorbell, if it is small enough, and the disk quick enough, to
     /// be carried out here and now. No thread may have one under way, so that this cannot overtake what the guest sent
-    /// before it; what other processors are doing in this way does not count, and is as short as this. Like any other,
-    /// the command counts as under way until it is answered.
+    /// before it. Two kinds do not count: a flush, which is only about what came before itself and may take
+    /// milliseconds, and what other processors are doing in this way, which is as short as this. Like any other, the
+    /// command counts as under way until it is answered.
     fn take_here(&self, job: &mut Job) -> bool {
         let cmd = &job.cmd;
         let small = matches!(cmd[0], 0x01 | 0x02)
@@ -266,7 +271,7 @@ impl Shared {
             return false;
         }
         let mut work = self.work.lock().unwrap();
-        if work.open.len() > work.here {
+        if work.open.len() > work.here + work.flushes {
             return false;
         }
         (job.seq, job.here) = (work.next, true);
@@ -330,7 +335,8 @@ impl Shared {
         }
         {
             let mut work = self.work.lock().unwrap();
-            work.open.remove(&job.seq);
+            let flush = work.open.remove(&job.seq);
+            work.flushes -= usize::from(flush == Some(true));
             work.here -= usize::from(job.here);
         }
         self.answered.notify_all();
@@ -1976,6 +1982,13 @@ mod tests {
         shared.work.lock().unwrap().open.insert(1 << 40, false);
         assert!(!here(0x02, 8, 0), "a thread has something that is ahead of it");
         shared.work.lock().unwrap().open.clear();
+        {
+            let mut work = shared.work.lock().unwrap();
+            work.open.insert(1 << 40, true);
+            work.flushes = 1;
+        }
+        assert!(here(0x02, 8, 0), "a flush keeps nothing waiting");
+        *shared.work.lock().unwrap() = Work::default();
     }
 
     #[test]
