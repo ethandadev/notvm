@@ -419,9 +419,9 @@ impl<I: Input> ApplicationHandler for App<I> {
         let scale = window.scale_factor();
         let bar = f64::from(window.outer_size().height.saturating_sub(window.inner_size().height)) / scale;
         if let Some((monitor, place)) = self.kept.open(&monitors, bar) {
-            // The corner first: the size in points then means the same on that monitor's density.
-            window.set_outer_position(LogicalPosition::new(monitor.x + place.x, monitor.y + place.y));
+            // The size first, since a new size can move the corner.
             let _ = window.request_inner_size(LogicalSize::new(place.width, place.height));
+            window.set_outer_position(LogicalPosition::new(monitor.x + place.x, monitor.y + place.y));
             self.zoom = place.zoom;
         }
         let mut layer = Layer::new(&window, self.fb.width, self.fb.height).expect("cannot draw in the window");
