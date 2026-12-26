@@ -45,7 +45,6 @@ fn answer(_: &Command, reply: &mut Reply) -> i32 {
 }
 
 /// The calls a [`Recorder`] should have had.
-
 fn expect(steps: usize, draws: u64) -> Vec<Call> {
     // What the driver gives out: its own counter, in the order of creation.
     let mut handles = HashMap::from([(0, 0), (PHYSICAL, 0x0d15_0000), (QUEUE, 0x0c00_0000)]);
