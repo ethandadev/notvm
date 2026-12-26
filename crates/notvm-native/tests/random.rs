@@ -31,6 +31,8 @@ const PAGE_TABLE: u64 = TABLES + 0x3000;
 const CHIP: u64 = 0x3_0000;
 /// Where paging shows the same memory once more: a multiple of what the TLB holds.
 const ALIAS: u64 = 0x40_0000;
+/// The bit of CR4 that lets the guest use SSE.
+const OSFXSR: u64 = 1 << 9;
 /// The vector of the interrupt the test gives.
 const VECTOR: u8 = 0x20;
 
@@ -196,15 +198,80 @@ impl Writer {
         at + if self.random.one_in(5) { ALIAS } else { 0 }
     }
 
+    /// What a compiler makes less often: divisions, single strings, wide compare-exchanges, ENTER and SSE.
+    fn rarer(&mut self, o: &mut Vec<u8>) {
+        let (a, b) = (self.register(), self.register());
+        let wide = self.random.one_in(2);
+        let rex = |o: &mut Vec<u8>| {
+            if wide {
+                o.push(0x48);
+            }
+        };
+        // At the base: aligned to 16 bytes mostly.
+        let near = if self.random.one_in(4) { self.random.next() as u8 } else { self.random.next() as u8 & 0xf0 };
+        let (from, to) = (self.random.below(8) as u8, self.random.below(8) as u8);
+        match self.random.below(12) {
+            // or ecx, 1 and xor edx, edx first, mostly, so that not every division faults.
+            0 | 1 => {
+                if !self.random.one_in(8) {
+                    o.extend_from_slice(&[0x83, 0xc9, 1, 0x31, 0xd2]);
+                }
+                rex(o);
+                let how = self.random.pick(&[0xf0, 0xf8]);
+                match self.random.one_in(4) {
+                    true => o.extend_from_slice(&[0xf7, 0x43 | how & 0x38, near]),
+                    false => o.extend_from_slice(&[0xf7, how | 1]),
+                }
+            }
+            2 | 3 => {
+                rex(o);
+                o.push(self.random.pick(&[0xa4, 0xa5, 0xa6, 0xa7, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf]));
+            }
+            4 | 5 => {
+                if self.random.one_in(2) {
+                    o.push(0xf0);
+                }
+                rex(o);
+                o.extend_from_slice(&[0x0f, 0xc7, 0x4b, near]);
+            }
+            6 => o.extend_from_slice(match self.random.below(3) {
+                0 => &[0xc8, 0x10, 0, 0, 0xc9],
+                1 => &[0xd7],
+                _ => &[0x9c, 0x58],
+            }),
+            // MOVDQU, MOVDQA, MOVAPS and MOVQ, from and to memory.
+            7 => {
+                let op = self.random.pick(&[[0xf3, 0x6f], [0x66, 0x6f], [0xf3, 0x7e], [0x66, 0xef], [0x66, 0xfe]]);
+                o.extend_from_slice(&[op[0], 0x0f, op[1], 0x43 | to << 3, near]);
+            }
+            8 => {
+                let op = self.random.pick(&[[0xf3, 0x7f], [0x66, 0x7f], [0x66, 0xd6], [0x66, 0xe7]]);
+                o.extend_from_slice(&[op[0], 0x0f, op[1], 0x43 | from << 3, near]);
+            }
+            // MOVD and MOVQ between the two kinds of register.
+            9 => {
+                o.push(0x66);
+                rex(o);
+                o.extend_from_slice(&[0x0f, self.random.pick(&[0x6e, 0x7e]), 0xc0 | to << 3 | a]);
+            }
+            10 => o.extend_from_slice(&[0x66, 0x0f, 0xd7, 0xc0 | b << 3 | from]),
+            _ => {
+                let op = self.random.pick(&[0xef, 0xfe, 0xd4, 0xeb, 0xdb, 0x74, 0x60, 0xfa, 0x6f, 0x67]);
+                o.extend_from_slice(&[0x66, 0x0f, op, 0xc0 | to << 3 | from]);
+            }
+        }
+    }
+
     /// A few instructions on registers only, so that there are blocks of some length to translate.
     fn arithmetic(&mut self, o: &mut Vec<u8>) {
-        for _ in 0..=self.random.below(6) {
+        for _ in 0..=self.random.below(8) {
             let (a, b) = (self.register(), self.register());
             let modrm = 0xc0 | a << 3 | b;
             if self.random.one_in(2) {
                 o.push(0x48);
             }
-            match self.random.below(16) {
+            match self.random.below(20) {
+                16..=19 => self.rarer(o),
                 0 => o.extend_from_slice(&[self.random.pick(&[0x01, 0x09, 0x11, 0x19, 0x21, 0x29, 0x31, 0x39]), modrm]),
                 1 => o.extend_from_slice(&[self.random.pick(&[0x85, 0x87, 0x89]), modrm]),
                 2 => o.extend_from_slice(&[0xff, self.random.pick(&[0xc0, 0xc8]) | b]),
@@ -482,6 +549,10 @@ fn start(seed: u64) -> (Vec<u8>, Cpu, u64) {
     cpu.gpr[6] = DATA + random.below(0x3000);
     cpu.gpr[7] = if random.one_in(3) { CODE + random.below(0x2000) } else { DATA + random.below(0x3000) };
     cpu.rip = CODE;
+    // OSFXSR: without it every SSE instruction raises #UD.
+    if !random.one_in(8) {
+        cpu.cr4 |= OSFXSR;
+    }
     if paging {
         let entry = |ram: &mut Vec<u8>, at: u64, value: u64| put(ram, at, &value.to_le_bytes());
         entry(&mut ram, TABLES, (TABLES + 0x1000) | 7);
@@ -592,7 +663,11 @@ fn case(seed: u64) -> (u64, Counts) {
         // As IRET leaves it.
         let resume = random.one_in(8);
         let restart = random.one_in(30).then(|| CODE + random.below(0x2000));
+        let sse = random.one_in(60);
         for side in [&mut wanted, &mut got] {
+            if sse {
+                side.cpu.cr4 ^= OSFXSR;
+            }
             side.signals.clear(Signals::LOOK);
             if take {
                 side.signals.clear(Signals::INTERRUPT);
@@ -629,8 +704,9 @@ fn native_does_what_stepper_does() {
         println!("{:?}", case(seed.parse().expect("a number")));
         return;
     }
+    let cases = std::env::var("NATIVE_CASES").map_or(CASES, |n| n.parse().expect("a number"));
     let (mut ran, mut all) = (0, Counts::default());
-    for seed in 0..CASES {
+    for seed in 0..cases {
         let (time, c) = case(seed);
         ran += time;
         all.translated += c.translated;
@@ -649,9 +725,10 @@ fn native_does_what_stepper_does() {
     }
     println!("{ran} instructions; {all:?}");
     // The programs must get somewhere, translated, for this to say anything.
-    assert!(ran > CASES * 2000, "only {ran} instructions in {CASES} cases");
-    assert!(all.translated > ran / 10 && all.dropped > CASES, "{all:?}");
-    assert!(all.filled > CASES && all.unanswered > CASES && all.links > CASES, "{all:?}");
+    assert!(ran > cases * 2000, "only {ran} instructions in {cases} cases");
+    assert!(all.translated > ran / 10 && all.dropped > cases, "{all:?}");
+    assert!(all.refused > cases / 10, "{all:?}");
+    assert!(all.filled > cases && all.unanswered > cases && all.links > cases, "{all:?}");
 }
 
 /// Fewer without optimisation, where each takes longer.
