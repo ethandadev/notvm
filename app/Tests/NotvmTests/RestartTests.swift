@@ -77,11 +77,11 @@ private final class Rig {
 
     @Test func oneThatDoesNotShutDownIsGivenUpOnAndNotStartedLater() async throws {
         let rig = try Rig("slow")
-        let now = Date.now
+        let now = SuspendingClock.now
         await rig.library.restart(rig.machine.id, now: now)?.value
-        rig.library.advanceRestarts(now: now.advanced(by: Restart.patience - .seconds(1)))
+        rig.library.advanceRestarts(now: now.advanced(by: Duration.seconds(Restart.patience - 1)))
         #expect(rig.library.restarts[rig.machine.id] != nil)
-        rig.library.advanceRestarts(now: now.advanced(by: Restart.patience + .seconds(1)))
+        rig.library.advanceRestarts(now: now.advanced(by: Duration.seconds(Restart.patience + 1)))
         #expect(rig.library.restarts.isEmpty)
         #expect(rig.library.problemTitle == "“Debian” did not shut down")
         rig.powerOff()
@@ -147,10 +147,10 @@ private final class Rig {
 
     @Test func nothingIsTakenWhenItDoesNotShutDown() async throws {
         let rig = try Rig("snapshot-slow")
-        let now = Date.now
+        let now = SuspendingClock.now
         await rig.library.restart(rig.machine.id, snapshot: true, now: now)?.value
         rig.library.stillLife = false
-        rig.library.advanceRestarts(now: now.advanced(by: Restart.patience + .seconds(1)))
+        rig.library.advanceRestarts(now: now.advanced(by: Duration.seconds(Restart.patience + 1)))
         try await rig.settled()
         #expect(rig.asked.isEmpty)
         #expect(rig.started.isEmpty)
@@ -160,7 +160,7 @@ private final class Rig {
     /// One that has hung stops answering without having shut down, and still holds its disk.
     @Test func oneThatGoesSilentButKeepsItsDiskIsNeitherSnapshottedNorStarted() async throws {
         let rig = try Rig("snapshot-hung")
-        let now = Date.now
+        let now = SuspendingClock.now
         await rig.library.restart(rig.machine.id, snapshot: true, now: now)?.value
         rig.library.stillLife = false
         let held = open(rig.machine.disk, O_RDONLY)
@@ -168,7 +168,7 @@ private final class Rig {
         #expect(flock(held, LOCK_EX | LOCK_NB) == 0)
         rig.powerOff()
         #expect(rig.library.restarts[rig.machine.id] != nil)
-        rig.library.advanceRestarts(now: now.advanced(by: Restart.patience + .seconds(1)))
+        rig.library.advanceRestarts(now: now.advanced(by: Duration.seconds(Restart.patience + 1)))
         try await rig.settled()
         #expect(rig.library.problemTitle == "“Debian” did not shut down")
         #expect(rig.asked.isEmpty)
