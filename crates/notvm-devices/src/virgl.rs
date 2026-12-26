@@ -484,6 +484,7 @@ impl Virgl {
                 return None;
             }
             let f = Functions::load(lib)?;
+            crate::renderer_crash::watch_this_thread();
             let set_log = libc::dlsym(lib, c"virgl_set_log_callback".as_ptr());
             if !set_log.is_null() {
                 type SetLog =
@@ -540,6 +541,9 @@ impl Virgl {
                 venus,
             };
             gl.vulkan = vulkan && !gl.caps(CAPSET_VENUS).1.is_empty();
+            if gl.vulkan {
+                crate::renderer_crash::watch_server();
+            }
             Some(gl)
         }
     }
