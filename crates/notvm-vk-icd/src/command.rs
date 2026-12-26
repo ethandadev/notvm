@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use ash::vk::{self, Handle};
 use notvm_mtl::api::Part;
-use notvm_vk::{Attachment, Cmd, CommandBuffer, DepthAttachment, DepthLoad, Id, Load, Rows};
+use notvm_vk::{Attachment, BufferDesc, Cmd, CommandBuffer, DepthAttachment, DepthLoad, Id, Load, Rows};
 
 use crate::device::{device, Device};
 use crate::handle::*;
@@ -406,6 +406,56 @@ pub unsafe extern "system" fn cmd_copy_buffer(
             for region in array(regions, count)? {
                 let region = [region.src_offset, region.dst_offset, region.size];
                 copy_buffer(commands, device, from, to, region);
+            }
+            Some(())
+        });
+    }
+}
+
+/// The bytes of one buffer of a repeated word, and how many words there may be at once.
+const FILL_CHUNK: u64 = 1 << 16;
+const FILL_WORDS: usize = 64;
+
+/// A buffer of [`FILL_CHUNK`] bytes that all say `word`, made the first time it is asked for.
+fn filled(device: &Device, word: u32) -> Option<notvm_vk::Id<notvm_vk::objects::Buffer<Gpu>>> {
+    let mut front = device.front();
+    if let Some(&buffer) = front.fills.get(&word) {
+        return Some(buffer);
+    }
+    if front.fills.len() >= FILL_WORDS {
+        return None;
+    }
+    let core = &device.core;
+    let buffer = core.create_buffer(&BufferDesc { size: FILL_CHUNK }).ok()?;
+    let memory = core.allocate(core.buffer_requirements(buffer).ok()?.size).ok()?;
+    core.write_memory(memory, 0, &word.to_le_bytes().repeat(FILL_CHUNK as usize / 4)).ok()?;
+    core.bind_buffer(buffer, memory, 0).ok()?;
+    front.fills.insert(word, buffer);
+    Some(buffer)
+}
+
+/// The core has no fill: the word is copied from a buffer that holds nothing else.
+pub unsafe extern "system" fn cmd_fill_buffer(
+    handle: vk::CommandBuffer,
+    to: vk::Buffer,
+    offset: vk::DeviceSize,
+    size: vk::DeviceSize,
+    word: u32,
+) {
+    // SAFETY: the caller's promise.
+    unsafe {
+        record(handle, |commands, device| {
+            let all = *device.front().buffer_sizes.get(&to.as_raw())?;
+            let size = if size == vk::WHOLE_SIZE { all.checked_sub(offset)? & !3 } else { size };
+            let end = offset.checked_add(size).filter(|&end| end <= all)?;
+            if !offset.is_multiple_of(4) || !size.is_multiple_of(4) {
+                return None;
+            }
+            let from = filled(device, word)?;
+            for at in (offset..end).step_by(FILL_CHUNK as usize) {
+                let size = (end - at).min(FILL_CHUNK);
+                let command = Cmd::CopyBuffer { from, from_offset: 0, to: id(to), to_offset: at, size };
+                device.core.push(&mut commands.core, command);
             }
             Some(())
         });

@@ -522,6 +522,38 @@ fn a_sync_file_of_minus_one_is_taken_and_given() {
 }
 
 #[test]
+fn a_buffer_is_filled_with_a_word() {
+    let driver = Driver::new();
+    let device = &driver.device;
+    let (pool, commands) = driver.commands();
+    let (buffer, memory, address) = driver.buffer(64);
+    // SAFETY: good structures and handles; the memory is mapped and 64 bytes long.
+    unsafe {
+        let info = vk::CommandBufferBeginInfo::default();
+        device.begin_command_buffer(commands, &info).unwrap();
+        device.cmd_fill_buffer(commands, buffer, 0, vk::WHOLE_SIZE, 7);
+        device.cmd_fill_buffer(commands, buffer, 8, 4, 0x0102_0304);
+        device.end_command_buffer(commands).unwrap();
+        let buffers = [commands];
+        let submit = [vk::SubmitInfo::default().command_buffers(&buffers)];
+        device.queue_submit(driver.queue, &submit, vk::Fence::null()).unwrap();
+        device.device_wait_idle().unwrap();
+        let words = std::slice::from_raw_parts(address.cast::<u32>(), 16);
+        assert_eq!(&words[..4], &[7, 7, 0x0102_0304, 7]);
+        assert_eq!(words[15], 7);
+
+        // Past the end.
+        device.begin_command_buffer(commands, &info).unwrap();
+        device.cmd_fill_buffer(commands, buffer, 60, 8, 0);
+        assert!(device.end_command_buffer(commands).is_err());
+        device.destroy_buffer(buffer, None);
+        device.free_memory(memory, None);
+        device.destroy_command_pool(pool, None);
+    }
+    driver.end();
+}
+
+#[test]
 fn destroyed_handles_name_nothing() {
     let driver = Driver::new();
     let device = &driver.device;

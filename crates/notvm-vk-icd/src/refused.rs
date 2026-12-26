@@ -180,17 +180,6 @@ pub unsafe extern "system" fn cmd_update_buffer(
     unsafe { refuse(commands) };
 }
 
-pub unsafe extern "system" fn cmd_fill_buffer(
-    commands: vk::CommandBuffer,
-    _: vk::Buffer,
-    _: vk::DeviceSize,
-    _: vk::DeviceSize,
-    _: u32,
-) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
 pub unsafe extern "system" fn cmd_clear_color_image(
     commands: vk::CommandBuffer,
     _: vk::Image,

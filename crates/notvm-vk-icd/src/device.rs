@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ash::vk;
+use ash::vk::{self, Handle};
 use notvm_vk::sync::{Fence, Semaphore};
 use notvm_vk::{BufferDesc, Device as Core, Table};
 
@@ -38,6 +38,10 @@ pub struct Front {
     pub pool_sets: HashMap<u64, HashSet<u64>>,
     /// Sets that were asked to hold what the core has no value for. Binding one fails.
     pub bad_sets: HashSet<u64>,
+    /// The size of each buffer, by its handle, for `VK_WHOLE_SIZE`.
+    pub buffer_sizes: HashMap<u64, u64>,
+    /// Buffers of one word repeated, by the word: what `vkCmdFillBuffer` copies from.
+    pub fills: HashMap<u32, notvm_vk::Id<notvm_vk::objects::Buffer<Gpu>>>,
     /// Pipeline caches hold nothing.
     pub caches: Table<()>,
 }
@@ -419,6 +423,7 @@ pub unsafe extern "system" fn create_buffer(
         // SAFETY: the caller's chain.
         let desc = unsafe { buffer_desc(info) }?;
         *out = handle(device.core.create_buffer(&desc).map_err(code)?);
+        device.front().buffer_sizes.insert(out.as_raw(), desc.size);
         Ok(())
     })
 }
@@ -433,6 +438,7 @@ pub unsafe extern "system" fn destroy_buffer(
     quietly(|| {
         // SAFETY: the caller's promise.
         let device = unsafe { device(handle) }.ok()?;
+        device.front().buffer_sizes.remove(&buffer.as_raw());
         device.core.destroy_buffer(id(buffer)).ok()
     });
 }

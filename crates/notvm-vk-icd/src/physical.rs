@@ -594,7 +594,9 @@ pub unsafe extern "system" fn get_physical_device_format_properties2(
 
 /// The flags of an image that we know.
 pub const IMAGE_FLAGS: vk::ImageCreateFlags = vk::ImageCreateFlags::from_raw(
-    vk::ImageCreateFlags::CUBE_COMPATIBLE.as_raw() | vk::ImageCreateFlags::MUTABLE_FORMAT.as_raw(),
+    vk::ImageCreateFlags::CUBE_COMPATIBLE.as_raw()
+        | vk::ImageCreateFlags::MUTABLE_FORMAT.as_raw()
+        | vk::ImageCreateFlags::ALIAS.as_raw(),
 );
 
 /// The usages of an image that we know.
