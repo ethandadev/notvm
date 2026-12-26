@@ -2,7 +2,7 @@
 
 How notvm will run operating systems made for ordinary PCs, with a translator of our own. Written 25 December 2026.
 Built so far: X0, the interpreter; X1, a small Linux to its login ([what it measured](#x1-as-measured)); and of X2 the
-translator for integer code, tried only in tests on the Mac. The numbers marked *measured* came from small throwaway programs on an M3 Max with macOS
+translator for integer code, tried only in tests on the Mac; [what comes next](#x2-first-half-cut-for-several-engineers). The numbers marked *measured* came from small throwaway programs on an M3 Max with macOS
 26.6.2, with other work running on the Mac: best of several runs, good to about 10%, less for the largest memory tests.
 Those marked *estimate* are judgement.
 
@@ -177,6 +177,7 @@ serial console. It needs the processor, a local APIC and timer, an I/O APIC, the
 ```
 crates/notvm-x86      no_std. state.rs, insn.rs, decode/, flags.rs, mmu.rs, interp/, f80.rs, cpuid.rs
 crates/notvm-xlate    no_std. ir.rs, x86/ (instructions to IR), arm64/ (assembler, registers, back end), cache.rs
+crates/notvm-native   translated code run in a process of the Mac: a test bench, not where a PC will run
 crates/notvm-xrt      the runtime at EL1: vectors, shadow tables, faults, local APIC. Built apart for bare arm64
 crates/notvm-pc       I/O APIC, 16550, CMOS, ACPI ports, port bus, tables, Linux loader, the machine's run loop
 tests/x86/            reference programs, recorded results, small test kernels
@@ -333,6 +334,44 @@ every flag is kept. These are words, not time: the seven kernels have not been t
 
 **Not there:** more than one processor, a disk, a network and a screen; what X0 left out; an overflow interrupt from the
 ACPI timer. The fetch script has no automatic test, and the login test runs only by hand, since CI has no kernel.
+
+## X2, first half, cut for several engineers
+
+The VM of our own needs `notvm-xrt` and so the Rust target the owner has not allowed yet. All that does not need them is
+done first, in a process of the Mac: `notvm-native`, a third engine beside `Stepper` and `Blocks`, which finds the guest's
+memory through a software TLB. It stays a test bench. Its speed is column (a) of the first table, not the promise, and
+**the gate of X2 stays where it is: in the VM.**
+
+**Decisions.**
+
+- **What code cannot do, it leaves.** Every access looks in `rows`. No answer: a call into Rust fills the row, or the code
+  leaves before that instruction with the state rebuilt from the fault table, and the interpreter does it. Faults, chips,
+  accesses over two pages and writes to code all go this one way; translated code never raises an exception.
+- **Rows are the interpreter's TLB in another form.** They answer only while it would, so stale translations are the same too.
+- **Time.** A block takes its instructions off the budget at its start, or leaves to the interpreter if there are too few.
+  Signals are looked at there as well: with one processor only the interpreter raises them.
+- **Blocks lead straight to each other inside a page**; to another page, or an address known only when it runs, through a table
+  that is checked against the rows. A write to a page drops its blocks and undoes what led to them.
+- Repeated strings stay with the interpreter, which does them a page at a time.
+
+| Seam | Where | Behind it now |
+|---|---|---|
+| `Mmu::rows`, `Mmu::fill`, `Row`; `Physical::host` | `notvm-x86/src/rows.rs`, `mmu.rs` | rows that never answer |
+| `Blocks::turn`, `beside`, `heard`, `forget`: a cold engine beside another | `notvm-x86/src/blocks.rs` | whole |
+| `translate_for(&Block, &Options)`, `Through::Rows`, `linked`, `Link`, `Jump`; `Context` | `notvm-xlate/src/translate.rs`, `ir.rs` | with `Rows` a block ends before it touches memory; linked, nothing is translated |
+| `glue()`: into the code, out of it, and the call of a miss | `notvm-xlate/src/glue.rs` | in and out |
+| `Emit::refuse_unless_zero`, `load_vector`, `store_vector`; `divide`, `simd`, `string` | `notvm-xlate/src/arm64/emit/` | the first three whole for `Through::Address`, the others refuse |
+| `Native`, `Counts` | `notvm-native/src/engine.rs` | leaves all to `Blocks` |
+
+| Task | Owns | Do | Done when |
+|---|---|---|---|
+| **N1** The engine | `notvm-native/src/`, its `tests/kernels.rs`, `random.rs`; in `notvm-x86`: `rows`, `mmu`, `engine`, `blocks`, their tests; `notvm-pc/src/bus.rs` | the rows, the `MAP_JIT` area, the cache of blocks, links made and undone, leaving and going on | the test kernels, and a million steps of random programs that change their code and tables, end as on `Stepper` |
+| **N2** Memory and links | in `notvm-xlate`: `glue`, `translate`, `ir`, `arm64/emit/` `mod`, `memory`, `flow`, `alu`, `bits`; `tests/rows.rs` | the lookup before each access, the miss, linked blocks | a million random blocks in which rows are missing at random equal the interpreter's, at every miss too; words per instruction given |
+| **N3** More instructions | in `notvm-xlate`: `x86/`, `arm64/emit/` `dispatch`, `divide`, `simd`, `string`, `transfer`, `shift`; `arm64/asm/`; `tests/lockstep*`, `tests/asm` | DIV and IDIV, SSE2's moves and integers, single strings, and what else a count over the Alpine start puts on top | recorded and random cases without a difference; at least 97% of the start's instructions, repeated strings apart, are of a kind that is translated |
+| **N4** Proof and measure | `notvm-native/tests/start.rs`, `examples/kernels.rs`; `tests/x86/bench/` | two engines over the whole Alpine start, compared; the seven kernels inside a `Machine` and native | `Stepper` against `Blocks` without a difference in processor, memory or console, and a planted fault named to the instruction; a table of the kernels |
+
+**Joining.** N2 and N3, then N1, then N4 with `Native`: the start in lockstep against `Blocks` without a difference, the time to the
+login, and the kernels at 45% of native or better (the sketch reached 56%). What misses is explained with `Counts`.
 
 ## Risks, and when to change course
 
