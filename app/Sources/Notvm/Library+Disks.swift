@@ -470,6 +470,9 @@ extension Library {
         let after = machines.firstIndex { $0.id == id }.map { $0 + 1 } ?? machines.count
         machines.insert(twin, at: after)
         save()
+        // As `launched` in Library.swift names it: the saved state fits this hardware, and it says which drives the
+        // next run has.
+        try? JSONEncoder().encode(twin).write(to: folder.appendingPathComponent("\(twin.id.uuidString).launched.json"))
         return twin.id
     }
 

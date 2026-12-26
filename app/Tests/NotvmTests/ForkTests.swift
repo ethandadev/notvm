@@ -18,9 +18,10 @@ private final class Forked {
         try keep.add(machine)
         self.machine = machine
         keep.library.noteLaunch(of: machine)
-        keep.library.control = { [unowned self] _, request, _ in
-            asked.append(request)
-            return answer
+        // Weak: the app may still ask something after the test has gone.
+        keep.library.control = { [weak self] _, request, _ in
+            self?.asked.append(request)
+            return self?.answer
         }
         keep.library.apply([machine.id: Control.Status("running 4242 \(machine.disk)")!])
     }
@@ -41,6 +42,7 @@ private final class Forked {
         #expect(twin.name == "Debian fork fork")
         #expect(twin.memoryGB == 3 && twin.advanced.ports.isEmpty)
         #expect(forked.asked == ["fork \(twin.disk)"])
+        #expect(forked.keep.library.launchRecord(of: id) == twin)
         #expect(forked.keep.library.activity.isEmpty)
     }
 
