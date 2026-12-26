@@ -1,6 +1,7 @@
 //! The host's battery and power adapter, as registers that the guest's ACPI methods read (see `dsdt.asl`), the way a
 //! laptop's embedded controller reports them.
 use notvm_core::bus::Device;
+use notvm_core::smbios::HardwareProfile;
 use notvm_core::state::{Reader, Writer};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,6 +60,11 @@ fn scaled(n: u64, by: u32, over: u32) -> u64 {
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
 }
+
+/// Design and last full capacity in mWh of the DSDT a machine with an identity of its own and no laptop has
+/// (`BATTERY_THINKPAD_X1_CARBON_11` in `dsdt.asl`).
+const OWN_DESIGN: u32 = 57000;
+const OWN_FULL: u32 = 55290;
 
 /// ACPI `_BST` state bits.
 const DISCHARGING: u32 = 1;
@@ -229,6 +235,21 @@ impl Battery {
     pub fn with_performance(mut self, highest: u32, nominal: u32) -> Battery {
         self.counters = Counters::new(highest, nominal, now());
         self
+    }
+
+    /// The same as the machine of `profile` shows it: the capacities its DSDT has, and, where it is shown the
+    /// power tables, the Mac's wear and its processors' speeds.
+    pub fn shown_as(mut self, profile: &HardwareProfile) -> Battery {
+        let capacity = match profile.laptop {
+            Some(laptop) => Some((laptop.battery.design_mwh, laptop.battery.full_mwh)),
+            None => profile.has_own_hardware().then_some((OWN_DESIGN, OWN_FULL)),
+        };
+        let Some((design, full)) = capacity else { return self };
+        self = self.with_full(full);
+        match notvm_core::acpi::speeds(profile) {
+            Some(speeds) => self.with_wear(design).with_performance(speeds.highest, speeds.nominal),
+            None => self,
+        }
     }
 
     /// A battery that follows the host's, looked at every ten seconds, and sensors that follow the load on a
@@ -411,6 +432,23 @@ mod tests {
         assert_eq!([0, 4].map(|o| b.read(DESIRED + o, 4)), [0, 1200]);
         let whole = b.read(REFERENCE, 8);
         assert!(whole > u64::from(u32::MAX) && b.read(REFERENCE + 4, 4) >= whole >> 32);
+    }
+
+    #[test]
+    fn a_machine_is_shown_the_capacities_of_its_dsdt() {
+        let mut own = HardwareProfile::default();
+        assert_eq!(battery().shown_as(&own).full, FULL);
+        own.personalize(9);
+        own.set_hardware(notvm_core::hardware::V1_0);
+        let shown = battery().shown_as(&own);
+        assert_eq!((shown.full, shown.design), (OWN_FULL, None));
+        let dsdt = notvm_core::acpi::tables_for(4, false, &own).into_iter().find(|t| t.starts_with(b"DSDT")).unwrap();
+        for capacity in [OWN_DESIGN, OWN_FULL] {
+            assert!(dsdt.windows(2).any(|w| w == (capacity as u16).to_le_bytes()), "{capacity}");
+        }
+        own.set_hardware(notvm_core::hardware::V1_1);
+        let shown = battery().shown_as(&own);
+        assert_eq!((shown.full, shown.design, shown.counters.nominal), (OWN_FULL, Some(OWN_DESIGN), 2300));
     }
 
     #[test]
