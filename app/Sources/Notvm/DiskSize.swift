@@ -80,6 +80,16 @@ struct DiskVolume: Equatable, Sendable {
         let spare = max(0, free - DownloadRoom.spare) >> 30
         return max(16, min(64, Int(spare) / 16 * 16))
     }
+
+    /// Why `bytes` more cannot be set aside here for a disk of `gigabytes`, or nil when they can.
+    func refusal(_ gigabytes: Int, needing bytes: Int64? = nil) -> String? {
+        guard !sparse, let free, bytes ?? Int64(clamping: gigabytes) << 30 > free else { return nil }
+        let has = max(0, free >> 30)
+        return String(localized: """
+            A \(gigabytes) GB disk does not fit on “\(name)”, which has \(has) GB free. This kind of drive (\(format)) \
+            sets aside the whole disk at once. Pick a smaller size, or free up room.
+            """)
+    }
 }
 
 extension Machine {

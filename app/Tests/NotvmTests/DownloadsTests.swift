@@ -693,3 +693,21 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     try await settle(library.downloads)
     #expect(library.downloads.states[macos.id] == .offered(offer))
 }
+
+@Test @MainActor func aDownloadWhoseDiskCannotFitTheDriveIsNotBegun() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (listener, folder, asked) = try await server(distribution())
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.launch = { _, _ in true }
+    library.downloads.trusts = { _ in true }
+    library.volumeHolding = { _ in DiskVolume(name: "Stick", format: "ExFAT", sparse: false, free: 40 << 30) }
+    let test = installer(at: folder)
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    #expect(!library.downloads.download(test, into: library, gigabytes: 64))
+    #expect(library.problem?.contains("Stick") == true)
+    #expect(!asked.withLock { $0 }.contains("GET /iso/test-1.10.iso"))
+    #expect(library.machines.isEmpty)
+}

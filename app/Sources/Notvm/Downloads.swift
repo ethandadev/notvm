@@ -191,6 +191,13 @@ final class Downloads {
         // The room may have gone since it was offered; the offer then says so.
         measure(library)
         guard shortfall(of: offer, for: installer) == nil else { return false }
+        // A disk that could not be made once the image has taken its own room is said before anything is fetched.
+        let disk = gigabytes ?? (installer.system == .macos ? 64 : 16)
+        let image = offer.kept ? 0 : max(0, offer.bytes ?? 0)
+        if let why = library.diskVolume.refusal(disk, needing: Self.adding(Int64(clamping: disk) << 30, image)) {
+            library.problem = why
+            return false
+        }
         asked[installer.id] = Request(installer: installer, name: name, gigabytes: gigabytes, file: offer.file,
                                       bytes: offer.bytes)
         run(installer, Self.first(of: offer), in: library) { [self] in

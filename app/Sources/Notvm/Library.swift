@@ -467,6 +467,11 @@ final class Library {
             (machine.cpus, machine.memoryGB) = Settings.newSize(for: model)
         }
         let disk = disks.appendingPathComponent("\(machine.id.uuidString).img")
+        let picked = gigabytes ?? newDiskGigabytes
+        if let why = diskVolume.refusal(picked) {
+            problem = why
+            return nil
+        }
         let message = String(localized: "Copying \(image.lastPathComponent)…")
         working.append(message)
         defer { finished(message) }
@@ -482,7 +487,7 @@ final class Library {
         do {
             let file = try FileHandle(forWritingTo: disk)
             defer { try? file.close() }
-            let asked = UInt64(gigabytes ?? newDiskGigabytes) << 30
+            let asked = UInt64(picked) << 30
             let held = try file.seekToEnd()
             if held < asked { try file.truncate(atOffset: asked) }
             if held <= asked { machine.diskBytes = asked }
@@ -539,6 +544,10 @@ final class Library {
             (machine.cpus, machine.memoryGB) = Settings.newSize(for: model)
         }
         let disk = disks.appendingPathComponent("\(machine.id.uuidString).img")
+        if let why = diskVolume.refusal(gigabytes) {
+            problem = why
+            return nil
+        }
         do {
             try FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
             try Data().write(to: disk, options: .withoutOverwriting)
@@ -546,6 +555,7 @@ final class Library {
             defer { try? file.close() }
             try file.truncate(atOffset: UInt64(gigabytes) << 30)
         } catch {
+            try? FileManager.default.removeItem(at: disk)
             problem = String(localized: "Could not make the disk: \(error.localizedDescription)")
             return nil
         }
@@ -1265,6 +1275,14 @@ final class Library {
     @discardableResult
     func tryOut(_ image: URL) async -> UUID? {
         var drive = image
+        // The copy of an image that is not a CD is on the same drive as the disk, and takes its room first.
+        let gigabytes = newDiskGigabytes
+        let copied = image.pathExtension.lowercased() == "iso" ? 0
+            : (try? image.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        if let why = diskVolume.refusal(gigabytes, needing: Int64(gigabytes) << 30 + copied) {
+            problem = why
+            return nil
+        }
         if image.pathExtension.lowercased() != "iso" {
             guard !Self.isPacked(image) else {
                 problem = String(localized: "\(image.lastPathComponent) is a packed disk image, not an installer.")
@@ -1296,7 +1314,7 @@ final class Library {
         var system = Machine.System.guess(from: image.lastPathComponent)
         if system == .macos { system = .linux }
         let name = String(localized: "Trying \(image.deletingPathExtension().lastPathComponent)")
-        guard let id = create(name: name, system: system, gigabytes: newDiskGigabytes, installer: drive),
+        guard let id = create(name: name, system: system, gigabytes: gigabytes, installer: drive),
               let index = machines.firstIndex(where: { $0.id == id }) else {
             if drive != image { try? FileManager.default.removeItem(at: drive) }
             return nil

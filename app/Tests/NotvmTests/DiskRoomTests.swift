@@ -53,3 +53,26 @@ private func stick(free gigabytes: Int64) -> DiskVolume {
         #expect(keep.library.machines.first { $0.id == id }?.diskBytes == UInt64(expected) << 30)
     }
 }
+
+@MainActor @Test func aSizeThatCannotFitIsSaidBeforeAnythingIsMade() async throws {
+    let keep = try Keep("room-none")
+    onStick(keep, free: 40)
+    #expect(keep.library.create(name: "m", system: .linux, gigabytes: 64, installer: nil, model: nil) == nil)
+    let said = try #require(keep.library.problem)
+    for part in ["64 GB", "Stick", "40 GB", "ExFAT", "whole disk at once"] { #expect(said.contains(part), "\(said)") }
+    #expect(keep.library.machines.isEmpty && keep.inDisks.isEmpty)
+
+    keep.library.problem = nil
+    let image = try keep.file("c.qcow2")
+    #expect(await keep.library.importDisk(image, gigabytes: 64, model: nil) == nil)
+    #expect(keep.library.problem?.contains("Stick") == true)
+    #expect(keep.library.machines.isEmpty && keep.inDisks.isEmpty)
+
+    // Not even the smallest.
+    onStick(keep, free: 3)
+    keep.library.problem = nil
+    #expect(await keep.library.tryOut(try keep.file("x.img")) == nil)
+    #expect(keep.library.problem?.contains("Stick") == true)
+    #expect(keep.library.machines.isEmpty && keep.inDisks.isEmpty)
+    #expect((try? FileManager.default.contentsOfDirectory(atPath: keep.library.throwaways.path)) ?? [] == [])
+}
