@@ -3,6 +3,7 @@
 
 use super::{Done, Step, Stop};
 use crate::flags::mask;
+use crate::mmu::within_limit;
 use crate::state::{Access, Cpu, Fault, Memory, Mode, Segment, CS, DS, ES, FS, GS, RSP, SS};
 use crate::sys::{attr, canonical};
 
@@ -108,7 +109,8 @@ pub(super) fn null(selector: u16) -> Segment {
 /// A stack being pushed or popped, whose pointer reaches RSP only when `commit` is called.
 #[derive(Clone, Copy)]
 pub(super) struct Stack {
-    base: u64,
+    /// The segment it is in; the 64-bit stack's holds nothing and is not asked.
+    segment: Segment,
     pub sp: u64,
     /// 2, 4 or 8 bytes of RSP are in use.
     width: u8,
@@ -116,30 +118,32 @@ pub(super) struct Stack {
 
 impl Stack {
     pub fn new(segment: &Segment, sp: u64) -> Stack {
-        Stack { base: segment.base, sp, width: if segment.big { 4 } else { 2 } }
+        Stack { segment: *segment, sp, width: if segment.big { 4 } else { 2 } }
     }
 
     /// The 64-bit stack, which has no base.
     pub fn flat(sp: u64) -> Stack {
-        Stack { base: 0, sp, width: 8 }
+        Stack { segment: Segment::default(), sp, width: 8 }
     }
 
-    fn address(&self) -> Option<u64> {
+    /// Where the next `size` bytes are, if the stack reaches them.
+    fn address(&self, size: u8) -> Option<u64> {
         if self.width == 8 {
             canonical(self.sp).then_some(self.sp)
         } else {
-            Some(self.base.wrapping_add(self.sp & mask(self.width)) & mask(4))
+            let offset = self.sp & mask(self.width);
+            within_limit(&self.segment, offset, size).then(|| self.segment.base.wrapping_add(offset) & mask(4))
         }
     }
 
     pub fn push(&mut self, core: &mut Core, size: u8, value: u64) -> Result<(), Fault> {
         self.sp = self.sp.wrapping_sub(size.into());
-        let at = self.address().ok_or(Fault::Ss(core.ext))?;
+        let at = self.address(size).ok_or(Fault::Ss(core.ext))?;
         core.mem.write(core.cpu, at, size, value & mask(size), Access::Write)
     }
 
     pub fn pop(&mut self, core: &mut Core, size: u8) -> Result<u64, Fault> {
-        let at = self.address().ok_or(Fault::Ss(core.ext))?;
+        let at = self.address(size).ok_or(Fault::Ss(core.ext))?;
         let v = core.mem.read(core.cpu, at, size, Access::Read)?;
         self.sp = self.sp.wrapping_add(size.into());
         Ok(v)

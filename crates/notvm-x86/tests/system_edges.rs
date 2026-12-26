@@ -346,6 +346,14 @@ fn a_null_data_segment_holds_nothing() {
     assert_eq!(step(&mut cpu, &mut ram, &mut NoPorts), Err(Stop::Fault(Fault::Gp(0))));
 }
 
+#[test]
+fn a_far_call_stays_inside_the_stack_segment() {
+    // lcall 0:0 in real mode, with the stack at 0x8000 and a limit of 0xfff.
+    let mut cpu = Cpu::real16();
+    cpu.seg[SS].limit = 0xfff;
+    faults(cpu, &[0x9a, 0, 0, 0, 0], Fault::Ss(0));
+}
+
 /// Random system instructions and events on random tables: an answer, and never a panic.
 #[test]
 fn random_system_state_never_panics() {
