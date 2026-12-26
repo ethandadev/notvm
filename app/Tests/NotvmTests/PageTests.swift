@@ -58,8 +58,16 @@ import Testing
     let machine = Machine(name: "Dev", system: .linux, disk: "d.img")
     let list = Checklist(machine: machine, diskUsed: 5 << 30, snapshotCount: 1)
     #expect(list.items.map(\.step) == [.install, .ssh, .snapshot])
-    #expect(list.finished && list.done == 2 && list.count == 2)
+    #expect(list.finished && list.done == 2 && list.count == 3)
     #expect(!Checklist(machine: machine, diskUsed: 5 << 30, snapshotCount: 0).finished)
+}
+
+/// Two ticks out of three read "1 of 2 done" while SSH was left out of the count.
+@Test func theChecklistCountsTheStepsItShows() {
+    var machine = Machine(name: "Dev", system: .linux, disk: "d.img")
+    machine.advanced.forward = "2222:22"
+    let list = Checklist(machine: machine, diskUsed: 5 << 30, snapshotCount: 0)
+    #expect(list.items.filter(\.done).count == 2 && list.done == 2 && list.count == 3 && !list.finished)
 }
 
 @Test func aRecordedInstallStaysTicked() throws {

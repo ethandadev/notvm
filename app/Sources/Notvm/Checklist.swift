@@ -75,8 +75,9 @@ struct Checklist: Equatable {
     /// The steps that have to be done for the list to be finished. SSH is offered, and no more.
     private var needed: [Item] { items.filter { $0.step != .ssh } }
     var finished: Bool { needed.allSatisfy(\.done) }
-    var done: Int { needed.filter(\.done).count }
-    var count: Int { needed.count }
+    /// What the list says it has, which is every step it shows: with SSH left out, two ticks of three read as one of two.
+    var done: Int { items.filter(\.done).count }
+    var count: Int { items.count }
 }
 
 extension Library {
