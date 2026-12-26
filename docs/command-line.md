@@ -8,6 +8,8 @@ The command-line program needs an Apple silicon Mac (M1 or newer) on macOS 15 or
 its tests run on 15, but the machines these pages tell of were run on 26. [Developing](developing.md)
 says what it takes to build it.
 
+`notvm --help` lists the options and commands, and `notvm <command> --help` what one command takes.
+
 Press `Ctrl-A x` to quit a running machine. Add `--timings` to print boot phase times and VM exit counts, and, when the machine ends, what the guest's processors spent on each device's registers (accesses, time waiting for the device, time in it).
 
 The guest's serial console is the terminal notvm runs in. `--serial-socket <path>` also makes it reachable through a
