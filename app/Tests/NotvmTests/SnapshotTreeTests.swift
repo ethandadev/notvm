@@ -25,3 +25,14 @@ private func at(_ places: [SnapshotTree.Place]) -> [String] { places.map { "\($0
     #expect(SnapshotTree.parents(disk: disk, names: ["a", "b"]) == ["b": "a"])
     #expect(SnapshotTree.current(disk: disk) == "b")
 }
+
+@Test func renameAndNoteAreOfferedOnlyByACommandLineThatKnowsThem() {
+    #expect(SnapshotEdits(usage: "usage: notvm snapshot <disk> save|delete <name>").isEmpty)
+    let usage = "notvm snapshot <disk> rename <old name> <new name>\n notvm snapshot <disk> note <name> <text>"
+    #expect(SnapshotEdits(usage: usage) == [.rename, .note])
+}
+
+@Test func whatIsTypedIsMadeFitForTheCommandLine() {
+    #expect(SnapshotEdits.name(" before the update ") == "before-the-update")
+    #expect(SnapshotEdits.note(" one\ttwo\nthree ") == "one two three")
+}

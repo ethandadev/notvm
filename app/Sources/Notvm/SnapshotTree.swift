@@ -47,6 +47,10 @@ enum SnapshotTree {
         names.reduce(into: [:]) { $0[$1] = line(disk: disk, ".state/\($1).parent") }
     }
 
+    nonisolated static func notes(disk: String, names: [String]) -> [String: String] {
+        names.reduce(into: [:]) { $0[$1] = line(disk: disk, ".state/\($1).note") }
+    }
+
     /// The snapshot the disk comes from now.
     nonisolated static func current(disk: String) -> String? { line(disk: disk, ".current") }
 }

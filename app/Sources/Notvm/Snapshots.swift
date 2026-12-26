@@ -12,6 +12,12 @@ struct SnapshotsView: View {
     /// Which each was taken from, and which the disk comes from now.
     @State private var parents: [String: String] = [:]
     @State private var current: String?
+    @State private var notes: [String: String] = [:]
+    /// What the command line can change about a snapshot: an older one can do neither, and neither is offered.
+    @State private var edits: SnapshotEdits = []
+    @State private var renaming: String?
+    @State private var noting: String?
+    @State private var typed = ""
     @AppStorage(Settings.snapshotLayout) private var layout = Layout.list
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -74,7 +80,7 @@ struct SnapshotsView: View {
             } else if layout == .tree, names.count > 1 {
                 SnapshotTreeView(
                     names: names.reversed(), parents: parents, current: current, dates: dates,
-                    pictures: library.snapshotPictures[machine.id] ?? [:], notes: [:]) { actions($0) }
+                    pictures: library.snapshotPictures[machine.id] ?? [:], notes: notes) { actions($0) }
             } else {
                 ForEach(names, id: \.self) { snapshot in row(snapshot) }
             }
@@ -96,6 +102,7 @@ struct SnapshotsView: View {
             .help(locked ? lockedHelp : "")
         }
         .task { await library.loadSnapshots(machine) }
+        .task { edits = await library.snapshotEdits() }
         // Again when the disk is free: going back to one changes where the disk comes from.
         .task(id: Read(names: library.snapshots[machine.id] ?? [], busy: library.busy.contains(machine.id))) {
             await read()
@@ -106,6 +113,29 @@ struct SnapshotsView: View {
             case .delete(let name): deleting = name
             default: break
             }
+        }
+        .alert("Rename the snapshot", isPresented: asked($renaming), presenting: renaming) { old in
+            TextField("Name", text: $typed)
+            Button("Rename") {
+                let new = SnapshotEdits.name(typed)
+                guard !new.isEmpty, new != old else { return }
+                Task { await library.renameSnapshot(old, to: new, of: machine) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Letters, digits, dots, dashes and underscores. Spaces become dashes.")
+        }
+        .alert("Note on the snapshot", isPresented: asked($noting), presenting: noting) { name in
+            TextField("Note", text: $typed)
+            Button("Save") {
+                Task {
+                    await library.noteSnapshot(name, SnapshotEdits.note(typed), of: machine)
+                    await read()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Leave it empty to remove the note.")
         }
         .confirmationDialog(
             "Go back to “\(Self.title(of: restoring ?? ""))”?",
@@ -149,10 +179,27 @@ struct SnapshotsView: View {
             (listed.reduce(into: [String: Date]()) { $0[$1] = SnapshotOrder.date(disk: disk, name: $1) },
              SnapshotTree.parents(disk: disk, names: listed), SnapshotTree.current(disk: disk))
         }.value
+        notes = await Task.detached { SnapshotTree.notes(disk: disk, names: listed) }.value
+    }
+
+    private func asked(_ name: Binding<String?>) -> Binding<Bool> {
+        Binding(get: { name.wrappedValue != nil }, set: { if !$0 { name.wrappedValue = nil } })
+    }
+
+    /// Renaming and noting change no disk, so a running machine's snapshots take them too.
+    @ViewBuilder private func editActions(_ name: String) -> some View {
+        if edits.contains(.rename) {
+            Button("Rename…") { (typed, renaming) = (name, name) }.disabled(library.activity[machine.id] != nil)
+        }
+        if edits.contains(.note) {
+            Button(notes[name] == nil ? "Add a Note…" : "Edit the Note…") { (typed, noting) = (notes[name] ?? "", name) }
+                .disabled(library.activity[machine.id] != nil)
+        }
     }
 
     @ViewBuilder private func actions(_ name: String) -> some View {
         Button("Restore…") { restoring = name }.disabled(locked)
+        editActions(name)
         Button("Delete…", role: .destructive) { deleting = name }.disabled(locked)
     }
 
@@ -175,6 +222,16 @@ struct SnapshotsView: View {
                     Text(DiskSpace.capacity(size)).monospacedDigit().foregroundStyle(.secondary)
                         .help("The most it takes. It shares what the disk has not changed since.")
                 }
+                if !edits.isEmpty {
+                    Menu { editActions(snapshot) } label: {
+                        Label { Text("Actions for \(title)") } icon: { Image.roundMenuDots }.labelStyle(.iconOnly)
+                    }
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .buttonBorderShape(.circle)
+                    .fixedSize()
+                    .help("Rename it or write a note on it")
+                }
                 Button("Restore…") { restoring = snapshot }
                     .disabled(locked)
                     .help(locked ? lockedHelp : "Go back to this snapshot")
@@ -192,6 +249,9 @@ struct SnapshotsView: View {
                 SnapshotThumbnail(image: library.snapshotPictures[machine.id]?[snapshot], title: title)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
+                    if let note = notes[snapshot] {
+                        Text(note).font(.caption).lineLimit(2).help(note)
+                    }
                     if let date {
                         Text(SnapshotOrder.relative(date)).font(.caption).foregroundStyle(.secondary)
                             .help(SnapshotOrder.absolute(date))
@@ -286,5 +346,53 @@ enum SnapshotPictures {
 
     static func remove(disk: String, name: String) {
         try? FileManager.default.removeItem(at: file(disk: disk, name: name))
+    }
+}
+
+/// What a snapshot can have changed about it, as far as the command line knows how.
+struct SnapshotEdits: OptionSet, Sendable {
+    let rawValue: Int
+    static let rename = SnapshotEdits(rawValue: 1)
+    static let note = SnapshotEdits(rawValue: 2)
+
+    /// Told from what `notvm snapshot` says of itself.
+    init(usage: String) {
+        rawValue = (usage.contains("<disk> rename ") ? 1 : 0) | (usage.contains("<disk> note ") ? 2 : 0)
+    }
+    init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// A typed name as it is saved.
+    static func name(_ typed: String) -> String {
+        typed.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "-")
+    }
+
+    /// A typed note as it is saved: the command line takes one line, without tabs.
+    static func note(_ typed: String) -> String {
+        String(typed.map { $0.unicodeScalars.contains { $0.properties.generalCategory == .control } ? " " : $0 })
+            .trimmingCharacters(in: .whitespaces)
+    }
+}
+
+extension Library {
+    /// Asked without arguments, the command line prints how it is used, to the error stream.
+    func snapshotEdits() async -> SnapshotEdits {
+        guard !stillLife, let (_, out, err) = await Self.execute(binary, ["snapshot"]) else { return [] }
+        return SnapshotEdits(usage: out + err)
+    }
+
+    func renameSnapshot(_ old: String, to new: String, of machine: Machine) async {
+        guard activity[machine.id] == nil else { return }
+        activity[machine.id] = String(localized: "Renaming snapshot…")
+        let done = await snapshotTool([machine.disk, "rename", old, new]) != nil
+        // The command line takes the picture along; what the app itself remembers of the name is its own to move.
+        let key = SnapshotOrder.restoredKey(machine.id)
+        if done, UserDefaults.standard.string(forKey: key) == old { UserDefaults.standard.set(new, forKey: key) }
+        await loadSnapshots(machine)
+        activity[machine.id] = nil
+    }
+
+    /// An empty `text` takes the note off.
+    func noteSnapshot(_ name: String, _ text: String, of machine: Machine) async {
+        _ = await snapshotTool([machine.disk, "note", name, text])
     }
 }
