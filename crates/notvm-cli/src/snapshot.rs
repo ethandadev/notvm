@@ -104,6 +104,11 @@ fn whole(to: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<(
     done
 }
 
+/// Where `whole` writes what is to take `to`'s place: beside it, also when `to` is a link to another drive.
+fn folder(to: &Path) -> &Path {
+    to.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
 /// On APFS this shares the space until one side changes.
 fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
     whole(to, |part| fs::copy(from, part).map(drop))
@@ -230,7 +235,7 @@ pub fn restore(disk: &Path, name: &str, discard: Discard) -> io::Result<Option<S
     // Asked for all at once, so that a snapshot is not left behind by a restore that then cannot be done.
     let restored = room::of(STATE.map(|kind| kept(disk, name, kind)).into_iter().chain([from.clone()]));
     let kept_first = previous.as_ref().map_or(0, |_| size_of_copy(disk));
-    room::check("going back to a snapshot", &[(&directory(disk), kept_first), (disk, restored)])?;
+    room::check("going back to a snapshot", &[(&directory(disk), kept_first), (folder(disk), restored)])?;
     if let Some(previous) = &previous {
         keep(disk, previous)?;
     }
@@ -502,6 +507,12 @@ mod tests {
             }
         }
         work()
+    }
+
+    #[test]
+    fn room_for_a_linked_disk_is_asked_where_the_link_is() {
+        assert_eq!(folder(Path::new("there/disk.img")), Path::new("there"));
+        assert_eq!(folder(Path::new("disk.img")), Path::new("."));
     }
 
     #[test]
