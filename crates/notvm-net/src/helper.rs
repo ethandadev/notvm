@@ -1567,6 +1567,23 @@ mod tests {
     }
 
     #[test]
+    fn text_that_cannot_be_put_in_the_guest_leaves_the_macs_clipboard_alone() {
+        // An xclip that keeps what it has and refuses anything new, as KDE's clipboard does with a long text.
+        let tools = [(
+            "xclip",
+            "#!/bin/sh\ncase \" $* \" in\n*\" -i \"*) cat >/dev/null; echo >>\"$FAKE/refused\"; exit 1 ;;\n*TARGETS*) exit 1 ;;\n*) echo >>\"$FAKE/read\"; printf 'old guest text' ;;\nesac\n",
+        )];
+        let kept = Kept::default();
+        kept.set(b"copied on the Mac");
+        let script = run_script("refused", Box::new(kept.clone()), &tools, ("DISPLAY", ":0"));
+        wait_for_lines(&script.dir.join("refused"), 1);
+        // Several turns after that.
+        let read = fs::read_to_string(script.dir.join("read")).unwrap().lines().count();
+        wait_for_lines(&script.dir.join("read"), read + 3);
+        assert_eq!(String::from_utf8(kept.get()).unwrap(), "copied on the Mac");
+    }
+
+    #[test]
     fn the_guests_notifications_show_now_and_then() {
         let kept = Kept::default();
         let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), Box::new(kept.clone()), std::env::temp_dir()).unwrap();

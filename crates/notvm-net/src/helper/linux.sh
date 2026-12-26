@@ -561,8 +561,8 @@ follow() {
             mac=$(cat "$scratch/mac.txt")
             hold
             if [ "$code" = 200 ] && [ -n "$mac" ] && [ "$mac" != "$(cat "$scratch/last")" ]; then
-                printf %s "$mac" | put
-                printf %s "$mac" >"$scratch/last"
+                # Noted only if it arrived: else the guest's old text would pass for a new copy and be sent to the Mac.
+                if printf %s "$mac" | put; then printf %s "$mac" >"$scratch/last"; fi
             fi
             release
             [ -n "$count" ] && since=$count && continue
