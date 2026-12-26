@@ -105,3 +105,9 @@ fn only_a_machine_with_an_identity_of_its_own_changes_between_the_revisions() {
         assert!(differs(&format!("own-laptop-{}", laptop.id)));
     }
 }
+
+/// 1.4 changes only the firmware file a machine starts with (`hardware::firmware_for`).
+#[test]
+fn the_tables_and_the_profile_of_1_4_are_those_of_1_2() {
+    assert_eq!(lines(hardware::V1_4), lines(hardware::V1_2));
+}

@@ -102,7 +102,11 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {}
     }
-    let args = parse_args(arguments);
+    let mut args = parse_args(arguments);
+    args.firmware = args.firmware.map(|given| {
+        let used = notvm_core::hardware::firmware_for(given.as_ref(), args.profile.hardware);
+        used.into_os_string().into_string().unwrap_or(given)
+    });
     // From here on it is a machine, which is left as it is when its log's reader goes away.
     drop(std::panic::take_hook());
     // Before the supervisor, whose own lines it covers too.

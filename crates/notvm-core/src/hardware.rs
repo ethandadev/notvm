@@ -17,7 +17,46 @@ pub const V1_1: u32 = 3;
 /// function, and its network on USB. Its sound controller stays Intel's. A machine that shows Intel's quiet display
 /// function (`--stealth` without `--gpu`) has the sound controller 8086:9ca0; no other machine is shown anything new.
 pub const V1_2: u32 = 4;
+/// The machine starts with another firmware file, which has the BGRT and FPDT tables of a laptop's, calls its boot
+/// menu `Setup` and puts the profile's OEM ID in the tables it makes itself ([`firmware_for`]). Everything else is as
+/// for [`V1_2`].
+pub const V1_4: u32 = 5;
 /// The newest revision this version knows.
-pub const CURRENT: u32 = V1_2;
+pub const CURRENT: u32 = V1_4;
 
-const _: () = assert!(V0_9 >= 1 && V0_9 < V1_0 && V1_0 < V1_1 && V1_1 < V1_2 && CURRENT == V1_2);
+/// The firmware a machine of `revision` starts with, where `given` is what was asked for. An older machine keeps the
+/// firmware it has always had, byte for byte: a TPM's measurements include it. Only notvm's own `notvm-efi.fd` has a
+/// successor, `notvm-efi-5.fd` beside it, and only if that file is there; any other file is taken as it is.
+pub fn firmware_for(given: &std::path::Path, revision: u32) -> std::path::PathBuf {
+    if revision >= V1_4 && given.file_name().is_some_and(|name| name == "notvm-efi.fd") {
+        let newer = given.with_file_name("notvm-efi-5.fd");
+        if newer.is_file() {
+            return newer;
+        }
+    }
+    given.to_path_buf()
+}
+
+const _: () = assert!(V0_9 >= 1 && V0_9 < V1_0 && V1_0 < V1_1 && V1_1 < V1_2 && V1_2 < V1_4 && CURRENT == V1_4);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_new_machine_gets_the_new_firmware_and_only_in_place_of_notvms_own() {
+        let dir = std::env::temp_dir().join(format!("notvm-firmware-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (old, new, other) = (dir.join("notvm-efi.fd"), dir.join("notvm-efi-5.fd"), dir.join("QEMU_EFI.fd"));
+        // Not there: what was asked for.
+        assert_eq!(firmware_for(&old, V1_4), old);
+        std::fs::write(&new, b"new").unwrap();
+        for revision in [V0_9, V1_0, V1_1, V1_2] {
+            assert_eq!(firmware_for(&old, revision), old, "revision {revision}");
+        }
+        assert_eq!(firmware_for(&old, V1_4), new);
+        assert_eq!(firmware_for(&new, V1_4), new);
+        assert_eq!(firmware_for(&other, V1_4), other);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -29,7 +29,8 @@ const WITH_HARDWARE_1_1: u32 = 5;
 const WITH_HARDWARE_1_2: u32 = 6;
 /// The layout for a machine with more than one monitor, whatever its hardware: the header says how many, and the
 /// display adapter's state has each. No release that reads it lacks [`V1_2`]; hardware newer than that needs another
-/// number here too. A machine with one monitor is written as before.
+/// number here too, unless, as 1.4's, it changes only the firmware, which a resumed machine does not start again.
+/// A machine with one monitor is written as before.
 const WITH_MONITORS: u32 = 7;
 /// Sealed: what an encrypted disk's machine writes, and all it reads. A number no release without sealing knows,
 /// whatever the hardware, and its header always says how many monitors there are.
