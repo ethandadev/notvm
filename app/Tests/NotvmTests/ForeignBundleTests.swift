@@ -182,6 +182,11 @@ private func qemu(architecture: String = "aarch64", mode: String? = "Shared", im
     let files = ["root.img": Data("disk".utf8), "aux": Data("aux".utf8)]
     let readMac = try ForeignBundle.read(try utm(keep, "m", mac, files: files))
     #expect(readMac.system == .macos && readMac.mac?.hardwareModel == Data("model".utf8))
+
+    mac["Drive"] = [["ImageName": "root.img"], ["ImageName": "data.img"]]
+    let two = files.merging(["data.img": Data("more".utf8)]) { first, _ in first }
+    let readTwo = try ForeignBundle.read(try utm(keep, "n", mac, files: two))
+    #expect(readTwo.disks.count == 1 && readTwo.left == [.disks(1, taken: 1)])
 }
 
 @MainActor @Test func machinesForIntelAreRefused() throws {

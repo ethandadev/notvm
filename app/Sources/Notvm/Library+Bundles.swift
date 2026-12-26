@@ -135,7 +135,9 @@ extension Library {
 
     nonisolated static func note(_ left: ForeignBundle.Left) -> String {
         switch left {
-        case .disks(let count):
+        case .disks(let count, taken: 1):
+            String(localized: "Disks not brought over: \(count). notvm takes one for a macOS machine.")
+        case .disks(let count, _):
             String(localized: "Disks not brought over: \(count). notvm takes two.")
         case .bridged:
             String(localized: "It was on a bridged network. It now uses the usual one, as a bridge needs an administrator.")

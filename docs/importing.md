@@ -17,7 +17,7 @@ imported machine been booted.
 - A machine for Intel processors is refused. Parallels does not say which processor a machine is for in a documented
   way, so the boot programs on its EFI system partition are asked. One without that partition that starts through BIOS
   is refused too.
-- Two disks at most come over; CD and DVD images do not.
+- Two disks at most come over, and one of a macOS machine; CD and DVD images do not.
 - A bridged network becomes the usual one, since a bridge needs an administrator.
 - A saved state does not come over. A Parallels machine that is running, or was not shut down, is refused, and so is an
   encrypted one.
