@@ -46,10 +46,16 @@ pub struct Writer<G: Gpu> {
 impl<G: Gpu> Writer<G> {
     /// Copies the bytes to where the GPU sees them, and says where: a multiple of 16.
     pub fn push(&mut self, bytes: &[u8]) -> Result<u64> {
-        if bytes.len() > MAX_PUSH {
+        self.push_with(bytes.len(), |to| to.copy_from_slice(bytes))
+    }
+
+    /// [`push`](Self::push) of `len` bytes that `fill` writes where the GPU is to see them, every
+    /// one of them.
+    pub(crate) fn push_with(&mut self, len: usize, fill: impl FnOnce(&mut [u8])) -> Result<u64> {
+        if len > MAX_PUSH {
             return Err(Error::Invalid("upload size"));
         }
-        let size = (bytes.len() as u64).next_multiple_of(ALIGN);
+        let size = (len as u64).next_multiple_of(ALIGN);
         if self.blocks.is_empty() || self.used + size > BLOCK {
             let block = lock(&self.spare).pop();
             self.blocks.push(match block {
@@ -59,7 +65,8 @@ impl<G: Gpu> Writer<G> {
             self.used = 0;
         }
         let block = self.blocks.last().ok_or(Error::OutOfMemory)?;
-        block.write(self.used, bytes)?;
+        // Nobody else has these bytes: the block is this writer's, and no frame in flight has it.
+        block.write_with(self.used, len, fill)?;
         let address = block.address() + self.used;
         self.used += size;
         Ok(address)

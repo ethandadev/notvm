@@ -60,6 +60,13 @@ impl<G: Gpu> Slice<G> {
         Ok(self.shared.gpu.write(&self.heap, self.offset + offset, bytes)?)
     }
 
+    /// [`write`](Self::write) without bytes made first: `fill` writes all `len` of them. Only for
+    /// bytes that neither a guest, nor the GPU, nor another thread reaches meanwhile.
+    pub(crate) fn write_with(&self, offset: u64, len: usize, fill: impl FnOnce(&mut [u8])) -> Result<()> {
+        crate::Range::new(offset, len as u64).check(self.size)?;
+        Ok(self.shared.gpu.write_with(&self.heap, self.offset + offset, len, fill)?)
+    }
+
     pub fn read(&self, offset: u64, bytes: &mut [u8]) -> Result<()> {
         crate::Range::new(offset, bytes.len() as u64).check(self.size)?;
         Ok(self.shared.gpu.read(&self.heap, self.offset + offset, bytes)?)

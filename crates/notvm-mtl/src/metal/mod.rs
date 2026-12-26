@@ -318,6 +318,15 @@ impl Gpu for Metal {
         Ok(())
     }
 
+    fn write_with(&self, heap: &Heap, offset: u64, len: usize, fill: impl FnOnce(&mut [u8])) -> Result<()> {
+        let to = heap.at(offset, len as u64)?;
+        // SAFETY: `at` checked the range, whose bytes are those of a shared buffer, zeroed when it
+        // was made and so never without a value. The trait's caller sees to it that neither a guest
+        // nor the GPU reaches them meanwhile, and no other slice of them lives beside this one.
+        fill(unsafe { std::slice::from_raw_parts_mut(to, len) });
+        Ok(())
+    }
+
     fn read(&self, heap: &Heap, offset: u64, bytes: &mut [u8]) -> Result<()> {
         let from = heap.at(offset, bytes.len() as u64)?;
         // SAFETY: `at` checked the range, and `bytes` is Rust memory that no heap overlaps.

@@ -1,5 +1,6 @@
-//! What recording and encoding the bench's heavy draws costs the processor, through [`Device`] on a
-//! GPU whose calls do nothing. Run it in release:
+//! What recording and encoding the bench's heavy draws costs the processor, through [`Device`]: on
+//! a GPU whose calls do nothing, which leaves the core's own time, and on the Mac's GPU. Nothing is
+//! submitted. Run it in release:
 //!
 //! `cargo run --release -p notvm-vk --example record_cost`
 
@@ -79,6 +80,11 @@ impl Gpu for Nothing {
 
     fn write(&self, heap: &Heap, offset: u64, bytes: &[u8]) -> Result<()> {
         Self::with(heap, offset, bytes.len(), |to| to.copy_from_slice(bytes))
+    }
+
+    // As the Mac's GPU does it, without a copy.
+    fn write_with(&self, heap: &Heap, offset: u64, len: usize, fill: impl FnOnce(&mut [u8])) -> Result<()> {
+        Self::with(heap, offset, len, fill)
     }
 
     fn read(&self, heap: &Heap, offset: u64, bytes: &mut [u8]) -> Result<()> {
@@ -180,7 +186,7 @@ struct Parts {
 }
 
 /// The median times of recording the pushes and of ending, which encodes.
-fn measure(scene: &Scene<Nothing>, parts: Parts) -> (Duration, Duration) {
+fn measure<G: Gpu>(scene: &Scene<G>, parts: Parts) -> (Duration, Duration) {
     let device = &scene.device;
     let area = Rect { x: 0, y: 0, width: common::WIDTH, height: common::HEIGHT };
     let colors = [Attachment { view: scene.view, load: Load::Load, store: true }];
@@ -192,8 +198,9 @@ fn measure(scene: &Scene<Nothing>, parts: Parts) -> (Duration, Duration) {
         })
         .collect();
     let (mut record, mut encode) = (Vec::new(), Vec::new());
+    // One command buffer, recorded again each round, as a program does.
+    let mut buffer = CommandBuffer::default();
     for _ in 0..ROUNDS {
-        let mut buffer = CommandBuffer::default();
         let start = Instant::now();
         device.begin(&mut buffer, false).expect("begin");
         device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors, depth: None });
@@ -232,9 +239,9 @@ fn measure(scene: &Scene<Nothing>, parts: Parts) -> (Duration, Duration) {
     (record[ROUNDS / 2], encode[ROUNDS / 2])
 }
 
-fn main() {
-    let scene = common::scene(Nothing::new(), |_, _| {}).expect("scene");
-    println!("medians of {ROUNDS} rounds of {DRAWS} draws, ns a draw; every ten draws another pipeline");
+fn report<G: Gpu>(gpu: G, on: &str) {
+    let scene = common::scene(gpu, |_, _| {}).expect("scene");
+    println!("on {on}");
     println!("{:<34}{:>8}{:>8}{:>8}", "a draw and before it", "record", "encode", "both");
     let parts = |vertex, sets, push| Parts { vertex, sets, push };
     for (name, parts) in [
@@ -246,5 +253,14 @@ fn main() {
         let (record, encode) = measure(&scene, parts);
         let each = |time: Duration| time.as_secs_f64() * 1e9 / f64::from(DRAWS);
         println!("{name:<34}{:>8.1}{:>8.1}{:>8.1}", each(record), each(encode), each(record + encode));
+    }
+}
+
+fn main() {
+    println!("medians of {ROUNDS} rounds of {DRAWS} draws, ns a draw; every ten draws another pipeline");
+    report(Nothing::new(), "a GPU that does nothing");
+    match notvm_mtl::metal::Metal::new() {
+        Ok(metal) => report(metal, "the Mac's GPU"),
+        Err(error) => println!("no GPU with Metal 4 here: {error:?}"),
     }
 }
