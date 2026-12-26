@@ -91,12 +91,12 @@ struct PortsRow: View {
 
     var body: some View {
         LabeledContent("Ports") {
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .trailing, spacing: 8) {
                 if rows.isEmpty {
                     Text("None forwarded").foregroundStyle(.secondary)
                 }
                 ForEach(rows) { row($0) }
-                HStack(spacing: 12) {
+                HStack(spacing: 8) {
                     Button("Add Port…") { adding = true }
                         .disabled(frozen)
                         .help(frozen ? "Resume the machine and shut it down first, or discard its saved state."
@@ -109,7 +109,6 @@ struct PortsRow: View {
                             .help(command)
                     }
                 }
-                .buttonStyle(.link)
             }
         }
         .task(id: running) { await refresh() }
