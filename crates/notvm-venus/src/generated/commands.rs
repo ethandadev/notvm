@@ -93,7 +93,7 @@ impl EnumerateInstanceExtensionProperties {
     pub fn reply(&self) -> EnumerateInstanceExtensionPropertiesReply {
         EnumerateInstanceExtensionPropertiesReply {
             property_count: self.property_count,
-            properties: self.properties.map(|_| self.properties_asked.clone()),
+            properties: Some(self.properties_asked.clone()),
             ..Default::default()
         }
     }
@@ -118,6 +118,26 @@ impl EnumerateInstanceExtensionPropertiesReply {
         w.u64(1);
         self.property_count.write(w);
         w.option_items(self.properties.as_deref());
+    }
+    /// Cuts the lists to the room the guest has, and sets their counts; `false` if something
+    /// was left out.
+    pub fn fit(&mut self, asked: &EnumerateInstanceExtensionProperties) -> bool {
+        let mut complete = true;
+        match (asked.properties, &mut self.properties) {
+            (None, items) => {
+                self.property_count = items.as_ref().map_or(0, Vec::len) as _;
+                *items = None;
+            }
+            (Some(room), Some(items)) => {
+                if items.len() > room as usize {
+                    items.truncate(room as usize);
+                    complete = false;
+                }
+                self.property_count = items.len() as _;
+            }
+            (Some(_), None) => self.property_count = 0,
+        }
+        complete
     }
 }
 
@@ -253,7 +273,7 @@ impl EnumeratePhysicalDevices {
     pub fn reply(&self) -> EnumeratePhysicalDevicesReply {
         EnumeratePhysicalDevicesReply {
             physical_device_count: self.physical_device_count,
-            physical_devices: self.physical_devices.map(|_| self.physical_devices_ids.clone()),
+            physical_devices: Some(self.physical_devices_ids.clone()),
             ..Default::default()
         }
     }
@@ -278,6 +298,26 @@ impl EnumeratePhysicalDevicesReply {
         w.u64(1);
         self.physical_device_count.write(w);
         w.option_items(self.physical_devices.as_deref());
+    }
+    /// Cuts the lists to the room the guest has, and sets their counts; `false` if something
+    /// was left out.
+    pub fn fit(&mut self, asked: &EnumeratePhysicalDevices) -> bool {
+        let mut complete = true;
+        match (asked.physical_devices, &mut self.physical_devices) {
+            (None, items) => {
+                self.physical_device_count = items.as_ref().map_or(0, Vec::len) as _;
+                *items = None;
+            }
+            (Some(room), Some(items)) => {
+                if items.len() > room as usize {
+                    items.truncate(room as usize);
+                    complete = false;
+                }
+                self.physical_device_count = items.len() as _;
+            }
+            (Some(_), None) => self.physical_device_count = 0,
+        }
+        complete
     }
 }
 
@@ -325,9 +365,7 @@ impl EnumeratePhysicalDeviceGroups {
     pub fn reply(&self) -> EnumeratePhysicalDeviceGroupsReply {
         EnumeratePhysicalDeviceGroupsReply {
             physical_device_group_count: self.physical_device_group_count,
-            physical_device_group_properties: self
-                .physical_device_group_properties
-                .map(|_| self.physical_device_group_properties_asked.clone()),
+            physical_device_group_properties: Some(self.physical_device_group_properties_asked.clone()),
             ..Default::default()
         }
     }
@@ -352,6 +390,26 @@ impl EnumeratePhysicalDeviceGroupsReply {
         w.u64(1);
         self.physical_device_group_count.write(w);
         w.option_items(self.physical_device_group_properties.as_deref());
+    }
+    /// Cuts the lists to the room the guest has, and sets their counts; `false` if something
+    /// was left out.
+    pub fn fit(&mut self, asked: &EnumeratePhysicalDeviceGroups) -> bool {
+        let mut complete = true;
+        match (asked.physical_device_group_properties, &mut self.physical_device_group_properties) {
+            (None, items) => {
+                self.physical_device_group_count = items.as_ref().map_or(0, Vec::len) as _;
+                *items = None;
+            }
+            (Some(room), Some(items)) => {
+                if items.len() > room as usize {
+                    items.truncate(room as usize);
+                    complete = false;
+                }
+                self.physical_device_group_count = items.len() as _;
+            }
+            (Some(_), None) => self.physical_device_group_count = 0,
+        }
+        complete
     }
 }
 
@@ -497,7 +555,7 @@ impl GetPhysicalDeviceQueueFamilyProperties2 {
     pub fn reply(&self) -> GetPhysicalDeviceQueueFamilyProperties2Reply {
         GetPhysicalDeviceQueueFamilyProperties2Reply {
             queue_family_property_count: self.queue_family_property_count,
-            queue_family_properties: self.queue_family_properties.map(|_| self.queue_family_properties_asked.clone()),
+            queue_family_properties: Some(self.queue_family_properties_asked.clone()),
         }
     }
 }
@@ -518,6 +576,26 @@ impl GetPhysicalDeviceQueueFamilyProperties2Reply {
         w.u64(1);
         self.queue_family_property_count.write(w);
         w.option_items(self.queue_family_properties.as_deref());
+    }
+    /// Cuts the lists to the room the guest has, and sets their counts; `false` if something
+    /// was left out.
+    pub fn fit(&mut self, asked: &GetPhysicalDeviceQueueFamilyProperties2) -> bool {
+        let mut complete = true;
+        match (asked.queue_family_properties, &mut self.queue_family_properties) {
+            (None, items) => {
+                self.queue_family_property_count = items.as_ref().map_or(0, Vec::len) as _;
+                *items = None;
+            }
+            (Some(room), Some(items)) => {
+                if items.len() > room as usize {
+                    items.truncate(room as usize);
+                    complete = false;
+                }
+                self.queue_family_property_count = items.len() as _;
+            }
+            (Some(_), None) => self.queue_family_property_count = 0,
+        }
+        complete
     }
 }
 
@@ -727,7 +805,7 @@ impl GetPhysicalDeviceSparseImageFormatProperties2 {
     pub fn reply(&self) -> GetPhysicalDeviceSparseImageFormatProperties2Reply {
         GetPhysicalDeviceSparseImageFormatProperties2Reply {
             property_count: self.property_count,
-            properties: self.properties.map(|_| self.properties_asked.clone()),
+            properties: Some(self.properties_asked.clone()),
         }
     }
 }
@@ -748,6 +826,26 @@ impl GetPhysicalDeviceSparseImageFormatProperties2Reply {
         w.u64(1);
         self.property_count.write(w);
         w.option_items(self.properties.as_deref());
+    }
+    /// Cuts the lists to the room the guest has, and sets their counts; `false` if something
+    /// was left out.
+    pub fn fit(&mut self, asked: &GetPhysicalDeviceSparseImageFormatProperties2) -> bool {
+        let mut complete = true;
+        match (asked.properties, &mut self.properties) {
+            (None, items) => {
+                self.property_count = items.as_ref().map_or(0, Vec::len) as _;
+                *items = None;
+            }
+            (Some(room), Some(items)) => {
+                if items.len() > room as usize {
+                    items.truncate(room as usize);
+                    complete = false;
+                }
+                self.property_count = items.len() as _;
+            }
+            (Some(_), None) => self.property_count = 0,
+        }
+        complete
     }
 }
 
@@ -1104,7 +1202,7 @@ impl GetPhysicalDeviceQueueFamilyProperties {
     pub fn reply(&self) -> GetPhysicalDeviceQueueFamilyPropertiesReply {
         GetPhysicalDeviceQueueFamilyPropertiesReply {
             queue_family_property_count: self.queue_family_property_count,
-            queue_family_properties: self.queue_family_properties.map(|_| self.queue_family_properties_asked.clone()),
+            queue_family_properties: Some(self.queue_family_properties_asked.clone()),
         }
     }
 }
@@ -1125,6 +1223,26 @@ impl GetPhysicalDeviceQueueFamilyPropertiesReply {
         w.u64(1);
         self.queue_family_property_count.write(w);
         w.option_items(self.queue_family_properties.as_deref());
+    }
+    /// Cuts the lists to the room the guest has, and sets their counts; `false` if something
+    /// was left out.
+    pub fn fit(&mut self, asked: &GetPhysicalDeviceQueueFamilyProperties) -> bool {
+        let mut complete = true;
+        match (asked.queue_family_properties, &mut self.queue_family_properties) {
+            (None, items) => {
+                self.queue_family_property_count = items.as_ref().map_or(0, Vec::len) as _;
+                *items = None;
+            }
+            (Some(room), Some(items)) => {
+                if items.len() > room as usize {
+                    items.truncate(room as usize);
+                    complete = false;
+                }
+                self.queue_family_property_count = items.len() as _;
+            }
+            (Some(_), None) => self.queue_family_property_count = 0,
+        }
+        complete
     }
 }
 
@@ -1227,7 +1345,7 @@ impl EnumerateDeviceExtensionProperties {
     pub fn reply(&self) -> EnumerateDeviceExtensionPropertiesReply {
         EnumerateDeviceExtensionPropertiesReply {
             property_count: self.property_count,
-            properties: self.properties.map(|_| self.properties_asked.clone()),
+            properties: Some(self.properties_asked.clone()),
             ..Default::default()
         }
     }
@@ -1252,6 +1370,26 @@ impl EnumerateDeviceExtensionPropertiesReply {
         w.u64(1);
         self.property_count.write(w);
         w.option_items(self.properties.as_deref());
+    }
+    /// Cuts the lists to the room the guest has, and sets their counts; `false` if something
+    /// was left out.
+    pub fn fit(&mut self, asked: &EnumerateDeviceExtensionProperties) -> bool {
+        let mut complete = true;
+        match (asked.properties, &mut self.properties) {
+            (None, items) => {
+                self.property_count = items.as_ref().map_or(0, Vec::len) as _;
+                *items = None;
+            }
+            (Some(room), Some(items)) => {
+                if items.len() > room as usize {
+                    items.truncate(room as usize);
+                    complete = false;
+                }
+                self.property_count = items.len() as _;
+            }
+            (Some(_), None) => self.property_count = 0,
+        }
+        complete
     }
 }
 
@@ -3512,7 +3650,7 @@ impl GetQueryPoolResults {
     }
     /// A reply with the guest's own values in it, for the rest to be filled in.
     pub fn reply(&self) -> GetQueryPoolResultsReply {
-        GetQueryPoolResultsReply { data: self.data.map(|_| Vec::new()), ..Default::default() }
+        GetQueryPoolResultsReply { data: Some(Vec::new()), ..Default::default() }
     }
 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -3530,6 +3668,16 @@ impl GetQueryPoolResultsReply {
     pub fn write(&self, w: &mut Writer) {
         self.ret.write(w);
         w.option_blob(self.data.as_deref());
+    }
+    /// Cuts the lists to the room the guest has, and sets their counts; `false` if something
+    /// was left out.
+    pub fn fit(&mut self, asked: &GetQueryPoolResults) -> bool {
+        let complete = true;
+        match (asked.data, &mut self.data) {
+            (Some(room), items) => items.get_or_insert_with(Vec::new).resize(room as usize, 0),
+            (None, items) => *items = None,
+        }
+        complete
     }
 }
 
@@ -4312,11 +4460,7 @@ impl GetPipelineCacheData {
     }
     /// A reply with the guest's own values in it, for the rest to be filled in.
     pub fn reply(&self) -> GetPipelineCacheDataReply {
-        GetPipelineCacheDataReply {
-            data_size: self.data_size,
-            data: self.data.map(|_| Vec::new()),
-            ..Default::default()
-        }
+        GetPipelineCacheDataReply { data_size: self.data_size, data: Some(Vec::new()), ..Default::default() }
     }
 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -4339,6 +4483,26 @@ impl GetPipelineCacheDataReply {
         w.u64(1);
         self.data_size.write(w);
         w.option_blob(self.data.as_deref());
+    }
+    /// Cuts the lists to the room the guest has, and sets their counts; `false` if something
+    /// was left out.
+    pub fn fit(&mut self, asked: &GetPipelineCacheData) -> bool {
+        let mut complete = true;
+        match (asked.data, &mut self.data) {
+            (None, items) => {
+                self.data_size = items.as_ref().map_or(0, Vec::len) as _;
+                *items = None;
+            }
+            (Some(room), Some(items)) => {
+                if items.len() > room as usize {
+                    items.truncate(room as usize);
+                    complete = false;
+                }
+                self.data_size = items.len() as _;
+            }
+            (Some(_), None) => self.data_size = 0,
+        }
+        complete
     }
 }
 
@@ -9292,6 +9456,105 @@ impl CmdSetPrimitiveRestartEnable {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CmdSetPrimitiveRestartEnableReply {}
 impl CmdSetPrimitiveRestartEnableReply {
+    pub fn read(_r: &mut Reader<'_>) -> Result<Self, Error> {
+        Ok(Self::default())
+    }
+    pub fn write(&self, _w: &mut Writer) {}
+}
+
+/// `vkSubmitVirtqueueSeqnoMESA`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubmitVirtqueueSeqnoMESA {
+    pub ring: u64,
+    pub seqno: u64,
+}
+impl SubmitVirtqueueSeqnoMESA {
+    pub const NUMBER: u32 = 251;
+    /// Reads what follows the number and the flags.
+    pub fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let mut value = Self::default();
+        value.ring = Item::read(r)?;
+        value.seqno = Item::read(r)?;
+        Ok(value)
+    }
+    /// Writes it as a guest would, without the number and the flags.
+    pub fn write(&self, w: &mut Writer) {
+        self.ring.write(w);
+        self.seqno.write(w);
+    }
+    /// A reply with the guest's own values in it, for the rest to be filled in.
+    pub fn reply(&self) -> SubmitVirtqueueSeqnoMESAReply {
+        SubmitVirtqueueSeqnoMESAReply {}
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubmitVirtqueueSeqnoMESAReply {}
+impl SubmitVirtqueueSeqnoMESAReply {
+    pub fn read(_r: &mut Reader<'_>) -> Result<Self, Error> {
+        Ok(Self::default())
+    }
+    pub fn write(&self, _w: &mut Writer) {}
+}
+
+/// `vkWaitVirtqueueSeqnoMESA`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WaitVirtqueueSeqnoMESA {
+    pub seqno: u64,
+}
+impl WaitVirtqueueSeqnoMESA {
+    pub const NUMBER: u32 = 252;
+    /// Reads what follows the number and the flags.
+    pub fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let mut value = Self::default();
+        value.seqno = Item::read(r)?;
+        Ok(value)
+    }
+    /// Writes it as a guest would, without the number and the flags.
+    pub fn write(&self, w: &mut Writer) {
+        self.seqno.write(w);
+    }
+    /// A reply with the guest's own values in it, for the rest to be filled in.
+    pub fn reply(&self) -> WaitVirtqueueSeqnoMESAReply {
+        WaitVirtqueueSeqnoMESAReply {}
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WaitVirtqueueSeqnoMESAReply {}
+impl WaitVirtqueueSeqnoMESAReply {
+    pub fn read(_r: &mut Reader<'_>) -> Result<Self, Error> {
+        Ok(Self::default())
+    }
+    pub fn write(&self, _w: &mut Writer) {}
+}
+
+/// `vkWaitRingSeqnoMESA`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WaitRingSeqnoMESA {
+    pub ring: u64,
+    pub seqno: u64,
+}
+impl WaitRingSeqnoMESA {
+    pub const NUMBER: u32 = 253;
+    /// Reads what follows the number and the flags.
+    pub fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let mut value = Self::default();
+        value.ring = Item::read(r)?;
+        value.seqno = Item::read(r)?;
+        Ok(value)
+    }
+    /// Writes it as a guest would, without the number and the flags.
+    pub fn write(&self, w: &mut Writer) {
+        self.ring.write(w);
+        self.seqno.write(w);
+    }
+    /// A reply with the guest's own values in it, for the rest to be filled in.
+    pub fn reply(&self) -> WaitRingSeqnoMESAReply {
+        WaitRingSeqnoMESAReply {}
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WaitRingSeqnoMESAReply {}
+impl WaitRingSeqnoMESAReply {
     pub fn read(_r: &mut Reader<'_>) -> Result<Self, Error> {
         Ok(Self::default())
     }

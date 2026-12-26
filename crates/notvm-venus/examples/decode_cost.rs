@@ -8,8 +8,8 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;
 
-use notvm_venus::command::Command;
 use notvm_venus::driver::Recorder;
+use notvm_venus::generated::{CmdBindDescriptorSets, CmdBindPipeline, CmdBindVertexBuffers, CmdDraw, CmdPushConstants};
 use notvm_venus::handles::Kind;
 use notvm_venus::memory::{Resources, SharedMemory};
 use notvm_venus::wire::Reader;
@@ -84,7 +84,16 @@ fn main() {
     let read = best(|| {
         let mut reader = Reader::new(&bytes);
         while !reader.is_empty() {
-            black_box(Command::read(&mut reader).expect("a command"));
+            reader.next_command();
+            let number = reader.u32().expect("a number");
+            reader.u32().expect("flags");
+            match number {
+                93 => drop(black_box(CmdBindPipeline::read(&mut reader).expect("pipeline"))),
+                103 => drop(black_box(CmdBindDescriptorSets::read(&mut reader).expect("sets"))),
+                105 => drop(black_box(CmdBindVertexBuffers::read(&mut reader).expect("buffers"))),
+                132 => drop(black_box(CmdPushConstants::read(&mut reader).expect("push"))),
+                _ => drop(black_box(CmdDraw::read(&mut reader).expect("draw"))),
+            }
         }
     });
     let mut context = Context::new(Recorder::default(), Nothing);
