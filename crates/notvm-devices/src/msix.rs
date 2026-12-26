@@ -10,7 +10,7 @@ pub struct State {
     pub masked: bool,
 }
 
-use notvm_core::state::{damaged, Reader, Writer};
+use notvm_core::state::{Reader, Writer, OTHER_DEVICES};
 
 type Sender = Box<dyn Fn(u64, u32) + Send>;
 
@@ -46,8 +46,9 @@ impl Msix {
     }
 
     pub fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+        // A table of another length is another device's, which sits where this one does.
         if r.u32()? as usize != self.table.len() {
-            return Err(damaged());
+            return Err(OTHER_DEVICES.into());
         }
         for e in &mut self.table {
             (e.address, e.data, e.control) = (r.u64()?, r.u32()?, r.u32()?);
@@ -139,6 +140,13 @@ mod tests {
 
     /// Messages sent: (address, data).
     type Sent = Arc<Mutex<Vec<(u64, u32)>>>;
+
+    #[test]
+    fn a_table_of_another_length_is_another_device() {
+        let mut w = Writer::default();
+        Msix::new(3, |_, _| {}).save(&mut w);
+        assert_eq!(Msix::new(2, |_, _| {}).restore(&mut Reader::new(&w.0)), Err(OTHER_DEVICES.to_string()));
+    }
 
     fn recorded() -> (Msix, Sent) {
         let sent = Arc::new(Mutex::new(Vec::new()));

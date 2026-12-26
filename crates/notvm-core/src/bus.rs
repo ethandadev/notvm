@@ -1,5 +1,5 @@
 //! MMIO bus: routes guest physical accesses to device models.
-use crate::state::{damaged, Reader, Writer};
+use crate::state::{restore_own, Reader, Writer, OTHER_DEVICES};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
@@ -117,17 +117,14 @@ impl Bus {
 
     /// Give each device its own back. The machine must have the same devices, at the same addresses.
     pub fn restore(&self, r: &mut Reader) -> Result<(), String> {
-        const OTHER: &str = "the machine was suspended with other devices";
         if r.u32()? as usize != self.devices.len() {
-            return Err(OTHER.into());
+            return Err(OTHER_DEVICES.into());
         }
         for (base, _, device) in &self.devices {
             if r.u64()? != *base {
-                return Err(OTHER.into());
+                return Err(OTHER_DEVICES.into());
             }
-            let mut own = Reader::new(r.bytes()?);
-            device.lock().unwrap().restore(&mut own)?;
-            own.finish().map_err(|_| damaged())?;
+            restore_own(r.bytes()?, |own| device.lock().unwrap().restore(own))?;
         }
         Ok(())
     }
@@ -188,6 +185,38 @@ mod tests {
         assert_eq!(fresh.read(0x100, 8), Some(7));
         assert!(bus(0x200, 0).restore(&mut Reader::new(&w.0)).is_err());
         assert!(Bus::default().restore(&mut Reader::new(&w.0)).is_err());
+    }
+
+    /// Keeps two numbers where [`Kept`] keeps one, as one network card does beside another.
+    struct Longer;
+
+    impl Device for Longer {
+        fn read(&mut self, _: u64, _: usize) -> u64 {
+            0
+        }
+        fn write(&mut self, _: u64, _: usize, _: u64) {}
+        fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+            w.u64(1);
+            w.u64(2);
+            Ok(())
+        }
+        fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+            r.u64()?;
+            r.u64()?;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn another_device_at_the_same_address_is_not_called_damage() {
+        let mut longer = Bus::default();
+        longer.add(0x100, 8, Arc::new(Mutex::new(Longer)));
+        let shorter = bus(0x100, 7);
+        for (saved, by) in [(&longer, &shorter), (&shorter, &longer)] {
+            let mut w = Writer::default();
+            saved.save(&mut w).unwrap();
+            assert_eq!(by.restore(&mut Reader::new(&w.0)), Err(OTHER_DEVICES.to_string()));
+        }
     }
 
     #[test]

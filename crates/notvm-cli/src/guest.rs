@@ -22,8 +22,8 @@ is installed until you answer yes, or with --yes. Needs ssh in the guest, key lo
   --identity <key>              the ssh private key
   --engine box64|fex            box64 (the default) from the distribution's own archive (Debian 13, Ubuntu), or
                                 FEX-Emu from its Ubuntu PPA, whose signing key is pinned (Ubuntu guests only)
-  --rootfs                      with fex: also fetch FEX's x86_64 root file system (about 1 GB), for programs that need
-                                x86_64 libraries
+  --rootfs                      with fex: also fetch FEX's x86_64 root file system (a download of about 500 MB),
+                                for programs that need x86_64 libraries
   --plan                        only say what would be done
   --yes                         do it without asking
   --check                       only run the built-in x86_64 test program in the guest
@@ -169,11 +169,21 @@ fn run_in_guest(target: &Target, identity: Option<&Path>, words: &[String]) -> R
     });
     let status = child.wait().map_err(|e| e.to_string())?;
     let _ = writer.join();
-    // ssh's own failures (no connection, a refused key) are 255.
-    if status.code() == Some(255) {
-        return Err(format!("ssh to {}@{}:{} failed", target.user, target.host, target.port));
+    ssh_ended(status.code(), target, words.first().map_or("", String::as_str))
+}
+
+/// What ssh's end says: its own failures (no connection, a refused key, a lost line) are 255, and it has no code when
+/// a signal killed it. Then a set-up or removal that had begun goes on in the guest, and the person is told so.
+fn ssh_ended(code: Option<i32>, target: &Target, mode: &str) -> Result<bool, String> {
+    let at = format!("{}@{}:{}", target.user, target.host, target.port);
+    match code {
+        Some(255) | None if mode == "apply" || mode == "remove" => Err(format!(
+            "the connection to {at} was lost, or never made; work that had begun goes on there by itself: \
+             look in a few minutes with --check"
+        )),
+        Some(255) | None => Err(format!("ssh to {at} failed")),
+        Some(code) => Ok(code == 0),
     }
-    Ok(status.success())
 }
 
 fn confirm(question: &str) -> Result<bool, String> {
@@ -305,6 +315,116 @@ mod tests {
         assert_eq!(script_words("check", &o), ["check", "fex"]);
         let o = parse(&words("--ssh a@b")).unwrap().unwrap();
         assert_eq!(script_words("apply", &o), ["apply", "box64"]);
+    }
+
+    #[test]
+    fn a_lost_connection_is_not_a_failed_set_up() {
+        let target = Target { user: "lab".into(), host: "h".into(), port: 22 };
+        for code in [Some(255), None] {
+            for mode in ["apply", "remove"] {
+                assert!(ssh_ended(code, &target, mode).unwrap_err().contains("goes on there by itself"));
+            }
+            assert_eq!(ssh_ended(code, &target, "plan"), Err("ssh to lab@h:22 failed".into()));
+        }
+        assert_eq!(ssh_ended(Some(0), &target, "apply"), Ok(true));
+        assert_eq!(ssh_ended(Some(1), &target, "apply"), Ok(false));
+    }
+
+    #[test]
+    fn fex_is_installed_with_the_package_that_registers_it() {
+        assert!(X86_SCRIPT.contains(r#"$APT install --no-remove "$(fex_package)" fex-emu-binfmt64"#));
+    }
+
+    #[test]
+    fn a_fex_set_up_that_fails_takes_its_ppa_off_again() {
+        assert!(X86_SCRIPT.contains(r#"$APT update || fex_failed "#));
+        assert!(X86_SCRIPT.contains(r#"fex-emu-binfmt64 || fex_failed "#));
+        assert!(X86_SCRIPT.contains(
+            r#"$SUDO rm -f "$FEX_SOURCES" "$FEX_KEYRING"
+  die "#
+        ));
+    }
+
+    #[test]
+    fn the_root_file_system_is_fetched_without_a_window_and_looked_for() {
+        assert!(X86_SCRIPT.contains("FEXRootFSFetcher -y -x --force-ui=tty\n    have_rootfs || die"));
+    }
+
+    /// The script's own `handler`, run over entries as the kernel shows them.
+    #[test]
+    fn a_handler_is_found_by_what_it_runs_and_not_by_its_name() {
+        let start = X86_SCRIPT.find("\nhandler() {").unwrap();
+        let function = &X86_SCRIPT[start..start + X86_SCRIPT[start..].find("\n}\n").unwrap() + 3];
+        let dir = std::env::temp_dir().join(format!("notvm-binfmt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("python3.12"), "enabled\ninterpreter /usr/bin/python3.12\n").unwrap();
+        std::fs::write(dir.join("x86_64"), "enabled\ninterpreter /usr/bin/box64\n").unwrap();
+        let ask = |programs: &str| {
+            let out = Command::new("/bin/sh")
+                .args(["-c", &format!("set -eu\n{function}\nhandler {programs}")])
+                .env("BINFMT_DIR", &dir)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let found = (ask("box64"), ask("FEX FEXInterpreter"));
+        std::fs::remove_file(dir.join("python3.12")).unwrap();
+        std::fs::remove_file(dir.join("x86_64")).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(found, ("x86_64\n".to_string(), String::new()));
+    }
+
+    /// The script's own way of following its worker, with a `tail` that fails as one does when nobody listens.
+    #[test]
+    fn the_workers_log_goes_when_the_connection_is_lost() {
+        let start = X86_SCRIPT.find("\ncase ${1:-} in\n  apply | remove)").unwrap();
+        let block = &X86_SCRIPT[start..start + X86_SCRIPT[start..].find("\nesac\n").unwrap() + 6];
+        let dir = std::env::temp_dir().join(format!("notvm-x86-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("log");
+        let script = format!(
+            "set -eu\nmktemp() {{ : >'{log}'; echo '{log}'; }}\ntail() {{ return 141; }}\n{block}",
+            log = log.display()
+        );
+        let out = Command::new("/bin/bash").args(["-c", &script, "/dev/null", "apply"]).output().unwrap();
+        let left = log.exists();
+        let _ = std::fs::remove_file(&log);
+        std::fs::remove_dir(&dir).unwrap();
+        assert!(!out.status.success() && !left, "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// The script's own `remove` for FEX, with stand-ins for dpkg-query and apt-get: what was run, and whether it
+    /// ended well.
+    fn remove_fex(packages: &str, apt: &str, simulated: &str) -> (bool, String) {
+        let start = X86_SCRIPT.find("\nautoremove() {").unwrap();
+        let body = start + X86_SCRIPT[start..].find("\nremove() {").unwrap();
+        let function = &X86_SCRIPT[start..body + X86_SCRIPT[body..].find("\n}\n").unwrap() + 3];
+        let script = format!(
+            "set -eu\ndpkg-query() {{ printf '{packages}'; }}\napt() {{ echo \"apt $*\"; {apt}\n}}\n\
+             apt-get() {{ echo '{simulated}'; }}\nreload_binfmt() {{ :; }}\nsay() {{ echo \"$*\"; }}\nsudo_() {{ echo \"$*\"; }}\n\
+             APT=apt SUDO=sudo_ ENGINE=fex FEX_SOURCES=list FEX_KEYRING=key\n{function}\nremove"
+        );
+        // bash, not sh: a function may have a hyphen in its name there.
+        let out = Command::new("/bin/bash").args(["-c", &script]).output().unwrap();
+        (out.status.success(), String::from_utf8(out.stdout).unwrap())
+    }
+
+    #[test]
+    fn removing_fex_takes_off_what_is_installed_and_says_when_it_could_not() {
+        let installed = "ii  fex-emu-armv8.4\\nrc  fex-emu-armv8.2\\nun  fex-emu-wine\\n";
+        let (good, ran) = remove_fex(installed, ":", "");
+        assert!(good && ran.contains("apt remove fex-emu-armv8.4\n") && ran.contains("rm -f list key"), "{ran}");
+        let (good, ran) = remove_fex(installed, "return 100", "");
+        assert!(!good && !ran.contains("rm -f"), "{ran}");
+    }
+
+    #[test]
+    fn what_nothing_needed_before_a_removal_is_left_installed() {
+        let (good, ran) = remove_fex("", ":", "");
+        assert!(good && ran.contains("apt autoremove") && !ran.contains("apt remove"), "{ran}");
+        let (good, ran) = remove_fex("", ":", "Remv libfoo [1.0]");
+        assert!(good && !ran.contains("apt autoremove") && ran.contains("sudo apt-get autoremove"), "{ran}");
     }
 
     #[test]

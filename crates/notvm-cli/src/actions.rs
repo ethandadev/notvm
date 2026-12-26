@@ -200,7 +200,7 @@ pub(crate) fn actions(
                 let nat = nat.as_ref().ok_or("this machine has no network")?;
                 nat.forward(host, guest).map_err(|e| format!("cannot forward port {host}: {e}"))?;
             }
-            Request::Replug => cable.as_ref().ok_or("this machine has no Intel network card")?.replug(),
+            Request::Replug => cable.as_ref().ok_or("this machine has no Intel or virtio network card")?.replug(),
             Request::Log(on) => {
                 notvm_core::log::set_debug(on);
                 notvm_core::debug!("ctl", "the debug log is on");

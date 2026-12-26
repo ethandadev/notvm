@@ -295,7 +295,7 @@ struct StorageSurvey: Sendable, Equatable {
             for entry in (try? FileManager.default.contentsOfDirectory(atPath: place.path)) ?? [] {
                 let path = place.appendingPathComponent(entry).path
                 if index == 0 {
-                    if entry.hasPrefix(".import-") {
+                    if entry.hasPrefix(".import-") || entry.hasPrefix(".incoming-") {
                         add(path, .leftover)
                     } else if !entry.hasPrefix("."), diskEndings.contains((entry as NSString).pathExtension.lowercased()),
                               File(path).map(mine.contains) != true {

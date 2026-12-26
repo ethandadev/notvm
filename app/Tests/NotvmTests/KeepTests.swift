@@ -309,6 +309,23 @@ final class Keep {
     #expect(copy.secondDisk == nil && !keep.library.isSuspended(copy))
 }
 
+@MainActor @Test func anExportNamesSnapshotsTheSharedFolderAndTheNetwork() throws {
+    let keep = try Keep("warn-more")
+    var machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path)
+    machine.share = "/Users/somebody/private"
+    machine.reach = .machines
+    // A folder with nothing left in it is not worth a word.
+    let snapshots = URL(fileURLWithPath: machine.disk + ".snapshots")
+    try FileManager.default.createDirectory(at: snapshots, withIntermediateDirectories: false)
+    #expect(keep.library.exportWarnings(for: machine).count == 2)
+    try keep.file("clean", in: snapshots)
+    #expect(keep.library.exportWarnings(for: machine) == [
+        "Snapshots are not included.",
+        "The shared folder /Users/somebody/private is not shared by the copy.",
+        "This machine is on the private network. The copy starts offline, until Offline is turned off for it.",
+    ])
+}
+
 @Test func onlyWhatIsUnderstoodOfTheSetupChoicesIsKept() {
     func kept(_ text: String) -> String? { SetupChoices.cleaned(text, cores: 4, memoryMB: 8192) }
     #expect(kept("# a comment\ncpus = 900\nmem = 999999\ntpm = false\nboot-order = [\"usb\", \"disk\"]\n")

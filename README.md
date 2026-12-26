@@ -117,12 +117,13 @@ Only ARM (arm64) systems run. [The details, and which apps and games were tried]
 - **Choose what it calls itself**, Arm laptops included: Surface Laptop 7, ThinkPad T14s, XPS 13.
 - **Hold it back**: limit its network, keep it on the efficiency cores. Its process runs in a macOS
   [sandbox](docs/sandbox.md), with a few exceptions.
+- **Run x86-64 programs in a Linux machine**, through box64 or FEX-Emu. Not every program works.
+  [What was tried](docs/x86-programs.md)
 - **Find it quickly**: search, tags, pins, and a command palette on <kbd>⌘</kbd> <kbd>K</kbd>. [App extras](docs/app-extras.md)
 
 **From the command line only, for now**
 
 - [Encrypted disks](docs/encryption.md), a serial port, and the Mac's light sensor.
-- [x86-64 programs in a Linux machine](docs/x86-programs.md), through box64: `notvm guest x86-setup`.
 - `notvm scorecard`, which shows [what virtualization detectors still see](docs/scorecard.md).
 
 Everything is in the [command line guide](docs/command-line.md), with the keys that work in a machine's window.

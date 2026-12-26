@@ -13,7 +13,7 @@ use notvm_hv::Gic;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -197,9 +197,9 @@ struct Work {
 /// What the controller shares with the threads that carry out its commands.
 struct Shared {
     ram: Arc<GuestRam>,
-    /// The disk. A raw one is also had as `raw`, which threads use at the same time; for the other kinds they take
-    /// turns at this.
-    disk: Mutex<Image>,
+    /// The disk. A raw one is also had as `raw`, which threads use at the same time. The other kinds are read by any
+    /// number of threads at once, and so is written what an `.ndisk` has room for; what changes a table waits for all.
+    disk: RwLock<Image>,
     raw: Option<File>,
     blocks: u64,
     /// Whether the drive takes Write Zeroes, which the revision of its hardware says (`Nvme::set_hardware`).
@@ -307,14 +307,18 @@ impl Shared {
     fn read_disk(&self, buf: &mut [u8], off: u64) -> std::io::Result<()> {
         match &self.raw {
             Some(file) => image::read_zero_filled(file, buf, off),
-            None => self.disk.lock().unwrap().read(buf, off),
+            None => self.disk.read().unwrap().read(buf, off),
         }
     }
 
     fn write_disk(&self, buf: &[u8], off: u64) -> std::io::Result<()> {
         match &self.raw {
             Some(file) => image::write_at(file, buf, off),
-            None => self.disk.lock().unwrap().write(buf, off),
+            None => {
+                // The shared lock is let go at the end of this line, before the other is asked for.
+                let written = self.disk.read().unwrap().write_shared(buf, off);
+                written.unwrap_or_else(|| self.disk.write().unwrap().write(buf, off))
+            }
         }
     }
 
@@ -323,7 +327,7 @@ impl Shared {
     fn flush_disk(&self) -> std::io::Result<()> {
         self.commits.flush(|| match &self.raw {
             Some(file) => image::barrier(file),
-            None => self.disk.lock().unwrap().flush(),
+            None => self.disk.write().unwrap().flush(),
         })
     }
 
@@ -332,14 +336,14 @@ impl Shared {
             Some(file) => {
                 image::punch(file, off, len);
             }
-            None => self.disk.lock().unwrap().discard(off, len),
+            None => self.disk.write().unwrap().discard(off, len),
         }
     }
 
     fn zero_disk(&self, off: u64, len: u64, deallocate: bool) -> std::io::Result<()> {
         match &self.raw {
             Some(file) => image::zero_range(file, off, len, deallocate),
-            None => self.disk.lock().unwrap().write_zeroes(off, len, deallocate),
+            None => self.disk.write().unwrap().write_zeroes(off, len, deallocate),
         }
     }
 
@@ -586,7 +590,7 @@ impl Nvme {
         let shared = Arc::new(Shared {
             ram,
             raw,
-            disk: Mutex::new(disk),
+            disk: RwLock::new(disk),
             blocks,
             write_zeroes: AtomicBool::new(false),
             recent: AtomicU64::new(0),
@@ -1612,6 +1616,46 @@ mod tests {
     }
 
     #[test]
+    fn many_queues_on_an_image_lose_nothing_to_each_other() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-many-{}.ndisk", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        image::create(&path, 4 << 20, None).unwrap();
+        let file = File::options().read(true).write(true).open(&path).unwrap();
+        let mut rig = Rig::on(Image::open(file, &path).unwrap());
+        // Three rounds: the first gives the clusters room, under the lock taken alone, while reads go on; the others
+        // write in place, side by side.
+        for round in 0..3u64 {
+            for i in 0..100u64 {
+                let q = 1 + (i % 2) as usize;
+                rig.ram.write(DATA + i * 512, &[(round * 100 + i) as u8; 512]);
+                // Eight to a cluster, so that both queues are in each.
+                rig.put(q, 0x01, i as u16, i * 16, 1, 0, DATA + i * 512);
+                rig.put(q, 0x02, 200 + i as u16, 8000, 1, 0, DATA + 0x4_0000);
+            }
+            rig.ring(1);
+            rig.ring(2);
+            for q in 1..=2 {
+                assert!(rig.answered(q).iter().all(|&(_, status)| status == 0), "round {round}");
+            }
+            for i in 0..100u64 {
+                let q = 1 + (i % 2) as usize;
+                rig.put(q, 0x02, i as u16, i * 16, 1, 0, DATA + 0x2_0000 + i * 512);
+            }
+            rig.ring(1);
+            rig.ring(2);
+            for q in 1..=2 {
+                assert!(rig.answered(q).iter().all(|&(_, status)| status == 0), "round {round}");
+            }
+            for i in 0..100u64 {
+                let mut block = [0u8; 512];
+                rig.ram.read(DATA + 0x2_0000 + i * 512, &mut block);
+                assert_eq!(block, [(round * 100 + i) as u8; 512], "round {round}, block {i}");
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn a_flush_is_answered_after_what_was_sent_before_it() {
         let mut rig = Rig::new();
         for i in 0..40u64 {
@@ -1684,7 +1728,7 @@ mod tests {
         assert_eq!(rig.answered(1).len(), 1);
         // The disk held, so the first flush's barrier cannot finish while the others arrive.
         let shared = rig.n.shared.clone();
-        let held = shared.disk.lock().unwrap();
+        let held = shared.disk.write().unwrap();
         for cid in 0..IO_THREADS as u16 {
             rig.put(1, 0x00, 100 + cid, 0, 1, 0, 0);
         }

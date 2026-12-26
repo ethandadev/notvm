@@ -134,6 +134,8 @@ fn the_network_adapter_skips_usb_on_a_machine_without_it() {
     s.key(Key::Plus);
     assert_eq!(s.settings().nic, Nic::Usb);
     s.key(Key::Plus);
+    assert_eq!(s.settings().nic, Nic::Virtio);
+    s.key(Key::Plus);
     assert_eq!(s.settings().nic, Nic::None);
     s.key(Key::Plus);
     assert_eq!(s.settings().nic, Nic::Intel);
@@ -150,7 +152,7 @@ fn the_network_adapter_skips_usb_on_a_machine_without_it() {
     }
     select(&mut no_usb, "Network adapter");
     no_usb.key(Key::Plus);
-    assert_eq!(no_usb.settings().nic, Nic::None);
+    assert_eq!(no_usb.settings().nic, Nic::Virtio);
 }
 
 #[test]

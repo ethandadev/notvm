@@ -156,14 +156,17 @@ extension Library {
         return settings
     }
 
-    /// Whether the machine has the same hardware once it is over there. A saved state has no other.
-    private func arrivesAsItIs(_ machine: Machine) -> Bool {
+    /// Whether the machine has the same hardware once it is on `other`. A saved state has no other.
+    private func arrivesAsItIs(_ machine: Machine, on other: TransferHost) -> Bool {
         var there = transferredSettings(machine).imported()
         (there.id, there.name, there.disk) = (machine.id, machine.name, machine.disk)
         there.secondDisk = exportedSecondDisk(of: machine) == nil ? nil : machine.secondDisk
         // Typed names do not travel, and the launch record, which a changed setting is put back from, stays behind.
         return there.arguments(firmware: "f", capture: "c") == machine.arguments(firmware: "f", capture: "c")
             && there.hardwareProfile == machine.hardwareProfile && asLaunched(machine) == nil
+            // The setup screen's choices go over those arguments, and are written again on the other side.
+            && SetupChoices.keptWhole(
+                at: URL(fileURLWithPath: machine.disk + ".setup"), cores: other.cpus, memoryMB: other.memoryGB * 1024)
     }
 
     private nonisolated static func offerFile(_ role: String, _ file: URL) throws -> TransferOffer.File {
@@ -240,7 +243,7 @@ extension Library {
         let other = Self.theirWords(welcome.name)
         var state = false
         if isSuspended(machine) {
-            state = welcome.canResume(machine, savedOn: host) && arrivesAsItIs(machine)
+            state = welcome.canResume(machine, savedOn: host) && arrivesAsItIs(machine, on: welcome)
             if !state {
                 let why = String(localized: """
                     The saved state of “\(machine.name)” can only carry on on the same chip with the same notvm, and with \

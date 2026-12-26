@@ -1,7 +1,7 @@
 //! A minimal PCIe host: ECAM config space plus a memory window that routes BAR accesses to functions.
 use crate::msix;
 use notvm_core::bus::{Device, UNSAVED};
-use notvm_core::state::{damaged, Reader, Writer};
+use notvm_core::state::{damaged, restore_own, Reader, Writer, OTHER_DEVICES};
 use std::sync::{Arc, Mutex};
 
 pub use notvm_core::boot::{PCIE_ECAM_BASE as ECAM_BASE, PCIE_ECAM_SIZE as ECAM_SIZE};
@@ -241,20 +241,17 @@ impl PciHost {
     }
 
     fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
-        const OTHER: &str = "the machine was suspended with other devices";
         if r.u32()? as usize != self.slots.len() {
-            return Err(OTHER.into());
+            return Err(OTHER_DEVICES.into());
         }
         for (dev, function) in &mut self.slots {
             if r.u8()? != *dev {
-                return Err(OTHER.into());
+                return Err(OTHER_DEVICES.into());
             }
             let config = r.bytes()?;
             function.config().data = config.try_into().map_err(|_| damaged())?;
             function.config_written();
-            let mut own = Reader::new(r.bytes()?);
-            function.restore(&mut own)?;
-            own.finish()?;
+            restore_own(r.bytes()?, |own| function.restore(own))?;
         }
         Ok(())
     }
@@ -377,6 +374,41 @@ impl Device for MmioWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A card that keeps this many numbers, as two network cards in one slot keep different ones.
+    struct Card(PciConfig, usize);
+
+    impl PciFunction for Card {
+        fn config(&mut self) -> &mut PciConfig {
+            &mut self.0
+        }
+        fn bar_read(&mut self, _: usize, _: u64, _: usize) -> u64 {
+            0
+        }
+        fn bar_write(&mut self, _: usize, _: u64, _: usize, _: u64) {}
+        fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+            (0..self.1).for_each(|_| w.u64(0));
+            Ok(())
+        }
+        fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
+            (0..self.1).try_for_each(|_| r.u64().map(drop))
+        }
+    }
+
+    #[test]
+    fn another_card_in_the_same_slot_is_not_called_damage() {
+        let host = |length| {
+            let mut host = PciHost::default();
+            host.add(1, Box::new(Card(PciConfig::new(1, 2, 3, 4, 5, 1), length)));
+            host
+        };
+        for (saved, by) in [(1, 2), (2, 1)] {
+            let mut w = Writer::default();
+            host(saved).save(&mut w).unwrap();
+            assert_eq!(host(by).restore(&mut Reader::new(&w.0)), Err(OTHER_DEVICES.to_string()));
+            host(saved).restore(&mut Reader::new(&w.0)).unwrap();
+        }
+    }
 
     #[test]
     fn bar_sizing_and_programming() {

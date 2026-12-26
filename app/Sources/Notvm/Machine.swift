@@ -186,6 +186,7 @@ struct Machine: Identifiable, Codable, Equatable {
     enum Network: String, Codable, CaseIterable, Identifiable {
         case intel = "Intel Ethernet"
         case usb = "USB Ethernet"
+        case virtio = "VirtIO Ethernet"
         case none = "None"
         var id: String { rawValue }
     }
@@ -352,6 +353,10 @@ struct Machine: Identifiable, Codable, Equatable {
         // them. Names typed by hand are not carried.
         if let model = identity?.model, Model.named(model) != nil { clean.identity = Identity(model: model) }
         clean.stealth = stealth == true ? true : nil
+        // What the machine may not reach stays so. The private network is one that other machines here are on, so a
+        // machine of it starts offline as well, until its owner turns that off.
+        clean.reach = reach
+        clean.offline = offline == true || reach == .machines ? true : nil
         if system == .custom { clean.custom = custom }
         // The system on the disk was made for this size. No more than 16 TiB: an archive is not to be believed further.
         clean.diskBytes = diskBytes.flatMap { (1...(1 << 44)).contains($0) ? $0 : nil }
@@ -402,6 +407,8 @@ struct Machine: Identifiable, Codable, Equatable {
             case .intel: if Model.named(self.identity?.model)?.preset != nil { args += ["--nic", "intel"] }
             // The USB adapter needs USB; without it there is no network at all.
             case .usb: args += hardware.usb ? ["--nic", "usb"] : ["--no-net"]
+            // Not on a machine that hides it is virtual, which this card would tell; it has the USB one then.
+            case .virtio: if !hidden { args += ["--nic", "virtio"] }
             case .none: args.append("--no-net")
             }
             if hardware.secureBoot { args.append("--secure-boot") }

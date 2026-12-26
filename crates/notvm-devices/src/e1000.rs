@@ -436,33 +436,37 @@ fn rx_loop(sh: Arc<Shared>, rx: Receiver<Vec<u8>>) {
     }
 }
 
-/// The card's cable, to pull out and put back.
+/// A card's cable, to pull out and put back.
 #[derive(Clone)]
-pub struct Cable(Arc<Shared>);
+pub struct Cable(Arc<dyn Fn(bool) + Send + Sync>);
 
 impl Cable {
+    /// `set` is told when the cable goes out (true) and when it is back.
+    pub(crate) fn new(set: impl Fn(bool) + Send + Sync + 'static) -> Cable {
+        Cable(Arc::new(set))
+    }
+
     /// Take the cable out for a moment and put it back, as a laptop's network does when it wakes. The guest then
     /// asks for its address again, and its time service checks the clock.
     pub fn replug(&self) {
-        self.set(true);
+        (self.0)(true);
         let cable = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(2));
-            cable.set(false);
+            (cable.0)(false);
         });
-    }
-
-    fn set(&self, out: bool) {
-        let mut st = self.0.st.lock().unwrap();
-        st.unplugged = out;
-        st.icr |= INT_LSC;
-        st.update_irq();
     }
 }
 
 impl E1000 {
     pub fn cable(&self) -> Cable {
-        Cable(self.sh.clone())
+        let sh = self.sh.clone();
+        Cable::new(move |out| {
+            let mut st = sh.st.lock().unwrap();
+            st.unplugged = out;
+            st.icr |= INT_LSC;
+            st.update_irq();
+        })
     }
 
     /// The network behind the card, to forward ports or record traffic.
