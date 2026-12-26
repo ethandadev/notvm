@@ -22,8 +22,8 @@ is installed until you answer yes, or with --yes. Needs ssh in the guest, key lo
   --identity <key>              the ssh private key
   --engine box64|fex            box64 (the default) from the distribution's own archive (Debian 13, Ubuntu), or
                                 FEX-Emu from its Ubuntu PPA, whose signing key is pinned (Ubuntu guests only)
-  --rootfs                      with fex: also fetch FEX's x86_64 root file system (about 1 GB), for programs that need
-                                x86_64 libraries
+  --rootfs                      with fex: also fetch FEX's x86_64 root file system (a download of about 500 MB),
+                                for programs that need x86_64 libraries
   --plan                        only say what would be done
   --yes                         do it without asking
   --check                       only run the built-in x86_64 test program in the guest
