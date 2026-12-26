@@ -145,6 +145,8 @@ struct Run {
     load: Option<f64>,
     /// The GPU was busy and there were no tries left.
     loaded: bool,
+    /// The runs that were thrown away for a busy GPU before this one was kept.
+    dropped: u32,
     rows: Vec<RowResult>,
     pictures: HashMap<String, Vec<u8>>,
 }
@@ -171,6 +173,7 @@ fn start(options: &Options, manifest: &Path, directory: &Path) -> Result<Run, St
         gpu_after: None,
         load: None,
         loaded: false,
+        dropped: 0,
         rows: Vec::new(),
         pictures: HashMap::new(),
     };
@@ -207,6 +210,7 @@ fn quiet_run(options: &Options, manifest: &Path, directory: &Path) -> Result<Run
         (run.gpu_before, run.gpu_after, run.load) = (before, after, load());
         run.loaded = before.max(after).is_some_and(|used| used > options.max_gpu);
         if !run.loaded || tries == TRIES {
+            run.dropped = tries - 1;
             return Ok(run);
         }
         eprintln!("  the GPU was busy ({before:?} before, {after:?} after): once more");
@@ -271,6 +275,7 @@ fn driver_json(name: &str, runs: &[Run], differences: &Differences, rows: &[Row]
             ("gpu_after", optional(run.gpu_after)),
             ("load", run.load.map_or(Json::Null, Json::Number)),
             ("gpu_loaded", Json::Bool(run.loaded)),
+            ("dropped", Json::Count(run.dropped.into())),
             ("rows", Json::Object(rows.collect())),
         ])
     });
@@ -358,7 +363,9 @@ fn rounds(options: &Options, manifests: &[PathBuf], scratch: &Path) -> Result<bo
         }
         let loads: Vec<f64> = runs.iter().filter_map(|run| run.load).collect();
         let loaded = runs.iter().filter(|run| run.loaded).count();
-        println!("load {loads:.1?}, runs beside a busy GPU: {loaded} of {}", runs.len());
+        let dropped: u32 = runs.iter().map(|run| run.dropped).sum();
+        let kept = runs.len();
+        println!("load {loads:.1?}, kept runs beside a busy GPU: {loaded} of {kept}, runs dropped for one: {dropped}");
     }
 
     if let Some(directory) = &options.pictures {
