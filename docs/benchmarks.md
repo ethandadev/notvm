@@ -460,6 +460,23 @@ A raw disk with 4 vCPUs gave 129, 155 and 159 thousand random reads a second wit
 that over six rounds, was far slower except for the writes of 16 processes (104 thousand), so nothing was changed. More
 than 4 vCPUs was not tried.
 
+**What a write of part of a 4 KiB block costs (27 December 2026).** Before it writes one that does not begin or end on
+a block of the Mac, a raw disk or an `.ndisk` now looks whether that block is a hole, so that a write that fails with
+the disk full can be taken back. A guest does this with a partition that does not start on 4 KiB, or with journal
+writes of 512 bytes. Measured on the Mac, in the release build, over data that is there, 512 bytes past a block
+boundary; medians of six rounds, in turn, with the Mac busy with other work (load about 15), thousands a second:
+
+| Size, threads | Plain write | Now |
+|---|---|---|
+| 1 MiB, 1 | 15.6 | 13.5 |
+| 1 MiB, 4 | 38 | 32 |
+| 4 KiB, 1 | 413 | 234 |
+| 4 KiB, 4 | 588 | 148 |
+| 512 B, 1 | 536 | 314 |
+| 512 B, 4 | 499 | 240 |
+
+No guest was measured for this.
+
 ## Against the Mac itself (12 December 2026)
 
 On battery, the same programs built with clang on both sides. An early build, before 0.3.0, on the M3 Max; not measured
