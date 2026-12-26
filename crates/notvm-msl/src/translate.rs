@@ -668,7 +668,12 @@ pub fn translate(words: &[u32], options: &Options<'_>) -> Result<Msl, Error> {
     let mut source = String::from("#include <metal_stdlib>\n");
     // Metal's compiler takes it that there is neither not-a-number nor infinity, unless told so.
     let math = if module.special_floats { "safe" } else { "relaxed" };
-    let _ = write!(source, "#pragma METAL fp math_mode({math})\nusing namespace metal;\n\n");
+    let _ = writeln!(source, "#pragma METAL fp math_mode({math})");
+    // For the whole shader: Metal says this of a scope, not of one operation.
+    if module.no_contraction {
+        source.push_str("#pragma METAL fp contract(off)\n");
+    }
+    source.push_str("using namespace metal;\n\n");
     source.push_str(&writer.support_source());
     source.push_str(&writer.types.source);
     let _ = write!(source, "struct Globals {{\n{globals}}};\n{functions}");
