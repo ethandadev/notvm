@@ -57,7 +57,7 @@ private final class Rig {
     var asked: [String] { (keep.read(calls.path) ?? "").split(separator: "\n").map(String.init) }
 
     func settled() async throws {
-        for _ in 0..<500 where !library.restarts.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await until("the restart to be over") { library.restarts.isEmpty }
     }
 }
 
@@ -255,7 +255,7 @@ private final class Rig {
     library.control = { _, _, _ in open }
     let found = [machine.id: try #require(Control.Status("running 4242 \(machine.disk)"))]
     library.apply(found)
-    for _ in 0..<500 where library.changesWaiting(added) != false { try await Task.sleep(for: .milliseconds(10)) }
+    try await until("the machine to be asked its ports") { library.changesWaiting(added) == false }
     #expect(library.changesWaiting(added) == false)
 
     // Off, and then started outside the app without the second port: what was open before is forgotten.
@@ -265,6 +265,6 @@ private final class Rig {
     open = "ports 2222:22"
     try JSONEncoder().encode(added).write(to: library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json"))
     library.apply(found)
-    for _ in 0..<500 where library.changesWaiting(added) != true { try await Task.sleep(for: .milliseconds(10)) }
+    try await until("the machine to be asked its ports") { library.changesWaiting(added) == true }
     #expect(library.changesWaiting(added) == true)
 }
