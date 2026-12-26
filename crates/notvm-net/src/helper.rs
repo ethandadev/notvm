@@ -1324,7 +1324,7 @@ mod tests {
             (
                 "curl",
                 format!(
-                    "#!/bin/sh\nexec /usr/bin/curl --connect-to 10.0.2.2:81:127.0.0.1:{} \"$@\"\n",
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"$FAKE_ASKED\"\nexec /usr/bin/curl --connect-to 10.0.2.2:81:127.0.0.1:{} \"$@\"\n",
                     helper.address().port()
                 ),
             ),
@@ -1365,6 +1365,7 @@ mod tests {
             .env("TMPDIR", &dir)
             .env("DISPLAY", ":0")
             .env("FAKE_CLIPBOARD", &clip)
+            .env("FAKE_ASKED", dir.join("asked"))
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("XDG_RUNTIME_DIR")
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
@@ -1374,8 +1375,11 @@ mod tests {
             .spawn()
             .unwrap();
         let mut child = Stopped(child);
+        // Every step takes a dozen programs or more, which a busy Mac can be slow to start: waited for as long as that
+        // may take, not as long as it should.
         let until = |what: &str, done: &dyn Fn() -> bool| {
-            for _ in 0..200 {
+            let began = Instant::now();
+            while began.elapsed() < Duration::from_secs(60) {
                 if done() {
                     return;
                 }
@@ -1385,11 +1389,16 @@ mod tests {
         };
         let here = || fs::read_to_string(&clip).unwrap_or_default();
         until("the Mac's text reaches the guest", &|| here() == "from the Mac");
-        // A copy on the Mac arrives without waiting for a poll that is a second away.
+        // A copy on the Mac arrives without waiting for a poll: the script has its request held from the count it was
+        // last told, which `a_change_of_the_clipboard_is_waited_for_and_told_at_once` shows to be answered at once.
+        let held_from = |count: usize| {
+            let asked = fs::read_to_string(dir.join("asked")).unwrap_or_default();
+            asked.lines().any(|a| a.contains(&format!("X-Since: {count} -H X-Wait: 25")))
+        };
+        until("the script asks to be told of a copy", &|| held_from("from the Mac".len()));
         kept.set(b"copied later on the Mac");
-        let before = Instant::now();
         until("the Mac's next copy reaches the guest", &|| here() == "copied later on the Mac");
-        assert!(before.elapsed() < Duration::from_millis(900), "{:?}", before.elapsed());
+        until("and it asks again from there", &|| held_from("copied later on the Mac".len()));
         // And a copy in the guest reaches the Mac.
         fs::write(&clip, "typed in the guest").unwrap();
         until("the guest's text reaches the Mac", &|| kept.get() == b"typed in the guest");
