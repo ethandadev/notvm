@@ -294,6 +294,10 @@ The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 22
 editors' remote-SSH modes work (`--forward <host port>:<guest port>` does the same for any TCP port). The port only
 listens on your Mac's loopback address. The guest still has the distribution's default passwords: change them.
 
+`notvm ctl <disk> address` says which IPv4 address DHCP has given the guest, as `address 10.0.2.15 nat joined=12`: the
+last word is the seconds from this start to the first answer, and is left out after a resume. `status` says it too.
+It is `address none` for a guest that has not asked (a fixed address, or one just resumed that has not asked again).
+
 `--pcap traffic.pcap` records everything the guest sends and receives, for Wireshark or `tcpdump -r`. A capture that
 already exists is added to. Packets the guest left for its network card to finish show wrong checksums there. The
 file holds whatever the guest sent, passwords of unencrypted services included.
