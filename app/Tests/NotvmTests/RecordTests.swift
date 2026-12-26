@@ -22,6 +22,30 @@ import Testing
     #expect(recordings.active.keys.sorted { $0.uuidString < $1.uuidString } == [kept])
 }
 
+@MainActor @Test func theFilmOfAKilledMachineIsGivenItsName() throws {
+    let keep = try Keep("film-killed")
+    let store = try #require(UserDefaults(suiteName: "notvm-takes-\(UUID().uuidString)"))
+    let dead = Process()
+    dead.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+    try dead.run()
+    dead.waitUntilExit()
+    let file = try keep.file("a.img").deletingLastPathComponent().appending(path: "cut.mp4")
+    let part = "\(file.path).\(dead.processIdentifier).part.mp4"
+    try Data("film".utf8).write(to: URL(fileURLWithPath: part))
+    let recordings = Recordings(store: store)
+    // One whose process lives is still being written, and is left alone.
+    let alive = "\(file.path).\(getpid()).part.mp4"
+    try Data("being made".utf8).write(to: URL(fileURLWithPath: alive))
+    recordings.begin(UUID(), file: file, pid: getpid())
+    recordings.end(except: [])
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+    recordings.begin(UUID(), file: file, pid: dead.processIdentifier)
+    recordings.end(except: [])
+    #expect(try String(contentsOf: file, encoding: .utf8) == "film")
+    #expect(!FileManager.default.fileExists(atPath: part))
+    #expect(FileManager.default.fileExists(atPath: alive))
+}
+
 private func status(_ pid: Int) throws -> Control.Status {
     try #require(Control.Status("running \(pid) /tmp/disk.img"))
 }

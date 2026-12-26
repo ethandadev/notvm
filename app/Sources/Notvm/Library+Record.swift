@@ -41,12 +41,24 @@ final class Recordings {
 
     /// A machine that is no longer running films no more: forget the takes of those not in `running`, so that its next
     /// run does not show a film that is not being made, or refuse to start one.
-    func end(except running: Set<UUID>) { active = active.filter { running.contains($0.key) } }
+    func end(except running: Set<UUID>) {
+        for (id, take) in active where !running.contains(id) { Self.recover(take) }
+        active = active.filter { running.contains($0.key) }
+    }
+
+    /// A machine that was killed could not give its film the name asked for: it is beside it, under a longer one, and
+    /// plays up to about a second before the end. Give it its name, unless its process lives or something has the name.
+    nonisolated static func recover(_ take: Take) {
+        guard let pid = take.pid, kill(pid, 0) != 0, errno == ESRCH else { return }
+        // `moveItem` never replaces anything.
+        try? FileManager.default.moveItem(atPath: "\(take.file.path).\(pid).part.mp4", toPath: take.file.path)
+    }
 
     /// Take in what the running machines say of themselves. The first time, the films an earlier run of the app left are
     /// taken up again for the processes that began them, and dropped for every other.
     func match(_ statuses: [UUID: Control.Status]) {
         let first = !left.isEmpty
+        let before = left.merging(active) { $1 }
         let found = left.filter { id, take in take.pid != nil && statuses[id]?.pid == take.pid }
         left = [:]
         // A process that did not begin the film is not making it, however soon it took the other's place.
@@ -54,6 +66,7 @@ final class Recordings {
             guard let began = take.pid, let now = statuses[id]?.pid else { return true }
             return began == now
         }
+        for (id, take) in before where active[id] == nil { Self.recover(take) }
         // Those not taken up are forgotten.
         if first { save() }
     }
