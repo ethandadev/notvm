@@ -1,7 +1,7 @@
 //! FAT32, as Microsoft's "FAT: General Overview of On-Disk Format" has it, with long names.
 
 use super::{clusters_for, copy_in, dos_time, serial_number, Node};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -46,8 +46,12 @@ fn padded(base: &[u8], ext: &[u8]) -> [u8; 11] {
     short
 }
 
-/// A short name for a long one, `BASE~N.EXT`, that no other in the folder has.
-fn made_short(name: &str, taken: &HashSet<[u8; 11]>) -> [u8; 11] {
+/// The number to try next after a start and an ending, with so many digits.
+type Tried = HashMap<([u8; 11], usize), u32>;
+
+/// A short name for a long one, `BASE~N.EXT`, that no other in the folder has. `tried` is what was found taken for
+/// the folder's other names, which is not looked through again: a folder can hold thousands that begin alike.
+fn made_short(name: &str, taken: &HashSet<[u8; 11]>, tried: &mut Tried) -> [u8; 11] {
     let name = name.trim_start_matches('.');
     let (base, ext) = match name.rfind('.') {
         Some(dot) => (&name[..dot], &name[dot + 1..]),
@@ -72,15 +76,18 @@ fn made_short(name: &str, taken: &HashSet<[u8; 11]>) -> [u8; 11] {
         base.push(b'_');
     }
     let ext = keep(ext, 3);
-    (1u32..)
-        .map(|n| {
-            let tail = format!("~{n}");
-            let mut short = base[..base.len().min(8 - tail.len())].to_vec();
-            short.extend_from_slice(tail.as_bytes());
-            padded(&short, &ext)
-        })
-        .find(|short| !taken.contains(short))
-        .unwrap()
+    for digits in 1.. {
+        let start = &base[..base.len().min(7 - digits)];
+        let next = tried.entry((padded(start, &ext), digits)).or_insert(10u32.pow(digits as u32 - 1));
+        while *next < 10u32.pow(digits as u32) {
+            let short = padded(&[start, format!("~{next}").as_bytes()].concat(), &ext);
+            *next += 1;
+            if !taken.contains(&short) {
+                return short;
+            }
+        }
+    }
+    unreachable!("a folder has fewer entries than there are names")
 }
 
 /// How many entries a name takes: its long-name entries, if it needs them, and its short one.
@@ -185,13 +192,14 @@ fn long_entries(name: &str, short: &[u8; 11]) -> Vec<[u8; 32]> {
 /// A folder's entries: `own` first, then its children's.
 fn folder_entries(children: &[Node], places: &[Place], own: Vec<[u8; 32]>) -> Vec<u8> {
     let mut taken: HashSet<[u8; 11]> = children.iter().filter_map(|c| exact_short(c.name())).collect();
+    let mut tried = Tried::new();
     let mut out: Vec<u8> = own.concat();
     for (child, place) in children.iter().zip(places) {
         let name = child.name();
         let short = match exact_short(name) {
             Some(short) => short,
             None => {
-                let short = made_short(name, &taken);
+                let short = made_short(name, &taken, &mut tried);
                 taken.insert(short);
                 long_entries(name, &short).iter().for_each(|e| out.extend_from_slice(e));
                 short
@@ -349,17 +357,17 @@ mod tests {
         assert_eq!(exact_short(".HIDDEN"), None);
         assert_eq!(exact_short("A."), None);
         let mut taken = HashSet::new();
-        let first = made_short("Holiday photos.jpeg", &taken);
+        let first = made_short("Holiday photos.jpeg", &taken, &mut Tried::new());
         assert_eq!(&first, b"HOLIDA~1JPE");
         taken.insert(first);
-        assert_eq!(&made_short("Holiday photos 2.jpeg", &taken), b"HOLIDA~2JPE");
-        assert_eq!(&made_short(".bashrc", &taken), b"BASHRC~1   ");
-        assert_eq!(&made_short("日本語.txt", &taken), b"___~1   TXT");
+        assert_eq!(&made_short("Holiday photos 2.jpeg", &taken, &mut Tried::new()), b"HOLIDA~2JPE");
+        assert_eq!(&made_short(".bashrc", &taken, &mut Tried::new()), b"BASHRC~1   ");
+        assert_eq!(&made_short("日本語.txt", &taken, &mut Tried::new()), b"___~1   TXT");
         for n in 1..10 {
-            taken.insert(made_short("Holiday photos.jpeg", &taken));
+            taken.insert(made_short("Holiday photos.jpeg", &taken, &mut Tried::new()));
             assert!(taken.len() > n);
         }
-        assert_eq!(&made_short("Holiday photos.jpeg", &taken), b"HOLID~11JPE");
+        assert_eq!(&made_short("Holiday photos.jpeg", &taken, &mut Tried::new()), b"HOLID~11JPE");
     }
 
     #[test]
@@ -379,5 +387,23 @@ mod tests {
             .collect();
         assert_eq!(&units[..7], &[b's' as u16, b'.' as u16, b'j' as u16, b'p' as u16, b'e' as u16, b'g' as u16, 0]);
         assert!(units[7..].iter().all(|&u| u == 0xffff));
+    }
+
+    /// The short names of files called `names`, in one folder.
+    fn shorts(names: impl Iterator<Item = String>) -> Vec<[u8; 11]> {
+        let at = SystemTime::UNIX_EPOCH;
+        let nodes: Vec<Node> =
+            names.map(|name| Node::File { name, source: "".into(), size: 0, modified: at }).collect();
+        let places: Vec<Place> = nodes.iter().map(|_| Place { first: 0, count: 0, children: Vec::new() }).collect();
+        let entries = folder_entries(&nodes, &places, Vec::new());
+        entries.chunks(32).filter(|e| e[11] != ATTR_LONG_NAME).map(|e| e[..11].try_into().unwrap()).collect()
+    }
+
+    #[test]
+    fn many_names_that_begin_alike_are_told_apart_soon() {
+        let start = std::time::Instant::now();
+        let names = (0..10_000).flat_map(|n| [format!("Screenshot number {n}.png"), format!("IMG_{n:04}.jpeg")]);
+        assert_eq!(shorts(names).iter().collect::<HashSet<_>>().len(), 20_000);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
     }
 }
