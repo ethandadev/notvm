@@ -405,6 +405,8 @@ impl<T: Read + Write> Console<T> {
             // The shell takes a moment to start, and what is typed before it does may be thrown away.
             std::thread::sleep(patience.min(Duration::from_secs(2)));
         }
+        // A plain `sh` in whatever shell that is: it does not echo each of the script's lines back, as readline does.
+        self.say("sh\r")?;
         self.say(PROBE)?;
         match self.wait(&["NOTVM-UP", "Login incorrect"], patience.max(Duration::from_secs(1)) * 4)? {
             Some((0, _)) => Ok(logged_in),
@@ -447,7 +449,9 @@ fn run_on_serial(options: &Options, socket: &Path, script: &str) -> Result<Strin
     line.set_read_timeout(Some(Duration::from_millis(200))).map_err(|e| e.to_string())?;
     let mut console = Console { line, heard: Vec::new() };
     let logged_in = console.shell(options.user.as_deref(), password.as_deref(), Duration::from_secs(3))?;
-    let printed = console.run(script, Duration::from_secs(300));
+    let printed = console.run(script, Duration::from_secs(600));
+    // Out of the `sh` it was run in, and out of the login this made.
+    console.say("exit\r")?;
     if logged_in {
         console.say("exit\r")?;
     }
@@ -603,7 +607,7 @@ mod tests {
     #[test]
     fn the_serial_console_logs_in_where_asked_and_returns_what_the_script_printed() {
         let brief = Duration::from_millis(20);
-        let mut c = console(&["\r\ndebian login: ", "Password: ", "$ ", "NOTVM-UP\r\n$ "]);
+        let mut c = console(&["\r\ndebian login: ", "Password: ", "$ ", "$ ", "NOTVM-UP\r\n$ "]);
         assert!(c.shell(Some("lab"), Some("pw"), brief).unwrap());
         assert!(c.line.typed.starts_with("\rlab\rpw\r"), "{}", c.line.typed);
         c.line.answers = vec!["> > NOTVM-BEGIN\r\nMETA\tend\t1\r\nCHECK\ta\tPASS\tt\te\r\nNOTVM-END\r\n$ "];
@@ -611,7 +615,7 @@ mod tests {
         assert_eq!(read_records(&printed).checks.len(), 1);
         assert!(c.line.typed.contains("IyEvYmluL3NoCg=="));
         // A shell that is there already is not logged in to again.
-        let mut c = console(&["$ ", "NOTVM-UP\r\n"]);
+        let mut c = console(&["$ ", "$ ", "NOTVM-UP\r\n"]);
         assert!(!c.shell(None, None, brief).unwrap());
         // What is missing is named.
         assert!(console(&["login: "]).shell(None, None, brief).unwrap_err().contains("--user"));
