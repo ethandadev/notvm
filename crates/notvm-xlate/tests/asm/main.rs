@@ -15,6 +15,7 @@ mod constant;
 mod flags;
 mod fp;
 mod int;
+mod lane;
 mod mem;
 mod pair;
 mod simd;
