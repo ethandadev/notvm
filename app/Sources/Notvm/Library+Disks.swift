@@ -250,6 +250,8 @@ extension Library {
 struct DriveRecord: Codable, Equatable {
     var run: Int32
     var attached: [String] = []
+    /// Those of `attached` the machine could write to when they were plugged in, wherever their files have gone since.
+    var writable: [String] = []
     /// The installer image the run was started with, once ejected.
     var ejected: String?
 }
@@ -279,8 +281,10 @@ extension Library {
     }
 
     /// As the engine decides it (`usb_disk.rs`): an `.iso` is a CD, and a file that cannot be written is read-only.
+    /// A file that is no longer there is taken for writable, so that ejecting its drive still asks.
     static func isWritableDrive(_ path: String) -> Bool {
-        URL(fileURLWithPath: path).pathExtension.lowercased() != "iso" && FileManager.default.isWritableFile(atPath: path)
+        URL(fileURLWithPath: path).pathExtension.lowercased() != "iso"
+            && (FileManager.default.isWritableFile(atPath: path) || !FileManager.default.fileExists(atPath: path))
     }
 
     /// The drive images in a running machine: the installer it was started with, where the app knows of one, and what
@@ -292,7 +296,7 @@ extension Library {
         if let installer = launchRecord(of: id)?.installer, installer != record.ejected {
             found.append(Drive(path: installer, installer: true, writable: Self.isWritableDrive(installer)))
         }
-        found += record.attached.map { Drive(path: $0, installer: false, writable: Self.isWritableDrive($0)) }
+        found += record.attached.map { Drive(path: $0, installer: false, writable: record.writable.contains($0)) }
         return found
     }
 
@@ -339,6 +343,7 @@ extension Library {
             record.ejected = nil
         } else {
             record.attached.append(file.path)
+            if Self.isWritableDrive(file.path) { record.writable.append(file.path) }
         }
         keep(record, of: id)
     }
@@ -354,6 +359,7 @@ extension Library {
         }
         guard var record = driveRecord(of: id) else { return }
         record.attached.removeAll { $0 == drive.path }
+        record.writable.removeAll { $0 == drive.path }
         if drive.installer { record.ejected = drive.path }
         keep(record, of: id)
     }

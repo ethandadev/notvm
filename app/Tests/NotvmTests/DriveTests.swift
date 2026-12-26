@@ -58,6 +58,14 @@ private final class Plugged {
         #expect(plugged.names == ["setup.iso"])
     }
 
+    @Test func aDriveWhoseFileHasGoneIsStillOneTheMachineWritesTo() async throws {
+        let plugged = try Plugged("moved")
+        let stick = try plugged.keep.file("stick.img")
+        await plugged.keep.library.attachDrive(stick, to: plugged.machine.id)
+        try FileManager.default.removeItem(at: stick)
+        #expect(plugged.keep.library.drives(of: plugged.machine.id).map(\.writable) == [true])
+    }
+
     @Test func theDisksOfMachinesAreNotAttached() async throws {
         let plugged = try Plugged("own")
         var other = Machine(name: "Other", system: .linux, disk: try plugged.keep.file("other.img").path)
