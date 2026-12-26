@@ -22,6 +22,11 @@ enum MachineTab: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Whether this part lies to the right of `other`, as the tabs are laid out.
+    func isAfter(_ other: MachineTab) -> Bool {
+        Self.allCases.firstIndex(of: self)! > Self.allCases.firstIndex(of: other)!
+    }
+
     private static let rememberedKey = "machineTabs"
 
     /// The part of a machine's page that was last open, if one was.
