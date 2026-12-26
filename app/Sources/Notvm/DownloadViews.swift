@@ -54,18 +54,24 @@ struct DownloadIndicator: View {
 struct DownloadCards: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(Library.self) private var library
+    /// The sides the cards are held away from, while there are any: room left around nothing is a blank strip.
+    var margin: Edge.Set = .all
 
     var body: some View {
+        // Stays when there are none, so that the first card comes in and the last one goes.
         VStack(spacing: 10) {
             ForEach(library.downloads.cards) { card in
                 DownloadCard(card: card).transition(.moving(.rise, still: still))
             }
         }
+        .padding(library.downloads.cards.isEmpty ? [] : margin, 20)
+        .animation(.moves(still: still), value: library.downloads.cards.map(\.id))
     }
 }
 
 private struct DownloadCard: View {
     @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var still
     let card: Downloads.Card
 
     private var installer: Installer { card.installer }
@@ -78,6 +84,9 @@ private struct DownloadCard: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline)
+                        // Only the digits of the percent move, and only when it is another whole one.
+                        .contentTransition(.numericText(value: Double(percent)))
+                        .animation(.moves(still: still), value: percent)
                     Text(detail).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -92,9 +101,15 @@ private struct DownloadCard: View {
             }
         }
         .padding(14)
-        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 12))
-        .contrastEdge(.rect(cornerRadius: 12))
+        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Corner.panel))
+        .contrastEdge(.rect(cornerRadius: Corner.panel))
         .accessibilityElement(children: .contain)
+    }
+
+    /// The whole percent that the title says, or 0 where it says none.
+    private var percent: Int {
+        guard case .fetching(let progress) = card.state, let fraction = progress.fraction else { return 0 }
+        return Int(fraction * 100)
     }
 
     private var failed: Bool { if case .failed = card.state { true } else { false } }

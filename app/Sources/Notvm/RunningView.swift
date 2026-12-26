@@ -166,16 +166,23 @@ struct OverviewView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             if !library.machines.isEmpty {
-                grid
-            } else if library.downloads.cards.isEmpty {
-                NoMachines()
+                grid.transition(.opacity)
             } else {
-                // Where the first machine will be.
-                ScrollView { DownloadCards().padding(20) }
+                // Where the first machine will be, and until there is one on its way, how to get one.
+                ZStack {
+                    ScrollView { DownloadCards() }
+                    if library.downloads.cards.isEmpty {
+                        NoMachines().transition(.opacity)
+                    }
+                }
+                .animation(.fade, value: library.downloads.cards.isEmpty)
+                .transition(.opacity)
             }
         }
+        // One gives way to another by fading only.
+        .animation(.fade, value: library.machines.isEmpty)
         .navigationTitle("All Machines")
         .toolbar {
             if !library.machines.isEmpty {
@@ -198,41 +205,44 @@ struct OverviewView: View {
         let found = OverviewOrder.filter(library.machines, query: query, state: state(of:))
         let groups = OverviewOrder.arrange(found, by: sort, grouped: grouped, state: state(of:))
         return ScrollView {
-            if !library.downloads.cards.isEmpty {
-                DownloadCards().padding([.horizontal, .top], 20)
-            }
-            if found.isEmpty {
-                ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespacesAndNewlines))
-                    .padding(.top, 60)
-            } else {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach(groups) { group in
-                        if let state = group.state {
-                            HStack {
-                                Text(state.title)
-                                Spacer()
-                                Text("\(group.machines.count)").monospacedDigit()
+            // With no spacing of its own: without downloads there is to be nothing above the cards.
+            VStack(spacing: 0) {
+                DownloadCards(margin: [.horizontal, .top])
+                if found.isEmpty {
+                    ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .padding(.top, 60)
+                } else {
+                    VStack(alignment: .leading, spacing: 18) {
+                        ForEach(groups) { group in
+                            if let state = group.state {
+                                HStack {
+                                    Text(state.title)
+                                    Spacer()
+                                    Text("\(group.machines.count)").monospacedDigit()
+                                }
+                                .font(.headline)
+                                .foregroundStyle(.secondary)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(.isHeader)
                             }
-                            .font(.headline)
-                            .foregroundStyle(.secondary)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(.isHeader)
-                        }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 18)], spacing: 18) {
-                            ForEach(Array(group.machines.enumerated()), id: \.element.id) { order, machine in
-                                OverviewCard(machine: machine, state: state(of: machine),
-                                             order: groups.flatMap { $0.machines.map(\.id) })
-                                    .tilts(by: 5, lift: 1.015, corner: Corner.card, casts: false)
-                                    .arrives(order, enabled: entrance)
-                                    // One that is made or removed later grows in or shrinks away where it is.
-                                    .transition(.moving(.scale(scale: 0.96).combined(with: .opacity),
-                                                        still: reduceMotion))
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 18)], spacing: 18) {
+                                ForEach(Array(group.machines.enumerated()), id: \.element.id) { order, machine in
+                                    OverviewCard(machine: machine, state: state(of: machine),
+                                                 order: groups.flatMap { $0.machines.map(\.id) })
+                                        .tilts(by: 5, lift: 1.015, corner: Corner.card, casts: false)
+                                        .arrives(order, enabled: entrance)
+                                        // One that is made or removed later grows in or shrinks away where it is.
+                                        .transition(.moving(.scale(scale: 0.96).combined(with: .opacity),
+                                                            still: reduceMotion))
+                                }
                             }
                         }
                     }
+                    .padding(20)
                 }
-                .padding(20)
             }
+            // The cards below make way for a download, and close up after it.
+            .animation(.moves(still: reduceMotion), value: library.downloads.cards.map(\.id))
         }
         .animation(.moves(still: reduceMotion), value: groups.map { $0.machines.map(\.id) })
         .onAppear { Self.arrived = true }
