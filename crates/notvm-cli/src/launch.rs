@@ -410,7 +410,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         nvme.set_hardware(args.profile.hardware);
         host.add(boot::PCIE_NVME2_DEV as u8, Box::new(nvme));
     }
-    // An Arm laptop has no Intel device: its host bridge, USB and audio say Qualcomm, and it has no display function.
+    // An Arm laptop: its host bridge and USB say Qualcomm, and it has no Intel display function or network card.
     let arm = args.profile.laptop.filter(|_| args.profile.is_arm_hardware()).map(|l| l.pci_vendor);
     if args.own.is_some_and(|own| own.chipset) {
         host.add(0, Box::new(arm.map_or_else(Quiet::host_bridge, Quiet::arm_host_bridge)));
@@ -624,10 +624,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         beeper = Some(audio.beeper());
         if args.own.is_some_and(|own| own.chipset) {
             // The default is QEMU's.
-            match arm {
-                Some(maker) => audio.config().set_ids(laptops::QUALCOMM, laptops::PCI_AUDIO, maker, 0x0001),
-                None => audio.config().set_ids(0x8086, 0x51ca, 0x17aa, 0x2315),
-            }
+            // Intel's on an Arm laptop too (see `laptops::QUALCOMM`), with that laptop's maker.
+            let (maker, board) = arm.map_or((0x17aa, 0x2315), |maker| (maker, 0x0001));
+            audio.config().set_ids(0x8086, 0x51ca, maker, board);
         }
         host.add(boot::PCIE_AUDIO_DEV as u8, Box::new(audio));
     }
