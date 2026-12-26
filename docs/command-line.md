@@ -282,11 +282,24 @@ That changes only the names programs show. The driver is still Venus or virgl, a
 
 `--monitors <n>` (1 to 4, with `--gpu`; 1 if not given) gives the adapter that many monitors, each of the size of
 `--screen` and with a name and serial number of its own. Linux desktops find them and arrange them as they do real
-ones. The window shows the first only, and so do `--screenshot`, recording and `ctl resize`; `ctl screenshot` takes any
-(`--monitor 1` is the second). The pointer (`ctl click`, the window's mouse) is meant for one monitor: with several the
-guest may spread it over all of them. A suspended machine resumes only with the number it had, and with
-several not in 1.1.0 or older, which say that another version wrote the file and leave it. Not tried with
-Windows, which has no driver for the adapter.
+ones. A suspended machine resumes only with the number it had, and with several not in 1.1.0 or older, which say that
+another version wrote the file and leave it. Not tried with Windows, which has no driver for the adapter.
+
+With `--window` each monitor has a window of its own, titled with its number from the second on. `notvm ctl` takes
+`--monitor <n>` (0, the first, if not given; 1 is the second) with `resize`, `move`, `click`, `doubleclick`,
+`rightclick`, `record` and `screenshot`, and the places are then pixels of that monitor. `--screenshot` and copying with
+the keyboard take the first, and the focused window's.
+
+- **The pointer** (`ctl click` and the windows' mouse) is one tablet over the guest's whole desktop, and the host is
+  not told where the guest has put its monitors. Where they all show parts of one picture, as under X, the parts say
+  it, and the pointer stays right however they are arranged in the guest. Otherwise (a Wayland compositor) they are
+  taken to be side by side, the first on the left, tops level, which is wrong if they are arranged another way; only
+  X has been tried. `--pointer mouse` is always right, with the mouse captured in one window.
+- **The keyboard** is the machine's in any of its windows, and the pointer goes from one into another without a click.
+- **Full screen** (Control+Command+F) fills the display the window is on, so with a display for each window each monitor
+  can have its own. `--fullscreen` does that at the start for as many as the Mac has displays.
+- **Immersive mode** is the first monitor's alone, and holds the pointer on its display.
+- Closing any window asks the machine to shut down, as closing the only one does.
 
 `--dpi <n>` sets the dots per inch the screen says it has (110 if not given). The app gives 220 on a Retina display,
 for which a desktop such as KDE enlarges what it draws, chosen when it first sees the screen.
@@ -301,7 +314,8 @@ Linux with `--gpu` is offered a new resolution as its window is resized (or on `
 The desktop has to take it: KDE Plasma does, a plain Openbox session stayed as it was although `ctl resize` answered `ok`.
 Elsewhere the picture is scaled to the window.
 
-A machine's window opens where it was left, with a size and a place for each monitor and the choice of fitted, 100% or
+A machine's window opens where it was left, with a size and a place for each monitor of the Mac's (and for each of the
+machine's windows) and the choice of fitted, 100% or
 200%, kept in `<disk>.window`. Another `--screen` puts the window back to that size. Two monitors of the same model
 share one place. Not yet tried on real monitors.
 

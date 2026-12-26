@@ -1,7 +1,9 @@
 # Multiple monitors: what it needs
 
-Steps 1 to 3 of the order at the end are done: the adapter, `--monitors`, `ctl screenshot --monitor` and suspend. Step 4,
-the second window and the pointer, is not. The sections below were written before and say what the code did then.
+The four steps of the order at the end are done: the adapter, `--monitors`, `ctl … --monitor`, suspend, a window for
+each monitor and the pointer (`notvm-display/src/desktop.rs`: the parts of one picture where the guest shows such, or
+else side by side). Not yet tried: two displays on the Mac, and a Wayland compositor. The sections below were written
+before and say what the code did and was to do then.
 
 This is what the code did and what has to change, for Linux guests with `--gpu`: each virtio-gpu
 scanout in a window of its own, asked for on the command line (say `--monitors 2`, off unless given).
