@@ -88,8 +88,15 @@ fn apply(disk: &Path, old: &str, new: &str, step: &mut dyn FnMut() -> io::Result
     }
     moved(directory(disk).join(old), directory(disk).join(new))?;
     // The files are read as they are: what names `old` no longer names a snapshot that is there.
-    let names_old = |path: &Path| fs::read_to_string(path).is_ok_and(|name| name.trim() == old);
-    let parents = list(disk)?.into_iter().map(|name| kept(disk, &name, "parent"));
+    // `restore` writes a name down as it was typed, so another case of it counts too, unless a snapshot is listed so.
+    let names = list(disk)?;
+    let names_old = |path: &Path| {
+        fs::read_to_string(path).is_ok_and(|text| {
+            let name = text.trim();
+            name == old || (name.eq_ignore_ascii_case(old) && !names.iter().any(|n| n == name))
+        })
+    };
+    let parents = names.iter().map(|name| kept(disk, name, "parent"));
     for file in parents.chain([directory(disk).join(CURRENT)]) {
         if names_old(&file) {
             step()?;
@@ -264,6 +271,23 @@ mod tests {
         rename(&disk, "child", &long).unwrap();
         rename(&disk, "old", &"y".repeat(NAME_MAX)).unwrap();
         assert_eq!(parent_of(&disk, &long), Some("y".repeat(NAME_MAX)));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_rename_keeps_links_written_in_another_case() {
+        let (dir, disk) = tree_with_old("rename-case");
+        for file in [kept(&disk, "child", "parent"), directory(&disk).join(CURRENT)] {
+            fs::write(file, "OLD").unwrap();
+        }
+        rename(&disk, "old", "new").unwrap();
+        check_renamed(&disk, "new");
+        // And where only the case changes.
+        for file in [kept(&disk, "child", "parent"), directory(&disk).join(CURRENT)] {
+            fs::write(file, "NEW").unwrap();
+        }
+        rename(&disk, "new", "New").unwrap();
+        check_renamed(&disk, "New");
         fs::remove_dir_all(dir).unwrap();
     }
 
