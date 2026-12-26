@@ -6,6 +6,7 @@ enum MachineTab: String, CaseIterable, Identifiable {
     case general = "General"
     case hardware = "Hardware"
     case display = "Display"
+    case network = "Network"
     case snapshots = "Snapshots"
     case console = "Console"
     case advanced = "Advanced"
@@ -16,6 +17,7 @@ enum MachineTab: String, CaseIterable, Identifiable {
         case .general: "General"
         case .hardware: "Hardware"
         case .display: "Display"
+        case .network: "Network"
         case .snapshots: "Snapshots"
         case .console: "Console"
         case .advanced: "Advanced"
@@ -50,7 +52,7 @@ enum MachineTab: String, CaseIterable, Identifiable {
 
     /// The parts the page of `machine` has. Snapshots and the developer options are notvm's own engine's.
     static func tabs(for machine: Machine) -> [MachineTab] {
-        machine.system == .macos ? [.general, .hardware, .display, .console] : allCases
+        machine.system == .macos ? [.general, .hardware, .display, .network, .console] : allCases
     }
 }
 
@@ -121,7 +123,7 @@ struct MachineView: View {
                             Label("The machine is running. Changes apply at its next start.", systemImage: "info.circle")
                                 .foregroundStyle(.secondary)
                         }
-                        if frozen && (page == .general || page == .hardware || page == .display || page == .advanced) {
+                        if frozen && (page == .general || page == .hardware || page == .display || page == .network || page == .advanced) {
                             Label("""
                                 This machine is suspended. To change its hardware or disk, first resume it and shut it \
                                 down, or discard its saved state.
@@ -135,6 +137,8 @@ struct MachineView: View {
                             hardwareTab
                         case .display:
                             displayTab
+                        case .network:
+                            networkTab
                         case .snapshots:
                             SnapshotsView(machine: machine)
                         case .console:

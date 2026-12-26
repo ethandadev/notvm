@@ -901,7 +901,7 @@ private func arguments(_ machine: Machine) -> [String] {
 
 @Test func aMacMachineHasNoSnapshotsOrAdvancedPart() {
     let mac = Machine(name: "m", system: .macos, disk: "/dev/null")
-    #expect(MachineTab.tabs(for: mac) == [.general, .hardware, .display, .console])
+    #expect(MachineTab.tabs(for: mac) == [.general, .hardware, .display, .network, .console])
     #expect(MachineTab.tabs(for: Machine(name: "l", system: .linux, disk: "/dev/null")) == MachineTab.allCases)
 }
 
