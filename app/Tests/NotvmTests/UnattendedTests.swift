@@ -62,6 +62,26 @@ struct UnattendedTests {
         #expect(DebianAnswers.menu(media: "abc").contains("search --no-floppy --file --set=media /.disk/id/abc\n"))
     }
 
+    /// The command is run as the installer runs it, with folders of the test for the installer's.
+    @Test func aStallingLineIsTriedAgain() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("d-i-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let conf = folder.appendingPathComponent("target/etc/apt/apt.conf.d")
+        try FileManager.default.createDirectory(at: conf, withIntermediateDirectories: true)
+        let command = DebianAnswers.patience
+            .replacingOccurrences(of: "/usr/lib/", with: "\(folder.path)/lib/")
+            .replacingOccurrences(of: "/target/", with: "\(folder.path)/target/")
+        for arguments in [["-c", command], [folder.appendingPathComponent("lib/pre-pkgsel.d/05notvm").path]] {
+            let shell = try Process.run(URL(fileURLWithPath: "/bin/sh"), arguments: arguments)
+            shell.waitUntilExit()
+            #expect(shell.terminationStatus == 0)
+        }
+        let written = try String(contentsOf: conf.appendingPathComponent("99notvm"), encoding: .utf8)
+        #expect(written == "Acquire::Retries 10;\n")
+        let answers = DebianAnswers(account: Account(fullName: "A", userName: "a", password: "p"), desktop: .xfce)
+        #expect(answers.preseed.contains("preseed/early_command string \(DebianAnswers.patience)\n"))
+    }
+
     @Test func userNames() {
         for good in ["ann", "a1-b_c"] { #expect(Account.canBeUser(good)) }
         for bad in ["", "Ann", "1a", "root", "admin", "a b", "systemd-x", String(repeating: "a", count: 33)] {

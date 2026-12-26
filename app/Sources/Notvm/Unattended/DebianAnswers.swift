@@ -82,12 +82,19 @@ struct DebianAnswers: Equatable, Sendable {
     static let done = "NOTVM-INSTALLED"
     static let doneSector = AnswerDrive.size / 512 - 1
 
+    /// Run before anything else: have the step that fetches the desktop first tell apt to try a file ten times where it
+    /// would try three, as a line that stalls would otherwise end the install at a question. `pkgsel` runs what is in
+    /// its folder before it fetches.
+    static let patience = "f=/usr/lib/pre-pkgsel.d/05notvm; mkdir -p /usr/lib/pre-pkgsel.d; echo '#!/bin/sh' >$f; "
+        + "echo \"echo 'Acquire::Retries 10;' >/target/etc/apt/apt.conf.d/99notvm\" >>$f; chmod +x $f"
+
     var preseed: String {
         // Last of all, say on the drive that the end was reached. The drive is found by its label.
-        let finished = "for d in $(list-devices disk; list-devices usb-partition); do "
+        let finished = "rm -f /target/etc/apt/apt.conf.d/99notvm; for d in $(list-devices disk; list-devices usb-partition); do "
             + "[ \"$(block-attr --label $d 2>/dev/null)\" = \(Self.label) ] "
             + "&& printf \(Self.done) | dd of=$d bs=512 seek=\(Self.doneSector) conv=notrunc; done; true"
         let answers: [(owner: String, question: String, kind: String, value: String)] = [
+            ("d-i", "preseed/early_command", "string", Self.patience),
             ("d-i", "debian-installer/locale", "string", "en_US.UTF-8"),
             ("d-i", "keyboard-configuration/xkb-keymap", "select", keyboard.rawValue),
             ("d-i", "netcfg/choose_interface", "select", "auto"),
