@@ -129,7 +129,8 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] The guest asks for its address again when the Mac's routes change; not tried with a real VPN
 - [x] Checksum lists checked against the signatures of Debian, Ubuntu, Fedora 45, Archboot and OpenBSD 8.0
 - [x] Hardware breakpoints and watchpoints over `--gdb`, tried with LLDB
-- [x] Ambient light sensor (`--light-sensor`), read by a Debian guest
+- [x] Ambient light sensor (`--light-sensor`, and a switch in the app), hardware revision 5, read by a Debian guest
+- [ ] A lid closing on suspend and opening on resume, none under Reduce Motion: written and tested, not yet seen
 - [ ] Fan noise (`--fan-noise`): written, never heard
 - [ ] Quick Look for `.notvm` files, the window's kept place and its picture sizes: written and tested, not yet seen in use
 - [x] `tests/gate.sh`: boot, reboot, suspend, snapshot, sandbox, second disk, 3D, and updating machines of 1.0.0 and 0.9.0
