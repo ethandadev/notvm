@@ -214,6 +214,15 @@ struct SnapshotThumbnail: View {
                 }
                 .padding(12)
             }
+        } else {
+            // One taken before the machine had shown anything, or by the command line.
+            Image(systemName: "photo")
+                .foregroundStyle(.tertiary)
+                .frame(width: size.width, height: size.height)
+                .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: Corner.inner))
+                .overlay(RoundedRectangle(cornerRadius: Corner.inner).strokeBorder(.separator))
+                .help("No picture was kept with this snapshot")
+                .accessibilityLabel("No picture of this snapshot")
         }
     }
 }
