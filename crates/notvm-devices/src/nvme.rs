@@ -534,12 +534,16 @@ impl Nvme {
     /// a PCI Express capability, says NVMe 1.3, lists the optional admin commands a 970 EVO Plus does and has
     /// Samsung's subsystem NQN. Before it, it is exactly what v0.9.0 was: no PCI Express capability, NVMe 1.4, no
     /// optional admin commands and the generic NQN. From [`notvm_core::hardware::V1_1`] it also takes Write Zeroes and
-    /// says that deallocated blocks read as zeros.
+    /// says that deallocated blocks read as zeros. From [`notvm_core::hardware::V1_2`] a drive with a PM9B1's model
+    /// name has that drive's controller and NQN; an older machine that was given the name keeps what it had.
     pub fn set_hardware(&mut self, revision: u32) {
         if revision >= notvm_core::hardware::V1_0 && self.hardware < notvm_core::hardware::V1_0 {
             self.cfg.add_pcie_integrated_endpoint();
         }
         self.hardware = revision;
+        if is_pm9b1(&self.model, revision) {
+            self.cfg.set_ids(0x144d, 0xa80b, 0x144d, 0xa801);
+        }
         self.shared.write_zeroes.store(revision >= notvm_core::hardware::V1_1, Ordering::Relaxed);
     }
 
@@ -567,9 +571,7 @@ impl Nvme {
         // A raw file grows as it is written to, so it can pass for a larger disk than it is yet.
         let size = disk.size()?;
         let blocks = if disk.grows() { size.max(nominal_bytes) } else { size } / LBA;
-        // The PM9B1 an Arm laptop's profile names has its own controller; the 970 EVO Plus's is every other drive's.
-        let device = if model.starts_with("SAMSUNG MZVL4") { 0xa80b } else { 0xa808 };
-        let mut cfg = PciConfig::new(0x144d, device, 0x010802, 0x144d, 0xa801, 1);
+        let mut cfg = PciConfig::new(0x144d, 0xa808, 0x010802, 0x144d, 0xa801, 1);
         cfg.add_bar64(0, 0x4000);
         cfg.add_msix(MAX_QUEUES as u16, 0, MSIX_TABLE as u32, MSIX_PENDING as u32);
         let comp = Comp {
@@ -838,7 +840,7 @@ impl Nvme {
         }
         d[525] = 1; // VWC: there is a volatile write cache, so the guest flushes
         let nqn = if self.hardware >= notvm_core::hardware::V1_0 {
-            subsystem_nqn(&self.model, &self.serial)
+            subsystem_nqn(&self.model, &self.serial, self.hardware)
         } else {
             format!("nqn.2014-08.org.nvmexpress:uuid:{}", self.serial)
         };
@@ -863,10 +865,15 @@ impl Nvme {
     }
 }
 
+/// Whether the drive is shown as a PM9B1, which the profile of an Arm laptop names.
+fn is_pm9b1(model: &str, hardware: u32) -> bool {
+    hardware >= notvm_core::hardware::V1_2 && model.starts_with("SAMSUNG MZVL4")
+}
+
 /// The subsystem NQN. Samsung's drives name theirs `nqn.1994-11.com.samsung:nvme:<model>:M.2:<serial>`, and the
 /// generic `nqn.2014-08.org.nvmexpress:uuid:` form is what the host's tools make for a drive that has none.
-fn subsystem_nqn(model: &str, serial: &str) -> String {
-    if model.starts_with("SAMSUNG MZVL4") {
+fn subsystem_nqn(model: &str, serial: &str, hardware: u32) -> String {
+    if is_pm9b1(model, hardware) {
         return format!("nqn.1994-11.com.samsung:nvme:PM9B1:M.2:{serial}");
     }
     match model.strip_prefix("Samsung SSD ") {
@@ -1088,10 +1095,26 @@ mod tests {
     #[test]
     fn a_samsung_drive_has_samsungs_subsystem_nqn() {
         assert_eq!(
-            subsystem_nqn("Samsung SSD 970 EVO Plus 500GB", "S4EVNM0R603821J"),
+            subsystem_nqn("Samsung SSD 970 EVO Plus 500GB", "S4EVNM0R603821J", V1_0),
             "nqn.1994-11.com.samsung:nvme:970EVOPlus:M.2:S4EVNM0R603821J"
         );
-        assert_eq!(subsystem_nqn("Some Disk", "X1"), "nqn.2014-08.org.nvmexpress:uuid:X1");
+        assert_eq!(subsystem_nqn("Some Disk", "X1", V1_0), "nqn.2014-08.org.nvmexpress:uuid:X1");
+    }
+
+    #[test]
+    fn a_pm9b1_is_one_only_from_the_revision_that_brought_it() {
+        let model = "SAMSUNG MZVL4512HBLU-00B07";
+        for old in [V0_9, V1_0, V1_1] {
+            assert!(!is_pm9b1(model, old), "{old}");
+            assert_eq!(subsystem_nqn(model, "X1", old), "nqn.2014-08.org.nvmexpress:uuid:X1");
+        }
+        assert_eq!(subsystem_nqn(model, "X1", V1_2), "nqn.1994-11.com.samsung:nvme:PM9B1:M.2:X1");
+        for (revision, device) in [(V0_9, 0xa808), (V1_0, 0xa808), (V1_1, 0xa808), (V1_2, 0xa80b)] {
+            let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+            let mut nvme = Nvme::new(ram, tempfile(), 40, |_, _| {}, model, "s", 1 << 20).unwrap();
+            nvme.set_hardware(revision);
+            assert_eq!(nvme.cfg.read(2, 2), device, "{revision}");
+        }
     }
 
     #[test]
@@ -1109,6 +1132,7 @@ mod tests {
     }
 
     use super::*;
+    use notvm_core::hardware::{V0_9, V1_0, V1_1, V1_2};
     use std::os::unix::fs::FileExt;
 
     fn sync(n: &Nvme) {
