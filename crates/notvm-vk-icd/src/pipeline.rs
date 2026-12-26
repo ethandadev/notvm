@@ -540,12 +540,17 @@ unsafe fn description(info: &vk::GraphicsPipelineCreateInfo<'_>, pass: Option<&P
         (None, None) => (&[], vk::Format::UNDEFINED),
     };
     // Without an attachment for it, Vulkan lets the pointer to a state be anything: it is not read.
-    // SAFETY: see above.
-    let depth_state =
-        (depth_format != vk::Format::UNDEFINED).then(|| unsafe { info.p_depth_stencil_state.as_ref() }).flatten();
+    let depth_state = match depth_format {
+        vk::Format::UNDEFINED => None,
+        // SAFETY: see above.
+        _ => unsafe { info.p_depth_stencil_state.as_ref() },
+    };
     let depth = depth_target(depth_format, depth_state)?;
-    // SAFETY: see above.
-    let blend_state = (!formats.is_empty()).then(|| unsafe { info.p_color_blend_state.as_ref() }).flatten();
+    let blend_state = match formats {
+        [] => None,
+        // SAFETY: see above.
+        _ => unsafe { info.p_color_blend_state.as_ref() },
+    };
     let blends = match blend_state {
         Some(blend) => {
             if blend.logic_op_enable != vk::FALSE {
