@@ -266,7 +266,8 @@ struct MachineView: View {
                         // The tick is all that shows it, which is not heard.
                         AccessibilityNotification.Announcement(String(localized: "Copied")).post()
                     } label: {
-                        Image(systemName: copiedPath ? "checkmark" : "doc.on.doc").frame(width: 18)
+                        Image(systemName: copiedPath ? "checkmark" : "doc.on.doc").frame(width: 20, height: 20)
+                            .contentShape(.rect)
                             .contentTransition(.symbolEffect(.replace))
                     }
                     .buttonStyle(.borderless)
@@ -278,7 +279,7 @@ struct MachineView: View {
                         copiedPath = false
                     }
                     Button { reveal(URL(fileURLWithPath: machine.disk)) } label: {
-                        Image(systemName: "folder")
+                        Image(systemName: "folder").frame(width: 20, height: 20).contentShape(.rect)
                     }
                     .buttonStyle(.borderless)
                     .help("Show the disk in Finder")
@@ -447,19 +448,23 @@ struct MachineView: View {
                 if let tags = machine.tags, !tags.isEmpty {
                     Flow(spacing: Space.small, alignment: .trailing) {
                         ForEach(tags, id: \.self) { tag in
-                            HStack(spacing: 4) {
+                            HStack(spacing: 0) {
                                 Text(tag)
                                 Button {
                                     machine.tags = Machine.removing(tag: tag, from: machine.tags)
                                 } label: {
                                     Image(systemName: "xmark").font(.caption2.weight(.bold))
+                                        .frame(width: 20, height: 20)
+                                        .contentShape(.rect)
                                 }
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("Remove the tag \(tag)")
                             }
                             .font(.callout)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
+                            // Little on the cross's side: its own square is the room there.
+                            .padding(.leading, 8)
+                            .padding(.trailing, 2)
+                            .padding(.vertical, 1)
                             .background(.quaternary.opacity(0.6), in: .capsule)
                             .contrastEdge(Capsule(style: .circular))
                         }
