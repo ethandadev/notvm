@@ -575,7 +575,8 @@ impl<D: Driver, R: Resources> Context<D, R> {
             Ok(physical) => {
                 let mut groups = vec![VkPhysicalDeviceGroupProperties::default(); physical.len()];
                 let mut unnamed = false;
-                for (group, &handle) in groups.iter_mut().zip(&physical).take(c.physical_device_group_properties_asked.len())
+                for (group, &handle) in
+                    groups.iter_mut().zip(&physical).take(c.physical_device_group_properties_asked.len())
                 {
                     match self.objects.physical_device(c.instance, handle) {
                         Some(id) => {
