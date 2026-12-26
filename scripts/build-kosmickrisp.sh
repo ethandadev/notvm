@@ -1,5 +1,6 @@
 #!/bin/sh
-# Opt-in: build Mesa's KosmicKrisp (Vulkan on Metal) from source with geometry shaders, from patches/mesa-kosmickrisp,
+# Opt-in: build Mesa's KosmicKrisp (Vulkan on Metal) from source with the patches in patches/mesa-kosmickrisp (geometry
+# shaders, wireframe, custom border colours, cheaper draws),
 # into build/kosmickrisp (or $NOTVM_KK_DIR). Homebrew's Mesa is not touched, and the app does not use this one unless it
 # is told to: point VK_DRIVER_FILES at the folder this prints (see docs/command-line.md and docs/gl-on-angle.md).
 #
@@ -28,7 +29,8 @@ for patch in "$ROOT"/patches/mesa-kosmickrisp/*.patch; do
     patch -p1 --forward <"$patch"
 done
 export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/bison/bin:$PATH"
-meson setup "$WORK/build" --prefix "$PREFIX" -Dbuildtype=release -Dvulkan-drivers=kosmickrisp -Dgallium-drivers= \
+# meson keeps assertions in a release build unless told not to, and they cost frame time
+meson setup "$WORK/build" --prefix "$PREFIX" -Dbuildtype=release -Db_ndebug=true -Dvulkan-drivers=kosmickrisp -Dgallium-drivers= \
     -Dplatforms=macos -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dllvm=enabled -Dvulkan-layers= -Dtools=
 taskpolicy -b ninja -C "$WORK/build" -j"${NOTVM_KK_JOBS:-2}" install
 
