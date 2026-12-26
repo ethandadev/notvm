@@ -177,6 +177,76 @@ fn spoil(random: &mut Random, words: &mut Vec<u32>, other: &[u32]) {
     }
 }
 
+/// A module written by hand: each instruction is its opcode and operands.
+fn assemble(instructions: &[(u16, Vec<u32>)]) -> Vec<u32> {
+    let mut words = vec![0x0723_0203, 0x0001_0300, 0, 100_000, 0];
+    for (op, operands) in instructions {
+        words.push((operands.len() as u32 + 1) << 16 | u32::from(*op));
+        words.extend(operands);
+    }
+    words
+}
+
+const MAIN: u32 = 0x6e69_616d;
+
+/// A module whose `main` (id 1) has the body; ids 2 and 3 are `void` and its function's type.
+fn module(model: u32, interface: &[u32], declarations: &[(u16, Vec<u32>)], body: &[(u16, Vec<u32>)]) -> Vec<u32> {
+    let mut entry = vec![model, 1, MAIN, 0];
+    entry.extend(interface);
+    let mut all = vec![(17, vec![1]), (14, vec![0, 1]), (15, entry)];
+    if model == 5 {
+        all.push((16, vec![1, 17, 1, 1, 1]));
+    }
+    // The imports and the decorations come before the types, as the caller lists them.
+    all.extend([(19, vec![2]), (33, vec![3, 2])]);
+    all.extend_from_slice(declarations);
+    all.extend([(54, vec![2, 1, 0, 3]), (248, vec![4])]);
+    all.extend_from_slice(body);
+    all.extend([(253, vec![]), (56, vec![])]);
+    assemble(&all)
+}
+
+fn hand(words: &[u32], stage: Stage, layout: &Layout) -> Result<String, Error> {
+    let options = Options { stage, entry: "main", layout, specialization: &[] };
+    translate(words, &options).map(|msl| msl.source)
+}
+
+fn no_resources() -> Layout {
+    Layout::new(Vec::new(), 0).unwrap()
+}
+
+#[test]
+fn an_array_of_nothing_between_stages_is_refused_at_once() {
+    let words = module(
+        0,
+        &[10],
+        &[
+            (71, vec![10, 30, 0]),
+            (30, vec![5]),
+            (21, vec![6, 32, 0]),
+            (43, vec![6, 7, u32::MAX]),
+            (28, vec![8, 5, 7]),
+            (28, vec![9, 8, 7]),
+            (32, vec![11, 3, 9]),
+            (59, vec![11, 10, 3]),
+        ],
+        &[],
+    );
+    let got = hand(&words, Stage::Vertex, &no_resources());
+    assert!(matches!(got, Err(Error::Unsupported(_))), "{got:?}");
+
+    // Structures of two of the one before, every member at location 0: twice as many parts each.
+    let mut declarations = vec![(71, vec![10, 30, 0]), (22, vec![20, 32])];
+    for k in 0..18 {
+        declarations.extend([(72, vec![21 + k, 0, 30, 0]), (72, vec![21 + k, 1, 30, 0])]);
+        declarations.push((30, vec![21 + k, 20 + k, 20 + k]));
+    }
+    declarations.extend([(32, vec![11, 3, 38]), (59, vec![11, 10, 3])]);
+    let words = module(0, &[10], &declarations, &[]);
+    let got = hand(&words, Stage::Vertex, &no_resources());
+    assert!(matches!(got, Err(Error::Unsupported(_))), "{got:?}");
+}
+
 #[test]
 fn spoiled_shaders_are_refused_or_translated_in_proportion() {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
