@@ -34,7 +34,8 @@ pub enum Through {
     /// A guest's address is looked up in the rows of [`Context::rows`](crate::Context) before every access,
     /// and what has no answer there calls [`Context::miss`](crate::Context). For running on the Mac itself.
     ///
-    /// Not written yet: a block ends before its first instruction that touches memory.
+    /// Such code is entered through [`glue`](crate::glue()) and goes back through
+    /// [`Context::leave`](crate::Context), not with a `RET`: x29 and x30 are its own.
     Rows,
 }
 
@@ -82,6 +83,10 @@ pub struct Link {
 /// It is entered with a `BLR`, x28 pointing at a [`Context`](crate::Context), the guest's registers
 /// in x0 to x15 and v0 to v15, and returns with them there, the new RIP and RFLAGS in the context. It uses x16,
 /// x17, x19 to x27 and v16 to v31, keeps x30 and the stack pointer, and never touches x18.
+///
+/// With [`Through::Rows`] it uses x29 and x30 too and leaves with a jump to [`Context::leave`](crate::Context),
+/// which must be [`Glue::leave`](crate::Glue) of the glue that entered it; [`Context::miss`](crate::Context)
+/// and [`Context::rows`](crate::Context) must be set.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Code {
     /// Runs anywhere: nothing in it depends on its own address.
@@ -92,6 +97,13 @@ pub struct Code {
     pub faults: Vec<Site>,
     /// Empty unless [`Options::linked`].
     pub links: Vec<Link>,
+}
+
+/// The code and sites of one vector load and store, for tests of the lookup until an SSE instruction that
+/// touches memory is translated.
+#[doc(hidden)]
+pub fn probe_vector(bytes: u8, order: Order, through: Through) -> Option<(Vec<u32>, Vec<Site>)> {
+    emit::vector_probe(bytes, order, through).ok()
 }
 
 /// Translate as much of the block as can be, from its first instruction.
@@ -113,9 +125,6 @@ pub fn translate_for(block: &Block, options: &Options) -> Code {
     let mut effects = Vec::with_capacity(block.insns.len());
     for insn in block.insns {
         let Some(effect) = x86::effect(insn, options) else { break };
-        if options.through == Through::Rows && effect.faults {
-            break;
-        }
         effects.push(effect);
         if effect.ends {
             break;
