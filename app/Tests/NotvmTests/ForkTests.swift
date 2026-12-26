@@ -55,6 +55,19 @@ private final class Forked {
             == "This machine cannot be forked while it runs with a writable USB drive.")
     }
 
+    @Test func anEjectedInstallerStaysWithTheFirst() async throws {
+        var installer = ""
+        let forked = try Forked("ejected") {
+            installer = $0.disk + ".setup.img"
+            try Data([0]).write(to: URL(fileURLWithPath: installer))
+            $0.installer = installer
+        }
+        let drive = try #require(forked.keep.library.drives(of: forked.machine.id).first)
+        await forked.keep.library.ejectDrive(drive, from: forked.machine.id)
+        let id = try #require(await forked.keep.library.fork(forked.machine.id))
+        #expect(forked.keep.library.machines.first { $0.id == id }?.installer == nil)
+    }
+
     @Test func whatRefusesAForkIsSaidWithoutAsking() async throws {
         let cases: [(String, (inout Machine) -> Void)] = [
             ("second", { $0.secondDisk = "/tmp/data.ndisk" }),

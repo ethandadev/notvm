@@ -456,6 +456,8 @@ extension Library {
         twin.name = unusedName(String(localized: "\(machine.name) fork"))
         (twin.template, twin.throwaway, twin.startWithApp, twin.pinned, twin.lastStarted) = (nil, nil, nil, nil, nil)
         twin.secondDisk = nil
+        // Ejected so that the fork could be made: a writable image is one machine's at a time.
+        if let installer = twin.installer, driveRecord(of: id)?.ejected == installer { twin.installer = nil }
         // A port of the Mac leads into one machine only, and these go on leading into the first.
         if twin.developer != nil { twin.advanced.forward = "" }
         let kind = URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" ? "ndisk" : "img"
