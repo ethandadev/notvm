@@ -38,6 +38,13 @@ extension Library {
         previewing = Preview(machine: id, order: listed.contains(id) ? listed : [id])
     }
 
+    /// What the large preview and the small window say a machine is doing.
+    func stateWords(of machine: Machine) -> String {
+        let state = MachineState(running: running.contains(machine.id), paused: statuses[machine.id]?.paused == true,
+                                 suspended: isSuspended(machine), template: false)
+        return state.said(suspending: suspending.contains(machine.id))
+    }
+
     /// What the Machine menu acts on: the machine the preview shows while it is open, or else the selected one.
     var commandTarget: Machine? {
         guard let previewing else { return selected }
@@ -101,8 +108,7 @@ struct LargePreview: View {
         let fresh = running ? live?.picture(of: machine.id) : nil
         let picture = posed.map(\.picture) ?? fresh ?? library.pictures[machine.id]
         let seen = posed.map(\.seen) ?? library.pictureDate(of: machine.id)
-        let state: String = running ? (paused ? MachineState.paused : .running).title
-            : (library.isSuspended(machine) ? MachineState.suspended : .off).title
+        let state = library.stateWords(of: machine)
         let when = running ? state : seen.map {
             String(localized: "Last seen \($0.formatted(date: .abbreviated, time: .shortened))")
         }
