@@ -453,7 +453,7 @@ final class Library {
     }
 
     /// A machine whose disk is a copy of the one in `image`, made by `notvm img import`, which leaves the file as it
-    /// was. The disk is made bigger if `gigabytes` asks for more than the image holds.
+    /// was. The disk is made as large as `gigabytes`, or a new machine's size, if the image holds less.
     func importDisk(
         _ image: URL, name: String? = nil, system: Machine.System? = nil, gigabytes: Int? = nil,
         model: String? = Settings.newModel
@@ -477,18 +477,17 @@ final class Library {
             return nil
         }
         guard await tool(["img", "import", image.path, disk.path]) != nil else { return nil }
-        if let gigabytes {
-            do {
-                let file = try FileHandle(forWritingTo: disk)
-                defer { try? file.close() }
-                if try file.seekToEnd() < UInt64(gigabytes) << 30 {
-                    try file.truncate(atOffset: UInt64(gigabytes) << 30)
-                }
-            } catch {
-                // The disk is whole, only not as large as was asked.
-                problem = String(localized: "Could not make the disk bigger: \(error.localizedDescription)")
-            }
+        do {
+            let file = try FileHandle(forWritingTo: disk)
+            defer { try? file.close() }
+            let asked = UInt64(gigabytes ?? Settings.newDisk) << 30
+            if try file.seekToEnd() < asked { try file.truncate(atOffset: asked) }
+        } catch {
+            // The disk is whole, only not as large as was asked.
+            problem = String(localized: "Could not make the disk bigger: \(error.localizedDescription)")
         }
+        // What the file came to: an image that holds more than was asked for keeps all of it.
+        machine.diskBytes = (try? FileManager.default.attributesOfItem(atPath: disk.path))?[.size] as? UInt64
         machine.disk = disk.path
         // Once the copy is made: another image copied at the same time may have taken the name by now.
         if name == nil { machine.name = unusedName(machine.name) }
