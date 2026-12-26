@@ -3735,7 +3735,7 @@ impl Body for VkPipelineMultisampleStateCreateInfo {
         self.rasterization_samples = Item::read(r)?;
         self.sample_shading_enable = Item::read(r)?;
         self.min_sample_shading = Item::read(r)?;
-        self.sample_mask = r.items((self.rasterization_samples as u64 + 31) / 32, false)?;
+        self.sample_mask = r.items(u64::from(self.rasterization_samples as u32).div_ceil(32), false)?;
         self.alpha_to_coverage_enable = Item::read(r)?;
         self.alpha_to_one_enable = Item::read(r)?;
         Ok(())
