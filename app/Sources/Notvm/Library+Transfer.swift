@@ -112,7 +112,8 @@ extension Library {
 
     static func sentStartQuestion(_ words: String) -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = words
+        alert.messageText = String(localized: "Start it on this Mac too?")
+        alert.informativeText = words
         alert.addButton(withTitle: String(localized: "Cancel"))
         alert.addButton(withTitle: String(localized: "Start Here Anyway"))
         return alert
