@@ -327,6 +327,22 @@ fn an_offset_beyond_64_bits_is_refused() {
 }
 
 #[test]
+fn an_output_with_only_an_initialiser_is_written() {
+    let declarations = [
+        (71, vec![10, 30, 0]),
+        (22, vec![5, 32]),
+        (23, vec![6, 5, 4]),
+        (43, vec![5, 7, 1.0f32.to_bits()]),
+        (44, vec![6, 8, 7, 7, 7, 7]),
+        (32, vec![9, 3, 6]),
+        (59, vec![9, 10, 3, 8]),
+    ];
+    let words = module(4, &[10], &declarations, &[]);
+    let source = hand(&words, Stage::Fragment, &no_resources()).unwrap();
+    assert!(source.contains("[[color(0)]]"), "{source}");
+}
+
+#[test]
 fn spoiled_shaders_are_refused_or_translated_in_proportion() {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
     let seconds = number("NOTVM_HOSTILE_SECONDS");
