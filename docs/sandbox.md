@@ -192,6 +192,8 @@ was and is worth reporting with the refusal from step 12.
   message `notvm: the machine's process is not sandboxed: --camera has not been tried in it`. `--sandbox` turns it on
   all the same, for trying. A machine of the app with either is run unconfined.
 - **`--bridge`**, whose vmnet connection is made before the sandbox and whose needs afterwards are not known.
+- **`--fingerprint`**, whose Touch ID prompt is the system's and has not been tried from inside the sandbox.
+  `--fingerprint-ctl-only`, which shows no prompt, is confined.
 - **Vulkan** (`NOTVM_VULKAN`), which starts a render server that has a sandbox of its own and has not been run
   inside this one.
 
