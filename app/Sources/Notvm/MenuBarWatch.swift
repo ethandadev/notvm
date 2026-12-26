@@ -43,7 +43,7 @@ final class MenuBarWatch {
         task = Task { [weak self, weak library] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                guard let self, let library else { return }
+                guard !Task.isCancelled, let self, let library else { return }
                 self.tick(library)
             }
         }
