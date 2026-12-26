@@ -103,7 +103,8 @@ enum DiskAlerts {
         return field
     }
 
-    static func unlock(_ name: String) -> (password: String, remember: Bool)? {
+    /// The question for a password, with where it is typed and whether it is to be kept.
+    static func unlockQuestion(_ name: String) -> (alert: NSAlert, password: NSSecureTextField, remember: NSButton) {
         let alert = NSAlert()
         alert.messageText = String(localized: "Password for “\(name)”")
         alert.informativeText = String(localized: "Its disk is encrypted.")
@@ -117,29 +118,42 @@ enum DiskAlerts {
         alert.addButton(withTitle: String(localized: "Unlock"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         alert.window.initialFirstResponder = password
+        return (alert, password, remember)
+    }
+
+    static func unlock(_ name: String) -> (password: String, remember: Bool)? {
+        let (alert, password, remember) = unlockQuestion(name)
         NSApp?.activate()
         guard alert.runModal() == .alertFirstButtonReturn, !password.stringValue.isEmpty else { return nil }
         return (password.stringValue, remember.state == .on)
     }
 
+    /// The question for a disk's old and new password, with `problem` said of what was typed before.
+    static func changeQuestion(
+        _ name: String, problem: String?
+    ) -> (alert: NSAlert, old: NSSecureTextField, new: NSSecureTextField, again: NSSecureTextField) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Change the disk password of “\(name)”")
+        alert.informativeText = [problem, DiskPassword.warning, String(
+            localized: "Copies and snapshots made before still open with the old password.")]
+            .compactMap { $0 }.joined(separator: "\n\n")
+        let old = field(String(localized: "Current password"), y: 64)
+        let new = field(String(localized: "New password"), y: 32)
+        let again = field(String(localized: "New password again"), y: 0)
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 88))
+        [old, new, again].forEach(view.addSubview)
+        (old.nextKeyView, new.nextKeyView, again.nextKeyView) = (new, again, old)
+        alert.accessoryView = view
+        alert.addButton(withTitle: String(localized: "Change Password"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.window.initialFirstResponder = old
+        return (alert, old, new, again)
+    }
+
     static func change(_ name: String) -> (old: String, new: String)? {
         var problem: String?
         while true {
-            let alert = NSAlert()
-            alert.messageText = String(localized: "Change the disk password of “\(name)”")
-            alert.informativeText = [problem, DiskPassword.warning, String(
-                localized: "Copies and snapshots made before still open with the old password.")]
-                .compactMap { $0 }.joined(separator: "\n\n")
-            let old = field(String(localized: "Current password"), y: 64)
-            let new = field(String(localized: "New password"), y: 32)
-            let again = field(String(localized: "New password again"), y: 0)
-            let view = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 88))
-            [old, new, again].forEach(view.addSubview)
-            (old.nextKeyView, new.nextKeyView, again.nextKeyView) = (new, again, old)
-            alert.accessoryView = view
-            alert.addButton(withTitle: String(localized: "Change Password"))
-            alert.addButton(withTitle: String(localized: "Cancel"))
-            alert.window.initialFirstResponder = old
+            let (alert, old, new, again) = changeQuestion(name, problem: problem)
             NSApp?.activate()
             guard alert.runModal() == .alertFirstButtonReturn else { return nil }
             problem = DiskPassword.refusal(new.stringValue, again: again.stringValue)

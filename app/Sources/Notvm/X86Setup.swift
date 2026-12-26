@@ -130,6 +130,9 @@ final class X86Setup {
         if text != log { log = text }
     }
 
+    /// For pictures of the app: where it is and what was printed, with nothing run.
+    func pose(_ phase: Phase, log: String = "") { (self.phase, self.log) = (phase, log) }
+
     /// Only what changes nothing can be stopped.
     func stop() {
         if case .running(let action) = phase, !action.changes { process?.terminate() }
@@ -183,12 +186,14 @@ struct X86SetupPage: View {
         Form {
             Section {
                 TextField("User name in the machine", text: $setup.user)
-                LabeledContent("ssh key") {
+                LabeledContent("SSH key") {
                     HStack {
                         Text(setup.key.isEmpty ? String(localized: "Your usual keys")
                              : (setup.key as NSString).lastPathComponent)
-                        Button("Choose…") { choosingKey = true }
-                        if !setup.key.isEmpty { Button("Clear") { setup.key = "" } }
+                            .lineLimit(1).truncationMode(.middle)
+                            .help(setup.key)
+                        Button("Choose…") { choosingKey = true }.fixedSize()
+                        if !setup.key.isEmpty { Button("Clear") { setup.key = "" }.fixedSize() }
                     }
                 }
                 Picker("Translator", selection: $setup.engine) {
@@ -217,7 +222,11 @@ struct X86SetupPage: View {
                     Button("Remove") { confirmingRemove = true }
                 }
                 .disabled(!ready)
-                if !running { Text("Start the machine first.").foregroundStyle(.secondary) }
+                if !running {
+                    Text("Start the machine first.").foregroundStyle(.secondary)
+                } else if !setup.isRunning && !Machine.isLoginName(setup.user) {
+                    Text("Type your user name in the machine first.").foregroundStyle(.secondary)
+                }
                 if !X86Setup.canSetUp(machine) {
                     Text("Setting up needs the internet, which a machine limited to this Mac does not reach.")
                         .foregroundStyle(.secondary)
@@ -227,7 +236,11 @@ struct X86SetupPage: View {
                 Section {
                     HStack(spacing: 8) {
                         if setup.isRunning { ProgressView().controlSize(.small) }
-                        Text(summary)
+                        if case .failed = setup.phase {
+                            WarningLabel(text: summary, failed: true)
+                        } else {
+                            Text(summary)
+                        }
                         Spacer()
                         if case .running(let action) = setup.phase, !action.changes {
                             Button("Stop") { setup.stop() }
@@ -236,19 +249,24 @@ struct X86SetupPage: View {
                     if case .running(let action) = setup.phase, action.changes {
                         Text("Closing this window leaves it going.").foregroundStyle(.secondary)
                     }
-                    ScrollView {
-                        Text(verbatim: setup.log)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    if !setup.log.isEmpty {
+                        ScrollView {
+                            Text(verbatim: setup.log)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        // Follows what is printed, and begins at the top while there is little of it.
+                        .defaultScrollAnchor(.bottom)
+                        .defaultScrollAnchor(.top, for: .alignment)
+                        .frame(height: 220)
                     }
-                    .defaultScrollAnchor(.bottom)
-                    .frame(height: 220)
                 }
             }
         }
         .formStyle(.grouped)
         .frame(minWidth: 460, minHeight: 360)
+        .roundControls()
         .confirmationDialog("Remove \(setup.engine.name) from this machine?", isPresented: $confirmingRemove) {
             Button("Remove", role: .destructive) { run(.remove) }
         } message: {
