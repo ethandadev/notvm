@@ -6,7 +6,8 @@
 //! always trap. Programming can only clear bits; erasing a block sets them again.
 //!
 //! Beside an encrypted disk the file is sealed (see [`crate::sealed`]): the whole flash, twice, written in turn
-//! after each command that changed it.
+//! when the guest goes back to reading the array after changing it. Sealing it after each command would write a
+//! megabyte for every 128 bytes of a block being rewritten.
 use crate::sealed::{self, Sealer};
 use notvm_core::bus::Device;
 use notvm_core::mem::GuestRam;
@@ -105,6 +106,9 @@ impl Flash {
             (self.map)(mode == Mode::Array);
         }
         self.mode = mode;
+        if self.mode == Mode::Array {
+            self.commit();
+        }
     }
 
     /// Replace `data.len()` bytes at `off` and save them.
@@ -122,7 +126,7 @@ impl Flash {
         }
     }
 
-    /// Seal what the command just done changed.
+    /// Seal what has changed.
     fn commit(&mut self) {
         let (Some((key, written)), Some(f), true) = (&mut self.sealed, &self.file, self.dirty) else { return };
         let mut image = vec![0; self.mem.size];
@@ -195,6 +199,10 @@ impl Device for Flash {
 
     // The contents are in the file, written as the guest writes them: only where a command stood is kept here.
     fn save(&mut self, w: &mut Writer) -> Result<(), String> {
+        self.commit();
+        if self.dirty {
+            return Err("the UEFI variables could not be saved".into());
+        }
         let (mode, words) = match self.mode {
             Mode::Array => (0, 0),
             Mode::Status => (1, 0),
@@ -275,6 +283,9 @@ impl Device for Flash {
             }
             Mode::Array | Mode::Status | Mode::Id => self.command(cmd),
         }
+    }
+
+    fn power_down(&mut self) {
         self.commit();
     }
 }
@@ -370,11 +381,36 @@ mod tests {
             cmd(&mut f, at, 0x40);
             f.write(at, 4, value);
         }
+        cmd(&mut f, 0, 0xff);
         drop(f);
         let kept = std::fs::read(&path).unwrap();
         assert!(!kept.windows(4).any(|w| w == 0xcafe_f00du32.to_le_bytes()));
         let mut f = open();
         assert_eq!((array(&mut f, 0), array(&mut f, 0x20000)), (0xcafe_f00d, 0x5ec2_e75e));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_sealed_flash_is_written_when_the_array_is_read_again_and_at_power_down() {
+        let path = std::env::temp_dir().join(format!("notvm-flash-commit-{}", std::process::id()));
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&path);
+        let key: &'static Sealer = Box::leak(Box::new(Sealer::new(&[6; 64])));
+        let mem = GuestRam::new(0x400_0000, SIZE);
+        let mut f = Flash::with_key(mem, Some(file.unwrap()), Some(key), Box::new(|_| {})).unwrap();
+        let kept = || std::fs::read(&path).unwrap();
+        for at in [0, 4] {
+            cmd(&mut f, at, 0x40);
+            f.write(at, 4, 1);
+        }
+        assert!(kept().is_empty(), "not after each command");
+        cmd(&mut f, 0, 0xff);
+        let first = kept();
+        assert!(!first.is_empty());
+        cmd(&mut f, 8, 0x40);
+        f.write(8, 4, 1);
+        assert_eq!(kept(), first);
+        f.power_down();
+        assert_ne!(kept(), first);
         std::fs::remove_file(path).unwrap();
     }
 
