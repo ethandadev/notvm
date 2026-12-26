@@ -240,6 +240,8 @@ struct NewMachineView: View {
     private func create() {
         guard blocker == nil, !submitted else { return }
         submitted = true
+        // As Rename does: spaces typed round a name are not part of it.
+        let name = name.trimmingCharacters(in: .whitespaces)
         if let fetched {
             library.downloads.download(fetched, into: library, name: name, gigabytes: gigabytes)
             // Where its progress shows, and where it can be stopped.
