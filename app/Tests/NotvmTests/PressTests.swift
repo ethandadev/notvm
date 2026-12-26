@@ -128,8 +128,11 @@ struct PressTests {
         func kept() -> Bool { keep.library.snapshots[machine.id]?.contains("mine") == true }
         func idle() -> Bool { keep.library.activity[machine.id] == nil }
 
+        // A click before the list is read starts nothing to be seen, and a second one would find the name field empty.
+        try await until("the list of snapshots") { keep.library.snapshots[machine.id] != nil }
         try await type("mine", into: window, prompted: "Optional name")
-        try await window.press("Take Snapshot") { kept() && idle() }
+        try await window.press("Take Snapshot") { !idle() || kept() }
+        try await until("the snapshot to be taken") { kept() && idle() }
 
         try keep.file("s.img", "second", in: keep.disks)
         try await window.press("Restore mine") { window.attachedSheet != nil }

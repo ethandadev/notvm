@@ -129,7 +129,8 @@ extension NSWindow {
     }
 
     /// Click the middle of what `find` finds, once it is there, and wait for `done`. A click into a window that is
-    /// still coming in is lost, as a person's would be, and is then made again.
+    /// still coming in is lost, as a person's would be, and is then made again. So `done` must be the first thing the
+    /// click is seen to do, not the end of the work it starts.
     @MainActor
     func click(_ what: String, _ find: () -> Element?, until done: () -> Bool) async throws {
         try await until("\(what) to be there") { (find()?.frame.width ?? 0) > 0 }
