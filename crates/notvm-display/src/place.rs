@@ -1,5 +1,8 @@
 //! Where a machine's window was, on each monitor it has been on, kept beside its disk as `<disk>.window`.
 //!
+//! A size is kept with the guest screen the machine was started with (`--screen`), and holds only for that: after
+//! another is chosen, the window opens at it.
+//!
 //! All sizes are in points, which mean the same on screens of any density, and a place is counted from its monitor's
 //! own corner, so that monitors can be arranged anew. The sandboxed process does not write the file: it hands each
 //! line to whoever [`keep_in`] was given.
@@ -18,6 +21,8 @@ const MOST: usize = 8;
 const MOST_BYTES: u64 = 4096;
 /// The line that says the keys that release the mouse have been told.
 const TOLD: &str = "told";
+/// Before the guest screen that the place on the line above was kept under.
+const SCREEN: &str = "screen ";
 
 /// A monitor as it is now: its name and size, and where its corner is among the others.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +32,8 @@ pub struct Monitor {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    /// The pixels to a point.
+    pub scale: f64,
 }
 
 impl Monitor {
@@ -45,6 +52,7 @@ pub struct Place {
     pub height: f64,
     pub zoom: Zoom,
     monitor: String,
+    screen: Option<(u32, u32)>,
 }
 
 impl Place {
@@ -57,11 +65,17 @@ impl Place {
             height: size.1.round(),
             zoom,
             monitor: monitor.key(),
+            screen: None,
         }
     }
 
+    /// The line that says the guest screen the machine was started with, to be taken after the place's own.
+    pub fn screen_line((width, height): (u32, u32)) -> String {
+        format!("{SCREEN}{width}x{height}")
+    }
+
     pub fn line(&self) -> String {
-        let Place { x, y, width, height, zoom, monitor } = self;
+        let Place { x, y, width, height, zoom, monitor, .. } = self;
         format!("{x} {y} {width} {height} {} {monitor}", zoom.number())
     }
 
@@ -72,8 +86,15 @@ impl Place {
         let zoom = Zoom::from_number(parts.next()?.parse().ok()?)?;
         let monitor = parts.next()?;
         let named = !monitor.is_empty() && monitor.len() <= 100 && !monitor.chars().any(char::is_control);
-        (width >= 1.0 && height >= 1.0 && named).then(|| Place { x, y, width, height, zoom, monitor: monitor.into() })
+        let place = || Place { x, y, width, height, zoom, monitor: monitor.into(), screen: None };
+        (width >= 1.0 && height >= 1.0 && named).then(place)
     }
+}
+
+/// The screen a [`Place::screen_line`] says.
+fn parse_screen(line: &str) -> Option<(u32, u32)> {
+    let (width, height) = line.strip_prefix(SCREEN)?.split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
 }
 
 /// What the file holds, the monitor last used first.
@@ -86,19 +107,35 @@ pub struct Kept {
 impl Kept {
     /// What can be made of `text`; a line that says nothing is left out.
     pub fn parse(text: &str) -> Kept {
-        let places = text.lines().filter_map(Place::parse).take(MOST).collect();
+        let mut places: Vec<Place> = Vec::new();
+        for line in text.lines() {
+            if let Some(screen) = parse_screen(line) {
+                if let Some(place) = places.last_mut() {
+                    place.screen = Some(screen);
+                }
+            } else if let Some(place) = Place::parse(line) {
+                places.push(place);
+            }
+        }
+        places.truncate(MOST);
         Kept { told: text.lines().any(|l| l == TOLD), places }
     }
 
     pub fn text(&self) -> String {
         let told = self.told.then(|| TOLD.to_string());
-        told.into_iter().chain(self.places.iter().map(Place::line)).map(|l| l + "\n").collect()
+        let places = self.places.iter().flat_map(|p| [Some(p.line()), p.screen.map(Place::screen_line)]);
+        told.into_iter().chain(places.flatten()).map(|l| l + "\n").collect()
     }
 
     /// Take in one line, as the window's process sends it. False if it says nothing.
     pub fn take(&mut self, line: &str) -> bool {
         if line == TOLD {
             self.told = true;
+            return true;
+        }
+        if let Some(screen) = parse_screen(line) {
+            let Some(last) = self.places.first_mut() else { return false };
+            last.screen = Some(screen);
             return true;
         }
         let Some(place) = Place::parse(line) else { return false };
@@ -109,11 +146,17 @@ impl Kept {
     }
 
     /// Where to open, given the monitors there are: on the one last used that is still there, and wholly on it.
-    /// `bar` is the height of the window's title bar. `None` if none of them has been used.
-    pub fn open<'a>(&self, monitors: &'a [Monitor], bar: f64) -> Option<(&'a Monitor, Place)> {
+    /// `bar` is the height of the window's title bar, and `screen` the guest screen the machine is started with: a size
+    /// kept under another gives way to that one. `None` if none of the monitors has been used.
+    pub fn open<'a>(&self, monitors: &'a [Monitor], bar: f64, screen: (u32, u32)) -> Option<(&'a Monitor, Place)> {
         self.places.iter().find_map(|place| {
             let monitor = monitors.iter().find(|m| m.key() == place.monitor)?;
-            Some((monitor, within(place.clone(), monitor, bar)))
+            let mut place = place.clone();
+            if place.screen != Some(screen) {
+                place.width = f64::from(screen.0) / monitor.scale;
+                place.height = f64::from(screen.1) / monitor.scale;
+            }
+            Some((monitor, within(place, monitor, bar)))
         })
     }
 }
@@ -181,8 +224,10 @@ pub(crate) fn keeper() -> Option<Keeper> {
 mod tests {
     use super::*;
 
+    const SIZE: (u32, u32) = (1920, 1200);
+
     fn monitor(name: &str, x: f64, y: f64, width: f64, height: f64) -> Monitor {
-        Monitor { name: name.into(), x, y, width, height }
+        Monitor { name: name.into(), x, y, width, height, scale: 2.0 }
     }
 
     /// A laptop's screen with a larger one to its left, whose corner is therefore negative.
@@ -193,6 +238,7 @@ mod tests {
     fn kept(monitor: &Monitor, corner: (f64, f64), size: (f64, f64)) -> Kept {
         let mut kept = Kept::default();
         assert!(kept.take(&Place::of(monitor, corner, size, Zoom::Fit).line()));
+        assert!(kept.take(&Place::screen_line(SIZE)));
         kept
     }
 
@@ -200,12 +246,29 @@ mod tests {
     fn a_window_left_of_the_main_screen_goes_back_there() {
         let desk = desk();
         let kept = kept(&desk[1], (-2000.0, 100.0), (1280.0, 800.0));
-        let (on, place) = kept.open(&desk, 28.0).unwrap();
+        let (on, place) = kept.open(&desk, 28.0, SIZE).unwrap();
         assert_eq!((on.x + place.x, on.y + place.y, place.width, place.height), (-2000.0, 100.0, 1280.0, 800.0));
         // And still there once the monitors have been arranged anew.
         let moved = [desk[0].clone(), monitor("left", 1512.0, 0.0, 2560.0, 1440.0)];
-        let (on, place) = kept.open(&moved, 28.0).unwrap();
+        let (on, place) = kept.open(&moved, 28.0, SIZE).unwrap();
         assert_eq!((on.x + place.x, on.y + place.y), (2072.0, 300.0));
+    }
+
+    #[test]
+    fn another_screen_is_opened_at_its_own_size() {
+        let desk = desk();
+        let kept = kept(&desk[0], (10.0, 40.0), (600.0, 400.0));
+        let at = |kept: &Kept, screen| {
+            let (_, p) = kept.open(&desk, 28.0, screen).unwrap();
+            (p.x, p.y, p.width, p.height)
+        };
+        assert_eq!(at(&kept, SIZE), (10.0, 40.0, 600.0, 400.0));
+        assert_eq!(at(&kept, (1280, 800)), (10.0, 40.0, 640.0, 400.0));
+        // Still wholly on its monitor when the new size is the larger.
+        assert_eq!(at(&kept, (2560, 1600)), (10.0, 40.0, 1280.0, 800.0));
+        // A file that does not say what it was kept under.
+        let old = Kept::parse("10 40 600 400 0 built in (1512x982)\n");
+        assert_eq!(at(&old, (1280, 800)), (10.0, 40.0, 640.0, 400.0));
     }
 
     #[test]
@@ -213,17 +276,18 @@ mod tests {
         let desk = desk();
         let mut kept = kept(&desk[0], (10.0, 40.0), (800.0, 600.0));
         kept.take(&Place::of(&desk[1], (-2000.0, 100.0), (1920.0, 1200.0), Zoom::Double).line());
-        assert_eq!(kept.open(&desk, 28.0).unwrap().0.name, "left");
-        let (on, place) = kept.open(&desk[..1], 28.0).unwrap();
+        kept.take(&Place::screen_line(SIZE));
+        assert_eq!(kept.open(&desk, 28.0, SIZE).unwrap().0.name, "left");
+        let (on, place) = kept.open(&desk[..1], 28.0, SIZE).unwrap();
         assert_eq!((on.name.as_str(), place.x, place.width), ("built in", 10.0, 800.0));
-        assert_eq!(kept.open(&[monitor("projector", 0.0, 0.0, 1920.0, 1080.0)], 28.0), None);
+        assert_eq!(kept.open(&[monitor("projector", 0.0, 0.0, 1920.0, 1080.0)], 28.0, SIZE), None);
     }
 
     #[test]
     fn a_window_is_never_off_its_monitor() {
         let desk = desk();
         for (corner, size) in [((1400.0, 900.0), (800.0, 600.0)), ((-500.0, -500.0), (4000.0, 3000.0))] {
-            let (on, p) = kept(&desk[0], corner, size).open(&desk, 28.0).unwrap();
+            let (on, p) = kept(&desk[0], corner, size).open(&desk, 28.0, SIZE).unwrap();
             assert!(p.x >= 0.0 && p.y >= 0.0, "{p:?}");
             assert!(p.x + p.width <= on.width && p.y + p.height + 28.0 <= on.height, "{p:?}");
         }
@@ -233,7 +297,7 @@ mod tests {
     fn a_window_does_not_open_too_small_to_use() {
         let desk = desk();
         for (corner, size) in [((0.0, 0.0), (1.0, 1.0)), ((1500.0, 970.0), (5.0, 5.0))] {
-            let (on, p) = kept(&desk[0], corner, size).open(&desk, 28.0).unwrap();
+            let (on, p) = kept(&desk[0], corner, size).open(&desk, 28.0, SIZE).unwrap();
             assert_eq!((p.width, p.height), LEAST);
             assert!(p.x + p.width <= on.width && p.y + p.height + 28.0 <= on.height, "{p:?}");
         }
@@ -246,6 +310,7 @@ mod tests {
             let m = monitor(&format!("m{n}"), 0.0, 0.0, 1000.0, 800.0);
             kept.take(&Place::of(&m, (0.0, 0.0), (500.0, 400.0), Zoom::Fit).line());
             kept.take(&Place::of(&m, (1.0, 1.0), (500.0, 400.0), Zoom::Actual).line());
+            kept.take(&Place::screen_line(SIZE));
         }
         kept.take(TOLD);
         assert_eq!((kept.places.len(), kept.places[0].x), (MOST, 1.0));

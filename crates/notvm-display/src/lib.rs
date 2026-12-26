@@ -224,9 +224,11 @@ impl<I: Input> App<I> {
         let size = window.inner_size().to_logical::<f64>(scale);
         let place = Place::of(&measured(&monitor), (corner.x, corner.y), (size.width, size.height), self.zoom);
         let line = place.line();
-        self.kept.take(&line);
-        if let Some(keeper) = &self.keeper {
-            (keeper.tell)(&line);
+        for line in [line, Place::screen_line((self.fb.width, self.fb.height))] {
+            self.kept.take(&line);
+            if let Some(keeper) = &self.keeper {
+                (keeper.tell)(&line);
+            }
         }
     }
 
@@ -429,7 +431,7 @@ impl<I: Input> ApplicationHandler for App<I> {
         let monitors: Vec<Monitor> = event_loop.available_monitors().map(|m| measured(&m)).collect();
         let scale = window.scale_factor();
         let bar = f64::from(window.outer_size().height.saturating_sub(window.inner_size().height)) / scale;
-        if let Some((monitor, place)) = self.kept.open(&monitors, bar) {
+        if let Some((monitor, place)) = self.kept.open(&monitors, bar, (self.fb.width, self.fb.height)) {
             // The size first, since a new size can move the corner.
             let _ = window.request_inner_size(LogicalSize::new(place.width, place.height));
             window.set_outer_position(LogicalPosition::new(monitor.x + place.x, monitor.y + place.y));
@@ -629,6 +631,7 @@ fn measured(monitor: &winit::monitor::MonitorHandle) -> Monitor {
         y: corner.y,
         width: size.width,
         height: size.height,
+        scale,
     }
 }
 
