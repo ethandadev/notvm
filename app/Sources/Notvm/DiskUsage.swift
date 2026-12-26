@@ -137,7 +137,7 @@ struct StorageSurvey: Sendable, Equatable {
     }
 
     /// What is kept beside a disk, and goes where it goes.
-    static let beside = [".nvram", ".tpm", ".identity", ".setup", ".suspend", ".snapshots"] + Library.macFiles
+    static let beside = [".nvram", ".tpm", ".identity", ".setup", ".suspend", ".snapshots", ".fingerprint"] + Library.macFiles
     static let diskEndings = ["img", "raw", "ndisk", "nenc"]
     /// A file written or put there this recently may still be being made, by a program that holds no lock on it.
     static let settled: TimeInterval = 600
