@@ -168,7 +168,8 @@ pub struct Context {
     pub fs_base: u64,
     pub gs_base: u64,
     /// Not zero when the code left before one of its instructions, whose number in the block plus one
-    /// this is: a CALL, JMP or RET that found its target not canonical, or a DIV that would raise #DE. Nothing of that instruction is done:
+    /// this is: a CALL, JMP or RET that found its target not canonical, a DIV that would raise #DE or has a
+    /// 128-bit dividend, or an operand that is not aligned as it must be. Nothing of that instruction is done:
     /// registers, memory, the stack and the flags are as before it and `rip` names it, so that the
     /// interpreter does it and raises the fault. It must not be entered in translated code again.
     pub refused: u64,

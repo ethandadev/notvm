@@ -104,8 +104,7 @@ pub struct Code {
     pub links: Vec<Link>,
 }
 
-/// The code and sites of one vector load and store, for tests of the lookup until an SSE instruction that
-/// touches memory is translated.
+/// The code and sites of one vector load and store and nothing else, for tests of the lookup.
 #[doc(hidden)]
 pub fn probe_vector(bytes: u8, order: Order, through: Through) -> Option<(Vec<u32>, Vec<Site>)> {
     emit::vector_probe(bytes, order, through).ok()
