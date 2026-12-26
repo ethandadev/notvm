@@ -181,7 +181,7 @@ struct LargePreview: View {
             }
         }
         .aspectRatio(CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
-        .clipShape(.rect(cornerRadius: 10))
+        .clipShape(.rect(cornerRadius: Corner.panel))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(picture == nil ? "No picture of \(machine.name)" : "Screen of \(machine.name)")
