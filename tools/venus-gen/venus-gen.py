@@ -387,9 +387,11 @@ class Generator:
         if match:
             return f"{prefix}code_size / 4"
         if expression == "(rasterizationSamples + 31) / 32":
-            return f"({prefix}rasterization_samples as u64 + 31) / 32"
+            # The field is the guest's i32: its bits, so that -1 cannot overflow.
+            return f"u64::from({prefix}rasterization_samples as u32).div_ceil(32)"
         if expression == "(samples + 31) / 32":
-            return f"({prefix}samples as u64 + 31) / 32"
+            # The field is the guest's i32: its bits, so that -1 cannot overflow.
+            return f"u64::from({prefix}samples as u32).div_ceil(32)"
         raise ValueError(f"a length we cannot read: {expression} of {var.name}")
 
     def required(self, var):

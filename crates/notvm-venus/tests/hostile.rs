@@ -7,11 +7,14 @@ mod common;
 
 use std::sync::Arc;
 
+use notvm_venus::codec::Writer;
 use notvm_venus::command::Range;
 use notvm_venus::driver::{BufferInfo, Recorder};
 use notvm_venus::encode::Stream;
+use notvm_venus::generated::Command;
 use notvm_venus::handles::Kind;
 use notvm_venus::memory::{Plain, Resources, SharedMemory};
+use notvm_venus::wire::Reader;
 use notvm_venus::{Context, Error};
 
 struct One(Arc<Plain>);
@@ -177,4 +180,25 @@ fn the_bench_cut_spoilt_and_joined() {
         runs += 1;
     }
     println!("{runs} streams in {:?}", start.elapsed());
+}
+
+#[test]
+fn a_sample_count_of_minus_one_is_no_panic() {
+    // The sample mask's length is computed from this field of the guest's.
+    let mut spoilt = 0;
+    for step in &mut common::bench(&common::guest_names(), 1) {
+        if let Command::CreateGraphicsPipelines(c) = &mut step.command {
+            for info in &mut c.create_infos {
+                if let Some(state) = &mut info.multisample_state {
+                    state.rasterization_samples = -1;
+                    spoilt += 1;
+                }
+            }
+            let mut w = Writer::default();
+            step.command.write(&mut w);
+            // Read or refused, not a panic.
+            let _ = Command::read(step.command.number(), &mut Reader::new(&w.bytes));
+        }
+    }
+    assert!(spoilt > 0);
 }
