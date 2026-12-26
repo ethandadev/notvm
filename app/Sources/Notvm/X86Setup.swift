@@ -130,6 +130,9 @@ final class X86Setup {
         if text != log { log = text }
     }
 
+    /// For pictures of the app: where it is and what was printed, with nothing run.
+    func pose(_ phase: Phase, log: String = "") { (self.phase, self.log) = (phase, log) }
+
     /// Only what changes nothing can be stopped.
     func stop() {
         if case .running(let action) = phase, !action.changes { process?.terminate() }

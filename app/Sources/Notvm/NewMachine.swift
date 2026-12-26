@@ -162,6 +162,9 @@ struct NewMachineView: View {
             if let url = FirstImage.shared.take(), fetched == nil { installer = url }
             takeOpenedImage()
             refreshName()
+            if case .encrypting(let typed, let again) = library.asked {
+                (encrypted, password, passwordAgain) = (true, typed, again)
+            }
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {

@@ -33,6 +33,10 @@ struct AppSnapshots {
         case settings(SettingsView.Pane)
         /// The Storage window.
         case storage(width: CGFloat = 620, height: CGFloat = 640)
+        /// The window that sends a machine to another Mac and takes one.
+        case transfer(@MainActor (World, TransferWindow) -> Void)
+        /// The window that sets a machine up for x86-64 programs.
+        case x86(String, width: CGFloat = 620, height: CGFloat = 640, @MainActor (X86Setup) -> Void)
         /// A menu's items, drawn: the system's own menus cannot be put in a window.
         case menu(MenuSource)
         /// An alert the app puts up on its own, as quitting does.
@@ -125,6 +129,13 @@ struct AppSnapshots {
                 if index != 1 { pose.snapshotPictures[snapshot] = picture }
             }
             self.pose(name, pose)
+        }
+
+        /// As the app keeps of a machine that went to another Mac.
+        func sent(_ name: String, to mac: String, started: Bool = false) {
+            var marks = TransferMarks()
+            marks.sent[self[name].id.uuidString] = .init(to: mac, at: .now, started: started)
+            try? JSONEncoder().encode(marks).write(to: library.folder.appendingPathComponent("transfers.json"))
         }
 
         func pose(_ name: String, _ pose: Library.Pose) { library.pose(self[name].id, pose) }
@@ -454,6 +465,101 @@ struct AppSnapshots {
             try? JSONEncoder().encode(DriveRecord(run: .max, attached: paths, writable: [paths[1]]))
                 .write(to: world.library.driveFile(of: machine.id))
         }
+        shots += [
+            Shot(name: "a0-transfer-send", scene: .transfer { _, window in window.pose(.send) }),
+            Shot(name: "a0-transfer-send-filled", scene: .transfer { world, window in
+                window.pose(.send, macs: [Samples.longMac], machine: world[Samples.longName].id, typed: "123 456")
+            }),
+            Shot(name: "a0-transfer-sending", scene: .transfer { world, window in
+                window.pose(.send, macs: [Samples.longMac], machine: world[Samples.longName].id, status: "Sending…",
+                            progress: 0.4)
+            }),
+            Shot(name: "a0-transfer-sent", scene: .transfer { world, window in
+                window.pose(.send, macs: [Samples.longMac], machine: world["Ubuntu 24.04"].id, status: """
+                    “\(Samples.longMac)” has it. The one here stays until it has been started there; this window hears \
+                    of it while both stay open.
+                    """)
+            }),
+            Shot(name: "a0-transfer-question", scene: .transfer { world, window in
+                window.pose(.send, macs: ["Mac mini"], machine: world["Ubuntu 24.04"].id, asking: .init(
+                    title: "Send it without all of it?", yes: "Send It",
+                    why: "The shared folder is not included.\n\nThe installer is not included."))
+            }),
+            Shot(name: "a1-transfer-receive", scene: .transfer { _, window in window.pose(.receive, code: "482913") }),
+            Shot(name: "a1-transfer-receiving", scene: .transfer { _, window in
+                window.pose(.receive, code: "482913", status: "Receiving…", progress: 0.7)
+            }),
+            Shot(name: "a1-transfer-arrived", scene: .transfer { world, window in
+                let half = world.library.disks.appendingPathComponent(".incoming-51EE07AA")
+                try? FileManager.default.createDirectory(at: half, withIntermediateDirectories: true)
+                window.pose(.receive, code: "482913", status: """
+                    It has arrived. Start it: the other Mac is told once it has run for half a minute.
+                    """, arrived: world[Samples.longName].id)
+            }),
+            Shot(name: "a2-sent-note", scene: .main(width: 780, height: 600)) { world in
+                world.show(Samples.longName)
+                world.sent(Samples.longName, to: Samples.longMac)
+            },
+            Shot(name: "a2-sent-note-started") { world in
+                world.show("Ubuntu 24.04")
+                world.sent("Ubuntu 24.04", to: "Mac mini", started: true)
+            },
+            Shot(name: "a2-sent-start", scene: .alert {
+                Library.sentStartQuestion(Library.sentStartWords(Samples.longName, to: Samples.longMac))
+            }),
+            Shot(name: "a3-x86", scene: .x86("Ubuntu 24.04") { $0.user = "sam" }) { world in
+                world.pose("Ubuntu 24.04", Samples.running(.linux))
+            },
+            Shot(name: "a3-x86-small", scene: .x86(Samples.longName, width: 460, height: 360) { _ in }),
+            Shot(name: "a3-x86-fex", scene: .x86("Ubuntu 24.04", width: 460, height: 900) { setup in
+                (setup.user, setup.engine) = ("sam", .fex)
+                setup.key = "/Users/sample/.ssh/id_ed25519_the_key_of_the_build_machines_in_the_attic"
+                setup.pose(.running(.apply), log: Samples.x86Log)
+            }) { world in
+                var machine = world["Ubuntu 24.04"]
+                machine.reach = .hostOnly
+                world.library.update(machine)
+                world.pose("Ubuntu 24.04", Samples.running(.linux))
+            },
+            Shot(name: "a3-x86-planned", scene: .x86("Ubuntu 24.04") { setup in
+                setup.user = "sam"
+                setup.pose(.succeeded(.plan), log: Samples.x86Log)
+            }) { world in world.pose("Ubuntu 24.04", Samples.running(.linux)) },
+            Shot(name: "a3-x86-failed", scene: .x86("Ubuntu 24.04", width: 460) { setup in
+                setup.user = "sam"
+                setup.pose(.failed(.apply, "sudo asks for a password in this machine"))
+            }) { world in world.pose("Ubuntu 24.04", Samples.running(.linux)) },
+            Shot(name: "a4-encrypt") { world in
+                world.library.page = .overview
+                world.library.asked = .encrypting("", again: "")
+                world.library.creating = true
+            },
+            Shot(name: "a4-encrypt-small", scene: .main(width: 780, height: 600)) { world in
+                world.library.page = .overview
+                world.library.asked = .encrypting("a long password", again: "another")
+                world.library.creating = true
+            },
+            Shot(name: "a5-unlock", scene: .alert { DiskAlerts.unlockQuestion(Samples.longName).alert }),
+            Shot(name: "a5-change-password", scene: .alert { DiskAlerts.changeQuestion("Ubuntu 24.04", problem: nil).alert }),
+            Shot(name: "a5-change-password-wrong", scene: .alert {
+                DiskAlerts.changeQuestion(Samples.longName, problem: DiskPassword.refusal("short", again: "")).alert
+            }),
+            Shot(name: "a6-account") { world in
+                world.library.page = .installers
+                world.library.asked = .account(name: "", user: "", password: "", again: "")
+            },
+            Shot(name: "a6-account-small", scene: .main(width: 780, height: 600)) { world in
+                world.library.page = .installers
+                world.library.asked = .account(name: "Alexandria Featherstonehaugh-Cholmondeley", user: "root",
+                                               password: "one", again: "two")
+            },
+            Shot(name: "a7-controller-small", scene: .main(width: 780, height: 1000)) { world in
+                var machine = world["Windows 11"]
+                machine.gamePad = .xinput
+                world.library.update(machine)
+                world.show("Windows 11", tab: .input)
+            },
+        ]
         let suspending: @MainActor (World) -> Void = { world in
             var pose = Samples.running(.linux, paused: true)
             pose.suspending = true
@@ -598,6 +704,17 @@ struct AppSnapshots {
         case .storage(let width, let height):
             let view = StoragePage(now: { .now.addingTimeInterval(3600) }).environment(world.library).defaultAppStorage(world.store)
             return try await capture(view, size: CGSize(width: width, height: height), scheme: scheme, title: "Storage")
+        case .transfer(let pose):
+            let window = TransferWindow()
+            pose(world, window)
+            let view = TransferView(window).environment(world.library)
+            return try await capture(view, size: nil, scheme: scheme, title: "Send to Another Mac")
+        case .x86(let name, let width, let height, let pose):
+            let setup = X86Setup()
+            pose(setup)
+            let view = X86SetupPage(machine: world[name], setup: setup).environment(world.library)
+            return try await capture(view, size: CGSize(width: width, height: height), scheme: scheme,
+                                     title: "x86-64 Programs: \(name)")
         case .wifiPassword(let network):
             let joining = world.wifi.networks.first { $0.name == network }
             let view = WiFiView(joining: joining, compact: true).environment(world.wifi).frame(width: 360)
@@ -896,6 +1013,17 @@ enum Samples {
     }
 
     static let snapshots = ["fresh-install", "before-postgres-17", "2026-12-12_18.40.03", "before-restore"]
+
+    /// The longest names there are among these machines, and of a Mac one is sent to.
+    static let longName = "Trying alpine-standard-3.21.2-aarch64"
+    static let longMac = "Alexandria Featherstonehaugh’s MacBook Pro (16-inch)"
+
+    static let x86Log = """
+        x86-setup: Ubuntu 24.04.1 LTS on aarch64, kernel 6.8.0-49-generic
+        x86-setup: would add the package archive ppa:fex-emu/fex and its signing key to this machine
+        x86-setup: would install fex-emu-armv8.4 fex-emu-binfmt32 fex-emu-binfmt64
+        x86-setup: would fetch an x86-64 file system into /home/sam/.fex-emu/RootFS
+        """
 
     static let networks: [(name: String, signal: Int, secured: Bool)] = [
         ("Harbour", -48, true), ("Lighthouse 5G", -57, true), ("Café Pier Guest", -66, false),

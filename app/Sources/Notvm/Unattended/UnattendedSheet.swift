@@ -54,6 +54,10 @@ struct UnattendedSheet: View {
         .formStyle(.grouped)
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
+        .onAppear {
+            guard case .account(let name, let user, let password, let again) = library.asked else { return }
+            (fullName, typedUser, self.password, self.again) = (name, user, password, again)
+        }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") { dismiss() }
