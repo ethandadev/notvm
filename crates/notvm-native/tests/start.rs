@@ -7,9 +7,12 @@
 //!
 //! ```text
 //! scripts/fetch-x86-linux.sh ~/notvm-lab/x86-linux
-//! cargo test --release -p notvm-native --test start -- --ignored --nocapture
-//! NOTVM_X86_ENGINES=blocks,native cargo test --release -p notvm-native --test start -- --ignored --nocapture
+//! cargo test --release -p notvm-native --test start -- --ignored --nocapture two_engines
+//! NOTVM_X86_ENGINES=blocks,native cargo test --release -p notvm-native --test start -- --ignored --nocapture two_engines
+//! cargo test --release -p notvm-native --test start -- --ignored --nocapture how_long
 //! ```
+//!
+//! The last runs each engine alone and says how long it takes to the login.
 //!
 //! The first engine of `NOTVM_X86_ENGINES` is the reference (`stepper,blocks`); each is `stepper`,
 //! `blocks` or `native`. As in `notvm-pc/tests/linux.rs`: `NOTVM_X86_LINUX` (the directory),
@@ -24,9 +27,10 @@
 
 use std::fmt::Debug;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use notvm_native::Native;
+use notvm_native::{Counts, Native};
 use notvm_pc::linux::load_with_seed;
 use notvm_pc::{Machine, PcMemory, Stopped};
 use notvm_x86::state::CS;
@@ -478,9 +482,8 @@ fn number(name: &str, or: u64) -> u64 {
     setting(name, &or.to_string()).parse().unwrap_or_else(|_| panic!("{name}: a number"))
 }
 
-#[test]
-#[ignore = "needs a kernel: scripts/fetch-x86-linux.sh"]
-fn two_engines_start_linux_the_same() {
+/// The kernel and the initramfs.
+fn files() -> (Vec<u8>, Vec<u8>) {
     let directory = std::env::var_os("NOTVM_X86_LINUX").map_or_else(
         || PathBuf::from(std::env::var_os("HOME").expect("HOME")).join("notvm-lab/x86-linux"),
         PathBuf::from,
@@ -490,25 +493,78 @@ fn two_engines_start_linux_the_same() {
             panic!("{}: {e}; scripts/fetch-x86-linux.sh fetches it", directory.join(name).display())
         })
     };
-    let (kernel, initramfs) = (read("vmlinuz"), read("initramfs"));
-    let names = setting("NOTVM_X86_ENGINES", "stepper,blocks");
-    let (first, second) = names.split_once(',').expect("NOTVM_X86_ENGINES: two names with a comma between");
+    (read("vmlinuz"), read("initramfs"))
+}
+
+/// A machine with `engine` and the kernel, the same each time.
+fn linux((kernel, initramfs): &(Vec<u8>, Vec<u8>), engine: Boxed) -> Machine {
     let ram = number("NOTVM_X86_RAM", 256) as usize * MIB;
     let command_line = setting("NOTVM_X86_CMDLINE", "console=ttyS0 earlycon=uart8250,io,0x3f8 nokaslr");
-    let boot = || {
-        Pair::new([first, second].map(|name| {
-            let mut machine = Machine::new(ram, engine(name), 1_798_000_000);
-            load_with_seed(&mut machine, &kernel, &initramfs, &command_line, &[0x42; 32]).unwrap();
-            machine
-        }))
-    };
+    let mut machine = Machine::new(ram, engine, 1_798_000_000);
+    load_with_seed(&mut machine, kernel, initramfs, &command_line, &[0x42; 32]).unwrap();
+    machine
+}
+
+/// A `Native` whose counts can be read after the machine has taken it.
+struct Counted(Native, Arc<Mutex<Counts>>);
+
+impl Engine<PcMemory> for Counted {
+    fn run(
+        &mut self,
+        cpu: &mut Cpu,
+        mem: &mut Mmu<PcMemory>,
+        ports: &mut dyn Ports,
+        signals: &Signals,
+        budget: u64,
+    ) -> Exit {
+        let exit = self.0.run(cpu, mem, ports, signals, budget);
+        *self.1.lock().unwrap() = self.0.counts();
+        exit
+    }
+}
+
+/// How long each engine of `NOTVM_X86_ENGINES` takes alone from power on to the login, and what `Native`
+/// counted.
+#[test]
+#[ignore = "needs a kernel: scripts/fetch-x86-linux.sh"]
+fn how_long_the_login_takes() {
+    let files = files();
+    let counts = Arc::new(Mutex::new(Counts::default()));
+    for name in setting("NOTVM_X86_ENGINES", "stepper,blocks,native").split(',') {
+        let engine = match name {
+            "native" => Box::new(Counted(Native::new(), counts.clone())),
+            other => engine(other),
+        };
+        let mut machine = linux(&files, engine);
+        let limit = Duration::from_secs(number("NOTVM_X86_SECONDS", 3600));
+        let (started, mut console) = (Instant::now(), Vec::new());
+        while !String::from_utf8_lossy(&console).contains("login:") {
+            let stopped = machine.run(machine.time() + 1_000_000);
+            console.extend(machine.printed());
+            assert_eq!(stopped, Stopped::Time, "{name}: {}", String::from_utf8_lossy(&console));
+            assert!(started.elapsed() < limit, "{name}: time is up at {} of guest time", machine.time());
+        }
+        let real = started.elapsed().as_secs_f64();
+        let ran = machine.time() - machine.slept();
+        println!("--- {name}: {real:.1} s to the login, {ran} instructions, {:.0} million/s", ran as f64 / real / 1e6);
+    }
+    println!("--- {:?}", counts.lock().unwrap());
+}
+
+#[test]
+#[ignore = "needs a kernel: scripts/fetch-x86-linux.sh"]
+fn two_engines_start_linux_the_same() {
+    let files = files();
+    let names = setting("NOTVM_X86_ENGINES", "stepper,blocks");
+    let (first, second) = names.split_once(',').expect("NOTVM_X86_ENGINES: two names with a comma between");
+    let boot = || Pair::new([first, second].map(|name| linux(&files, engine(name))));
     let settings = Settings {
         slice: number("NOTVM_X86_SLICE", 1_000_000).max(1),
         ram_every: number("NOTVM_X86_RAM_EVERY", 100_000_000),
         from: number("NOTVM_X86_FROM", 0),
         limit: Duration::from_secs(number("NOTVM_X86_SECONDS", 3600)),
     };
-    println!("--- {second} against {first}, {} MiB, slices of {}", ram / MIB, settings.slice);
+    println!("--- {second} against {first}, slices of {}", settings.slice);
     let started = Instant::now();
     let pair = Compare { boot: &boot, script: LOGIN, settings }.run();
     println!("--- {:.1} s of real time", started.elapsed().as_secs_f64());
