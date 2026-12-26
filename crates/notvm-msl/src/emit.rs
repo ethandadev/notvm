@@ -238,7 +238,12 @@ impl<'m, 'a> Writer<'m, 'a> {
                 let count = self.width(self.type_of(body, inst.arg(0)?)?)?;
                 format!("{}[min({}, {}u)]", a(self, 0)?, u(self, 1)?, count - 1)
             }
-            83 | 400 => a(self, 0)?,
+            83 => a(self, 0)?,
+            400 => {
+                let from = self.type_of(body, inst.arg(0)?)?;
+                let value = a(self, 0)?;
+                self.types.convert(self.m, ty, from, &value)?
+            }
             84 => format!("transpose({})", a(self, 0)?),
 
             // Arithmetic. Integers are computed unsigned, where nothing overflows.

@@ -1,5 +1,6 @@
 //! Twelve small compute shaders of our own, translated, compiled and run: the numbers must be
-//! right. Each `.spv` in `tests/shaders` is `glslang -V` of the `.comp` beside it.
+//! right. Each `.spv` in `tests/shaders` is `glslang -V` of the `.comp` beside it, but for
+//! `copies.spv`, which its comment says how to make. A thirteenth looks at such copies.
 
 mod common;
 
@@ -472,4 +473,38 @@ fn shifts_and_bit_fields() {
         u,
     ];
     assert_eq!(as_uints(&out[0]), expected);
+}
+
+#[test]
+fn whole_structures_between_blocks_of_two_layouts() {
+    let Some(device) = common::device() else { return };
+    let mut input = vec![0u8; 2 * 96];
+    let mut expected = vec![0u8; 2 * 64];
+    for i in 0..2 {
+        let n = (i as f32 + 1.0) * 100.0;
+        // std140: the array of floats and the columns are 16 bytes apart.
+        let (from, to) = (i * 96, (1 - i) * 64);
+        let id = uints(&[i as u32 + 7]);
+        put(&mut input, from, &id);
+        put(&mut expected, to, &id);
+        let vector = floats(&[n + 1.0, n + 2.0, n + 3.0]);
+        put(&mut input, from + 16, &vector);
+        put(&mut expected, to + 16, &vector);
+        for k in 0..2 {
+            let w = floats(&[n + 10.0 + k as f32]);
+            put(&mut input, from + 32 + k * 16, &w);
+            put(&mut expected, to + 28 + k * 4, &w);
+            let column = floats(&[n + 20.0 + k as f32, n + 30.0 + k as f32]);
+            put(&mut input, from + 64 + k * 16, &column);
+            put(&mut expected, to + 48 + k * 8, &column);
+        }
+    }
+    // The second copy is of the first item, with one float changed.
+    put(&mut expected, 64 + 32, &floats(&[-1.0]));
+    let out = run(
+        &device,
+        include_bytes!("shaders/copies.spv"),
+        &Run { data: vec![storage(0, vec![0; 128]), uniform(1, input)], ..Run::default() },
+    );
+    assert_eq!(as_floats(&out[0]), as_floats(&expected));
 }
