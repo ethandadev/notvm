@@ -521,6 +521,14 @@ struct AppSnapshots {
             Shot(name: "98-suspending-menu-bar", scene: .menu(.menuBar(open: "Ubuntu 24.04")), setUp: suspending),
             Shot(name: "99-network", scene: .main(height: 900)) { $0.show("Ubuntu 24.04", tab: .network) },
             Shot(name: "99-network-small", scene: .main(width: 780, height: 900)) { $0.show("Ubuntu 24.04", tab: .network) },
+            Shot(name: "99-network-private", scene: .main(width: 780, height: 900)) { world in
+                for name in ["Ubuntu 24.04", "Windows 11", "Debian (testing)"] {
+                    var machine = world[name]
+                    machine.reach = .machines
+                    world.library.update(machine)
+                }
+                world.show("Ubuntu 24.04", tab: .network)
+            },
             Shot(name: "99-input", scene: .main(height: 1000)) { $0.show("Ubuntu 24.04", tab: .input) },
             Shot(name: "99-input-small", scene: .main(width: 780, height: 1000)) { $0.show("Ubuntu 24.04", tab: .input) },
             Shot(name: "99-overview-large", scene: .main(width: 1700, height: 1050), setUp: mixed),
