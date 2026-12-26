@@ -47,6 +47,8 @@ private func stick(free gigabytes: Int64) -> DiskVolume {
     // Whatever this Mac's settings say, it fits or gives way to 64 GB.
     let expected = keep.library.newDiskGigabytes
     let kept = try #require(keep.library.keep(installer: try keep.file("x.iso")))
+    // Its room is counted as taken until it is made, so what the next two get would depend on how far it had come.
+    #expect(await keep.library.diskMade(kept))
     let trial = try #require(await keep.library.tryOut(try keep.file("y.iso")))
     let imported = try #require(await keep.library.importDisk(try keep.file("c.qcow2"), model: nil))
     for id in [kept, imported] {
