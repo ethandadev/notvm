@@ -142,7 +142,7 @@ struct PortsRow: View {
                 Button {
                     machine.advanced.forward = PortList.removing(row.pair, from: machine.advanced.forward)
                 } label: {
-                    Image(systemName: "minus.circle")
+                    Image(systemName: "minus.circle").frame(width: 20, height: 20).contentShape(.rect)
                 }
                 .buttonStyle(.borderless)
                 .disabled(frozen)
