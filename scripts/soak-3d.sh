@@ -115,6 +115,12 @@ screen_changes() {
     return 1
 }
 
+# Every step finds the desktop empty: a program that still runs would show nothing new when it is started again.
+close_windows() {
+    guest 30 'for how in TERM KILL; do pkill -$how -x "konsole|dolphin|kate|systemsettings"; sleep 2; done
+        pgrep -x plasmashell >/dev/null'
+}
+
 step_windows() {
     local app
     for app in konsole "dolphin /usr" "kate /etc/services" systemsettings; do
@@ -122,12 +128,12 @@ step_windows() {
         sleep 1
         # Move it to a side, the other side, the whole screen; type; go through the windows and the desktop's own effects.
         for key in meta+left meta+right meta+pageup meta+pagedown; do ctl key "$key" >/dev/null 2>&1; sleep 0.7; done
-        ctl type "soak" >/dev/null 2>&1
+        # Not into Kate: with a text that was changed it asks before it goes, and stays.
+        [ "${app%% *}" = kate ] || ctl type "soak" >/dev/null 2>&1
         for key in alt+tab meta+w esc; do ctl key "$key" >/dev/null 2>&1; sleep 1; done
         for i in 1 2 3 4 5 6 7 8; do ctl move $((200 * i)) $((100 * i)) >/dev/null 2>&1; done
     done
-    guest 20 'pkill -x konsole; pkill -x dolphin; pkill -x kate; pkill -x systemsettings; sleep 2; pgrep -x plasmashell >/dev/null' ||
-        { echo "the desktop is gone"; return 1; }
+    close_windows || { echo "the desktop is gone"; return 1; }
 }
 step_glmark2() {
     guest 150 'glmark2 -s 1024x768 -b build:duration=8 -b texture:duration=8 -b shading:duration=8 -b bump:duration=8 \
@@ -159,7 +165,7 @@ step_suspend() {
     cp "$LAB/lab.log" "$OUT/before-suspend.log"
     within 260 "$VM" start "--$MODE" >"$OUT/start.txt" 2>&1 || { echo "resume: $(tail -1 "$OUT/start.txt")"; return 1; }
     screen_changes guest 20 "setsid -f dolphin >/dev/null 2>&1 </dev/null" || { echo "the screen stood still after the resume"; return 1; }
-    guest 20 'pkill -x konsole; pkill -x dolphin; true'
+    close_windows
 }
 
 # ---- the run ---------------------------------------------------------------------------------------------------------
@@ -219,7 +225,9 @@ run() {
     mkdir -p "$OUT"
     echo 'time,seconds,round,life,step,took,notvm_mb,server_mb,guest_free_mb,result' >"$CSV"
     end=$(awk -v h="$hours" -v now="$(date +%s)" 'BEGIN { printf "%d", now + h * 3600 }')
-    trap 'say "stopped"; "$VM" stop; report "$CSV"; exit 1' INT TERM
+    # A signal may come in a step, whose own words go to a file.
+    exec 3>&1
+    trap 'exec >&3; say "stopped"; "$VM" stop; report "$CSV"; exit 1' INT TERM
     say "$hours h of $DESKTOP with $MODE; writes to $OUT"
     rm -f "$DISK.suspend"
     start || { "$VM" stop; exit 1; }
