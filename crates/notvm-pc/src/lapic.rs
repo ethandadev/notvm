@@ -90,6 +90,12 @@ pub struct Lapic {
     deadline: Option<u64>,
 }
 
+impl Default for Lapic {
+    fn default() -> Lapic {
+        Lapic::new(0)
+    }
+}
+
 impl Lapic {
     /// As after a reset, for the processor with this number.
     pub fn new(id: u8) -> Lapic {
