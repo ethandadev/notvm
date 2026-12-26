@@ -181,7 +181,10 @@ fn run(machine: &mut Machine, terminal: bool) -> io::Result<String> {
         // Wait out what the guest slept, or for a key when only that can wake it.
         let left = due.saturating_duration_since(Instant::now());
         let wait = match idle {
-            true if keyboard.open => None,
+            true if keyboard.open && keyboard.waiting.is_empty() => None,
+            // The port had no room for all of it: no key has to come for the rest to go. Not zero, so
+            // that a port that still refuses does not keep this loop busy.
+            true if keyboard.open => Some(Duration::from_millis(10)),
             true if keyboard.waiting.is_empty() => return Ok(ASLEEP.into()),
             true => Some(Duration::ZERO),
             false if left >= Duration::from_millis(1) => Some(left),
