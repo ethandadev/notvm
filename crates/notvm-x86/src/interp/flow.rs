@@ -54,7 +54,7 @@ impl Step<'_> {
         let second = first.wrapping_add(size.into()) & flags::mask(self.insn.adsize);
         let low = self.load(self.address(at.seg, first, size)?, size, Access::Read)?;
         let high = self.load(self.address(at.seg, second, size)?, size, Access::Read)?;
-        let signed = |v| flags::extend(v, size) as i64;
+        let signed = |v| flags::extend(v, size);
         let index = signed(self.get(0)?);
         if index < signed(low) || index > signed(high) {
             return Err(Fault::Br.into());
