@@ -29,6 +29,7 @@ use desktop::Desktop;
 use immersive::{Fit, Immersive};
 use input::{guest_position, on_picture, Action, Translator};
 use notvm_core::fb::Framebuffer;
+use objc2::{class, msg_send};
 use place::{Keeper, Kept, Monitor, Place};
 use screen::Screen;
 use std::path::PathBuf;
@@ -97,6 +98,8 @@ struct App<I> {
     ticked: Instant,
     /// A window of several has lost the keyboard, which another of them may be about to get.
     blurred: bool,
+    /// The keyboard has gone from one window to another with keys held, which may come up unseen.
+    handed: bool,
     /// Wakes the loop, for the fingers on the trackpad.
     wake: winit::event_loop::EventLoopProxy<()>,
     /// Where the windows' places are kept, and what was read from there.
@@ -464,6 +467,7 @@ impl<I: Input> App<I> {
             return;
         }
         if focused && std::mem::take(&mut self.blurred) {
+            self.handed = true;
             if self.immersive.is_some() {
                 self.input.set_immersive(number == 0);
             }
@@ -475,6 +479,18 @@ impl<I: Input> App<I> {
             }
         }
         self.update_capture();
+    }
+
+    /// Let go of a modifier that came up unseen after [`App::focused`] handed the keyboard on: each window of winit's
+    /// only says a modifier is released if the same window saw it pressed.
+    fn check_modifiers(&mut self) {
+        // In immersive mode the keys come by way of an event tap, ahead of which the Mac's flags are not known to be.
+        if !self.handed || self.immersive.as_ref().is_some_and(|i| self.current == 0 && i.has_keyboard()) {
+            return;
+        }
+        // SAFETY: a class method that only reads the keyboard's state.
+        let flags: usize = unsafe { msg_send![class!(NSEvent), modifierFlags] };
+        self.handed = self.input.release_modifiers(flags);
     }
 
     /// The keyboard has gone from the machine's windows altogether.
@@ -669,6 +685,7 @@ impl<I: Input> ApplicationHandler for App<I> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.left();
+        self.check_modifiers();
         if !self.dropped.is_empty() {
             let what = (self.on_drop)(std::mem::take(&mut self.dropped));
             self.hint(self.current, what);
@@ -818,6 +835,7 @@ pub fn run(
         looked: now,
         ticked: now,
         blurred: false,
+        handed: false,
         title: looks.title,
         fullscreen: looks.fullscreen && !looks.immersive,
         on_close: Box::new(on_close),

@@ -286,18 +286,7 @@ impl<I: Input> Translator<I> {
             return None;
         }
         if !down {
-            if !self.held.remove(&usage) {
-                return None;
-            }
-            if self.pending_command == Some(usage) {
-                self.flush_command(); // Command was tapped on its own
-            }
-            if self.withheld.remove(&usage) {
-                return None;
-            }
-            if self.sent.contains(&usage) {
-                self.send(usage, false);
-            }
+            self.up(usage);
             return None;
         }
         let fresh = self.held.insert(usage);
@@ -381,6 +370,30 @@ impl<I: Input> Translator<I> {
             self.send(usage, true);
         }
         None
+    }
+
+    /// A key came up.
+    fn up(&mut self, usage: u8) {
+        if !self.held.remove(&usage) {
+            return;
+        }
+        if self.pending_command == Some(usage) {
+            self.flush_command(); // Command was tapped on its own
+        }
+        if !self.withheld.remove(&usage) && self.sent.contains(&usage) {
+            self.send(usage, false);
+        }
+    }
+
+    /// Let go of the modifiers held here that the Mac no longer has down, by the flags of `+[NSEvent modifierFlags]`:
+    /// the release of one pressed in another window is not told to anyone. Says whether any is still held.
+    pub fn release_modifiers(&mut self, flags: usize) -> bool {
+        let gone: Vec<u8> =
+            self.held.iter().copied().filter(|&u| mac_flag(u).is_some_and(|flag| flags & flag == 0)).collect();
+        for usage in gone {
+            self.up(usage);
+        }
+        self.held.iter().any(|&u| mac_flag(u).is_some())
     }
 
     /// Type `text` in the guest as what a key made of its press, if that is characters and the guest's layout can type
@@ -683,6 +696,13 @@ const SHIFT: [u8; 2] = [0xe1, 0xe5];
 const ALTS: [u8; 2] = [0xe2, 0xe6];
 const COMMAND: [u8; 2] = [0xe3, 0xe7];
 
+/// The bit of `NSEventModifierFlags` that is set while a modifier key of the Mac's is down.
+fn mac_flag(usage: u8) -> Option<usize> {
+    [(SHIFT, 1 << 17), (CONTROL, 1 << 18), (ALTS, 1 << 19), (COMMAND, 1 << 20)]
+        .into_iter()
+        .find_map(|(keys, flag)| keys.contains(&usage).then_some(flag))
+}
+
 /// The key a shortcut takes this one to be, as the usage code of its letter on a US keyboard: on a Dvorak or AZERTY
 /// layout the letter is elsewhere. Where the layout has no Latin letters at all, the key's place counts.
 fn lettered(usage: u8, typed: Option<char>) -> u8 {
@@ -961,6 +981,27 @@ mod tests {
         assert_eq!(taken(&log), ["key 4 true", "key 4 false"]);
         t.key(KeyCode::CapsLock, None, false);
         assert_eq!(taken(&log), ["key 57 true", "key 57 false"]);
+    }
+
+    #[test]
+    fn a_modifier_released_unseen_is_let_go_of() {
+        let log = Log::default();
+        let mut t = Translator::new(&log);
+        t.key(KeyCode::ControlLeft, None, true);
+        t.key(KeyCode::ShiftRight, None, true);
+        t.key(KeyCode::KeyA, None, true);
+        taken(&log);
+        // Both still down on the Mac.
+        assert!(t.release_modifiers(1 << 17 | 1 << 18));
+        assert!(taken(&log).is_empty());
+        // Control came up where nothing was told of it. Other keys are not the flags' business.
+        assert!(t.release_modifiers(1 << 17));
+        assert_eq!(taken(&log), ["key 224 false"]);
+        assert!(!t.release_modifiers(0));
+        assert_eq!(taken(&log), ["key 229 false"]);
+        // A release that does arrive afterwards says nothing more.
+        t.key(KeyCode::ControlLeft, None, false);
+        assert!(taken(&log).is_empty());
     }
 
     #[test]
