@@ -336,7 +336,7 @@ impl Core<'_> {
         let cs = &self.cpu.seg[CS];
         let inside = if cs.long { canonical(offset) } else { offset <= u64::from(cs.limit) };
         if !inside {
-            return Err(Fault::Gp(0).into());
+            return Err(Fault::Gp(self.ext).into());
         }
         self.cpu.rip = offset;
         Ok(())

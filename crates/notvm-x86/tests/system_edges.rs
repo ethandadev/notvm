@@ -392,6 +392,21 @@ fn an_inner_stack_without_room_is_named_in_the_stack_fault() {
     }
 }
 
+#[test]
+fn a_gate_past_its_code_segment_during_an_interrupt_says_it_came_from_outside() {
+    let (mut cpu, mut ram) = machine(Cpu::prot32(), &[]);
+    for (n, d) in [(1, 0x00cf_9a00_0000_ffffu64), (2, 0x0040_9a00_0000_00ff)] {
+        ram.put(0x2000 + 8 * n, &d.to_le_bytes());
+    }
+    ram.put(0x4000 + 8 * 13, &0x0000_8e00_0008_1000u64.to_le_bytes());
+    ram.put(0x4000 + 8 * 0x20, &0x0000_8e00_0010_1234u64.to_le_bytes());
+    (cpu.sys.gdtr.base, cpu.sys.gdtr.limit) = (0x2000, 23);
+    (cpu.sys.idtr.base, cpu.sys.idtr.limit) = (0x4000, 0x7ff);
+    assert_eq!(deliver(&mut cpu, &mut ram, Event::Interrupt(0x20)), Ok(()));
+    // #GP's handler, with EXT in the error code on top of its stack.
+    assert_eq!((cpu.rip, ram.get(cpu.gpr[4], 4)), (0x1000, 1));
+}
+
 /// Random system instructions and events on random tables: an answer, and never a panic.
 #[test]
 fn random_system_state_never_panics() {
