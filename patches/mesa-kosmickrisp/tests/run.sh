@@ -13,6 +13,9 @@ for f in vert vert_adj frag gs_tri gs_dyn gs_adj gs_inst gs_outline; do
   glslangValidator -V -S $s "$HERE/$f.glsl" -o "$f.spv" >/dev/null
 done
 cc -O1 -I/opt/homebrew/include "$HERE/gstest.c" -o gstest -L/opt/homebrew/lib -lvulkan -Wl,-rpath,/opt/homebrew/lib
+cc -O1 -I/opt/homebrew/include "$HERE/imgtest.c" -o imgtest -L/opt/homebrew/lib -lvulkan -Wl,-rpath,/opt/homebrew/lib
+echo "== an image of an unsupported format: size 0 align 1"
+./imgtest
 while read -r t; do
   echo "== $t"
   ./gstest $t 2>&1 | tail -3 | cut -c1-200
