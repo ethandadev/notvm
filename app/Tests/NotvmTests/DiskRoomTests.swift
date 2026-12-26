@@ -296,6 +296,25 @@ private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
     #expect(keep.library.problem?.contains("Stick") == true)
 }
 
+/// As 0.9.0 took it in: at its own length, with nothing said of its size.
+@MainActor @Test func aSmallImageIsImportedWithoutRoomForTheSmallestNewDisk() async throws {
+    let keep = try Keep("room-small")
+    onStick(keep, free: 6)
+    let tool = try keep.file("import", "#!/bin/sh\ncp \"$3\" \"$4\"\n")
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+    keep.library.binaryOverride = tool
+    keep.library.lengthenDisk = { _, _, _ in Issue.record("made longer without room") }
+    let id = try #require(await keep.library.importDisk(try keep.file("c.qcow2"), model: nil))
+    let machine = try #require(keep.library.machines.first { $0.id == id })
+    #expect(machine.diskBytes == nil && size(machine.disk) == 4)
+    #expect(keep.library.problem == nil)
+
+    // One that does not fit after all leaves nothing of it behind.
+    try Data("#!/bin/sh\necho part > \"$4\"\necho 'notvm: no space left' >&2\nexit 1\n".utf8).write(to: tool)
+    #expect(await keep.library.importDisk(try keep.file("d.qcow2"), model: nil) == nil)
+    #expect(keep.library.problem != nil && keep.inDisks.count == 1)
+}
+
 @MainActor @Test func anExportedMachineThatCannotFitIsNotUnpacked() async throws {
     let keep = try Keep("room-archive")
     let id = try #require(keep.library.create(name: "m", system: .linux, gigabytes: 32, installer: nil, model: nil))

@@ -469,8 +469,10 @@ final class Library {
         }
         let disk = disks.appendingPathComponent("\(machine.id.uuidString).img")
         let picked = gigabytes ?? newDiskGigabytes
-        if let why = diskVolume.refusal(picked) {
-            problem = why
+        // With no size picked, an image may still fit where the usual disk does not: it is then taken in as it is.
+        let refused = diskVolume.refusal(picked)
+        if let refused, gigabytes != nil {
+            problem = refused
             return nil
         }
         let message = String(localized: "Copying \(image.lastPathComponent)…")
@@ -482,17 +484,21 @@ final class Library {
             problem = String(localized: "Could not make the disk: \(error.localizedDescription)")
             return nil
         }
-        guard await tool(["img", "import", image.path, disk.path]) != nil else { return nil }
+        guard await tool(["img", "import", image.path, disk.path]) != nil else {
+            // What there was room for of a copy that did not finish.
+            try? FileManager.default.removeItem(at: disk)
+            return nil
+        }
         // Told only for an image that fits in what was picked. A larger one may be an old disk of notvm's own, whose
         // system saw 500 GB: with nothing said it is shown that, or all of the file if that is more.
         let asked = UInt64(picked) << 30
         let held = (try? disk.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(UInt64.init) ?? 0
-        let failed = held < asked ? await lengthening(disk, to: asked, on: diskVolume) : nil
+        let failed = refused == nil && held < asked ? await lengthening(disk, to: asked, on: diskVolume) : nil
         if let failed {
             // The disk is whole, only not as large as was asked.
             try? FileHandle(forWritingTo: disk).truncate(atOffset: held)
             problem = String(localized: "Could not make the disk bigger: \(failed)")
-        } else if held <= asked {
+        } else if refused == nil, held <= asked {
             machine.diskBytes = asked
         }
         machine.disk = disk.path
