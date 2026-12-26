@@ -89,7 +89,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Shortcut remapping: Command as Super or Ctrl (`--command-as-control`)
 - [x] Seamless mouse with an absolute pointer
 - [ ] Game controllers (partly: `--gamepad` adds a USB HID gamepad fed by the Mac's controller and by
-  `notvm ctl … gamepad`; read by a Debian guest, in the app under Input; not yet tried with a real controller; no XInput, no rumble)
+  `notvm ctl … gamepad`; read by a Debian guest, in the app under Input; not yet tried with a real controller. An
+  XInput pad with rumble is written, but no option gives it to a machine yet and no guest has tried it)
 
 ## Audio, camera, USB
 
@@ -275,7 +276,7 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [x] A dropped file made into a USB stick (exFAT above 4 GB) so no guest tool is needed: files dropped on a window without `--helper` or on a running machine's page in the app, or `notvm ctl <disk> usb-stick <path>...`, become a read-only FAT32 or exFAT stick, deleted when it is pulled out or the machine ends ([docs/command-line.md](docs/command-line.md#a-usb-stick-made-of-files)). Tried with `fsck_msdos` and `fsck_exfat` on the images, and in a Debian guest with `notvm ctl`; not from a window or the app's page
 - [x] Sound in screen recordings: `notvm ctl <disk> record <file.mp4> --sound` (off unless asked) adds an AAC track of what the guest plays, on the video's clock ([docs/command-line.md](docs/command-line.md#recording-the-screen)). Tried with a Debian guest playing a tone
 - [ ] Import UTM (`.utm`) and Parallels (`.pvm`) bundles (partly: written and tested on bundles made by hand; no real export and no imported machine has been tried; see [docs/importing.md](docs/importing.md))
-- [x] x86 Linux programs on an ARM guest by a one-click FEX-Emu or box64 setup: `notvm guest x86-setup --ssh user@host:port [--engine box64|fex] [--rootfs]` says what it would install, asks (or `--yes`), and installs box64 from the distribution's archive or FEX-Emu from its Ubuntu PPA (key pinned), registered with binfmt_misc; `--check`, `--remove`. box64 tried in the Debian 13 lab machine (`hello`, ripgrep and xz amd64 run; jq does not), FEX not tried; no app button yet. See [docs/x86-programs.md](docs/x86-programs.md)
+- [x] x86 Linux programs on an ARM guest by a one-click FEX-Emu or box64 setup: `notvm guest x86-setup --ssh user@host:port [--engine box64|fex] [--rootfs]` says what it would install, asks (or `--yes`), and installs box64 from the distribution's archive or FEX-Emu from its Ubuntu PPA (key pinned), registered with binfmt_misc; `--check`, `--remove`. box64 tried in the Debian 13 lab machine (`hello`, ripgrep and xz amd64 run; jq does not); FEX-Emu tried in Ubuntu 24.04, its own root file system not. In the app it is in the Machine menu, with a window not yet run against a guest. See [docs/x86-programs.md](docs/x86-programs.md)
 - [ ] Sandbox the app's own machines: written, window path not run in a window (the app passes `--sandbox`; a machine's For developers setting turns it off; the checklist in [docs/sandbox.md](docs/sandbox.md#try-it-in-a-window) is for a window)
 - [ ] Experimental: whole-machine emulation, so that systems built for Intel and AMD PCs (x86-64) start in notvm. Off by
   default and marked experimental, because every instruction has to be translated: far slower than an ARM guest, which
