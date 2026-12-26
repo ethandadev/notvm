@@ -302,7 +302,7 @@ fn rig(seed: u64) -> Rig {
     {
         let mut engine = gpu.engine.lock().unwrap();
         // Now and then only: each leaves a little behind in the kernel.
-        engine.port = (seed % 64 == 0).then(MemoryPort::new).flatten();
+        engine.port = seed.is_multiple_of(64).then(MemoryPort::new).flatten();
         // No window, so that no memory is ever mapped into a machine there is not.
         engine.window.store(0, Ordering::Release);
         engine.failures = u32::MAX;
