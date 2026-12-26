@@ -461,7 +461,7 @@ impl Image {
 
     fn open_at_depth(file: File, path: &Path, depth: usize) -> io::Result<Image> {
         if encrypted::is_encrypted(path) {
-            return Err(invalid("the disk is encrypted, and it can only be a machine's first disk"));
+            return Err(invalid("the disk is encrypted: it can be a machine's disk or second disk, with its password"));
         }
         if !is_cow(path) {
             return Ok(Image::Raw(file));
