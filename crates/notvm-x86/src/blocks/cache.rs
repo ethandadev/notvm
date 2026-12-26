@@ -6,7 +6,7 @@ use core::fmt;
 use super::fast::{classify, Fast};
 use crate::decode::decode;
 use crate::insn::{Insn, Op};
-use crate::mmu::Physical;
+use crate::mmu::{Mmu, Physical};
 use crate::state::Mode;
 
 /// The longest run of instructions kept together.
@@ -130,7 +130,7 @@ impl Cache {
     }
 
     /// The block that starts at `at`, decoding it if need be. `None` if nothing can be kept from there.
-    pub fn find<P: Physical>(&mut self, memory: &mut P, at: u64, mode: Mode) -> Option<Kept> {
+    pub fn find<P: Physical>(&mut self, memory: &mut Mmu<P>, at: u64, mode: Mode) -> Option<Kept> {
         if self.slots.is_empty() {
             self.slots.resize(SLOTS, EMPTY);
             self.versions.resize(VERSIONS, 0);
@@ -148,11 +148,11 @@ impl Cache {
 
     /// Decode from `at` to the first instruction that ends a block, or to the end of the page. The block
     /// is empty if the first instruction runs into the next page.
-    fn decode_block<P: Physical>(&mut self, memory: &mut P, at: u64, mode: Mode) -> Option<Kept> {
+    fn decode_block<P: Physical>(&mut self, memory: &mut Mmu<P>, at: u64, mode: Mode) -> Option<Kept> {
         if !memory.watch(at) {
             return None;
         }
-        let bytes = memory.ram(at)?;
+        let bytes = memory.physical.ram(at)?;
         if self.instructions.len() + LONGEST > INSTRUCTIONS {
             self.instructions.clear();
             self.slots.fill(EMPTY);
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn little_is_decoded_once_after_a_block_wrote_over_itself() {
-        let (mut cache, mut memory) = (Cache::default(), Nops([0x90; 4096]));
+        let (mut cache, mut memory) = (Cache::default(), Mmu::new(Nops([0x90; 4096])));
         let mut length = |cache: &mut Cache, at| cache.find(&mut memory, at, Mode::Long64).map(|k| k.to - k.from);
         cache.rewritten = true;
         assert_eq!(length(&mut cache, 0), Some(REWRITTEN));

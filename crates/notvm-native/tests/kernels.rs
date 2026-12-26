@@ -2,11 +2,31 @@
 //! time at the end.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
-use notvm_native::Native;
+use std::sync::{Arc, Mutex};
+
+use notvm_native::{Counts, Native};
 use notvm_pc::{Machine, PcMemory, Stopped};
-use notvm_x86::{Blocks, Cpu, Engine};
+use notvm_x86::{Blocks, Cpu, Engine, Exit, Mmu, Ports, Signals};
 
 const BASE: u64 = 0x1_0000;
+
+/// A `Native` whose counts can be read after the machine has taken it.
+struct Counted(Native, Arc<Mutex<Counts>>);
+
+impl Engine<PcMemory> for Counted {
+    fn run(
+        &mut self,
+        cpu: &mut Cpu,
+        mem: &mut Mmu<PcMemory>,
+        ports: &mut dyn Ports,
+        signals: &Signals,
+        budget: u64,
+    ) -> Exit {
+        let exit = self.0.run(cpu, mem, ports, signals, budget);
+        *self.1.lock().unwrap() = self.0.counts();
+        exit
+    }
+}
 
 fn run(kernel: &[u8], engine: Box<dyn Engine<PcMemory> + Send>, slice: u64) -> (Machine, Vec<u8>, Stopped) {
     let mut m = Machine::new(8 << 20, engine, 0);
@@ -25,21 +45,41 @@ fn run(kernel: &[u8], engine: Box<dyn Engine<PcMemory> + Send>, slice: u64) -> (
 
 #[test]
 fn native_does_what_blocks_does() {
-    let kernels: [(&str, &[u8]); 4] = [
-        ("faults", include_bytes!("../../../tests/x86/kernels/faults.bin")),
-        ("paging", include_bytes!("../../../tests/x86/kernels/paging.bin")),
-        ("legacy", include_bytes!("../../../tests/x86/kernels/legacy.bin")),
-        ("timers", include_bytes!("../../../tests/x86/kernels/timers.bin")),
+    // Whether the kernel goes to 64-bit code, where there is something to translate.
+    let kernels: [(&str, bool, &[u8]); 4] = [
+        ("faults", true, include_bytes!("../../../tests/x86/kernels/faults.bin")),
+        ("paging", true, include_bytes!("../../../tests/x86/kernels/paging.bin")),
+        ("legacy", false, include_bytes!("../../../tests/x86/kernels/legacy.bin")),
+        ("timers", true, include_bytes!("../../../tests/x86/kernels/timers.bin")),
     ];
-    for (name, kernel) in kernels {
+    for (name, long, kernel) in kernels {
         let (mut a, printed, stopped) = run(kernel, Box::new(Blocks::new()), 1_000_000);
         assert!(!printed.is_empty(), "{name} printed nothing");
-        for slice in [1_000_000, 7] {
-            let (mut b, again, end) = run(kernel, Box::new(Native::new()), slice);
-            assert_eq!((String::from_utf8_lossy(&printed), stopped), (String::from_utf8_lossy(&again), end), "{name}");
-            assert_eq!(a.cpu, b.cpu, "{name}");
-            assert_eq!((a.time(), a.slept()), (b.time(), b.slept()), "{name}");
-            assert!(a.ram_mut() == b.ram_mut(), "{name}: memory differs");
+        // As it is used, with every block translated at once, and with room for only a few of them.
+        let engines: [fn() -> Native; 3] =
+            [Native::new, || Native::new().hot_after(1), || Native::new().hot_after(1).room(1024)];
+        for (which, engine) in engines.into_iter().enumerate() {
+            for slice in [1_000_000, 7] {
+                let counts = Arc::new(Mutex::new(Counts::default()));
+                let (mut b, again, end) = run(kernel, Box::new(Counted(engine(), counts.clone())), slice);
+                let what = format!("{name}, engine {which}, slices of {slice}");
+                assert_eq!(
+                    (String::from_utf8_lossy(&printed), stopped),
+                    (String::from_utf8_lossy(&again), end),
+                    "{what}"
+                );
+                assert_eq!(a.cpu, b.cpu, "{what}");
+                assert_eq!((a.time(), a.slept()), (b.time(), b.slept()), "{what}");
+                assert!(a.ram_mut() == b.ram_mut(), "{what}: memory differs");
+                let counts = *counts.lock().unwrap();
+                println!("{what}: {counts:?}");
+                if long && which != 0 {
+                    assert!(
+                        counts.translated > 0 && counts.filled > 0 && counts.links > 0,
+                        "{what}: nothing translated, {counts:?}"
+                    );
+                }
+            }
         }
     }
 }
