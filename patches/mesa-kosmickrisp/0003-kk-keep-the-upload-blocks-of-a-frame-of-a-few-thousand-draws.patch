@@ -4,6 +4,9 @@ A pool kept 32 upload blocks of 128 KiB.  A frame of 2,000 draws with state
 changed at each fills more than that, so Metal heaps were made and destroyed
 every frame.  Keep 256, at most 32 MiB a pool.
 
+The count of kept blocks was never set to zero, neither for a new pool nor
+by a trim, so a pool could destroy every block it was given back.
+
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.h b/src/kosmickrisp/vulkan/kk_cmd_pool.h
 index 479e70e..efe486e 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_pool.h
@@ -19,3 +22,22 @@ index 479e70e..efe486e 100644
  
  /* Recyclable command buffer BO, used for both push buffers and upload */
  struct kk_cmd_bo {
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.c b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+@@ -51,6 +51,7 @@
+       kk_cmd_bo_destroy(pool, bo);
+ 
+    list_inithead(&pool->free_bos);
++   pool->num_free_bos = 0;
+ }
+ 
+ VkResult
+@@ -148,6 +149,7 @@
+    pool->metal.free_cmd_bufs = UTIL_DYNARRAY_INIT;
+ 
+    list_inithead(&pool->free_bos);
++   pool->num_free_bos = 0;
+ 
+    *pCmdPool = kk_cmd_pool_to_handle(pool);
+ 
