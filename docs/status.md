@@ -62,8 +62,9 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] Native window with keyboard and captured-mouse input (a Core Animation layer showing an IOSurface)
 - [x] Guest resolution that follows the window (Linux with `--gpu`)
 - [x] The window's pictures are paced by a display link: at most one from each of the screen's refreshes to the next,
-  and one held back is shown as the next begins (`NOTVM_VSYNC=0` paces without it). Timed on a 120 Hz screen: a guest
-  flipping 120 times a second has a picture in every refresh ([benchmarks](benchmarks.md#frames-in-the-window-27-december-2026))
+  and one held back is shown as the next begins (`NOTVM_VSYNC=0` paces without it). Timed on a 120 Hz screen on a busy
+  Mac, a guest flipping 120 times a second: in one 5 s report every refresh had a picture, in another there were 113.6 a
+  second, 32 of 570 a refresh late; not measured on an idle Mac ([benchmarks](benchmarks.md#frames-in-the-window-27-december-2026))
 - [x] The adapter claims the refresh rate of the screen the window is on, with or without 3D (120 Hz on ProMotion), and
   a new one when the window moves; `--refresh` sets it instead. Seen in a guest at 120 Hz
 - [ ] The guest timed to the display's vblank: it is told the rate, not when the refreshes fall. Linux 6.12 does not
