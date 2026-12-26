@@ -54,12 +54,14 @@ struct PaletteCommand: Identifiable {
         }
         let running = library.running.contains(id)
         let busy = library.busy.contains(id)
+        // Being saved, when it is not to be told anything else.
+        let suspending = library.suspending.contains(id)
         if running {
             let paused = library.statuses[id]?.paused == true
             add("window", String(localized: "Show \(name)’s Window"), "macwindow", shortcut: "⇧⌘W") {
                 library.showWindow(of: id)
             }
-            if machine.hasControls {
+            if machine.hasControls, !suspending {
                 add("pause", paused ? String(localized: "Resume \(name)") : String(localized: "Pause \(name)"),
                     paused ? "play.fill" : "pause.fill", shortcut: "⌘P") { library.togglePause(id) }
                 if machine.disposable != true {
@@ -68,7 +70,9 @@ struct PaletteCommand: Identifiable {
                     }
                 }
             }
-            add("shutdown", String(localized: "Shut Down \(name)"), "power", shortcut: "⌘.") { library.shutDown(id) }
+            if !suspending {
+                add("shutdown", String(localized: "Shut Down \(name)"), "power", shortcut: "⌘.") { library.shutDown(id) }
+            }
             if library.canRestart(machine) {
                 add("restart", String(localized: "Restart \(name)…"), "arrow.clockwise") {
                     library.restartAsked = Restart.Request(machine: id)
@@ -77,7 +81,7 @@ struct PaletteCommand: Identifiable {
             add("stop", String(localized: "Force Stop \(name)…"), "xmark.octagon") { library.stopping = id }
             if machine.hasControls {
                 // What goes into the machine needs it to be going on.
-                if !paused, !library.suspending.contains(id) {
+                if !paused, !suspending {
                     add("immersive", String(localized: "Enter Immersive Mode for \(name)"),
                         "arrow.up.left.and.arrow.down.right") { library.enterImmersive(id) }
                     add("send", String(localized: "Send Files to \(name)…"), "arrow.down.doc") {
