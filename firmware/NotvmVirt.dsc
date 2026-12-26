@@ -87,6 +87,8 @@
   PciExpressLib|MdePkg/Library/BasePciExpressLib/BasePciExpressLib.inf
 [BuildOptions]
   *_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES
+  # LLVM 23 warns about two unused variables in EDK2's copy of OpenSSL, and warnings stop the build.
+  GCC:*_*_*_CC_FLAGS = -Wno-unused-but-set-global
   #
   # We need to avoid jump tables in SEC and BASE modules, so that the PE/COFF
   # self-relocation code itself is guaranteed to be position independent.
