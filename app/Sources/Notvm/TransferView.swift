@@ -263,7 +263,7 @@ struct TransferView: View {
                     .textSelection(.enabled)
             }
         } footer: {
-            Text("Type this on the Mac that sends. Only type it on a Mac you trust with what is on the screen here.")
+            Text("Type this on the Mac that sends. Whoever types it can send a machine to this Mac.")
         }
         if let id = transfer.arrived, let machine = library.machines.first(where: { $0.id == id }) {
             Button("Start “\(machine.name)”") { library.start(machine) }
