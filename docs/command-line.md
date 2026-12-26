@@ -1,6 +1,8 @@
 # Command line
 
-Everything the app does, and more, from a terminal. New here? Start with the [README](../README.md); to build notvm, see [Developing](developing.md).
+Everything the app does, and more, from a terminal. If the app has no switch for an option, type the option into the
+machine's **More options** (Advanced tab, For developers). New here? Start with the [README](../README.md); to build
+notvm, see [Developing](developing.md).
 
 The command-line program needs an Apple silicon Mac (M1 or newer) on macOS 15 or later. [Developing](developing.md)
 says what it takes to build it.
