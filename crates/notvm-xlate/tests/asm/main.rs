@@ -19,6 +19,7 @@ mod lane;
 mod mem;
 mod pair;
 mod simd;
+mod simd_mem;
 mod system;
 
 pub use table::*;

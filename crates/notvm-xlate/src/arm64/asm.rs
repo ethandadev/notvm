@@ -200,6 +200,7 @@ mod lane;
 mod mem;
 mod pair;
 mod simd;
+mod simd_mem;
 mod system;
 
 pub use atomic::*;
@@ -213,6 +214,7 @@ pub use lane::*;
 pub use mem::*;
 pub use pair::*;
 pub use simd::*;
+pub use simd_mem::*;
 pub use system::*;
 
 /// Instructions in the making. [`Asm::finish`] joins the branches to their labels.
