@@ -466,6 +466,14 @@ impl Share {
                     Err(Refused::Outside) => return reply(out, "403 Forbidden", &[], b""),
                     Err(Refused::Missing) => return reply(out, "409 Conflict", &[], b""),
                 };
+                // A link is listed as what it leads to, so that is what a copy of it is of.
+                let place = match method {
+                    "COPY" => match self.followed(&path) {
+                        Some((followed, _)) => followed,
+                        None => return reply(out, "404 Not Found", &[], b""),
+                    },
+                    _ => place,
+                };
                 let Ok(source) = place.stat() else { return reply(out, "404 Not Found", &[], b"") };
                 if place.is_folder_itself() || there.is_folder_itself() || path == to {
                     return reply(out, "403 Forbidden", &[], b"");
@@ -476,7 +484,11 @@ impl Share {
                 let same = target.is_some_and(|t| t.id() == source.id());
                 let into = there.above().contains(&source.id());
                 let out_of = target.is_some_and(|t| place.above().contains(&t.id()));
-                if into || out_of || (same && method == "COPY") {
+                // A link moved onto what it leads to would remove that, and be left leading to nothing.
+                let onto_own = method == "MOVE"
+                    && source.is_link()
+                    && target.is_some_and(|t| self.followed(&path).is_some_and(|(_, about)| about.id() == t.id()));
+                if into || out_of || onto_own || (same && method == "COPY") {
                     return reply(out, "403 Forbidden", &[], b"");
                 }
                 if target.is_some() && !same && request.header("Overwrite") == Some("F") {
@@ -837,6 +849,13 @@ mod tests {
         assert!(to("COPY", "/d/f", "/link/f").starts_with("HTTP/1.1 403"));
         assert!(to("MOVE", "/d", "/link/inside").starts_with("HTTP/1.1 403"));
         assert_eq!(fs::read_to_string(share.join("d/f")).unwrap(), "kept");
+        // A link, which is listed as the file it leads to.
+        std::os::unix::fs::symlink("d/f", share.join("short")).unwrap();
+        assert!(to("COPY", "/short", "/d/f").starts_with("HTTP/1.1 403"));
+        assert!(to("MOVE", "/short", "/d/f").starts_with("HTTP/1.1 403"));
+        assert!(to("COPY", "/short", "/new").starts_with("HTTP/1.1 201"));
+        assert_eq!(fs::read_to_string(share.join("new")).unwrap(), "kept");
+        assert!(!fs::symlink_metadata(share.join("new")).unwrap().is_symlink());
         // Only the capitals change: one file on the Mac's usual volume, which must still be there after.
         let answer = to("MOVE", "/d/f", "/d/F");
         assert!(answer.starts_with("HTTP/1.1 20"), "{answer}");
