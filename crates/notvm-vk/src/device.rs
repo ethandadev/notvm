@@ -3,13 +3,13 @@
 
 mod commands;
 
-use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use notvm_msl::{Layout, SetLayout};
-use notvm_mtl::api::TextureDesc;
+use notvm_mtl::api::{Address, TextureDesc};
 use notvm_mtl::{Gpu, Info};
 
-use crate::descriptor::{Pool, Set};
+use crate::descriptor::{Nothing, Pool, Set};
 use crate::memory::{Memory, Uploads};
 use crate::objects::{Allocation, Buffer, Image, Objects, PipelineLayout, Placed, Sampler, View};
 use crate::pipeline::{Pipeline, Pipelines, Shader};
@@ -26,6 +26,8 @@ pub struct Device<G: Gpu> {
     pipelines: Pipelines<G>,
     queue: Queue<G>,
     objects: RwLock<Objects<G>>,
+    /// Made with the first set that has a descriptor of an image or a sampler.
+    nothing: OnceLock<Nothing<G>>,
     /// Held while sets are written or freed, and from the check of a submit's sets until it is
     /// made. Taken after `objects`, never before.
     sets_in_use: Mutex<()>,
@@ -39,7 +41,8 @@ impl<G: Gpu> Device<G> {
             uploads: Uploads::new(memory.clone()),
             pipelines: Pipelines::new(gpu.clone()),
             queue: Queue::new(gpu.clone(), memory.clone())?,
-            objects: RwLock::default(),
+            objects: RwLock::new(Objects { gpu: Some(gpu.clone()), ..Objects::default() }),
+            nothing: OnceLock::new(),
             sets_in_use: Mutex::default(),
             memory,
             gpu,
@@ -86,6 +89,16 @@ impl<G: Gpu> Device<G> {
         Ok((slice.host_address(), slice.size()))
     }
 
+    /// Writes into memory as a front end does through [`map`](Self::map), for one that has no
+    /// pointers.
+    pub fn write_memory(&self, id: Id<Allocation<G>>, offset: u64, bytes: &[u8]) -> Result<()> {
+        self.read().allocations.get(id)?.slice.write(offset, bytes)
+    }
+
+    pub fn read_memory(&self, id: Id<Allocation<G>>, offset: u64, bytes: &mut [u8]) -> Result<()> {
+        self.read().allocations.get(id)?.slice.read(offset, bytes)
+    }
+
     // Buffers.
 
     pub fn create_buffer(&self, desc: &BufferDesc) -> Result<Id<Buffer<G>>> {
@@ -123,17 +136,41 @@ impl<G: Gpu> Device<G> {
 
     // Images.
 
+    /// What Metal is asked for an image, if there may be one.
     fn texture(desc: &ImageDesc) -> Result<TextureDesc> {
+        let ImageDesc { width, height, target, sampled, levels, layers, linear, mutable, .. } = *desc;
         let sides = 1..=caps::MAX_IMAGE_SIDE;
-        if !sides.contains(&desc.width) || !sides.contains(&desc.height) {
+        if !sides.contains(&width) || !sides.contains(&height) {
             return Err(Error::Invalid("image size"));
         }
         let format = desc.format.pixel().ok_or(Error::Unsupported("image format"))?;
-        if desc.levels != 1 || desc.layers != 1 || desc.linear {
-            return Err(Error::Unsupported("levels, layers and linear images"));
+        let most = TextureDesc::most_levels(width, height);
+        if !(1..=most).contains(&levels) || !(1..=caps::MAX_IMAGE_LAYERS).contains(&layers) {
+            return Err(Error::Invalid("levels or layers of an image"));
         }
-        let ImageDesc { width, height, target, sampled, .. } = *desc;
-        Ok(TextureDesc { target, sampled, ..TextureDesc::new(format, width, height) })
+        if format.is_depth() && (sampled || linear) {
+            return Err(Error::Unsupported("depth images that are sampled or linear"));
+        }
+        if linear && (levels != 1 || layers != 1) {
+            return Err(Error::Unsupported("linear images with levels or layers"));
+        }
+        let pixel = u64::from(format.size());
+        let side = |side: u32, level: u32| u64::from((side >> level).max(1));
+        let pixels: u64 = (0..levels).map(|level| side(width, level) * side(height, level)).sum();
+        if pixels * pixel * u64::from(layers) > caps::MAX_ALLOCATION {
+            return Err(Error::OutOfMemory);
+        }
+        let row = (u64::from(width) * pixel).next_multiple_of(caps::LINEAR_ALIGN);
+        Ok(TextureDesc {
+            // Colour is cleared by drawing, which an image that is only copied to may ask for too.
+            target: target || !format.is_depth(),
+            sampled,
+            levels,
+            layers,
+            bytes_per_row: linear.then_some(row as u32),
+            views: mutable,
+            ..TextureDesc::new(format, width, height)
+        })
     }
 
     pub fn create_image(&self, desc: &ImageDesc) -> Result<Id<Image<G>>> {
@@ -157,7 +194,7 @@ impl<G: Gpu> Device<G> {
         }
         Range::new(offset, needs.size).check(memory.size())?;
         let texture = self.gpu.new_texture(memory.heap(), memory.offset() + offset, &texture)?;
-        image.texture = Some(Arc::new(Placed { texture, desc: image.desc, memory }));
+        image.texture = Some(Arc::new(Placed::new(texture, image.desc, memory)));
         Ok(())
     }
 
@@ -168,24 +205,68 @@ impl<G: Gpu> Device<G> {
     }
 
     /// Where the rows of a linear image are, from the start of the image: `vkGetImageSubresourceLayout`.
-    pub fn linear_rows(&self, _id: Id<Image<G>>) -> Result<notvm_mtl::api::Rows> {
-        Err(Error::Unsupported("linear images"))
+    pub fn linear_rows(&self, id: Id<Image<G>>) -> Result<notvm_mtl::api::Rows> {
+        let desc = self.read().images.get(id)?.desc;
+        let bytes_per_row = Self::texture(&desc)?.bytes_per_row;
+        let bytes_per_row = bytes_per_row.ok_or(Error::Invalid("rows of an image that is not linear"))?;
+        Ok(notvm_mtl::api::Rows { offset: 0, bytes_per_row })
     }
 
-    /// A view of the whole image in its own format; another is refused until it is built.
+    /// A part of an image, seen as `desc` says.
     pub fn create_view(&self, image: Id<Image<G>>, desc: &ViewDesc) -> Result<Id<View<G>>> {
-        let ViewDesc { format, levels, layers, .. } = *desc;
-        let whole = ViewDesc { levels, layers, ..ViewDesc::whole(format) };
-        if *desc != whole || levels.is_some_and(|n| n != 1) || layers.is_some_and(|n| n != 1) {
-            return Err(Error::Unsupported("view of a part of an image"));
-        }
+        let ViewDesc { format, shape, first_level, levels, first_layer, layers, swizzle } = *desc;
         let mut objects = self.change();
-        let image = objects.images.get(image)?;
-        if format != image.desc.format {
-            return Err(Error::Unsupported("view of another format"));
+        let image = objects.images.get(image)?.texture.clone().ok_or(Error::Invalid("image without memory"))?;
+        let of = image.desc;
+        let part = |first: u32, count: Option<u32>, all: u32| {
+            let left = all.checked_sub(first).filter(|&left| left > 0).ok_or(Error::Range)?;
+            match count.unwrap_or(left) {
+                0 => Err(Error::Invalid("view of nothing")),
+                count if count <= left => Ok(count),
+                _ => Err(Error::Range),
+            }
+        };
+        let levels = part(first_level, levels, of.levels)?;
+        let layers = part(first_layer, layers, of.layers)?;
+        let side = |side: u32| (side >> first_level).max(1);
+        let (width, height) = (side(of.width), side(of.height));
+        let cube = width == height && layers.is_multiple_of(6);
+        let shaped = match shape {
+            Shape::Flat => layers == 1,
+            Shape::FlatArray => true,
+            Shape::Cube => cube && layers == 6,
+            Shape::CubeArray => cube,
+        };
+        if !shaped {
+            return Err(Error::Invalid("shape of a view"));
         }
-        let image = image.texture.clone().ok_or(Error::Invalid("image without memory"))?;
-        objects.views.insert(View { image, format })
+        let pixel = format.pixel().ok_or(Error::Unsupported("view format"))?;
+        let base = of.format.pixel().ok_or(Error::Unsupported("image format"))?;
+        if format != of.format {
+            if pixel.is_depth() || base.is_depth() || pixel.size() != base.size() {
+                return Err(Error::Invalid("view of a format of another size or kind"));
+            }
+            if !of.mutable && !base.differs_in_srgb_only(pixel) {
+                return Err(Error::Invalid("view of another format of an image that is not mutable"));
+            }
+        }
+        let unswizzled = swizzle == Swizzle::IDENTITY;
+        if pixel.is_depth() && !unswizzled {
+            return Err(Error::Unsupported("swizzled depth"));
+        }
+        let flat = if of.layers == 1 { Shape::Flat } else { Shape::FlatArray };
+        let all = (first_level, first_layer, levels, layers) == (0, 0, of.levels, of.layers);
+        let shown = if all && format == of.format && unswizzled && shape == flat {
+            image.clone()
+        } else {
+            let view =
+                notvm_mtl::api::ViewDesc { format: pixel, shape, first_level, levels, first_layer, layers, swizzle };
+            let texture = self.gpu.new_view(&image.texture, &view)?;
+            let desc = ImageDesc { format, width, height, levels, layers, linear: false, ..of };
+            Arc::new(Placed::new(texture, desc, image.memory.clone()))
+        };
+        let view = View { image: shown, of: image, first_level, first_layer, format, unswizzled };
+        objects.views.insert(view)
     }
 
     pub fn destroy_view(&self, id: Id<View<G>>) -> Result<()> {
@@ -194,14 +275,62 @@ impl<G: Gpu> Device<G> {
         Ok(())
     }
 
-    pub fn create_sampler(&self, _desc: &SamplerDesc) -> Result<Id<Sampler<G>>> {
-        Err(Error::Unsupported("samplers"))
+    pub fn create_sampler(&self, desc: &SamplerDesc) -> Result<Id<Sampler<G>>> {
+        let SamplerDesc { min, mag, mip, address, min_lod, max_lod, anisotropy, compare, normalized, .. } = *desc;
+        if !min_lod.is_finite() || !max_lod.is_finite() || min_lod > max_lod {
+            return Err(Error::Invalid("sampler levels"));
+        }
+        if !(1..=caps::MAX_ANISOTROPY).contains(&anisotropy) {
+            return Err(Error::Invalid("sampler anisotropy"));
+        }
+        let clamps = |mode| matches!(mode, Address::ClampToEdge | Address::ClampToBorder);
+        let counts_pixels = min == mag
+            && mip.is_none()
+            && clamps(address[0])
+            && clamps(address[1])
+            && anisotropy == 1
+            && compare.is_none();
+        if !normalized && !counts_pixels {
+            return Err(Error::Invalid("sampler of pixel coordinates"));
+        }
+        let mut objects = self.change();
+        if objects.samplers.len() >= caps::MAX_SAMPLERS {
+            return Err(Error::OutOfMemory);
+        }
+        let metal = Arc::new(self.gpu.new_sampler(desc)?);
+        objects.samplers.insert(Sampler { metal })
     }
 
     pub fn destroy_sampler(&self, id: Id<Sampler<G>>) -> Result<()> {
         let gone = self.change().samplers.remove(id)?;
         self.queue.retire(Box::new(gone));
         Ok(())
+    }
+
+    /// What descriptors of images and samplers name until they are written.
+    fn nothing(&self) -> Result<&Nothing<G>> {
+        if let Some(nothing) = self.nothing.get() {
+            return Ok(nothing);
+        }
+        let desc = ImageDesc { sampled: true, ..ImageDesc::new(Format::R8G8B8A8Unorm, 1, 1) };
+        let texture = Self::texture(&desc)?;
+        // New memory is zeros: a black pixel that is not there at all.
+        let memory = Arc::new(self.memory.alloc(self.gpu.texture_requirements(&texture)?.size)?);
+        let texture = self.gpu.new_texture(memory.heap(), memory.offset(), &texture)?;
+        let sampler = self.gpu.new_sampler(&SamplerDesc {
+            min: Filter::Nearest,
+            mag: Filter::Nearest,
+            mip: None,
+            address: [Address::ClampToEdge; 3],
+            border: Border::TransparentBlack,
+            min_lod: 0.0,
+            max_lod: 0.0,
+            anisotropy: 1,
+            compare: None,
+            normalized: true,
+        })?;
+        let image = Arc::new(Placed::new(texture, desc, memory));
+        Ok(self.nothing.get_or_init(|| Nothing { image, sampler: Arc::new(sampler) }))
     }
 
     // Shaders and pipelines.
@@ -283,7 +412,14 @@ impl<G: Gpu> Device<G> {
                 if !objects.sets.has_room() {
                     return Err(Error::OutOfMemory);
                 }
+                let nothing = Set::<G>::shows_pictures(&layout).then(|| self.nothing()).transpose()?;
                 let set = objects.pools.get_mut(pool)?.allocate(&layout)?;
+                if let Some(nothing) = nothing {
+                    if let Err(error) = set.name_nothing(&self.gpu, nothing) {
+                        objects.pools.get_mut(pool)?.free(set);
+                        return Err(error);
+                    }
+                }
                 objects.sets.insert(set)
             })();
             match result {
