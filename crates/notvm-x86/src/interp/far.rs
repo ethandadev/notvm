@@ -131,13 +131,16 @@ impl Core<'_> {
                 }
                 return self.enter_at(offset);
             }
-            // A 64-bit gate pushes on the 64-bit stack even from compatibility mode.
+            // A 64-bit gate pushes on the 64-bit stack even from compatibility mode, in 64-bit code
+            // already, so that memory takes all of RSP.
             let mut stack = if long { Stack::flat(self.cpu.gpr[RSP]) } else { self.stack() };
+            self.load_code(d, level)?;
             stack.push(self, size, old_cs)?;
             stack.push(self, size, ip)?;
             stack.commit(self.cpu);
+        } else {
+            self.load_code(d, level)?;
         }
-        self.load_code(d, level)?;
         self.enter_at(offset)
     }
 
