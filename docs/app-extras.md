@@ -135,7 +135,7 @@ On a running Linux or Windows machine:
 
 - **Fork…** (More menu) writes its memory and copies its disk, and lists a second machine that carries on from that
   moment when it is started. It keeps the first one's names and network address; forwarded ports stay with the first.
-  Not for a machine with a second or encrypted disk, a drive it can write to, or one that throws its changes away.
+  Not for a machine with a second disk, a drive it can write to, or one that throws its changes away.
 - **Drives** (General tab) attaches a disk image as a USB stick or an `.iso` as a CD, and ejects it. A drive is gone after
   a restart or a suspend. Ejecting one the machine can write to asks first.
 - **Shut Down Later** waits 30 minutes, an hour, two hours, or until the machine has finished working. It warns a minute
