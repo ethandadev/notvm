@@ -137,3 +137,8 @@ private func run(_ plan: inout ShutdownPlan, load: Double = 0, paused: Bool = fa
     var plan = ShutdownPlan(.finished, now: start, quiet: seen)
     #expect(run(&plan, from: 1, to: 600).first?.1 == .warn)
 }
+
+@MainActor @Test func theQuitQuestionSaysThatAPlannedShutdownIsCalledOff() {
+    let said = { AppDelegate.runningAlert(count: 1, canSuspend: true, planned: $0).informativeText }
+    #expect(said(true).contains("called off") && !said(false).contains("called off"))
+}

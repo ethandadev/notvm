@@ -166,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let suspendAndQuit = NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1)
 
     /// Quitting while machines are running. `canSuspend` says that every one of them can be saved as it is.
-    static func runningAlert(count: Int, canSuspend: Bool) -> NSAlert {
+    static func runningAlert(count: Int, canSuspend: Bool, planned: Bool = false) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = count == 1 ? String(localized: "A machine is running") : String(localized: "Machines are running")
         alert.informativeText = count == 1 ? String(localized: """
@@ -184,6 +184,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ? String(localized: "Suspend and Quit saves it as it is, to go on from there next time.")
                 : String(localized: "Suspend and Quit saves each one as it is, to go on from there next time."))
             alert.addButton(withTitle: String(localized: "Suspend and Quit"))
+        }
+        if planned {
+            alert.informativeText += " " + String(localized: "A shutdown planned for later is called off if you leave it running.")
         }
         return alert
     }
@@ -203,7 +206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateCancel
         }
         guard !library.running.isEmpty else { return .terminateNow }
-        let alert = Self.runningAlert(count: library.running.count, canSuspend: library.canSuspendAll)
+        let alert = Self.runningAlert(count: library.running.count, canSuspend: library.canSuspendAll,
+                                      planned: !MenuBarWatch.shared.plans.isEmpty)
         switch alert.runModal() {
         case Self.suspendAndQuit:
             library.callOffRestarts()
