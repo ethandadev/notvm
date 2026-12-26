@@ -30,6 +30,9 @@ enum PaletteSearch {
         AttributedString(localized: "^[\(count) result](inflect: true)")
     }
 
+    /// Whether the number of results is shown: not with nothing typed, nor beside the question the palette answers itself.
+    static func showsCount(_ query: String, asked: Bool) -> Bool { !query.isEmpty && !asked }
+
     /// Words as they are compared: lower case, without accents, and with "Wi-Fi" as one.
     private static func words(_ text: String) -> [String] {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
@@ -110,8 +113,8 @@ struct CommandPalette: View {
                         close()
                         return .handled
                     }
-                    .accessibilityValue(Text(PaletteSearch.resultCount(shown.count)))
-                if !query.isEmpty {
+                    .accessibilityValue(Text(asked ? AttributedString() : PaletteSearch.resultCount(shown.count)))
+                if PaletteSearch.showsCount(query, asked: asked) {
                     Text(PaletteSearch.resultCount(shown.count))
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)

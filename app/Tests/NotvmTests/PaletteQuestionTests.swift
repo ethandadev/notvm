@@ -107,3 +107,9 @@ func paletteQuestionPictures() throws {
         == "Shh. It can hear you. Nobody’s here yet. When they are, please don’t tell them.")
     #expect(PaletteQuestion.spoken(about: debian()).hasSuffix("doing a great job. So are you."))
 }
+
+@Test func noCountStandsBesideTheAnswerToTheQuestion() {
+    #expect(!PaletteSearch.showsCount("", asked: false))
+    #expect(!PaletteSearch.showsCount("are you a vm?", asked: true))
+    #expect(PaletteSearch.showsCount("zzzz", asked: false))
+}
