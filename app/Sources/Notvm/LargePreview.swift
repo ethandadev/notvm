@@ -60,12 +60,12 @@ extension Library {
         DispatchQueue.main.async { responder?.window?.makeFirstResponder(responder) }
     }
 
-    /// Take the screen of a running machine at its full size, by way of `file`. Nothing is taken for a main window that
-    /// cannot be seen, where the preview is: the app as a whole may still be, by the small window.
-    func look(at machine: Machine, into file: URL) async -> NSImage? {
-        guard mainWindowShown(), await control(machine.disk, "screenshot 0 \(file.path)", 2000) == "ok",
-              let data = try? Data(contentsOf: file) else { return nil }
-        return NSImage(data: data)
+    /// Take the screen of a running machine at its full size, by way of `file`, and give the file's bytes, which are
+    /// read away from the main thread. Nothing is taken for a main window that cannot be seen, where the preview is: the
+    /// app as a whole may still be, by the small window.
+    func look(at machine: Machine, into file: URL) async -> Data? {
+        guard mainWindowShown(), await control(machine.disk, "screenshot 0 \(file.path)", 2000) == "ok" else { return nil }
+        return await Task.detached { try? Data(contentsOf: file) }.value
     }
 
     /// When the last picture of a machine's screen was taken.
@@ -215,10 +215,15 @@ struct LargePreview: View {
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("notvm-look-\(machine.id.uuidString).png")
         defer { try? FileManager.default.removeItem(at: file) }
+        // A screen on which nothing moved is not decoded and drawn again.
+        var last: Data?
         while !Task.isCancelled {
-            if let picture = await library.look(at: machine, into: file), !Task.isCancelled {
-                live = LiveFrame(machine: machine.id, picture: picture)
-                if paused { return }
+            if let taken = await library.look(at: machine, into: file), !Task.isCancelled {
+                if taken != last, let picture = NSImage(data: taken) {
+                    last = taken
+                    live = LiveFrame(machine: machine.id, picture: picture)
+                }
+                if paused, last != nil { return }
             }
             try? await Task.sleep(for: .seconds(CorePressure.isUnderPressure(thermal: ProcessInfo.processInfo.thermalState,
                                                                   lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) ? 4 : 1))
