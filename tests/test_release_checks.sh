@@ -31,4 +31,23 @@ check "no library, nothing is stale" \
     ". '$CHECKS'; [ -z \"\$(newer_than build/none.dylib patches/*.patch)\" ]"
 check "a pattern that matches nothing is not a patch" \
     ". '$CHECKS'; [ -z \"\$(newer_than build/virgl/lib/libvirglrenderer.1.dylib nothing/*.patch)\" ]"
+# The Vulkan driver is told by what it was built from, not by its date.
+mkdir -p scripts patches/mesa-kosmickrisp build/kosmickrisp/icd
+echo build >scripts/build-kosmickrisp.sh
+echo one >patches/mesa-kosmickrisp/0001.patch
+check "no driver is not current" \
+    ". '$CHECKS'; ! kosmickrisp_current build/kosmickrisp/icd"
+touch build/kosmickrisp/icd/libvulkan_kosmickrisp.dylib
+check "a driver that does not say what it is from is not current" \
+    ". '$CHECKS'; ! kosmickrisp_current build/kosmickrisp/icd"
+sh -c ". '$CHECKS'; kosmickrisp_stamp" >build/kosmickrisp/icd/built-from
+check "a driver built from these patches is current, whatever their dates" \
+    "touch patches/mesa-kosmickrisp/0001.patch; . '$CHECKS'; kosmickrisp_current build/kosmickrisp/icd"
+echo two >patches/mesa-kosmickrisp/0002.patch
+check "a new patch makes it old" \
+    ". '$CHECKS'; ! kosmickrisp_current build/kosmickrisp/icd"
+rm patches/mesa-kosmickrisp/0002.patch
+echo changed >scripts/build-kosmickrisp.sh
+check "a changed build script makes it old" \
+    ". '$CHECKS'; ! kosmickrisp_current build/kosmickrisp/icd"
 exit $failed

@@ -24,3 +24,14 @@ newer_than() {
         if [ -f "$file" ] && [ "$file" -nt "$library" ]; then echo "$file"; fi
     done
 }
+
+# kosmickrisp_stamp: what the Vulkan driver of this checkout is built from (scripts/build-kosmickrisp.sh writes it beside
+# the driver). By content and not by date, since a checkout or a clone gives every file a new one. Run in the checkout.
+kosmickrisp_stamp() {
+    cat scripts/build-kosmickrisp.sh patches/mesa-kosmickrisp/*.patch | shasum -a 256 | cut -d' ' -f1
+}
+
+# kosmickrisp_current DIR: whether DIR holds a driver built from what this checkout says it should be.
+kosmickrisp_current() {
+    [ -f "$1/libvulkan_kosmickrisp.dylib" ] && [ -f "$1/built-from" ] && [ "$(cat "$1/built-from")" = "$(kosmickrisp_stamp)" ]
+}
