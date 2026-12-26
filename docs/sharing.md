@@ -2,7 +2,7 @@
 
 You copy something on the Mac and it is on the machine's clipboard too, and the other way. Files dropped on the
 machine's page in the app (or sent with `notvm ctl <disk> send`) arrive in its Downloads, files put in a folder on its desktop arrive in the Mac's Downloads, and
-printing from the machine saves a PDF on the Mac and opens it in Preview. All of that goes through one small web
+printing from the machine saves a PDF on the Mac (and opens it in Preview, if you ask for that). All of that goes through one small web
 server that notvm runs on the machine's gateway address (`10.0.2.2`, ports 81 and 631), and one script that the machine
 runs. Nothing is on unless you ask for it, and nothing is added inside the machine unless you run the line below there.
 
