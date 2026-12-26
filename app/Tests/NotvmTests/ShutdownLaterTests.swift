@@ -52,3 +52,42 @@ private func run(_ plan: inout ShutdownPlan, load: Double = 0, paused: Bool = fa
     #expect(run(&plan, load: 1, from: second + 1, to: second + 30).map(\.1) == [.withdraw])
     #expect(plan.due == nil)
 }
+
+@MainActor @Test func theWatchPressesThePowerButtonAndCancelOrAStoppedMachineDropsThePlan() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("later-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    library.schedulesItself = false
+    library.stillLife = true
+    let disk = dir.appendingPathComponent("d.img")
+    try Data(count: 10).write(to: disk)
+    let id = try #require(library.add(disk: disk))
+    var pressed: [UUID] = []
+    library.powerButton = { pressed.append($1) }
+    let watch = MenuBarWatch()
+    var warned = 0
+    watch.warn = { _, _, _ in warned += 1 }
+    // Not for a machine that is off.
+    watch.shutDownLater(id, .minutes(30), in: library, now: start)
+    #expect(watch.plans.isEmpty)
+    library.pose(id, .init(running: true, usage: [Usage(cores: 8, memory: 1)]))
+
+    watch.shutDownLater(id, .minutes(30), in: library, now: start)
+    var now = start
+    for _ in 0..<1750 { now += 1; watch.tick(library, now: now) }
+    #expect(warned == 1 && watch.plans[id]?.warned == true && watch.busy == [id])
+    watch.cancel(id)
+    for _ in 0..<100 { now += 1; watch.tick(library, now: now) }
+    #expect(pressed.isEmpty && watch.plans.isEmpty)
+
+    watch.shutDownLater(id, .minutes(30), in: library, now: now)
+    for _ in 0..<1800 { now += 1; watch.tick(library, now: now) }
+    #expect(pressed == [id] && warned == 2 && watch.plans.isEmpty)
+
+    watch.shutDownLater(id, .minutes(60), in: library, now: now)
+    library.running.remove(id)
+    watch.tick(library, now: now + 1)
+    #expect(watch.plans.isEmpty && watch.busy.isEmpty)
+}

@@ -28,6 +28,9 @@ struct Quiet: Equatable {
     private(set) var unseenSince: Date?
     private(set) var everSeen = false
 
+    /// Whether it is at work now: the smoothed load is at `busyAbove` or over.
+    var isBusy: Bool { load >= Self.busyAbove }
+
     /// One reading of the processor time, as a share of all the machine's cores (1 is every core flat out).
     mutating func add(load share: Double, now: Date) {
         let step = last.map { min(max(now.timeIntervalSince($0), 0), 60) } ?? 0
