@@ -2,6 +2,8 @@
 //! blades. Nothing sounds unless [`play`] is called.
 use std::f64::consts::TAU;
 use std::ffi::c_void;
+use std::sync::Arc;
+use std::time::Duration;
 
 pub const RATE: u32 = 44_100;
 /// The speed below which a fan is not heard, and the one at which it is loudest.
@@ -93,9 +95,11 @@ extern "C" {
 /// A tenth of a second.
 const FRAMES: usize = RATE as usize / 10;
 
+type Speed = Arc<dyn Fn() -> u32 + Send + Sync>;
+
 struct Source {
     noise: FanNoise,
-    rpm: Box<dyn Fn() -> u32 + Send>,
+    rpm: Speed,
 }
 
 unsafe extern "C" fn refill(user: *mut c_void, queue: Queue, buffer: *mut Buffer) {
@@ -110,49 +114,95 @@ unsafe extern "C" fn refill(user: *mut c_void, queue: Queue, buffer: *mut Buffer
     }
 }
 
-/// Play the fan on the Mac's sound output for as long as this program runs, asking `rpm` how fast it turns. The
-/// error is Core Audio's.
-pub fn play(rpm: impl Fn() -> u32 + Send + 'static) -> Result<(), i32> {
-    let format = Format {
-        rate: f64::from(RATE),
-        id: u32::from_be_bytes(*b"lpcm"),
-        flags: 4 | 8, // signed integers, packed
-        bytes_per_packet: 2,
-        frames_per_packet: 1,
-        bytes_per_frame: 2,
-        channels: 1,
-        bits: 16,
-        reserved: 0,
-    };
-    let source = Box::into_raw(Box::new(Source { noise: FanNoise::default(), rpm: Box::new(rpm) }));
-    let mut queue: Queue = std::ptr::null_mut();
-    // SAFETY: the structures are Core Audio's; the Source lives as long as the queue, which is never stopped once it
-    // has started and is disposed of before the Source if it cannot start.
-    unsafe {
-        let mut status =
-            AudioQueueNewOutput(&format, refill, source.cast(), std::ptr::null(), std::ptr::null(), 0, &mut queue);
-        if status == 0 {
+/// An output that is running, and stops when dropped.
+struct Output {
+    queue: Queue,
+    source: *mut Source,
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        // SAFETY: disposing at once returns only when the queue calls back no more, so the Source is then ours alone.
+        unsafe {
+            AudioQueueDispose(self.queue, 1);
+            drop(Box::from_raw(self.source));
+        }
+    }
+}
+
+impl Output {
+    /// Start playing on the Mac's sound output. The error is Core Audio's.
+    fn start(rpm: Speed) -> Result<Output, i32> {
+        let format = Format {
+            rate: f64::from(RATE),
+            id: u32::from_be_bytes(*b"lpcm"),
+            flags: 4 | 8, // signed integers, packed
+            bytes_per_packet: 2,
+            frames_per_packet: 1,
+            bytes_per_frame: 2,
+            channels: 1,
+            bits: 16,
+            reserved: 0,
+        };
+        let source = Box::into_raw(Box::new(Source { noise: FanNoise::default(), rpm }));
+        let mut queue: Queue = std::ptr::null_mut();
+        // SAFETY: the structures are Core Audio's; the Source lives as long as the queue, which the Output disposes
+        // of before it.
+        unsafe {
+            let status =
+                AudioQueueNewOutput(&format, refill, source.cast(), std::ptr::null(), std::ptr::null(), 0, &mut queue);
+            if status != 0 {
+                drop(Box::from_raw(source));
+                return Err(status);
+            }
+            let output = Output { queue, source };
             for _ in 0..3 {
                 let mut buffer = std::ptr::null_mut();
-                status = AudioQueueAllocateBuffer(queue, (FRAMES * 2) as u32, &mut buffer);
+                let status = AudioQueueAllocateBuffer(queue, (FRAMES * 2) as u32, &mut buffer);
                 if status != 0 {
-                    break;
+                    return Err(status);
                 }
                 refill(source.cast(), queue, buffer);
             }
-            if status == 0 {
-                status = AudioQueueStart(queue, std::ptr::null());
+            match AudioQueueStart(queue, std::ptr::null()) {
+                0 => Ok(output),
+                status => Err(status),
             }
-            if status != 0 {
-                AudioQueueDispose(queue, 1);
-            }
-        }
-        if status != 0 {
-            drop(Box::from_raw(source));
-            return Err(status);
         }
     }
-    Ok(())
+}
+
+/// Whether there is to be an output: a running one keeps the Mac from idle sleep, so only while the fan is heard.
+#[derive(Default)]
+struct Gate {
+    looks_left: u8,
+}
+
+impl Gate {
+    /// Open from the first look at a speed that is heard until, two seconds of looks later, the rotor has run down.
+    fn open(&mut self, rpm: u32) -> bool {
+        self.looks_left = if f64::from(rpm) > QUIET_RPM { 3 } else { self.looks_left.saturating_sub(1) };
+        self.looks_left > 0
+    }
+}
+
+/// Play the fan on the Mac's sound output whenever it can be heard, asking `rpm` how fast it turns.
+pub fn play(rpm: impl Fn() -> u32 + Send + Sync + 'static) {
+    let rpm: Speed = Arc::new(rpm);
+    std::thread::spawn(move || {
+        let (mut gate, mut output) = (Gate::default(), None);
+        loop {
+            if !gate.open(rpm()) {
+                output = None;
+            } else if output.is_none() {
+                match Output::start(rpm.clone()) {
+                    Ok(started) => output = Some(started),
+                    Err(e) => return eprintln!("notvm: the fan cannot be heard (Core Audio error {e})"),
+                }
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
 }
 
 #[cfg(test)]
@@ -177,6 +227,15 @@ mod tests {
         let (middle, fast_loud) = (loudness(&middle[RATE as usize * 2..]), loudness(&fast[RATE as usize * 2..]));
         assert!(middle > 10.0 && fast_loud > middle * 2.0, "{middle} {fast_loud}");
         assert!(fast.iter().all(|&s| s.unsigned_abs() < i16::MAX as u16 / 8));
+    }
+
+    #[test]
+    fn there_is_no_output_for_a_silent_fan() {
+        let mut gate = Gate::default();
+        assert!(!gate.open(2300));
+        assert!(gate.open(3000));
+        assert!(gate.open(2300) && gate.open(2300), "left to run down");
+        assert!(!gate.open(2300));
     }
 
     #[test]
