@@ -293,10 +293,14 @@ power() {
         ;;
     normal)
         [ -e "$power_note" ] || return 0
-        if [ "$(profile_get)" = power-saver ]; then
+        case $(profile_get) in
+        # No answer, as at shutdown: the note stays for when there is one.
+        '') return 0 ;;
+        power-saver)
             profile_set "$(cat "$power_note")" || return 0
             echo "notvm: the Mac has left Low Power Mode: $(cat "$power_note")"
-        fi
+            ;;
+        esac
         rm -f "$power_note"
         ;;
     esac

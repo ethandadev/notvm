@@ -395,7 +395,7 @@ impl Power {
         fs::create_dir_all(&bin).unwrap();
         let d = dir.display();
         let tool = format!(
-            "#!/bin/sh\ncase $1 in\nget) cat '{d}/profile' ;;\nset) echo \"$2\" >'{d}/profile' ;;\nesac\n"
+            "#!/bin/sh\ncase $1 in\nget) [ -e '{d}/gone' ] && exit 1; cat '{d}/profile' ;;\nset) echo \"$2\" >'{d}/profile' ;;\nesac\n"
         );
         fs::write(bin.join("powerprofilesctl"), tool).unwrap();
         fs::set_permissions(bin.join("powerprofilesctl"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -456,6 +456,17 @@ fn a_restart_of_the_helper_keeps_a_profile_picked_while_the_mac_saves_power() {
     power.run("power_stop");
     power.run("power saver");
     assert_eq!(power.profile(), "performance");
+}
+
+#[test]
+fn the_profile_to_go_back_to_outlasts_a_profile_service_that_does_not_answer() {
+    let power = Power::new("gone", "balanced");
+    power.run("power saver");
+    fs::write(power.dir.join("gone"), "").unwrap();
+    power.run("power normal");
+    fs::remove_file(power.dir.join("gone")).unwrap();
+    power.run("power normal");
+    assert_eq!(power.profile(), "balanced");
 }
 
 #[test]
