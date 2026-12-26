@@ -3,7 +3,8 @@
 use super::{code_mask, Done, Step, Stop};
 use crate::flags::{self, ZF};
 use crate::insn::{Op, Operand};
-use crate::state::{Access, Fault, Mode, RBP, RCX, RSP, SS};
+use crate::mmu::check_segment;
+use crate::state::{Access, Fault, Mode, CS, RBP, RCX, RSP, SS};
 
 /// The flags POPF can change at privilege level 0.
 const WRITABLE: u64 =
@@ -59,16 +60,23 @@ impl Step<'_> {
         Err(f.into())
     }
 
+    /// A near transfer to where the code segment does not reach faults as it is made.
+    fn check_target(&self, to: u64) -> Result<(), Fault> {
+        check_segment(self.cpu, self.mode, CS as u8, to, 1)
+    }
+
     /// Where a near jump or call goes.
     fn target(&mut self) -> Result<u64, Stop> {
         let mask = match self.insn.opsize {
             2 => 0xffff,
             _ => code_mask(self.mode),
         };
-        Ok(match self.insn.operands[0] {
+        let to = match self.insn.operands[0] {
             Operand::Rel(by) => self.next.wrapping_add(by as u64) & mask,
             _ => self.get(0)? & mask,
-        })
+        };
+        self.check_target(to)?;
+        Ok(to)
     }
 
     fn branch_if(&mut self, taken: bool) -> Done {
@@ -100,7 +108,9 @@ impl Step<'_> {
     }
 
     fn ret(&mut self) -> Done {
-        self.next = self.pop(self.insn.opsize)?;
+        let to = self.pop(self.insn.opsize)?;
+        self.check_target(to)?;
+        self.next = to;
         if let Operand::Imm(n) = self.insn.operands[0] {
             let width = self.stack_width();
             let sp = self.reg(RSP, width).wrapping_add(n & 0xffff);
@@ -137,7 +147,7 @@ impl Step<'_> {
         let v = self.pop(size)?;
         let privilege = match self.mode {
             Mode::Real16 => 0,
-            _ => u64::from(self.cpu.seg[crate::state::CS].selector & 3),
+            _ => u64::from(self.cpu.seg[CS].selector & 3),
         };
         let mut which = WRITABLE & flags::mask(size);
         if privilege > 0 {
@@ -207,7 +217,7 @@ impl Step<'_> {
     }
 
     fn halt(&mut self) -> Done {
-        if self.mode != Mode::Real16 && self.cpu.seg[crate::state::CS].selector & 3 != 0 {
+        if self.mode != Mode::Real16 && self.cpu.seg[CS].selector & 3 != 0 {
             return Err(Fault::Gp(0).into());
         }
         Err(Stop::Halt)
@@ -216,7 +226,7 @@ impl Step<'_> {
     /// Whether IN and OUT are allowed. The TSS's bitmap, which can allow them above IOPL, is not
     /// modelled yet.
     pub(super) fn may_use_ports(&self) -> Result<(), Fault> {
-        let privilege = u64::from(self.cpu.seg[crate::state::CS].selector & 3);
+        let privilege = u64::from(self.cpu.seg[CS].selector & 3);
         if self.mode == Mode::Real16 || privilege <= (self.cpu.flags & flags::IOPL) >> 12 {
             Ok(())
         } else {

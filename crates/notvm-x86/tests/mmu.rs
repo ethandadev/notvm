@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use notvm_x86::flags::AC;
 use notvm_x86::mmu::{check_segment, control_written, invlpg, invpcid, write_cr3, PHYSICAL_BITS};
-use notvm_x86::state::{CS, DS, RBX, RCX, RDI, RSP, SS};
+use notvm_x86::state::{CS, DS, RAX, RBX, RCX, RDI, RSP, SS};
 use notvm_x86::{step, Access, Cpu, Fault, Memory, Mmu, Mode, Physical, Ports, Segment, Stop};
 
 const PG: u64 = 1 << 31;
@@ -770,6 +770,25 @@ fn a_check_before_writing_reads_the_tables_again() {
     m.cpu.gpr[RBX] = 0x77;
     assert_eq!(run(&mut m), Err(Stop::Fault(Fault::Pf { addr: 0x3_1000, code: 3 })));
     assert_eq!(m.mmu.physical.read(0x20_0ffc, 4), 0);
+}
+
+#[test]
+fn a_call_or_return_out_of_reach_changes_nothing() {
+    for (format, bad) in [(Format::Bits32, 0x5_0000), (Format::Long, 1 << 47)] {
+        // call rax, then ret.
+        for code in [&[0xff, 0xd0][..], &[0xc3]] {
+            let mut m = running(format, code);
+            if format == Format::Bits32 {
+                m.cpu.seg[CS].limit = 0x1_ffff;
+            }
+            m.cpu.gpr[RAX] = bad;
+            m.cpu.gpr[RSP] = 0x7ff8;
+            m.mmu.physical.write(0x10_7ff8, 8, bad);
+            let before = (m.cpu.clone(), m.mmu.physical.read(0x10_7ff0, 8));
+            assert_eq!(run(&mut m), Err(Stop::Fault(Fault::Gp(0))), "{format:?} {code:x?}");
+            assert_eq!((m.cpu.clone(), m.mmu.physical.read(0x10_7ff0, 8)), before);
+        }
+    }
 }
 
 #[test]
