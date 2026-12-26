@@ -1,5 +1,5 @@
-// What passes between the stages of a shader, drawn in a guest: clip distances in every stage, the sample mask, and
-// arrays of varyings. Each case fills one tile of a sheet. Run it on the virtual GPU and on Mesa's llvmpipe
+// What passes into and between the stages of a shader, drawn in a guest: clip distances in every stage, the sample
+// mask, arrays of varyings and constant attributes. Each case fills one tile of a sheet. Run it on the virtual GPU and on Mesa's llvmpipe
 // (LIBGL_ALWAYS_SOFTWARE=1) and compare the two sheets with compare.py.
 //
 //   cc -O1 -o varyings varyings.c -lEGL -lepoxy
@@ -143,6 +143,10 @@ static const struct program programs[] = {
     " gl_ClipDistance[0] = 0.5 - p.x; for (int i = 0; i < 3; i++) v[i] = vec4(p * 0.5 + 0.5, float(i) * 0.5, 1.0); }\n",
     0, 0, 0,
     V330 "in vec4 v[3];\nout vec4 c;\nvoid main() { c = v[int(gl_FragCoord.y) / 22]; }\n", 1, 0},
+   {"constant-attributes",
+    V330 "layout(location = 3) in vec3 r;\nlayout(location = 4) in vec3 g;\nlayout(location = 5) in vec3 b;\n"
+    "out vec3 v;\nvoid main() { " CORNER " v = vec3(r.x, g.y, b.z); }\n",
+    0, 0, 0, V330 "in vec3 v;\nout vec4 c;\nvoid main() { c = vec4(v, 1.0); }\n", 0, 0},
 };
 
 static GLuint shader(GLenum kind, const char *source, const char *name) {
@@ -230,6 +234,10 @@ static void draw(const struct program *p) {
    glUniform1i(glGetUniformLocation(program, "planes"), p->planes);
    for (int i = 0; i < 8; i++)
       (i < p->planes ? glEnable : glDisable)(GL_CLIP_DISTANCE0 + i);
+   // no array bound: a driver keeps these together in one buffer, each at its own offset
+   glVertexAttrib3f(3, 1.0f, 0.0f, 0.0f);
+   glVertexAttrib3f(4, 0.0f, 0.5f, 0.0f);
+   glVertexAttrib3f(5, 0.0f, 0.0f, 0.25f);
    if (p->tcs) {
       glPatchParameteri(GL_PATCH_VERTICES, 3);
       glDrawArrays(GL_PATCHES, 0, 3);

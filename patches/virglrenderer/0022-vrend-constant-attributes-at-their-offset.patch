@@ -1,0 +1,20 @@
+vrend: read an attribute without a stride at its own offset
+
+Without ARB_vertex_attrib_binding (the Mac) a constant attribute is read out of its buffer and set with
+glVertexAttrib*. The element's offset in the buffer was left out, so constant attributes sharing a buffer all got the
+first one's value. Qt's painter passes its matrix as three of them: its plain fills drew nothing, and Cool Retro Term
+never erased the text that had scrolled away.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -5136,7 +5136,9 @@
+       if (vbo->base.stride == 0) {
+          void *data;
+          /* for 0 stride we are kinda screwed */
+-         data = glMapBufferRange(GL_ARRAY_BUFFER, vbo->base.buffer_offset, ve->nr_chan * sizeof(GLfloat), GL_MAP_READ_BIT);
++         /* several such attributes can share one buffer, each at its own offset in it */
++         data = glMapBufferRange(GL_ARRAY_BUFFER, (GLintptr)vbo->base.buffer_offset + ve->base.src_offset,
++                                 ve->nr_chan * sizeof(GLfloat), GL_MAP_READ_BIT);
+          if (!data) {
+             /* the attribute is not inside the buffer: it keeps the value it had */
+             disable_bitmask |= (1 << loc);
