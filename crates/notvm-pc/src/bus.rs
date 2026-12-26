@@ -68,6 +68,15 @@ impl Physical for PcMemory {
         self.ram.as_chunks().0.get(page)
     }
 
+    fn host(&mut self, at: u64, write: bool) -> Option<*mut u8> {
+        let page = usize::try_from(at).ok()? / PAGE;
+        if page >= self.ram.len() / PAGE || write && self.watched[page / 64] & 1 << (page % 64) != 0 {
+            return None;
+        }
+        // Inside `ram`, which is never made longer or shorter, so the address stays.
+        Some(self.ram.as_mut_ptr().wrapping_add(page * PAGE))
+    }
+
     fn watch(&mut self, at: u64) -> bool {
         let page = at as usize / PAGE;
         let known = at < self.ram.len() as u64;

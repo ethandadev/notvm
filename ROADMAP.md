@@ -37,7 +37,8 @@ Fixes first, in this order:
 Features worth showing people:
 
 - One-click machines: pick a system and it installs itself (partly: fetched, checked and started; the installer's
-  questions are still answered by hand).
+  questions are still answered by hand. For Debian the answers are written, but the button is hidden until an install has
+  run from the click to the login untouched).
 - Try it safely: drag an installer onto notvm and it opens in a throwaway machine: done, still to be tried in use.
 - Its own identity: choosing which laptop a machine believes it is: done, the laptop model under Hardware.
 
@@ -89,8 +90,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Shortcut remapping: Command as Super or Ctrl (`--command-as-control`)
 - [x] Seamless mouse with an absolute pointer
 - [ ] Game controllers (partly: `--gamepad` adds a USB HID gamepad fed by the Mac's controller and by
-  `notvm ctl … gamepad`; read by a Debian guest, in the app under Input; not yet tried with a real controller. An
-  XInput pad with rumble is written, but no option gives it to a machine yet and no guest has tried it)
+  `notvm ctl … gamepad`; read by a Debian guest, in the app under Input. `--gamepad-kind xinput`, or
+  Xbox 360 in the app, gives an XInput pad with rumble, which Debian drove. Not yet tried with a real controller, a game or
+  Windows)
 
 ## Audio, camera, USB
 
@@ -177,8 +179,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   measurements did not ask for it: threads for the network card, the shared folder or the USB devices
 - [x] Multiqueue I/O: the NVMe controller offers 15 I/O queue pairs, each with its own MSI-X vector (Linux made two for
   two vCPUs), and their commands now run side by side; before, they took turns at one lock. The Intel NIC has one queue
-  by design and ran at 8-17 Gbit/s to the Mac, the USB network adapter at 2 Gbit/s, and there is no virtio-net device,
-  so there is no network queue to multiply. Not tried: a guest with more vCPUs than two, and Windows
+  by design and ran at 8-17 Gbit/s to the Mac, the USB network adapter at 2 Gbit/s; the virtio card
+  added in 1.2 has one queue pair. Measured with up to four vCPUs. Not tried: more, and Windows
 - [x] Performance or efficiency cores per VM (`--cores`; a CPU loop in the guest took 15.5 s on efficiency cores, 4.5 s otherwise)
 - [x] Battery saver (`--battery-saver`: efficiency cores on battery power; on AC power it changes nothing, and the switch is unit-tested but not tried on an unplugged Mac)
 - [x] Live stats
@@ -203,20 +205,20 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 - [ ] Windows 11 ARM
 - [x] TPM 2.0 and Secure Boot
-- [ ] Ubuntu, Fedora, Debian, NixOS (partly: Debian installs from its network installer; Ubuntu's and Fedora's cloud
-  images and NixOS's installer ISO boot to a shell with network and disk; not Ubuntu's or Fedora's installer, a NixOS
-  install or any of their desktops. [What was tried](docs/command-line.md#systems-tried))
-- [x] FreeBSD and OpenBSD (servers, on arm64: FreeBSD's VM image boots and its installer starts, OpenBSD installs from
-  its miniroot; no desktop tried. OpenBSD needs the graphics adapter left out to be seen in a window)
+- [ ] Ubuntu, Fedora, Debian, NixOS (partly: each installed from its own installer and used, Fedora with KDE Plasma and
+  NixOS with a small desktop; not Ubuntu's desktop. [What was tried](docs/compatibility.md))
+- [x] FreeBSD and OpenBSD (both installed; FreeBSD as text only, OpenBSD with its own small desktop. OpenBSD's installer
+  takes no keys with the graphics adapter, so it is left out until the system is installed)
 - [ ] Nested virtualization (partly: `--nested` gives a Linux kernel booted with `--kernel` a working KVM on M3 and
   newer; not through the UEFI firmware, so not in the app, and no Windows)
-- [ ] The big app test, after 1.0.0: 50 to 100 programs, each used for a few minutes in a real desktop. The ones people
+- [ ] The big app test, after 1.0.0 (partly: 98 programs, of which 78 were used and 20 only started or not tried): 50 to 100 programs, each used for a few minutes in a real desktop. The ones people
   use every day, and odd ones somebody will try. Each is marked works, works with issues or doesn't work, with its
   version, what was done and whose fault a problem is
-- [ ] The big system test, after 1.0.0: every system the app offers and Windows 11, installed from its own installer to
+- [ ] The big system test, after 1.0.0 (partly: 13 ARM systems installed or run and one installer started; not Windows): every system the app offers and Windows 11, installed from its own installer to
   its desktop where it has one, and 5 to 10 more ARM systems. The same checks for each: install, network, sound, screen,
   3D, restart, snapshot and suspend
 - [ ] The results of both as one list that can be searched, on the website and in the docs, made from one data file
+  (partly: [the page in the docs](docs/compatibility.md) is made from `docs/compat/`; not on the website)
 
 ## Quality and safety
 
@@ -250,7 +252,7 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [x] A small picture kept with each snapshot and shown beside it in the app (the machine's last picture of its screen, copied when the snapshot is made; see [docs/app-extras.md](docs/app-extras.md)). Tried only in unit tests, not in the running app
 - [x] The snapshot tree shown as pictures (Tree on a machine's Snapshots tab)
 - [x] `notvm ssh <machine>` by name or disk (with `notvm ctl <disk> ports`), and a Ports row in the app's machine page with a copy-able ssh command; see [docs/command-line.md](docs/command-line.md#ssh-into-a-machine)
-- [x] Remember each machine's window size and position, per monitor (tried only in unit tests, not on real monitors; two of the same model share one place)
+- [x] Remember each machine's window size and position, per monitor (tried only in unit tests, not on real monitors; two of the same model have a place each)
 - [ ] The Mac's trackpad presented to the guest as a Precision Touchpad and a Linux multitouch device (three-finger swipes, pinch): written (`--pointer touchpad`, app: Trackpad as a touchpad), and the guest side tried in the Debian lab guest, where `libinput` sees a 160x100 mm touchpad and `ctl touch` gives two-finger scroll, pinch, 3- and 4-finger swipes, taps and clicks. Not tried: a real Mac trackpad (the AppKit part is tested only against stand-in objects; checklist in [docs/touchpad.md](docs/touchpad.md)) and Windows
 - [ ] Touch ID as the guest laptop's fingerprint reader (partly): a Goodix match-on-chip reader (USB 27c6:63ac, the
   protocol libfprint's `goodixmoc` driver speaks), `--fingerprint` and `notvm ctl … finger match|nomatch`. Tried in the
@@ -267,7 +269,7 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] The Mac's ambient light sensor for the guest's auto-brightness (partly: `--light-sensor`; a Debian guest read the right value; not in the app)
 - [ ] Fan noise that follows the guest's load, optional (partly: `--fan-noise`; nobody has heard it yet; not in the app)
 - [ ] A lid animation on suspend and resume (not with Reduce Motion)
-- [ ] Send a machine to another Mac (partly: **Send to Another Mac…** in the File menu, paired by a six-digit code, with a saved state only to the same chip and notvm version; tried between two libraries on one Mac in unit tests, not between two Macs, and its window not seen yet; [docs/app-extras.md](docs/app-extras.md#send-to-another-mac))
+- [ ] Send a machine to another Mac (partly: **Send to Another Mac…** in the File menu, paired by a six-digit code, with a saved state only to the same chip and notvm version; tried between two libraries on one Mac, a suspended machine included, not between two Macs; its window was drawn by tests, not used by hand; [docs/app-extras.md](docs/app-extras.md#send-to-another-mac))
 - [x] Boot a machine at a chosen date and time: `--clock <RFC 3339 date>` (`--clock-run running|frozen`) sets the hardware clock, which the firmware reads too, moves the SMBIOS firmware date before it and lasts through a suspend; `--block-ntp` drops what the guest sends time servers, and notvm warns without it (web servers' `Date` can still tell it). Not yet tried in a guest
 - [ ] ARM laptop profiles (Surface Laptop 7, ThinkPad T14s Gen 6, XPS 13 9345): partly. The SMBIOS and ACPI names, the battery and memory, and the Oryon MIDR are done and were tried in Linux ([docs/stealth.md](docs/stealth.md#arm-laptop-profiles)); a machine made by 1.2 also has an OEM drive, a Qualcomm host bridge and USB controller and its network on USB; the sound controller stays Intel's, and Windows is untried
 - [x] `notvm scorecard`: the usual virtualization detectors run inside a Linux machine over ssh (`--ssh user@host:port`, or a running machine's disk with `--user`, which asks it to forward a port), as a Markdown or `--json` PASS/FAIL/INFO table with the evidence of each. First results, failures included, for the default machine, `--stealth`, `--stealth --gpu` and the three Arm laptop profiles are in [docs/scorecard.md](docs/scorecard.md)
@@ -276,12 +278,14 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [x] A dropped file made into a USB stick (exFAT above 4 GB) so no guest tool is needed: files dropped on a window without `--helper` or on a running machine's page in the app, or `notvm ctl <disk> usb-stick <path>...`, become a read-only FAT32 or exFAT stick, deleted when it is pulled out or the machine ends ([docs/command-line.md](docs/command-line.md#a-usb-stick-made-of-files)). Tried with `fsck_msdos` and `fsck_exfat` on the images, and in a Debian guest with `notvm ctl`; not from a window or the app's page
 - [x] Sound in screen recordings: `notvm ctl <disk> record <file.mp4> --sound` (off unless asked) adds an AAC track of what the guest plays, on the video's clock ([docs/command-line.md](docs/command-line.md#recording-the-screen)). Tried with a Debian guest playing a tone
 - [ ] Import UTM (`.utm`) and Parallels (`.pvm`) bundles (partly: written and tested on bundles made by hand; no real export and no imported machine has been tried; see [docs/importing.md](docs/importing.md))
-- [x] x86 Linux programs on an ARM guest by a one-click FEX-Emu or box64 setup: `notvm guest x86-setup --ssh user@host:port [--engine box64|fex] [--rootfs]` says what it would install, asks (or `--yes`), and installs box64 from the distribution's archive or FEX-Emu from its Ubuntu PPA (key pinned), registered with binfmt_misc; `--check`, `--remove`. box64 tried in the Debian 13 lab machine (`hello`, ripgrep and xz amd64 run; jq does not); FEX-Emu tried in Ubuntu 24.04, its own root file system not. In the app it is in the Machine menu, with a window not yet run against a guest. See [docs/x86-programs.md](docs/x86-programs.md)
+- [x] x86 Linux programs on an ARM guest by a one-click FEX-Emu or box64 setup: `notvm guest x86-setup --ssh user@host:port [--engine box64|fex] [--rootfs]` says what it would install, asks (or `--yes`), and installs box64 from the distribution's archive or FEX-Emu from its Ubuntu PPA (key pinned), registered with binfmt_misc; `--check`, `--remove`. box64 tried in the Debian 13 lab machine (`hello`, ripgrep and xz amd64 run; jq does not); FEX-Emu tried in Ubuntu 24.04, its own root file system not. In the app it is in the Machine menu; its window was drawn by tests, not yet run against a guest. See [docs/x86-programs.md](docs/x86-programs.md)
 - [ ] Sandbox the app's own machines: written, window path not run in a window (the app passes `--sandbox`; a machine's For developers setting turns it off; the checklist in [docs/sandbox.md](docs/sandbox.md#try-it-in-a-window) is for a window)
 - [ ] Experimental: whole-machine emulation, so that systems built for Intel and AMD PCs (x86-64) start in notvm. Off by
   default and marked experimental, because every instruction has to be translated: far slower than an ARM guest, which
   runs on the Mac's own cores. Good first goals: a small x86-64 Linux to a login prompt, then an older desktop system. With
-  a translator of our own, written from scratch like the rest of notvm, not an existing one. (x86 programs inside an ARM Linux guest already work:
+  a translator of our own, written from scratch like the rest of notvm, not an existing one. So far: our interpreter brings
+  a small x86-64 Linux to its login in a test program, and the translator runs integer code in tests
+  ([the plan](docs/x86-emulation-plan.md)); neither is in the app. (x86 programs inside an ARM Linux guest already work:
   [docs/x86-programs.md](docs/x86-programs.md))
 - [ ] After 2.0: more systems for the translator, in this order. Each needs the computer around the processor
   too: its disk, screen, keyboard and firmware. Not a goal: every processor QEMU has.

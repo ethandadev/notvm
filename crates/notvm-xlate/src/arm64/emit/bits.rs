@@ -146,8 +146,9 @@ impl Emit {
                     Op::Btr => (Atomic::Ldclr, T3),
                     _ => (Atomic::Ldeor, T3),
                 };
-                self.may_fault();
-                self.asm.atomic(how, width(bytes), crate::arm64::asm::Order::Al, operand, T1, ADDR);
+                let address = self.atomic_address(bytes)?;
+                self.atomic_may_fault(bytes);
+                self.asm.atomic(how, width(bytes), crate::arm64::asm::Order::Al, operand, T1, address);
                 self.full_barrier();
             } else {
                 self.load_at(T1, Addr::off(ADDR, 0), bytes)?;
