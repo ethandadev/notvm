@@ -64,8 +64,9 @@ extern "C" {
 pub const RATE: u32 = 48_000;
 /// The track is behind the clock by this much at most while recording, for samples on their way.
 const BEHIND: Duration = Duration::from_millis(100);
-/// A pause in what comes shorter than this is taken for the card's own unevenness, not silence.
-const GAP_FRAMES: u64 = RATE as u64 / 20;
+/// A piece that comes within this of where the last one ended, earlier or later, follows it without a seam: the
+/// card's own unevenness. One further off is put where its time says, so the sound never strays further than this.
+const SLACK_FRAMES: u64 = RATE as u64 * 35 / 1000;
 /// `kAudioFormatLinearPCM` and `kAudioFormatMPEG4AAC`.
 const LINEAR_PCM: u32 = u32::from_be_bytes(*b"lpcm");
 const AAC: u32 = u32::from_be_bytes(*b"aac ");
@@ -227,17 +228,25 @@ impl Track {
         (elapsed.as_secs_f64() * f64::from(RATE)) as u64
     }
 
+    /// Add a piece that came when the track had `came` frames of clock behind it: it was played up to then.
+    fn place(&mut self, came: u64, piece: &[i16]) {
+        let start = came.saturating_sub(piece.len() as u64 / 2);
+        let end = self.written + self.waiting.len() as u64 / 2;
+        let mut skip = 0;
+        if start > end + SLACK_FRAMES {
+            self.silence_to(start);
+        } else if start + SLACK_FRAMES < end {
+            // Silence or an earlier piece has its time already: left in, it would put all that follows late.
+            skip = piece.len().min(2 * (end - start) as usize);
+        }
+        self.waiting.extend_from_slice(&piece[skip..]);
+    }
+
     /// Take in what the card played since the last time, and give the writer what it is ready for, up to `now`.
     pub(super) fn tend(&mut self, now: Duration) -> Result<(), String> {
         let pieces = std::mem::take(&mut *self.heard.lock().unwrap());
         for (came, piece) in pieces {
-            let frames = piece.len() as u64 / 2;
-            let start = Self::frame_at(came.saturating_duration_since(self.began)).saturating_sub(frames);
-            let end = self.written + self.waiting.len() as u64 / 2;
-            if start > end + GAP_FRAMES {
-                self.silence_to(start);
-            }
-            self.waiting.extend(piece);
+            self.place(Self::frame_at(came.saturating_duration_since(self.began)), &piece);
         }
         // Nothing playing is silence, kept up with the clock so that the track has no holes.
         self.silence_to(Self::frame_at(now.saturating_sub(BEHIND)));
@@ -342,6 +351,26 @@ mod tests {
 
     fn bytes(samples: &[i16]) -> Vec<u8> {
         samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn a_late_piece_is_put_at_its_time_and_not_after_what_filled_it() {
+        let input = Track::input();
+        let mut track = Track::new(input, Heard::default(), Instant::now()).unwrap();
+        let frames = |track: &Track| track.waiting.len() as u64 / 2;
+        // Pieces a little early or late follow one another.
+        track.place(480, &[1; 960]);
+        track.place(1500, &[2; 960]);
+        track.place(1400, &[3; 960]);
+        assert_eq!(frames(&track), 1440);
+        // After a pause, at its time.
+        track.place(48_000, &[4; 960]);
+        assert_eq!(frames(&track), 48_000);
+        // The card stood still and hands over 100 ms at once, over silence written meanwhile: only the rest is added.
+        track.silence_to(52_800);
+        track.place(55_200, &[5; 9600]);
+        assert_eq!(frames(&track), 55_200);
+        assert_eq!(&track.waiting[2 * 52_800..][..2], [5, 5]);
     }
 
     #[test]
