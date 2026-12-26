@@ -2,7 +2,7 @@
 
 How notvm will run operating systems made for ordinary PCs, with a translator of our own. Written 25 December 2026.
 Built so far: X0, the interpreter; X1, a small Linux to its login ([what it measured](#x1-as-measured)); and of X2 the
-translator for integer code, tried only in tests on the Mac; [what comes next](#x2-first-half-cut-for-several-engineers). The numbers marked *measured* came from small throwaway programs on an M3 Max with macOS
+first half, translated code in a process of the Mac ([what it measured](#x2-first-half-as-measured)). The numbers marked *measured* came from small throwaway programs on an M3 Max with macOS
 26.6.2, with other work running on the Mac: best of several runs, good to about 10%, less for the largest memory tests.
 Those marked *estimate* are judgement.
 
@@ -372,6 +372,68 @@ memory through a software TLB. It stays a test bench. Its speed is column (a) of
 
 **Joining.** N2 and N3, then N1, then N4 with `Native`: the start in lockstep against `Blocks` without a difference, the time to the
 login, and the kernels at 45% of native or better (the sketch reached 56%). What misses is explained with `Counts`.
+
+### X2, first half, as measured
+
+On 27 December 2026, joined, on an M3 Max with much other work running on it (load 24 to 37 on 14 cores), so the times are
+upper bounds. All of it runs in a process of the Mac. Nothing runs in a VM yet, so **the gate of X2 is still open**.
+
+**No difference was found**, after the join corrected one fault: a locked `CMPXCHG8B` or `CMPXCHG16B` did not look in the
+rows and went to the guest's address in our own process. The two halves came from two tasks, and neither one's tests could see it.
+
+| Compared | How much |
+|---|---|
+| `Native` against `Stepper`, the whole Linux start, login, commands and power off: all of the processor, time and console | 1,385 times, all of RAM 16 times |
+| `Native` against `Blocks`, the same; and in slices of 997 ns | 1,385 times; 1,343,900 times |
+| `Stepper` against `Blocks`, the same two (before the join) | 1,385 times; 1,343,900 times |
+| `Native` against `Stepper`, random programs that change their code and tables, with SSE, divisions and wide compare-exchanges | 30,000 programs, 372 million instructions, half of them translated |
+| Blocks with rows missing, read-only or refused at random, against the interpreter | a million seeds in each memory order, linked and not |
+| Blocks at their own addresses against the interpreter | a million seeds in each order; 135 and 4,115 left out for an access across 16 bytes |
+
+**The aim of 45% of native on the kernels is missed: 25%.** `cargo run --release -p notvm-native --example kernels`, best of
+10, time against the same C compiled for arm64. "Again" is the kernel a second time in the same machine, without the
+interpreter's first rounds, the translating and the first misses.
+
+| | sieve | heap | crc | sha | lz | fib | qsort | mean | speed |
+|---|---|---|---|---|---|---|---|---|---|
+| `Stepper` | 838 | 849 | 323 | 1769 | 1496 | 822 | 337 | 775 | 0.1% |
+| `Blocks` | 141 | 133 | 46 | 321 | 234 | 163 | 56 | 129 | 0.8% |
+| **`Native`** | 5.0 | 5.9 | 1.6 | 4.6 | 5.8 | 4.8 | 2.5 | **4.0** | **25%** |
+| `Native`, again | 4.8 | 5.6 | 1.4 | 4.0 | 4.5 | 4.2 | 2.3 | 3.5 | 28% |
+| The sketch, software TLB (above) | 1.67 | 3.33 | 1.26 | 1.90 | 1.74 | 1.97 | 1.33 | 1.80 | 56% |
+
+Why, as far as `Counts` and a count of the blocks say:
+
+- It is not the interpreter: over 99.7% of each kernel's instructions run translated, with at most 84 misses.
+- **Blocks are short and each start and end costs.** Sieve, heap, fib and qsort run 4 to 5 instructions a block. Every block looks
+  at the signals, takes its count off the budget and writes all six flags out, whether the next one reads them or not.
+  That makes about 10 to 14 arm64 words for each x86 instruction there, against 4.5 in sha with 34 a block.
+- The sketch saw a whole function at once, dropped flags across blocks and polled only at backward jumps.
+- Sha at 4.0 times is not explained by this; what its instructions become has not been looked at.
+
+What to try first: flags dropped across a link when the target overwrites them, the poll and the budget at backward
+jumps only, and longer blocks through jumps. How much each gives is not measured. In the VM the lookup before each access
+goes, which the sketch puts at 56% against 76%; that alone does not reach the gate's 50% from here.
+
+**The login is 10 times sooner, in the process**: 1,230,984,117 instructions in 256 MB, each engine alone, two runs (`how_long` in
+`notvm-native/tests/start.rs`).
+
+| Engine | Real time to the login | Million instructions a second |
+|---|---|---|
+| `Stepper` | 117 to 118 s | 11 |
+| `Blocks` | 21 to 25 s | 50 to 59 |
+| **`Native`** | **1.8 to 1.9 s** | 650 to 675 |
+
+97.4% of the instructions ran translated, in 20,343 blocks, of which 3,930 were dropped again for a write to their page. Repeated strings apart, 99.92% of the start's instructions are of a kind that is
+translated (counted before the join; 99.88% before DIV, SSE's integers, PUSHF and single strings; the aim was 97%).
+
+**Words.** Over random blocks one x86 instruction becomes 9.4 arm64 words with TSO at its own addresses, 15.6 with rows and 18.0
+with rows and linked. The mix now has divisions and SSE in it, so it does not compare with the 8.45 above. A
+lookup costs 8 instructions, 7 for a byte, where 7 was the aim, and its call is written after the block.
+
+**Left to the interpreter:** floating-point SSE, blends, MMX, x87, AES and CRC32, `POPF`, ENTER with nesting, a 64-bit division of a dividend
+that needs 128 bits, repeated strings, and all code that is not 64-bit. A backtrace taken inside translated code ends there, since the rows'
+address is in x29. The numbers come from one processor, one Mac and one kernel.
 
 ## Risks, and when to change course
 
