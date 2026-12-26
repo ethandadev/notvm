@@ -1101,7 +1101,7 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
 
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("links-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.allowLinks) }
+    defer { try? FileManager.default.removeItem(at: dir); UserDefaults.app.removeObject(forKey: Settings.allowLinks) }
     setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
     let library = Library()
     let disk = dir.appendingPathComponent("base.img")
@@ -1116,7 +1116,7 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     var answer = false
     library.confirmLink = { asked.append($0); return answer }
 
-    UserDefaults.standard.set(false, forKey: Settings.allowLinks)
+    UserDefaults.app.set(false, forKey: Settings.allowLinks)
     await library.follow(link("Base")).value
     #expect(asked.count == 1 && library.problem == nil)
     await library.follow(show).value
@@ -1127,7 +1127,7 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
 
     library.problem = nil
     answer = false
-    UserDefaults.standard.set(true, forKey: Settings.allowLinks)
+    UserDefaults.app.set(true, forKey: Settings.allowLinks)
     await library.follow(link("Base")).value
     #expect(asked.count == 2 && library.problem?.contains("template") == true)
 }

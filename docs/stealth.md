@@ -23,7 +23,7 @@ These cost the guest nothing, so every machine has them, with or without `--stea
 | A counter that says how long the Mac has been up | starts the guest's counter at zero when the machine is switched on. A machine resumed from a suspend carries on from the counter it was saved with, so its time stays continuous |
 | The same serial numbers, UUID and MAC on every Mac | a machine made now draws them once and keeps them in `<disk>.identity`, on a disk made by `notvm img create` or the app, and on a raw disk file that nothing has ever run on (below) |
 | No host bridge, as no PC is without | lists Intel's (13th generation), 8086:a706, which has no driver |
-| USB and audio IDs that VirtualBox, VMware and QEMU use | the IDs of a current Intel chipset in a Lenovo laptop: USB 8086:51ed, audio 8086:51ca |
+| USB and audio IDs that VirtualBox, VMware and QEMU use | the IDs of a current Intel chipset in a Lenovo laptop: USB 8086:51ed, audio 8086:51ca (8086:9ca0 from revision 4 beside the display function) |
 
 **Which machines get the serial numbers, the host bridge and the chipset IDs.** A disk that was running before this has
 been given the fixed default identity, and Windows' activation and other licences may be tied to it, so it keeps that
@@ -71,9 +71,10 @@ and what the guest asks for changes nothing: the Mac decides how fast its cores 
 A machine of revision 3 that was suspended by 1.1 is not resumed by 1.0.0, which does not have that hardware: it says that
 another version wrote the file, and leaves it for 1.1. Older revisions can be resumed by either.
 
-Revision 4, which a machine made by 1.2 gets, changes only a machine of an [Arm laptop profile](#arm-laptop-profiles):
-its drive is the laptop's kind, its host bridge and USB controller say Qualcomm, it has no Intel display function and its
-network is on USB. A machine of revision 4 that was suspended by 1.2 is not resumed by 1.0.0 or 1.1.0, which say the same
+Revision 4, which a machine made by 1.2 gets, changes a machine of an [Arm laptop profile](#arm-laptop-profiles): its
+drive is the laptop's kind, its host bridge and USB controller say Qualcomm, it has no Intel display function and its
+network is on USB. A machine that shows Intel's quiet display function (`--stealth` without `--gpu`) has the sound
+controller 8086:9ca0 ([why](#intel-parts-under-an-apple-processor)); no other machine is shown anything new. A machine of revision 4 that was suspended by 1.2 is not resumed by 1.0.0 or 1.1.0, which say the same
 and leave the file for 1.2.
 
 **To give a machine that exists the new hardware**, when its guest can take new hardware (Linux can; Windows may ask
@@ -326,9 +327,16 @@ Windows itself limits files fetched this way to 50 MB unless its `FileSizeLimitI
 ## Intel parts under an Apple processor
 
 A machine made now (and any with `--stealth`) lists a 13th-generation Core's host bridge (8086:a706), with `--stealth`
-graphics (8086:a7a1, not with `--gpu`), and Intel's USB (8086:51ed) and audio (8086:51ca) controllers, all with Lenovo's subsystem IDs. That set
+graphics (8086:a7a1, not with `--gpu`), and Intel's USB (8086:51ed) and audio (8086:51ca; 8086:9ca0 from revision 4 beside the display function) controllers, all with Lenovo's subsystem IDs. That set
 agrees with itself and with the DMI identity (a ThinkPad X1 Carbon Gen 11 is such a machine). The processor does not
 agree: it says Apple. Looked at, and no identity was found that fixes this:
+
+**Sound beside the display function.** Linux drives the 8086:51ca sound controller only once Intel's graphics driver has
+answered it, and on an Arm machine none does: up to revision 3, a Linux guest under `--stealth` without `--gpu` has no
+sound (`snd_hda_intel: couldn't bind with audio component` in `dmesg`). A machine of
+[hardware revision](#the-hardware-revision) 4 that shows the display function has Broadwell's laptop sound controller in
+its place, 8086:9ca0, whose sound needs no graphics driver: one more part of another generation than the rest. Tried
+with a Debian 13 guest, which played a tone through it; not with Windows.
 
 | Machine to copy | Why it does not work |
 |-----------------|----------------------|

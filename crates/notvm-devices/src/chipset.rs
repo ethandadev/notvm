@@ -1,11 +1,27 @@
 //! Parts of a chipset that a system lists but has no work for: what `lspci` and Device Manager show of a laptop
 //! before any driver comes into it.
 use crate::pci::{PciConfig, PciFunction};
+use notvm_core::hardware::V1_2;
 use notvm_core::state::{Reader, Writer};
 
 /// Intel's, and the maker of the laptop the profile describes.
 const INTEL: u16 = 0x8086;
 const LENOVO: u16 = 0x17aa;
+
+/// The device ID of the sound controller of a machine that shows Intel's chipset: the audio function of the same
+/// processor as the display function, 8086:51ca.
+///
+/// Linux drives that one only once Intel's graphics driver has answered it (`snd_hda_intel: couldn't bind with audio
+/// component`), which next to a [`Quiet::display`] never happens, and there is no sound. So beside that function a
+/// machine of [`V1_2`] or later shows an Intel laptop controller whose sound needs no graphics driver: Broadwell's,
+/// 8086:9ca0. An older machine keeps what it had.
+pub fn audio_id(hardware: u32, beside_the_display: bool) -> u16 {
+    if beside_the_display && hardware >= V1_2 {
+        0x9ca0
+    } else {
+        0x51ca
+    }
+}
 
 /// A function with registers that read as zero and ignore what is written.
 pub struct Quiet(PciConfig);
@@ -51,5 +67,20 @@ impl PciFunction for Quiet {
 
     fn restore(&mut self, _r: &mut Reader) -> Result<(), String> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notvm_core::hardware::{V0_9, V1_0, V1_1};
+
+    #[test]
+    fn only_a_new_machine_with_the_quiet_display_has_the_other_sound_controller() {
+        for old in [V0_9, V1_0, V1_1] {
+            assert_eq!(audio_id(old, true), 0x51ca);
+        }
+        assert_eq!(audio_id(V1_2, true), 0x9ca0);
+        assert_eq!(audio_id(V1_2, false), 0x51ca, "with --gpu, and on an Arm laptop, there is no such display");
     }
 }

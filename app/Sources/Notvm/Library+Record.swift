@@ -27,7 +27,7 @@ final class Recordings {
     @ObservationIgnored private var left: [UUID: Take]
     private static let key = "recordings"
 
-    init(store: UserDefaults = .standard) {
+    init(store: UserDefaults = .app) {
         self.store = store
         let kept = store.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Take].self, from: $0) } ?? [:]
         left = Dictionary(uniqueKeysWithValues: kept.compactMap { id, take in UUID(uuidString: id).map { ($0, take) } })

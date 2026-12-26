@@ -19,7 +19,13 @@ larger. The size is kept in the file, and `disk_bytes` of a profile does not cha
 app made with a smaller disk is 500 GB.
 
 Tried with a Debian 13 guest on an imported disk: it boots, keeps what it writes across restarts, trims, and boots
-with the new password after `img passwd`.
+with the new password after `img passwd`. It was suspended and resumed, forked while it ran, put back to a snapshot,
+duplicated, converted to a new key, exported and imported, and sent suspended to another library on the same Mac, where
+it carried on. notvm was killed eight times while the guest wrote files and UEFI variables, and nothing the guest had
+been told was written was lost (cutting the Mac's own power was not tried). A search of the disk, its snapshot, the
+variables, the TPM's state, the suspended memory and the export for text the guest held in each of them found none, and
+found it in an unencrypted copy's disk, variables, TPM state and suspended memory. Windows, and a guest that unlocks its own disk with the TPM, have
+not been tried.
 
 A disk is encrypted because its name ends in `.nenc`, as a `.ndisk` is copy-on-write because of its name. Nothing is
 ever encrypted in place, and no source is removed: after `import`, the plaintext disk is still there, and deleting it is
@@ -27,6 +33,14 @@ yours to decide. Deleting does not reliably erase what an SSD held, and APFS sna
 FileVault is what covers that.
 
 `notvm img convert work.nenc plain.img` writes a plaintext copy, because you asked for one.
+
+## In the app
+
+New Machine has “Encrypt the disk” for a disk the app makes empty, with your own installer image or none. Starting
+such a machine asks for the password. “Keep it in my Keychain” saves it there (service `notvm disk`, the machine's
+number as the account) once it has opened the disk; without that it is kept nowhere. A saved password that does not
+open the disk stays saved, as an older snapshot may need it, and another is asked for. A start with nobody to ask, from Shortcuts or with the app, needs a saved one. “Change Disk
+Password…” is in the machine's menu. The app hands the password to notvm on standard input.
 
 ## The password
 
@@ -41,6 +55,42 @@ A new password has at least 8 characters. There is no recovery: a lost password 
 
 The process you start reads the password, derives the key, and hands the key (not the password) to the process that
 runs the machine through a pipe.
+
+## Beside the disk
+
+The UEFI variables (`<disk>.nvram`, or the `--nvram` file), the TPM's state (`<disk>.tpm`) and the memory of a
+suspended machine (`<disk>.suspend`) hold secrets of the machine, and are encrypted and authenticated with keys made
+from the disk's. So an encrypted disk's machine can be suspended and forked.
+
+A machine made with 1.0 has its `.nvram` and `.tpm` sealed the first time it starts, after the password, and the
+disk's header then says so. From then on a file in the clear in their place is refused: move it away to start with an
+empty one. A `--nvram` file is sealed too, so do not give an encrypted disk a file that other machines use.
+`--disposable` seals nothing. A suspended state is resumed only beside the variables and TPM it was saved with (with
+`--nvram`, the variables are not checked).
+
+**1.0 cannot run a machine whose files have been sealed**: it takes the variables for damaged ones and writes new
+ones over them.
+
+Each sealed file or state has its own 32-byte random salt. An AES-256 key for encryption and another key for
+authentication are HMAC-SHA256 under the data key of a label, what the file is, and the salt. After the salt come
+chunks of at most 1 MiB: a 4-byte length (the top bit set on the last chunk), the data under AES-256-CTR (NIST SP
+800-38A, the chunk's number in the upper half of the counter), and HMAC-SHA256 of the chunk's number, the length and
+the ciphertext. Nothing is used before its HMAC has been checked, and a file cut short lacks its last chunk.
+
+| file | what |
+| --- | --- |
+| `.tpm` | `NOTVMSLD`, then the salt and chunks; written beside and renamed over |
+| `.nvram` | the same with a write counter before the 1 MiB of flash, kept twice (at 0 and at 1088 KiB) and written in turn: a write that is cut off leaves the one before |
+| `.suspend` | `notvmsus`, version 8, then the salt and chunks around what an unencrypted disk's file holds, the number of monitors, and a digest of the variables and of the TPM's state; written beside and renamed over |
+
+A disk that is not encrypted suspends to versions 4 to 7 as before. Those and the older ones are still read, and are
+refused beside an encrypted disk.
+
+## A second disk
+
+`--second-disk data.nenc` works too. Its password is asked for after the first disk's (with `--password-stdin`, the
+next line; with `--password-keychain`, the same item). The variables, TPM and memory are sealed with the first
+disk's key, so with an encrypted second disk and a first disk that is not encrypted, suspend and fork are refused.
 
 ## Cryptography
 
@@ -71,7 +121,7 @@ A cluster without its bit reads as zeros. The file stays sparse, and TRIM gives 
 the bit that says so, as with `.ndisk`.
 
 The header, little-endian: magic `NOTVMENC`; version (1); sector size (512); cluster size (65536); key derivation (1:
-PBKDF2-HMAC-SHA512); rounds; 4 unused bytes; disk size (8 bytes); salt (32); wrapped data key (72); HMAC (32).
+PBKDF2-HMAC-SHA512); rounds; flags (bit 0: what is beside the disk is sealed); disk size (8 bytes); salt (32); wrapped data key (72); HMAC (32).
 
 Either copy of the header opens the disk, so that one damaged block does not lose it. A header that was changed fails
 its HMAC, which cannot be told from a wrong password. A header asking for more than 20 million rounds (a second's worth on a Mac is a few
@@ -80,7 +130,8 @@ million) is refused with an error that says so, before any work is done.
 ## Changing the password
 
 The data key stays; it is wrapped again with a new salt, and both headers are rewritten, one after the other. If the
-power goes between the two, the disk opens with either password until `passwd` is run again.
+power goes between the two, the disk opens with either password until a machine is next started on it with the new one,
+which writes the first copy over the second (or until `passwd` is run again).
 
 Whoever kept a copy of the old file (a backup, a snapshot, `notvm snapshot`) can open **that copy** with the old
 password, and, having the data key from it, could read later versions of this disk too. After a password has leaked,
@@ -90,20 +141,30 @@ make a new disk with a new key: `notvm img convert work.nenc new.nenc`.
 
 Read this before relying on it.
 
-- **UEFI variables** (`<disk>.nvram`) are plaintext: boot entries, disk identifiers, Secure Boot keys.
-- **TPM state** (`<disk>.tpm`) is plaintext. A guest that unlocks its own disk with the TPM (BitLocker, or LUKS with a
-  TPM) has given the key away to whoever has this file. The encryption here does not depend on the TPM.
-- **The machine's memory** cannot be written down: an encrypted disk's machine cannot be suspended or forked, since
-  the file would hold the disk's contents and keys in the clear.
+- **A TPM that unlocks the guest.** A guest that unlocks its own disk with the TPM (BitLocker, or LUKS with a TPM)
+  has given that key to whoever can run this machine, which takes the password of the disk here.
+- **Files beside the disk that are not listed above**: `.identity`, `.setup`, `.fingerprint`, snapshot names and the
+  like. `.fingerprint` holds the templates the guest's driver enrolled with the reader of `--fingerprint`, as it wrote
+  them, only hex-encoded: names and IDs, which can include a user name in the guest. No image of a finger is in them.
+- **Copies from before.** Variables and TPM state that 1.0 wrote in the clear are replaced by sealed ones, not erased
+  from the drive, and backups and snapshots taken earlier still hold them.
+- **Older copies put back.** Whoever can write to your files can put back an older `.nvram` or `.tpm` of the same
+  disk, sealed as it was: that rolls the variables or the TPM back. A suspended machine notices, and does not resume.
+  Someone who also has a copy of the disk's header from before its files were sealed can put that back, and then
+  variables and a TPM state of their own choosing are accepted.
 - **While it runs**, the data key and the guest's memory are in notvm's memory. macOS may swap it (its swap is
   encrypted). A program running as you with debugging rights can read it.
-- **No authentication of data.** XTS does not notice changes. Someone who can write to the file can garble sectors, put
+- **No authentication of the disk's data.** XTS does not notice changes. Someone who can write to the file can garble sectors, put
   back older contents of a sector, or clear bits of the cluster map so that parts read as zeros.
 - **What shows**: the disk's size, which 64 KiB clusters are in use, and which changed between two copies.
 - **Around the disk**: the shared folder, the clipboard, printing, screenshots, recordings, `--pcap` and the console
-  are all outside it.
+  are all outside it. The pictures the app takes by itself to show a machine's screen are not kept for an encrypted
+  one: each is deleted as soon as it has been read.
 
 ## Not supported
 
-A `.nenc` disk cannot be a second disk, a USB drive or the image under a `.ndisk`, and the app does not ask for a
-password, so it cannot start such a machine.
+A `.nenc` disk cannot be a USB drive or the image under a `.ndisk`. In the app, a machine whose installer notvm
+downloads, or that is made from another program's disk, cannot be encrypted as it is made, and the app cannot use an
+encrypted disk as a second disk. `notvm img passwd` or `img grow` changes the disk file, so a machine that is suspended
+on it then refuses to resume. `img convert` to a new `.nenc` makes a new key, and `img import` and
+`img convert` seal or open the `.nvram` and `.tpm` for the new disk. A suspended state is not carried over.

@@ -136,7 +136,7 @@ struct ImmersiveChoices: Codable, Equatable {
     }
 
     /// What earlier versions saved for the whole app.
-    static func earlier(_ defaults: UserDefaults = .standard) -> ImmersiveChoices {
+    static func earlier(_ defaults: UserDefaults = .app) -> ImmersiveChoices {
         let chords = Shortcut.Purpose.allCases.compactMap { purpose in
             defaults.string(forKey: purpose.setting).map { (purpose.rawValue, $0) }
         }
@@ -149,7 +149,7 @@ struct ImmersiveChoices: Codable, Equatable {
 
 extension Machine {
     /// The machine's own choices. One that was never given any goes by what was saved for the whole app.
-    func immersiveChoices(_ defaults: UserDefaults = .standard) -> ImmersiveChoices {
+    func immersiveChoices(_ defaults: UserDefaults = .app) -> ImmersiveChoices {
         immersion ?? .earlier(defaults)
     }
 }
@@ -164,7 +164,7 @@ enum Immersion {
     /// The options of `notvm` for this machine's window.
     static func options(for machine: Machine) -> [String] {
         machine.immersiveChoices().options
-            + (UserDefaults.standard.bool(forKey: commandAsControl) ? ["--command-as-control"] : [])
+            + (UserDefaults.app.bool(forKey: commandAsControl) ? ["--command-as-control"] : [])
     }
 }
 

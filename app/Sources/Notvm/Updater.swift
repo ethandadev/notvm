@@ -82,7 +82,7 @@ final class Updater {
     @ObservationIgnored private var openWindow: (@MainActor () -> Void)?
     @ObservationIgnored private static let log = Logger(subsystem: "dev.ethanda.notvm", category: "updates")
 
-    init(services: Services = .live, store: UserDefaults = .standard, current: AppVersion? = Updater.bundleVersion) {
+    init(services: Services = .live, store: UserDefaults = .app, current: AppVersion? = Updater.bundleVersion) {
         (self.services, self.store, self.current) = (services, store, current)
         automatic = store.object(forKey: Settings.checkForUpdates) as? Bool
         lastChecked = (store.object(forKey: Settings.lastUpdateCheck) as? Double).map(Date.init(timeIntervalSince1970:))
