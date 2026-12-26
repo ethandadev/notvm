@@ -335,13 +335,16 @@ fn film(
     }
     let (mut pixels, mut frame, mut shown) = (Vec::new(), Vec::new(), Vec::new());
     let (mut seen, mut added) = (None, None::<Duration>);
+    let mut looked = Duration::ZERO;
     loop {
         let elapsed = began.elapsed();
         if length.is_some_and(|length| elapsed >= length) {
             break;
         }
-        // The first picture is at the start of the video.
-        let now = if added.is_none() { Duration::ZERO } else { elapsed };
+        // The first picture is at the start of the video. Another came at some time since the last look: the middle of
+        // that time is out by half as much as its end, however late a busy Mac lets the looks be.
+        let now = if added.is_none() { Duration::ZERO } else { looked + (elapsed - looked) / 2 };
+        looked = elapsed;
         // A screen that says it has not changed is not read; one that cannot say is read and compared.
         let changes = fb.changes();
         if added.is_none() || changes.is_none() || changes != seen {
