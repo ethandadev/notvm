@@ -397,12 +397,19 @@ impl<I: Input> App<I> {
         self.screens.iter().position(|s| s.window.as_ref().is_some_and(|(w, _)| w.id() == id))
     }
 
+    /// Whether the guest shows nothing on any monitor.
+    fn asleep(&self) -> bool {
+        self.screens.iter().all(|screen| screen.fb.source().is_none())
+    }
+
     /// The pointer is at `position` in the window of `number`, or beyond it.
     fn pointed(&mut self, number: usize, position: (f64, f64)) {
-        if self.screens.len() == 1 {
-            let screen = &self.screens[0];
+        // With every monitor off there is no desktop to have a place in: the window says one, so that the guest sees
+        // the pointer move and wakes.
+        if self.screens.len() == 1 || self.asleep() {
+            let screen = &self.screens[number];
             let Some((window, _)) = &screen.window else { return };
-            let area = screen.picture_area(window.inner_size(), self.fit, self.immersive.is_some());
+            let area = screen.picture_area(window.inner_size(), self.fit_of(number), self.immersed(number));
             let picture = (f64::from(screen.picture.0), f64::from(screen.picture.1));
             let at = (position.0 - area.x, position.1 - area.y);
             self.input.moved(guest_position((area.width, area.height), picture, at));
@@ -641,7 +648,8 @@ impl<I: Input> ApplicationHandler for App<I> {
                 };
                 let down = state == ElementState::Pressed;
                 // A press on a monitor the guest shows nothing on would land wherever its pointer was left.
-                if down && self.input.absolute() && !self.screens[number].in_use() {
+                // With every monitor off, as when the guest's screens sleep, a press anywhere is to wake it.
+                if down && self.input.absolute() && !self.screens[number].in_use() && !self.asleep() {
                     return;
                 }
                 // The capture goes to the window clicked.
