@@ -326,10 +326,14 @@ private struct OverviewCard: View {
             // As high as the line with its graph, so that the grid does not jump as a machine starts or stops.
             .frame(height: 18, alignment: .leading)
             if let footnote {
+                // The sizes alone could be taken for memory when read out.
+                let spoken = space == nil ? footnote : String(localized: "\(footnote) on disk")
                 Text(footnote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .help(spoken)
+                    .accessibilityLabel(spoken)
             }
             if let tags = machine.tags, !tags.isEmpty {
                 TagChips(tags: tags)
