@@ -1,0 +1,34 @@
+// Looks up outside an image with customBorderColors on: the colour a plain sampler reads there, and what a depth
+// comparison (GREATER_OR_EQUAL, references 0.3 and 0.7) says. Wants border.spv in the current folder.
+#include <vulkan/vulkan.h>
+#include <stdio.h>
+#include <stdlib.h>
+#define CK(x) do{VkResult r_=(x);if(r_){printf("%s -> %d\n",#x,r_);exit(1);}}while(0)
+static VkDevice d;
+static VkDeviceMemory al(VkMemoryRequirements r){VkMemoryAllocateInfo i={VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=r.size};VkDeviceMemory m;CK(vkAllocateMemory(d,&i,0,&m));return m;}
+int main(void){
+const char*ie[]={"VK_KHR_portability_enumeration"};VkApplicationInfo ai={VK_STRUCTURE_TYPE_APPLICATION_INFO,.apiVersion=VK_API_VERSION_1_3};
+VkInstanceCreateInfo ii={VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.flags=1,.pApplicationInfo=&ai,.enabledExtensionCount=1,.ppEnabledExtensionNames=ie};VkInstance in;CK(vkCreateInstance(&ii,0,&in));uint32_t n=1;VkPhysicalDevice pd;vkEnumeratePhysicalDevices(in,&n,&pd);
+VkPhysicalDeviceCustomBorderColorFeaturesEXT cf={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT,.customBorderColors=1,.customBorderColorWithoutFormat=1};const char*de[]={"VK_EXT_custom_border_color"};
+float pr=1;VkDeviceQueueCreateInfo qi={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,.queueCount=1,.pQueuePriorities=&pr};VkDeviceCreateInfo di={VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&cf,.queueCreateInfoCount=1,.pQueueCreateInfos=&qi,.enabledExtensionCount=1,.ppEnabledExtensionNames=de};CK(vkCreateDevice(pd,&di,0,&d));VkQueue q;vkGetDeviceQueue(d,0,0,&q);
+VkFormat F[2]={VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_D32_SFLOAT};VkImage im[2];VkImageView iv[2];
+for(int i=0;i<2;i++){VkImageCreateInfo x={VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,.format=F[i],.extent={4,4,1},.mipLevels=1,.arrayLayers=1,.samples=1,.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT};CK(vkCreateImage(d,&x,0,&im[i]));VkMemoryRequirements r;vkGetImageMemoryRequirements(d,im[i],&r);CK(vkBindImageMemory(d,im[i],al(r),0));
+ VkImageViewCreateInfo y={VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.image=im[i],.viewType=VK_IMAGE_VIEW_TYPE_2D,.format=F[i],.subresourceRange={i?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};CK(vkCreateImageView(d,&y,0,&iv[i]));}
+VkBufferCreateInfo bi={VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=256,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};VkBuffer b;CK(vkCreateBuffer(d,&bi,0,&b));VkMemoryRequirements r;vkGetBufferMemoryRequirements(d,b,&r);VkDeviceMemory bm=al(r);float*o;CK(vkMapMemory(d,bm,0,VK_WHOLE_SIZE,0,(void**)&o));CK(vkBindBufferMemory(d,b,bm,0));
+VkDescriptorSetLayoutBinding lb[3];for(int i=0;i<3;i++)lb[i]=(VkDescriptorSetLayoutBinding){i,i<2?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT};
+VkDescriptorSetLayoutCreateInfo li={VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=3,.pBindings=lb};VkDescriptorSetLayout dl;CK(vkCreateDescriptorSetLayout(d,&li,0,&dl));VkPipelineLayoutCreateInfo pi={VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&dl};VkPipelineLayout pl;CK(vkCreatePipelineLayout(d,&pi,0,&pl));
+static uint32_t code[4096];FILE*f=fopen("border.spv","rb");if(!f){perror("border.spv");return 1;}size_t z=fread(code,1,sizeof code,f);VkShaderModuleCreateInfo mi={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,.codeSize=z,.pCode=code};VkShaderModule m;CK(vkCreateShaderModule(d,&mi,0,&m));
+VkComputePipelineCreateInfo ci={VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,.stage={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=m,.pName="main"},.layout=pl};VkPipeline pp;CK(vkCreateComputePipelines(d,0,1,&ci,0,&pp));
+VkDescriptorPoolSize ps[2]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,8},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,4}};VkDescriptorPoolCreateInfo dp={VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=4,.poolSizeCount=2,.pPoolSizes=ps};VkDescriptorPool dpp;CK(vkCreateDescriptorPool(d,&dp,0,&dpp));
+VkCommandPoolCreateInfo cp={VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT};VkCommandPool cpp;CK(vkCreateCommandPool(d,&cp,0,&cpp));VkCommandBufferAllocateInfo ca={VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,0,cpp,0,1};VkCommandBuffer c;CK(vkAllocateCommandBuffers(d,&ca,&c));
+struct{const char*name;VkBorderColor color;float custom;}B[]={{"opaque black",VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK,0},{"custom 0.1",VK_BORDER_COLOR_FLOAT_CUSTOM_EXT,.1f},{"custom 0.9",VK_BORDER_COLOR_FLOAT_CUSTOM_EXT,.9f}};
+for(int k=0;k<3;k++){VkSampler s[2];for(int i=0;i<2;i++){float v=B[k].custom;VkSamplerCustomBorderColorCreateInfoEXT cu={VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT,.customBorderColor={.float32={v,v,v,v}}};
+  VkSamplerCreateInfo si={VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,B[k].color==VK_BORDER_COLOR_FLOAT_CUSTOM_EXT?&cu:0,.addressModeU=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.addressModeV=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,.compareEnable=i,.compareOp=VK_COMPARE_OP_GREATER_OR_EQUAL,.borderColor=B[k].color};CK(vkCreateSampler(d,&si,0,&s[i]));}
+ VkDescriptorSetAllocateInfo da={VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,0,dpp,1,&dl};VkDescriptorSet ds;CK(vkAllocateDescriptorSets(d,&da,&ds));VkDescriptorImageInfo x[2];VkDescriptorBufferInfo bb={b,0,VK_WHOLE_SIZE};VkWriteDescriptorSet w[3];
+ for(int i=0;i<3;i++){if(i<2)x[i]=(VkDescriptorImageInfo){s[i],iv[i],VK_IMAGE_LAYOUT_GENERAL};w[i]=(VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,0,ds,i,0,1,i<2?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,i<2?&x[i]:0,i==2?&bb:0};}vkUpdateDescriptorSets(d,3,w,0,0);
+ VkCommandBufferBeginInfo be={VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};CK(vkBeginCommandBuffer(c,&be));
+ VkClearColorValue col={.float32={.5,.5,.5,1}};VkClearDepthStencilValue depth={.5,0};VkImageSubresourceRange rc={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1},rd={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};vkCmdClearColorImage(c,im[0],VK_IMAGE_LAYOUT_GENERAL,&col,1,&rc);vkCmdClearDepthStencilImage(c,im[1],VK_IMAGE_LAYOUT_GENERAL,&depth,1,&rd);
+ VkMemoryBarrier mb={VK_STRUCTURE_TYPE_MEMORY_BARRIER,0,VK_ACCESS_MEMORY_WRITE_BIT,VK_ACCESS_MEMORY_READ_BIT};vkCmdPipelineBarrier(c,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&mb,0,0,0,0);
+ vkCmdBindPipeline(c,VK_PIPELINE_BIND_POINT_COMPUTE,pp);vkCmdBindDescriptorSets(c,VK_PIPELINE_BIND_POINT_COMPUTE,pl,0,1,&ds,0,0);vkCmdDispatch(c,1,1,1);CK(vkEndCommandBuffer(c));VkSubmitInfo su={VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&c};CK(vkQueueSubmit(q,1,&su,0));CK(vkQueueWaitIdle(q));
+ printf("%-12s colour %.1f shadow %.0f %.0f\n",B[k].name,o[0],o[4],o[5]);}
+return 0;}

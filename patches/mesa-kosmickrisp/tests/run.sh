@@ -14,6 +14,10 @@ for f in vert vert_adj frag gs_tri gs_dyn gs_adj gs_inst gs_outline; do
 done
 cc -O1 -I/opt/homebrew/include "$HERE/gstest.c" -o gstest -L/opt/homebrew/lib -lvulkan -Wl,-rpath,/opt/homebrew/lib
 cc -O1 -I/opt/homebrew/include "$HERE/imgtest.c" -o imgtest -L/opt/homebrew/lib -lvulkan -Wl,-rpath,/opt/homebrew/lib
+glslangValidator -V -S comp "$HERE/border.glsl" -o border.spv >/dev/null
+cc -O1 -I/opt/homebrew/include "$HERE/bordertest.c" -o bordertest -L/opt/homebrew/lib -lvulkan -Wl,-rpath,/opt/homebrew/lib
+echo "== border colours, as colour and shadow: opaque black 0.0 1 1, custom 0.1 the same but 0.1, custom 0.9 0.9 0 0"
+./bordertest
 echo "== an image of an unsupported format: size 0 align 1"
 ./imgtest
 while read -r t; do
