@@ -4,10 +4,11 @@ notvm runs arm64 guests only. An x86_64 Linux program can still run in one throu
 FEX-Emu, which translates its instructions as it goes. `notvm guest x86-setup` installs one of them in a running Linux
 machine over ssh and registers it with the kernel's binfmt_misc, so that an x86_64 program then starts by its name like
 any other. Nothing is installed in a guest unless you run this and say yes.
+In the app it is Machine > Run x86-64 Programs…, for a Linux machine that is running.
 
-Written 2026-12-18. Tried with box64 in the Debian 13 lab machine ([lab-vm.md](lab-vm.md)); FEX was not tried (see
-the end). **Version: notvm 0.8.0** (a build of the checkout that day), with box64 0.3.4. The results have not been rerun
-with 0.9.0 or 1.0.0 or with a newer box64, and the timings are single runs.
+What works, as tried: box64 on Debian 13 (2026-12-18) and on Ubuntu 24.04 (2026-12-26), FEX-Emu on Ubuntu 24.04
+(2026-12-26). Ubuntu 24.04's box64 is old and runs few of the programs below; there, use FEX. The timings are single
+runs, not benchmarks.
 
 ```sh
 notvm guest x86-setup --ssh lab@127.0.0.1:2222 -i ~/notvm-lab/key            # says what it would do, then asks
@@ -27,13 +28,17 @@ guest (`sh x86-setup.sh plan box64`).
 
 | Engine | From | In the guest |
 |---|---|---|
-| box64 (default) | the distribution's own archive: Debian 13 has box64 0.3.4 in main; Ubuntu's universe has one on recent releases (not checked here) | `box64` and the x86_64 C and C++ runtime as Debian's `*-amd64-cross` packages (no multiarch); about 30 MB. The package's `/usr/lib/binfmt.d/box64.conf` registers it |
-| FEX-Emu | FEX's Ubuntu PPA (`ppa:fex-emu/fex`), added with its signing key pinned by fingerprint (`EDB98BFE8A2310DC9C4A376E76DBFEBEA206F5AC`) | `fex-emu-armv8.4`, `-armv8.2` or `-armv8.0`, whichever the processor's features allow (Apple's cores get 8.4) |
-| FEX root file system (`--rootfs`) | FEX's own `FEXRootFSFetcher` | an x86_64 Ubuntu image in `~/.fex-emu`, about 1 GB, which FEX checks against the hash in its own list; that hash is FEX's, not pinned by notvm |
+| box64 (default) | the distribution's own archive: Debian 13 has box64 0.3.4 in main; Ubuntu 24.04's universe has 0.2.6 | `box64` and the x86_64 C and C++ runtime as Debian's `*-amd64-cross` packages (no multiarch); about 30 MB. The package's `/usr/lib/binfmt.d/box64.conf` registers it |
+| FEX-Emu | FEX's Ubuntu PPA (`ppa:fex-emu/fex`), added with its signing key pinned by fingerprint (`EDB98BFE8A2310DC9C4A376E76DBFEBEA206F5AC`) | `fex-emu-armv8.4`, `-armv8.2` or `-armv8.0`, whichever the processor's features allow (Apple's cores get 8.4), and `fex-emu-binfmt64`, which registers it. The emulator's package depends on Qt, GTK and zenity |
+| FEX root file system (`--rootfs`) | FEX's own `FEXRootFSFetcher` | an x86_64 Ubuntu image in `~/.local/share/fex-emu` (a download of about 500 MB for Ubuntu 24.04), which FEX checks against the hash in its own list; that hash is FEX's, not pinned by notvm |
 
 Only signed apt packages are installed. If the guest's sources have no box64 (an older Debian, another distribution),
 the script stops and says so; it does not download box64 from GitHub instead. FEX is not packaged for Debian, and the
 PPA's packages are built against Ubuntu's libraries, so `--engine fex` refuses a guest that is not Ubuntu.
+`fex-emu-binfmt64` conflicts with `qemu-user-static`; where that is installed the set-up stops and leaves it.
+
+With both box64 and FEX set up, an x86_64 program started by its name runs under the one registered last. Name the one
+you want to be sure: `box64 ./program` or `FEX ./program`.
 
 box64 runs x86_64 programs against the guest's own arm64 libraries where it has a wrapper for them (libc, libm,
 libstdc++, zlib, liblzma, SDL, OpenGL, Vulkan and many more), and runs an x86_64 copy of any other library the program
@@ -41,10 +46,10 @@ needs. Those x86_64 libraries are yours to provide: extract them from the amd64 
 `BOX64_LD_LIBRARY_PATH` at them. FEX instead runs the whole program, libraries and all, as x86_64 code from its root
 file system, which is why it needs one.
 
-## Tried on 2026-12-18
+## box64 on Debian 13, 2026-12-18
 
 Debian 13 lab machine, kernel 6.12.121, 4 KiB pages, 2 vCPUs and 4 GiB, headless; host an M3 Max on macOS 26; notvm
-0.8.0 from this checkout. Single runs, not benchmarks.
+0.8.0 from a checkout of that day.
 
 | What | Result | Timing |
 |---|---|---|
@@ -69,12 +74,28 @@ BOX64_LD_LIBRARY_PATH=$PWD/root/usr/lib/x86_64-linux-gnu ./root/usr/bin/rg --ver
 amd64 package lists. Installing amd64 packages with `apt install foo:amd64` also works on Debian once the
 architecture is added, and puts their libraries where box64 looks.
 
+## FEX and box64 on Ubuntu 24.04, 2026-12-26
+
+Ubuntu 24.04 arm64, kernel 6.8.0, 4 KiB pages, 2 vCPUs and 2 GiB, headless, on notvm 1.0.0. FEX-Emu 2612.1 from the
+PPA and box64 0.2.6 from universe, both installed, checked and removed again with `x86-setup`. The programs are Ubuntu's
+amd64 packages, extracted into one directory, which was FEX's root file system (`FEX_ROOTFS=$PWD/root`) and box64's
+library path (`BOX64_LD_LIBRARY_PATH=$PWD/root/usr/lib/x86_64-linux-gnu`). Each was started as `FEX program` or
+`box64 program`.
+
+| Program | FEX | box64 |
+|---|---|---|
+| the built-in test program (by its name) | works | works |
+| GNU `hello` 2.10 | works | broken: symbol `error` not found, and it exits 0 all the same |
+| ripgrep 14.1.0: `--version`, and a search | works (search 90 ms) | works (search 50 ms) |
+| jq 1.7.1, adding up 100 000 numbers | works (90 ms) | broken: symbol `drem` not found |
+| xz 5.4.5, `-T1 -1` of 68 MB of base64 text (the guest's own arm64 xz: 9.7 s) | works, 15.4 s, and the output decompresses to the input | broken as is (`lzma_index_stream_count` not found, segmentation fault); with `BOX64_EMULATED_LIBS=liblzma.so.5` it runs, 17.1 s |
+
 ## Not tried
 
-- FEX-Emu at all: there was no Ubuntu guest. The PPA's key, series (22.04 to 26.10) and package names were read off
-  its Launchpad page on 2026-12-18; the setup path is written, not run.
-- Programs with a window (box64's SDL, OpenGL and Vulkan wrappers would take the guest's virgl and Venus drivers),
-  Steam, Wine.
-- A guest with 16 KiB pages (notvm's guests have whichever page size their kernel was built with; Debian's is 4 KiB).
-  box64 and FEX are built for 4 KiB, and the script warns otherwise.
-- A button in the app: this is the command line only for now.
+- FEX's own root file system. `FEXRootFSFetcher` started fetching it (501 MB) and was stopped, at this line's speed; its
+  unpacking, and a program run from it, have not been seen.
+- Programs with a window (box64's and FEX's OpenGL and Vulkan would take the guest's virgl and Venus drivers), Steam,
+  Wine, 32-bit x86 programs (`fex-emu-binfmt32` is not installed).
+- The other Ubuntu releases the PPA has packages for, and a newer box64 than Ubuntu 24.04's.
+- A guest with 16 KiB pages (notvm's guests have whichever page size their kernel was built with; Debian's and Ubuntu's
+  are 4 KiB). box64 and FEX are built for 4 KiB, and the script warns otherwise.

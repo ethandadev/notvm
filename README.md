@@ -122,7 +122,7 @@ Only ARM (arm64) systems run. [The details, and which apps and games were tried]
 **From the command line only, for now**
 
 - [Encrypted disks](docs/encryption.md), a serial port, and the Mac's light sensor.
-- [x86-64 programs in a Linux machine](docs/x86-programs.md), through box64: `notvm guest x86-setup`.
+- [x86-64 programs in a Linux machine](docs/x86-programs.md), through box64 or FEX-Emu: `notvm guest x86-setup`.
 - `notvm scorecard`, which shows [what virtualization detectors still see](docs/scorecard.md).
 
 Everything is in the [command line guide](docs/command-line.md), with the keys that work in a machine's window.
