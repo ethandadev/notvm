@@ -91,6 +91,11 @@ impl<T> Table<T> {
         Ok(Id { index, generation: entry.generation, kind: PhantomData })
     }
 
+    /// Whether the next [`insert`](Self::insert) succeeds.
+    pub(crate) fn has_room(&self) -> bool {
+        !self.free.is_empty() || self.entries.len() < MAX_OBJECTS
+    }
+
     pub fn get(&self, id: Id<T>) -> Result<&T> {
         let entry = self.entries.get(id.index as usize).filter(|entry| entry.generation == id.generation);
         entry.and_then(|entry| entry.value.as_ref()).ok_or(Error::Stale)

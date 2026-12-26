@@ -350,3 +350,16 @@ fn a_copy_of_one_byte_pixels_may_start_at_any_byte() {
         assert_eq!(record(&scene, vec![command]), Ok(()), "{offset}");
     }
 }
+
+#[test]
+fn a_full_table_of_sets_takes_no_room_from_a_pool() {
+    let device = Device::new(Fake::new()).unwrap();
+    let layout = device.create_set_layout(Vec::new()).unwrap();
+    let all = 1 << 20;
+    let large = device.create_pool(&PoolDesc { max_sets: all, descriptors: 0 }).unwrap();
+    let sets = device.allocate_sets(large, &vec![layout; all as usize]).unwrap();
+    let small = device.create_pool(&PoolDesc { max_sets: 1, descriptors: 0 }).unwrap();
+    assert_eq!(device.allocate_sets(small, &[layout]), Err(Error::OutOfMemory));
+    device.free_sets(large, &sets[..1]).unwrap();
+    assert_eq!(device.allocate_sets(small, &[layout]).map(|sets| sets.len()), Ok(1));
+}
