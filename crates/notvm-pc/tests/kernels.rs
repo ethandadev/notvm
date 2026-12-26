@@ -69,7 +69,6 @@ fn alone(_: &mut Machine, _: usize) -> bool {
 }
 
 /// Put a line of the I/O APIC up or down, as a chip would.
-#[allow(dead_code)]
 fn line(m: &mut Machine, n: u8, up: bool) {
     let mut board = m.board();
     let Board { ioapic, lapic, .. } = &mut *board;
@@ -120,4 +119,29 @@ fn timers_and_priorities() {
                   ppr-after";
     assert_eq!(run.printed, passed(&checks.split_whitespace().collect::<Vec<_>>()));
     assert_eq!(run.stops, [Stopped::Idle]);
+}
+
+#[test]
+fn lines_through_the_io_apic() {
+    // What the test does each time the kernel sleeps with nothing to wake it.
+    let outside = |m: &mut Machine, turn: usize| {
+        let moves: &[(u8, bool)] = match turn {
+            0 => &[(6, true)],
+            // No rise, then one.
+            1 => &[(6, true), (6, false), (6, true)],
+            2 => &[(5, true)],
+            3 => &[(5, false), (6, false), (6, true)],
+            _ => return false,
+        };
+        for &(n, up) in moves {
+            line(m, n, up);
+        }
+        true
+    };
+    let run = kernel(include_bytes!("../../../tests/x86/kernels/lines.bin"), &outside);
+    let expected = "ioapic-version ok\nready\nedge-rise ok\nedge-again ok\nlevel-sent-again ok\n\
+                    remote-irr-set ok\nremote-irr-cleared ok\nlevel-unmasked ok\nlower\nlevel-down-quiet ok\n\
+                    edge-wakes ok\nactive-low ok\ndone\n";
+    assert_eq!(run.printed, expected);
+    assert_eq!(run.stops, [Stopped::Idle; 5]);
 }
