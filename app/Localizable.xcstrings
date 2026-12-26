@@ -243,16 +243,6 @@
     "%lld running" : {
 
     },
-    "%lld%% of %lld cores" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld%% of %2$lld cores"
-          }
-        }
-      }
-    },
     "%lld%% of %lld cores · %@" : {
       "localizations" : {
         "en" : {
@@ -2325,6 +2315,26 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Processor %1$lld percent, memory %2$lld percent"
+          }
+        }
+      }
+    },
+    "Processor %lld%% of %lld cores, memory %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Processor %1$lld%% of %2$lld cores, memory %3$@"
+          }
+        }
+      }
+    },
+    "Processor %lld%% of %lld cores, memory %@, running for %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Processor %1$lld%% of %2$lld cores, memory %3$@, running for %4$@"
           }
         }
       }

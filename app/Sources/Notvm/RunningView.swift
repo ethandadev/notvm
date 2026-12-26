@@ -95,19 +95,54 @@ struct UsageLine: View {
 
     var body: some View {
         if let usage = library.usage[machine.id] {
-            HStack(spacing: 14) {
-                Label("\(Int((usage.cores * 100 / Double(max(1, machine.cpus))).rounded()))% of \(machine.cpus) cores",
-                      systemImage: "cpu")
-                Label(DiskSpace.capacity(Int64(usage.memory)), systemImage: "memorychip")
-                if let since = library.since[machine.id] {
-                    Label { Text(since, style: .timer) } icon: { Image(systemName: "clock") }
-                }
-                Spacer()
-                if sparkline { UsageSparkline(machine: machine) }
+            let percent = Int((usage.cores * 100 / Double(max(1, machine.cpus))).rounded())
+            let memory = DiskSpace.capacity(Int64(usage.memory))
+            let since = library.since[machine.id]
+            let words = words(percent: percent, memory: memory, since: since)
+            // Where there is not room for all of it, the time goes first and then the graph: nothing wraps.
+            ViewThatFits(in: .horizontal) {
+                line(percent: percent, memory: memory, since: since, graph: sparkline)
+                line(percent: percent, memory: memory, since: nil, graph: sparkline)
+                line(percent: percent, memory: memory, since: nil, graph: false)
             }
             .font(.callout.monospacedDigit())
             .foregroundStyle(.secondary)
+            // What the short line leaves out is still here.
+            .help(words)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(words)
         }
+    }
+
+    private func line(percent: Int, memory: String, since: Date?, graph: Bool) -> some View {
+        HStack(spacing: 12) {
+            figure("cpu") { Text(Double(percent) / 100, format: .percent.precision(.fractionLength(0))) }
+            figure("memorychip") { Text(memory) }
+            if let since {
+                figure("clock") { Text(since, style: .timer) }
+            }
+            Spacer(minLength: 0)
+            if graph { UsageSparkline(machine: machine) }
+        }
+        .lineLimit(1)
+    }
+
+    /// A symbol and its number, closer than a `Label` sets them, and never cut: that is how the line's width is known.
+    private func figure(_ symbol: String, _ text: () -> Text) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+            text()
+        }
+        .fixedSize()
+    }
+
+    private func words(percent: Int, memory: String, since: Date?) -> String {
+        guard let since else {
+            return String(localized: "Processor \(percent)% of \(machine.cpus) cores, memory \(memory)")
+        }
+        let time = Duration.seconds(max(0, Date.now.timeIntervalSince(since)))
+            .formatted(.units(allowed: [.days, .hours, .minutes], width: .wide))
+        return String(localized: "Processor \(percent)% of \(machine.cpus) cores, memory \(memory), running for \(time)")
     }
 }
 
