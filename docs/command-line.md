@@ -410,6 +410,9 @@ address from your router (`scripts/lab-vm.sh start --bridge en0` shows it).
 
 ### Between machines
 
+In the app, a machine's Network tab has **Reaches** for this and for `--host-only`; the machines set to private meet in
+the `lan` folder of the app's library. `--bridge` needs `sudo`, so under Advanced there the app only copies the command.
+
 `--vm-network <directory>` puts a machine's adapter on a network with the other machines started with the same
 directory, in place of the usual network: no internet, no Mac, no port forwards. It cannot go with the options of the
 usual network. Nothing hands out addresses, so give the guests static ones (`ip addr add 192.168.50.1/24 dev <if>`,
@@ -895,7 +898,7 @@ It is a plain HID gamepad. Linux and Windows drive it without installing anythin
 (many on Windows) do not see it**, and there is no rumble. A guest can tell it is virtual, so it cannot go with
 `--stealth`. A Debian 13 guest reads every button, the direction pad, sticks and triggers that `ctl gamepad` sets
 (`/dev/input`); not tried with a game, in Windows or with a real pad. The Mac's side of a controller has only been
-read from one made in software. The app has no switch for it yet.
+read from one made in software. In the app it is **Game controller**, on a machine's Input tab.
 
 ## A fingerprint reader (Touch ID)
 
@@ -912,7 +915,7 @@ works, what it cannot do (Windows Hello, several users on one reader) and what h
 ```
 
 The reader's templates (names only) are kept in `disk.img.fingerprint`. With `--fingerprint` the machine's process is
-not sandboxed unless `--sandbox` says so. The app has no switch for it yet.
+not sandboxed unless `--sandbox` says so. In the app it is **Fingerprint reader**, on a machine's Input tab.
 
 ## USB drives while a machine runs
 
