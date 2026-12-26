@@ -232,7 +232,9 @@ builds has them fixed, and `./scripts/build-app.sh` puts that one in the app whe
 **Vulkan** (experimental, Linux guests) is a second switch on top of 3D: the guest's Vulkan 1.4 runs on the Mac's GPU
 through Mesa's Venus and KosmicKrisp. The app carries everything it needs on the Mac's side; turn on "3D acceleration"
 and "Vulkan" for the machine. The guest needs Mesa's driver (on Arch, `pacman -S vulkan-virtio`). Programs then see
-`Virtio-GPU Venus (Apple …)`, which says plainly that this is a virtual machine. From a checkout:
+`Virtio-GPU Venus (Apple …)`, which says plainly that this is a virtual machine. Which Vulkan features a program is
+offered depends on the driver the app carries, so an update of notvm can add to them for a machine that already exists:
+the machine's [hardware revision](stealth.md#the-hardware-revision) does not hold them back. From a checkout:
 
 ```sh
 brew install mesa libepoxy vulkan-loader
