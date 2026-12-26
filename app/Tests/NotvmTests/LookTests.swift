@@ -45,34 +45,6 @@ private func machine(_ keep: Keep, _ name: String = "Debian") throws -> Machine 
     #expect(host.fittingSize.height < 700)
 }
 
-/// What VoiceOver would find in a view: SwiftUI's own elements declare no protocol, and so are asked by name.
-@MainActor
-private struct Element {
-    let object: NSObject
-
-    private func value(_ key: String) -> Any? {
-        object.responds(to: NSSelectorFromString(key)) ? object.value(forKey: key) : nil
-    }
-
-    var role: String { value("accessibilityRole") as? String ?? "" }
-    var words: String { [value("accessibilityLabel"), value("accessibilityValue")].compactMap { $0 as? String }.joined(separator: " ") }
-    var help: String { value("accessibilityHelp") as? String ?? "" }
-    /// In the screen's coordinates.
-    var frame: CGRect { (value("accessibilityFrame") as? NSValue)?.rectValue ?? .zero }
-    var all: [Element] {
-        [self] + (value("accessibilityChildren") as? [Any] ?? []).compactMap { $0 as? NSObject }
-            .flatMap { Element(object: $0).all }
-    }
-}
-
-/// SwiftUI describes its controls only once an assistive app asks; this asks as one would.
-@MainActor
-private func listen() {
-    NSApplication.shared.setActivationPolicy(.prohibited)
-    NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
-                                 with: NSNumber(value: true), with: "AXEnhancedUserInterface")
-}
-
 @MainActor
 private func window(of view: some View, width: CGFloat, height: CGFloat, dark: Bool = false) async throws -> NSWindow {
     listen()
@@ -260,12 +232,6 @@ private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
     #expect(met == Set(names))
 }
 
-/// A window that answers as the one in front, far off every screen: a click then does what it would there.
-private final class FrontWindow: NSWindow {
-    override var isKeyWindow: Bool { true }
-    override var canBecomeKey: Bool { true }
-}
-
 private final class Number { var value = 4 }
 
 /// A click on plus must not take the keyboard: the arrows, meant to scroll the page, would then undo it.
@@ -276,32 +242,15 @@ private final class Number { var value = 4 }
         ValueStepper(title: "Cores", shown: "cores", value: Binding { number.value } set: { number.value = $0 },
                      range: 1...8)
     }.formStyle(.grouped)
-    // Without a title bar, which the system would not let off the screen. SwiftUI takes no click in a window that is
-    // not ordered in.
-    let window = FrontWindow(contentRect: NSRect(x: -30000, y: -30000, width: 500, height: 200),
-                             styleMask: [.borderless], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    listen()
-    window.contentView = NSHostingView(rootView: view.frame(width: 500, height: 200))
-    window.orderBack(nil)
-    defer {
-        window.orderOut(nil)
-        window.contentView = NSView()
-    }
+    let window = FrontWindow(view, width: 500, height: 200)
+    defer { window.dismiss() }
     try await Task.sleep(for: .milliseconds(900))
     let found = Element(object: try #require(window.contentView)).all
     // The capsule is read as one control; plus is its right half.
     let stepper = try #require(found.first { $0.role == "AXIncrementor" })
     let frame = window.convertFromScreen(stepper.frame)
     let before = window.firstResponder
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-        let event = try #require(NSEvent.mouseEvent(
-            with: type, location: NSPoint(x: frame.maxX - 16, y: frame.midY), modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: 1))
-        window.sendEvent(event)
-        try await Task.sleep(for: .milliseconds(100))
-    }
+    try await window.click(at: NSPoint(x: frame.maxX - 16, y: frame.midY))
     try await Task.sleep(for: .milliseconds(400))
     #expect(number.value == 5, "the click did not reach plus")
     #expect(window.firstResponder === before)
@@ -356,30 +305,14 @@ private final class Number { var value = 4 }
     let machine = try machine(keep)
     var pressed = 0
     keep.library.powerButton = { _, _ in pressed += 1 }
-    let window = FrontWindow(contentRect: NSRect(x: -30000, y: -30000, width: 700, height: 600),
-                             styleMask: [.borderless], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    listen()
-    window.contentView = NSHostingView(
-        rootView: OverviewView().environment(keep.library).frame(width: 700, height: 600))
-    window.orderBack(nil)
-    defer {
-        window.orderOut(nil)
-        window.contentView = NSView()
-    }
+    let window = FrontWindow(OverviewView().environment(keep.library), width: 700, height: 600)
+    defer { window.dismiss() }
     func click(_ name: String) async throws {
         try await Task.sleep(for: .milliseconds(1300))
         let found = Element(object: try #require(window.contentView)).all
         let button = try #require(found.first { $0.role == "AXButton" && $0.words.hasPrefix(name) }, "no \(name)")
         let frame = window.convertFromScreen(button.frame)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try #require(NSEvent.mouseEvent(
-                with: type, location: NSPoint(x: frame.midX, y: frame.midY), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: 1))
-            window.sendEvent(event)
-            try await Task.sleep(for: .milliseconds(60))
-        }
+        try await window.click(at: NSPoint(x: frame.midX, y: frame.midY))
         try await Task.sleep(for: .milliseconds(300))
     }
     func run(since: Date) {
