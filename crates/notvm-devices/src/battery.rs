@@ -286,8 +286,8 @@ impl Battery {
         }
     }
 
-    /// The same, calling `tell` within two seconds of the adapter going in or out, so that the guest can be told
-    /// (`GED1` in `power.asl`). Only a machine that is shown the power tables has anything to tell: call it after
+    /// The same, calling `tell` when the adapter goes in or out, so that the guest can be told (`GED1` in
+    /// `power.asl`): within two seconds of [`pretend_unplugged`], and of a real cable within about ten. Only a machine that is shown the power tables has anything to tell: call it after
     /// [`Battery::shown_as`].
     pub fn telling(self, tell: impl Fn() + Send + 'static) -> Battery {
         if self.design.is_some() {
@@ -327,7 +327,9 @@ impl Battery {
                 }
                 if turn % 5 == 0 {
                     if let Some(p) = host_power() {
-                        shared.lock().unwrap().power = p;
+                        let mut host = shared.lock().unwrap();
+                        host.power = p;
+                        host.announce();
                     }
                 }
             }
