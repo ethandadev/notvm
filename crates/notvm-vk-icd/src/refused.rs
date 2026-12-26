@@ -89,58 +89,12 @@ pub unsafe extern "system" fn create_buffer_view(
 
 pub extern "system" fn destroy_buffer_view(_: vk::Device, _: vk::BufferView, _: *const vk::AllocationCallbacks<'_>) {}
 
-pub unsafe extern "system" fn create_sampler(
-    _: vk::Device,
-    _: *const vk::SamplerCreateInfo<'_>,
-    _: *const vk::AllocationCallbacks<'_>,
-    out: *mut vk::Sampler,
-) -> vk::Result {
-    // SAFETY: the caller's place for one handle.
-    unsafe { nothing(out) };
-    REFUSED
-}
-
-pub extern "system" fn destroy_sampler(_: vk::Device, _: vk::Sampler, _: *const vk::AllocationCallbacks<'_>) {}
-
-pub unsafe extern "system" fn create_framebuffer(
-    _: vk::Device,
-    _: *const vk::FramebufferCreateInfo<'_>,
-    _: *const vk::AllocationCallbacks<'_>,
-    out: *mut vk::Framebuffer,
-) -> vk::Result {
-    // SAFETY: the caller's place for one handle.
-    unsafe { nothing(out) };
-    REFUSED
-}
-
-pub extern "system" fn destroy_framebuffer(_: vk::Device, _: vk::Framebuffer, _: *const vk::AllocationCallbacks<'_>) {}
-
-pub unsafe extern "system" fn create_render_pass(
-    _: vk::Device,
-    _: *const vk::RenderPassCreateInfo<'_>,
-    _: *const vk::AllocationCallbacks<'_>,
-    out: *mut vk::RenderPass,
-) -> vk::Result {
-    // SAFETY: the caller's place for one handle.
-    unsafe { nothing(out) };
-    REFUSED
-}
-
-pub extern "system" fn destroy_render_pass(_: vk::Device, _: vk::RenderPass, _: *const vk::AllocationCallbacks<'_>) {}
-
-pub extern "system" fn get_render_area_granularity(_: vk::Device, _: vk::RenderPass, _: *mut vk::Extent2D) {}
-
 pub unsafe extern "system" fn cmd_set_line_width(commands: vk::CommandBuffer, _: f32) {
     // SAFETY: the caller's promise.
     unsafe { refuse(commands) };
 }
 
 pub unsafe extern "system" fn cmd_set_depth_bias(commands: vk::CommandBuffer, _: f32, _: f32, _: f32) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
-pub unsafe extern "system" fn cmd_set_blend_constants(commands: vk::CommandBuffer, _: *const [f32; 4usize]) {
     // SAFETY: the caller's promise.
     unsafe { refuse(commands) };
 }
@@ -197,19 +151,6 @@ pub unsafe extern "system" fn cmd_dispatch(commands: vk::CommandBuffer, _: u32, 
 }
 
 pub unsafe extern "system" fn cmd_dispatch_indirect(commands: vk::CommandBuffer, _: vk::Buffer, _: vk::DeviceSize) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
-pub unsafe extern "system" fn cmd_copy_image(
-    commands: vk::CommandBuffer,
-    _: vk::Image,
-    _: vk::ImageLayout,
-    _: vk::Image,
-    _: vk::ImageLayout,
-    _: u32,
-    _: *const vk::ImageCopy,
-) {
     // SAFETY: the caller's promise.
     unsafe { refuse(commands) };
 }
@@ -369,25 +310,6 @@ pub unsafe extern "system" fn cmd_copy_query_pool_results(
     unsafe { refuse(commands) };
 }
 
-pub unsafe extern "system" fn cmd_begin_render_pass(
-    commands: vk::CommandBuffer,
-    _: *const vk::RenderPassBeginInfo<'_>,
-    _: vk::SubpassContents,
-) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
-pub unsafe extern "system" fn cmd_next_subpass(commands: vk::CommandBuffer, _: vk::SubpassContents) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
-pub unsafe extern "system" fn cmd_end_render_pass(commands: vk::CommandBuffer) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
 pub unsafe extern "system" fn cmd_execute_commands(commands: vk::CommandBuffer, _: u32, _: *const vk::CommandBuffer) {
     // SAFETY: the caller's promise.
     unsafe { refuse(commands) };
@@ -490,53 +412,7 @@ pub unsafe extern "system" fn cmd_draw_indexed_indirect_count(
     unsafe { refuse(commands) };
 }
 
-pub unsafe extern "system" fn create_render_pass2(
-    _: vk::Device,
-    _: *const vk::RenderPassCreateInfo2<'_>,
-    _: *const vk::AllocationCallbacks<'_>,
-    out: *mut vk::RenderPass,
-) -> vk::Result {
-    // SAFETY: the caller's place for one handle.
-    unsafe { nothing(out) };
-    REFUSED
-}
-
-pub unsafe extern "system" fn cmd_begin_render_pass2(
-    commands: vk::CommandBuffer,
-    _: *const vk::RenderPassBeginInfo<'_>,
-    _: *const vk::SubpassBeginInfo<'_>,
-) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
-pub unsafe extern "system" fn cmd_next_subpass2(
-    commands: vk::CommandBuffer,
-    _: *const vk::SubpassBeginInfo<'_>,
-    _: *const vk::SubpassEndInfo<'_>,
-) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
-pub unsafe extern "system" fn cmd_end_render_pass2(commands: vk::CommandBuffer, _: *const vk::SubpassEndInfo<'_>) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
 pub extern "system" fn reset_query_pool(_: vk::Device, _: vk::QueryPool, _: u32, _: u32) {}
-
-pub extern "system" fn get_semaphore_counter_value(_: vk::Device, _: vk::Semaphore, _: *mut u64) -> vk::Result {
-    REFUSED
-}
-
-pub extern "system" fn wait_semaphores(_: vk::Device, _: *const vk::SemaphoreWaitInfo<'_>, _: u64) -> vk::Result {
-    REFUSED
-}
-
-pub extern "system" fn signal_semaphore(_: vk::Device, _: *const vk::SemaphoreSignalInfo<'_>) -> vk::Result {
-    REFUSED
-}
 
 pub extern "system" fn get_buffer_device_address(
     _: vk::Device,
@@ -614,26 +490,12 @@ pub unsafe extern "system" fn cmd_wait_events2(
     unsafe { refuse(commands) };
 }
 
-pub unsafe extern "system" fn cmd_pipeline_barrier2(commands: vk::CommandBuffer, _: *const vk::DependencyInfo<'_>) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
 pub unsafe extern "system" fn cmd_write_timestamp2(
     commands: vk::CommandBuffer,
     _: vk::PipelineStageFlags2,
     _: vk::QueryPool,
     _: u32,
 ) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
-pub extern "system" fn queue_submit2(_: vk::Queue, _: u32, _: *const vk::SubmitInfo2<'_>, _: vk::Fence) -> vk::Result {
-    REFUSED
-}
-
-pub unsafe extern "system" fn cmd_copy_image2(commands: vk::CommandBuffer, _: *const vk::CopyImageInfo2<'_>) {
     // SAFETY: the caller's promise.
     unsafe { refuse(commands) };
 }

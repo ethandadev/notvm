@@ -1,9 +1,14 @@
 //! What the physical device says about itself: only what works.
 
 use std::ffi::c_char;
+use std::sync::OnceLock;
 
 use ash::vk;
-use notvm_vk::{caps, Format};
+use notvm_mtl::api::{Address, Border, Filter, SamplerDesc};
+use notvm_vk::{
+    caps, Attachment, Cmd, CommandBuffer, DepthAttachment, DepthLoad, Device as Core, Format, ImageDesc, Load, Rect,
+    ViewDesc,
+};
 
 use crate::handle::*;
 use crate::instance::{Physical, API_VERSION};
@@ -32,15 +37,103 @@ fn name<const N: usize>(text: &str) -> [c_char; N] {
     name
 }
 
+/// What of pictures the core can make on this GPU. It is asked rather than written down, so that
+/// nothing is reported that does not work.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pictures {
+    pub samplers: bool,
+    pub depth: bool,
+    pub linear: bool,
+    /// Images of more levels and layers than one.
+    pub levels: bool,
+}
+
+/// Whether the core makes such an image and gives it memory.
+fn makes(core: &Core<crate::Gpu>, desc: &ImageDesc) -> bool {
+    let tried = || {
+        let image = core.create_image(desc).ok()?;
+        let memory = core.allocate(core.image_requirements(image).ok()?.size).ok()?;
+        let bound = core.bind_image(image, memory, 0).ok();
+        core.destroy_image(image).ok()?;
+        core.free(memory).ok()?;
+        bound
+    };
+    tried().is_some()
+}
+
+/// Whether a rendering with a depth attachment can be recorded: an image of depth alone says
+/// nothing of that.
+fn draws_depth(core: &Core<crate::Gpu>) -> bool {
+    let tried = || {
+        let image = |format| {
+            let desc = ImageDesc { target: true, ..ImageDesc::new(format, 4, 4) };
+            let image = core.create_image(&desc).ok()?;
+            let memory = core.allocate(core.image_requirements(image).ok()?.size).ok()?;
+            core.bind_image(image, memory, 0).ok()?;
+            core.create_view(image, &ViewDesc::whole(format)).ok()
+        };
+        let color = Attachment { view: image(Format::R8G8B8A8Unorm)?, load: Load::DontCare, store: false };
+        let depth = DepthAttachment { view: image(Format::D32Sfloat)?, load: DepthLoad::Clear(1.0), store: false };
+        let mut commands = CommandBuffer::default();
+        core.begin(&mut commands, true).ok()?;
+        let area = Rect { x: 0, y: 0, width: 4, height: 4 };
+        core.push(&mut commands, Cmd::BeginRendering { area, colors: &[color], depth: Some(depth) });
+        core.push(&mut commands, Cmd::EndRendering);
+        core.end(&mut commands).ok()
+    };
+    // What it made goes with the core, which was made to be asked.
+    tried().is_some()
+}
+
+fn probe(core: &Core<crate::Gpu>) -> Pictures {
+    let sampler = SamplerDesc {
+        min: Filter::Linear,
+        mag: Filter::Linear,
+        mip: None,
+        address: [Address::Repeat; 3],
+        border: Border::TransparentBlack,
+        min_lod: 0.0,
+        max_lod: 0.0,
+        anisotropy: 1,
+        compare: None,
+        normalized: true,
+    };
+    let samplers = core.create_sampler(&sampler).map(|made| core.destroy_sampler(made)).is_ok();
+    let color = ImageDesc { sampled: true, ..ImageDesc::new(Format::R8G8B8A8Unorm, 4, 4) };
+    Pictures {
+        samplers,
+        depth: draws_depth(core),
+        linear: makes(core, &ImageDesc { linear: true, ..color }),
+        levels: makes(core, &ImageDesc { levels: 2, layers: 2, ..color }),
+    }
+}
+
+pub fn pictures() -> Pictures {
+    static FOUND: OnceLock<Pictures> = OnceLock::new();
+    *FOUND.get_or_init(|| {
+        let core = crate::open().ok().and_then(|gpu| Core::new(gpu).ok());
+        core.as_ref().map(probe).unwrap_or_default()
+    })
+}
+
 /// The most descriptors of one kind in a set, a stage and a layout.
 const DESCRIPTORS: u32 = notvm_msl::layout::MAX_DESCRIPTORS;
 
 pub fn limits() -> vk::PhysicalDeviceLimits {
     let side = caps::MAX_IMAGE_SIDE;
     let one = vk::SampleCountFlags::TYPE_1;
+    let pictures = pictures();
+    let sampled = if pictures.samplers { DESCRIPTORS } else { 0 };
     vk::PhysicalDeviceLimits {
         max_image_dimension2_d: side,
-        max_image_array_layers: 1,
+        max_image_dimension_cube: if pictures.levels { side } else { 0 },
+        max_image_array_layers: if pictures.levels { 2048 } else { 1 },
+        max_sampler_allocation_count: if pictures.samplers { 4000 } else { 0 },
+        max_per_stage_descriptor_samplers: sampled,
+        max_per_stage_descriptor_sampled_images: sampled,
+        max_descriptor_set_samplers: sampled,
+        max_descriptor_set_sampled_images: sampled,
+        max_sampler_anisotropy: 1.0,
         max_uniform_buffer_range: caps::MAX_BUFFER as u32,
         max_storage_buffer_range: caps::MAX_BUFFER as u32,
         max_push_constants_size: caps::MAX_PUSH,
@@ -206,7 +299,7 @@ pub unsafe extern "system" fn get_physical_device_properties2(
                     vk::PhysicalDeviceVulkan12Properties {
                         driver_name,
                         driver_info,
-                        max_timeline_semaphore_value_difference: 0,
+                        max_timeline_semaphore_value_difference: u64::MAX >> 1,
                         supported_depth_resolve_modes: resolve,
                         framebuffer_integer_color_sample_counts: vk::SampleCountFlags::TYPE_1,
                         ..Default::default()
@@ -242,7 +335,10 @@ pub unsafe extern "system" fn get_physical_device_properties2(
                     vk::PhysicalDeviceDescriptorIndexingProperties::default(),
                     vk::PhysicalDeviceDepthStencilResolveProperties::default(),
                     vk::PhysicalDeviceSamplerFilterMinmaxProperties::default(),
-                    vk::PhysicalDeviceTimelineSemaphoreProperties::default(),
+                    vk::PhysicalDeviceTimelineSemaphoreProperties {
+                        max_timeline_semaphore_value_difference: u64::MAX >> 1,
+                        ..Default::default()
+                    },
                     vk::PhysicalDeviceSubgroupSizeControlProperties {
                         min_subgroup_size: 1,
                         max_subgroup_size: 1,
@@ -277,7 +373,7 @@ pub unsafe extern "system" fn get_physical_device_features(
     });
 }
 
-/// Only `dynamicRendering` is on.
+/// `dynamicRendering`, `synchronization2` and `timelineSemaphore` are on.
 ///
 /// # Safety
 /// The pointers are as Vulkan says.
@@ -296,8 +392,8 @@ pub unsafe extern "system" fn get_physical_device_features2(
                     s_type,
                     place,
                     vk::PhysicalDeviceVulkan11Features::default(),
-                    vk::PhysicalDeviceVulkan12Features::default(),
-                    vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true),
+                    vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true),
+                    vk::PhysicalDeviceVulkan13Features::default().dynamic_rendering(true).synchronization2(true),
                     vk::PhysicalDeviceDynamicRenderingFeatures::default().dynamic_rendering(true),
                     vk::PhysicalDevice16BitStorageFeatures::default(),
                     vk::PhysicalDevice8BitStorageFeatures::default(),
@@ -323,9 +419,9 @@ pub unsafe extern "system" fn get_physical_device_features2(
                     vk::PhysicalDeviceShaderSubgroupExtendedTypesFeatures::default(),
                     vk::PhysicalDeviceShaderTerminateInvocationFeatures::default(),
                     vk::PhysicalDeviceSubgroupSizeControlFeatures::default(),
-                    vk::PhysicalDeviceSynchronization2Features::default(),
+                    vk::PhysicalDeviceSynchronization2Features::default().synchronization2(true),
                     vk::PhysicalDeviceTextureCompressionASTCHDRFeatures::default(),
-                    vk::PhysicalDeviceTimelineSemaphoreFeatures::default(),
+                    vk::PhysicalDeviceTimelineSemaphoreFeatures::default().timeline_semaphore(true),
                     vk::PhysicalDeviceUniformBufferStandardLayoutFeatures::default(),
                     vk::PhysicalDeviceVariablePointersFeatures::default(),
                     vk::PhysicalDeviceVulkanMemoryModelFeatures::default(),
@@ -413,21 +509,41 @@ pub unsafe extern "system" fn get_physical_device_memory_properties2(
     });
 }
 
-/// An image of this format can be drawn to and copied.
-pub(crate) fn drawable(format: Format) -> bool {
-    format.pixel().is_some() && !format.is_depth()
+/// What an image of this format can do, in optimal tiling and with its rows in order.
+fn image_features(format: Format, pictures: Pictures) -> [vk::FormatFeatureFlags; 2] {
+    use vk::FormatFeatureFlags as F;
+    let none = [F::empty(); 2];
+    if format.pixel().is_none() {
+        return none;
+    }
+    let copied = F::TRANSFER_SRC | F::TRANSFER_DST;
+    let mut read = F::empty();
+    if pictures.samplers {
+        read |= F::SAMPLED_IMAGE;
+    }
+    if format.is_depth() {
+        return if pictures.depth { [copied | read | F::DEPTH_STENCIL_ATTACHMENT, F::empty()] } else { none };
+    }
+    if pictures.samplers {
+        // Whole numbers are not filtered.
+        if !matches!(format, Format::R8G8B8A8Uint | Format::R32Uint | Format::R32Sint) {
+            read |= F::SAMPLED_IMAGE_FILTER_LINEAR;
+        }
+    }
+    let mut drawn = F::COLOR_ATTACHMENT;
+    if pictures.samplers {
+        drawn |= F::COLOR_ATTACHMENT_BLEND;
+    }
+    let linear = if pictures.linear { copied | read } else { F::empty() };
+    [copied | read | drawn, linear]
 }
 
-fn format_properties(format: vk::Format) -> vk::FormatProperties {
+fn format_properties(format: vk::Format, pictures: Pictures) -> vk::FormatProperties {
     let mut properties = vk::FormatProperties::default();
     let Some(format) = u32::try_from(format.as_raw()).ok().and_then(Format::from_vulkan) else {
         return properties;
     };
-    if drawable(format) {
-        properties.optimal_tiling_features = vk::FormatFeatureFlags::COLOR_ATTACHMENT
-            | vk::FormatFeatureFlags::TRANSFER_SRC
-            | vk::FormatFeatureFlags::TRANSFER_DST;
-    }
+    [properties.optimal_tiling_features, properties.linear_tiling_features] = image_features(format, pictures);
     if format.vertex().is_some() {
         properties.buffer_features = vk::FormatFeatureFlags::VERTEX_BUFFER;
     }
@@ -443,7 +559,7 @@ pub unsafe extern "system" fn get_physical_device_format_properties(
 ) {
     quietly(|| {
         // SAFETY: the caller's promise.
-        *unsafe { out.as_mut() }? = format_properties(format);
+        *unsafe { out.as_mut() }? = format_properties(format, pictures());
         Some(())
     });
 }
@@ -458,7 +574,7 @@ pub unsafe extern "system" fn get_physical_device_format_properties2(
     quietly(|| {
         // SAFETY: the caller's promise.
         let out = unsafe { out.as_mut() }?;
-        out.format_properties = format_properties(format);
+        out.format_properties = format_properties(format, pictures());
         // SAFETY: the caller's chain. `VkFormatProperties3` says the same in 64 bits.
         unsafe {
             answer(out.p_next, |s_type, place| {
@@ -475,12 +591,28 @@ pub unsafe extern "system" fn get_physical_device_format_properties2(
     });
 }
 
-/// The usages of an image that the core can make.
+/// The usages of an image that we know.
 pub const IMAGE_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::TRANSFER_SRC.as_raw()
         | vk::ImageUsageFlags::TRANSFER_DST.as_raw()
-        | vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw(),
+        | vk::ImageUsageFlags::SAMPLED.as_raw()
+        | vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()
+        | vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT.as_raw(),
 );
+
+/// The usages that a format with these features allows.
+fn usages(features: vk::FormatFeatureFlags) -> vk::ImageUsageFlags {
+    use vk::{FormatFeatureFlags as F, ImageUsageFlags as U};
+    let pairs = [
+        (F::TRANSFER_SRC, U::TRANSFER_SRC),
+        (F::TRANSFER_DST, U::TRANSFER_DST),
+        (F::SAMPLED_IMAGE, U::SAMPLED),
+        (F::COLOR_ATTACHMENT, U::COLOR_ATTACHMENT),
+        (F::DEPTH_STENCIL_ATTACHMENT, U::DEPTH_STENCIL_ATTACHMENT),
+    ];
+    let allowed = pairs.iter().filter(|(feature, _)| features.contains(*feature));
+    allowed.fold(U::empty(), |all, &(_, usage)| all | usage)
+}
 
 fn image_format(
     format: vk::Format,
@@ -488,21 +620,29 @@ fn image_format(
     tiling: vk::ImageTiling,
     usage: vk::ImageUsageFlags,
     flags: vk::ImageCreateFlags,
+    pictures: Pictures,
 ) -> VkResult<vk::ImageFormatProperties> {
-    let format = u32::try_from(format.as_raw()).ok().and_then(Format::from_vulkan);
-    let good = format.is_some_and(drawable)
+    let properties = format_properties(format, pictures);
+    let linear = tiling == vk::ImageTiling::LINEAR;
+    let features = match tiling {
+        vk::ImageTiling::OPTIMAL => properties.optimal_tiling_features,
+        vk::ImageTiling::LINEAR => properties.linear_tiling_features,
+        _ => vk::FormatFeatureFlags::empty(),
+    };
+    let many = pictures.levels && !linear;
+    let known = if many { vk::ImageCreateFlags::CUBE_COMPATIBLE } else { vk::ImageCreateFlags::empty() };
+    let good = !features.is_empty()
         && kind == vk::ImageType::TYPE_2D
-        && tiling == vk::ImageTiling::OPTIMAL
-        && IMAGE_USAGE.contains(usage)
-        && flags.is_empty();
+        && usages(features).contains(usage)
+        && known.contains(flags);
     if !good {
         return Err(vk::Result::ERROR_FORMAT_NOT_SUPPORTED);
     }
     let side = caps::MAX_IMAGE_SIDE;
     Ok(vk::ImageFormatProperties {
         max_extent: vk::Extent3D { width: side, height: side, depth: 1 },
-        max_mip_levels: 1,
-        max_array_layers: 1,
+        max_mip_levels: if many { side.ilog2() + 1 } else { 1 },
+        max_array_layers: if many { 2048 } else { 1 },
         sample_counts: vk::SampleCountFlags::TYPE_1,
         max_resource_size: caps::MAX_ALLOCATION,
     })
@@ -523,7 +663,7 @@ pub unsafe extern "system" fn get_physical_device_image_format_properties(
         // SAFETY: the caller's promise.
         let out = unsafe { out.as_mut() }.ok_or(BAD)?;
         *out = Default::default();
-        *out = image_format(format, kind, tiling, usage, flags)?;
+        *out = image_format(format, kind, tiling, usage, flags, pictures())?;
         Ok(())
     })
 }
@@ -555,7 +695,8 @@ pub unsafe extern "system" fn get_physical_device_image_format_properties2(
                 );
             });
         }
-        out.image_format_properties = image_format(info.format, info.ty, info.tiling, info.usage, info.flags)?;
+        out.image_format_properties =
+            image_format(info.format, info.ty, info.tiling, info.usage, info.flags, pictures())?;
         Ok(())
     })
 }
@@ -688,4 +829,31 @@ pub unsafe extern "system" fn enumerate_device_layer_properties(
 ) -> vk::Result {
     // SAFETY: the caller's promise.
     status(|| Ok(unsafe { enumerate(&[], count, out) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_of_pictures_is_reported_without_the_core_making_it() {
+        // The core of today refuses all of it; this fails when it no longer does, and then the
+        // figures above want looking at.
+        let found = pictures();
+        assert!(
+            found == Pictures::default()
+                || found == Pictures { samplers: true, depth: true, linear: true, levels: true }
+        );
+        use vk::FormatFeatureFlags as F;
+        let none = Pictures::default();
+        let all = Pictures { samplers: true, depth: true, linear: true, levels: true };
+        let color = F::COLOR_ATTACHMENT | F::TRANSFER_SRC | F::TRANSFER_DST;
+        assert!(image_features(Format::B8G8R8A8Unorm, none) == [color, F::empty()]);
+        assert!(image_features(Format::D32Sfloat, none) == [F::empty(); 2]);
+        let [optimal, linear] = image_features(Format::B8G8R8A8Unorm, all);
+        assert!(optimal.contains(F::SAMPLED_IMAGE | F::SAMPLED_IMAGE_FILTER_LINEAR | F::COLOR_ATTACHMENT_BLEND));
+        assert!(linear.contains(F::SAMPLED_IMAGE) && !linear.contains(F::COLOR_ATTACHMENT));
+        assert!(image_features(Format::D16Unorm, all)[0].contains(F::DEPTH_STENCIL_ATTACHMENT));
+        assert!(!image_features(Format::R32Uint, all)[0].contains(F::SAMPLED_IMAGE_FILTER_LINEAR));
+    }
 }
