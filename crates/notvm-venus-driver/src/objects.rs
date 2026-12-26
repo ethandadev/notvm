@@ -1,5 +1,6 @@
 //! Memory, buffers, images, views, samplers, shaders, layouts, descriptor pools and sets.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use notvm_mtl::Gpu;
@@ -269,16 +270,16 @@ pub(crate) fn create<G: Gpu>(driver: &mut CoreDriver<G>, command: &Command) -> V
 
 /// Frees every set of a pool. Those that the GPU still reads are waited for, within a limit.
 fn empty_pool<G: Gpu>(state: &mut State<G>, pool: u64) -> VkResult {
-    let sets = state.pool_sets.get_mut(&pool).ok_or(UNKNOWN)?;
-    let sets = std::mem::take(sets);
-    for set in &sets {
-        state.bad_sets.remove(set);
-    }
-    let sets: Vec<_> = sets.into_iter().map(id).collect();
+    let sets: Vec<_> = state.pool_sets.get(&pool).ok_or(UNKNOWN)?.iter().map(|&set| id(set)).collect();
     state.core.free_sets(id(pool), &sets).or_else(|_| {
         state.idle(notvm_venus::MAX_WAIT);
         state.core.free_sets(id(pool), &sets).map_err(code)
-    })
+    })?;
+    // Only now: a set the core would not free stays the pool's, for the next reset.
+    for set in state.pool_sets.get_mut(&pool).into_iter().flat_map(std::mem::take) {
+        state.bad_sets.remove(&set);
+    }
+    Ok(())
 }
 
 pub(crate) fn destroy<G: Gpu>(state: &mut State<G>, kind: Kind, handle: u64) {
@@ -295,7 +296,9 @@ pub(crate) fn destroy<G: Gpu>(state: &mut State<G>, kind: Kind, handle: u64) {
         Kind::Pipeline => core.destroy_pipeline(id(handle)),
         Kind::DescriptorPool => {
             let _ = empty_pool(state, handle);
-            state.pool_sets.remove(&handle);
+            for set in state.pool_sets.remove(&handle).unwrap_or_default() {
+                state.bad_sets.remove(&set);
+            }
             state.core.destroy_pool(id(handle))
         }
         Kind::Fence => state.fences.remove(id(handle)).map(drop),
@@ -446,12 +449,14 @@ pub(crate) fn answer<G: Gpu>(driver: &mut CoreDriver<G>, command: &Command, repl
         Command::FreeDescriptorSets(c) => {
             let state = driver.state(c.device)?;
             let ours = state.pool_sets.get_mut(&c.descriptor_pool).ok_or(UNKNOWN)?;
-            let gone: Vec<u64> = c.descriptor_sets.iter().copied().filter(|set| ours.remove(set)).collect();
+            let gone: HashSet<u64> = c.descriptor_sets.iter().copied().filter(|set| ours.contains(set)).collect();
+            let ids: Vec<_> = gone.iter().map(|&set| -> Id<_> { id(set) }).collect();
+            state.core.free_sets(id(c.descriptor_pool), &ids).map_err(code)?;
+            // Forgotten only once the core has freed them.
             for set in &gone {
+                ours.remove(set);
                 state.bad_sets.remove(set);
             }
-            let gone: Vec<_> = gone.into_iter().map(|set| -> Id<_> { id(set) }).collect();
-            state.core.free_sets(id(c.descriptor_pool), &gone).map_err(code)?;
         }
         Command::ResetDescriptorPool(c) => empty_pool(driver.state(c.device)?, c.descriptor_pool)?,
         Command::ResetCommandBuffer(c) => {

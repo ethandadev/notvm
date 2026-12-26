@@ -9,6 +9,10 @@
 
 #![forbid(unsafe_code)]
 
+// So that the tests here can use the guest of the integration tests.
+#[cfg(test)]
+extern crate self as notvm_venus_driver;
+
 mod commands;
 mod handles;
 mod objects;
@@ -389,9 +393,15 @@ impl<G: Gpu> CoreDriver<G> {
 }
 
 #[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
+#[cfg(test)]
 mod tests {
     use notvm_mtl::fake::Fake;
+    use notvm_venus::generated::*;
 
+    use super::common::{frame, setup, submit, Guest, Row, Step, *};
     use super::*;
 
     fn gpu(driver: &CoreDriver<Fake>) -> &Fake {
@@ -405,5 +415,46 @@ mod tests {
         assert!(driver.wait_idle(device, Duration::from_millis(1)));
         gpu(&driver).lose();
         assert!(!driver.wait_idle(device, Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn a_set_that_could_not_be_freed_is_freed_by_a_later_reset() {
+        let asks = |command| Step { command, reply: true };
+        let reset = || {
+            let pool = ResetDescriptorPool { device: DEVICE, descriptor_pool: DESCRIPTOR_POOL, ..Default::default() };
+            asks(Command::ResetDescriptorPool(Box::new(pool)))
+        };
+        let free = || {
+            asks(Command::FreeDescriptorSets(Box::new(FreeDescriptorSets {
+                device: DEVICE,
+                descriptor_pool: DESCRIPTOR_POOL,
+                descriptor_set_count: 1,
+                descriptor_sets: vec![DESCRIPTOR_SET],
+            })))
+        };
+        let allocate = || {
+            asks(Command::AllocateDescriptorSets(Box::new(AllocateDescriptorSets {
+                device: DEVICE,
+                allocate_info: VkDescriptorSetAllocateInfo {
+                    descriptor_pool: DESCRIPTOR_POOL,
+                    descriptor_set_count: 1,
+                    set_layouts: vec![SET_LAYOUT],
+                    ..Default::default()
+                },
+                descriptor_sets: vec![DESCRIPTOR_SET],
+            })))
+        };
+        for refused in [free(), reset()] {
+            let mut guest = Guest::new(CoreDriver::new(Box::new(|| Ok(Fake::new()))));
+            guest.must(&setup());
+            guest.must(&frame(Row::Triangle));
+            gpu(guest.context.driver()).hold(true);
+            guest.must(&[submit()]);
+            // The GPU still reads the set.
+            assert_eq!(guest.run(&[refused]), [UNKNOWN]);
+            gpu(guest.context.driver()).hold(false);
+            // The pool has room for one set.
+            guest.must(&[reset(), allocate()]);
+        }
     }
 }
