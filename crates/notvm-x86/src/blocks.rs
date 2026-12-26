@@ -10,13 +10,15 @@
 //! [`Physical::written`] for itself.
 
 mod cache;
+mod fast;
 mod repeat;
 
 use crate::engine::{settle, Engine, Exit, Signals};
-use crate::interp::{execute, step};
+use crate::interp::{execute, step, Stop};
 use crate::mmu::{check_segment, Mmu, Physical};
 use crate::state::{Cpu, Mode, Ports, CS};
 use cache::{Cache, Kept};
+use fast::Fast;
 
 /// The engine a machine uses.
 #[derive(Debug, Default)]
@@ -88,7 +90,7 @@ impl<P: Physical> Run<'_, P> {
     fn block(&mut self, cache: &mut Cache, mode: Mode, mut at: u64, kept: Kept) -> Option<Exit> {
         let mut changes = self.mem.changes();
         for i in kept.from..kept.to {
-            let insn = cache.instruction(i);
+            let (insn, fast) = cache.instruction(i);
             if i != kept.from {
                 if self.left == 0 || self.signals.wanted(self.cpu) {
                     return None;
@@ -108,15 +110,20 @@ impl<P: Physical> Run<'_, P> {
             if !reaches(self.cpu, mode, insn.len) {
                 return self.single(cache);
             }
-            let done = repeat::run(self.cpu, self.mem, self.signals, &insn, mode, self.left, at);
-            if done != 0 {
-                self.left -= done;
-                cache.forget_written(&mut self.mem.physical);
-                return None;
+            if matches!(fast, Fast::No) {
+                let done = repeat::run(self.cpu, self.mem, self.signals, &insn, mode, self.left, at);
+                if done != 0 {
+                    self.left -= done;
+                    cache.forget_written(&mut self.mem.physical);
+                    return None;
+                }
             }
             let next = self.cpu.rip.wrapping_add(insn.len.into()) & code_mask(mode);
             self.left -= 1;
-            let result = execute(self.cpu, self.mem, self.ports, insn, mode);
+            let result = match fast {
+                Fast::No => execute(self.cpu, self.mem, self.ports, insn, mode),
+                _ => fast::run(self.cpu, self.mem, &insn, fast).map_err(Stop::from),
+            };
             let failed = result.is_err();
             let exit = settle(self.cpu, self.mem, self.signals, result);
             // The instruction may have written over the ones that follow it.

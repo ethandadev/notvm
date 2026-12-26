@@ -3,6 +3,7 @@
 use alloc::vec::Vec;
 use core::fmt;
 
+use super::fast::{classify, Fast};
 use crate::decode::decode;
 use crate::insn::{Insn, Op};
 use crate::mmu::Physical;
@@ -10,8 +11,8 @@ use crate::state::Mode;
 
 /// The longest run of instructions kept together.
 const LONGEST: usize = 64;
-/// How many instructions are kept in all; when there is no room, everything goes. An [`Insn`] is about a
-/// hundred bytes.
+/// How many instructions are kept in all; when there is no room, everything goes. One takes less than
+/// 200 bytes.
 const INSTRUCTIONS: usize = 1 << 17;
 const SLOTS: usize = 1 << 14;
 /// Pages share these: a write drops the blocks of every page that shares its count.
@@ -37,7 +38,7 @@ const EMPTY: Slot = Slot { key: u64::MAX, block: Kept { from: 0, to: 0, page: 0,
 
 #[derive(Default)]
 pub(super) struct Cache {
-    instructions: Vec<Insn>,
+    instructions: Vec<(Insn, Fast)>,
     slots: Vec<Slot>,
     versions: Vec<u64>,
 }
@@ -88,7 +89,7 @@ fn ends(op: Op) -> bool {
 }
 
 impl Cache {
-    pub fn instruction(&self, i: usize) -> Insn {
+    pub fn instruction(&self, i: usize) -> (Insn, Fast) {
         self.instructions[i]
     }
 
@@ -141,7 +142,8 @@ impl Cache {
         let mut offset = at as usize & 0xfff;
         while offset < bytes.len() && self.instructions.len() - from < LONGEST {
             let Ok(insn) = decode(&bytes[offset..], mode) else { break };
-            self.instructions.push(insn);
+            let fast = if mode == Mode::Long64 { classify(&insn) } else { Fast::No };
+            self.instructions.push((insn, fast));
             offset += usize::from(insn.len);
             if ends(insn.op) {
                 break;
