@@ -283,8 +283,8 @@ private struct OverviewCard: View {
     let state: MachineState
     /// The cards as they are laid out, for the preview's arrows.
     let order: [UUID]
-    /// What the machine's disk takes on the Mac, once known.
-    @State private var used: Int64?
+    /// What the machine's disk takes on the Mac and how large it is, once known.
+    @State private var space: DiskSpace?
     /// Whether one of the card's buttons has the keyboard, rather than the card itself.
     @FocusState private var onButton: Bool
 
@@ -363,9 +363,9 @@ private struct OverviewCard: View {
         }
         .accessibilityAction(named: "Quick Look") { library.preview(machine.id, among: order) }
         .contextMenu { MachineMenu(machine: machine) }
-        .task(id: machine.disk) { used = DiskSpace(machine.disk)?.used }
+        .task(id: machine.disk) { space = DiskSpace(machine.disk) }
         // A machine that starts or stops has written to its disk.
-        .onChange(of: running) { used = DiskSpace(machine.disk)?.used }
+        .onChange(of: running) { space = DiskSpace(machine.disk) }
     }
 
     /// One button whose symbol and name follow the state, so that one symbol turns into the next.
@@ -416,18 +416,23 @@ private struct OverviewCard: View {
 
     /// When the machine was last used, and what its disk takes.
     private var footnote: String? {
-        let taken = used.map { DiskSpace.format($0) }
+        let taken = space?.ofSize
         let last = machine.lastStarted.flatMap { date -> String? in
             guard !running else { return nil }
             return String(localized: "Last used \(date.formatted(.relative(presentation: .named)))")
         }
         switch (last, taken) {
-        case let (last?, taken?): return String(localized: "\(last) · \(taken) on disk")
+        case let (last?, taken?): return String(localized: "\(last) · \(taken)")
         case let (last?, nil): return last
-        case let (nil, taken?): return String(localized: "\(taken) on disk")
+        case let (nil, taken?): return taken
         default: return nil
         }
     }
+}
+
+extension DiskSpace {
+    /// What the disk takes of its size, "12 GB of 64 GB".
+    var ofSize: String { String(localized: "\(Self.format(used)) of \(Self.capacity(size))") }
 }
 
 /// What is under a card's name: the figures of a machine at work, or else what it is. A view of its own, because what
