@@ -164,6 +164,7 @@ pub fn write_after(
     write_with(sealed::current(), disk, shape, hardware, processors, bus, memories, prepare)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_with(
     key: Option<&Sealer>,
     disk: &Path,

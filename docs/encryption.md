@@ -67,10 +67,10 @@ the ciphertext. Nothing is used before its HMAC has been checked, and a file cut
 | --- | --- |
 | `.tpm` | `NOTVMSLD`, then the salt and chunks; written beside and renamed over |
 | `.nvram` | the same with a write counter before the 1 MiB of flash, kept twice (at 0 and at 1088 KiB) and written in turn: a write that is cut off leaves the one before |
-| `.suspend` | `notvmsus`, version 5, then the salt and chunks around what version 4 holds, and a digest of the variables and of the TPM's state; written beside and renamed over |
+| `.suspend` | `notvmsus`, version 8, then the salt and chunks around what an unencrypted disk's file holds, the number of monitors, and a digest of the variables and of the TPM's state; written beside and renamed over |
 
-A disk that is not encrypted suspends to version 4 as before. Versions 2 to 4 are still read, and are refused beside
-an encrypted disk.
+A disk that is not encrypted suspends to versions 4 to 7 as before. Those and the older ones are still read, and are
+refused beside an encrypted disk.
 
 ## A second disk
 
