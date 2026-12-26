@@ -94,7 +94,15 @@ fn limits() -> VkPhysicalDeviceLimits {
     let one = 1;
     VkPhysicalDeviceLimits {
         max_image_dimension2_d: side,
-        max_image_array_layers: 1,
+        max_image_dimension_cube: side,
+        max_image_array_layers: caps::MAX_IMAGE_LAYERS,
+        max_sampler_allocation_count: caps::MAX_SAMPLERS as u32,
+        max_per_stage_descriptor_samplers: DESCRIPTORS,
+        max_per_stage_descriptor_sampled_images: DESCRIPTORS,
+        max_descriptor_set_samplers: DESCRIPTORS,
+        max_descriptor_set_sampled_images: DESCRIPTORS,
+        // Without the feature `samplerAnisotropy`.
+        max_sampler_anisotropy: 1.0,
         max_uniform_buffer_range: caps::MAX_BUFFER as u32,
         max_storage_buffer_range: caps::MAX_BUFFER as u32,
         max_push_constants_size: caps::MAX_PUSH,
@@ -224,18 +232,25 @@ fn feature(next: &mut VkPhysicalDeviceFeatures2Next) {
     }
 }
 
-/// An image of this format can be drawn to and copied.
-fn drawable(format: Format) -> bool {
-    format.pixel().is_some() && !format.is_depth()
+/// What an image of this format can do, in optimal tiling and with its rows in order.
+fn image_features(format: Format) -> [u32; 2] {
+    // Both ends of a copy.
+    let copied = 0x4000 | 0x8000;
+    // Sampled, also with a linear filter.
+    let read = 0x1 | 0x1000;
+    match format.pixel() {
+        None => [0; 2],
+        // A depth image is neither sampled nor laid out in rows.
+        Some(_) if format.is_depth() => [copied | 0x200, 0],
+        // A colour attachment, also blended.
+        Some(_) => [copied | read | 0x80 | 0x100, copied | read],
+    }
 }
 
 fn format_properties(number: i32) -> VkFormatProperties {
     let mut properties = VkFormatProperties::default();
     let Some(format) = format(number) else { return properties };
-    if drawable(format) {
-        // A colour attachment, and both ends of a copy.
-        properties.optimal_tiling_features = 0x80 | 0x4000 | 0x8000;
-    }
+    [properties.optimal_tiling_features, properties.linear_tiling_features] = image_features(format);
     if format.vertex().is_some() {
         properties.buffer_features = 0x40;
     }

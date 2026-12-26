@@ -37,6 +37,9 @@ fn memory<G: Gpu>(state: &mut State<G>, info: &VkMemoryAllocateInfo) -> VkResult
     Ok(tag(state.slot, memory))
 }
 
+/// `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`.
+const MUTABLE_FORMAT: u32 = 0x8;
+
 fn image_desc(info: &VkImageCreateInfo) -> VkResult<ImageDesc> {
     let format = format(info.format).ok_or(FORMAT_NOT_SUPPORTED)?;
     let external = info.next.iter().any(|next| match next {
@@ -46,11 +49,13 @@ fn image_desc(info: &VkImageCreateInfo) -> VkResult<ImageDesc> {
     });
     // Two-dimensional images with one sample, for copies, drawing and sampling.
     let known = 0x01 | 0x02 | 0x04 | 0x10 | 0x20;
+    // Other formats in views, cubes, and sharing memory with another image.
+    let flags = MUTABLE_FORMAT | 0x10 | 0x400;
     let plain = info.image_type == 1
         && info.extent.depth == 1
         && info.samples == 1
         && matches!(info.tiling, 0 | 1)
-        && info.flags == 0
+        && info.flags & !flags == 0
         && info.usage & !known == 0;
     if external || !plain {
         return Err(REFUSED);
@@ -61,6 +66,7 @@ fn image_desc(info: &VkImageCreateInfo) -> VkResult<ImageDesc> {
         levels: info.mip_levels,
         layers: info.array_layers,
         linear: info.tiling == 1,
+        mutable: info.flags & MUTABLE_FORMAT != 0,
         ..ImageDesc::new(format, info.extent.width, info.extent.height)
     })
 }
@@ -462,7 +468,7 @@ pub(crate) fn answer<G: Gpu>(driver: &mut CoreDriver<G>, command: &Command, repl
         Command::ResetCommandBuffer(c) => {
             let state = driver.state(c.command_buffer)?;
             let recording = state.command_buffers.get_mut(id(c.command_buffer)).map_err(code)?;
-            recording.core = Default::default();
+            recording.core.reset();
             recording.failed = None;
         }
         Command::ResetCommandPool(c) => {
@@ -470,7 +476,7 @@ pub(crate) fn answer<G: Gpu>(driver: &mut CoreDriver<G>, command: &Command, repl
             for &buffer in state.command_pools.get(id(c.command_pool)).map_err(code)? {
                 let recording = state.command_buffers.get_mut(id(buffer)).map_err(code)?;
                 debug_assert_eq!(recording.pool, c.command_pool);
-                recording.core = Default::default();
+                recording.core.reset();
                 recording.failed = None;
             }
         }

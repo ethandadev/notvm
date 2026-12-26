@@ -265,7 +265,7 @@ impl<G: Gpu> Driver for CoreDriver<G> {
         let state = self.state(buffer)?;
         let recording = state.command_buffers.get_mut(id(buffer)).map_err(code)?;
         // The decoder allows beginning anew, which resets.
-        recording.core = CommandBuffer::default();
+        recording.core.reset();
         recording.failed = None;
         // `VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT`.
         state.core.begin(&mut recording.core, flags & 1 != 0).map_err(code)
@@ -276,7 +276,7 @@ impl<G: Gpu> Driver for CoreDriver<G> {
         let recording = state.command_buffers.get_mut(id(buffer)).map_err(code)?;
         if let Some(why) = recording.failed.take() {
             // Nothing of it can be submitted.
-            recording.core = CommandBuffer::default();
+            recording.core.reset();
             return Err(why);
         }
         state.core.end(&mut recording.core).map_err(code)
@@ -415,6 +415,91 @@ mod tests {
         assert!(driver.wait_idle(device, Duration::from_millis(1)));
         gpu(&driver).lose();
         assert!(!driver.wait_idle(device, Duration::from_millis(1)));
+    }
+
+    /// Another image, of two levels, with memory of its own.
+    fn two_levels(flags: u32) -> Vec<Step> {
+        let asks = |command| Step { command, reply: true };
+        vec![
+            asks(Command::CreateImage(Box::new(CreateImage {
+                device: DEVICE,
+                create_info: VkImageCreateInfo {
+                    flags,
+                    image_type: 1,
+                    format: 44,
+                    extent: VkExtent3D { width: 8, height: 8, depth: 1 },
+                    mip_levels: 2,
+                    array_layers: 1,
+                    samples: 1,
+                    usage: 0x4 | 0x10,
+                    ..Default::default()
+                },
+                image: 0x80,
+            }))),
+            asks(Command::AllocateMemory(Box::new(AllocateMemory {
+                device: DEVICE,
+                allocate_info: VkMemoryAllocateInfo { allocation_size: 1 << 20, ..Default::default() },
+                memory: 0x81,
+            }))),
+            asks(Command::BindImageMemory2(Box::new(BindImageMemory2 {
+                device: DEVICE,
+                bind_info_count: 1,
+                bind_infos: vec![VkBindImageMemoryInfo { image: 0x80, memory: 0x81, ..Default::default() }],
+            }))),
+        ]
+    }
+
+    #[test]
+    fn a_clear_of_one_level_of_two_is_refused() {
+        let mut guest = Guest::new(CoreDriver::new(Box::new(|| Ok(Fake::new()))));
+        guest.must(&setup());
+        guest.must(&two_levels(0));
+        for (level_count, result) in [(1, REFUSED), (2, SUCCESS), (u32::MAX, SUCCESS)] {
+            let clear = Command::CmdClearColorImage(Box::new(CmdClearColorImage {
+                command_buffer: COMMAND_BUFFER,
+                image: 0x80,
+                image_layout: 1,
+                color: Some(Box::new(notvm_venus::codec::VkClearColorValue::Float32([1.0; 4]))),
+                range_count: 1,
+                ranges: vec![VkImageSubresourceRange {
+                    aspect_mask: 1,
+                    level_count,
+                    layer_count: 1,
+                    ..Default::default()
+                }],
+            }));
+            let mut steps = copy();
+            steps[1] = Step { command: clear, reply: false };
+            assert_eq!(guest.run(&steps), [SUCCESS, result], "{level_count} levels");
+        }
+    }
+
+    #[test]
+    fn a_view_has_another_format_where_the_image_is_mutable() {
+        for (flags, result) in [(0, false), (0x8, true)] {
+            let mut guest = Guest::new(CoreDriver::new(Box::new(|| Ok(Fake::new()))));
+            guest.must(&setup());
+            guest.must(&two_levels(flags));
+            let view = Command::CreateImageView(Box::new(CreateImageView {
+                device: DEVICE,
+                create_info: VkImageViewCreateInfo {
+                    image: 0x80,
+                    view_type: 1,
+                    // `R32_SFLOAT`, of as many bytes as `B8G8R8A8_UNORM`.
+                    format: 100,
+                    subresource_range: VkImageSubresourceRange {
+                        aspect_mask: 1,
+                        level_count: 1,
+                        layer_count: 1,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                view: 0x82,
+            }));
+            let results = guest.run(&[Step { command: view, reply: true }]);
+            assert_eq!(results == [SUCCESS], result, "flags {flags}: {results:?}");
+        }
     }
 
     #[test]

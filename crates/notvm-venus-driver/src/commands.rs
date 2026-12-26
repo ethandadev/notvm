@@ -10,7 +10,7 @@ use notvm_vk::{Attachment, Cmd as Core, DepthAttachment, DepthLoad, Id, Load, Pa
 
 use crate::handles::id;
 use crate::pipelines::{rect, viewport};
-use crate::{State, VkError, VkResult, REFUSED, UNKNOWN};
+use crate::{code, State, VkError, VkResult, REFUSED, UNKNOWN};
 
 type Set<G> = Id<notvm_vk::descriptor::Set<G>>;
 
@@ -79,7 +79,7 @@ pub(crate) fn record<G: Gpu>(state: &mut State<G>, buffer: u64, command: Cmd) {
             Cmd::PushConstants { layout, offset, data, stages: _ } => {
                 push(Core::Push { layout: id(layout), offset, data: &data });
             }
-            Cmd::Other(command) => other(&command, scratch, &mut push)?,
+            Cmd::Other(command) => other(core, &command, scratch, &mut push)?,
         }
         Ok(())
     })();
@@ -88,7 +88,12 @@ pub(crate) fn record<G: Gpu>(state: &mut State<G>, buffer: u64, command: Cmd) {
     }
 }
 
-fn other<G: Gpu>(command: &Command, scratch: &mut Scratch<G>, push: &mut impl FnMut(Core<'_, G>)) -> VkResult {
+fn other<G: Gpu>(
+    core: &notvm_vk::Device<G>,
+    command: &Command,
+    scratch: &mut Scratch<G>,
+    push: &mut impl FnMut(Core<'_, G>),
+) -> VkResult {
     match command {
         Command::CmdBeginRendering(c) => {
             let info = &c.rendering_info;
@@ -226,18 +231,19 @@ fn other<G: Gpu>(command: &Command, scratch: &mut Scratch<G>, push: &mut impl Fn
         Command::CmdClearColorImage(c) => {
             let Some(VkClearColorValue::Float32(color)) = c.color.as_deref() else { return Err(REFUSED) };
             // The core clears all of an image.
-            let all = |count: u32| count == 1 || count == u32::MAX;
-            let whole = c.ranges.iter().all(|range| {
-                range.aspect_mask == 1
+            let desc = core.image_desc(id(c.image)).map_err(code)?;
+            let all = |count: u32, of: u32| count == of || count == u32::MAX;
+            for range in &c.ranges {
+                let whole = range.aspect_mask == 1
                     && range.base_mip_level == 0
                     && range.base_array_layer == 0
-                    && all(range.level_count)
-                    && all(range.layer_count)
-            });
-            if !whole {
-                return Err(REFUSED);
+                    && all(range.level_count, desc.levels)
+                    && all(range.layer_count, desc.layers);
+                if !whole {
+                    return Err(REFUSED);
+                }
+                push(Core::ClearImage { image: id(c.image), color: *color });
             }
-            push(Core::ClearImage { image: id(c.image), color: *color });
         }
         // Its inheritance: there are only primary command buffers here, which inherit nothing.
         Command::BeginCommandBuffer(_) => {}
