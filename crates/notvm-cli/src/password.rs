@@ -121,8 +121,17 @@ fn keychain(account: &str) -> io::Result<Secret> {
 impl From {
     /// The password of a disk that is there.
     pub fn existing(&self) -> io::Result<Secret> {
+        self.ask(c"Password of the disk: ")
+    }
+
+    /// The password of the second disk: another line, or the same Keychain item as the first.
+    pub fn existing_second(&self) -> io::Result<Secret> {
+        self.ask(c"Password of the second disk: ")
+    }
+
+    fn ask(&self, prompt: &CStr) -> io::Result<Secret> {
         match self {
-            From::Terminal => terminal(c"Password of the disk: "),
+            From::Terminal => terminal(prompt),
             From::Stdin => line(0),
             From::Keychain(account) => keychain(account),
         }

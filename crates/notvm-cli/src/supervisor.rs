@@ -13,6 +13,7 @@ use crate::password;
 use notvm_core::machine::{RESET_DEBUG_EXIT_CODE, RESET_EXIT_CODE, RESET_MUTED};
 use notvm_devices::crypto::Secret;
 use notvm_devices::encrypted::{self, DataKey, UNLOCKED};
+use notvm_devices::sealed;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -60,27 +61,72 @@ fn key_pipe(key: &[u8]) -> io::Result<OwnedFd> {
     Ok(inheritable(File::from(OwnedFd::from(reader)))?.into())
 }
 
-/// The key on the descriptor `fd`, which is closed.
-fn read_key(fd: OwnedFd) -> io::Result<DataKey> {
-    let mut key = vec![0; UNLOCKED];
-    let read = File::from(fd).read_exact(&mut key);
-    let key = Secret::new(key);
-    read.map(|()| key)
+/// The keys on the descriptor `fd`, which is closed.
+fn read_keys(fd: OwnedFd, sealed: [bool; 2]) -> io::Result<[Option<DataKey>; 2]> {
+    let mut pipe = File::from(fd);
+    let mut keys = [None, None];
+    for (key, _) in keys.iter_mut().zip(sealed).filter(|(_, sealed)| *sealed) {
+        let mut bytes = vec![0; UNLOCKED];
+        let read = pipe.read_exact(&mut bytes);
+        let bytes = Secret::new(bytes);
+        read?;
+        *key = Some(bytes);
+    }
+    Ok(keys)
 }
 
-/// The key of the encrypted disk that the supervisor unlocked for this process.
-pub fn inherited_key() -> io::Result<DataKey> {
+/// The keys of the encrypted disks that the supervisor unlocked for this process: the disk's and the second disk's,
+/// where `sealed` says that each is encrypted.
+pub fn inherited_keys(sealed: [bool; 2]) -> io::Result<[Option<DataKey>; 2]> {
+    if sealed == [false; 2] {
+        return Ok([None, None]);
+    }
     let fd = std::env::var(KEY_ENV).ok().and_then(|v| v.parse().ok());
     let fd = fd.ok_or_else(|| io::Error::other("the disk's key was not passed on"))?;
     // SAFETY: the supervisor left this descriptor open for us, and nothing else here takes it.
-    read_key(unsafe { OwnedFd::from_raw_fd(fd) })
+    read_keys(unsafe { OwnedFd::from_raw_fd(fd) }, sealed)
 }
 
-/// Ask for the password of the encrypted disk in `file` and give its key.
-fn unlock(disk: &Path, file: &File, password: &password::From) -> io::Result<DataKey> {
-    let about = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", disk.display()));
-    encrypted::size_of(file).map_err(about)?;
-    encrypted::unlock(file, &password.existing()?).map_err(about)
+fn about(disk: &Path) -> impl Fn(io::Error) -> io::Error + '_ {
+    move |e| io::Error::new(e.kind(), format!("{}: {e}", disk.display()))
+}
+
+/// What the supervisor needs to know of the machine besides its disk to unlock it.
+pub struct Sealing<'a> {
+    pub password: &'a password::From,
+    /// The disk is encrypted.
+    pub disk: bool,
+    /// The second disk, if it is encrypted.
+    pub second: Option<&'a Path>,
+    /// The UEFI variables and the TPM's state of an encrypted disk, and the flash's size.
+    pub nvram: &'a Path,
+    pub flash_size: usize,
+    pub tpm: &'a Path,
+}
+
+/// Ask for the passwords and give the keys, one after the other. With `file`, the encrypted disk's, what lies beside
+/// it in the clear is sealed first; without, nothing is written.
+fn unlock(disk: Option<&Path>, file: Option<&File>, sealing: &Sealing, keep: bool) -> io::Result<Secret> {
+    let mut keys = Vec::new();
+    if let Some((disk, file)) = disk.zip(file).filter(|_| sealing.disk) {
+        encrypted::size_of(file).map_err(about(disk))?;
+        let password = sealing.password.existing()?;
+        let key = encrypted::unlock(file, &password).map_err(about(disk))?;
+        if keep {
+            let (nvram, tpm) = (sealing.nvram, sealing.tpm);
+            sealed::prepare(file, &key, &password, nvram, sealing.flash_size, tpm, encrypted::rounds)?;
+            // Read again: the header may say more than it did.
+            keys.extend_from_slice(&encrypted::unlock(file, &password).map_err(about(disk))?);
+        } else {
+            keys.extend_from_slice(&key);
+        }
+    }
+    if let Some(second) = sealing.second {
+        let file = File::open(second).map_err(about(second))?;
+        encrypted::size_of(&file).map_err(about(second))?;
+        keys.extend_from_slice(&encrypted::unlock(&file, &sealing.password.existing_second()?).map_err(about(second))?);
+    }
+    Ok(Secret::new(keys))
 }
 
 /// A copy of `disk` that has no name, so it is gone when the last process holding it is, however that ends. On APFS
@@ -121,7 +167,7 @@ pub fn inherited_disk() -> io::Result<File> {
 ///
 /// `sandboxed` is the machine's name if the children are to confine themselves: they are then given a temporary
 /// directory of their own, and what they cannot do is done here (see `broker`).
-pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::From>, sandboxed: Option<&str>) {
+pub fn enter(disk: Option<&Path>, disposable: bool, sealing: Option<Sealing>, sandboxed: Option<&str>) {
     let parent = unsafe { libc::getppid() };
     if std::env::var(VMM_ENV).ok().and_then(|v| v.parse().ok()) == Some(parent) {
         exit_with(parent);
@@ -142,8 +188,9 @@ pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::
             std::process::exit(1);
         })
     });
-    let key = password.zip(disk.zip(held.as_ref())).map(|(password, (disk, file))| {
-        unlock(disk, file, password).unwrap_or_else(|e| {
+    let key = sealing.map(|sealing| {
+        // A throwaway machine leaves what is beside its disk as it is.
+        unlock(disk, held.as_ref(), &sealing, !disposable).unwrap_or_else(|e| {
             eprintln!("notvm: {e}");
             std::process::exit(1);
         })
@@ -272,10 +319,16 @@ mod tests {
     }
 
     #[test]
-    fn the_key_goes_through_a_pipe() {
+    fn the_keys_go_through_a_pipe() {
         let key: Vec<u8> = (0..UNLOCKED as u8).collect();
-        assert_eq!(&*read_key(key_pipe(&key).unwrap()).unwrap(), key);
-        assert!(read_key(key_pipe(b"short").unwrap()).is_err());
+        let [first, second] = read_keys(key_pipe(&key).unwrap(), [true, false]).unwrap();
+        assert_eq!((&*first.unwrap(), second.is_none()), (&key[..], true));
+        let other: Vec<u8> = key.iter().rev().copied().collect();
+        let [first, second] = read_keys(key_pipe(&[&key[..], &other].concat()).unwrap(), [true, true]).unwrap();
+        assert_eq!((&*first.unwrap(), &*second.unwrap()), (&key[..], &other[..]));
+        let [first, second] = read_keys(key_pipe(&other).unwrap(), [false, true]).unwrap();
+        assert_eq!((first.is_none(), &*second.unwrap()), (true, &other[..]));
+        assert!(read_keys(key_pipe(b"short").unwrap(), [true, false]).is_err());
     }
 
     #[test]
