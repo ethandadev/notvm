@@ -222,3 +222,15 @@ extension Library {
         files.filter(\.isFileURL).map(\.path).filter { $0.hasPrefix("/") && Control.isOneLine($0) }
     }
 }
+
+extension Library {
+    /// Put a picture of `machine`'s screen into `folder`, for the front of its export, and return the arguments that
+    /// have `tar` take it from there. Nothing if there is none, or if the disk is encrypted: what was on the screen
+    /// would then lie in the file for anyone to see.
+    func exportedPicture(of machine: Machine, in folder: URL) -> [String] {
+        guard (machine.disk as NSString).pathExtension.lowercased() != "nenc",
+              let data = try? Data(contentsOf: picture(of: machine.id)), data.count <= MachinePreview.largestPicture,
+              (try? data.write(to: folder.appendingPathComponent(MachinePreview.pictureName))) != nil else { return [] }
+        return ["./" + MachinePreview.pictureName]
+    }
+}
