@@ -42,7 +42,7 @@ fn string(random: &mut Random, long: bool) -> [u8; 16] {
             bytes[at] = 0x40 | (random.next() % 16) as u8;
             at += 1;
         }
-        if random.next() % 3 == 0 {
+        if random.next().is_multiple_of(3) {
             bytes[at] = 0x0f;
         }
     }
