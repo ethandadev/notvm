@@ -1,0 +1,153 @@
+//! Every handle of every command of the bench, replaced by one that does not belong there: an
+//! object of another kind, or of the same kind on another device. And what a parent leaves behind.
+
+mod common;
+
+use std::sync::Arc;
+
+use notvm_venus::command::Range;
+use notvm_venus::driver::Recorder;
+use notvm_venus::generated::*;
+use notvm_venus::handles::Kind;
+use notvm_venus::memory::{Plain, Resources, SharedMemory};
+use notvm_venus::{Context, Error};
+
+use common::*;
+
+struct One(Arc<Plain>);
+
+impl Resources for One {
+    fn get(&self, resource: u32) -> Option<Arc<dyn SharedMemory>> {
+        (resource == 1).then(|| self.0.clone() as Arc<dyn SharedMemory>)
+    }
+}
+
+/// A second device and, for each kind that can be adopted, an object of it.
+const OTHER_DEVICE: u64 = 0x200;
+const OTHERS: u64 = 0x300;
+const ADOPTABLE: [Kind; 14] = [
+    Kind::Fence,
+    Kind::Semaphore,
+    Kind::Image,
+    Kind::ImageView,
+    Kind::Buffer,
+    Kind::DeviceMemory,
+    Kind::ShaderModule,
+    Kind::Pipeline,
+    Kind::PipelineLayout,
+    Kind::DescriptorSetLayout,
+    Kind::DescriptorSet,
+    Kind::DescriptorPool,
+    Kind::QueryPool,
+    Kind::Queue,
+];
+
+fn answer(_: &Command, reply: &mut Reply) -> i32 {
+    if let Reply::GetPhysicalDeviceQueueFamilyProperties2(r) = reply {
+        if let Some(families) = &mut r.queue_family_properties {
+            families.resize(1, Default::default());
+        }
+    }
+    0
+}
+
+/// A context that has run `steps`.
+fn after(steps: &[Step]) -> Context<Recorder, One> {
+    let mut driver = Recorder::default();
+    driver.answer = Some(answer);
+    let mut context = Context::new(driver, One(Arc::new(Plain::new(64 << 10))));
+    context.adopt(OTHER_DEVICE, Kind::Device, 1, 0).expect("a second device");
+    for (i, kind) in ADOPTABLE.into_iter().enumerate() {
+        context.adopt(OTHERS + i as u64, kind, 2 + i as u64, OTHER_DEVICE).expect("its object");
+    }
+    let mut reply = notvm_venus::encode::Stream::new();
+    reply.set_reply_stream(Range { resource: 1, offset: 0, size: 64 << 10 });
+    context.submit(&reply.bytes).expect("a reply stream");
+    context.submit(&encode(steps)).expect("the steps before");
+    context
+}
+
+#[test]
+fn no_handle_is_taken_for_another() {
+    let mut tried = 0;
+    let all = bench(&guest_names(), 1);
+    for at in 0..all.len() {
+        let mut command = all[at].command.clone();
+        let mut handles = Vec::new();
+        command
+            .handles(&mut |id, kind, _| {
+                handles.push((*id, kind));
+                Ok(())
+            })
+            .expect("visits");
+        for (nth, &(was, kind)) in handles.iter().enumerate() {
+            if was == 0 {
+                continue;
+            }
+            // Of another kind: an instance, or else a device; and of the same kind elsewhere.
+            let mut wrong = vec![if kind == Kind::Instance { DEVICE } else { INSTANCE }];
+            if let Some(i) = ADOPTABLE.iter().position(|&k| k == kind) {
+                wrong.push(OTHERS + i as u64);
+            }
+            // On another device a command is as good as on this one, unless it names more.
+            if kind == Kind::Device && handles.iter().filter(|&&(id, _)| id != 0).count() > 1 {
+                wrong.push(OTHER_DEVICE);
+            }
+            for other in wrong {
+                let mut spoilt = all[at].command.clone();
+                let mut n = 0;
+                spoilt
+                    .handles(&mut |id, _, _| {
+                        if n == nth {
+                            *id = other;
+                        }
+                        n += 1;
+                        Ok(())
+                    })
+                    .expect("visits");
+                let mut context = after(&all[..at]);
+                // What a command names may not exist yet at this point, which is as good.
+                let step = Step { command: spoilt, reply: all[at].reply };
+                let result = context.submit(&encode(std::slice::from_ref(&step)));
+                assert!(
+                    matches!(result, Err(Error::Handle(_) | Error::Invalid(_))),
+                    "{} handle {nth} ({kind:?}) as {other:#x}: {result:?}",
+                    step.command.name()
+                );
+                assert!(context.is_dead());
+                tried += 1;
+            }
+        }
+    }
+    assert!(tried > 150, "{tried}");
+}
+
+#[test]
+fn a_parent_takes_its_children_with_it() {
+    let steps = bench(&guest_names(), 1);
+    let mut context = after(&steps);
+    let gone = |context: &Context<Recorder, One>, ids: &[u64]| {
+        for &id in ids {
+            assert!(context.objects().find(id).is_none(), "{id:#x} is left");
+        }
+    };
+    let destroy = |context: &mut Context<Recorder, One>, command: Command| {
+        context.submit(&encode(&[Step { command, reply: false }])).expect("destroyed");
+    };
+
+    let command_pool = DestroyCommandPool { device: DEVICE, command_pool: COMMAND_POOL };
+    destroy(&mut context, Command::DestroyCommandPool(Box::new(command_pool)));
+    gone(&context, &[COMMAND_POOL, COMMAND_BUFFER]);
+
+    let descriptor_pool = DestroyDescriptorPool { device: DEVICE, descriptor_pool: DESCRIPTOR_POOL };
+    destroy(&mut context, Command::DestroyDescriptorPool(Box::new(descriptor_pool)));
+    gone(&context, &[DESCRIPTOR_POOL, DESCRIPTOR_SET]);
+
+    destroy(&mut context, Command::DestroyDevice(Box::new(DestroyDevice { device: DEVICE })));
+    gone(&context, &[DEVICE, QUEUE, FENCE, IMAGE, IMAGE_MEMORY, VIEW, PIPELINE[0], VERTEX_BUFFER, QUERY_POOL]);
+
+    destroy(&mut context, Command::DestroyInstance(Box::new(DestroyInstance { instance: INSTANCE })));
+    gone(&context, &[INSTANCE, PHYSICAL]);
+    // What is left is the other device and its own.
+    assert_eq!(context.objects().len(), 1 + ADOPTABLE.len());
+}
