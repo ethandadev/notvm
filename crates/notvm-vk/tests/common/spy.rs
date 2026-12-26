@@ -1,0 +1,292 @@
+//! The fake GPU, wrapped so that a test can read what is in its heaps and see every address it was
+//! given.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use notvm_mtl::api::*;
+use notvm_mtl::fake::{self, Call, Fake};
+
+/// An address the GPU was given, and how many bytes from there it may use.
+pub type Named = (u64, u64);
+
+#[derive(Default)]
+struct Seen {
+    /// Every heap ever made, in order.
+    heaps: Vec<(u64, u64, Weak<fake::Heap>)>,
+    pipelines: Vec<u64>,
+    textures: Vec<u64>,
+}
+
+pub struct Spy {
+    fake: Fake,
+    seen: Mutex<Seen>,
+    named: Arc<Mutex<Vec<Named>>>,
+    pub compiled: AtomicUsize,
+    /// How long a compile takes, so that threads meet in it.
+    pub compile_time: Duration,
+}
+
+impl Default for Spy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Spy {
+    pub fn new() -> Self {
+        Self {
+            fake: Fake::new(),
+            seen: Mutex::default(),
+            named: Arc::default(),
+            compiled: AtomicUsize::new(0),
+            compile_time: Duration::ZERO,
+        }
+    }
+
+    pub fn log(&self) -> Vec<Call> {
+        self.fake.log()
+    }
+
+    /// The addresses of the heaps made so far.
+    pub fn heaps(&self) -> Vec<u64> {
+        self.seen.lock().unwrap().heaps.iter().map(|heap| heap.0).collect()
+    }
+
+    pub fn pipelines(&self) -> Vec<u64> {
+        self.seen.lock().unwrap().pipelines.clone()
+    }
+
+    pub fn textures(&self) -> Vec<u64> {
+        self.seen.lock().unwrap().textures.clone()
+    }
+
+    /// Whether `length` bytes from `address` lie in a heap that still is.
+    pub fn alive(&self, address: u64, length: u64) -> bool {
+        let seen = self.seen.lock().unwrap();
+        seen.heaps
+            .iter()
+            .any(|(start, size, heap)| address >= *start && address + length <= start + size && heap.strong_count() > 0)
+    }
+
+    /// The bytes at a GPU address.
+    pub fn bytes(&self, address: u64, length: usize) -> Vec<u8> {
+        let seen = self.seen.lock().unwrap();
+        let (start, _, heap) = seen
+            .heaps
+            .iter()
+            .find(|(start, size, _)| (*start..start + size).contains(&address))
+            .expect("no heap there");
+        let heap = heap.upgrade().expect("a heap that is gone");
+        let mut bytes = vec![0; length];
+        self.fake.read(&heap, address - start, &mut bytes).unwrap();
+        bytes
+    }
+
+    /// The addresses given to frames since the last call.
+    pub fn take_named(&self) -> Vec<Named> {
+        std::mem::take(&mut self.named.lock().unwrap())
+    }
+}
+
+impl Gpu for Spy {
+    type Heap = Arc<fake::Heap>;
+    type Texture = fake::Texture;
+    type Library = fake::Library;
+    type Pipeline = fake::Pipeline;
+    type Queue = fake::Queue;
+    type Frame = Frames;
+
+    fn info(&self) -> &Info {
+        self.fake.info()
+    }
+
+    fn new_heap(&self, size: u64) -> Result<Self::Heap> {
+        let heap = Arc::new(self.fake.new_heap(size)?);
+        let address = self.fake.heap_address(&heap);
+        self.seen.lock().unwrap().heaps.push((address, size, Arc::downgrade(&heap)));
+        Ok(heap)
+    }
+
+    fn heap_size(&self, heap: &Self::Heap) -> u64 {
+        self.fake.heap_size(heap)
+    }
+
+    fn heap_address(&self, heap: &Self::Heap) -> u64 {
+        self.fake.heap_address(heap)
+    }
+
+    fn heap_host_address(&self, heap: &Self::Heap) -> usize {
+        self.fake.heap_host_address(heap)
+    }
+
+    fn write(&self, heap: &Self::Heap, offset: u64, bytes: &[u8]) -> Result<()> {
+        self.fake.write(heap, offset, bytes)
+    }
+
+    fn read(&self, heap: &Self::Heap, offset: u64, bytes: &mut [u8]) -> Result<()> {
+        self.fake.read(heap, offset, bytes)
+    }
+
+    fn set_resident(&self, add: &[&Self::Heap], remove: &[&Self::Heap]) -> Result<()> {
+        fn plain<'a>(heaps: &[&'a Arc<fake::Heap>]) -> Vec<&'a fake::Heap> {
+            heaps.iter().map(|heap| &***heap).collect()
+        }
+        self.fake.set_resident(&plain(add), &plain(remove))
+    }
+
+    fn texture_requirements(&self, desc: &TextureDesc) -> Result<Requirements> {
+        self.fake.texture_requirements(desc)
+    }
+
+    fn new_texture(&self, heap: &Self::Heap, offset: u64, desc: &TextureDesc) -> Result<Self::Texture> {
+        let texture = self.fake.new_texture(heap, offset, desc)?;
+        self.seen.lock().unwrap().textures.push(texture.id);
+        Ok(texture)
+    }
+
+    fn texture_id(&self, texture: &Self::Texture) -> u64 {
+        self.fake.texture_id(texture)
+    }
+
+    fn new_library(&self, source: &str) -> Result<Self::Library> {
+        self.fake.new_library(source)
+    }
+
+    fn new_pipeline(&self, desc: &PipelineDesc<'_, Self::Library>) -> Result<Self::Pipeline> {
+        std::thread::sleep(self.compile_time);
+        self.compiled.fetch_add(1, Ordering::Relaxed);
+        let pipeline = self.fake.new_pipeline(desc)?;
+        self.seen.lock().unwrap().pipelines.push(pipeline.id);
+        Ok(pipeline)
+    }
+
+    fn new_queue(&self) -> Result<Self::Queue> {
+        self.fake.new_queue()
+    }
+
+    fn new_frame(&self) -> Result<Frames> {
+        Ok(Frames { frame: self.fake.new_frame()?, named: self.named.clone() })
+    }
+
+    fn commit(&self, queue: &Self::Queue, frames: &[&Frames], value: u64) -> Result<()> {
+        let frames: Vec<_> = frames.iter().map(|frame| &frame.frame).collect();
+        self.fake.commit(queue, &frames, value)
+    }
+
+    fn completed(&self, queue: &Self::Queue) -> Result<u64> {
+        self.fake.completed(queue)
+    }
+
+    fn wait(&self, queue: &Self::Queue, value: u64, nanoseconds: u64) -> Result<bool> {
+        self.fake.wait(queue, value, nanoseconds)
+    }
+}
+
+pub struct Frames {
+    frame: fake::Frames,
+    named: Arc<Mutex<Vec<Named>>>,
+}
+
+impl Frames {
+    fn name(&self, address: u64, length: u64) {
+        self.named.lock().unwrap().push((address, length));
+    }
+
+    /// The GPU address of a place in a heap, which the fake says without its GPU.
+    fn place(heap: &fake::Heap, offset: u64) -> u64 {
+        Fake::new().heap_address(heap) + offset
+    }
+}
+
+impl Frame<Spy> for Frames {
+    fn begin(&mut self) -> Result<()> {
+        self.frame.begin()
+    }
+
+    fn end(&mut self) -> Result<()> {
+        self.frame.end()
+    }
+
+    fn begin_pass(&mut self, colors: &[ColorAttachment<'_, fake::Texture>]) {
+        self.frame.begin_pass(colors);
+    }
+
+    fn end_pass(&mut self) {
+        self.frame.end_pass();
+    }
+
+    fn set_pipeline(&mut self, pipeline: &fake::Pipeline) {
+        self.frame.set_pipeline(pipeline);
+    }
+
+    fn set_viewport(&mut self, viewport: Viewport) {
+        self.frame.set_viewport(viewport);
+    }
+
+    fn set_scissor(&mut self, rect: Rect) {
+        self.frame.set_scissor(rect);
+    }
+
+    fn set_cull(&mut self, cull: Cull, front_counter_clockwise: bool) {
+        self.frame.set_cull(cull, front_counter_clockwise);
+    }
+
+    fn set_address(&mut self, index: u32, address: u64) {
+        self.name(address, 1);
+        self.frame.set_address(index, address);
+    }
+
+    fn draw(&mut self, draw: Draw) {
+        self.frame.draw(draw);
+    }
+
+    fn draw_indexed(&mut self, draw: DrawIndexed) {
+        self.name(draw.address, draw.length);
+        self.frame.draw_indexed(draw);
+    }
+
+    fn barrier(&mut self) {
+        self.frame.barrier();
+    }
+
+    fn copy_buffer(
+        &mut self,
+        from: &Arc<fake::Heap>,
+        from_offset: u64,
+        to: &Arc<fake::Heap>,
+        to_offset: u64,
+        size: u64,
+    ) {
+        self.name(Self::place(from, from_offset), size);
+        self.name(Self::place(to, to_offset), size);
+        self.frame.copy_buffer(from, from_offset, to, to_offset, size);
+    }
+
+    fn copy_texture_to_buffer(
+        &mut self,
+        from: &fake::Texture,
+        area: Rect,
+        to: &Arc<fake::Heap>,
+        rows: notvm_mtl::api::Rows,
+    ) {
+        let row = u64::from(area.width) * u64::from(from.desc.format.size());
+        let length = u64::from(area.height - 1) * u64::from(rows.bytes_per_row) + row;
+        self.name(Self::place(to, rows.offset), length);
+        self.frame.copy_texture_to_buffer(from, area, to, rows);
+    }
+
+    fn copy_buffer_to_texture(
+        &mut self,
+        from: &Arc<fake::Heap>,
+        rows: notvm_mtl::api::Rows,
+        to: &fake::Texture,
+        area: Rect,
+    ) {
+        let row = u64::from(area.width) * u64::from(to.desc.format.size());
+        let length = u64::from(area.height - 1) * u64::from(rows.bytes_per_row) + row;
+        self.name(Self::place(from, rows.offset), length);
+        self.frame.copy_buffer_to_texture(from, rows, to, area);
+    }
+}

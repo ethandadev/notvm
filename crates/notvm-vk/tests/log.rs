@@ -1,0 +1,136 @@
+//! The bench's frame call by call and byte by byte.
+
+mod common;
+
+use common::spy::Spy;
+use common::Scene;
+use notvm_mtl::api::{Draw, Rows as MetalRows};
+use notvm_mtl::fake::Call;
+use notvm_vk::*;
+
+const DRAWS: u32 = 20;
+
+fn submit(scene: &Scene<Spy>, frame: &mut CommandBuffer<Spy>) {
+    let submit = Submit { waits: &[], commands: vec![frame], signals: &[] };
+    scene.device.submit(vec![submit], None).unwrap();
+}
+
+/// The bytes of the root of draw `i`.
+fn root(set: u64, i: u32) -> Vec<u8> {
+    let mut root = Vec::new();
+    root.extend(set.to_le_bytes());
+    root.extend(((i & 255) * 16).to_le_bytes());
+    root.extend([0; 4]);
+    let x = i as f32 * 1e-4;
+    let matrix = [0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, 0.0, 0.0, 1.0];
+    root.extend(matrix.iter().flat_map(|value: &f32| value.to_le_bytes()));
+    root
+}
+
+/// The addresses of the roots, and the log with 0 in their places.
+fn without_roots(log: &[Call]) -> (Vec<u64>, Vec<Call>) {
+    let mut roots = Vec::new();
+    let calls = log.iter().map(|call| match *call {
+        Call::SetAddress(0, address) => {
+            roots.push(address);
+            Call::SetAddress(0, 0)
+        }
+        ref call => call.clone(),
+    });
+    let calls = calls.collect();
+    (roots, calls)
+}
+
+#[test]
+fn the_benchs_frame_is_right_call_by_call_and_byte_by_byte() {
+    let scene = common::scene(Spy::new(), |_, _| {}).unwrap();
+    let gpu = scene.device.gpu();
+    // In the order the scene asks for memory: the image, the vertices, the uniforms, the pool of
+    // descriptors, the picture.
+    let heaps = gpu.heaps();
+    let [_, vertices, uniforms, pool, picture] = heaps[..] else { panic!("{heaps:?}") };
+    let pipelines = gpu.pipelines();
+    let [full, half] = pipelines[..] else { panic!("{pipelines:?}") };
+    let texture = gpu.textures()[0];
+
+    let mut frame = scene.record(DRAWS).unwrap();
+    submit(&scene, &mut frame);
+
+    let mut descriptor = uniforms.to_le_bytes().to_vec();
+    descriptor.extend(16u64.to_le_bytes());
+    assert_eq!(gpu.bytes(pool, 16), descriptor);
+
+    let size = Rect { x: 0, y: 0, width: common::WIDTH, height: common::HEIGHT };
+    let mut expected = vec![Call::BeginPass(vec![(texture, Load::Clear([0.0; 4]), true)])];
+    for i in 0..DRAWS {
+        if i % 10 == 0 {
+            expected.push(Call::SetPipeline(if i == 0 { full } else { half }));
+        }
+        if i == 0 {
+            let viewport =
+                Viewport { width: common::WIDTH as f32, height: common::HEIGHT as f32, far: 1.0, ..Default::default() };
+            expected.extend([Call::SetCull(Cull::None, true), Call::SetViewport(viewport), Call::SetScissor(size)]);
+        }
+        expected.push(Call::SetAddress(1, vertices + u64::from(i & 15) * 48));
+        expected.push(Call::SetAddress(0, 0));
+        let draw = Draw { topology: Topology::Triangles, first: 0, count: 3, first_instance: 0, instances: 1 };
+        expected.push(Call::Draw(draw));
+    }
+    let rows = MetalRows { offset: 0, bytes_per_row: common::WIDTH * 4 };
+    let copy = Call::CopyTextureToBuffer { from: texture, area: size, to: picture, rows };
+    expected.extend([Call::EndPass, Call::Barrier, copy]);
+
+    let first = gpu.log();
+    let (roots, calls) = without_roots(&first);
+    assert_eq!(calls, expected);
+    assert_eq!(roots.len(), DRAWS as usize);
+    for (i, &address) in (0..).zip(&roots) {
+        assert_eq!(address % 16, 0);
+        assert_eq!(gpu.bytes(address, 80), root(pool, i), "draw {i}");
+    }
+
+    // Again: the same list is encoded once more.
+    submit(&scene, &mut frame);
+    let both = gpu.log();
+    let (roots, calls) = without_roots(&both[first.len()..]);
+    assert_eq!(calls, expected);
+    for (i, &address) in (0..).zip(&roots) {
+        assert_eq!(gpu.bytes(address, 80), root(pool, i), "draw {i} again");
+    }
+}
+
+#[test]
+fn what_does_not_change_is_not_set_again() {
+    let scene = common::scene(Spy::new(), |_, _| {}).unwrap();
+    let device = &scene.device;
+    let mut buffer = CommandBuffer::default();
+    device.begin(&mut buffer, false).unwrap();
+    let area = Rect { x: 0, y: 0, width: common::WIDTH, height: common::HEIGHT };
+    let colors = [Attachment { view: scene.view, load: Load::Load, store: true }];
+    let draw = || Cmd::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 };
+    for pass in 0..2 {
+        device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors });
+        if pass == 0 {
+            device.push(&mut buffer, Cmd::BindPipeline(scene.pipelines[0]));
+            device.push(&mut buffer, Cmd::BindVertex { first: 0, buffers: &[(Some(scene.vertices), 0)] });
+            let sets = [scene.set];
+            let bind = Cmd::BindSets { layout: scene.layout, first: 0, sets: &sets, dynamic_offsets: &[0] };
+            device.push(&mut buffer, bind);
+        }
+        device.push(&mut buffer, draw());
+        // The same values again.
+        device.push(&mut buffer, Cmd::Push { layout: scene.layout, offset: 0, data: &[0; 64] });
+        device.push(&mut buffer, draw());
+        device.push(&mut buffer, Cmd::EndRendering);
+    }
+    device.end(&mut buffer).unwrap();
+    submit(&scene, &mut buffer);
+    let log = device.gpu().log();
+    let count = |wanted: fn(&Call) -> bool| log.iter().filter(|call| wanted(call)).count();
+    // Pipelines start anew in the second pass; the table of addresses does not.
+    assert_eq!(count(|call| matches!(call, Call::SetPipeline(_))), 2);
+    assert_eq!(count(|call| matches!(call, Call::SetScissor(_))), 2);
+    assert_eq!(count(|call| matches!(call, Call::SetAddress(1, _))), 1);
+    assert_eq!(count(|call| matches!(call, Call::SetAddress(0, _))), 1);
+    assert_eq!(count(|call| matches!(call, Call::Draw(_))), 4);
+}
