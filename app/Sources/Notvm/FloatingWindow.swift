@@ -156,6 +156,8 @@ struct FloatingView: View {
                     library.togglePause(machine.id)
                 }
                 .focused($focused)
+                // Not to be let go on while it is being saved.
+                .disabled(library.suspending.contains(machine.id))
             }
             Button("Close", systemImage: "xmark") { library.closeFloating() }
                 .focused($focused)
