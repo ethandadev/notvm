@@ -59,8 +59,23 @@ A build without a Developer ID does not replace itself. To test against a publis
 name it:
 
 ```sh
-NOTVM_UPDATE_DMG=~/Downloads/notvm-0.5.0.dmg swift test --package-path app
+NOTVM_UPDATE_DMG=~/Downloads/notvm-0.9.0.dmg swift test --package-path app --filter thePublishedRelease
 ```
+
+## Releasing
+
+With the version raised (`Cargo.toml`, `Cargo.lock`, `app/Info.plist`), the notes finished in
+`docs/releases/<version>.md`, all of it on `main` and CI green:
+
+```sh
+SIGN_IDENTITY="Developer ID Application: Your Name (TEAM)" NOTARY_PROFILE=notvm ./scripts/release.sh origin/main
+```
+
+It builds that commit in a clean checkout outside this one, and signs, notarizes and checks it: signatures, libraries,
+entitlements and contents against the last release, no path of the Mac that built it, and an update from the last
+release by that release's own updater. It stops at the first thing wrong. What comes out is in `build/release-<version>`:
+the image, its sha256, the app, a patch for the Homebrew cask, and `publish.txt` with the commands that publish it, to be
+run by hand. `--rehearse` does all of it before the notes and CI are ready.
 
 ## Project layout
 
