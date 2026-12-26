@@ -102,6 +102,29 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// However those who ask at once come out, the next to ask gets the picture there is.
+    #[test]
+    fn askers_at_once_leave_no_old_picture_behind() {
+        let dir = std::env::temp_dir().join(format!("notvm-shot-many-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("screen.png");
+        let screen = Framebuffer::new(16, 16);
+        let take = || {
+            let picture = screen.picture_within(u32::MAX);
+            keep(&path, &picture, |png| std::fs::write(&path, png)).unwrap();
+            picture.png()
+        };
+        for round in 0..100 {
+            std::thread::scope(|s| {
+                (0..3).for_each(|_| drop(s.spawn(take)));
+                screen.write_scanout(round % 16, 0, 1, &[round % 3]);
+            });
+            let last = take();
+            assert_eq!(std::fs::read(&path).unwrap(), last, "round {round}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_link_at_the_path_is_written_over_and_not_dated() {
         let dir = std::env::temp_dir().join(format!("notvm-shot-link-{}", std::process::id()));
