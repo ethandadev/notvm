@@ -186,12 +186,14 @@ struct X86SetupPage: View {
         Form {
             Section {
                 TextField("User name in the machine", text: $setup.user)
-                LabeledContent("ssh key") {
+                LabeledContent("SSH key") {
                     HStack {
                         Text(setup.key.isEmpty ? String(localized: "Your usual keys")
                              : (setup.key as NSString).lastPathComponent)
-                        Button("Choose…") { choosingKey = true }
-                        if !setup.key.isEmpty { Button("Clear") { setup.key = "" } }
+                            .lineLimit(1).truncationMode(.middle)
+                            .help(setup.key)
+                        Button("Choose…") { choosingKey = true }.fixedSize()
+                        if !setup.key.isEmpty { Button("Clear") { setup.key = "" }.fixedSize() }
                     }
                 }
                 Picker("Translator", selection: $setup.engine) {
