@@ -1,0 +1,15 @@
+#version 450
+// Whole structures and arrays between blocks and variables, built as SPIR-V 1.6 (`glslang -V
+// --target-env vulkan1.3`), where such a copy is OpCopyLogical.
+layout(local_size_x = 1) in;
+struct Inner { vec3 v; float w[2]; };
+struct Item { uint id; Inner inner; mat2 m; };
+layout(set = 0, binding = 0, std430) buffer Out { Item copy[2]; };
+layout(set = 0, binding = 1, std140) uniform In { Item item[2]; };
+void main() {
+    Item a = item[1];
+    Item b = item[0];
+    b.inner.w[1] = -1.0;
+    copy[0] = a;
+    copy[1] = b;
+}
