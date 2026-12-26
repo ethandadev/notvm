@@ -905,9 +905,11 @@ with a hardware cursor. The video keeps the size the screen had at the start (at
 size is scaled into it. An existing file is never written over. While it records, the video is in
 `<file>.<number>.part.mp4`; it gets its name when it is stopped, its time is up or the machine ends. If notvm is
 killed, that part file is left, and plays up to about a second or two before the end: the app gives it its name, and
-from the command line you rename it yourself. Tried on a Debian 13 guest with a 2D `--gpu` screen, the guest
-changing its resolution and shutting down while it recorded; not with 3D. The sound was tried with a
-guest playing a quiet 440 Hz tone: 8 seconds of both tracks, with the tone in the sound track.
+from the command line you rename it yourself. Tried on a Debian 13 guest: with 3D and sound for ten minutes,
+picture and sound within 20 ms of each other nine times in ten
+([benchmarks](benchmarks.md#a-recordings-sound-against-its-picture-27-december-2026)). A change of resolution and a
+shutdown while recording were tried with a 2D `--gpu` screen only; a suspend while recording with 3D and sound was not
+tried.
 
 ## Light sensor and fan noise
 
