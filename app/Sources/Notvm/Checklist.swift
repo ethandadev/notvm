@@ -185,7 +185,7 @@ struct ChecklistSection: View {
 /// Things worth a look on a machine's page, from what the app already knows. Each can be dismissed.
 enum Health {
     enum Kind: String, CaseIterable, Identifiable {
-        case macDiskLow, diskFull, diskMissing, snapshotOld
+        case installRoom, macDiskLow, diskFull, diskMissing, snapshotOld
         var id: String { rawValue }
     }
 
@@ -197,6 +197,8 @@ enum Health {
         var diskExists = true
         var newestSnapshot: Date?
         var now = Date.now
+        /// What a system still to be installed will take, or nil where there is none or the disk has its room already.
+        var installNeed: Int64?
     }
 
     /// Below this much free on the Mac, a machine's disk growing could fill it.
@@ -208,7 +210,12 @@ enum Health {
     static func problems(_ facts: Facts) -> [Kind] {
         var found: [Kind] = []
         if !facts.diskExists { return [.diskMissing] }
-        if let free = facts.macFree, free < lowFree { found.append(.macDiskLow) }
+        // What installing needs says more than that room is low, so only one of the two is said.
+        if let free = facts.macFree, let need = facts.installNeed, free < need {
+            found.append(.installRoom)
+        } else if let free = facts.macFree, free < lowFree {
+            found.append(.macDiskLow)
+        }
         if let used = facts.diskUsed, let size = facts.diskSize, size > 0, Double(used) / Double(size) >= nearlyFull {
             found.append(.diskFull)
         }
@@ -217,6 +224,15 @@ enum Health {
             found.append(.snapshotOld)
         }
         return found
+    }
+
+    /// About what an installed system takes of this Mac's disk, going by the desktop ones.
+    static func installNeed(_ system: Machine.System) -> Int64? {
+        switch system {
+        case .windows: 25_000_000_000
+        case .linux: 8_000_000_000
+        case .macos, .custom: nil
+        }
     }
 
     /// What a banner's own button does about it.
@@ -232,7 +248,7 @@ enum Health {
         switch kind {
         case .diskFull: title = String(localized: "Make Bigger…")
         case .snapshotOld: title = String(localized: "Take Snapshot")
-        case .macDiskLow, .diskMissing: return nil
+        case .installRoom, .macDiskLow, .diskMissing: return nil
         }
         let refused: String? = if running {
             String(localized: "Shut the machine down first.")
@@ -357,12 +373,19 @@ struct HealthStrip: View {
     private func measure() async {
         let disk = machine.disk
         let names = library.snapshots[machine.id] ?? []
+        let toInstall = machine.installer != nil && !Checklist.recorded(machine.id)
+        let sparse = library.volume(of: URL(fileURLWithPath: disk).deletingLastPathComponent()).sparse
+        let running = library.installerMayBeAtWork(machine)
         let found = await Task.detached { () -> Health.Facts in
             let space = DiskSpace(disk)
-            return Health.Facts(
+            var facts = Health.Facts(
                 macFree: Health.macFree(at: disk), diskUsed: space?.used, diskSize: space?.size,
                 diskExists: FileManager.default.fileExists(atPath: disk),
                 newestSnapshot: Health.newestSnapshot(of: disk, named: names))
+            if toInstall, sparse, !Checklist.installed(machine, diskUsed: space?.used, running: running) {
+                facts.installNeed = Health.installNeed(machine.system)
+            }
+            return facts
         }.value
         if found != facts { facts = found }
     }
@@ -433,6 +456,8 @@ struct HealthStrip: View {
 
     private func message(_ kind: Health.Kind, _ facts: Health.Facts) -> LocalizedStringResource {
         switch kind {
+        case .installRoom:
+            "Installing needs about \(DiskSpace.format(facts.installNeed ?? 0)) on this Mac, which has \(DiskSpace.format(facts.macFree ?? 0)) free. Make room before you install."
         case .macDiskLow:
             "This Mac has only \(DiskSpace.format(facts.macFree ?? 0)) free. A machine’s disk grows as it is used, so it could run out of room."
         case .diskFull:

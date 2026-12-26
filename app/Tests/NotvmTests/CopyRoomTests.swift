@@ -37,3 +37,12 @@ private func volume(sparse: Bool, free: Int64?) -> DiskVolume {
     #expect(!FileManager.default.fileExists(atPath: file.path))
     #expect(keep.library.problem?.contains("Not enough room") == true)
 }
+
+@Test func aSystemStillToBeInstalledIsToldTheRoomItNeeds() {
+    var facts = Health.Facts(macFree: 9 << 30, installNeed: Health.installNeed(.windows))
+    #expect(Health.problems(facts) == [.installRoom])
+    facts.installNeed = Health.installNeed(.linux)
+    #expect(Health.problems(facts) == [.macDiskLow])
+    facts.macFree = 100 << 30
+    #expect(Health.problems(facts).isEmpty)
+}
