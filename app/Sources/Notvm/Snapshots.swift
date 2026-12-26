@@ -9,11 +9,14 @@ struct SnapshotsView: View {
     @State private var deleting: String?
     /// When each was made, read from its name or its file.
     @State private var dates: [String: Date] = [:]
+    /// Which each was taken from, and which the disk comes from now.
+    @State private var parents: [String: String] = [:]
+    @State private var current: String?
     @AppStorage(Settings.snapshotLayout) private var layout = Layout.list
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Layout: String, CaseIterable, Identifiable {
-        case list, timeline
+        case list, timeline, tree
         var id: String { rawValue }
     }
 
@@ -59,6 +62,7 @@ struct SnapshotsView: View {
                 Picker("Show snapshots as", selection: $layout.animation(reduceMotion ? nil : .flow)) {
                     Text("List").tag(Layout.list)
                     Text("Timeline").tag(Layout.timeline)
+                    Text("Tree").tag(Layout.tree)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityLabel("Show snapshots as")
@@ -67,6 +71,10 @@ struct SnapshotsView: View {
                 SnapshotTimeline(
                     names: names, dates: dates, pictures: library.snapshotPictures[machine.id] ?? [:],
                     restored: restored, locked: locked, restore: { restoring = $0 }, delete: { deleting = $0 })
+            } else if layout == .tree, names.count > 1 {
+                SnapshotTreeView(
+                    names: names.reversed(), parents: parents, current: current, dates: dates,
+                    pictures: library.snapshotPictures[machine.id] ?? [:], notes: [:]) { actions($0) }
             } else {
                 ForEach(names, id: \.self) { snapshot in row(snapshot) }
             }
@@ -88,12 +96,9 @@ struct SnapshotsView: View {
             .help(locked ? lockedHelp : "")
         }
         .task { await library.loadSnapshots(machine) }
-        .task(id: library.snapshots[machine.id] ?? []) {
-            let disk = machine.disk
-            let listed = library.snapshots[machine.id] ?? []
-            dates = await Task.detached {
-                listed.reduce(into: [:]) { $0[$1] = SnapshotOrder.date(disk: disk, name: $1) }
-            }.value
+        // Again when the disk is free: going back to one changes where the disk comes from.
+        .task(id: Read(names: library.snapshots[machine.id] ?? [], busy: library.busy.contains(machine.id))) {
+            await read()
         }
         .onAppear {
             switch library.asked {
@@ -129,6 +134,26 @@ struct SnapshotsView: View {
         } message: {
             Text("This cannot be undone.")
         }
+    }
+
+    private struct Read: Equatable {
+        let names: [String]
+        let busy: Bool
+    }
+
+    /// What is read from the snapshots' own files.
+    private func read() async {
+        let disk = machine.disk
+        let listed = library.snapshots[machine.id] ?? []
+        (dates, parents, current) = await Task.detached {
+            (listed.reduce(into: [String: Date]()) { $0[$1] = SnapshotOrder.date(disk: disk, name: $1) },
+             SnapshotTree.parents(disk: disk, names: listed), SnapshotTree.current(disk: disk))
+        }.value
+    }
+
+    @ViewBuilder private func actions(_ name: String) -> some View {
+        Button("Restore…") { restoring = name }.disabled(locked)
+        Button("Delete…", role: .destructive) { deleting = name }.disabled(locked)
     }
 
     /// The snapshot `notvm snapshot restore` takes by itself is named in words, here and in the questions about it.
