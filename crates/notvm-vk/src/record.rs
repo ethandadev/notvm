@@ -165,7 +165,8 @@ pub struct Recorder<G: Gpu> {
     sets: [Option<Arc<SetLayout>>; MAX_SETS],
     viewport: Option<Viewport>,
     scissor: Option<Rect>,
-    /// Whether all of the above was found good for a draw and has not changed since.
+    /// Whether all of the above was found good for a draw, and nothing that the finding rests on
+    /// has changed since. A vertex buffer or a set in the place of one like it changes nothing.
     ready: bool,
 }
 
@@ -413,12 +414,12 @@ impl<G: Gpu> Recorder<G> {
                 }
                 None => {
                     self.vertex &= !(1 << binding);
+                    self.ready = false;
                     0
                 }
             };
             self.list.addresses.push(address);
         }
-        self.ready = false;
         self.list.ops.push(Op::Vertex { first, at, len: buffers.len() as u32 });
         Ok(())
     }
@@ -465,13 +466,15 @@ impl<G: Gpu> Recorder<G> {
             let contents = set.contents(&mut held);
             drop(held);
             self.keep(Arc::as_ptr(&contents) as usize, || Kept::Set(contents.clone()));
-            self.sets[number] = Some(set.layout().clone());
+            if !self.sets[number].as_ref().is_some_and(|bound| Arc::ptr_eq(bound, set.layout())) {
+                self.sets[number] = Some(set.layout().clone());
+                self.ready = false;
+            }
             self.list.sets.push(BoundSet { address: set.address(), at: start, len: index as u32 });
         }
         if offsets.next().is_some() {
             return Err(Error::Invalid("number of dynamic offsets"));
         }
-        self.ready = false;
         self.list.ops.push(Op::Sets { first, at, len: sets.len() as u32 });
         Ok(())
     }

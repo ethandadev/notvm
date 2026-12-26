@@ -179,3 +179,27 @@ fn a_root_is_written_only_when_a_value_of_it_changes() {
     });
     assert_eq!(got, expected);
 }
+
+/// A buffer or set in the place of one like it does not have the draw checked again; an unbound
+/// buffer does.
+#[test]
+fn a_draw_after_an_unbound_vertex_buffer_is_refused() {
+    let scene = common::scene(Spy::new(), |_, _| {}).unwrap();
+    let device = &scene.device;
+    let mut buffer = CommandBuffer::default();
+    device.begin(&mut buffer, false).unwrap();
+    let area = Rect { x: 0, y: 0, width: common::WIDTH, height: common::HEIGHT };
+    let colors = [Attachment { view: scene.view, load: Load::Load, store: true }];
+    let sets = [scene.set];
+    let draw = || Cmd::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 };
+    device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors, depth: None });
+    device.push(&mut buffer, Cmd::BindPipeline(scene.pipelines[0]));
+    device.push(&mut buffer, Cmd::BindVertex { first: 0, buffers: &[(Some(scene.vertices), 0)] });
+    let bind = Cmd::BindSets { layout: scene.layout, first: 0, sets: &sets, dynamic_offsets: &[0] };
+    device.push(&mut buffer, bind);
+    device.push(&mut buffer, draw());
+    device.push(&mut buffer, Cmd::BindVertex { first: 0, buffers: &[(None, 0)] });
+    device.push(&mut buffer, draw());
+    device.push(&mut buffer, Cmd::EndRendering);
+    assert_eq!(device.end(&mut buffer), Err(Error::Invalid("draw without a vertex buffer")));
+}

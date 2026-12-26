@@ -165,14 +165,16 @@ impl<'a, G: Gpu> Bound<'a, G> {
         uploads: &mut Writer<G>,
     ) -> Result<()> {
         let layout = &*pipeline.layout;
-        let size = layout.root_size() as usize;
+        // The root ends at the next multiple of 16 after the push constants, as
+        // [`Layout::root_size`] says; `push_offset` adds up the sets each time it is asked.
+        let (at, len) = (layout.push_offset() as usize, layout.push_size() as usize);
+        let size = (at + len).next_multiple_of(16);
         // A pipeline without a root leaves it to be written for the next one.
         if size == 0 {
             return Ok(());
         }
         let address = uploads.push_with(size, |root| {
             let sets = layout.sets().len();
-            let (at, len) = (layout.push_offset() as usize, layout.push_size() as usize);
             let mut dynamic = sets * 8;
             for (set, bound) in self.sets[..sets].iter().enumerate() {
                 root[set * 8..][..8].copy_from_slice(&bound.address.to_le_bytes());
