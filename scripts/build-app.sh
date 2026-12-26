@@ -67,7 +67,14 @@ appintents_metadata() (
         --deployment-target 26.0 --target-triple arm64-apple-macosx26.0 \
         --source-file-list "$list/sources.txt" --swift-const-vals-list "$list/const.txt" >"$list/log" 2>&1 ||
         { cat "$list/log" >&2; return 1; }
-    [ -f "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata" ] || return 1
+    # It can succeed having found nothing: every intent of the sources has to be in what it wrote.
+    data=$APP/Contents/Resources/Metadata.appintents/extract.actionsdata
+    intents=$(find "$ROOT/app/Sources/Notvm" -name '*.swift' -exec sed -n 's/^struct \([A-Za-z0-9_]*\): AppIntent {.*/\1/p' {} +)
+    [ -n "$intents" ] || { echo "no App Intents found in the sources" >&2; return 1; }
+    for intent in $intents; do
+        plutil -extract "actions.$intent" json -o /dev/null "$data" >/dev/null 2>&1 ||
+            { cat "$list/log" >&2; echo "$intent is not in the metadata" >&2; return 1; }
+    done
 )
 appintents_metadata || shortfall "no App Intents metadata; Shortcuts will not see the app's actions"
 # A checkout's path is for running from the checkout; an app that others are given has no use for it, and it names the
