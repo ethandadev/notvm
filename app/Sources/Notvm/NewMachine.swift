@@ -92,7 +92,9 @@ struct NewMachineView: View {
                     LabeledContent(existingDisk == nil ? "Installer image" : "Existing disk") {
                         // In one row: bare, the two are set one under the other.
                         HStack(spacing: 8) {
+                            // No wider than leaves the label its line: a long name is cut in the middle.
                             Text(installer?.lastPathComponent ?? "None").lineLimit(1).truncationMode(.middle)
+                                .frame(maxWidth: 200, alignment: .trailing)
                             Button("Choose…") { choosing = true }.fixedSize()
                         }
                     }
