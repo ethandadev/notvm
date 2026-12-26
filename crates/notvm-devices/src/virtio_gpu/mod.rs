@@ -843,6 +843,10 @@ impl VirtioGpu {
         e.resources.clear();
         e.scanout = None;
         e.picture = None;
+        // What waits for the GPU was asked for in the old rings. The thread that empties the rest may come to it only
+        // after the next driver has set up its own.
+        e.held.clear();
+        e.context_held.clear();
         e.screen.end_scanout();
         drop(e);
         let _ = self.kick.send(Work::Reset);
@@ -1356,6 +1360,28 @@ mod tests {
         t.gpu.rung[0].store(false, Ordering::Release);
         t.gpu.bar_write(0, NOTIFY, 2, 0);
         assert_eq!(doorbell.try_iter().count(), 1);
+        t.gpu.kick = usual;
+    }
+
+    /// What waited for the GPU before a reset is not answered in the rings the next driver sets up.
+    #[test]
+    fn nothing_from_before_a_reset_is_answered_after_it() {
+        let mut t = rig();
+        // Stands in for the thread that runs commands, which has not come to the reset yet.
+        let (kick, _doorbell) = channel();
+        let usual = std::mem::replace(&mut t.gpu.kick, kick);
+        let reply = || Held::Reply { queue: 0, head: 0, response: Vec::new(), reply: Vec::new() };
+        {
+            let mut engine = t.gpu.engine.lock().unwrap();
+            engine.held.push_back((0, reply()));
+            engine.context_held.push(((1, 0, 1), reply()));
+        }
+        t.gpu.bar_write(0, 0x14, 1, 0);
+        let mut engine = t.gpu.engine.lock().unwrap();
+        assert!(engine.held.is_empty());
+        assert!(!engine.release(|_| true));
+        assert_eq!(engine.queues[0].next_used, 0);
+        drop(engine);
         t.gpu.kick = usual;
     }
 
