@@ -51,6 +51,10 @@ Or boot it like a physical machine, through UEFI and ACPI (build steps in [docs/
 Windows on arm64 has no driver for the Intel network card. Add `--nic usb` to give it a USB network adapter of the
 standard CDC-NCM class instead, which Windows 11 and Linux drive with their own drivers.
 
+Some small systems have a driver for neither of those cards. `--nic virtio` gives them a virtio one (virtio 1.x over PCI),
+which Linux, the BSDs and most others drive. It is recognisably virtual hardware: `--stealth` refuses it, and Windows
+has no driver for it of its own.
+
 Without `--stealth`, a machine made now (a disk from `notvm img create` or the app, or a raw file nothing has run on) has
 serial numbers, UUID and MAC of its own, kept in `<disk>.identity`, an Intel host bridge, and a Lenovo chipset's USB and
 audio IDs; every machine's counter starts at zero. A disk that has already run keeps its old identity and hardware
@@ -385,8 +389,8 @@ guest does not have: use the guest's address on your network, and the network's 
 `--host-only`, `--vm-network` (a network in place of the usual one, too), `--no-net`, and `--stealth` (whose network
 is a router and a LAN the NAT makes up; a bridged guest meets the real ones). `ctl … forward` says the same. What
 goes with it: `--net-down` and `--net-up` (frames over the speed are dropped, which TCP in the guest slows down for),
-`--pcap` (every frame, in both directions), `--nic intel` and `--nic usb`, `ctl … replug` (the guest asks the router again;
-the Intel card only), and suspend and resume (after a resume the cable is replugged as after the Mac's sleep, so the
+`--pcap` (every frame, in both directions), `--nic intel`, `--nic virtio` and `--nic usb`, `ctl … replug` (the guest asks
+the router again; not the USB card), and suspend and resume (after a resume the cable is replugged as after the Mac's sleep, so the
 guest asks for its address again; the vmnet interface is a new one).
 
 **Addresses.** The guest has its own MAC, made from its disk's path (the same every time for a disk; `--mac`,
