@@ -32,9 +32,7 @@ struct MachineHeader: View {
         .frame(height: compact ? 160 : 232)
         .onGeometryChange(for: Bool.self) { $0.size.width < 660 } action: { narrow = $0 }
         // Starting, stopping and pausing change what is here: it moves there, and does not jump.
-        .animation(.moves(still: still), value: running)
-        .animation(.moves(still: still), value: paused)
-        .animation(.moves(still: still), value: suspended)
+        .animation(.moves(still: still), value: phase)
         // Behind the toolbar too, which has no title or background of its own on this page.
         .background { Glow(machine: machine).ignoresSafeArea(edges: .top) }
         .onAppear { if library.asked == .discardSavedState { discarding = true } }
@@ -101,6 +99,20 @@ struct MachineHeader: View {
         }
     }
 
+    /// What the status line and the buttons turn on. Not the time, which moves every second.
+    private struct Phase: Equatable {
+        var running, paused, suspended, suspending, recording: Bool
+        var activity: String?
+        /// Set while restarting: whether a snapshot is taken on the way.
+        var restart: Bool?
+    }
+
+    private var phase: Phase {
+        Phase(running: running, paused: paused, suspended: suspended, suspending: suspending,
+              recording: recording != nil, activity: library.activity[machine.id],
+              restart: library.restarts[machine.id]?.snapshot)
+    }
+
     /// What the machine is doing. The colour is on the symbol only, where it need not be read.
     private var status: some View {
         HStack(spacing: 6) {
@@ -148,10 +160,14 @@ struct MachineHeader: View {
         .frame(height: 20)
         // Stronger than secondary, to be read over the glow of the screen.
         .foregroundStyle(.primary.opacity(0.75))
+        .contentTransition(.opacity)
+        .animation(still ? .fade : .flow, value: phase)
     }
 
     private var actions: some View {
-        GlassEffectContainer(spacing: 8) {
+        // Each glass button has a name, so that one capsule splits into the group as a machine starts, and merges again.
+        let morph: GlassEffectTransition = still ? .identity : .matchedGeometry
+        return GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
                 if running {
                     Button("Show Window", systemImage: "macwindow") { library.showWindow(of: machine.id) }
@@ -166,6 +182,8 @@ struct MachineHeader: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.glass)
                         .buttonBorderShape(.circle)
+                        .glassEffectID("pause", in: glass)
+                        .glassEffectTransition(morph)
                         .help(paused ? "Resume" : "Pause")
                         .contentTransition(.symbolEffect(.replace))
                         .disabled(suspending)
@@ -177,6 +195,8 @@ struct MachineHeader: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.glass)
                         .buttonBorderShape(.circle)
+                        .glassEffectID("suspend", in: glass)
+                        .glassEffectTransition(morph)
                         .disabled(machine.disposable == true || suspending)
                         .help("Save the machine as it is and stop it")
                     }
@@ -197,6 +217,8 @@ struct MachineHeader: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
+                    .glassEffectID("power", in: glass)
+                    .glassEffectTransition(morph)
                     .fixedSize()
                     .help("Shut down, restart or force stop")
                     .accessibilityLabel("Power")
@@ -218,6 +240,8 @@ struct MachineHeader: View {
                     if suspended {
                         Button("Discard Saved State…") { discarding = true }
                             .buttonStyle(.glass)
+                            .glassEffectID("discard", in: glass)
+                            .glassEffectTransition(morph)
                             .help("Start afresh next time, losing what was not saved in the machine")
                     }
                 }
