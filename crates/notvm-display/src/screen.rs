@@ -231,7 +231,8 @@ impl Screen {
                 vsync.shown(now);
             }
         }
-        if due && held.is_none() {
+        // Nothing is waiting once the picture was shown, or the window went out of sight while one was held.
+        if !due || held.is_none() {
             self.due_since = None;
         }
         // A change wakes the loop by itself; without that, the picture is read again when the next frame is due.
@@ -253,6 +254,16 @@ mod tests {
         let mut screen = Screen::new(Arc::new(Framebuffer::new(64, 64)), true, now);
         screen.hidden = true;
         assert_eq!(screen.draw(now).0, now + IDLE);
+    }
+
+    #[test]
+    fn a_window_hidden_while_a_picture_is_held_back_forgets_since_when() {
+        let now = Instant::now();
+        let mut screen = Screen::new(Arc::new(Framebuffer::new(64, 64)), true, now);
+        screen.due_since = Some(now);
+        screen.hidden = true;
+        screen.draw(now);
+        assert_eq!(screen.due_since, None);
     }
 
     #[test]
