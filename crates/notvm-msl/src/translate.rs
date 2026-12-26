@@ -278,6 +278,10 @@ fn flatten(
     }
     match module.ty(ty)? {
         Type::Int { .. } | Type::Float | Type::Vector { .. } => {
+            // Members with a Location of their own can return to the same places for ever.
+            if out.len() >= MAX_LOCATION as usize {
+                return Err(Error::Unsupported("two variables at one location".into()));
+            }
             out.push(Place { location, ty, path: path.into(), how });
             Ok(location + 1)
         }
@@ -288,6 +292,11 @@ fn flatten(
             Ok(location)
         }
         Type::Struct { members } => {
+            // With no empty structure every type has a part that takes a place, so the limit above
+            // ends every walk, however long an array is.
+            if members.is_empty() {
+                return Err(Error::Unsupported("an empty structure between stages".into()));
+            }
             for (i, &member) in members.iter().enumerate() {
                 let i = i as u32;
                 location = module.member_number(ty, i, 30).unwrap_or(location);
