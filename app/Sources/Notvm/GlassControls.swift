@@ -343,6 +343,7 @@ private struct StandInButtonStyle: ButtonStyle {
     @Environment(\.controlSize) private var size
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         let large = size == .large || size == .extraLarge
@@ -364,6 +365,8 @@ private struct StandInButtonStyle: ButtonStyle {
                               : AnyShapeStyle(.white.opacity(scheme == .dark ? 0.12 : 0.75)))
                         .shadow(color: .black.opacity(0.1), radius: 6, y: 2)
                 }
+                .contrastEdge(Capsule(style: .circular))
+                .opacity(enabled ? 1 : 0.4)
         }
     }
 }
