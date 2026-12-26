@@ -294,8 +294,8 @@ impl<D: Driver, R: Resources> Context<D, R> {
                 let pool = c.descriptor_pool;
                 self.objects.child(pool, Kind::DescriptorPool, c.device)?;
                 let (ids, _) = self.pool_members(&c.descriptor_sets, Kind::DescriptorSet, pool)?;
-                // Null sets are allowed, so the handles cannot be checked as a required list.
-                c.descriptor_sets.retain(|&id| id != 0);
+                // The driver is given each set once, without the nulls the guest may send.
+                c.descriptor_sets.clone_from(&ids);
                 c.descriptor_set_count = c.descriptor_sets.len() as u32;
                 let reply = self.pass(command, scope)?;
                 for id in ids {
