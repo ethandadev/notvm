@@ -239,7 +239,7 @@ extension Library {
     }
 
     /// What is kept beside a disk that goes into an export with it, and is taken from one that is imported.
-    private nonisolated static let exportedBeside = [".nvram", ".tpm", ".identity", ".setup"] + macFiles
+    private nonisolated static let exportedBeside = [".nvram", ".tpm", ".identity", ".setup", ".fingerprint"] + macFiles
 
     /// A machine from a file that `export` made, with its files kept among the app's disks.
     func importMachine(from file: URL) async -> UUID? {
