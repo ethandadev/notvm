@@ -30,7 +30,7 @@ enum InstallBanner {
 
 extension Library {
     /// Note, as a machine's run ends, that its page has the question to ask. It is asked once for each machine.
-    func noteInstall(_ machine: Machine, status: Int32, cut: Bool, in store: UserDefaults = .standard) {
+    func noteInstall(_ machine: Machine, status: Int32, cut: Bool, in store: UserDefaults = .app) {
         let installed = Checklist.installed(machine, diskUsed: DiskSpace(machine.disk)?.used, running: false)
             || Checklist.recorded(machine.id, in: store)
         // Asked of the file itself: as a run ends the machine still counts as running, so `isSuspended` would say no.

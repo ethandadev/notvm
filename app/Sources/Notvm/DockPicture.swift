@@ -33,7 +33,7 @@ final class DockPicture {
 
     nonisolated static func due(last: Date, now: Date) -> Bool { now.timeIntervalSince(last) >= interval }
 
-    nonisolated static func enabled(_ defaults: UserDefaults = .standard) -> Bool { !defaults.bool(forKey: offKey) }
+    nonisolated static func enabled(_ defaults: UserDefaults = .app) -> Bool { !defaults.bool(forKey: offKey) }
 
     /// Called once a tick. Looks at the screen at most every few seconds, away from the main thread.
     func refresh(library: Library, now: Date = .now) {
