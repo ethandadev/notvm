@@ -66,12 +66,17 @@ extension Library {
     }
 
     /// A restore may bring back a shorter disk than was last made here. The record of that length comes down to the
-    /// file's, so that an earlier version lengthening it again is still seen. It never goes up.
+    /// file's, so that an earlier version lengthening it again is still seen. It goes back up only as far as was once
+    /// made here, when a restore brings the longer disk back.
     func lowerGrownSize(of machine: Machine) {
         var found = stat()
         guard var listed = machines.first(where: { $0.id == machine.id }), let made = listed.diskBytes,
-              let grown = listed.diskGrown, stat(listed.disk, &found) == 0, UInt64(found.st_size) < grown else { return }
-        listed.diskGrown = UInt64(found.st_size) > made ? UInt64(found.st_size) : nil
+              stat(listed.disk, &found) == 0 else { return }
+        let most = max(listed.diskGrownMost ?? 0, listed.diskGrown ?? 0)
+        let length = UInt64(found.st_size)
+        // Never longer than made here: what is, is left to be seen as another's.
+        guard most > 0, length <= most else { return }
+        (listed.diskGrown, listed.diskGrownMost) = (length > made ? length : nil, most)
         update(listed)
     }
 }

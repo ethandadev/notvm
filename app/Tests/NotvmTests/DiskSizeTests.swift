@@ -273,6 +273,33 @@ private func lengthen(_ path: String, to length: UInt64) throws {
     #expect(keep.listed(machine)?.diskBytes == 64 << 30)
 }
 
+/// Restoring the shorter snapshot and then the longer one brings the disk back as it was made here, size and all.
+@MainActor @Test func aRestoreThatIsUndoneKeepsTheSize() async throws {
+    let keep = try Keep("size-restore-undone")
+    let machine = try made(keep, 64)
+    keep.library.grow(machine, toGigabytes: 128)
+    let tool = try keep.file("restore", """
+        #!/bin/sh
+        [ "$3" = restore ] || exit 0
+        case "$4" in small) truncate -s 64g "$2";; large) truncate -s 128g "$2";; older) truncate -s 200g "$2";; esac
+        """)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+    keep.library.binaryOverride = tool
+    func restore(_ name: String) async throws {
+        #expect(await keep.library.snapshot("restore", name, of: try #require(keep.listed(machine))))
+    }
+    try await restore("small")
+    try await restore("large")
+    #expect(keep.listed(machine)?.diskGrown == 128 << 30)
+    let back = try #require(keep.listed(machine))
+    #expect(keep.library.forgettingOutgrownSize(back).diskBytes == 64 << 30)
+    // One longer than any made here was written by another, and still loses the size.
+    try await restore("small")
+    try await restore("older")
+    let longer = try #require(keep.listed(machine))
+    #expect(keep.library.forgettingOutgrownSize(longer).diskBytes == nil)
+}
+
 /// Run and shut down by 0.9.0, whose launch record stays. Btrfs grows from 300 GB to the 500 it saw without a write past
 /// the 300, and does not open on the smaller drive again.
 @MainActor @Test func aMachineAnEarlierVersionRanIsNotToldItsSizeAgain() throws {

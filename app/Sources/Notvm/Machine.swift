@@ -173,6 +173,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var diskBytes: UInt64?
     /// How long a raw disk was last made here: a file longer than this and `diskBytes` was written by another.
     var diskGrown: UInt64?
+    /// The longest that was before a restore brought `diskGrown` down, which another restore may bring back.
+    var diskGrownMost: UInt64?
 
     enum Network: String, Codable, CaseIterable, Identifiable {
         case intel = "Intel Ethernet"
@@ -348,6 +350,7 @@ struct Machine: Identifiable, Codable, Equatable {
         // The system on the disk was made for this size. No more than 16 TiB: an archive is not to be believed further.
         clean.diskBytes = diskBytes.flatMap { (1...(1 << 44)).contains($0) ? $0 : nil }
         clean.diskGrown = diskGrown.flatMap { (1...(1 << 44)).contains($0) ? $0 : nil }
+        clean.diskGrownMost = diskGrownMost.flatMap { (1...(1 << 44)).contains($0) ? $0 : nil }
         return clean
     }
 
