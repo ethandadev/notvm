@@ -26,16 +26,28 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// once would share the temporary file.
 type Written = Arc<Mutex<Option<(u64, Stamp)>>>;
 
-/// Each path's own. This one is held only to find them.
+/// Each file's own. This one is held only to find them.
 static PATHS: Mutex<BTreeMap<PathBuf, Written>> = Mutex::new(BTreeMap::new());
 
+/// One name for the file at `path` however it is spelled: through a link to its folder, or in capitals, which the Mac's
+/// drives mostly take for the same.
+fn key(path: &Path) -> PathBuf {
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    match (std::fs::canonicalize(folder), path.file_name()) {
+        (Ok(folder), Some(name)) => folder.join(name.to_string_lossy().to_lowercase()),
+        _ => path.to_owned(),
+    }
+}
+
 fn of(path: &Path) -> Written {
+    // Found out before the lock is taken: a drive that has stopped answering would keep it.
+    let path = key(path);
     let mut paths = PATHS.lock().unwrap_or_else(|e| e.into_inner());
-    if paths.len() >= MOST && !paths.contains_key(path) {
+    if paths.len() >= MOST && !paths.contains_key(&path) {
         // All but those that someone is at.
         paths.retain(|_, written| Arc::strong_count(written) > 1);
     }
-    paths.entry(path.to_owned()).or_default().clone()
+    paths.entry(path).or_default().clone()
 }
 
 fn wait_for(written: &Written, patience: Duration) -> io::Result<MutexGuard<'_, Option<(u64, Stamp)>>> {
@@ -193,6 +205,17 @@ mod tests {
             end.send(()).unwrap();
         });
         assert_eq!(std::fs::read(&hung).unwrap(), picture.png());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_file_spelled_two_ways_is_written_by_one_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("notvm-shot-spelled-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        std::os::unix::fs::symlink(dir.join("folder"), dir.join("link")).unwrap();
+        let one = of(&dir.join("folder/screen.png"));
+        assert!(Arc::ptr_eq(&one, &of(&dir.join("link/SCREEN.png"))));
+        assert!(!Arc::ptr_eq(&one, &of(&dir.join("folder/other.png"))));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
