@@ -1,0 +1,271 @@
+import AppKit
+import os
+
+/// What a machine is started with, starting it, and what is said when it ends.
+extension Library {
+    /// The program and firmware inside the app, or those of a checkout when there are none (`swift run`), or when
+    /// `NOTVM_ROOT` asks for them.
+    var binary: URL {
+        binaryOverride ?? bundled("Contents/Helpers/notvm") ?? root.appendingPathComponent("target/release/notvm")
+    }
+
+    /// Whether the programs come from a checkout being worked on, whose owner can build them, rather than from inside a
+    /// copy of the app that was given out.
+    var fromCheckout: Bool {
+        ProcessInfo.processInfo.environment["NOTVM_ROOT"] != nil
+            || Bundle.main.object(forInfoDictionaryKey: "NotvmRoot") != nil || Bundle.main.bundleURL.pathExtension != "app"
+    }
+    /// The program that runs macOS machines.
+    var macBinary: URL { bundled("Contents/Helpers/notvm-mac") ?? root.appendingPathComponent("target/release/notvm-mac") }
+    private func program(for machine: Machine) -> URL { machine.system == .macos ? macBinary : binary }
+    private var firmware: URL {
+        bundled("Contents/Resources/notvm-efi.fd") ?? root.appendingPathComponent("artifacts/notvm-efi.fd")
+    }
+
+    private func bundled(_ path: String) -> URL? {
+        guard ProcessInfo.processInfo.environment["NOTVM_ROOT"] == nil else { return nil }
+        let file = Bundle.main.bundleURL.appendingPathComponent(path)
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
+    /// What Start runs, for pasting into a terminal.
+    func identityFile(of id: UUID) -> URL {
+        store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).profile")
+    }
+
+    /// Put the machine's hardware names, if it has any of its own, where `arguments` points.
+    private func writeIdentity(of machine: Machine) throws {
+        guard let text = machine.hardwareProfile else { return }
+        try text.write(to: identityFile(of: machine.id), atomically: true, encoding: .utf8)
+    }
+
+    private func arguments(_ machine: Machine) -> [String] {
+        let named = machine.hardwareProfile != nil
+        return machine.arguments(
+            firmware: firmware.path, capture: capture(of: machine.id).path,
+            identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options(for: machine) + density,
+            verbose: UserDefaults.standard.bool(forKey: Settings.debugLog))
+    }
+
+    /// The density the machine's screen says it has: twice the usual on a Retina display, so that the system in it
+    /// draws things at a size that can be read, as the Mac does.
+    private var density: [String] {
+        let scale = NSScreen.main?.backingScaleFactor ?? 1
+        return scale > 1 ? ["--dpi", String(Int(110 * scale))] : []
+    }
+
+    /// Put the command on the clipboard, with what it needs to work when pasted into a terminal.
+    func copyCommandLine(_ machine: Machine, to pasteboard: NSPasteboard = .general) {
+        let machine = forgettingOutgrownSize(machine)
+        do {
+            try writeIdentity(of: machine)
+        } catch {
+            problem = String(localized: "Cannot write the machine’s hardware names: \(error.localizedDescription)")
+            return
+        }
+        pasteboard.clearContents()
+        pasteboard.setString(commandLine(machine), forType: .string)
+        Notices.shared.post(String(localized: "Command copied"), symbol: "doc.on.doc")
+    }
+
+    private static func environment(for machine: Machine) -> [String: String] {
+        guard machine.system != .windows && machine.graphics && machine.acceleration else { return [:] }
+        return machine.vulkan == true ? ["NOTVM_3D": "1", "NOTVM_VULKAN": "1"] : ["NOTVM_3D": "1"]
+    }
+
+    func commandLine(_ machine: Machine) -> String {
+        let set = Self.environment(for: machine).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value) " }.joined()
+        let words = [program(for: machine).path] + arguments(machine)
+        return set + words.map { word in
+            word.allSatisfy { $0.isLetter || $0.isNumber || "-_./:".contains($0) }
+                ? word : "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }.joined(separator: " ")
+    }
+
+    /// Whether any notvm, started from here or not, holds the disk.
+    static func inUse(_ disk: String) -> Bool {
+        let descriptor = open(disk, O_RDONLY)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        if flock(descriptor, LOCK_SH | LOCK_NB) != 0 { return true }
+        flock(descriptor, LOCK_UN)
+        return false
+    }
+
+    /// Why the log of a machine could not be made: mostly that there is no room for it.
+    func cannotLog(_ id: UUID, writing: (URL) throws -> Void = { try Data([0]).write(to: $0) }) -> String {
+        let trial = machineLogs.appendingPathComponent(".\(UUID().uuidString).log")
+        defer { try? FileManager.default.removeItem(at: trial) }
+        do {
+            try writing(trial)
+        } catch where Self.saysFull(error) {
+            return String(localized: "There is no room left for its log. Free up some space, then try again.")
+        } catch {}
+        return String(localized: "Cannot write \(log(of: id).path).")
+    }
+
+    /// Start a machine, or say why not as the problem. False if it was not started, which with no new problem is
+    /// because it is started already or its disk is being worked on.
+    @discardableResult
+    func start(_ machine: Machine) -> Bool {
+        guard processes[machine.id] == nil, !busy.contains(machine.id) else { return false }
+        let cannot = String(localized: "Cannot start “\(machine.name)”")
+        guard machine.template != true else {
+            alert(cannot, String(localized: "It is a template. Make a new machine from it, or turn off “Use as a template” to change it."))
+            return false
+        }
+        guard FileManager.default.fileExists(atPath: machine.disk) else {
+            let disk = (machine.disk as NSString).abbreviatingWithTildeInPath
+            alert(cannot, String(localized: "Its disk file is missing: \(disk). Move the file back, or remove this machine."))
+            return false
+        }
+        guard !Self.inUse(machine.disk) else {
+            alert(cannot, String(localized: "It is already running."))
+            return false
+        }
+        for needed in (machine.system == .macos ? [macBinary] : [binary, firmware]) where !FileManager.default.fileExists(atPath: needed.path) {
+            alert(cannot, fromCheckout ? String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
+                  : String(localized: "Part of notvm is missing. Download notvm again."))
+            return false
+        }
+        let machine = forgettingOutgrownSize(machine)
+        // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
+        guard let output = openLog(of: machine.id) else {
+            alert(cannot, cannotLog(machine.id))
+            return false
+        }
+        let process = Process()
+        let input = Self.machineInput()
+        process.executableURL = program(for: machine)
+        // Where relative paths among a machine's options are looked for.
+        process.currentDirectoryURL = store.deletingLastPathComponent()
+        do {
+            try writeIdentity(of: machine)
+        } catch {
+            alert(cannot, String(localized: "Cannot write the machine’s hardware names: \(error.localizedDescription)"))
+            return false
+        }
+        process.arguments = arguments(machine)
+        forwarded[machine.id] = Set(machine.advanced.ports)
+        process.environment = ProcessInfo.processInfo.environment.merging(Self.environment(for: machine)) { $1 }
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = output
+        let id = machine.id
+        process.terminationHandler = { [weak self] ended in
+            let status = ended.terminationStatus
+            Task { @MainActor in self?.ended(id, status: status) }
+        }
+        noteLaunch(of: machine)
+        forced.remove(machine.id)
+        saved[machine.id] = nil
+        startedWithHelper[machine.id] = machine.helper == true && machine.hasNetwork
+        do {
+            try process.run()
+        } catch {
+            alert(cannot, error.localizedDescription)
+            return false
+        }
+        Self.log.info("started a machine, process \(process.processIdentifier)")
+        processes[id] = process
+        inputs[id] = input
+        running.insert(id)
+        since[id] = .now
+        markStarted(id)
+        return true
+    }
+
+    /// The process of a machine started here has ended: it is off.
+    func ended(_ id: UUID, status: Int32) {
+        // The last of what it printed, while it still counts as running.
+        readConsoles()
+        let why = Self.reason(in: consoles[id] ?? "")
+        Self.log.info("a machine ended with status \(status)")
+        processes[id] = nil
+        inputs[id] = nil
+        refresh()
+        stateRevision += 1
+        let cut = forced.remove(id) != nil
+        let machine = machines.first { $0.id == id }
+        let thrownAway = machine.map(isUntouchedTrial) ?? false
+        let failed = !cut && status != 0
+        // One that stopped with an error did not shut down, and is not started again.
+        let restarting = failed ? restarts.removeValue(forKey: id) : nil
+        if let machine { noteInstall(machine, status: status, cut: cut) }
+        // Before a throwaway machine goes, and its console and log with it.
+        let report = failed ? Self.crashReport(in: consoles[id] ?? "", folder: crashFolder) : nil
+        let kept = failed && thrownAway ? machine.flatMap { keepForReport($0) } : nil
+        if let machine, machine.isThrowaway { discard(machine) }
+        if !thrownAway { settleLaunchRecord(of: id) }
+        // Only a resume that failed leaves a saved state that other settings would fit.
+        var resume = false
+        if failed, !thrownAway, let machine, machine.disposable != true,
+           FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)) {
+            resume = asLaunched(machine) != nil
+        }
+        guard failed else { return }
+        let words = Self.stopped(machine?.name ?? String(localized: "The machine"), why: why, report: report != nil,
+                                 thrownAway: thrownAway)
+        let said = restarting.map {
+            words.message + " " + ($0.snapshot ? String(localized: "No snapshot was taken and it was not started again.")
+                : String(localized: "It was not started again."))
+        }
+        alert(words.title, said ?? words.message)
+        (crashReport, problemMachine, problemKept) = (report, id, kept)
+        if resume { problemResume = id }
+    }
+
+    /// What is said of a machine that stopped with an error, from the reason it gave and whether it left a report.
+    nonisolated static func stopped(_ name: String, why: String?, report: Bool, thrownAway: Bool)
+        -> (title: String, message: String) {
+        let title = report ? String(localized: "“\(name)” stopped unexpectedly")
+            : String(localized: "“\(name)” stopped with an error")
+        let message = if report {
+            thrownAway ? String(localized: "It was thrown away. The crash report says why it stopped.")
+                : String(localized: "Start it again. If it keeps happening, the crash report says why.")
+        } else if thrownAway {
+            why.map { String(localized: "It was thrown away. \($0)") } ?? String(localized: "It was thrown away.")
+        } else {
+            why ?? String(localized: "The Console tab on its page says why.")
+        }
+        return (title, message)
+    }
+
+    /// A program's complaint as a sentence of the app's: without the tag it is printed with, with a capital and a full
+    /// stop.
+    nonisolated static func sentence(_ complaint: String) -> String {
+        var words = complaint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if words.hasPrefix("notvm: ") { words.removeFirst("notvm: ".count) }
+        guard let first = words.first, let last = words.last else { return words }
+        return first.uppercased() + words.dropFirst() + (".!?…".contains(last) ? "" : ".")
+    }
+
+    /// Where notvm writes what it knows of a crash.
+    nonisolated static let crashReports = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/notvm")
+
+    /// The crash report a machine's own notvm wrote, from the line it printed on its console: reports are named
+    /// after the disk, which another machine's can share. Only a file among the reports that is there counts, as the
+    /// system in the machine prints on the same console.
+    nonisolated static func crashReport(in console: String, folder: URL = crashReports) -> URL? {
+        let notice = "[notvm] a crash report is in "
+        guard let line = console.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix(notice) }) else {
+            return nil
+        }
+        let report = URL(fileURLWithPath: String(line.dropFirst(notice.count))).standardizedFileURL
+        guard report.deletingLastPathComponent().path == folder.standardizedFileURL.path,
+              report.pathExtension == "txt",
+              FileManager.default.fileExists(atPath: report.path) else { return nil }
+        return report
+    }
+
+    /// What notvm last said of its own trouble, in the app's words where it names an option.
+    static func reason(in console: String) -> String? {
+        guard let line = console.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("notvm: ") }) else {
+            return nil
+        }
+        return sentence(line.dropFirst("notvm: ".count)
+            .replacingOccurrences(of: "--discard-state starts the machine afresh",
+                                  with: String(localized: "To start afresh, use Discard Saved State on the machine’s page")))
+    }
+}
