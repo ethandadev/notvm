@@ -237,11 +237,11 @@ fn an_array_of_nothing_between_stages_is_refused_at_once() {
 
     // Structures of two of the one before, every member at location 0: twice as many parts each.
     let mut declarations = vec![(71, vec![10, 30, 0]), (22, vec![20, 32])];
-    for k in 0..24 {
+    for k in 0..18 {
         declarations.extend([(72, vec![21 + k, 0, 30, 0]), (72, vec![21 + k, 1, 30, 0])]);
         declarations.push((30, vec![21 + k, 20 + k, 20 + k]));
     }
-    declarations.extend([(32, vec![11, 3, 44]), (59, vec![11, 10, 3])]);
+    declarations.extend([(32, vec![11, 3, 38]), (59, vec![11, 10, 3])]);
     let words = module(0, &[10], &declarations, &[]);
     let got = hand(&words, Stage::Vertex, &no_resources());
     assert!(matches!(got, Err(Error::Unsupported(_))), "{got:?}");
