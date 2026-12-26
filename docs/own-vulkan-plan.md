@@ -1,6 +1,6 @@
 # Our own Vulkan on Metal: the plan
 
-Design and experiments, 25 December 2026. Gate G0 is decided, and V0 is being built: "The first milestone, in tasks".
+Design and experiments, 25 December 2026. Gate G0 is decided, and V0 is reached: "What V0 measured".
 What runs today is in [vulkan-plan.md](vulkan-plan.md), [directx-on-linux.md](directx-on-linux.md) and [gl-on-angle.md](gl-on-angle.md).
 
 ## The decision
@@ -299,6 +299,41 @@ layer or sample, textures in descriptors, views of another format, exported memo
 **Putting it together** comes after the five: merge in the order shaders, metal, core, icd; no two touch one file. V0 is
 finished when the bench's first five rows run on our driver with every picture equal to KosmicKrisp's, and Metal's
 validation is silent. The validation layers of Vulkan are not on this Mac, so that check of the design waits.
+
+### What V0 measured
+
+**V0 is reached (27 December 2026), but the heavy draws are not faster yet.** The five parts are together. Through the
+Vulkan loader the bench draws all its rows on our driver; every picture has the same bytes as KosmicKrisp's. Metal's API
+and shader validation, with its warnings printed, say nothing. No guest was started, and Vulkan's validation layers were
+not run. Our decoder of the Venus stream is tested on its own; it is not connected to the driver.
+
+Median of 7 runs in turn against KosmicKrisp 26.3.2 with patches 0001 to 0008, M3 Max, load average 13 to 20, whole
+frame (recording and submitting, then the wait) in ms:
+
+| Row | patched KosmicKrisp | ours | recording, patched / ours |
+|---|---|---|---|
+| empty | 0.059 | 0.066 | 0.001 / 0.001 |
+| triangle | 0.194 | 0.176 | 0.010 / 0.008 |
+| 2,000 heavy draws | **0.660** | **0.732** | 0.334 / 0.431 |
+| 10,000 heavy draws | **2.452** | **3.264** | 1.607 / 2.083 |
+| 10,000 draws that change nothing | 1.902 | 0.951 | 0.937 / 0.415 |
+| 100 passes | 6.196 | 4.064 | 0.592 / 0.328 |
+
+The 2,000 draws as the only row, 11 runs in turn: patched 0.961, Homebrew's 26.3.1 1.052, ours 0.999 ms.
+
+- **G2 would stop us today.** It asks for 25% less than the patched driver at 2,000 draws; ours takes 4% more alone and
+  11% more after the other rows. With 10,000 it takes a third more.
+- **Where it goes.** In a profile of the 10,000 heavy draws, two thirds of the recording is encoding: about a third of
+  the recording is inside Metal's own draw call, a fifth is setting the draw's state, root and addresses. The last third
+  is checking and storing the commands. The core alone takes 113 ns a heavy draw on the fake GPU (150 asked), the whole
+  driver about 208 ns.
+- **First to try, none of it tried:** a table of addresses for each stage, as Metal looks at the fragment shader's
+  arguments again whenever a vertex buffer changes; writing the root straight into the upload block, without building
+  and comparing a copy; one block of roots with an offset in the draw.
+- The metal task's own targets, on the trait and without the C interface: the triangle 0.168 ms (within 5% of 0.16
+  asked), recording 10,000 heavy draws 0.76 ms (1.0 asked), submitting nothing and waiting 0.062 ms (0.11 asked). A
+  thousand allocations of 64 KB and the next frame take 2.1 ms in new memory (3 asked), but 5.4 ms in memory used before,
+  which has to be cleared.
 
 ## Risks
 
