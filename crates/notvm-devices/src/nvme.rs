@@ -1103,6 +1103,28 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
+    /// The blocks identify reports for a raw file of `length` bytes and a profile that says `nominal`.
+    fn reported(name: &str, length: u64, nominal: u64) -> u64 {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-size-{name}-{}", std::process::id()));
+        let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        disk.set_len(length).unwrap();
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        let n = Nvme::new(ram, disk, 40, |_, _| (), "model", "serial", nominal).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        u64::from_le_bytes(n.identify_ns()[..8].try_into().unwrap())
+    }
+
+    #[test]
+    fn a_drive_is_the_size_given_and_never_less_than_its_file_holds() {
+        const G: u64 = 1 << 30;
+        // A machine that records its size: the guest sees it, not the 500 GB a profile says by itself.
+        assert_eq!(reported("picked", 64 * G, 64 * G), 64 * G / LBA);
+        // Made bigger since: the file is what counts, and it is never cut to what was recorded.
+        assert_eq!(reported("grown", 128 * G, 64 * G), 128 * G / LBA);
+        // A machine that records none.
+        assert_eq!(reported("old", 64 * G, 500_107_862_016), 500_107_862_016 / LBA);
+    }
+
     fn small_nvme(name: &str) -> Nvme {
         let path = std::env::temp_dir().join(format!("notvm-nvme-{name}-{}", std::process::id()));
         let disk = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
