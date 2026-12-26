@@ -104,12 +104,12 @@
         }
       }
     },
-    "%@ · %@ on disk" : {
+    "%@ · %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "%1$@ · %2$@ on disk"
+            "value" : "%1$@ · %2$@"
           }
         }
       }
@@ -819,6 +819,9 @@
     "Copy Command" : {
 
     },
+    "Copy Machine Details" : {
+
+    },
     "Copy Screenshot" : {
 
     },
@@ -1448,6 +1451,9 @@
     "Hardware profile" : {
 
     },
+    "Hear the machine again" : {
+
+    },
     "Help ▸ Welcome to notvm brings this back." : {
 
     },
@@ -1990,6 +1996,9 @@
 
     },
     "Move the machine up in the list" : {
+
+    },
+    "Mute" : {
 
     },
     "My own image" : {
@@ -3051,6 +3060,9 @@
     "Sign in to the machine over ssh, in Terminal" : {
 
     },
+    "Silence the machine, without changing its own volume" : {
+
+    },
     "Size" : {
 
     },
@@ -3783,6 +3795,9 @@
 
     },
     "Undo" : {
+
+    },
+    "Unmute" : {
 
     },
     "Unnamed device" : {
