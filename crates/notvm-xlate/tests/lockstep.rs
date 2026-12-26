@@ -659,6 +659,17 @@ fn short_addresses(host: &mut Host, order: Order) {
             assert_eq!(ran.done, 1);
         }
     }
+    // movdqu xmm0, fs:[esi], whose upper eight bytes lie past 4 GiB: only the address of the first is
+    // cut to 32 bits.
+    let mut gpr = [0; 16];
+    gpr[6] = 0xffff_fff8;
+    let data: Vec<u8> = (0..REGION).map(|n| (n * 7) as u8).collect();
+    let fs = DATA + 0x100 - gpr[6];
+    let start = Start { gpr, flags: 0, fs, gs: DATA, data, xmm: [0; 16] };
+    let code = [0x64, 0x67, 0xf3, 0x0f, 0x6f, 0x06];
+    let ran = lockstep(host, &processor(&start), &start.data, &code, order, true);
+    let ran = ran.expect("translated").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(ran.done, 1);
 }
 
 #[test]

@@ -117,9 +117,12 @@ impl Emit {
         match (self.order, bytes) {
             (Order::Tso, 4 | 8 | 16) => self.load_vector(d, at, bytes),
             (Order::Acquire, 16) => {
-                self.load(T1, at, 8)?;
-                let high = MemRef { disp: at.disp.wrapping_add(8), ..*at };
-                self.load(T2, &high, 8)?;
+                self.linear(at, self.adsize, None)?;
+                self.load_at(T1, Addr::off(ADDR, 0), 8)?;
+                // The 8 goes on the linear address: a 32-bit one is not cut again after it.
+                self.linear(at, self.adsize, None)?;
+                self.asm.add_imm(Size::X, ADDR, ADDR, 8)?;
+                self.load_at(T2, Addr::off(ADDR, 0), 8)?;
                 self.zeroed_with(d, T1, 8)?;
                 self.asm.ins_from(Lane::D, d, 1, T2)
             }
