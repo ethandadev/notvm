@@ -24,10 +24,12 @@
 #   curl -s http://@ADDRESS@/linux.sh | sudo sh -s clock          set it again from the machine's clock chip, always
 #   curl -s http://@ADDRESS@/linux.sh | sudo sh -s clock-remove   undo that
 #
-# `clock` adds /usr/local/lib/notvm/clock.sh and /etc/systemd/system/notvm-clock.service and nothing else.
+# `clock` adds /usr/local/lib/notvm/clock.sh and /etc/systemd/system/notvm-clock.service and nothing else. NixOS keeps
+# that folder read-only, so there the service goes to /etc/systemd/system.control, with a link that starts it at boot.
 base=http://@ADDRESS@
-# lpadmin lives where only an administrator's PATH looks, on Debian among others.
-PATH=$PATH:/usr/sbin:/sbin
+# lpadmin lives where only an administrator's PATH looks, on Debian among others. NixOS keeps every program in the last,
+# which a service there does not look in by itself.
+PATH=$PATH:/usr/sbin:/sbin:/run/current-system/sw/bin
 mode=run
 dry=
 nostart=
@@ -177,7 +179,15 @@ user_dir() {
 
 # The clock service and the copy of this script it runs, in the system's folders. NOTVM_ROOT is for the tests.
 clock_script=${NOTVM_ROOT:-}/usr/local/lib/notvm/clock.sh
-clock_unit=${NOTVM_ROOT:-}/etc/systemd/system/notvm-clock.service
+clock_units=${NOTVM_ROOT:-}/etc/systemd/system
+# A link on NixOS, into a store nothing can be written to: the folder for settings made at run time is used instead,
+# which systemd reads too. `systemctl enable` cannot be used for a service there, so the link it would make is ours.
+clock_linked=
+if [ -L "$clock_units" ]; then
+    clock_units=$clock_units.control
+    clock_linked=$clock_units/multi-user.target.wants/notvm-clock.service
+fi
+clock_unit=$clock_units/notvm-clock.service
 
 clock_unit_text() {
     cat <<TEXT
@@ -357,8 +367,14 @@ clock)
     fi
     clock_unit_text | put_file "$clock_unit"
     if [ -z "$nostart" ]; then
-        act systemctl daemon-reload
-        act systemctl enable notvm-clock.service
+        if [ -n "$clock_linked" ]; then
+            act mkdir -p "$(dirname "$clock_linked")"
+            act ln -sf ../notvm-clock.service "$clock_linked"
+            act systemctl daemon-reload
+        else
+            act systemctl daemon-reload
+            act systemctl enable notvm-clock.service
+        fi
         act systemctl restart notvm-clock.service
     fi
     echo "notvm: the clock will be set after the Mac sleeps or a resume. To undo it: sudo sh -s clock-remove"
@@ -366,11 +382,19 @@ clock)
     ;;
 clock-remove)
     if [ -z "$nostart" ] && command -v systemctl >/dev/null; then
-        act systemctl disable --now notvm-clock.service
+        if [ -n "$clock_linked" ]; then
+            act systemctl stop notvm-clock.service
+        else
+            act systemctl disable --now notvm-clock.service
+        fi
     fi
-    for file in "$clock_unit" "$clock_script"; do
+    for file in $clock_linked "$clock_unit" "$clock_script"; do
         if [ -e "$file" ]; then act rm -f "$file"; fi
     done
+    if [ -n "$clock_linked" ]; then
+        drop_empty "$(dirname "$clock_linked")"
+        drop_empty "$clock_units"
+    fi
     if [ -z "$nostart" ] && command -v systemctl >/dev/null; then act systemctl daemon-reload; fi
     drop_empty "$(dirname "$clock_script")"
     echo "notvm: the clock is left alone from now on."
