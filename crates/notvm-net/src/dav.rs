@@ -349,8 +349,13 @@ impl Share {
             room.removed(replaced);
             Ok(())
         })();
-        if done.is_err() && folder::unlink(place.dir(), &part, false).is_ok() {
-            self.room.lock().unwrap().removed(written);
+        if done.is_err() {
+            // Held over both: a count of the folder made between them would leave the part out, and then be told to
+            // take it off again.
+            let mut room = self.room.lock().unwrap();
+            if folder::unlink(place.dir(), &part, false).is_ok() {
+                room.removed(written);
+            }
         }
         done
     }
