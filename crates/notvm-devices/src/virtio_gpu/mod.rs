@@ -16,7 +16,7 @@ use notvm_hv::Gic;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -626,7 +626,12 @@ pub struct VirtioGpu {
     engine: Arc<Mutex<Engine>>,
     irq: Arc<Mutex<Irq>>,
     kick: Sender<Work>,
+    rung: Rung,
 }
+
+/// Whether a queue's doorbell has been rung and the thread that runs commands has not looked at the queue since. The
+/// guest can ring far faster than commands run, and one look finds all there is.
+type Rung = Arc<[AtomicBool; QUEUES]>;
 
 impl VirtioGpu {
     pub fn new(ram: Arc<GuestRam>, screen: Arc<Framebuffer>, intid: u32) -> VirtioGpu {
@@ -697,6 +702,8 @@ impl VirtioGpu {
         let irq = Arc::new(Mutex::new(Irq { isr: 0, line }));
         // Commands copy whole screens, so they run off the vCPU thread that rang the doorbell.
         let (kick, doorbell) = channel::<Work>();
+        let rung = Rung::default();
+        let answered = rung.clone();
         let (started, has_3d) = channel();
         let (worker, interrupt) = (engine.clone(), irq.clone());
         std::thread::spawn(move || {
@@ -739,7 +746,11 @@ impl VirtioGpu {
                         engine.blobs.clear();
                         false
                     }
-                    Ok(Work::Queue(q)) => worker.lock().unwrap().run_queue(q, gl.as_mut()),
+                    Ok(Work::Queue(q)) => {
+                        // Before looking, so that what the guest adds from here on rings again.
+                        answered[q].swap(false, Ordering::AcqRel);
+                        worker.lock().unwrap().run_queue(q, gl.as_mut())
+                    }
                     Ok(Work::Quiesce(done)) => {
                         let raise = gl.as_mut().is_some_and(|gl| {
                             gl.finish();
@@ -817,7 +828,7 @@ impl VirtioGpu {
         }));
         let regs =
             Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
-        VirtioGpu { accelerated, vulkan, cfg, regs, events, engine, irq, kick, window }
+        VirtioGpu { accelerated, vulkan, cfg, regs, events, engine, irq, kick, rung, window }
     }
 
     /// Have the monitor take `hz` frames a second whatever the screen does. For before the guest starts.
@@ -835,6 +846,8 @@ impl VirtioGpu {
         e.screen.end_scanout();
         drop(e);
         let _ = self.kick.send(Work::Reset);
+        // A doorbell from before the reset does not stand for one after it.
+        self.rung.iter().for_each(|rung| rung.store(false, Ordering::Release));
         self.regs =
             Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
         let mut irq = self.irq.lock().unwrap();
@@ -986,7 +999,9 @@ impl PciFunction for VirtioGpu {
                     if self.vulkan {
                         self.window.store(self.cfg.bar_addr(blob::WINDOW_BAR), Ordering::Release);
                     }
-                    let _ = self.kick.send(Work::Queue(q));
+                    if !self.rung[q].swap(true, Ordering::AcqRel) {
+                        let _ = self.kick.send(Work::Queue(q));
+                    }
                 }
             }
             _ => {}
@@ -1324,6 +1339,24 @@ mod tests {
         engine.context_held.pop();
         assert!(engine.run_queue(0, None));
         assert_eq!(engine.queues[0].next_avail, 8);
+    }
+
+    /// The guest rings as often as it likes while a command runs; one look at the queue answers all of it.
+    #[test]
+    fn doorbells_do_not_pile_up_behind_a_busy_command() {
+        let mut t = rig();
+        // Stands in for the thread that runs commands, and never gets to them.
+        let (kick, doorbell) = channel();
+        let usual = std::mem::replace(&mut t.gpu.kick, kick);
+        (0..10_000).for_each(|_| t.gpu.bar_write(0, NOTIFY, 2, 0));
+        assert_eq!(doorbell.try_iter().count(), 1);
+        t.gpu.bar_write(0, NOTIFY + NOTIFY_MULTIPLIER as u64, 2, 0);
+        assert_eq!(doorbell.try_iter().count(), 1, "the other queue has a doorbell of its own");
+        // One that has been looked at rings again, as `send` in the other tests shows for the real thread.
+        t.gpu.rung[0].store(false, Ordering::Release);
+        t.gpu.bar_write(0, NOTIFY, 2, 0);
+        assert_eq!(doorbell.try_iter().count(), 1);
+        t.gpu.kick = usual;
     }
 
     /// One seed of the fuzz test below: commands, then a queue of garbage.
