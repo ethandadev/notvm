@@ -210,6 +210,19 @@ private func qemu(architecture: String = "aarch64", mode: String? = "Shared", im
     #expect(throws: ForeignBundle.Refusal.unreadable("link.img")) { try ForeignBundle.read(bundle) }
 }
 
+@MainActor @Test func stateLyingBesideADiskOfUTMsIsRefused() throws {
+    let keep = try Keep("utm-state")
+    try keep.file("secret")
+    let linked = try utm(keep, "a", qemu(image: "disk.img"), files: ["disk.img": Data("disk".utf8)])
+    try FileManager.default.createSymbolicLink(
+        at: linked.appendingPathComponent("Data/disk.img.nvram"),
+        withDestinationURL: keep.folder.appendingPathComponent("secret"))
+    #expect(throws: ForeignBundle.Refusal.unreadable("disk.img")) { try ForeignBundle.read(linked) }
+    let files = ["disk.img": Data("disk".utf8), "disk.img.identity": Data("planted".utf8)]
+    let planted = try utm(keep, "b", qemu(image: "disk.img"), files: files)
+    #expect(throws: ForeignBundle.Refusal.unreadable("disk.img")) { try ForeignBundle.read(planted) }
+}
+
 @MainActor @Test func aParallelsMachineIsReadWithItsSnapshotsOnTop() throws {
     let keep = try Keep("pvm")
     var disk = efiDisk(processor: 0xaa64)
