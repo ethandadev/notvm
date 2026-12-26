@@ -105,6 +105,7 @@ Typing goes to the guest, and the guest's pointer follows the Mac's: there is no
 | --- | --- |
 | Command+V | Types the Mac's clipboard into the guest (see keyboard layouts below) |
 | Control+Command+F | Full screen, and back |
+| Control+Command+0, 1, 2 | Picture fitted to the window, at 100%, or at 200% |
 | Control+Command+C | Copies a picture of the screen to the Mac's clipboard |
 | Control+Command+Delete | Sends Control+Alt+Delete |
 
