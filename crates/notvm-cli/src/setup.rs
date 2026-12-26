@@ -4,9 +4,11 @@
 //! `notvm_core::setup`; `docs/setup-screen.md` is the account of the whole.
 
 use crate::Args;
+use notvm_core::boot;
 use notvm_core::fb::{Framebuffer, FB_BASE};
 use notvm_core::setup::uefivars::{self, Store};
 use notvm_core::setup::{BootDevice, Facts, Key, Limits, Nic, Screen, Settings, Step};
+use notvm_devices::sealed;
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -334,9 +336,17 @@ pub fn patch_nvram(file: &File, saved: &Saved) -> io::Result<Patched> {
     if saved.boot_order.is_none() && saved.boot_once.is_none() && saved.secure_boot != Some(false) {
         return Ok(done);
     }
-    let len = file.metadata()?.len() as usize;
-    let mut image = vec![0u8; len];
-    file.read_exact_at(&mut image, 0)?;
+    // Sealed beside an encrypted disk, as the flash reads it.
+    let size = boot::NVRAM_SIZE as usize;
+    let key = sealed::for_contents(&sealed::flash_start(file, size)?)?;
+    let (mut image, written) = match key {
+        Some(key) => sealed::load_flash(file, key, size)?,
+        None => {
+            let mut image = vec![0u8; file.metadata()?.len() as usize];
+            file.read_exact_at(&mut image, 0)?;
+            (image, 0)
+        }
+    };
     let Some(mut store) = Store::open(&mut image) else { return Ok(done) };
     let say = |what: &str, e: String| {
         eprintln!("notvm: the setup screen's {what} could not be put into the firmware's variables: {e}")
@@ -357,7 +367,10 @@ pub fn patch_nvram(file: &File, saved: &Saved) -> io::Result<Patched> {
         done.platform_key_removed = uefivars::remove_platform_key(&mut store);
     }
     if done != Patched::default() {
-        file.write_all_at(&image, 0)?;
+        match key {
+            Some(key) => sealed::store_flash(file, key, &image, written + 1)?,
+            None => file.write_all_at(&image, 0)?,
+        }
     }
     Ok(done)
 }
