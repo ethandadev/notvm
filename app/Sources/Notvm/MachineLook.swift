@@ -87,7 +87,7 @@ struct LookPicker: View {
 
     var body: some View {
         LabeledContent("Color") {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 swatch(nil)
                 ForEach(MachineLook.accents) { swatch($0) }
             }
@@ -117,6 +117,9 @@ struct LookPicker: View {
             }
             .frame(width: 18, height: 18)
             .overlay { if chosen && accent == nil { Circle().strokeBorder(Color.primary, lineWidth: 2) } }
+            // The dot stays as it is; what can be hit is a little larger.
+            .frame(width: 20, height: 20)
+            .contentShape(.circle)
         }
         .buttonStyle(.plain)
         .help(accent.map { Text($0.label) } ?? Text("No color"))
