@@ -1,0 +1,101 @@
+vrend: end a transform feedback with the program it was begun with
+
+vrend pauses a guest's transform feedback after each draw and ends it when the guest frees its target, which Mesa does
+at the next feedback. Ending resumes it first, and GL allows that only with the feedback's own program in use. By then
+the guest has long drawn with another. Apple's OpenGL answers GL_INVALID_OPERATION, which ends the guest's context
+(Godot's particles: "Unknown 1282", then "Illegal command buffer"), and with no program in use it reads through a null
+pointer, which ends the machine. Remember the program, use it to end, and end before the program is deleted.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -681,6 +681,8 @@
+    uint32_t handles[16];
+    struct list_head head;
+    int xfb_state;
++   /* what the feedback was begun with, and has to be ended with */
++   struct vrend_linked_shader_program *prog;
+    struct vrend_so_target *so_targets[16];
+ };
+ 
+@@ -2241,11 +2243,39 @@
+    }
+ 
+    return NULL;
++}
++
++/* Ending resumes a paused feedback, which GL allows only with the program it was begun with in use. Apple's OpenGL
++ * calls any other an invalid operation, and reads through a null pointer when there is none. */
++static void vrend_end_paused_streamout(struct vrend_sub_context *sub_ctx, struct vrend_streamout_object *obj)
++{
++   if (obj->xfb_state != XFB_STATE_PAUSED)
++      return;
++
++   vrend_use_program(obj->prog);
++   if (has_feature(feat_transform_feedback2))
++      glBindTransformFeedback(GL_TRANSFORM_FEEDBACK, obj->id);
++   glEndTransformFeedback();
++   if (has_feature(feat_transform_feedback2))
++      glBindTransformFeedback(GL_TRANSFORM_FEEDBACK, sub_ctx->current_so ? sub_ctx->current_so->id : 0);
++   vrend_use_program(sub_ctx->prog);
++
++   obj->xfb_state = XFB_STATE_OFF;
++   obj->prog = NULL;
+ }
+ 
+ static void vrend_destroy_program(struct vrend_linked_shader_program *ent)
+ {
+    int i;
++
++   /* its feedbacks cannot be ended once it is gone */
++   if (ent->ref_context) {
++      list_for_each_entry(struct vrend_streamout_object, obj, &ent->ref_context->streamout_list, head) {
++         if (obj->prog == ent)
++            vrend_end_paused_streamout(ent->ref_context, obj);
++      }
++   }
++
+    if (ent->ref_context && ent->ref_context->prog == ent)
+       ent->ref_context->prog = NULL;
+ 
+@@ -2443,13 +2473,7 @@
+          if (obj->so_targets[i] == target) {
+             if (obj == sub_ctx->current_so)
+                sub_ctx->current_so = NULL;
+-            if (obj->xfb_state == XFB_STATE_PAUSED) {
+-                  if (has_feature(feat_transform_feedback2))
+-                     glBindTransformFeedback(GL_TRANSFORM_FEEDBACK, obj->id);
+-                  glEndTransformFeedback();
+-               if (sub_ctx->current_so && has_feature(feat_transform_feedback2))
+-                  glBindTransformFeedback(GL_TRANSFORM_FEEDBACK, sub_ctx->current_so->id);
+-            }
++            vrend_end_paused_streamout(sub_ctx, obj);
+             vrend_destroy_streamout_object(obj);
+             break;
+          }
+@@ -6149,6 +6173,7 @@
+          else
+             glBeginTransformFeedback(get_xfb_mode(info->mode));
+          sub_ctx->current_so->xfb_state = XFB_STATE_STARTED;
++         sub_ctx->current_so->prog = sub_ctx->prog;
+       } else if (sub_ctx->current_so->xfb_state == XFB_STATE_PAUSED) {
+          glResumeTransformFeedback();
+          sub_ctx->current_so->xfb_state = XFB_STATE_STARTED;
+@@ -7976,11 +8001,15 @@
+    glDeleteVertexArrays(1, &sub->vaoid);
+    glBindVertexArray(0);
+ 
+-   if (sub->current_so)
++   if (sub->current_so) {
+       glBindTransformFeedback(GL_TRANSFORM_FEEDBACK, 0);
+-
+-   list_for_each_entry_safe(struct vrend_streamout_object, obj, &sub->streamout_list, head)
++      sub->current_so = NULL;
++   }
++
++   list_for_each_entry_safe(struct vrend_streamout_object, obj, &sub->streamout_list, head) {
++      vrend_end_paused_streamout(sub, obj);
+       vrend_destroy_streamout_object(obj);
++   }
+ 
+    vrend_shader_state_reference(&sub->shaders[PIPE_SHADER_VERTEX], NULL);
+    vrend_shader_state_reference(&sub->shaders[PIPE_SHADER_FRAGMENT], NULL);
