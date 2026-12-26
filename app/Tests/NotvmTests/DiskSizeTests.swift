@@ -296,3 +296,10 @@ private func lengthen(_ path: String, to length: UInt64) throws {
     try JSONEncoder().encode(machine).write(to: file)
     #expect(try startable(keep).machines.first?.diskBytes == 300 << 30)
 }
+
+/// The welcome's card names the drive the next machine will have, not always the 500 GB one.
+@Test func theWelcomeNamesTheDriveOfTheSizeNewMachinesGet() {
+    #expect(Nameplate.drive(forDisk: 250) == "Samsung SSD 970 EVO Plus 250GB")
+    #expect(Nameplate.drive(forDisk: 1000) == "Samsung SSD 970 EVO Plus 1TB")
+    #expect(Nameplate.drive(forDisk: 64) == Nameplate.drive)
+}

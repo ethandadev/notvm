@@ -10,8 +10,13 @@ struct Nameplate: Equatable {
     /// The maker's name on the screen as the machine starts: plain words, never a logo.
     var splash: String
 
-    /// The drive every machine reports, whichever laptop it passes for.
+    /// The drive a machine reports, whichever laptop it passes for, where its disk is of no size a drive is sold in.
     static let drive = "Samsung SSD 970 EVO Plus 500GB"
+
+    /// The drive a new machine with a disk of `gigabytes` reports.
+    static func drive(forDisk gigabytes: Int) -> String {
+        Machine.driveModel(for: UInt64(gigabytes) << 30) ?? drive
+    }
 
     /// notvm's own names, from `crates/notvm-core/src/smbios.rs`, which every machine has unless told otherwise.
     static let thinkPad = Nameplate(
@@ -155,7 +160,9 @@ struct NameplateCard: View {
     /// The height of a row of one line.
     static let rowHeight = 28.0
 
-    private var values: [String] { [plate.maker, plate.model, plate.board, plate.bios, Nameplate.drive, serial] }
+    private var values: [String] {
+        [plate.maker, plate.model, plate.board, plate.bios, Nameplate.drive(forDisk: Settings.newDisk), serial]
+    }
 
     /// The rows, top to bottom; before they are laid out, where rows of one line would be.
     private var rowFrames: [CGRect] {
