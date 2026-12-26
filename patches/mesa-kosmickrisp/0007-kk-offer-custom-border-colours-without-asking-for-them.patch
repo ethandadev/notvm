@@ -3,6 +3,10 @@ kk: offer custom border colours without asking for them
 Mesa has VK_EXT_custom_border_color behind an experimental switch.  Zink wants
 the extension for OpenGL above 2.1.
 
+The shader that puts a custom colour in leaves depth comparisons alone, so a
+compare sampler keeps a border of Metal's own.  A custom depth border is
+rounded to 0 or 1.
+
 diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
 index d8e2025..9aad647 100644
 --- a/src/kosmickrisp/vulkan/kk_physical_device.c
@@ -20,3 +24,47 @@ index d8e2025..9aad647 100644
        .EXT_custom_resolve = true,
        .EXT_debug_marker = true,
        .EXT_depth_clip_control = true,
+diff --git a/src/kosmickrisp/vulkan/kk_sampler.c b/src/kosmickrisp/vulkan/kk_sampler.c
+--- a/src/kosmickrisp/vulkan/kk_sampler.c
++++ b/src/kosmickrisp/vulkan/kk_sampler.c
+@@ -37,6 +37,22 @@
+    return color == VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK ||
+           color == VK_BORDER_COLOR_INT_CUSTOM_EXT ||
+           color == VK_BORDER_COLOR_FLOAT_CUSTOM_EXT;
++}
++
++/* A compare sampler keeps a border of Metal's own: the shader that puts a custom
++ * colour in skips depth comparisons. A custom depth is rounded to 0 or 1. */
++static VkBorderColor
++compare_border_color(const VkSamplerCreateInfo *info)
++{
++   if (info->borderColor != VK_BORDER_COLOR_FLOAT_CUSTOM_EXT &&
++       info->borderColor != VK_BORDER_COLOR_INT_CUSTOM_EXT)
++      return info->borderColor;
++
++   const VkSamplerCustomBorderColorCreateInfoEXT *custom = vk_find_struct_const(
++      info->pNext, SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT);
++   return custom->customBorderColor.float32[0] < 0.5f
++             ? VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK
++             : VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+ }
+ 
+ static struct mtl_sampler_packed
+@@ -67,7 +83,8 @@
+    enum mtl_sampler_border_color border_color =
+       uses_border(sampler_info) && !custom_border
+          ? vk_border_color_to_mtl_sampler_border_color(
+-              sampler_info->borderColor)
++              sampler_info->compareEnable ? compare_border_color(sampler_info)
++                                          : sampler_info->borderColor)
+          : MTL_SAMPLER_BORDER_COLOR_OPAQUE_WHITE;
+    uint32_t max_anisotropy =
+       sampler_info->anisotropyEnable
+@@ -158,6 +175,7 @@
+ 
+    bool custom_border = dev->vk.enabled_features.customBorderColors &&
+                         uses_border(pCreateInfo) &&
++                        !pCreateInfo->compareEnable &&
+                         is_border_color_custom(pCreateInfo->borderColor);
+ 
+    struct mtl_sampler_packed packed =
