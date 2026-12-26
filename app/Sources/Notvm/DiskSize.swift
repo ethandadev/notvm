@@ -29,7 +29,26 @@ extension Library {
     }
 
     /// The volume the library keeps its disks on.
-    var diskVolume: DiskVolume { volumeHolding(disks) }
+    var diskVolume: DiskVolume { volume(of: disks) }
+
+    /// The volume `folder` is on, without the room that disks still being made there have yet to take.
+    func volume(of folder: URL) -> DiskVolume {
+        var volume = volumeHolding(folder)
+        guard !coming.isEmpty, let free = volume.free else { return volume }
+        var there = folder.resolvingSymlinksInPath()
+        while there.pathComponents.count > 1, !FileManager.default.fileExists(atPath: there.path) {
+            there.deleteLastPathComponent()
+        }
+        var place = stat()
+        guard stat(there.path, &place) == 0 else { return volume }
+        let yet = coming.reduce(Int64(0)) { total, disk in
+            var found = stat()
+            guard stat(disk.key, &found) == 0, found.st_dev == place.st_dev else { return total }
+            return total + max(0, Int64(clamping: disk.value) - Int64(found.st_blocks) * 512)
+        }
+        volume.free = max(0, free - yet)
+        return volume
+    }
 
     /// The size a new machine's disk gets when none is picked.
     var newDiskGigabytes: Int {

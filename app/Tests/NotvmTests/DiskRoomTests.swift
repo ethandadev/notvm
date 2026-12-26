@@ -142,6 +142,21 @@ private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
     #expect((try? FileManager.default.contentsOfDirectory(atPath: keep.library.throwaways.path)) ?? [] == [])
 }
 
+/// A disk that is still being made has not taken its room yet, and is not to be counted as free for another.
+@MainActor @Test func theRoomOfADiskStillBeingMadeIsNotOfferedAgain() async throws {
+    let keep = try Keep("room-two")
+    onStick(keep, free: 100)
+    keep.library.lengthenDisk = { url, bytes, _ in try DiskVolume.lengthen(url, to: bytes, sparse: true) }
+    let first = try #require(keep.library.create(name: "a", system: .linux, gigabytes: 64, installer: nil, model: nil))
+    // Before the first has been begun.
+    #expect(keep.library.create(name: "b", system: .linux, gigabytes: 64, installer: nil, model: nil) == nil)
+    #expect(keep.library.problem?.contains("36 GB") == true)
+    #expect(keep.library.machines.count == 1 && keep.inDisks.count == 1)
+    #expect(await keep.library.diskMade(first))
+    // Once it is there, the drive's own figure counts it.
+    #expect(keep.library.diskVolume.free == 100 << 30)
+}
+
 @MainActor @Test func aTrialStartsOnceItsDiskIsThereAndIsNotSweptBefore() async throws {
     let keep = try Keep("room-trial")
     onStick(keep)

@@ -493,7 +493,13 @@ final class Library {
         // system saw 500 GB: with nothing said it is shown that, or all of the file if that is more.
         let asked = UInt64(picked) << 30
         let held = (try? disk.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(UInt64.init) ?? 0
-        let failed = refused == nil && held < asked ? await lengthening(disk, to: asked, on: diskVolume) : nil
+        var failed: String?
+        if refused == nil, held < asked {
+            let volume = diskVolume
+            coming[disk.path] = asked
+            failed = await lengthening(disk, to: asked, on: volume)
+            coming[disk.path] = nil
+        }
         if let failed {
             // The disk is whole, only not as large as was asked.
             try? FileHandle(forWritingTo: disk).truncate(atOffset: held)
@@ -589,6 +595,9 @@ final class Library {
     /// The disks that take their whole size at once and are still being made.
     @ObservationIgnored private var making: [UUID: Task<Bool, Never>] = [:]
 
+    /// The disks being made longer away from the main thread, and how long each is to be.
+    @ObservationIgnored var coming: [String: UInt64] = [:]
+
     /// Wait until the disk of a new machine is there. False if it could not be made, and the machine is gone again.
     func diskMade(_ id: UUID) async -> Bool {
         guard let task = making[id] else { return true }
@@ -598,9 +607,10 @@ final class Library {
     private func fill(_ machine: Machine, to bytes: UInt64, on volume: DiskVolume) {
         let id = machine.id
         activity[id] = String(localized: "Making disk…")
+        coming[machine.disk] = bytes
         making[id] = Task {
             let failed = await lengthening(URL(fileURLWithPath: machine.disk), to: bytes, on: volume)
-            (activity[id], making[id]) = (nil, nil)
+            (activity[id], making[id], coming[machine.disk]) = (nil, nil, nil)
             guard let failed else { return true }
             try? FileManager.default.removeItem(atPath: machine.disk)
             if let listed = machines.first(where: { $0.id == id }) { forget(listed, trial: listed.isThrowaway) }
@@ -2326,7 +2336,7 @@ final class Library {
                 problem = String(localized: "A disk can only be made bigger.")
                 return nil
             }
-            let volume = volumeHolding(disk.deletingLastPathComponent())
+            let volume = self.volume(of: disk.deletingLastPathComponent())
             if let why = volume.refusal(size, needing: Int64(clamping: (UInt64(size) << 30) - held)) {
                 problem = why
                 return nil
@@ -2340,9 +2350,10 @@ final class Library {
             // Noted first, so that a disk left long by a quit in the middle is still known for one made here.
             noteGrown(machine.id, to: UInt64(size) << 30)
             activity[machine.id] = String(localized: "Growing disk…")
+            coming[disk.path] = UInt64(size) << 30
             return Task {
                 let failed = await lengthening(disk, to: UInt64(size) << 30, on: volume)
-                activity[machine.id] = nil
+                (activity[machine.id], coming[disk.path]) = (nil, nil)
                 if let failed {
                     try? FileHandle(forWritingTo: disk).truncate(atOffset: held)
                     noteGrown(machine.id, to: before)
@@ -2390,7 +2401,7 @@ final class Library {
         guard disk.pathExtension != "ndisk", stat(machine.disk, &found) == 0 else { return nil }
         let (held, asked) = (Int64(found.st_size), Int64(clamping: size) << 30)
         guard asked > held else { return nil }
-        let volume = volumeHolding(disk.deletingLastPathComponent())
+        let volume = self.volume(of: disk.deletingLastPathComponent())
         if let why = volume.refusal(size, needing: asked - held) { return why }
         guard !volume.sparse, let free = volume.free, asked > free else { return nil }
         let has = max(0, free >> 30)
