@@ -176,6 +176,16 @@
     "%@, looking up the download" : {
 
     },
+    "%@, taken after %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, taken after %2$@"
+          }
+        }
+      }
+    },
     "%@: %@" : {
       "localizations" : {
         "en" : {
@@ -384,6 +394,9 @@
     "A large look at the machine’s screen" : {
 
     },
+    "A link, or a file that is also somewhere else" : {
+
+    },
     "A macOS machine hasn’t been tested yet, so installing it may not work." : {
 
     },
@@ -412,6 +425,9 @@
 
     },
     "A machine that throws away its changes cannot be suspended, so these do nothing for this one." : {
+
+    },
+    "A machine was last started with it" : {
 
     },
     "A name with a line break in it cannot be sent. Rename the file." : {
@@ -483,6 +499,9 @@
     "Add Port…" : {
 
     },
+    "Add a Note…" : {
+
+    },
     "Add a machine" : {
 
     },
@@ -490,6 +509,9 @@
 
     },
     "Add a tag" : {
+
+    },
+    "Address" : {
 
     },
     "Adds what notvm does to this machine’s log. Settings can turn it on for every machine." : {
@@ -543,7 +565,13 @@
     "An EliteBook" : {
 
     },
+    "An address among your virtual machines, which this Mac cannot reach." : {
+
+    },
     "An installer is still downloading. Install once that is done, or later." : {
+
+    },
+    "Another disk is built on top of it" : {
 
     },
     "Another machine is also called “%@”." : {
@@ -654,6 +682,9 @@
     "Cannot start “%@”" : {
 
     },
+    "Cannot tell whether it is in use" : {
+
+    },
     "Cannot write %@." : {
 
     },
@@ -687,7 +718,13 @@
     "Change the usual in Settings…" : {
 
     },
+    "Changed in the last few minutes" : {
+
+    },
     "Changes are waiting. Restart, or shut the machine down and start it, to apply them. Suspending it undoes changes to the hardware." : {
+
+    },
+    "Check Again" : {
 
     },
     "Check Automatically" : {
@@ -816,6 +853,9 @@
     "Copied" : {
 
     },
+    "Copies and snapshots share what has not changed between them, so deleting one may free less than its size." : {
+
+    },
     "Copy" : {
 
     },
@@ -853,6 +893,9 @@
 
     },
     "Copy ssh Command for %@" : {
+
+    },
+    "Copy the address" : {
 
     },
     "Copy the command that signs in to the machine over ssh" : {
@@ -918,6 +961,16 @@
     },
     "Could not move the second disk to the Trash: %@" : {
 
+    },
+    "Could not move “%@” to the Trash: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Could not move “%1$@” to the Trash: %2$@"
+          }
+        }
+      }
     },
     "Could not reach GitHub. %@ Check the internet connection, then try again." : {
 
@@ -1061,6 +1114,19 @@
     "Disk usage" : {
 
     },
+    "Disks %@, snapshots up to %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Disks %1$@, snapshots up to %2$@"
+          }
+        }
+      }
+    },
+    "Disks no machine lists" : {
+
+    },
     "Dismiss" : {
 
     },
@@ -1180,6 +1246,9 @@
     "Ease machines off when the Mac is hot or in Low Power Mode" : {
 
     },
+    "Edit the Note…" : {
+
+    },
     "Efficiency (slower, uses less power)" : {
 
     },
@@ -1294,10 +1363,10 @@
     "Firmware that comes with notvm" : {
 
     },
-    "Fit the picture to the window, or show it at 100% or 200%" : {
+    "Fit This Display" : {
 
     },
-    "Fit This Display" : {
+    "Fit the picture to the window, or show it at 100% or 200%" : {
 
     },
     "Flame" : {
@@ -1340,6 +1409,9 @@
 
     },
     "Framework" : {
+
+    },
+    "Free" : {
 
     },
     "Freeze the machine where it is, or let it go on" : {
@@ -1568,8 +1640,21 @@
     "Installer image" : {
 
     },
+    "Installers" : {
+
+    },
     "Installing from “%@”." : {
 
+    },
+    "Installing needs about %@ on this Mac, which has %@ free. Make room before you install." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Installing needs about %1$@ on this Mac, which has %2$@ free. Make room before you install."
+          }
+        }
+      }
     },
     "Installing notvm %@…" : {
 
@@ -1740,6 +1825,9 @@
     "Leave Running" : {
 
     },
+    "Leave it empty to remove the note." : {
+
+    },
     "Leave it empty to use the suggested name." : {
 
     },
@@ -1762,6 +1850,9 @@
 
     },
     "Left running, as they cannot be suspended: %@." : {
+
+    },
+    "Letters, digits, dots, dashes and underscores. Spaces become dashes." : {
 
     },
     "Links" : {
@@ -1816,6 +1907,9 @@
 
     },
     "Look up the installer first." : {
+
+    },
+    "Looking at the files…" : {
 
     },
     "Looking for a disk to start from…" : {
@@ -2013,6 +2107,9 @@
     "Motherboard" : {
 
     },
+    "Move %@ to the Trash" : {
+
+    },
     "Move Down" : {
 
     },
@@ -2023,6 +2120,12 @@
 
     },
     "Move the machine up in the list" : {
+
+    },
+    "Move to Trash" : {
+
+    },
+    "Move “%@” to the Trash?" : {
 
     },
     "Mute" : {
@@ -2088,6 +2191,9 @@
     "No color" : {
 
     },
+    "No disk or throwaway copy can be moved to the Trash from here: notvm cannot tell what uses them while “%@” cannot be read or is set aside." : {
+
+    },
     "No filter is perfect, and what the system inside printed can name anything. Look through the report before you share it." : {
 
     },
@@ -2095,6 +2201,12 @@
 
     },
     "No machine is called \"%@\"." : {
+
+    },
+    "No machine lists this disk. Its snapshots and saved state go with it. The room is free once the Trash is emptied." : {
+
+    },
+    "No machine uses this file. An installer can be downloaded again, but a copy made to try an image may hold what was written to it. The room is free once the Trash is emptied." : {
 
     },
     "No machines match “%@”" : {
@@ -2110,6 +2222,12 @@
 
     },
     "No picture of %@" : {
+
+    },
+    "No picture of this snapshot" : {
+
+    },
+    "No picture was kept with this snapshot" : {
 
     },
     "No picture yet. One is taken while the machine runs." : {
@@ -2151,10 +2269,29 @@
     "Not done" : {
 
     },
+    "Not enough room on “%@”: this needs %@ and %@ is free." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not enough room on “%1$@”: this needs %2$@ and %3$@ is free."
+          }
+        }
+      }
+    },
     "Not every machine was suspended" : {
 
     },
     "Not everything can be exported" : {
+
+    },
+    "Not known yet" : {
+
+    },
+    "Note" : {
+
+    },
+    "Note on the snapshot" : {
 
     },
     "Notes" : {
@@ -2188,6 +2325,9 @@
 
     },
     "On" : {
+
+    },
+    "On the network in %lld s" : {
 
     },
     "Once a day at most, notvm would ask GitHub for its newest release. It is one anonymous request, and nothing else is sent. Nothing is installed without your say." : {
@@ -2245,6 +2385,9 @@
 
     },
     "Open notvm when you log in" : {
+
+    },
+    "Open now" : {
 
     },
     "Open or close Quick Look" : {
@@ -2402,6 +2545,9 @@
 
     },
     "Printed documents are saved in Documents ▸ notvm Prints. Opening one hands a file the machine made to this Mac’s PDF and image code, so it is off unless you turn it on." : {
+
+    },
+    "Private: only this Mac can reach the machine, through forwarded ports." : {
 
     },
     "Processor" : {
@@ -2587,7 +2733,19 @@
     "Rename graphics card" : {
 
     },
+    "Rename it or write a note on it" : {
+
+    },
     "Rename the selected machine" : {
+
+    },
+    "Rename the snapshot" : {
+
+    },
+    "Rename…" : {
+
+    },
+    "Renaming snapshot…" : {
 
     },
     "Replacing notvm in %@ would need an administrator’s password, which notvm does not ask for. The release page has the latest version." : {
@@ -2734,6 +2892,9 @@
 
     },
     "Safe" : {
+
+    },
+    "Save" : {
 
     },
     "Save Log As…" : {
@@ -2910,6 +3071,9 @@
 
     },
     "Show" : {
+
+    },
+    "Show %@" : {
 
     },
     "Show %@ in Get an Installer" : {
@@ -3268,6 +3432,9 @@
     "Stopped" : {
 
     },
+    "Storage" : {
+
+    },
     "Storage and access" : {
 
     },
@@ -3459,6 +3626,9 @@
     "The debug log adds what notvm does to each machine’s log, from its next start. Nothing is sent anywhere." : {
 
     },
+    "The disk comes from here" : {
+
+    },
     "The disk file is missing. Move it back, or remove this machine." : {
 
     },
@@ -3579,6 +3749,9 @@
 
     },
     "The machine’s log" : {
+
+    },
+    "The machine’s own address on your network." : {
 
     },
     "The most it takes. It shares what the disk has not changed since." : {
@@ -3704,6 +3877,9 @@
     "This is for the Linux and Windows machines you make. A macOS machine stays a Mac." : {
 
     },
+    "This is what an import that did not finish left behind. The room is free once the Trash is emptied." : {
+
+    },
     "This is your Mac’s Wi-Fi. Running machines use the Mac’s connection and show it as wired Ethernet." : {
 
     },
@@ -3756,6 +3932,12 @@
 
     },
     "Trackpad as a touchpad (gestures; captures the pointer)" : {
+
+    },
+    "Trash…" : {
+
+    },
+    "Tree" : {
 
     },
     "Troubleshooting" : {
@@ -3836,6 +4018,9 @@
     "Undo" : {
 
     },
+    "Unfinished imports" : {
+
+    },
     "Unmute" : {
 
     },
@@ -3884,6 +4069,9 @@
     "Used as a disk instead, the file itself is written to." : {
 
     },
+    "Used by “%@”" : {
+
+    },
     "Uses this Mac’s connection, shown as Ethernet. Wi-Fi and Bluetooth are the Mac’s to manage." : {
 
     },
@@ -3903,6 +4091,9 @@
 
     },
     "Vulkan (experimental, Linux)" : {
+
+    },
+    "Wait until notvm has finished copying" : {
 
     },
     "Wait until the machine’s disk is free." : {
@@ -4152,6 +4343,9 @@
     "notvm on GitHub" : {
 
     },
+    "notvm on this Mac" : {
+
+    },
     "notvm opens again when it is done." : {
 
     },
@@ -4195,6 +4389,9 @@
 
     },
     "·" : {
+
+    },
+    "“%@” can still be put back" : {
 
     },
     "“%@” cannot be suspended. Shut it down instead." : {
@@ -4276,6 +4473,9 @@
           }
         }
       }
+    },
+    "“%@” was not moved to the Trash, as it may be in use now." : {
+
     }
   },
   "version" : "1.0"
