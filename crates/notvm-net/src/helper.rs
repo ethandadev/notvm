@@ -629,14 +629,19 @@ impl Served {
                         from.get_mut().set_limit(length);
                         let mut text = vec![0; length as usize];
                         from.read_exact(&mut text)?;
-                        self.board.set(&text);
-                        self.guest_wrote("text", length);
-                        let change = self.board.change();
-                        write!(
-                            stream,
-                            "HTTP/1.1 200 OK\r\nX-Change: {change}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                        )?;
-                        return Ok(());
+                        // Other bytes would take the place of what the Mac has copied and be of no use there.
+                        if std::str::from_utf8(&text).is_err() {
+                            ("415 Unsupported Media Type", Vec::new())
+                        } else {
+                            self.board.set(&text);
+                            self.guest_wrote("text", length);
+                            let change = self.board.change();
+                            write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nX-Change: {change}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            )?;
+                            return Ok(());
+                        }
                     }
                     _ => ("413 Content Too Large", Vec::new()),
                 },
@@ -1611,6 +1616,15 @@ mod tests {
         assert!(ask(&clipboard, true, page).starts_with("HTTP/1.1 403"));
         let renamed = "GET /clipboard HTTP/1.1\r\nHost: evil.example:81\r\nX-Notvm: 1\r\n\r\n";
         assert!(ask(&clipboard, true, renamed).starts_with("HTTP/1.1 403"));
+        assert_eq!(kept.get(), b"back");
+        // What is not text is refused, and leaves what the Mac has copied.
+        let mut stream = TcpStream::connect(clipboard.address()).unwrap();
+        clipboard.admit(stream.local_addr().unwrap().port());
+        stream.write_all(post.replace("back", "").as_bytes()).unwrap();
+        stream.write_all(b"\x89PNG").unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 415"), "{answer}");
         assert_eq!(kept.get(), b"back");
         let script = ask(&clipboard, true, "GET /linux.sh HTTP/1.1\r\nHost: 10.0.2.2:81\r\n\r\n");
         assert!(script.contains("base=http://10.0.2.2:81\n"));
