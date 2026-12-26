@@ -1,5 +1,7 @@
 //! The processor's state and what it reaches outside itself.
 
+use crate::mmu::Invalidate;
+
 pub const RAX: usize = 0;
 pub const RCX: usize = 1;
 pub const RDX: usize = 2;
@@ -65,10 +67,14 @@ pub struct Cpu {
     pub rip: u64,
     pub flags: u64,
     pub seg: [Segment; 6],
-    /// CR0; only PE (bit 0) is read so far.
+    /// CR0; PE, WP, NW, CD and PG are read so far.
     pub cr0: u64,
-    /// EFER; only LMA (bit 10) is read so far.
+    /// EFER; LMA (bit 10) and NXE (bit 11) are read so far.
     pub efer: u64,
+    /// CR3: where the page tables begin, and with CR4.PCIDE the PCID.
+    pub cr3: u64,
+    /// CR4; the bits about paging are read so far.
+    pub cr4: u64,
 }
 
 impl Cpu {
@@ -76,19 +82,19 @@ impl Cpu {
     pub fn long64() -> Cpu {
         let mut seg = [Segment { limit: u32::MAX, ..Segment::default() }; 6];
         seg[CS].long = true;
-        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 1 << 10 }
+        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 1 << 10, cr3: 0, cr4: 0 }
     }
 
     /// A processor in 32-bit protected mode with flat segments.
     pub fn prot32() -> Cpu {
         let seg = [Segment { limit: u32::MAX, big: true, ..Segment::default() }; 6];
-        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 0 }
+        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 0, cr3: 0, cr4: 0 }
     }
 
     /// A processor in real mode with every segment at zero.
     pub fn real16() -> Cpu {
         let seg = [Segment { limit: 0xffff, ..Segment::default() }; 6];
-        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 0, efer: 0 }
+        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 0, efer: 0, cr3: 0, cr4: 0 }
     }
 
     /// The mode, from CS and the control registers. Virtual 8086 mode is not modelled.
@@ -113,6 +119,10 @@ pub enum Access {
     /// A read whose value will be written back: it must fault here if the write would.
     ReadForWrite,
     Write,
+    /// The processor's own reading of a descriptor table or TSS: supervisor's at any privilege.
+    SystemRead,
+    /// The same, writing.
+    SystemWrite,
 }
 
 /// Memory by linear address; `size` is 1, 2, 4 or 8 and the value is little-endian. An access that
@@ -120,6 +130,14 @@ pub enum Access {
 pub trait Memory {
     fn read(&mut self, cpu: &mut Cpu, at: u64, size: u8, why: Access) -> Result<u64, Fault>;
     fn write(&mut self, cpu: &mut Cpu, at: u64, size: u8, value: u64, why: Access) -> Result<(), Fault>;
+
+    /// Forget cached translations. Memory without paging has none.
+    fn invalidate(&mut self, _what: Invalidate) {}
+
+    /// Read what paging keeps from CR3's tables, PAE's pointers: #GP(0) if they are not valid.
+    fn reload(&mut self, _cpu: &Cpu) -> Result<(), Fault> {
+        Ok(())
+    }
 }
 
 /// The I/O port space.

@@ -5,8 +5,8 @@
 //!
 //! Interpreted: integer arithmetic, moves, the stack, near jumps and calls, strings and port I/O.
 //! Not yet (`step` says `Stop::Unsupported`): x87, SIMD, far transfers, loading segments outside
-//! real mode, interrupt delivery, system instructions and the BCD adjustments. There is no paging;
-//! segment limits are checked.
+//! real mode, interrupt delivery, system instructions and the BCD adjustments. Segment limits are
+//! checked, and [`Mmu`] gives paging to whoever puts it between `step` and physical memory.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -21,4 +21,5 @@ pub mod state;
 pub use decode::{decode, Short};
 pub use insn::{Insn, MemRef, Op, Operand};
 pub use interp::{step, Stop};
+pub use mmu::{Invalidate, Mmu, Physical};
 pub use state::{Access, Cpu, Fault, Memory, Mode, Ports, Segment};

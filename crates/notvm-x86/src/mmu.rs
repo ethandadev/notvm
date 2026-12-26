@@ -1,6 +1,103 @@
-//! Segment limits, from volume 3 of Intel's manual (chapter 5).
+//! Segment limits, paging and a small TLB, from volume 3 of Intel's manual (chapters 4 and 5).
+//!
+//! [`Mmu`] is the [`Memory`] the processor sees, on top of a [`Physical`] one. 32-bit, PAE and 4-level
+//! paging are walked; 5-level paging, protection keys and shadow stacks are not offered. There is one
+//! processor, so accessed and dirty bits are set with an ordinary read and write.
 
-use crate::state::{Cpu, Fault, Mode, SS};
+use crate::state::{Access, Cpu, Fault, Memory, Mode, CS, SS};
+
+/// The width of a physical address. CPUID leaf 0x8000_0008 must say the same, and leaf 0x8000_0001
+/// that there are 1 GiB pages. The 4 MiB pages of 32-bit paging assume it is 40.
+pub const PHYSICAL_BITS: u32 = 40;
+
+const CR0_WP: u64 = 1 << 16;
+const CR0_PG: u64 = 1 << 31;
+const CR4_PSE: u64 = 1 << 4;
+const CR4_PAE: u64 = 1 << 5;
+const CR4_PGE: u64 = 1 << 7;
+const CR4_PCIDE: u64 = 1 << 17;
+const CR4_SMEP: u64 = 1 << 20;
+const CR4_SMAP: u64 = 1 << 21;
+const EFER_LMA: u64 = 1 << 10;
+const EFER_NXE: u64 = 1 << 11;
+
+const PRESENT: u64 = 1 << 0;
+const WRITABLE: u64 = 1 << 1;
+const USER: u64 = 1 << 2;
+const ACCESSED: u64 = 1 << 5;
+const DIRTY: u64 = 1 << 6;
+/// The page size bit of a directory entry.
+const LARGE: u64 = 1 << 7;
+const GLOBAL: u64 = 1 << 8;
+const NO_EXECUTE: u64 = 1 << 63;
+/// Where an entry or CR3 holds the address of a 4 KiB frame.
+const FRAME: u64 = (1 << PHYSICAL_BITS) - (1 << 12);
+
+/// The page fault error code.
+const CODE_PRESENT: u32 = 1 << 0;
+const CODE_WRITE: u32 = 1 << 1;
+const CODE_USER: u32 = 1 << 2;
+const CODE_RESERVED: u32 = 1 << 3;
+const CODE_FETCH: u32 = 1 << 4;
+
+const TLB_ENTRIES: usize = 256;
+
+/// Physical memory. An access is 1, 2, 4 or 8 bytes inside one 4 KiB page, or a single byte, and the
+/// value is little-endian. It cannot fail: where nothing is, a PC reads all ones and drops writes.
+pub trait Physical {
+    fn read(&mut self, at: u64, size: u8) -> u64;
+    fn write(&mut self, at: u64, size: u8, value: u64);
+}
+
+/// Which cached translations to forget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Invalidate {
+    /// INVLPG: the page holding `linear`, for this PCID, and its global translation.
+    Page { linear: u64, pcid: u16 },
+    /// INVPCID type 0: the page holding `linear` for one PCID, but not a global one.
+    Address { linear: u64, pcid: u16 },
+    /// INVPCID type 1 and a write to CR3: everything of one PCID but global pages.
+    Context { pcid: u16 },
+    /// INVPCID type 2.
+    All,
+    /// INVPCID type 3: everything but global pages.
+    AllButGlobal,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Paging {
+    Bits32,
+    Pae,
+    Long,
+}
+
+fn paging(cpu: &Cpu) -> Option<Paging> {
+    if cpu.cr0 & CR0_PG == 0 {
+        None
+    } else if cpu.efer & EFER_LMA != 0 {
+        Some(Paging::Long)
+    } else if cpu.cr4 & CR4_PAE != 0 {
+        Some(Paging::Pae)
+    } else {
+        Some(Paging::Bits32)
+    }
+}
+
+/// The current privilege level.
+fn privilege(cpu: &Cpu) -> u16 {
+    match cpu.mode() {
+        Mode::Real16 => 0,
+        _ => cpu.seg[CS].selector & 3,
+    }
+}
+
+fn pcid(cpu: &Cpu) -> u16 {
+    if cpu.cr4 & CR4_PCIDE != 0 {
+        (cpu.cr3 & 0xfff) as u16
+    } else {
+        0
+    }
+}
 
 /// Bits 63 to 47 are all the same.
 fn canonical(linear: u64) -> bool {
@@ -33,5 +130,332 @@ pub fn check_segment(cpu: &Cpu, mode: Mode, seg: u8, offset: u64, size: u8) -> R
         true => Ok(()),
         false if n == SS => Err(Fault::Ss(0)),
         false => Err(Fault::Gp(0)),
+    }
+}
+
+/// What an access asks of a page.
+#[derive(Clone, Copy)]
+struct Request {
+    /// It must be allowed to write.
+    write: bool,
+    /// It does write, so the page becomes dirty.
+    store: bool,
+    fetch: bool,
+    /// A user-mode access.
+    user: bool,
+    /// An access to a system structure, which is the processor's own.
+    implicit: bool,
+}
+
+impl Request {
+    fn new(cpu: &Cpu, why: Access) -> Request {
+        let implicit = matches!(why, Access::SystemRead | Access::SystemWrite);
+        let store = matches!(why, Access::Write | Access::SystemWrite);
+        Request {
+            write: store || why == Access::ReadForWrite,
+            store,
+            fetch: why == Access::Fetch,
+            user: !implicit && privilege(cpu) == 3,
+            implicit,
+        }
+    }
+
+    fn fault(&self, cpu: &Cpu, linear: u64, mut code: u32) -> Fault {
+        if self.write {
+            code |= CODE_WRITE;
+        }
+        if self.user {
+            code |= CODE_USER;
+        }
+        // Told apart only where something can forbid execution.
+        let no_execute = cpu.cr4 & CR4_PAE != 0 && cpu.efer & EFER_NXE != 0;
+        if self.fetch && (cpu.cr4 & CR4_SMEP != 0 || no_execute) {
+            code |= CODE_FETCH;
+        }
+        Fault::Pf { addr: linear, code }
+    }
+}
+
+/// What all levels of a walk allow together.
+#[derive(Clone, Copy)]
+struct Rights {
+    user: bool,
+    write: bool,
+    no_execute: bool,
+}
+
+/// Section 4.6, "Access Rights".
+fn permits(cpu: &Cpu, page: Rights, request: Request) -> bool {
+    if request.user {
+        return page.user && (!request.write || page.write) && !(request.fetch && page.no_execute);
+    }
+    if request.fetch {
+        return !(page.no_execute || page.user && cpu.cr4 & CR4_SMEP != 0);
+    }
+    let overridden = !request.implicit && cpu.flags & crate::flags::AC != 0;
+    if page.user && cpu.cr4 & CR4_SMAP != 0 && !overridden {
+        return false;
+    }
+    !request.write || page.write || cpu.cr0 & CR0_WP == 0
+}
+
+/// One cached translation of a 4 KiB piece of a page.
+#[derive(Clone, Copy)]
+struct Entry {
+    /// The linear address over 4096.
+    page: u64,
+    frame: u64,
+    /// The size of the page it is a piece of, as a power of two.
+    shift: u32,
+    pcid: u16,
+    rights: Rights,
+    global: bool,
+    dirty: bool,
+}
+
+/// A walk that succeeded and has not yet marked anything.
+struct Walk {
+    entry: Entry,
+    /// Where the entries it used are, from the top; the last one maps the page.
+    used: [u64; 4],
+    levels: usize,
+    size: u8,
+}
+
+/// Where a linear address goes, and the walk that still has to be recorded.
+struct Found {
+    at: u64,
+    walk: Option<Walk>,
+}
+
+/// The reserved bits of a present entry at the level that takes linear bits from `shift` up.
+fn reserved(cpu: &Cpu, format: Paging, shift: u32, leaf: bool) -> u64 {
+    if format == Paging::Bits32 {
+        // Bit 21 of a 4 MiB entry; bits 20 to 13 are physical bits 39 to 32.
+        return if leaf && shift == 22 { 1 << 21 } else { 0 };
+    }
+    let top = if format == Paging::Long { 52 } else { 63 };
+    let mut bits = (1u64 << top) - (1 << PHYSICAL_BITS);
+    if cpu.efer & EFER_NXE == 0 {
+        bits |= NO_EXECUTE;
+    }
+    if shift == 39 {
+        bits |= LARGE;
+    }
+    if leaf && shift > 12 {
+        // Between PAT, bit 12, and the page's address.
+        bits |= (1 << shift) - (1 << 13);
+    }
+    bits
+}
+
+/// Physical memory behind paging.
+pub struct Mmu<P> {
+    pub physical: P,
+    tlb: [Option<Entry>; TLB_ENTRIES],
+    /// PAE's four page directory pointers, loaded with CR3.
+    pointers: [u64; 4],
+}
+
+impl<P: Physical> Mmu<P> {
+    /// With nothing cached. For a processor that already has PAE paging on, call
+    /// [`Memory::reload`] too.
+    pub fn new(physical: P) -> Mmu<P> {
+        Mmu { physical, tlb: [None; TLB_ENTRIES], pointers: [0; 4] }
+    }
+
+    fn walk(&mut self, cpu: &Cpu, format: Paging, linear: u64, request: Request) -> Result<Walk, Fault> {
+        let (levels, size, index): (&[u32], u8, u64) = match format {
+            Paging::Bits32 => (&[22, 12], 4, 0x3ff),
+            Paging::Pae => (&[21, 12], 8, 0x1ff),
+            Paging::Long => (&[39, 30, 21, 12], 8, 0x1ff),
+        };
+        let mut table = match format {
+            Paging::Pae => {
+                let pointer = self.pointers[(linear >> 30 & 3) as usize];
+                if pointer & PRESENT == 0 {
+                    return Err(request.fault(cpu, linear, 0));
+                }
+                pointer & FRAME
+            }
+            Paging::Bits32 => cpu.cr3 & 0xffff_f000,
+            Paging::Long => cpu.cr3 & FRAME,
+        };
+        let mut rights = Rights { user: true, write: true, no_execute: false };
+        let mut used = [0; 4];
+        let mut level = 0;
+        loop {
+            let shift = levels[level];
+            let at = table + (linear >> shift & index) * u64::from(size);
+            let value = self.physical.read(at, size);
+            used[level] = at;
+            level += 1;
+            if value & PRESENT == 0 {
+                return Err(request.fault(cpu, linear, 0));
+            }
+            let large = match shift {
+                22 => cpu.cr4 & CR4_PSE != 0,
+                21 | 30 => true,
+                _ => false,
+            };
+            let leaf = shift == 12 || large && value & LARGE != 0;
+            if value & reserved(cpu, format, shift, leaf) != 0 {
+                return Err(request.fault(cpu, linear, CODE_PRESENT | CODE_RESERVED));
+            }
+            rights.user &= value & USER != 0;
+            rights.write &= value & WRITABLE != 0;
+            rights.no_execute |= value & NO_EXECUTE != 0;
+            if !leaf {
+                table = value & FRAME;
+                continue;
+            }
+            if !permits(cpu, rights, request) {
+                return Err(request.fault(cpu, linear, CODE_PRESENT));
+            }
+            let mut start = value & FRAME & !((1 << shift) - 1);
+            if shift == 22 {
+                start |= (value >> 13 & 0xff) << 32;
+            }
+            let entry = Entry {
+                page: linear >> 12,
+                frame: start | linear & ((1 << shift) - 1) & !0xfff,
+                shift,
+                pcid: pcid(cpu),
+                rights,
+                global: value & GLOBAL != 0 && cpu.cr4 & CR4_PGE != 0,
+                dirty: value & DIRTY != 0 || request.store,
+            };
+            return Ok(Walk { entry, used, levels: level, size });
+        }
+    }
+
+    /// Where one byte is, faulting if the access may not reach it. Nothing is marked yet.
+    fn find(&mut self, cpu: &Cpu, linear: u64, request: Request) -> Result<Found, Fault> {
+        let Some(format) = paging(cpu) else {
+            return Ok(Found { at: linear, walk: None });
+        };
+        if format == Paging::Long && !canonical(linear) {
+            return Err(Fault::Gp(0));
+        }
+        let page = linear >> 12;
+        let id = pcid(cpu);
+        if let Some(e) = self.tlb[page as usize % TLB_ENTRIES] {
+            // What it does not allow is looked up again, as the tables may allow it by now.
+            if e.page == page
+                && (e.global || e.pcid == id)
+                && permits(cpu, e.rights, request)
+                && (!request.store || e.dirty)
+            {
+                return Ok(Found { at: e.frame | linear & 0xfff, walk: None });
+            }
+        }
+        match self.walk(cpu, format, linear, request) {
+            Ok(walk) => Ok(Found { at: walk.entry.frame | linear & 0xfff, walk: Some(walk) }),
+            Err(fault) => {
+                // A page fault forgets the address.
+                self.forget(Invalidate::Page { linear, pcid: id });
+                Err(fault)
+            }
+        }
+    }
+
+    /// Set the accessed and dirty bits of a walk and keep it.
+    fn record(&mut self, walk: Walk, store: bool) {
+        for (level, &at) in walk.used[..walk.levels].iter().enumerate() {
+            let dirty = if store && level + 1 == walk.levels { DIRTY } else { 0 };
+            let value = self.physical.read(at, walk.size);
+            let marked = value | ACCESSED | dirty;
+            if marked != value {
+                self.physical.write(at, walk.size, marked);
+            }
+        }
+        self.tlb[walk.entry.page as usize % TLB_ENTRIES] = Some(walk.entry);
+    }
+
+    /// The physical address of each part of an access, with its length; the second is empty unless
+    /// the access crosses into another page. Both pages are checked before either is touched.
+    fn translate(&mut self, cpu: &Cpu, linear: u64, size: u8, why: Access) -> Result<[(u64, u8); 2], Fault> {
+        let request = Request::new(cpu, why);
+        let mask = if cpu.efer & EFER_LMA != 0 { u64::MAX } else { u32::MAX.into() };
+        let linear = linear & mask;
+        let first = (0x1000 - (linear & 0xfff)).min(size.into()) as u8;
+        let low = self.find(cpu, linear, request)?;
+        let mut high = Found { at: 0, walk: None };
+        if first < size {
+            high = self.find(cpu, linear.wrapping_add(first.into()) & mask, request)?;
+        }
+        let parts = [(low.at, first), (high.at, size - first)];
+        for walk in [low.walk, high.walk].into_iter().flatten() {
+            self.record(walk, request.store);
+        }
+        Ok(parts)
+    }
+
+    fn forget(&mut self, what: Invalidate) {
+        for slot in &mut self.tlb {
+            let Some(e) = *slot else { continue };
+            // A large page is cached in pieces, and all of them go.
+            let holds = |linear: u64| (linear >> 12) >> (e.shift - 12) == e.page >> (e.shift - 12);
+            let gone = match what {
+                Invalidate::Page { linear, pcid } => holds(linear) && (e.global || e.pcid == pcid),
+                Invalidate::Address { linear, pcid } => holds(linear) && !e.global && e.pcid == pcid,
+                Invalidate::Context { pcid } => !e.global && e.pcid == pcid,
+                Invalidate::All => true,
+                Invalidate::AllButGlobal => !e.global,
+            };
+            if gone {
+                *slot = None;
+            }
+        }
+    }
+}
+
+impl<P: Physical> Memory for Mmu<P> {
+    fn read(&mut self, cpu: &mut Cpu, at: u64, size: u8, why: Access) -> Result<u64, Fault> {
+        let [low, high] = self.translate(cpu, at, size, why)?;
+        if high.1 == 0 {
+            return Ok(self.physical.read(low.0, size));
+        }
+        let mut value = 0;
+        for i in 0..size {
+            let from = if i < low.1 { low.0 + u64::from(i) } else { high.0 + u64::from(i - low.1) };
+            value |= self.physical.read(from, 1) << (8 * i);
+        }
+        Ok(value)
+    }
+
+    fn write(&mut self, cpu: &mut Cpu, at: u64, size: u8, value: u64, why: Access) -> Result<(), Fault> {
+        let [low, high] = self.translate(cpu, at, size, why)?;
+        if high.1 == 0 {
+            self.physical.write(low.0, size, value);
+            return Ok(());
+        }
+        for i in 0..size {
+            let to = if i < low.1 { low.0 + u64::from(i) } else { high.0 + u64::from(i - low.1) };
+            self.physical.write(to, 1, value >> (8 * i) & 0xff);
+        }
+        Ok(())
+    }
+
+    fn invalidate(&mut self, what: Invalidate) {
+        self.forget(what);
+    }
+
+    fn reload(&mut self, cpu: &Cpu) -> Result<(), Fault> {
+        if paging(cpu) != Some(Paging::Pae) {
+            return Ok(());
+        }
+        let table = cpu.cr3 & 0xffff_ffe0;
+        let mut pointers = [0; 4];
+        for (i, pointer) in pointers.iter_mut().enumerate() {
+            *pointer = self.physical.read(table + 8 * i as u64, 8);
+            // Bits 2 and 1, 8 to 5, and all from the physical width up.
+            let reserved = 0x1e6 | !((1 << PHYSICAL_BITS) - 1);
+            if *pointer & PRESENT != 0 && *pointer & reserved != 0 {
+                return Err(Fault::Gp(0));
+            }
+        }
+        self.pointers = pointers;
+        Ok(())
     }
 }

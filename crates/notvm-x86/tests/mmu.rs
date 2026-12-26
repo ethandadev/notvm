@@ -1,8 +1,474 @@
 //! Paging and segment limits, from the rules in Intel's manual (volume 3, chapters 4 and 5).
 
-use notvm_x86::mmu::check_segment;
-use notvm_x86::state::{DS, SS};
-use notvm_x86::{Cpu, Fault, Mode, Segment};
+use std::collections::HashMap;
+
+use notvm_x86::flags::AC;
+use notvm_x86::mmu::{check_segment, PHYSICAL_BITS};
+use notvm_x86::state::{CS, DS, RCX, RDI, RSP, SS};
+use notvm_x86::{step, Access, Cpu, Fault, Memory, Mmu, Mode, Physical, Ports, Segment, Stop};
+
+const PG: u64 = 1 << 31;
+const WP: u64 = 1 << 16;
+const PSE: u64 = 1 << 4;
+const PAE: u64 = 1 << 5;
+const SMEP: u64 = 1 << 20;
+const SMAP: u64 = 1 << 21;
+const NXE: u64 = 1 << 11;
+
+const P: u64 = 1;
+const W: u64 = 2;
+const U: u64 = 4;
+const A: u64 = 1 << 5;
+const D: u64 = 1 << 6;
+const PS: u64 = 1 << 7;
+const XD: u64 = 1 << 63;
+
+/// Sparse physical memory, zero where nothing was written.
+#[derive(Default)]
+struct Ram(HashMap<u64, u8>);
+
+impl Physical for Ram {
+    fn read(&mut self, at: u64, size: u8) -> u64 {
+        assert!(size == 1 || at >> 12 == (at + u64::from(size) - 1) >> 12, "{at:#x} {size}");
+        (0..size).fold(0, |v, i| v | u64::from(*self.0.get(&(at + u64::from(i))).unwrap_or(&0)) << (8 * i))
+    }
+
+    fn write(&mut self, at: u64, size: u8, value: u64) {
+        assert!(size == 1 || at >> 12 == (at + u64::from(size) - 1) >> 12, "{at:#x} {size}");
+        for i in 0..size {
+            self.0.insert(at + u64::from(i), (value >> (8 * i)) as u8);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Format {
+    Bits32,
+    Pae,
+    Long,
+}
+
+const FORMATS: [Format; 3] = [Format::Bits32, Format::Pae, Format::Long];
+
+impl Format {
+    /// The shifts of the levels in memory; PAE's pointers are not one.
+    fn shifts(self) -> &'static [u32] {
+        match self {
+            Format::Bits32 => &[22, 12],
+            Format::Pae => &[21, 12],
+            Format::Long => &[39, 30, 21, 12],
+        }
+    }
+
+    fn size(self) -> u8 {
+        if self == Format::Bits32 {
+            4
+        } else {
+            8
+        }
+    }
+
+    fn cpu(self) -> Cpu {
+        let mut cpu = if self == Format::Long { Cpu::long64() } else { Cpu::prot32() };
+        cpu.cr0 |= PG;
+        cpu.cr3 = 0x1000;
+        match self {
+            Format::Bits32 => cpu.cr4 = PSE,
+            Format::Pae | Format::Long => cpu.cr4 = PAE,
+        }
+        if self != Format::Bits32 {
+            cpu.efer |= NXE;
+        }
+        cpu
+    }
+}
+
+/// A processor with page tables that are built as they are asked for.
+struct Machine {
+    format: Format,
+    cpu: Cpu,
+    mmu: Mmu<Ram>,
+    next_table: u64,
+}
+
+impl Machine {
+    fn new(format: Format) -> Machine {
+        let mut m = Machine { format, cpu: format.cpu(), mmu: Mmu::new(Ram::default()), next_table: 0x2000 };
+        m.mmu.reload(&m.cpu).unwrap();
+        m
+    }
+
+    fn peek(&mut self, at: u64) -> u64 {
+        self.mmu.physical.read(at, self.format.size())
+    }
+
+    fn poke(&mut self, at: u64, value: u64) {
+        self.mmu.physical.write(at, self.format.size(), value);
+    }
+
+    /// Where the entries for `linear` are, down to the level `leaf`, making the tables between.
+    fn entries(&mut self, linear: u64, leaf: u32) -> Vec<u64> {
+        let mut table = self.cpu.cr3 & !0xfff;
+        if self.format == Format::Pae {
+            let at = table + 8 * (linear >> 30 & 3);
+            if self.peek(at) & P == 0 {
+                let new = self.table();
+                self.poke(at, new | P);
+                self.mmu.reload(&self.cpu).unwrap();
+            }
+            table = self.peek(at) & !0xfff;
+        }
+        let mut entries = Vec::new();
+        for &shift in self.format.shifts() {
+            let index = if self.format == Format::Bits32 { 0x3ff } else { 0x1ff };
+            let at = table + (linear >> shift & index) * u64::from(self.format.size());
+            entries.push(at);
+            if shift == leaf {
+                break;
+            }
+            if self.peek(at) & P == 0 {
+                let new = self.table();
+                self.poke(at, new | P | W | U);
+            }
+            table = self.peek(at) & 0x000f_ffff_ffff_f000;
+        }
+        entries
+    }
+
+    fn table(&mut self) -> u64 {
+        self.next_table += 0x1000;
+        self.next_table - 0x1000
+    }
+
+    /// Map the 4 KiB page at `linear`; the upper levels allow everything.
+    fn map(&mut self, linear: u64, physical: u64, bits: u64) -> u64 {
+        let at = *self.entries(linear, 12).last().unwrap();
+        self.poke(at, physical | bits);
+        at
+    }
+
+    fn map_large(&mut self, linear: u64, shift: u32, entry: u64) -> u64 {
+        let at = *self.entries(linear, shift).last().unwrap();
+        self.poke(at, entry);
+        at
+    }
+
+    fn level(&mut self, level: u64) {
+        self.cpu.seg[CS].selector = level as u16;
+    }
+
+    fn read(&mut self, at: u64, size: u8, why: Access) -> Result<u64, Fault> {
+        self.mmu.read(&mut self.cpu, at, size, why)
+    }
+
+    fn write(&mut self, at: u64, size: u8, value: u64) -> Result<(), Fault> {
+        self.mmu.write(&mut self.cpu, at, size, value, Access::Write)
+    }
+
+    fn access(&mut self, at: u64, why: Access) -> Result<(), Fault> {
+        match why {
+            Access::Write | Access::SystemWrite => self.mmu.write(&mut self.cpu, at, 1, 0, why),
+            _ => self.read(at, 1, why).map(drop),
+        }
+    }
+}
+
+const LINEAR: u64 = 0x4060_3000;
+const FRAME: u64 = 0x0010_0000;
+
+/// Section 4.6 as a table. A column is the kind of address: U or S for user-mode or supervisor-mode,
+/// W or R for writable at every level or not. A cell lists what must all hold for the access to be
+/// allowed:
+///   no    never
+///   wp    CR0.WP = 0
+///   smap  CR4.SMAP = 0, or EFLAGS.AC = 1 and the access is explicit
+///   smep  CR4.SMEP = 0
+///   xd    XD is not set at any level (with IA32_EFER.NXE = 1)
+const TABLE: [(&str, [&str; 4]); 6] = [
+    //                   UW           UR              SW      SR
+    ("user read", ["", "", "no", "no"]),
+    ("user write", ["", "no", "no", "no"]),
+    ("user fetch", ["xd", "xd", "no", "no"]),
+    ("supervisor read", ["smap", "smap", "", ""]),
+    ("supervisor write", ["smap", "smap wp", "", "wp"]),
+    ("supervisor fetch", ["xd smep", "xd smep", "xd", "xd"]),
+];
+
+const KINDS: [(Access, bool); 11] = [
+    (Access::Read, false),
+    (Access::Read, true),
+    (Access::ReadForWrite, false),
+    (Access::ReadForWrite, true),
+    (Access::Write, false),
+    (Access::Write, true),
+    (Access::Fetch, false),
+    (Access::Fetch, true),
+    (Access::SystemRead, true),
+    (Access::SystemWrite, false),
+    (Access::SystemWrite, true),
+];
+
+#[test]
+fn every_permission_against_ring_and_access() {
+    let mut cases = 0;
+    for format in FORMATS {
+        let levels = format.shifts().len();
+        for (column, at_level) in (0..4).flat_map(|c| (0..levels).map(move |l| (c, l))) {
+            for (why, at_three) in KINDS {
+                // WP, SMEP, SMAP, AC, NXE, XD
+                for bits in 0..64u32 {
+                    let on = |n: u32| bits >> n & 1 != 0;
+                    let (wp, smep, smap, ac, nxe, xd) = (on(0), on(1), on(2), on(3), on(4), on(5));
+                    // XD with NXE off is a reserved bit, and 32-bit entries have neither.
+                    if xd && !nxe || nxe && format == Format::Bits32 {
+                        continue;
+                    }
+                    let (user_page, writable) = (column < 2, column % 2 == 0);
+                    let mut m = Machine::new(format);
+                    m.map(LINEAR, FRAME, P | W | U);
+                    let entries = m.entries(LINEAR, 12);
+                    let mut v = m.peek(entries[at_level]);
+                    if !user_page {
+                        v &= !U;
+                    }
+                    if !writable {
+                        v &= !W;
+                    }
+                    if xd {
+                        v |= XD;
+                    }
+                    m.poke(entries[at_level], v);
+                    m.cpu.cr0 |= if wp { WP } else { 0 };
+                    m.cpu.cr4 |= if smep { SMEP } else { 0 } | if smap { SMAP } else { 0 };
+                    m.cpu.flags |= if ac { AC } else { 0 };
+                    m.cpu.efer = m.cpu.efer & !NXE | if nxe { NXE } else { 0 };
+                    m.level(if at_three { 3 } else { 0 });
+
+                    let implicit = matches!(why, Access::SystemRead | Access::SystemWrite);
+                    let user = at_three && !implicit;
+                    let write = matches!(why, Access::Write | Access::ReadForWrite | Access::SystemWrite);
+                    let fetch = why == Access::Fetch;
+                    let row = format!(
+                        "{} {}",
+                        if user { "user" } else { "supervisor" },
+                        if fetch {
+                            "fetch"
+                        } else if write {
+                            "write"
+                        } else {
+                            "read"
+                        }
+                    );
+                    let cell = TABLE.iter().find(|(name, _)| *name == row).unwrap().1[column];
+                    let allowed = cell.split_whitespace().all(|c| match c {
+                        "no" => false,
+                        "wp" => !wp,
+                        "smap" => !smap || ac && !implicit,
+                        "smep" => !smep,
+                        "xd" => !xd,
+                        other => panic!("{other}"),
+                    });
+                    let mut code = 1;
+                    code |= if write { 2 } else { 0 };
+                    code |= if user { 4 } else { 0 };
+                    code |= if fetch && (smep || format != Format::Bits32 && nxe) { 16 } else { 0 };
+                    let expected = if allowed { Ok(()) } else { Err(Fault::Pf { addr: LINEAR, code }) };
+
+                    let before: Vec<u64> = entries.iter().map(|&e| m.peek(e)).collect();
+                    let got = m.access(LINEAR, why);
+                    let context = format!("{format:?} column {column} level {at_level} {why:?} {at_three} {bits:06b}");
+                    assert_eq!(got, expected, "{context}");
+                    let stores = matches!(why, Access::Write | Access::SystemWrite);
+                    for (i, (&e, &old)) in entries.iter().zip(&before).enumerate() {
+                        let mut marked = old;
+                        if allowed {
+                            marked |= A;
+                            if stores && i + 1 == levels {
+                                marked |= D;
+                            }
+                        }
+                        assert_eq!(m.peek(e), marked, "{context}");
+                    }
+                    cases += 1;
+                }
+            }
+        }
+    }
+    assert!(cases > 10_000, "{cases}");
+}
+
+#[test]
+fn a_page_that_is_not_present_at_any_level() {
+    for format in FORMATS {
+        for level in 0..format.shifts().len() {
+            for (why, at_three) in KINDS {
+                let mut m = Machine::new(format);
+                m.map(LINEAR, FRAME, P | W | U);
+                let at = m.entries(LINEAR, 12)[level];
+                let v = m.peek(at);
+                // Whatever else it holds is not looked at.
+                m.poke(at, v & !P | 1 << 50);
+                m.level(if at_three { 3 } else { 0 });
+                let implicit = matches!(why, Access::SystemRead | Access::SystemWrite);
+                let mut code = 0;
+                if matches!(why, Access::Write | Access::ReadForWrite | Access::SystemWrite) {
+                    code |= 2;
+                }
+                if at_three && !implicit {
+                    code |= 4;
+                }
+                if why == Access::Fetch && format != Format::Bits32 {
+                    code |= 16;
+                }
+                assert_eq!(m.access(LINEAR, why), Err(Fault::Pf { addr: LINEAR, code }), "{format:?} {level} {why:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn reserved_bits_fault() {
+    let m40 = u64::from(PHYSICAL_BITS);
+    // The format, the level of the entry, and a bit that is reserved there.
+    let cases: &[(Format, usize, u64)] = &[
+        (Format::Long, 0, PS),
+        (Format::Long, 0, 1 << m40),
+        (Format::Long, 1, 1 << 51),
+        (Format::Long, 3, 1 << m40),
+        (Format::Pae, 0, 1 << m40),
+        (Format::Pae, 0, 1 << 52),
+        (Format::Pae, 1, 1 << 62),
+    ];
+    for &(format, level, bit) in cases {
+        let mut m = Machine::new(format);
+        m.map(LINEAR, FRAME, P | W | U);
+        let at = m.entries(LINEAR, 12)[level];
+        let v = m.peek(at);
+        m.poke(at, v | bit);
+        assert_eq!(
+            m.access(LINEAR, Access::Read),
+            Err(Fault::Pf { addr: LINEAR, code: 9 }),
+            "{format:?} {level} {bit}"
+        );
+    }
+    // The low bits of a large page's address, but not bit 12, which is PAT.
+    for (format, shift) in [(Format::Long, 21), (Format::Long, 30), (Format::Pae, 21), (Format::Bits32, 22)] {
+        let low: u64 = if format == Format::Bits32 { 1 << 21 } else { 1 << (shift - 1) };
+        for (bit, expected) in [(1 << 12, Ok(())), (low, Err(Fault::Pf { addr: LINEAR, code: 9 }))] {
+            let mut m = Machine::new(format);
+            m.map_large(LINEAR, shift, P | PS | bit);
+            assert_eq!(m.access(LINEAR, Access::Read), expected, "{format:?} {shift} {bit:#x}");
+        }
+    }
+    // XD is reserved with NXE off.
+    for format in [Format::Pae, Format::Long] {
+        let mut m = Machine::new(format);
+        m.map(LINEAR, FRAME, P | XD);
+        m.cpu.efer &= !NXE;
+        assert_eq!(m.access(LINEAR, Access::Read), Err(Fault::Pf { addr: LINEAR, code: 9 }));
+    }
+    // Bits 62 to 52 are ignored in 4-level paging.
+    let mut m = Machine::new(Format::Long);
+    m.map(LINEAR, FRAME, P | 0x7ff << 52);
+    assert_eq!(m.access(LINEAR, Access::Read), Ok(()));
+}
+
+#[test]
+fn large_pages_reach_their_frames() {
+    let inside = 0x1_2345;
+    for (format, shift, base) in [
+        (Format::Long, 21, 0x12_3460_0000u64),
+        (Format::Long, 30, 0x45_c000_0000),
+        (Format::Pae, 21, 0x3_0020_0000),
+        (Format::Bits32, 22, 0x0080_0000),
+        // PSE-36: bits 20 to 13 of the entry are bits 39 to 32.
+        (Format::Bits32, 22, 0xab_00c0_0000),
+    ] {
+        let mut m = Machine::new(format);
+        let linear = 0x8000_0000u64;
+        let entry = if format == Format::Bits32 { base & 0xffc0_0000 | (base >> 32) << 13 } else { base };
+        let at = m.map_large(linear, shift, entry | P | PS | W);
+        m.mmu.physical.write(base + inside, 4, 0xfeed_f00d);
+        assert_eq!(m.read(linear + inside, 4, Access::Read), Ok(0xfeed_f00d), "{format:?} {base:#x}");
+        assert_eq!(m.peek(at) & (A | D), A);
+        m.write(linear + inside, 4, 1).unwrap();
+        assert_eq!(m.peek(at) & (A | D), A | D);
+    }
+    // Without CR4.PSE the bit is ignored and the entry names a table.
+    let mut m = Machine::new(Format::Bits32);
+    m.map(LINEAR, FRAME, P);
+    let at = m.entries(LINEAR, 12)[0];
+    let v = m.peek(at);
+    m.poke(at, v | PS);
+    m.cpu.cr4 = 0;
+    m.mmu.physical.write(FRAME, 1, 7);
+    assert_eq!(m.read(LINEAR, 1, Access::Read), Ok(7));
+}
+
+#[test]
+fn an_access_over_two_pages() {
+    for format in FORMATS {
+        let mut m = Machine::new(format);
+        let first = m.map(LINEAR, 0x20_0000, P | W);
+        let second = m.map(LINEAR + 0x1000, 0x30_0000, P | W);
+        let at = LINEAR + 0xffd;
+        m.write(at, 8, 0x8877_6655_4433_2211).unwrap();
+        assert_eq!(m.mmu.physical.read(0x20_0ffd, 1), 0x11);
+        assert_eq!(m.mmu.physical.read(0x30_0000, 4), 0x7766_5544);
+        assert_eq!(m.read(at, 8, Access::Read), Ok(0x8877_6655_4433_2211));
+        assert_eq!(m.peek(first) & (A | D), A | D);
+        assert_eq!(m.peek(second) & (A | D), A | D);
+
+        // Either page refusing leaves both, and their entries, as they were.
+        for (bad_first, bits, code, addr) in
+            [(false, P, 3, LINEAR + 0x1000), (false, 0, 2, LINEAR + 0x1000), (true, P, 3, at), (true, 0, 2, at)]
+        {
+            let mut m = Machine::new(format);
+            m.cpu.cr0 |= WP;
+            let good = P | W;
+            let first = m.map(LINEAR, 0x20_0000, if bad_first { bits } else { good });
+            let second = m.map(LINEAR + 0x1000, 0x30_0000, if bad_first { good } else { bits });
+            let before = (m.peek(first), m.peek(second), m.mmu.physical.0.clone());
+            assert_eq!(m.write(at, 8, !0), Err(Fault::Pf { addr, code }), "{format:?} {bad_first} {bits}");
+            assert_eq!((m.peek(first), m.peek(second), m.mmu.physical.0.clone()), before);
+            let probe = m.read(at, 8, Access::ReadForWrite);
+            assert_eq!(probe, Err(Fault::Pf { addr, code }));
+        }
+    }
+}
+
+#[test]
+fn accessed_and_dirty() {
+    let mut m = Machine::new(Format::Long);
+    let at = m.map(LINEAR, FRAME, P | W);
+    m.read(LINEAR, 4, Access::ReadForWrite).unwrap();
+    assert_eq!(m.peek(at) & (A | D), A);
+    // The cached translation is clean, so the write walks again.
+    m.write(LINEAR, 4, 1).unwrap();
+    assert_eq!(m.peek(at) & (A | D), A | D);
+}
+
+#[test]
+fn without_paging_linear_is_physical() {
+    let mut m = Machine::new(Format::Bits32);
+    m.cpu.cr0 &= !PG;
+    m.write(0xffff_fffe, 4, 0x4433_2211).unwrap();
+    assert_eq!(m.mmu.physical.read(0xffff_fffe, 1), 0x11);
+    // 32-bit linear addresses wrap.
+    assert_eq!(m.mmu.physical.read(0, 2), 0x4433);
+    assert_eq!(m.read(0x1_0000_0000, 2, Access::Read), Ok(0x4433));
+}
+
+#[test]
+fn a_non_canonical_address() {
+    let mut m = Machine::new(Format::Long);
+    let top = 0x0000_7fff_ffff_fffc;
+    m.map(top & !0xfff, FRAME, P | W);
+    assert_eq!(m.read(top, 4, Access::Read), Ok(0));
+    assert_eq!(m.read(top, 8, Access::Read), Err(Fault::Gp(0)));
+    assert_eq!(m.write(1 << 63, 1, 0), Err(Fault::Gp(0)));
+    assert_eq!(m.access(0xffff_8000_0000_0000, Access::Read), Err(Fault::Pf { addr: 0xffff_8000_0000_0000, code: 0 }));
+}
 
 #[test]
 fn segment_limits() {
@@ -44,4 +510,78 @@ fn segment_limits() {
     cpu.seg[4].base = 0xffff_8000_0000_0000;
     assert_eq!(check_segment(&cpu, Mode::Long64, 4, 0, 8), Ok(()));
     assert_eq!(check_segment(&cpu, Mode::Long64, 4, u64::MAX, 1), Err(Fault::Gp(0)));
+}
+
+struct NoPorts;
+
+impl Ports for NoPorts {
+    fn input(&mut self, _: u16, _: u8) -> u32 {
+        !0
+    }
+    fn output(&mut self, _: u16, _: u8, _: u32) {}
+}
+
+/// A machine about to run `code` at 0x1000, with that page and a stack at 0x7000 mapped.
+fn running(format: Format, code: &[u8]) -> Machine {
+    let mut m = Machine::new(format);
+    m.map(0x1000, 0x10_1000, P);
+    m.map(0x7000, 0x10_7000, P | W);
+    for (i, &b) in code.iter().enumerate() {
+        m.mmu.physical.write(0x10_1000 + i as u64, 1, b.into());
+    }
+    m.cpu.rip = 0x1000;
+    m.cpu.gpr[RSP] = 0x8000;
+    m
+}
+
+fn run(m: &mut Machine) -> Result<(), Stop> {
+    step(&mut m.cpu, &mut m.mmu, &mut NoPorts)
+}
+
+#[test]
+fn instructions_through_paging() {
+    for format in FORMATS {
+        // push eax with the stack's page gone.
+        let mut m = running(format, &[0x50]);
+        m.cpu.gpr[RSP] = 0x7000;
+        let before = m.cpu.clone();
+        let size = if format == Format::Long { 8 } else { 4 };
+        assert_eq!(run(&mut m), Err(Stop::Fault(Fault::Pf { addr: 0x7000 - size, code: 2 })));
+        assert_eq!(m.cpu, before);
+
+        // rep stosb runs to the end of its page and keeps its progress.
+        let mut m = running(format, &[0xf3, 0xaa]);
+        m.cpu.gpr[RDI] = 0x7ffe;
+        m.cpu.gpr[RCX] = 5;
+        assert_eq!(run(&mut m), Ok(()));
+        assert_eq!(run(&mut m), Ok(()));
+        assert_eq!(run(&mut m), Err(Stop::Fault(Fault::Pf { addr: 0x8000, code: 2 })));
+        assert_eq!((m.cpu.gpr[RCX], m.cpu.gpr[RDI], m.cpu.rip), (3, 0x8000, 0x1000));
+    }
+    // An instruction that runs into an unmapped page faults there, as a fetch.
+    let mut m = running(Format::Long, &[]);
+    m.mmu.physical.write(0x10_1fff, 1, 0xb8);
+    m.cpu.rip = 0x1fff;
+    assert_eq!(run(&mut m), Err(Stop::Fault(Fault::Pf { addr: 0x2000, code: 16 })));
+}
+
+#[test]
+fn instructions_and_segment_limits() {
+    let mut m = running(Format::Bits32, &[0x90, 0x90]);
+    m.cpu.seg[CS].limit = 0x1000;
+    assert_eq!(run(&mut m), Ok(()));
+    assert_eq!(run(&mut m), Err(Stop::Fault(Fault::Gp(0))));
+
+    // mov eax, [0x7ffc] reaching one byte past DS.
+    let mut m = running(Format::Bits32, &[0xa1, 0xfc, 0x7f, 0, 0]);
+    m.cpu.seg[DS].limit = 0x7ffe;
+    assert_eq!(run(&mut m), Err(Stop::Fault(Fault::Gp(0))));
+
+    // An expand-down stack: push eax onto its last room, then under it.
+    let mut m = running(Format::Bits32, &[0x50, 0x50]);
+    m.cpu.seg[SS] = Segment { limit: 0x7ffb, big: true, expand_down: true, ..Segment::default() };
+    assert_eq!(run(&mut m), Ok(()));
+    let before = m.cpu.clone();
+    assert_eq!(run(&mut m), Err(Stop::Fault(Fault::Ss(0))));
+    assert_eq!(m.cpu, before);
 }
