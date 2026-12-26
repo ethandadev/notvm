@@ -407,6 +407,15 @@ fn a_gate_past_its_code_segment_during_an_interrupt_says_it_came_from_outside() 
     assert_eq!((cpu.rip, ram.get(cpu.gpr[4], 4)), (0x1000, 1));
 }
 
+#[test]
+fn long_mode_does_not_start_in_a_segment_with_l_set() {
+    let mut cpu = Cpu::prot32();
+    (cpu.cr4, cpu.efer, cpu.gpr[RAX]) = (1 << 5, 1 << 8, 0x8000_0011);
+    // As a far jump outside long mode leaves it: the bit kept, the mode not 64-bit.
+    cpu.seg[CS].attr |= 1 << 13;
+    faults(cpu, &[0x0f, 0x22, 0xc0], Fault::Gp(0));
+}
+
 /// Random system instructions and events on random tables: an answer, and never a panic.
 #[test]
 fn random_system_state_never_panics() {

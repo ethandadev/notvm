@@ -285,7 +285,7 @@ impl Step<'_> {
             return gp;
         }
         if paging && old & CR0_PG == 0 && self.cpu.efer & LME != 0 {
-            if self.cpu.cr4 & CR4_PAE == 0 || self.cpu.seg[CS].long {
+            if self.cpu.cr4 & CR4_PAE == 0 || self.cpu.seg[CS].attr & attr::L != 0 {
                 return gp;
             }
             self.cpu.efer |= LMA;
