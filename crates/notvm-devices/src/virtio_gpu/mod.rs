@@ -1367,6 +1367,36 @@ mod tests {
         t.gpu.kick = usual;
     }
 
+    /// No doorbell is lost between the one that rings and the thread that looks: a guest that rings once for each
+    /// command it adds, and never again, gets every answer.
+    #[test]
+    fn a_guest_that_rings_once_a_command_is_answered() {
+        const COMMANDS: u32 = 100_000;
+        let mut t = rig();
+        // Eight commands at a time, all of them the one that `send` has laid out.
+        t.command(CMD_MOVE_CURSOR, &[0; 8]);
+        let done = |t: &Rig| {
+            let mut index = [0; 2];
+            t.ram.read(USED + 2, &mut index);
+            u16::from_le_bytes(index)
+        };
+        for _ in 0..COMMANDS {
+            let patience = std::time::Instant::now();
+            while t.sent.wrapping_sub(done(&t)) >= 8 {
+                assert!(patience.elapsed() < Duration::from_secs(20), "a doorbell was lost");
+                std::hint::spin_loop();
+            }
+            t.ram.write(AVAIL + 4 + (t.sent % 8) as u64 * 2, &0u16.to_le_bytes());
+            t.sent = t.sent.wrapping_add(1);
+            t.ram.publish(AVAIL + 2, &t.sent.to_le_bytes());
+            t.gpu.bar_write(0, NOTIFY, 2, 0);
+        }
+        let patience = std::time::Instant::now();
+        while done(&t) != t.sent {
+            assert!(patience.elapsed() < Duration::from_secs(20), "a doorbell was lost");
+        }
+    }
+
     /// What waited for the GPU before a reset is not answered in the rings the next driver sets up.
     #[test]
     fn nothing_from_before_a_reset_is_answered_after_it() {
