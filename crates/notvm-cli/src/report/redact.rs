@@ -1108,8 +1108,7 @@ mod tests {
     /// Every option notvm takes must be known here, or its value would be taken for part of the one before.
     #[test]
     fn every_option_of_notvm_is_known() {
-        let main = include_str!("../main.rs");
-        let parser = &main[main.find("fn parse_args").unwrap()..main.find("fn run()").unwrap()];
+        let parser = [include_str!("../options/mod.rs")].concat();
         let flags: Vec<&str> = parser
             .lines()
             .map(str::trim)
