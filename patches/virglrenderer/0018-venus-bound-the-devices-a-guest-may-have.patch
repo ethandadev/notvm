@@ -1,0 +1,75 @@
+venus: bound the devices a guest may have
+
+Every device has queues of the host's GPU, and a guest that makes devices without
+end takes the GPU from the host's other programs.  Past the bound vkCreateDevice
+fails with VK_ERROR_TOO_MANY_OBJECTS, as it may on any driver.
+
+--- a/src/venus/vkr_context.h
++++ b/src/venus/vkr_context.h
+@@ -99,6 +99,7 @@
+    struct vkr_queue *sync_queues[64];
+ 
+    struct vkr_instance *instance;
++   atomic_uint device_count;
+    char *instance_name;
+ 
+    struct list_head head;
+--- a/src/venus/vkr_device.c
++++ b/src/venus/vkr_device.c
+@@ -77,8 +77,21 @@
+                                   api_version, &ext_table, &dev->proc_table);
+ }
+ 
++/* The most devices all contexts of this process may have at once, and the most
++ * one of them may.  Each has queues of the host's GPU, which gives out only so
++ * many to all the programs on it together.
++ */
++#ifndef VKR_MOST_DEVICES
++#define VKR_MOST_DEVICES 128
++#endif
++#ifndef VKR_MOST_DEVICES_ONE
++#define VKR_MOST_DEVICES_ONE 16
++#endif
++
++static atomic_uint vkr_device_count;
++
+ static void
+-vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
++vkr_create_device(struct vn_dispatch_context *dispatch,
+                             struct vn_command_vkCreateDevice *args)
+ {
+    struct vkr_context *ctx = dispatch->data;
+@@ -369,9 +382,33 @@
+    list_del(&dev->base.track_head);
+ 
+    vkr_context_remove_object(ctx, &dev->base);
++
++   atomic_fetch_sub(&vkr_device_count, 1);
++   atomic_fetch_sub(&ctx->device_count, 1);
+ }
+ 
+ static void
++vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
++                            struct vn_command_vkCreateDevice *args)
++{
++   struct vkr_context *ctx = dispatch->data;
++
++   /* counted before it is made: the rings of a context have their own threads */
++   const bool room =
++      (atomic_fetch_add(&vkr_device_count, 1) < VKR_MOST_DEVICES) &
++      (atomic_fetch_add(&ctx->device_count, 1) < VKR_MOST_DEVICES_ONE);
++   if (room)
++      vkr_create_device(dispatch, args);
++   else
++      args->ret = VK_ERROR_TOO_MANY_OBJECTS;
++
++   if (args->ret != VK_SUCCESS) {
++      atomic_fetch_sub(&vkr_device_count, 1);
++      atomic_fetch_sub(&ctx->device_count, 1);
++   }
++}
++
++static void
+ vkr_dispatch_vkDestroyDevice(struct vn_dispatch_context *dispatch,
+                              struct vn_command_vkDestroyDevice *args)
+ {
