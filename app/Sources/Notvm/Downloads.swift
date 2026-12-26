@@ -224,6 +224,7 @@ final class Downloads {
         guard let id = library.create(
             name: request?.name ?? library.unusedName(installer.shortName), system: installer.system, gigabytes: size,
             installer: file),
+            await library.diskMade(id),
             let machine = library.machines.first(where: { $0.id == id }) else { return }
         // Show the new machine, unless the user has since gone to look at something else.
         if library.page == .installers || library.page == .overview { library.page = .machine(id) }

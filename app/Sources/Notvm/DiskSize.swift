@@ -35,6 +35,20 @@ extension Library {
             on: diskVolume)
     }
 
+    /// `lengthen` away from the main thread. Why it did not work, in words, or nil when it did.
+    func lengthening(_ url: URL, to bytes: UInt64, on volume: DiskVolume) async -> String? {
+        let lengthen = lengthenDisk
+        return await Task.detached {
+            do {
+                try lengthen(url, bytes, volume.sparse)
+                return nil
+            } catch {
+                return Library.saysFull(error) ? String(localized: "“\(volume.name)” has no room left.")
+                    : error.localizedDescription
+            }
+        }.value
+    }
+
     /// A restore may bring back a shorter disk than was last made here. The record of that length comes down to the
     /// file's, so that an earlier version lengthening it again is still seen. It never goes up.
     func lowerGrownSize(of machine: Machine) {
@@ -70,6 +84,21 @@ struct DiskVolume: Equatable, Sendable {
         return DiskVolume(
             name: values?.volumeLocalizedName ?? "", format: values?.volumeLocalizedFormatDescription ?? "",
             sparse: values?.volumeSupportsSparseFiles ?? true, free: free)
+    }
+
+    /// Make the file at `url` `bytes` long. Without sparse files that takes time by the gigabyte, on HFS+ at once and on
+    /// ExFAT at the first write near the end, which would be the machine's own and freeze it: so the last byte is
+    /// written here.
+    nonisolated static func lengthen(_ url: URL, to bytes: UInt64, sparse: Bool) throws {
+        let file = try FileHandle(forWritingTo: url)
+        defer { try? file.close() }
+        try file.truncate(atOffset: bytes)
+        if !sparse, bytes > 0 {
+            try file.seek(toOffset: bytes - 1)
+            try file.write(contentsOf: Data([0]))
+            try file.synchronize()
+        }
+        try file.close()
     }
 
     /// The size a disk gets when none is picked: the setting, but where the whole disk is set aside at once only a

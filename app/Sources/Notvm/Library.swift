@@ -544,16 +544,16 @@ final class Library {
             (machine.cpus, machine.memoryGB) = Settings.newSize(for: model)
         }
         let disk = disks.appendingPathComponent("\(machine.id.uuidString).img")
-        if let why = diskVolume.refusal(gigabytes) {
+        let volume = diskVolume
+        if let why = volume.refusal(gigabytes) {
             problem = why
             return nil
         }
         do {
             try FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
             try Data().write(to: disk, options: .withoutOverwriting)
-            let file = try FileHandle(forWritingTo: disk)
-            defer { try? file.close() }
-            try file.truncate(atOffset: UInt64(gigabytes) << 30)
+            // At once where it takes no time; otherwise below, away from the main thread.
+            if volume.sparse { try lengthenDisk(disk, UInt64(gigabytes) << 30, true) }
         } catch {
             try? FileManager.default.removeItem(at: disk)
             problem = String(localized: "Could not make the disk: \(error.localizedDescription)")
@@ -568,11 +568,40 @@ final class Library {
         if let installer, Machine.System.isOpenBSD(installer.lastPathComponent) { machine.graphics = false }
         machines.append(machine)
         save()
+        if !volume.sparse { fill(machine, to: UInt64(gigabytes) << 30, on: volume) }
         return machine.id
     }
 
     /// What the volume under a folder is like; tests answer for it.
     @ObservationIgnored var volumeHolding: @MainActor (URL) -> DiskVolume = { DiskVolume.holding($0) }
+
+    /// How a disk is made as long as it is to be; tests answer for it.
+    @ObservationIgnored var lengthenDisk: @Sendable (URL, UInt64, Bool) throws -> Void = {
+        try DiskVolume.lengthen($0, to: $1, sparse: $2)
+    }
+
+    /// The disks that take their whole size at once and are still being made.
+    @ObservationIgnored private var making: [UUID: Task<Bool, Never>] = [:]
+
+    /// Wait until the disk of a new machine is there. False if it could not be made, and the machine is gone again.
+    func diskMade(_ id: UUID) async -> Bool {
+        guard let task = making[id] else { return true }
+        return await task.value
+    }
+
+    private func fill(_ machine: Machine, to bytes: UInt64, on volume: DiskVolume) {
+        let id = machine.id
+        activity[id] = String(localized: "Making disk…")
+        making[id] = Task {
+            let failed = await lengthening(URL(fileURLWithPath: machine.disk), to: bytes, on: volume)
+            (activity[id], making[id]) = (nil, nil)
+            guard let failed else { return true }
+            try? FileManager.default.removeItem(atPath: machine.disk)
+            if let listed = machines.first(where: { $0.id == id }) { forget(listed, trial: listed.isThrowaway) }
+            problem = String(localized: "Could not make the disk: \(failed)")
+            return false
+        }
+    }
 
     /// Where fetched installer images are kept.
     var installers: URL { store.deletingLastPathComponent().appendingPathComponent("Installers") }
@@ -1195,7 +1224,7 @@ final class Library {
     func sweepThrowaways(alive: Set<UUID>) {
         for machine in machines where machine.isThrowaway {
             let id = machine.id
-            if processes[id] != nil || alive.contains(id) {
+            if processes[id] != nil || alive.contains(id) || making[id] != nil {
                 gone[id] = nil
                 continue
             }
@@ -1320,9 +1349,11 @@ final class Library {
             return nil
         }
         (machines[index].disposable, machines[index].throwaway) = (true, true)
-        machines[index].trialDiskMade = Self.written(machines[index].disk)
         save()
         page = .machine(id)
+        guard await diskMade(id), let index = machines.firstIndex(where: { $0.id == id }) else { return nil }
+        machines[index].trialDiskMade = Self.written(machines[index].disk)
+        save()
         // One that does not start has nothing to show, and the problem says why.
         if !launch(self, machines[index]) {
             if let machine = machines.first(where: { $0.id == id }) { discard(machine) }

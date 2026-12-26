@@ -76,3 +76,78 @@ private func stick(free gigabytes: Int64) -> DiskVolume {
     #expect(keep.library.machines.isEmpty && keep.inDisks.isEmpty)
     #expect((try? FileManager.default.contentsOfDirectory(atPath: keep.library.throwaways.path)) ?? [] == [])
 }
+
+private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
+
+@MainActor @Test func aDiskSetAsideWholeIsMadeAwayFromTheMainThread() async throws {
+    let keep = try Keep("room-slow")
+    onStick(keep)
+    keep.library.lengthenDisk = { url, bytes, sparse in
+        #expect(!Thread.isMainThread && !sparse)
+        try DiskVolume.lengthen(url, to: bytes, sparse: true)
+    }
+    let id = try #require(keep.library.create(name: "m", system: .linux, gigabytes: 64, installer: nil, model: nil))
+    let machine = try #require(keep.library.machines.first { $0.id == id })
+    #expect(keep.library.activity[id] != nil)
+    #expect(!keep.library.start(machine))
+    #expect(await keep.library.diskMade(id))
+    #expect(keep.library.activity[id] == nil)
+    #expect(size(machine.disk) == 64 << 30)
+}
+
+@MainActor @Test func aDiskThatCannotBeFinishedLeavesNothing() async throws {
+    let keep = try Keep("room-fail")
+    onStick(keep)
+    keep.library.launch = { _, _ in
+        Issue.record("started without a disk")
+        return false
+    }
+    keep.library.lengthenDisk = { _, _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+    let id = try #require(keep.library.create(name: "m", system: .linux, gigabytes: 64, installer: nil, model: nil))
+    #expect(!(await keep.library.diskMade(id)))
+    #expect(keep.library.problem?.contains("Stick") == true)
+    #expect(keep.library.machines.isEmpty && keep.inDisks.isEmpty)
+
+    keep.library.problem = nil
+    #expect(await keep.library.tryOut(try keep.file("x.img")) == nil)
+    #expect(keep.library.problem?.contains("Stick") == true)
+    #expect(keep.library.machines.isEmpty && keep.inDisks.isEmpty)
+    #expect((try? FileManager.default.contentsOfDirectory(atPath: keep.library.throwaways.path)) ?? [] == [])
+}
+
+@MainActor @Test func aTrialStartsOnceItsDiskIsThereAndIsNotSweptBefore() async throws {
+    let keep = try Keep("room-trial")
+    onStick(keep)
+    let (entered, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+    keep.library.lengthenDisk = { url, bytes, _ in
+        entered.signal()
+        release.wait()
+        try DiskVolume.lengthen(url, to: bytes, sparse: true)
+    }
+    var started: [Machine] = []
+    keep.library.launch = {
+        started.append($1)
+        return true
+    }
+    let image = try keep.file("x.iso")
+    let trial = Task { await keep.library.tryOut(image) }
+    await Task.detached { entered.wait() }.value
+    for _ in 0..<20 { keep.library.sweepThrowaways(alive: []) }
+    #expect(keep.library.machines.first?.isThrowaway == true)
+    #expect(started.isEmpty)
+    release.signal()
+    let id = try #require(await trial.value)
+    #expect(started.map(\.id) == [id])
+    #expect(keep.library.machines.first?.trialDiskMade != nil)
+}
+
+@Test func aDiskOnADriveWithoutSparseFilesEndsInAWrittenByte() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data().write(to: file)
+    try DiskVolume.lengthen(file, to: 1 << 30, sparse: false)
+    var found = stat()
+    #expect(stat(file.path, &found) == 0 && found.st_size == 1 << 30)
+    // Written, so ExFAT has filled all that is before it: here, at least the last block is there.
+    #expect(found.st_blocks > 0)
+}
