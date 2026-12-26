@@ -223,7 +223,7 @@ impl Frame<Metal> for Frames {
         let flight = lock(&self.flight).clone();
         if let Some((queue, value)) = flight {
             // The allocator's memory is what the GPU reads.
-            if !queue.wait(value, 0) {
+            if !queue.finished(value, 0) {
                 return Err(Error::Invalid("beginning a frame the GPU still has"));
             }
         }
@@ -499,7 +499,7 @@ impl Drop for Frames {
             }
         });
         if let Some((queue, value)) = lock(&self.flight).take() {
-            if !queue.wait(value, DROP_WAIT) {
+            if !queue.finished(value, DROP_WAIT) {
                 // Better never freed than freed under the GPU.
                 std::mem::forget(self.allocator.clone());
                 std::mem::forget(self.buffer.clone());
