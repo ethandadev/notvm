@@ -796,7 +796,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         // A sandboxed machine's requests come through the supervisor, which can give it the files they name.
         let listening = match broker::inherited() {
             Some(channel) => broker::serve(channel, disk.as_ref(), actions),
-            None => control::listen(disk.as_ref(), actions, !args.disposable),
+            None => {
+                broker::keep_window(disk.as_ref());
+                control::listen(disk.as_ref(), actions, !args.disposable)
+            }
         };
         if let Err(e) = listening {
             eprintln!("notvm: no control socket: {e}");

@@ -181,6 +181,12 @@ fn keep(file: &Path, line: &str) {
     }
 }
 
+/// Keep the window's place beside `disk`, for a machine that is not sandboxed and writes the file itself.
+pub fn keep_window(disk: &Path) {
+    let file = place::file_of(disk);
+    place::keep_in(file.clone(), move |line| keep(&file, line));
+}
+
 /// Take away the temporary folders of supervisors that were killed, and with them what their machines had there,
 /// such as the image of a USB stick. A sandboxed machine sees only its own folder, so it cannot do this itself.
 fn sweep(folder: &Path) {
