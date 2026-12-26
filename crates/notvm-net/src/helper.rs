@@ -119,6 +119,10 @@ pub trait Board: Send + Sync {
     fn set(&self, text: &[u8]);
     /// Show a notification that the guest showed.
     fn notify(&self, _title: &str, _body: &str) {}
+    /// Whether the Mac is in Low Power Mode, for the guest to save power too.
+    fn saving_power(&self) -> bool {
+        false
+    }
     /// A number that changes whenever anything is copied.
     fn change(&self) -> i64 {
         0
@@ -328,6 +332,19 @@ pub fn is_concealed<S: AsRef<str>>(types: &[S]) -> bool {
 }
 
 impl Board for Pasteboard {
+    fn saving_power(&self) -> bool {
+        use objc2::runtime::{AnyObject, Bool};
+        use objc2::{class, msg_send};
+        objc2::rc::autoreleasepool(|_| {
+            // SAFETY: a class method that returns the shared object, and a property of it, on any thread.
+            let on: Bool = unsafe {
+                let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+                msg_send![info, isLowPowerModeEnabled]
+            };
+            on.as_bool()
+        })
+    }
+
     fn get(&self) -> Vec<u8> {
         pictures::text().unwrap_or_default()
     }
@@ -576,6 +593,10 @@ impl Served {
                 ("GET", "/linux.sh") => ("200 OK", script(include_str!("helper/linux.sh"))),
                 ("GET", "/windows.ps1") => ("200 OK", script(include_str!("helper/windows.ps1"))),
                 _ if value("X-Notvm").is_none() => ("403 Forbidden", Vec::new()),
+                // `saver` while the Mac is in Low Power Mode, for the script to set the guest's power profile by.
+                ("GET", "/power") => {
+                    ("200 OK", if self.board.saving_power() { "saver" } else { "normal" }.as_bytes().to_vec())
+                }
                 // The text the Mac has copied, nothing if it was marked secret. With `X-Since`, only if the count has moved
                 // from that; and then `X-Wait` says how many seconds it may be waited for. `X-Change` says where the
                 // count is.
@@ -915,9 +936,12 @@ mod tests {
     use super::*;
 
     #[derive(Clone, Default)]
-    struct Kept(Arc<Mutex<Vec<u8>>>, Arc<Mutex<Vec<(String, String)>>>);
+    struct Kept(Arc<Mutex<Vec<u8>>>, Arc<Mutex<Vec<(String, String)>>>, Arc<AtomicBool>);
 
     impl Board for Kept {
+        fn saving_power(&self) -> bool {
+            self.2.load(Ordering::Relaxed)
+        }
         fn get(&self) -> Vec<u8> {
             self.0.lock().unwrap().clone()
         }
@@ -1290,7 +1314,13 @@ mod tests {
         let (bin, clip) = (dir.join("bin"), dir.join("clipboard"));
         fs::create_dir_all(&bin).unwrap();
         // `curl` that finds the gateway where this server is, and a stand-in for xclip.
+        let profile = dir.join("profile");
+        fs::write(&profile, "balanced\n").unwrap();
         let tools = [
+            (
+                "powerprofilesctl",
+                format!("#!/bin/sh\ncase $1 in\nget) cat '{0}' ;;\nset) echo \"$2\" >'{0}' ;;\nesac\n", profile.display()),
+            ),
             (
                 "curl",
                 format!(
@@ -1384,6 +1414,16 @@ mod tests {
         until("the guest's notification shows on the Mac", &|| {
             kept.1.lock().unwrap().contains(&("From the machine: Update".to_string(), "Three packages".to_string()))
         });
+        // Low Power Mode on the Mac is power-saver in the guest, and leaving it puts the guest's own profile back.
+        let profiled = || fs::read_to_string(&profile).unwrap_or_default().trim().to_string();
+        assert_eq!(profiled(), "balanced");
+        kept.2.store(true, Ordering::Relaxed);
+        until("the guest saves power when the Mac does", &|| profiled() == "power-saver");
+        kept.2.store(false, Ordering::Relaxed);
+        until("the guest's own profile comes back", &|| profiled() == "balanced");
+        // A helper that is stopped while saving does not leave the guest saving.
+        kept.2.store(true, Ordering::Relaxed);
+        until("the guest saves power again", &|| profiled() == "power-saver");
         let monitor: i32 = fs::read_to_string(dir.join("monitor")).unwrap().trim().parse().unwrap();
         // The helper that is running keeps a second from running, and stops when it is told to.
         let second = Command::new("/bin/sh").arg(&script).env("HOME", dir.join("home")).env("TMPDIR", &dir).output();
@@ -1392,6 +1432,7 @@ mod tests {
         unsafe { libc::kill(child.0.id() as i32, libc::SIGTERM) };
         let ended = child.0.wait().unwrap();
         assert!(ended.success(), "{ended:?}");
+        assert_eq!(profiled(), "balanced", "stopping puts the profile back");
         assert!(!dir.join(format!("notvm-helper-{}", unsafe { libc::getuid() })).exists(), "the lock is released");
         // SAFETY: signal 0 only asks whether the process is there.
         until("what watched the notifications stops too", &|| unsafe { libc::kill(monitor, 0) } != 0);
