@@ -36,7 +36,7 @@ struct UnattendedSheet: View {
                 SecureField("Password", text: $password)
                 SecureField("Password again", text: $again)
             } header: {
-                Text("Set Up \(installer.shortName) by Itself")
+                Text("Set Up \(installer.shortName) by Itself").font(.title3.bold())
             } footer: {
                 if let missing { WarningLabel(text: missing, failed: true).font(.caption) }
             }
