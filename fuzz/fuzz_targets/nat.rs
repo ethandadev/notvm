@@ -42,7 +42,7 @@ fuzz_target!(|data: &[u8]| {
     let nat = Nat::new(tx, [2; 6]);
     let own = how & 1 != 0;
     let gateway = if own {
-        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23);
+        let lan = Lan::private([0x50, 0xc7, 0xbf, 1, 2, 3], 137, 23, [1, 2, 3, 4, 5]);
         nat.set_lan(lan);
         lan.gateway
     } else {
