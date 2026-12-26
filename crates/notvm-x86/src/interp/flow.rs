@@ -186,7 +186,7 @@ impl Step<'_> {
             for _ in 1..level {
                 let bp = self.reg(RBP, width).wrapping_sub(size.into()) & flags::mask(width);
                 self.set_reg(RBP, width, bp);
-                let v = self.load(self.linear(SS as u8, bp), size, Access::Read)?;
+                let v = self.load(self.address(SS as u8, bp, size)?, size, Access::Read)?;
                 self.push(v, size)?;
             }
             self.push(new, size)?;

@@ -47,56 +47,56 @@ impl Step<'_> {
     }
 
     /// The source, at DS:rSI unless a prefix names another segment.
-    fn source(&self) -> u64 {
-        self.linear(self.insn.seg.unwrap_or(DS as u8), self.reg(RSI, self.insn.adsize))
+    fn source(&self) -> Result<u64, Fault> {
+        self.address(self.insn.seg.unwrap_or(DS as u8), self.reg(RSI, self.insn.adsize), self.insn.opsize)
     }
 
     /// The destination, always at ES:rDI.
-    fn destination(&self) -> u64 {
-        self.linear(ES as u8, self.reg(RDI, self.insn.adsize))
+    fn destination(&self) -> Result<u64, Fault> {
+        self.address(ES as u8, self.reg(RDI, self.insn.adsize), self.insn.opsize)
     }
 
     fn one(&mut self) -> Result<(), Fault> {
         let size = self.insn.opsize;
         match self.insn.op {
             Op::Movs => {
-                let v = self.load(self.source(), size, Access::Read)?;
-                self.store(self.destination(), size, v)?;
+                let v = self.load(self.source()?, size, Access::Read)?;
+                self.store(self.destination()?, size, v)?;
                 self.advance(RSI);
                 self.advance(RDI);
             }
             Op::Cmps => {
-                let a = self.load(self.source(), size, Access::Read)?;
-                let b = self.load(self.destination(), size, Access::Read)?;
+                let a = self.load(self.source()?, size, Access::Read)?;
+                let b = self.load(self.destination()?, size, Access::Read)?;
                 flags::put(&mut self.cpu.flags, STATUS, flags::sub(a, b, false, size).1);
                 self.advance(RSI);
                 self.advance(RDI);
             }
             Op::Stos => {
-                self.store(self.destination(), size, self.reg(RAX, size))?;
+                self.store(self.destination()?, size, self.reg(RAX, size))?;
                 self.advance(RDI);
             }
             Op::Lods => {
-                let v = self.load(self.source(), size, Access::Read)?;
+                let v = self.load(self.source()?, size, Access::Read)?;
                 self.set_reg(RAX, size, v);
                 self.advance(RSI);
             }
             Op::Scas => {
-                let b = self.load(self.destination(), size, Access::Read)?;
+                let b = self.load(self.destination()?, size, Access::Read)?;
                 let (_, f) = flags::sub(self.reg(RAX, size), b, false, size);
                 flags::put(&mut self.cpu.flags, STATUS, f);
                 self.advance(RDI);
             }
             Op::Ins => {
                 // Ask memory first: what a port gave cannot be given back.
-                let at = self.destination();
+                let at = self.destination()?;
                 self.load(at, size, Access::ReadForWrite)?;
                 let v = self.ports.input(self.reg(RDX, 2) as u16, size);
                 self.store(at, size, v.into())?;
                 self.advance(RDI);
             }
             _ => {
-                let v = self.load(self.source(), size, Access::Read)?;
+                let v = self.load(self.source()?, size, Access::Read)?;
                 self.ports.output(self.reg(RDX, 2) as u16, size, v as u32);
                 self.advance(RSI);
             }

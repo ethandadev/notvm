@@ -7,6 +7,7 @@ mod string;
 use crate::decode::decode;
 use crate::flags;
 use crate::insn::{Insn, MemRef, Op, Operand};
+use crate::mmu::check_segment;
 use crate::state::{Access, Cpu, Fault, Memory, Mode, Ports, CS, RSP, SS};
 
 /// Why `step` did not finish an ordinary instruction.
@@ -88,7 +89,9 @@ fn fetch(cpu: &mut Cpu, mem: &mut dyn Memory, mode: Mode) -> Result<Insn, Fault>
     let base = if mode == Mode::Long64 { 0 } else { cpu.seg[CS].base };
     let mut have = 0;
     loop {
-        let mut at = base.wrapping_add(cpu.rip.wrapping_add(have as u64) & code_mask(mode));
+        let offset = cpu.rip.wrapping_add(have as u64) & code_mask(mode);
+        check_segment(cpu, mode, CS as u8, offset, 1)?;
+        let mut at = base.wrapping_add(offset);
         if mode != Mode::Long64 {
             at &= u32::MAX as u64;
         }
@@ -153,8 +156,13 @@ impl Step<'_> {
         a & flags::mask(self.insn.adsize)
     }
 
-    /// The linear address of an offset in a segment. In 64-bit code only FS and GS have a base.
-    /// Limits and canonical form are paging's and are not checked yet.
+    /// The linear address of `size` bytes at an offset in a segment, if the segment allows them.
+    pub fn address(&self, seg: u8, offset: u64, size: u8) -> Result<u64, Fault> {
+        check_segment(self.cpu, self.mode, seg, offset, size)?;
+        Ok(self.linear(seg, offset))
+    }
+
+    /// The same without the check. In 64-bit code only FS and GS have a base.
     pub fn linear(&self, seg: u8, offset: u64) -> u64 {
         let base = self.cpu.seg[usize::from(seg)].base;
         match self.mode {
@@ -178,7 +186,7 @@ impl Step<'_> {
             Operand::Reg { n, size } => self.reg(n.into(), size),
             Operand::High(n) => self.cpu.gpr[usize::from(n)] >> 8 & 0xff,
             Operand::Mem { at, size } => {
-                let a = self.linear(at.seg, self.offset(&at));
+                let a = self.address(at.seg, self.offset(&at), size)?;
                 self.load(a, size, why)?
             }
             Operand::Imm(v) => v & flags::mask(self.insn.opsize.max(1)),
@@ -204,7 +212,7 @@ impl Step<'_> {
                 *r = *r & !0xff00 | (value & 0xff) << 8;
             }
             Operand::Mem { at, size } => {
-                let a = self.linear(at.seg, self.offset(&at));
+                let a = self.address(at.seg, self.offset(&at), size)?;
                 self.store(a, size, value)?;
             }
             _ => return Err(Stop::Unsupported(self.insn.op)),
@@ -228,7 +236,7 @@ impl Step<'_> {
     pub fn push(&mut self, value: u64, size: u8) -> Result<(), Fault> {
         let width = self.stack_width();
         let sp = self.cpu.gpr[RSP].wrapping_sub(size.into()) & flags::mask(width);
-        self.store(self.linear(SS as u8, sp), size, value)?;
+        self.store(self.address(SS as u8, sp, size)?, size, value)?;
         self.set_reg(RSP, width, sp);
         Ok(())
     }
@@ -236,7 +244,7 @@ impl Step<'_> {
     pub fn pop(&mut self, size: u8) -> Result<u64, Fault> {
         let width = self.stack_width();
         let sp = self.reg(RSP, width);
-        let value = self.load(self.linear(SS as u8, sp), size, Access::Read)?;
+        let value = self.load(self.address(SS as u8, sp, size)?, size, Access::Read)?;
         self.set_reg(RSP, width, sp.wrapping_add(size.into()));
         Ok(value)
     }

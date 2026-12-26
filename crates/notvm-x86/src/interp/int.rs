@@ -124,7 +124,7 @@ impl Step<'_> {
     fn translate_byte(&mut self) -> Done {
         let offset = self.cpu.gpr[RBX].wrapping_add(self.reg(RAX, 1)) & mask(self.insn.adsize);
         let seg = self.insn.seg.unwrap_or(3);
-        let v = self.load(self.linear(seg, offset), 1, Access::Read)?;
+        let v = self.load(self.address(seg, offset, 1)?, 1, Access::Read)?;
         self.set_reg(RAX, 1, v);
         Ok(())
     }
@@ -409,7 +409,7 @@ impl Step<'_> {
     fn compare_exchange_pair(&mut self) -> Done {
         let Operand::Mem { at, .. } = self.insn.operands[0] else { return Err(Fault::Ud.into()) };
         let half: u8 = if self.insn.opsize == 8 { 8 } else { 4 };
-        let low = self.linear(at.seg, self.offset(&at));
+        let low = self.address(at.seg, self.offset(&at), half * 2)?;
         if half == 8 && !low.is_multiple_of(16) {
             return Err(Fault::Gp(0).into());
         }

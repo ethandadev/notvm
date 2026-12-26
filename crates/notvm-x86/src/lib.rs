@@ -5,8 +5,8 @@
 //!
 //! Interpreted: integer arithmetic, moves, the stack, near jumps and calls, strings and port I/O.
 //! Not yet (`step` says `Stop::Unsupported`): x87, SIMD, far transfers, loading segments outside
-//! real mode, interrupt delivery, system instructions and the BCD adjustments. There is no paging,
-//! and segment limits are not checked.
+//! real mode, interrupt delivery, system instructions and the BCD adjustments. There is no paging;
+//! segment limits are checked.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -15,6 +15,7 @@ pub mod decode;
 pub mod flags;
 pub mod insn;
 pub mod interp;
+pub mod mmu;
 pub mod state;
 
 pub use decode::{decode, Short};

@@ -26,6 +26,8 @@ pub struct Segment {
     pub big: bool,
     /// The L bit of a code segment.
     pub long: bool,
+    /// A data segment whose offsets run from above the limit up to 0xffff, or with `big` 0xffffffff.
+    pub expand_down: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
