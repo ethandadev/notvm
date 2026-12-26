@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Notvm
@@ -418,4 +419,46 @@ import Testing
         #expect(!SnapshotOrder.relative(now, now: now).contains("0"))
         #expect(!SnapshotOrder.absolute(now).isEmpty)
     }
+}
+
+@MainActor @Test func theTreeOpensWhereTheCurrentSnapshotIsInSight() async throws {
+    let names = (1...12).map { "s\($0)" }
+    let parents = Dictionary(uniqueKeysWithValues: zip(names.dropFirst(), names))
+    let places = SnapshotTree.places(names, parents: parents)
+    #expect(SnapshotTree.opening(places, current: "s1") == 0)
+    #expect(SnapshotTree.opening(places, current: "s12") == 1)
+    #expect(SnapshotTree.opening(places, current: nil) == 1)
+
+    // In a window narrower than the tree. The current one is read after the tree is first shown, as on the page.
+    func tree(_ current: String?) -> some View {
+        SnapshotTreeView(names: names, parents: parents, current: current, dates: [:], pictures: [:], notes: [:]) { _ in
+            EmptyView()
+        }
+    }
+    let host = NSHostingView(rootView: tree(nil))
+    let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 400, height: 220), styleMask: .titled,
+                          backing: .buffered, defer: false)
+    window.contentView = host
+    defer { window.contentView = NSView() }
+    func scrolled() -> CGFloat? {
+        var waiting: [NSView] = [host]
+        while let view = waiting.popLast() {
+            if let scroll = view as? NSScrollView { return scroll.contentView.bounds.minX }
+            waiting += view.subviews
+        }
+        return nil
+    }
+    // Where the newest and the sixth stand: twelve cards of 128 with 24 between them, in 400.
+    let end: CGFloat = 12 * 128 + 11 * 24 - 400
+    func settles(at x: CGFloat) async throws -> Bool {
+        for _ in 0..<100 {
+            host.layoutSubtreeIfNeeded()
+            if let now = scrolled(), abs(now - x) < 2 { return true }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+    #expect(try await settles(at: end), "\(String(describing: scrolled()))")
+    host.rootView = tree("s6")
+    #expect(try await settles(at: end * 5 / 11), "\(String(describing: scrolled()))")
 }
