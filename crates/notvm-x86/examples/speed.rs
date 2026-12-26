@@ -64,9 +64,13 @@ impl Ports for NoPorts {
 const INTEGER: &[u8] =
     b"\x48\x01\xc8\x48\x31\xc2\x48\xd1\xe2\x48\xff\xc1\x48\x8d\x34\x50\x40\xf6\xc6\x01\x74\x03\x48\xff\xc7\xeb\xe5";
 
-/// A load and a store to another page each time round, over 4 MiB from RBX.
+/// A load and a store to another page each time round, over 4 MiB from RBX: as many pages as the TLB holds.
 const MEMORY: &[u8] = b"\x48\x8b\x04\x33\x48\x83\xc0\x01\x48\x89\x04\x33\x48\x81\xc6\x08\x10\0\0\
 \x48\x81\xe6\xff\xff\x3f\0\xeb\xe4";
+
+/// The same over 8 MiB: 2048 pages, more than the TLB holds.
+const MEMORY_WIDE: &[u8] = b"\x48\x8b\x04\x33\x48\x83\xc0\x01\x48\x89\x04\x33\x48\x81\xc6\x08\x10\0\0\
+\x48\x81\xe6\xff\xff\x7f\0\xeb\xe4";
 
 /// Two calls of a function that pushes, adds and pops.
 const CALLS: &[u8] = b"\xe8\x07\0\0\0\xe8\x02\0\0\0\xeb\xf4\x53\x48\x89\xc3\x48\x83\xc3\x01\x5b\xc3";
@@ -132,16 +136,17 @@ fn measure(engine: fn() -> Box<dyn Engine<Ram>>, code: &[u8], paging: bool, budg
 }
 
 fn main() {
-    let loops: [(&str, &[u8]); 6] = [
+    let loops: [(&str, &[u8]); 7] = [
         ("integer", INTEGER),
         ("memory", MEMORY),
+        ("memory 8M", MEMORY_WIDE),
         ("calls", CALLS),
         ("strings", STRINGS),
         ("store", STORE),
         ("own page", &OWN_PAGE),
     ];
     let only: Vec<String> = std::env::args().skip(1).collect();
-    println!("{:<8} {:<6} {:>9} {:>9} {:>6}", "loop", "paging", "Stepper", "Blocks", "times");
+    println!("{:<9} {:<6} {:>9} {:>9} {:>6}", "loop", "paging", "Stepper", "Blocks", "times");
     for (name, code) in loops {
         if !only.is_empty() && !only.iter().any(|o| o == name) {
             continue;
@@ -150,7 +155,7 @@ fn main() {
             let step = measure(|| Box::new(Stepper), code, paging, 3_000_000);
             let blocks = measure(|| Box::new(Blocks::new()), code, paging, 30_000_000);
             let on = if paging { "on" } else { "off" };
-            println!("{name:<8} {on:<6} {step:>9.1} {blocks:>9.1} {:>6.1}", blocks / step);
+            println!("{name:<9} {on:<6} {step:>9.1} {blocks:>9.1} {:>6.1}", blocks / step);
         }
     }
 }
