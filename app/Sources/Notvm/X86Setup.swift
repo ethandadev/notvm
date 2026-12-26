@@ -232,7 +232,11 @@ struct X86SetupPage: View {
                 Section {
                     HStack(spacing: 8) {
                         if setup.isRunning { ProgressView().controlSize(.small) }
-                        Text(summary)
+                        if case .failed = setup.phase {
+                            WarningLabel(text: summary, failed: true)
+                        } else {
+                            Text(summary)
+                        }
                         Spacer()
                         if case .running(let action) = setup.phase, !action.changes {
                             Button("Stop") { setup.stop() }
@@ -241,14 +245,18 @@ struct X86SetupPage: View {
                     if case .running(let action) = setup.phase, action.changes {
                         Text("Closing this window leaves it going.").foregroundStyle(.secondary)
                     }
-                    ScrollView {
-                        Text(verbatim: setup.log)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    if !setup.log.isEmpty {
+                        ScrollView {
+                            Text(verbatim: setup.log)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        // Follows what is printed, and begins at the top while there is little of it.
+                        .defaultScrollAnchor(.bottom)
+                        .defaultScrollAnchor(.top, for: .alignment)
+                        .frame(height: 220)
                     }
-                    .defaultScrollAnchor(.bottom)
-                    .frame(height: 220)
                 }
             }
         }
