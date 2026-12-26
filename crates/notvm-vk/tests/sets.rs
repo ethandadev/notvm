@@ -141,7 +141,10 @@ fn a_set_keeps_the_memory_of_a_destroyed_buffer_until_it_is_written_again() {
     world.write(world.set, world.small.0).unwrap();
     // Residency, which holds the heap too, changes at a submit.
     world.submit(&mut world.record(0).unwrap()).unwrap();
-    assert!(!device.gpu().alive(address, 16));
+    // The memory is free: its heap is gone, or the next allocation of that size gets the range.
+    let next = device.allocate(LARGE).unwrap();
+    let next = device.gpu().address_of(device.map(next).unwrap().0);
+    assert!(next == address || !device.gpu().alive(address, 16));
 }
 
 #[test]
