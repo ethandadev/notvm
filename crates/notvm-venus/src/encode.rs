@@ -108,6 +108,15 @@ impl Stream {
         self.command(number::CMD_DRAW, false).u64(buffer).u32(vertices).u32(1).u32(0).u32(0)
     }
 
+    pub fn bind_vertex_buffers(&mut self, buffer: u64, buffers: &[u64], offsets: &[u64]) -> &mut Self {
+        self.command(number::CMD_BIND_VERTEX_BUFFERS, false)
+            .u64(buffer)
+            .u32(0)
+            .u32(buffers.len() as u32)
+            .many(buffers)
+            .many(offsets)
+    }
+
     pub fn set_reply_stream(&mut self, range: Range) -> &mut Self {
         self.command(number::SET_REPLY_STREAM, false).u64(1).range(range)
     }

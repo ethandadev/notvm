@@ -3,7 +3,7 @@
 //! A driver only ever sees handles that it returned itself (or that were given to
 //! [`Context::adopt`](crate::Context::adopt)), of the right kind and of the same device. Sizes,
 //! offsets and counts are the guest's own and **not checked against any object**: that is the
-//! driver's work.
+//! driver's work. The one handle it did not return is 0, for no vertex buffer.
 
 /// A `VkResult` other than success.
 pub type VkError = i32;
@@ -19,11 +19,36 @@ pub struct BufferInfo {
 /// A command recorded into a command buffer. All handles are the driver's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
-    BindPipeline { bind_point: u32, pipeline: u64 },
-    BindVertexBuffers { first: u32, buffers: Vec<u64>, offsets: Vec<u64> },
-    BindDescriptorSets { bind_point: u32, layout: u64, first: u32, sets: Vec<u64>, dynamic_offsets: Vec<u32> },
-    PushConstants { layout: u64, stages: u32, offset: u32, data: Vec<u8> },
-    Draw { vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32 },
+    BindPipeline {
+        bind_point: u32,
+        pipeline: u64,
+    },
+    /// A buffer of 0 is `VK_NULL_HANDLE`, which the driver must refuse when `nullDescriptor` is
+    /// off.
+    BindVertexBuffers {
+        first: u32,
+        buffers: Vec<u64>,
+        offsets: Vec<u64>,
+    },
+    BindDescriptorSets {
+        bind_point: u32,
+        layout: u64,
+        first: u32,
+        sets: Vec<u64>,
+        dynamic_offsets: Vec<u32>,
+    },
+    PushConstants {
+        layout: u64,
+        stages: u32,
+        offset: u32,
+        data: Vec<u8>,
+    },
+    Draw {
+        vertex_count: u32,
+        instance_count: u32,
+        first_vertex: u32,
+        first_instance: u32,
+    },
 }
 
 pub trait Driver {

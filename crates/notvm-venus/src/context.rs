@@ -303,7 +303,11 @@ impl<D: Driver, R: Resources> Context<D, R> {
             }
             Command::BindVertexBuffers { buffer, first, buffers, offsets } => {
                 let (handle, device) = self.recording(buffer)?;
-                let buffers = self.handles(&buffers, Kind::Buffer, device)?;
+                // `VK_NULL_HANDLE` is a binding of no buffer.
+                let buffers = buffers
+                    .iter()
+                    .map(|&id| if id == 0 { Ok(0) } else { Ok(self.objects.child(id, Kind::Buffer, device)?.handle) })
+                    .collect::<Result<Vec<_>, Error>>()?;
                 self.driver.record(handle, Cmd::BindVertexBuffers { first, buffers, offsets });
             }
             Command::BindDescriptorSets { buffer, bind_point, layout, first, sets, dynamic_offsets } => {

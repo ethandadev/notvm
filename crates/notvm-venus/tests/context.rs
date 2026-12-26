@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use notvm_venus::command::{number, Range, RingInfo};
-use notvm_venus::driver::{BufferInfo, Call, Recorder};
+use notvm_venus::driver::{BufferInfo, Call, Cmd, Recorder};
 use notvm_venus::encode::Stream;
 use notvm_venus::handles::Kind;
 use notvm_venus::memory::{Plain, Resources, SharedMemory};
@@ -311,4 +311,18 @@ fn each_ring_has_its_own_reply_stream() {
     send(&mut context, 0, command);
     assert_eq!(word(&memory, 1024), number::CREATE_BUFFER);
     assert_eq!(word(&memory, 2048), 0);
+}
+
+#[test]
+fn a_null_vertex_buffer_is_bound_as_none() {
+    let (mut context, _) = context();
+    let error = submit(&mut context, |s| {
+        s.create_command_pool(DEVICE, 4)
+            .allocate_command_buffers(DEVICE, 4, &[5], false)
+            .begin(5, false)
+            .bind_vertex_buffers(5, &[0], &[0]);
+    });
+    assert_eq!(error, None);
+    let bound = Cmd::BindVertexBuffers { first: 0, buffers: vec![0], offsets: vec![0] };
+    assert!(matches!(context.driver().calls.last(), Some(Call::Record(_, command)) if *command == bound));
 }
