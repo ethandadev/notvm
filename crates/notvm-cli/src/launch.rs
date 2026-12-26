@@ -109,7 +109,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     notvm_core::log::set_debug(args.verbose || notvm_core::log::wanted(std::env::var("NOTVM_LOG").ok().as_deref()));
     check_cpus(args.cpus, notvm_hv::max_vcpu_count()?)?;
     if args.nested {
-        check_nested(notvm_hv::el2_supported()?, args.gdb.is_some(), args.firmware.is_some())?;
+        check_nested(notvm_hv::el2_supported()?, args.gdb.is_some())?;
     }
     if args.mem_mb < 128 {
         return Err("--mem is in MiB, and takes 128 or more".into());
