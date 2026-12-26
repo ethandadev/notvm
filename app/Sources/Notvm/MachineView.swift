@@ -101,52 +101,55 @@ struct MachineView: View {
             InstalledBanner(machine: machine).id(machine.id)
             HealthStrip(machine: machine, makeBigger: { (tab, showingDisk) = (.general, true) })
             ScrollViewReader { scroll in
-                Form {
-                    // Where what it was started with is known, the banner above says when something waits.
-                    if running && tab != .console && tab != .snapshots && library.changesWaiting(machine) == nil {
-                        Label("The machine is running. Changes apply at its next start.", systemImage: "info.circle")
-                            .foregroundStyle(.secondary)
+                // Old and new lie over each other as one gives way, and do not split the height between them.
+                ZStack {
+                    Form {
+                        // Where what it was started with is known, the banner above says when something waits.
+                        if running && tab != .console && tab != .snapshots && library.changesWaiting(machine) == nil {
+                            Label("The machine is running. Changes apply at its next start.", systemImage: "info.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        if frozen && (tab == .general || tab == .hardware || tab == .display || tab == .advanced) {
+                            Label("""
+                                This machine is suspended. To change its hardware or disk, first resume it and shut it \
+                                down, or discard its saved state.
+                                """, systemImage: "moon.zzz")
+                                .foregroundStyle(.secondary)
+                        }
+                        switch tabs.contains(tab) ? tab : .general {
+                        case .general:
+                            general
+                        case .hardware:
+                            hardwareTab
+                        case .display:
+                            displayTab
+                        case .snapshots:
+                            SnapshotsView(machine: machine)
+                        case .console:
+                            consoleTab
+                        case .advanced:
+                            developerSection
+                                .disabled(frozen)
+                        }
                     }
-                    if frozen && (tab == .general || tab == .hardware || tab == .display || tab == .advanced) {
-                        Label("""
-                            This machine is suspended. To change its hardware or disk, first resume it and shut it \
-                            down, or discard its saved state.
-                            """, systemImage: "moon.zzz")
-                            .foregroundStyle(.secondary)
+                    .formStyle(.grouped)
+                    .focusable(pageLeft != tab)
+                    .focusEffectDisabled()
+                    .focused($focus, equals: .page)
+                    .defaultFocus($focus, .page)
+                    .onChange(of: focus) { old, new in
+                        if new == .page {
+                            pageHeld = tab
+                        } else if old == .page, pageHeld == tab {
+                            pageLeft = tab
+                        }
                     }
-                    switch tabs.contains(tab) ? tab : .general {
-                    case .general:
-                        general
-                    case .hardware:
-                        hardwareTab
-                    case .display:
-                        displayTab
-                    case .snapshots:
-                        SnapshotsView(machine: machine)
-                    case .console:
-                        consoleTab
-                    case .advanced:
-                        developerSection
-                            .disabled(frozen)
-                    }
+                    // Coming back to a tab starts the keyboard on its page again.
+                    .onChange(of: tab) { pageLeft = nil }
+                    // Each section is a view of its own, so that one rises in as the other leaves.
+                    .id(tab)
+                    .transition(.moving(.rise, still: still))
                 }
-                .formStyle(.grouped)
-                .focusable(pageLeft != tab)
-                .focusEffectDisabled()
-                .focused($focus, equals: .page)
-                .defaultFocus($focus, .page)
-                .onChange(of: focus) { old, new in
-                    if new == .page {
-                        pageHeld = tab
-                    } else if old == .page, pageHeld == tab {
-                        pageLeft = tab
-                    }
-                }
-                // Coming back to a tab starts the keyboard on its page again.
-                .onChange(of: tab) { pageLeft = nil }
-                // Each section is a view of its own, so that one rises in as the other leaves.
-                .id(tab)
-                .transition(.moving(.rise, still: still))
                 .task(id: showingDisk) {
                     guard showingDisk else { return }
                     // Once the tab has come in.
