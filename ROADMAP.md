@@ -78,7 +78,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] High refresh rate: 120 Hz on ProMotion screens (partly: Linux with `--gpu` is told the screen's rate; not yet
   watched in a window)
 - [ ] Screen recording (partly: `notvm ctl <disk> record` writes an MP4, with the guest's sound if `--sound`, headless
-  too; tested with made-up pictures and sound; the picture on a running guest, not the sound; also from a machine's header in the app, which has not been tried by hand)
+  too; tried with a running guest, picture and sound; also from a machine's header in the app, which has not been tried by hand)
 
 ## Input
 
@@ -87,7 +87,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Shortcut remapping: Command as Super or Ctrl (`--command-as-control`)
 - [x] Seamless mouse with an absolute pointer
 - [ ] Game controllers (partly: `--gamepad` adds a USB HID gamepad fed by the Mac's controller and by
-  `notvm ctl … gamepad`; not yet tried in a guest or with a real controller; no XInput, no rumble, not in the app)
+  `notvm ctl … gamepad`; read by a Debian guest, not yet tried with a real controller; no XInput, no rumble, not in the app)
 
 ## Audio, camera, USB
 
@@ -106,18 +106,18 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Copy-on-write images: many VMs share one base disk (`notvm img create --backing`)
 - [x] Disk resize (`notvm img grow`, or the machine settings; raw and `.ndisk`)
 - [x] Multiple disks (`--second-disk`, a second NVMe drive; and USB drives with `--usb-image`)
-- [ ] Hot-plug disks (partly: `notvm ctl <disk> attach` and `detach` plug images in as USB drives; tested against the
-  controller's model, not yet with a guest; not in the app)
+- [ ] Hot-plug disks (partly: `notvm ctl <disk> attach` and `detach` plug images in as USB drives; tried in a
+  Debian guest; in the app only as a stick of files, not for an image of your own)
 - [x] ISO and CD drive (as a USB CD drive; the guest must be restarted to change discs)
 - [ ] Import `qcow2`, `vmdk` and raw images (partly: `notvm img import` and the app copy them into notvm's disks,
   with zstd-compressed `qcow2` clusters and with backing files and VMDK snapshot parents, which are read through and
   flattened into the copy, and have to be in the image's folder or below it. The zstd decoder was checked against real
-  `zstd` output, but every `qcow2` and VMDK image with zstd or a chain was built by hand, none made by QEMU, VMware or
-  VirtualBox; of such files only Debian's compressed `qcow2` cloud image has been imported. Still not read:
+  `zstd` output, and images written by `qemu-img` 10.0 were imported byte for byte: `qcow2` plain, zlib, zstd and a chain
+  of three, and two kinds of VMDK. None made by VMware or VirtualBox has been tried. Still not read:
   subclusters, an external data file, encryption, VHD, VHDX, VDI)
 - [x] Export a VM as a single file (Export… in the machine settings makes a `.notvm` file; drop it on the window to open it). It takes the disk, a second disk that notvm keeps, the hardware identity and the setup screen choices, not the saved state
 - [ ] Disk encryption (partly: `.nenc` disks, AES-256-XTS under a password, from the command line
-  ([docs/encryption.md](docs/encryption.md)); not yet tried with a booted machine; the UEFI variables and TPM state
+  ([docs/encryption.md](docs/encryption.md)); tried with a Debian guest; the UEFI variables and TPM state
   stay in the clear, no suspend or fork, not in the app)
 
 ## Networking
@@ -127,10 +127,10 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   `com.apple.vm.networking`, which notvm is not signed with, so it has to run under `sudo`. Names, refusals and frames
   through a stand-in backend are unit-tested, and vmnet's refusal without root was seen for real; what vmnet and a router do with it, Wi-Fi's one MAC address included, is
   not seen. Not in the app)
-- [x] Host-only network (`--host-only`: nothing beyond the Mac over IPv4, IPv6 or DNS; no switch in the app yet; tested
-  against frames made by hand, not yet with a guest)
+- [x] Host-only network (`--host-only`: nothing beyond the Mac over IPv4, IPv6 or DNS; no switch in the app yet; tried
+  with a guest)
 - [x] VM-to-VM network (`--vm-network <directory>`: a private network in place of the usual one, static or link-local
-  addresses; not in the app; tested between two adapters' backends on the host, not yet between two guests)
+  addresses; not in the app; tried between two guests)
 - [x] IPv6 in the NAT (a private `fd00:a::/64` prefix; out through the Mac only if the Mac has IPv6, and programs still
   prefer IPv4 for addresses on the internet; the Mac itself is out of reach over IPv6)
 - [x] Port forwarding editor while running (new ports open at once; removed ones at the next start)
@@ -144,7 +144,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Snapshots and a snapshot tree (of a machine that is off, from the command line; the app lists them without the
   tree; a second disk is not included)
 - [ ] Instant fork of a running VM (partly: `notvm snapshot <disk> fork` for a suspended one and `notvm ctl <disk> fork`
-  for a running one; tested with files and stand-in devices, not yet with a guest; not in the app)
+  for a running one; tried with a Debian guest; not in the app)
 - [x] Disposable mode
 - [x] Autostart at login ("Open notvm when you log in", with a machine's "Start when notvm opens")
 - [x] Headless mode (the command line without `--window`, driven by `notvm ctl`)
@@ -270,7 +270,7 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] Scorecard gaps: Windows guests (pafish and al-khaser are run by hand, nothing automated), a machine without ssh (serial only), a run with each laptop profile's own core count, and the raw counter and processor feature registers, which a shell cannot read
 - [x] Group commit for flushed writes (one barrier for many flushes, acknowledged only after it): NVMe flushes and forced-unit-access writes that arrive while a barrier runs share the next one, for raw, `.ndisk` and encrypted disks (notvm has no virtio-blk); see [command-line.md](docs/command-line.md#flushes)
 - [x] A dropped file made into a USB stick (exFAT above 4 GB) so no guest tool is needed: files dropped on a window without `--helper` or on a running machine's page in the app, or `notvm ctl <disk> usb-stick <path>...`, become a read-only FAT32 or exFAT stick, deleted when it is pulled out or the machine ends ([docs/command-line.md](docs/command-line.md#a-usb-stick-made-of-files)). Tried with `fsck_msdos` and `fsck_exfat` on the images, and in a Debian guest with `notvm ctl`; not from a window or the app's page
-- [x] Sound in screen recordings: `notvm ctl <disk> record <file.mp4> --sound` (off unless asked) adds an AAC track of what the guest plays, on the video's clock ([docs/command-line.md](docs/command-line.md#recording-the-screen)). Tried with made-up samples (AVFoundation reads one sound and one video track of the same length), not with a guest
+- [x] Sound in screen recordings: `notvm ctl <disk> record <file.mp4> --sound` (off unless asked) adds an AAC track of what the guest plays, on the video's clock ([docs/command-line.md](docs/command-line.md#recording-the-screen)). Tried with a Debian guest playing a tone
 - [ ] Import UTM (`.utm`) and Parallels (`.pvm`) bundles; needs real exports to test against
 - [x] x86 Linux programs on an ARM guest by a one-click FEX-Emu or box64 setup: `notvm guest x86-setup --ssh user@host:port [--engine box64|fex] [--rootfs]` says what it would install, asks (or `--yes`), and installs box64 from the distribution's archive or FEX-Emu from its Ubuntu PPA (key pinned), registered with binfmt_misc; `--check`, `--remove`. box64 tried in the Debian 13 lab machine (`hello`, ripgrep and xz amd64 run; jq does not), FEX not tried; no app button yet. See [docs/x86-programs.md](docs/x86-programs.md)
 - [ ] Sandbox the app's own machines: written, window path not run in a window (the app passes `--sandbox`; a machine's For developers setting turns it off; the checklist in [docs/sandbox.md](docs/sandbox.md#try-it-in-a-window) is for a window)
