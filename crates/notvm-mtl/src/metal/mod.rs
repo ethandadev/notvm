@@ -38,12 +38,14 @@ extern "C" {}
 const BUFFER_INDICES: u32 = 31;
 const MAX_SIDE: u32 = 16384;
 
+type Residency = Mutex<Retained<ProtocolObject<dyn MTLResidencySet>>>;
+
 /// The Mac's GPU.
 pub struct Metal {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     compiler: Retained<ProtocolObject<dyn MTL4Compiler>>,
     /// Everything the GPU may reach.
-    residency: Mutex<Retained<ProtocolObject<dyn MTLResidencySet>>>,
+    residency: Arc<Residency>,
     /// Something for a barrier's own encoder to write.
     scratch: Retained<ProtocolObject<dyn MTLBuffer>>,
     loss: Arc<Loss>,
@@ -80,7 +82,7 @@ impl Metal {
                 memory: device.recommendedMaxWorkingSetSize(),
             };
             let loss = Arc::default();
-            Ok(Self { device, compiler, residency: Mutex::new(residency), scratch, loss, info })
+            Ok(Self { device, compiler, residency: Arc::new(Mutex::new(residency)), scratch, loss, info })
         })
     }
 }
@@ -126,9 +128,25 @@ fn inside(offset: u64, len: u64, size: u64) -> Result<()> {
 pub struct Texture {
     raw: Retained<ProtocolObject<dyn MTLTexture>>,
     desc: TextureDesc,
+    /// Where an attachment is named. Its heap makes it resident already, but Metal's validation
+    /// looks for the texture itself.
+    named: Option<Arc<Residency>>,
 }
 
-// SAFETY: Apple documents textures as safe to use from several threads.
+impl Drop for Texture {
+    fn drop(&mut self) {
+        if let Some(residency) = &self.named {
+            let residency = lock(residency);
+            autoreleasepool(|_| {
+                residency.removeAllocation(ProtocolObject::from_ref(&*self.raw));
+                residency.commit();
+            });
+        }
+    }
+}
+
+// SAFETY: Apple documents textures as safe to use from several threads; the residency set is only
+// used under its lock.
 unsafe impl Send for Texture {}
 // SAFETY: as above.
 unsafe impl Sync for Texture {}
@@ -323,7 +341,13 @@ impl Gpu for Metal {
             // SAFETY: the offset is aligned and the texture ends inside the heap, checked above.
             let raw = unsafe { heap.raw.newTextureWithDescriptor_offset(&descriptor, offset as usize) }
                 .ok_or(Error::OutOfMemory)?;
-            Ok(Texture { raw, desc: *desc })
+            let named = desc.target.then(|| {
+                let residency = lock(&self.residency);
+                residency.addAllocation(ProtocolObject::from_ref(&*raw));
+                residency.commit();
+                self.residency.clone()
+            });
+            Ok(Texture { raw, desc: *desc, named })
         })
     }
 
