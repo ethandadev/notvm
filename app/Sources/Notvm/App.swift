@@ -435,7 +435,7 @@ struct MachineCommands: Commands {
         Divider()
         if let selected, DiskPassword.isNeeded(selected.disk) {
             Button("Change Disk Password…") { Task { await library.changePassword(selected) } }
-                .disabled(running || busy)
+                .disabled(!library.canChangePassword(selected))
         }
         Button("Show Disk in Finder") {
             if let selected {
@@ -1103,7 +1103,7 @@ struct MachineMenu: View {
         Divider()
         if DiskPassword.isNeeded(machine.disk) {
             Button("Change Disk Password…") { Task { await library.changePassword(machine) } }
-                .disabled(running || busy)
+                .disabled(!library.canChangePassword(machine))
         }
         Button("Show Disk in Finder") {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: machine.disk)])

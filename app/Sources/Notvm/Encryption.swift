@@ -212,9 +212,10 @@ extension Library {
         return machine.id
     }
 
-    /// Why the disk password of a machine cannot be changed now, or nil.
+    /// Whether the disk password can be changed now. Not while suspended: the saved state would not fit the disk.
     func canChangePassword(_ machine: Machine) -> Bool {
         DiskPassword.isNeeded(machine.disk) && !running.contains(machine.id) && !busy.contains(machine.id)
+            && !isSuspended(machine)
     }
 
     func changePassword(_ machine: Machine) async {

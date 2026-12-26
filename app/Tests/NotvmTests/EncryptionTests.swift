@@ -119,3 +119,11 @@ import Testing
     #expect(fixture.kept == [machine.id: "typed password"])
     #expect(fixture.library.diskPassword(for: machine, unattended: true) == "typed password")
 }
+
+@Test @MainActor func thePasswordOfASuspendedMachineIsNotChanged() async throws {
+    let fixture = try Fixture()
+    let machine = try #require(await fixture.make())
+    #expect(fixture.library.canChangePassword(machine))
+    try Data().write(to: URL(fileURLWithPath: Library.savedState(of: machine.disk)))
+    #expect(!fixture.library.canChangePassword(machine))
+}
