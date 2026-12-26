@@ -2,8 +2,6 @@
 //!
 //! The registers are 128-bit numbers with element 0 lowest, and MMX's are the low half of an x87
 //! register. An instruction changes nothing until it can no longer fault.
-//!
-//! Not modelled for want of CR4: OSFXSR and OSXMMEXCPT are taken to be set.
 
 mod crypto;
 mod float;
@@ -18,6 +16,10 @@ use crate::decode::sse::{Vector, V};
 use crate::f80::F80;
 use crate::insn::{MemRef, Op, Operand};
 use crate::state::{Access, Fault, Mode};
+
+/// CR4's bits by which an operating system says it saves the XMM registers and takes #XM.
+const OSFXSR: u64 = 1 << 9;
+pub(super) const OSXMMEXCPT: u64 = 1 << 10;
 
 impl Step<'_> {
     pub(super) fn vector(&mut self) -> Option<Done> {
@@ -61,7 +63,7 @@ impl Step<'_> {
         self.insn.operands.iter().any(|o| matches!(o, Operand::Mmx(_)))
     }
 
-    /// The faults that CR0 and a waiting x87 exception give before the instruction starts.
+    /// The faults that CR0, CR4 and a waiting x87 exception give before the instruction starts.
     fn available(&self, v: Vector) -> Result<(), Fault> {
         const EM: u64 = 1 << 2;
         const TS: u64 = 1 << 3;
@@ -72,7 +74,8 @@ impl Step<'_> {
                 return Err(Fault::Nm);
             }
         } else if needs_unit {
-            if self.cpu.cr0 & EM != 0 {
+            let sse = xmm || matches!(v.op, V::Ldmxcsr | V::Stmxcsr);
+            if self.cpu.cr0 & EM != 0 || sse && self.cpu.cr4 & OSFXSR == 0 {
                 return Err(Fault::Ud);
             }
             if self.cpu.cr0 & TS != 0 {

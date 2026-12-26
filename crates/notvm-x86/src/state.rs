@@ -76,6 +76,7 @@ pub struct Cpu {
     /// The address of the last page fault that was delivered.
     pub cr2: u64,
     pub cr3: u64,
+    /// CR4.
     pub cr4: u64,
     pub xmm: [u128; 16],
     /// SSE's control and status register.
@@ -86,7 +87,7 @@ pub struct Cpu {
 }
 
 impl Cpu {
-    /// A processor in 64-bit mode with flat segments, as user code finds it.
+    /// A processor in 64-bit mode with flat segments and SSE switched on, as user code finds it.
     pub fn long64() -> Cpu {
         let mut seg = [Segment { limit: u32::MAX, ..Segment::default() }; 6];
         seg[CS].long = true;
@@ -105,7 +106,8 @@ impl Cpu {
         Cpu::flat(seg, 0, 0)
     }
 
-    /// The rest as after a reset: every exception of SSE masked.
+    /// The rest as after a reset: every exception of SSE masked. In protected mode an operating
+    /// system has set CR4's OSFXSR and OSXMMEXCPT, without which SSE is undefined.
     fn flat(seg: [Segment; 6], cr0: u64, efer: u64) -> Cpu {
         let (x87, sys) = (X87::default(), System::default());
         Cpu {
@@ -116,7 +118,7 @@ impl Cpu {
             cr0,
             cr2: 0,
             cr3: 0,
-            cr4: 0,
+            cr4: if cr0 & 1 != 0 { 3 << 9 } else { 0 },
             xmm: [0; 16],
             mxcsr: 0x1f80,
             x87,

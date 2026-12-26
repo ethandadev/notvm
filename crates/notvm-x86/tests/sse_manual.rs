@@ -308,6 +308,22 @@ fn a_segment_is_asked_about_every_byte() {
     faults(&mut cpu, &mut ram, &[0x0f, 0x10, 0x45, 0x00], Fault::Ss(0));
 }
 
+#[test]
+fn what_cr4_has_not_switched_on_is_undefined() {
+    let (mut cpu, mut ram) = machine(Cpu::long64(), &[]);
+    // Without OSXMMEXCPT an unmasked exception is #UD; the flag is set all the same.
+    cpu.cr4 &= !(1 << 10);
+    cpu.mxcsr = 0x1f80 & !(1 << 9);
+    cpu.xmm[0] = singles([1.0; 4]);
+    assert_eq!(run(&mut cpu, &mut ram, DIVPS), Err(Stop::Fault(Fault::Ud)));
+    assert_eq!(cpu.mxcsr & 0x3f, 4);
+    // Without OSFXSR: ADDPS and STMXCSR are undefined; PADDB of MMX is not.
+    cpu.cr4 = 0;
+    faults(&mut cpu, &mut ram, ADDPS, Fault::Ud);
+    faults(&mut cpu, &mut ram, &[0x0f, 0xae, 0x1b], Fault::Ud);
+    ok(&mut cpu, &mut ram, &[0x0f, 0xfc, 0xc1]);
+}
+
 /// Any SIMD bytes on any registers: `step` answers and never panics.
 #[test]
 fn random_simd_never_panics() {

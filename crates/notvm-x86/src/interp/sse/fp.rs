@@ -34,7 +34,9 @@ impl Step<'_> {
         let report = if early & unmasked != 0 { early } else { env.flags };
         self.cpu.mxcsr |= report;
         if report & unmasked != 0 {
-            return Err(Fault::Xm.into());
+            // An operating system that does not take #XM gets #UD.
+            let taken = self.cpu.cr4 & super::OSXMMEXCPT != 0;
+            return Err(if taken { Fault::Xm } else { Fault::Ud }.into());
         }
         Ok(())
     }
