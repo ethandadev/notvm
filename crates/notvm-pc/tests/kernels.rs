@@ -108,3 +108,16 @@ fn legacy_modes() {
     assert_eq!(run.printed, passed(&checks.split_whitespace().collect::<Vec<_>>()));
     assert_eq!(run.stops, [Stopped::Idle]);
 }
+
+#[test]
+fn timers_and_priorities() {
+    let run = kernel(include_bytes!("../../../tests/x86/kernels/timers.bin"), &alone);
+    let checks = "version cpuid-deadline oneshot-time oneshot-once oneshot-stops current-count divider \
+                  periodic-time periodic-stopped deadline-reads-back deadline-time deadline-once \
+                  deadline-reads-zero deadline-past deadline-past-at-once masked-timer sti-hlt sti-hlt-after \
+                  sti-shadow popf-at-once self-ipi-at-once tpr-holds tpr-shows-in-cr8 tpr-lowered cr8-holds \
+                  cr8-shows-in-tpr cr8-lowered cr8-once cr8-holds-timer cr8-gives-timer nesting ppr-in-service \
+                  ppr-after";
+    assert_eq!(run.printed, passed(&checks.split_whitespace().collect::<Vec<_>>()));
+    assert_eq!(run.stops, [Stopped::Idle]);
+}
