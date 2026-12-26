@@ -168,7 +168,10 @@ cmd_start() {
     export NOTVM_VIRGL_LIBRARY=$REPO/build/virgl/lib/libvirglrenderer.1.dylib
     if [ "$mode" = vulkan ]; then
       export RENDER_SERVER_EXEC_PATH=${RENDER_SERVER_EXEC_PATH:-$REPO/build/virgl/libexec/virgl_render_server}
-      export VK_DRIVER_FILES=${VK_DRIVER_FILES:-/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json}
+      # Ours (scripts/build-kosmickrisp.sh) if it has been built, else Homebrew's.
+      local driver=/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json
+      [ ! -f "$REPO/build/kosmickrisp/icd/libvulkan_kosmickrisp.dylib" ] || driver=$REPO/build/kosmickrisp/icd
+      export VK_DRIVER_FILES=${VK_DRIVER_FILES:-$driver}
     fi
   fi
   local t0=$SECONDS
