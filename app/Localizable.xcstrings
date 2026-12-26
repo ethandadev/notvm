@@ -502,6 +502,9 @@
     "A throwaway machine starts with an empty disk and this image in its drive." : {
 
     },
+    "A user name is lower-case letters and digits, starts with a letter, and is not one the system has already." : {
+
+    },
     "A web page or another app asked notvm to %@. If you did not ask for that, choose Don’t Allow. To stop being asked, turn on “Allow links to control machines” in Settings." : {
 
     },
@@ -650,6 +653,9 @@
 
     },
     "Asks first. The machine is shut down, a snapshot of its disk is taken, and it is started again." : {
+
+    },
+    "Asks for a name and a password, and then installs without a question" : {
 
     },
     "Asks you to confirm first." : {
@@ -1034,6 +1040,9 @@
           }
         }
       }
+    },
+    "Could not prepare the automatic setup: %@" : {
+
     },
     "Could not reach GitHub. %@ Check the internet connection, then try again." : {
 
@@ -2634,6 +2643,9 @@
     "Password" : {
 
     },
+    "Password again" : {
+
+    },
     "Password for “%@”" : {
 
     },
@@ -3223,7 +3235,13 @@
     "Server" : {
 
     },
+    "Set Up %@ by Itself" : {
+
+    },
     "Set Up SSH…" : {
+
+    },
+    "Set Up by Itself…" : {
 
     },
     "Set up SSH" : {
@@ -3891,6 +3909,16 @@
     "The file already there was not changed." : {
 
     },
+    "The file with the installer’s answers could not be deleted: %@ It is at %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The file with the installer’s answers could not be deleted: %1$@ It is at %2$@."
+          }
+        }
+      }
+    },
     "The folder is shared over the network, which this machine has none of." : {
 
     },
@@ -4028,6 +4056,9 @@
     "The system inside is asked to shut down, as by its power button. The snapshot is taken while the machine is off, and then it is started again. Save your work first." : {
 
     },
+    "The two passwords differ." : {
+
+    },
     "The update was not installed" : {
 
     },
@@ -4089,6 +4120,9 @@
 
     },
     "This frees %@. A machine that still has it as its installer will no longer find it. It can be downloaded again." : {
+
+    },
+    "This image is not one notvm can set up by itself." : {
 
     },
     "This installer is already downloading. All Machines shows how far it has got." : {
@@ -4229,6 +4263,9 @@
     "US" : {
 
     },
+    "US English" : {
+
+    },
     "USB device" : {
 
     },
@@ -4302,6 +4339,9 @@
 
     },
     "Used by “%@”" : {
+
+    },
+    "User name" : {
 
     },
     "Uses this Mac’s connection, shown as Ethernet. Wi-Fi and Bluetooth are the Mac’s to manage." : {
@@ -4463,6 +4503,9 @@
     "Your file is not changed." : {
 
     },
+    "Your name" : {
+
+    },
     "Your own labels for the machine, such as work or testing. Press Return or type a comma to add one." : {
 
     },
@@ -4544,6 +4587,9 @@
           }
         }
       }
+    },
+    "notvm answers the installer’s questions and erases only the new machine’s empty disk. The system is in English. The installer fetches the desktop from Debian, so it needs the internet and takes a while; the machine then starts again, at its login screen. Your password is not kept." : {
+
     },
     "notvm can show network names once macOS lets it see where the Mac is." : {
 
@@ -4687,6 +4733,9 @@
     "“%@” is for a processor that notvm does not run: only ARM64 machines can be brought over." : {
 
     },
+    "“%@” is installed. It is starting." : {
+
+    },
     "“%@” is not responding" : {
 
     },
@@ -4744,6 +4793,9 @@
       }
     },
     "“%@” was not moved to the Trash, as it may be in use now." : {
+
+    },
+    "“%@” was not set up to the end. Starting it again opens the installer, where you answer its questions." : {
 
     },
     "“%@” was not shut down. Shut it down in the program it belongs to, then try again." : {
