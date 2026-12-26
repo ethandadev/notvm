@@ -72,7 +72,6 @@ fn hlt_sleeps_to_the_timer_in_slices() {
 }
 
 #[test]
-#[ignore = "the engine keeps CR8 to itself: a read of TPR in the same run does not see a write to CR8"]
 fn a_write_to_cr8_shows_in_the_task_priority_at_once() {
     // mov eax, 5; mov cr8, rax; mov ecx, 0xfee00080; mov ebx, [rcx]; hlt
     let mut m = machine(b"\xb8\x05\0\0\0\x44\x0f\x22\xc0\xb9\x80\0\xe0\xfe\x8b\x19\xf4");

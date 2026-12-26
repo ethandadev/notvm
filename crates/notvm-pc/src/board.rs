@@ -19,8 +19,6 @@ pub struct Board {
     pub uart: Uart,
     pub cmos: Cmos,
     pub power: Power,
-    /// The task priority's register was written, so it is newer than CR8.
-    pub priority_written: bool,
     signals: Arc<Signals>,
 }
 
@@ -33,7 +31,6 @@ impl Board {
             uart: Uart::new(),
             cmos: Cmos::new(started),
             power: Power::new(),
-            priority_written: false,
             signals,
         }
     }
@@ -50,12 +47,12 @@ impl Board {
         }
     }
 
-    /// Let the guest change a chip, and bring the engine out if the machine has to know: of a timer, of
-    /// the task priority, which the processor holds as CR8 too, or of the end of the machine.
+    /// Let the guest change a chip, and bring the engine out if the machine has to know: of a timer,
+    /// or of the end of the machine.
     fn change(&mut self, work: impl FnOnce(&mut Board, u64)) {
-        let before = (self.lapic.next(), self.lapic.priority());
+        let before = self.lapic.next();
         work(self, self.signals.time());
-        if (self.lapic.next(), self.lapic.priority()) != before || self.power.request().is_some() {
+        if self.lapic.next() != before || self.power.request().is_some() {
             self.signals.raise(Signals::LOOK);
         }
         self.settle();
@@ -76,11 +73,6 @@ impl Board {
 
     pub fn write(&mut self, at: u64, _size: u8, value: u64) {
         let (offset, value) = ((at % map::CHIP_SIZE) as u16, value as u32);
-        // Also when the value is the old one: the engine has to come out before CR8 is written again.
-        if at == map::LAPIC + 0x80 {
-            self.priority_written = true;
-            self.signals.raise(Signals::LOOK);
-        }
         self.change(|b, now| {
             if at < map::LAPIC {
                 b.ioapic.write(offset, value, &mut b.lapic);

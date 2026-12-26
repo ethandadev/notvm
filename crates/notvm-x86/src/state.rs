@@ -185,4 +185,12 @@ pub trait Ports {
     fn write_msr(&mut self, _tsc: u64, _number: u32, _value: u64) -> bool {
         false
     }
+
+    /// MOV from CR8 where a chip holds the task priority; `None` leaves CR8 to the processor.
+    fn read_cr8(&mut self) -> Option<u64> {
+        None
+    }
+
+    /// MOV to CR8, after the processor has taken the value.
+    fn write_cr8(&mut self, _value: u64) {}
 }

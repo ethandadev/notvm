@@ -258,7 +258,7 @@ impl Step<'_> {
                 2 => self.cpu.cr2,
                 3 => self.cpu.cr3,
                 4 => self.cpu.cr4,
-                _ => self.cpu.sys.cr8,
+                _ => self.ports.read_cr8().unwrap_or(self.cpu.sys.cr8),
             };
             self.set_reg(register.into(), self.insn.opsize, v);
             return Ok(());
@@ -270,7 +270,10 @@ impl Step<'_> {
             3 => write_cr3(self.cpu, self.mem, v)?,
             4 => self.write_cr4(v)?,
             _ if v > 15 => return Err(Fault::Gp(0).into()),
-            _ => self.cpu.sys.cr8 = v,
+            _ => {
+                self.cpu.sys.cr8 = v;
+                self.ports.write_cr8(v);
+            }
         }
         Ok(())
     }

@@ -130,29 +130,13 @@ impl Machine {
         }
     }
 
-    /// Let the engine run. CR8 and the local APIC's task priority are one register with two names.
-    ///
-    /// The engine keeps CR8 to itself, so a change is seen only when it comes out. While the priority
-    /// holds anything back, it therefore comes out after every instruction: a guest that lowers CR8 gets
-    /// what waited before the next one.
+    /// Let the engine run. CR8 and the local APIC's task priority are one register with two names: the
+    /// processor reaches it through the ports, and CR8 in its state is kept the same.
     fn go(&mut self, budget: u64) -> Exit {
-        let before = {
-            let mut board = self.board();
-            board.priority_written = false;
-            board.lapic.priority() >> 4
-        };
-        self.cpu.sys.cr8 = before.into();
-        let budget = if before == 0 { budget } else { 1 };
+        let priority = |ports: &PcPorts| u64::from(ports.0.lock().unwrap().lapic.priority() >> 4);
+        self.cpu.sys.cr8 = priority(&self.ports);
         let exit = self.engine.run(&mut self.cpu, &mut self.memory, &mut self.ports, &self.signals, budget);
-        let mut board = self.ports.0.lock().unwrap();
-        // A write to the register ends the run, so it is newer than any change of CR8.
-        if !board.priority_written && self.cpu.sys.cr8 != u64::from(before) {
-            board.lapic.set_priority((self.cpu.sys.cr8 as u8) << 4);
-            board.settle();
-        }
-        // A write to the task priority's register shows in CR8 too.
-        self.cpu.sys.cr8 = u64::from(board.lapic.priority() >> 4);
-        drop(board);
+        self.cpu.sys.cr8 = priority(&self.ports);
         exit
     }
 

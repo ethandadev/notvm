@@ -101,4 +101,14 @@ impl Ports for PcPorts {
     fn write_msr(&mut self, tsc: u64, number: u32, value: u64) -> bool {
         self.0.lock().unwrap().write_msr(tsc, number, value)
     }
+
+    fn read_cr8(&mut self) -> Option<u64> {
+        Some((self.0.lock().unwrap().lapic.priority() >> 4).into())
+    }
+
+    fn write_cr8(&mut self, value: u64) {
+        let mut board = self.0.lock().unwrap();
+        board.lapic.set_priority((value as u8) << 4);
+        board.settle();
+    }
 }
