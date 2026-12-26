@@ -5,10 +5,10 @@ use super::event::Source;
 use super::far::Link;
 use super::segment::{null, Descriptor};
 use super::{Done, Step, Stop};
-use crate::cpuid::{cpuid, PHYSICAL_BITS};
+use crate::cpuid::cpuid;
 use crate::flags::{self, mask, ZF};
 use crate::insn::{Op, Operand};
-use crate::mmu::Invalidate;
+use crate::mmu::{control_written, write_cr3, Invalidate};
 use crate::state::{Access, Fault, Mode, Segment, CS, DS, ES, FS, GS, RAX, RCX, RDX, RSP, SS};
 use crate::sys::{attr, canonical, Table};
 
@@ -23,9 +23,7 @@ const CR0_BITS: u64 = 0x3f | 1 << 16 | 1 << 18 | CR0_NW | CR0_CD | CR0_PG;
 
 const CR4_TSD: u64 = 1 << 2;
 const CR4_DE: u64 = 1 << 3;
-const CR4_PSE: u64 = 1 << 4;
 const CR4_PAE: u64 = 1 << 5;
-const CR4_PGE: u64 = 1 << 7;
 const CR4_PCE: u64 = 1 << 8;
 const CR4_PCIDE: u64 = 1 << 17;
 const CR4_SMEP: u64 = 1 << 20;
@@ -268,7 +266,7 @@ impl Step<'_> {
         match which {
             0 => self.write_cr0(v)?,
             2 => self.cpu.cr2 = v,
-            3 => self.write_cr3(v)?,
+            3 => write_cr3(self.cpu, self.mem, v)?,
             4 => self.write_cr4(v)?,
             _ if v > 15 => return Err(Fault::Gp(0).into()),
             _ => self.cpu.sys.cr8 = v,
@@ -279,6 +277,7 @@ impl Step<'_> {
     /// Setting PG with LME set turns long mode on; clearing it turns it off.
     fn write_cr0(&mut self, v: u64) -> Done {
         let gp = Err(Fault::Gp(0).into());
+        let before = self.control();
         let old = self.cpu.cr0;
         let paging = v & CR0_PG != 0;
         if v >> 32 != 0 || paging && v & CR0_PE == 0 || v & CR0_NW != 0 && v & CR0_CD == 0 {
@@ -291,7 +290,7 @@ impl Step<'_> {
             self.cpu.efer |= LMA;
         }
         if !paging && old & CR0_PG != 0 {
-            if self.mode == Mode::Long64 || self.cpu.cr4 & CR4_PCIDE != 0 {
+            if self.mode == Mode::Long64 {
                 return gp;
             }
             self.cpu.efer &= !LMA;
@@ -300,40 +299,23 @@ impl Step<'_> {
             self.cpu.seg[CS].attr |= attr::FROM_REAL;
         }
         self.cpu.cr0 = v & CR0_BITS | CR0_ET;
-        self.mem.invalidate(Invalidate::All);
-        Ok(())
-    }
-
-    fn write_cr3(&mut self, v: u64) -> Done {
-        let pcid = self.cpu.cr4 & CR4_PCIDE != 0;
-        // Bit 63 asks to keep the new address space's translations, and is not stored.
-        let keep = pcid && v >> 63 != 0;
-        let v = if pcid { v & !(1 << 63) } else { v };
-        if self.cpu.efer & LMA != 0 && v >> PHYSICAL_BITS != 0 {
-            return Err(Fault::Gp(0).into());
-        }
-        self.cpu.cr3 = v;
-        if !keep {
-            self.mem.invalidate(Invalidate::AllButGlobal);
-        }
+        control_written(self.cpu, self.mem, before)?;
         Ok(())
     }
 
     fn write_cr4(&mut self, v: u64) -> Done {
-        let gp = Err(Fault::Gp(0).into());
-        let old = self.cpu.cr4;
-        let long = self.cpu.efer & LMA != 0;
-        if v & !CR4_BITS != 0 || long && v & CR4_PAE == 0 {
-            return gp;
+        if v & !CR4_BITS != 0 || self.cpu.efer & LMA != 0 && v & CR4_PAE == 0 {
+            return Err(Fault::Gp(0).into());
         }
-        if v & CR4_PCIDE != 0 && old & CR4_PCIDE == 0 && (!long || self.cpu.cr3 & 0xfff != 0) {
-            return gp;
-        }
+        let before = self.control();
         self.cpu.cr4 = v;
-        if (old ^ v) & (CR4_PSE | CR4_PAE | CR4_PGE | CR4_PCIDE | CR4_SMEP | CR4_SMAP) != 0 {
-            self.mem.invalidate(Invalidate::All);
-        }
+        control_written(self.cpu, self.mem, before)?;
         Ok(())
+    }
+
+    /// What `control_written` puts back after a fault.
+    fn control(&self) -> (u64, u64, u64) {
+        (self.cpu.cr0, self.cpu.cr4, self.cpu.efer)
     }
 
     fn debug_register(&mut self) -> Done {
@@ -431,11 +413,9 @@ impl Step<'_> {
                     return Err(gp.into());
                 }
                 // LMA is the processor's to set.
-                let changed = (v ^ cpu.efer) & NXE != 0;
+                let before = (cpu.cr0, cpu.cr4, cpu.efer);
                 cpu.efer = v & !LMA | cpu.efer & LMA;
-                if changed {
-                    self.mem.invalidate(Invalidate::All);
-                }
+                control_written(cpu, self.mem, before)?;
             }
             0xc000_0081 => cpu.sys.star = v,
             0xc000_0082 => cpu.sys.lstar = address()?,

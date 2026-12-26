@@ -209,7 +209,7 @@ fn a_tlb_hears_of_cr3_and_invlpg() {
     cpu.cr4 |= 1 << 17;
     assert_eq!(step(&mut cpu, &mut mem, &mut NoPorts), Ok(()));
     assert_eq!(cpu.cr3, 0x3001);
-    assert_eq!(mem.1, [Invalidate::AllButGlobal, Invalidate::Page { linear: 0x7123, pcid: 0 }]);
+    assert_eq!(mem.1, [Invalidate::Context { pcid: 0 }, Invalidate::Page { linear: 0x7123, pcid: 0 }]);
 }
 
 #[test]

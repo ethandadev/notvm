@@ -1,9 +1,7 @@
 //! What CPUID answers: x86-64-v2, an Intel processor with no AVX.
 
+use crate::mmu::PHYSICAL_BITS;
 use crate::state::{Cpu, Mode};
-
-/// Bits of physical address, which also bounds CR3.
-pub(crate) const PHYSICAL_BITS: u32 = 40;
 
 const fn bits(of: &[u32]) -> u32 {
     let (mut v, mut i) = (0, 0);
