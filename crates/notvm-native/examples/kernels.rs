@@ -149,6 +149,10 @@ mod bench {
     pub fn main() {
         let runs: u32 = std::env::var("NOTVM_X86_RUNS").map_or(5, |n| n.parse().expect("NOTVM_X86_RUNS"));
         assert!(runs > 0, "NOTVM_X86_RUNS");
+        // As the native program asks for itself, so that both sides of the ratio are scheduled alike.
+        // SAFETY: it changes only how this thread is scheduled.
+        let refused = unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
+        assert_eq!(refused, 0, "pthread_set_qos_class_self_np");
         let folder = std::env::temp_dir().join(format!("notvm-kernels-{}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("a folder to build in");
         let program = build(&folder);
