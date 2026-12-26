@@ -1621,6 +1621,8 @@ final class Library {
         kept.immersive = now.immersive
         kept.immersion = now.immersion
         kept.disk = now.disk
+        // The list's, always: a record can be from before an earlier version dropped it and ran the machine without.
+        kept.diskBytes = now.diskBytes
         kept.macSuspend = now.macSuspend
         kept.lastStarted = now.lastStarted
         kept.pinned = now.pinned
