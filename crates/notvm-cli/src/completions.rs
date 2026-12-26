@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn the_subcommands_are_those_main_dispatches_on() {
-        let main = include_str!("main.rs");
+        let main = include_str!("launch.rs");
         for (word, _) in SUBCOMMANDS {
             let arm =
                 if word == "version" { "\"--version\" | \"version\"".to_string() } else { format!("Some(\"{word}\")") };
