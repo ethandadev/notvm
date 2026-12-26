@@ -239,6 +239,8 @@ fn other<G: Gpu>(command: &Command, scratch: &mut Scratch<G>, push: &mut impl Fn
             }
             push(Core::ClearImage { image: id(c.image), color: *color });
         }
+        // Its inheritance: there are only primary command buffers here, which inherit nothing.
+        Command::BeginCommandBuffer(_) => {}
         _ => return Err(REFUSED),
     }
     Ok(())

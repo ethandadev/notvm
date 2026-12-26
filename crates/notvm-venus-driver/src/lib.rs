@@ -457,4 +457,19 @@ mod tests {
             guest.must(&[reset(), allocate()]);
         }
     }
+
+    #[test]
+    fn a_primary_command_buffer_ignores_what_it_is_said_to_inherit() {
+        let mut guest = Guest::new(CoreDriver::new(Box::new(|| Ok(Fake::new()))));
+        guest.must(&setup());
+        let begin = BeginCommandBuffer {
+            command_buffer: COMMAND_BUFFER,
+            begin_info: VkCommandBufferBeginInfo { inheritance_info: Some(Default::default()), ..Default::default() },
+        };
+        let end = EndCommandBuffer { command_buffer: COMMAND_BUFFER };
+        guest.must(&[
+            Step { command: Command::BeginCommandBuffer(Box::new(begin)), reply: true },
+            Step { command: Command::EndCommandBuffer(Box::new(end)), reply: true },
+        ]);
+    }
 }
