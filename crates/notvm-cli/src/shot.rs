@@ -107,8 +107,12 @@ mod tests {
     use notvm_core::fb::Framebuffer;
     use std::time::Duration;
 
+    /// Held by the test that makes more paths than are remembered and by the one that needs its own remembered.
+    static REMEMBERED: Mutex<()> = Mutex::new(());
+
     #[test]
     fn the_same_picture_is_not_written_again_and_a_missing_or_other_file_is() {
+        let _alone = REMEMBERED.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("notvm-shot-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("screen.png");
@@ -177,6 +181,7 @@ mod tests {
     /// A drive that has stopped answering holds up whoever writes to it, and no one else.
     #[test]
     fn a_write_that_hangs_keeps_only_its_own_path() {
+        let _alone = REMEMBERED.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("notvm-shot-hung-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (hung, other) = (dir.join("hung.png"), dir.join("other.png"));
