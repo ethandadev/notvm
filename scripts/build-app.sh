@@ -200,6 +200,12 @@ if [ -f artifacts/notvm-efi.fd ]; then
 else
     shortfall "artifacts/notvm-efi.fd is missing (scripts/build-firmware.sh); the app will not start machines"
 fi
+# Beside it, for machines of hardware revision 5 and later (the engine takes it by itself).
+if [ -f artifacts/notvm-efi-5.fd ]; then
+    cp artifacts/notvm-efi-5.fd "$APP/Contents/Resources/notvm-efi-5.fd"
+else
+    shortfall "artifacts/notvm-efi-5.fd is missing (scripts/build-firmware.sh RELEASE laptop); new machines get the older firmware"
+fi
 # Quick Look's preview of an exported machine. swift build makes no app extensions, so it is compiled here: the one
 # file of the extension with the app's reader of exports, entered through Foundation. It goes in before the app is
 # signed, and is signed with its own entitlements either way, as macOS loads no extension that is not sandboxed.

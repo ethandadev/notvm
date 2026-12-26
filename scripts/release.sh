@@ -8,8 +8,9 @@
 #   --accept CHECK   go on although CHECK failed, for a difference there is a reason for: notes, ci, version, files,
 #                    libraries, entitlements or size. Every other check always stops it.
 #
-# SIGN_IDENTITY and NOTARY_PROFILE are build-app.sh's. NOTVM_FIRMWARE=file gives firmware built from the commit, which is
-# needed only if the firmware's source has changed since the last release; otherwise the last release's is used.
+# SIGN_IDENTITY and NOTARY_PROFILE are build-app.sh's. NOTVM_FIRMWARE_5=file gives the firmware of hardware revision 5, built from
+# the commit, which is needed if the firmware's source has changed since the last release or that has none. The older
+# firmware is the last release's, unless NOTVM_FIRMWARE=file names another.
 # What comes out is in build/release-<version>. Needs gh, meson, ninja and what build-app.sh needs, and takes seven to
 # ten minutes, some of them waiting for Apple.
 set -eu
@@ -152,14 +153,24 @@ ok "$last is signed by the team $team"
 
 step "The firmware and the renderer"
 mkdir -p "$SRC/artifacts"
+# The older firmware is the one machines that exist have measured into their TPM: it stays $last's unless one is
+# named. The newer one (hardware revision 5) is built again when the firmware's source changes.
 if [ -n "${NOTVM_FIRMWARE:-}" ]; then
     cp "$NOTVM_FIRMWARE" "$SRC/artifacts/notvm-efi.fd"
     ok "the firmware is $NOTVM_FIRMWARE"
-elif git diff --quiet "$last" "$commit" -- firmware scripts/build-firmware.sh; then
-    cp "$LAST/Contents/Resources/notvm-efi.fd" "$SRC/artifacts/notvm-efi.fd"
-    ok "the firmware's source has not changed since $last, so it is the one that $last has"
 else
-    stop "the firmware's source has changed since $last: build it (docs/firmware.md) and name it with NOTVM_FIRMWARE"
+    cp "$LAST/Contents/Resources/notvm-efi.fd" "$SRC/artifacts/notvm-efi.fd"
+    ok "the firmware is the one that $last has"
+fi
+if [ -n "${NOTVM_FIRMWARE_5:-}" ]; then
+    cp "$NOTVM_FIRMWARE_5" "$SRC/artifacts/notvm-efi-5.fd"
+    ok "the firmware of hardware revision 5 is $NOTVM_FIRMWARE_5"
+elif [ -f "$LAST/Contents/Resources/notvm-efi-5.fd" ] &&
+    git diff --quiet "$last" "$commit" -- firmware scripts/build-firmware.sh; then
+    cp "$LAST/Contents/Resources/notvm-efi-5.fd" "$SRC/artifacts/notvm-efi-5.fd"
+    ok "the firmware's source has not changed since $last, so that of hardware revision 5 is the one $last has"
+else
+    stop "build the firmware of hardware revision 5 (docs/firmware.md) and name it with NOTVM_FIRMWARE_5"
 fi
 # Always from the commit's own patches: there is no telling by dates which patches an older build has.
 mkdir -p "$SRC/build"
@@ -259,7 +270,8 @@ ok "its libraries load with Homebrew out of reach"
 # The last release's own firmware has a path of the Mac that built it, which is out already.
 named=$(LC_ALL=C grep -rlaF -e "$HOME/" -e "$(id -un)" -e "$(git config user.email || echo "$HOME/")" "$APP" "$WORK/image/.DS_Store" |
     while read -r file; do
-        cmp -s "$file" "$LAST/Contents/Resources/notvm-efi.fd" || echo "${file#"$WORK/"}"
+        cmp -s "$file" "$LAST/Contents/Resources/notvm-efi.fd" ||
+            cmp -s "$file" "$LAST/Contents/Resources/notvm-efi-5.fd" || echo "${file#"$WORK/"}"
     done)
 [ -z "$named" ] || stop "these name whoever built it: $named"
 ok "nothing in it names whoever built it, but for the firmware if that is $last's"
@@ -271,6 +283,7 @@ new=$(LC_ALL=C comm -23 "$WORK/files" "$WORK/last-files" | grep '/Frameworks/' |
 resources=$APP/Contents/Resources
 cmp -s "$resources/Film.mp4" "$SRC/app/Resources/Film.mp4" || stop "the film is not the commit's"
 cmp -s "$resources/notvm-efi.fd" "$SRC/artifacts/notvm-efi.fd" || stop "the firmware is not the one put in"
+cmp -s "$resources/notvm-efi-5.fd" "$SRC/artifacts/notvm-efi-5.fd" || stop "the newer firmware is not the one put in"
 cmp -s "$resources/Licenses/notvm-NOTICE.md" "$SRC/NOTICE.md" || stop "NOTICE.md is not the commit's"
 # Nothing, as long as the catalog has English alone: that is what is in the program.
 mkdir "$WORK/strings"
