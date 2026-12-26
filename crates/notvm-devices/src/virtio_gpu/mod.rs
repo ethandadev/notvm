@@ -76,6 +76,10 @@ const GPU_WAIT: Duration = Duration::from_micros(50);
 
 /// Limits that keep a misbehaving guest from exhausting the host.
 const MAX_SIDE: u32 = 8192;
+
+/// The most commands and frames that wait for the GPU at once. The rings have no room for more commands without an
+/// answer than half of this, but a guest can say there are more, and each would be kept here.
+const MOST_HELD: usize = 2 * QUEUES * QUEUE_MAX as usize;
 const MAX_PIXELS_TOTAL: usize = 128 << 20; // 512 MiB
 const MAX_BACKING_ENTRIES: u32 = 65536;
 const MAX_REQUEST: usize = 24 + 8 + MAX_BACKING_ENTRIES as usize * 16;
@@ -256,7 +260,8 @@ impl Engine {
             {
                 return any;
             }
-            if self.u16_at(queue.avail + 2) == queue.next_avail {
+            if self.u16_at(queue.avail + 2) == queue.next_avail || self.held.len() + self.context_held.len() > MOST_HELD
+            {
                 return any;
             }
             // Not before the index has been read may the entry it announces be: the guest wrote that one first.
@@ -1293,6 +1298,32 @@ mod tests {
         assert_eq!(engine.queues[0].next_avail, 8);
         assert!(engine.run_queue(0, None));
         assert_eq!(engine.queues[0].next_avail, 16);
+    }
+
+    /// A guest can announce commands without end while the ones before wait for the GPU.
+    #[test]
+    fn commands_wait_in_the_ring_when_too_many_wait_for_the_gpu() {
+        let gpu = VirtioGpu::with_irq(
+            crate::fuzz::Rng::new(1).ram(),
+            Arc::new(Framebuffer::new(64, 32)),
+            Box::new(|_| {}),
+            false,
+        );
+        let mut engine = gpu.engine.lock().unwrap();
+        let base = engine.ram.base;
+        engine.ram.write(base, &[0; 0x2000]);
+        engine.ram.write(base + 0x102, &100u16.to_le_bytes());
+        engine.queues[0] =
+            Queue { size: 8, ready: true, desc: base, avail: base + 0x100, used: base + 0x1000, ..Queue::default() };
+        let waiting =
+            |fence| ((1, 0, fence), Held::Reply { queue: 1, head: 0, response: Vec::new(), reply: Vec::new() });
+        engine.context_held = (0..=MOST_HELD as u64).map(waiting).collect();
+        assert!(!engine.run_queue(0, None));
+        assert_eq!(engine.queues[0].next_avail, 0);
+        // Once one has been answered there is room again.
+        engine.context_held.pop();
+        assert!(engine.run_queue(0, None));
+        assert_eq!(engine.queues[0].next_avail, 8);
     }
 
     /// One seed of the fuzz test below: commands, then a queue of garbage.
