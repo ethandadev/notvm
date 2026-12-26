@@ -1,0 +1,14 @@
+[package]
+name = "notvm-mtl"
+description = "The part of Metal 4 that our Vulkan driver uses (not yet part of notvm)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = "0.3"
+objc2-metal = "0.3"

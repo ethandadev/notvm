@@ -1,0 +1,12 @@
+[package]
+name = "notvm-vk"
+description = "The core of our Vulkan driver, without the C interface (not yet part of notvm)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+notvm-msl.workspace = true
+notvm-mtl.workspace = true

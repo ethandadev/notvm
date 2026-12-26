@@ -1,0 +1,18 @@
+[package]
+name = "notvm-vk-icd"
+description = "Our Vulkan driver as the Vulkan loader loads it (not yet part of notvm)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+notvm-msl.workspace = true
+notvm-mtl.workspace = true
+notvm-vk.workspace = true
+# Only its types, generated from the published XML: no loader, no `libloading`.
+ash = { version = "0.38", default-features = false, features = ["std"] }
