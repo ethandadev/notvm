@@ -734,6 +734,11 @@ impl Debugger {
             if let Some(why) = hit(&s.points, class, pc, address) {
                 return self.report(&mut s, Stop { cpu: idx, why });
             }
+            // The breakpoint or watchpoint of a debugger that went away while this processor ran: the guest never
+            // set it, and service() takes it out before the processor runs again.
+            if matches!(class, 0x30 | 0x31 | 0x34 | 0x35) {
+                return stepped && self.report(&mut s, Stop { cpu: idx, why: Why::Step });
+            }
         }
         let ours = match class {
             // A software step: ours if we were stepping.
