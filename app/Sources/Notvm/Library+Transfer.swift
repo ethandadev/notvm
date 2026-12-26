@@ -199,12 +199,15 @@ extension Library {
         return nil
     }
 
-    /// Send a machine over a link that is connected. `shutDown` is asked when the saved state cannot go: whether to
+    /// Send a machine over a link that `connect` connects, or that is connected already. `leaveBehind` is asked first,
+    /// where something of the machine cannot go. `shutDown` is asked when the saved state cannot go: whether to
     /// send the machine as if it had been shut down. `sent` is called once the other side has all of it, after which
     /// this waits until the machine has been started there or the connection ends.
     func sendMachine(
         _ id: UUID, over link: TransferLink, code: String, host: TransferHost = .thisMac,
         piece: Int = TransferFiles.piece, keepAlive: Duration = .seconds(5),
+        connect: @MainActor () async throws -> Void = {},
+        leaveBehind: @MainActor (String) async -> Bool = { _ in false },
         shutDown: @MainActor (String) async -> Bool, progress: @escaping @MainActor (Double) -> Void,
         sent: @MainActor (String) -> Void = { _ in }, used: @MainActor () -> Void = {}
     ) async throws {
@@ -218,6 +221,16 @@ extension Library {
                     "This disk is kept on top of another image, which would be left behind. Duplicate the machine with “notvm img convert” first."))
             }
         }
+        // As an export does, and before anything is said to the other Mac, which does not wait long. The saved state
+        // has a question of its own.
+        let left = exportWarnings(for: machine, savedState: false)
+        if !left.isEmpty {
+            guard await leaveBehind(left.joined(separator: "\n\n")) else {
+                throw TransferError.refused(String(localized: "Nothing was sent."))
+            }
+            if let why = whyNotSendable(machine) { throw TransferError.refused(why) }
+        }
+        try await connect()
         activity[id] = String(localized: "Sending…")
         var busy = true
         defer { if busy { activity[id] = nil } }

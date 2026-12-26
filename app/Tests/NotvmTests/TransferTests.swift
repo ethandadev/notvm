@@ -72,7 +72,7 @@ private final class TwoMacs {
     func send(
         code: String = "123456", typed: String = "123456", cutSender: Int? = nil, cutReceiver: Int? = nil,
         from sender: TransferHost = host(), to receiver: TransferHost = host(), shutDown: Bool = true,
-        start: Bool = true, asked: (() -> Void)? = nil
+        start: Bool = true, leave: Bool = true, warned: ((String) -> Void)? = nil, asked: (() -> Void)? = nil
     ) async throws -> Outcome {
         let (one, two) = try await loopback()
         one.cutAfter = cutSender
@@ -93,6 +93,10 @@ private final class TwoMacs {
         do {
             try await from.library.sendMachine(
                 machine.id, over: one, code: typed, host: sender, piece: piece,
+                leaveBehind: {
+                    warned?($0)
+                    return leave
+                },
                 shutDown: { _ in
                     asked?()
                     return shutDown
@@ -194,6 +198,19 @@ private final class TwoMacs {
         library.confirmSentStart = { _ in true }
         #expect(library.start(macs.machine))
         #expect(library.sentMark(of: macs.machine.id) == nil)
+    }
+
+    @Test func whatStaysBehindIsSaidBeforeAnythingGoes() async throws {
+        let macs = try TwoMacs("behind")
+        // A second disk that the library does not keep.
+        let second = try macs.from.file("elsewhere.img")
+        macs.from.library.machines[0].secondDisk = second.path
+        var said = ""
+        let outcome = try await macs.send(leave: false, warned: { said = $0 })
+        #expect(said.contains("elsewhere.img") && outcome.sender != nil)
+        #expect(try macs.copy() == nil && macs.from.library.sentMark(of: macs.machine.id) == nil)
+        let agreed = try await macs.send(start: false)
+        #expect(agreed.sender == nil && macs.to.library.machines.first?.secondDisk == nil)
     }
 
     /// APFS keeps empty parts out of a large file only, so this one is large.
