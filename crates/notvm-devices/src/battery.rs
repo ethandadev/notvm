@@ -287,8 +287,8 @@ impl Battery {
     }
 
     /// The same, calling `tell` when the adapter goes in or out, so that the guest can be told (`GED1` in
-    /// `power.asl`): within two seconds of [`pretend_unplugged`], and of a real cable within about ten. Only a machine that is shown the power tables has anything to tell: call it after
-    /// [`Battery::shown_as`].
+    /// `power.asl`): within two seconds of [`pretend_unplugged`], and of a real cable within about ten. Only a machine
+    /// that is shown the power tables has anything to tell: call it after [`Battery::shown_as`].
     pub fn telling(self, tell: impl Fn() + Send + 'static) -> Battery {
         if self.design.is_some() {
             self.host.lock().unwrap().tell = Some(Box::new(tell));
