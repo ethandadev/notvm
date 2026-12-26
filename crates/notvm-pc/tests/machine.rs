@@ -39,6 +39,48 @@ fn bound_raises_br_outside_its_limits() {
     assert_eq!(m.cpu.rip, 0x100d);
 }
 
+/// 32-bit code that switches the local APIC on and starts a one-shot of 100 for vector 0x40.
+fn timer_then(rest: &[u8]) -> Machine {
+    let mut code = Vec::new();
+    for (register, value) in [(0xf0u32, 0x1ffu32), (0x3e0, 0xb), (0x320, 0x40), (0x380, 100)] {
+        code.extend([0xc7, 0x05]);
+        code.extend((0xfee0_0000 + register).to_le_bytes());
+        code.extend(value.to_le_bytes());
+    }
+    code.extend(rest);
+    let mut m = machine(&code);
+    let sys = m.cpu.sys.clone();
+    m.cpu = Cpu { rip: 0x1000, sys, ..Cpu::prot32() };
+    m
+}
+
+#[test]
+fn hlt_without_interrupts_is_idle_though_a_timer_runs() {
+    let mut m = timer_then(b"\xf4");
+    assert_eq!(m.run(1000), Stopped::Idle);
+    assert_eq!((m.time(), m.slept()), (5, 0));
+    assert_eq!(m.run(1000), Stopped::Idle);
+}
+
+#[test]
+fn hlt_sleeps_to_the_timer_in_slices() {
+    // sti; hlt. With no IDT the interrupt ends the machine, when the timer of the fourth instruction fires.
+    let mut m = timer_then(b"\xfb\xf4");
+    while m.run(m.time() + 9) == Stopped::Time {
+        assert!(m.time() < 200);
+    }
+    assert_eq!((m.time(), m.slept(), m.cpu.sys.tsc), (103, 97, 103));
+}
+
+#[test]
+#[ignore = "the engine keeps CR8 to itself: a read of TPR in the same run does not see a write to CR8"]
+fn a_write_to_cr8_shows_in_the_task_priority_at_once() {
+    // mov eax, 5; mov cr8, rax; mov ecx, 0xfee00080; mov ebx, [rcx]; hlt
+    let mut m = machine(b"\xb8\x05\0\0\0\x44\x0f\x22\xc0\xb9\x80\0\xe0\xfe\x8b\x19\xf4");
+    assert_eq!(m.run(1000), Stopped::Idle);
+    assert_eq!(m.cpu.gpr[3], 0x50);
+}
+
 #[test]
 fn a_write_to_a_watched_page_is_told_once() {
     let mut m = machine(b"");
