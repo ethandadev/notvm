@@ -36,7 +36,7 @@ pub struct CommandBuffer<G: Gpu> {
 enum State<G: Gpu> {
     Initial,
     /// With the first error, which `end` reports.
-    Recording(Recorder<G>, Result<()>),
+    Recording(Box<Recorder<G>>, Result<()>),
     Executable {
         list: CommandList<G>,
         /// Encoded when recording ended; taken by the first submit.
@@ -241,6 +241,9 @@ impl<G: Gpu> Device<G> {
         let mut objects = self.change();
         let sets = sets.iter().map(|&id| Ok(SetLayout::clone(objects.set_layouts.get(id)?)));
         let layout = Arc::new(Layout::new(sets.collect::<Result<_>>()?, push_size)?);
+        if layout.sets().iter().map(|set| u64::from(set.dynamic_count())).sum::<u64>() > u64::from(caps::MAX_DYNAMIC) {
+            return Err(Error::Unsupported("that many dynamic buffers in a pipeline layout"));
+        }
         objects.pipeline_layouts.insert(PipelineLayout { layout, kind: std::marker::PhantomData })
     }
 
@@ -325,14 +328,15 @@ impl<G: Gpu> Device<G> {
         if matches!(buffer.state, State::Recording(..)) {
             return Err(Error::Invalid("beginning a command buffer twice"));
         }
-        *buffer = CommandBuffer { state: State::Recording(Recorder::new(), Ok(())), once };
+        *buffer = CommandBuffer { state: State::Recording(Box::default(), Ok(())), once };
         Ok(())
     }
 
     /// Records a command. An error is remembered for [`end`](Self::end), as in Vulkan.
     pub fn push(&self, buffer: &mut CommandBuffer<G>, command: Cmd<'_, G>) {
         if let State::Recording(recorder, result @ Ok(())) = &mut buffer.state {
-            *result = recorder.push(&self.read(), command);
+            // Most commands of a frame name nothing, and then the lock is not taken.
+            *result = recorder.push_alone(&command).unwrap_or_else(|| recorder.push(&self.read(), command));
         }
     }
 
@@ -359,6 +363,10 @@ impl<G: Gpu> Device<G> {
     pub fn submit(&self, batches: Vec<Submit<'_, G>>, fence: Option<&Fence>) -> Result<()> {
         let mut last = None;
         for batch in batches {
+            // Before anything of the batch is taken, so that a refusal changes nothing.
+            if batch.commands.iter().any(|buffer| !matches!(buffer.state, State::Executable { .. })) {
+                return Err(Error::Invalid("submitting a command buffer that was not ended"));
+            }
             let mut work = Vec::with_capacity(batch.commands.len());
             for buffer in batch.commands {
                 let State::Executable { list, ready } = &mut buffer.state else {
