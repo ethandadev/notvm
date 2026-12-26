@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::command::RingInfo;
+use crate::command::{Range, RingInfo};
 use crate::memory::SharedMemory;
 use crate::Error;
 
@@ -15,7 +15,11 @@ pub const ALIVE: u32 = 4;
 /// The largest buffer we take; also the most one look at a ring can copy.
 pub const MAX_BUFFER: u64 = 16 << 20;
 
+/// Where replies go, and how many bytes of it are written.
+pub(crate) type ReplyStream = (Range, u64);
+
 pub struct Ring {
+    pub(crate) reply: Option<ReplyStream>,
     memory: Arc<dyn SharedMemory>,
     head_at: u64,
     tail_at: u64,
@@ -65,6 +69,7 @@ impl Ring {
         let head_at = range.offset + info.head;
         let head = memory.load(head_at)?;
         Ok(Self {
+            reply: None,
             head_at,
             tail_at: range.offset + info.tail,
             status_at: range.offset + info.status,

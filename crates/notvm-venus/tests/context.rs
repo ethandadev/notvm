@@ -277,3 +277,32 @@ fn a_ring_may_not_make_rings() {
     push(&memory, &mut 0, &command.bytes);
     assert!(matches!(context.poll_ring(3), Err(Error::Invalid(_))));
 }
+
+#[test]
+fn each_ring_has_its_own_reply_stream() {
+    let (mut context, memory) = context();
+    let second = RingInfo { range: range(512, 320), ..layout() };
+    let error = submit(&mut context, |s| {
+        s.create_ring(3, &layout(), false).create_ring(4, &second, false);
+    });
+    assert_eq!(error, None);
+    // Where each ring's tail and buffer are, and how far its guest has written.
+    let mut tails = [(3, 0, 0), (4, 512, 0)];
+    let mut send = |context: &mut Context<Recorder, One>, ring: usize, command: Stream| {
+        let (id, base, tail) = &mut tails[ring];
+        memory.write(*base + 64 + u64::from(*tail), &command.bytes).unwrap();
+        *tail += command.bytes.len() as u32;
+        memory.store(*base + 4, *tail).unwrap();
+        context.poll_ring(*id).unwrap();
+    };
+    for (ring, at) in [(0, 1024), (1, 2048)] {
+        let mut command = Stream::new();
+        command.set_reply_stream(range(at, 256));
+        send(&mut context, ring, command);
+    }
+    let mut command = Stream::new();
+    command.create_buffer(DEVICE, INFO, 10, true);
+    send(&mut context, 0, command);
+    assert_eq!(word(&memory, 1024), number::CREATE_BUFFER);
+    assert_eq!(word(&memory, 2048), 0);
+}

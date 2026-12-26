@@ -1,4 +1,4 @@
-//! One guest context: its objects, its rings and its reply stream. Used from one thread.
+//! One guest context: its objects and its rings. Used from one thread.
 
 use std::collections::HashMap;
 
@@ -6,7 +6,7 @@ use crate::command::{Command, Range, GENERATE_REPLY};
 use crate::driver::{Cmd, Driver, VkError};
 use crate::handles::{Kind, Object, Objects, State};
 use crate::memory::{Resources, SharedMemory};
-use crate::ring::{self, Ring};
+use crate::ring::{self, ReplyStream, Ring};
 use crate::wire::Reader;
 use crate::Error;
 
@@ -24,9 +24,11 @@ const SUCCESS: i32 = 0;
 enum Source {
     /// Submitted to the context itself: may manage rings.
     Context,
-    Ring,
-    /// Named by another command: may not name further streams.
-    Indirect(bool),
+    /// Read from the ring with this id.
+    Ring(u64),
+    /// Named by another command, which came from this ring or else was submitted to the context.
+    /// May not name further streams.
+    Indirect(Option<u64>),
 }
 
 pub struct Context<D, R> {
@@ -34,7 +36,8 @@ pub struct Context<D, R> {
     resources: R,
     objects: Objects,
     rings: HashMap<u64, Ring>,
-    reply: Option<(Range, u64)>,
+    /// The reply stream of what is submitted to the context. Each ring has its own.
+    reply: Option<ReplyStream>,
     dead: bool,
 }
 
@@ -119,7 +122,7 @@ impl<D: Driver, R: Resources> Context<D, R> {
         let mut reader = Reader::new(bytes);
         while !reader.is_empty() {
             let before = reader.remaining();
-            self.step(&mut reader, Source::Ring)?;
+            self.step(&mut reader, Source::Ring(id))?;
             if let Some(ring) = self.rings.get_mut(&id) {
                 ring.consume(before - reader.remaining())?;
             }
@@ -139,7 +142,7 @@ impl<D: Driver, R: Resources> Context<D, R> {
         let (number, flags, command) = Command::read(reader)?;
         let result = self.execute(command, source)?;
         if flags & GENERATE_REPLY != 0 {
-            self.answer(number, result)?;
+            self.answer(number, result, source)?;
         }
         Ok(())
     }
@@ -148,8 +151,19 @@ impl<D: Driver, R: Resources> Context<D, R> {
         self.resources.get(resource).ok_or(Error::Memory)
     }
 
+    /// The reply stream that `source` sets and writes to. Mesa gives its threads rings of their
+    /// own, and one must not move where another's replies go.
+    fn reply_stream(&mut self, source: Source) -> Result<&mut Option<ReplyStream>, Error> {
+        match source {
+            Source::Context | Source::Indirect(None) => Ok(&mut self.reply),
+            Source::Ring(id) | Source::Indirect(Some(id)) => {
+                Ok(&mut self.rings.get_mut(&id).ok_or(Error::Handle(id))?.reply)
+            }
+        }
+    }
+
     /// Writes a reply: the command's number, then what [`Reply`] holds.
-    fn answer(&mut self, command: u32, reply: Reply) -> Result<(), Error> {
+    fn answer(&mut self, command: u32, reply: Reply, source: Source) -> Result<(), Error> {
         let mut bytes = command.to_le_bytes().to_vec();
         match reply {
             Reply::Nothing => {}
@@ -168,10 +182,10 @@ impl<D: Driver, R: Resources> Context<D, R> {
             }
         }
         // `SetReplyStream` checked that the range is inside its memory.
-        let (range, position) = self.reply.ok_or(Error::Invalid("no reply stream"))?;
+        let (range, position) = self.reply_stream(source)?.ok_or(Error::Invalid("no reply stream"))?;
         let end = position.checked_add(bytes.len() as u64).filter(|&end| end <= range.size).ok_or(Error::Memory)?;
         self.memory(range.resource)?.write(range.offset + position, &bytes)?;
-        self.reply = Some((range, end));
+        *self.reply_stream(source)? = Some((range, end));
         Ok(())
     }
 
@@ -309,9 +323,9 @@ impl<D: Driver, R: Resources> Context<D, R> {
             Command::SetReplyStream(range) => {
                 let memory = self.memory(range.resource)?;
                 range.offset.checked_add(range.size).filter(|&end| end <= memory.len()).ok_or(Error::Memory)?;
-                self.reply = Some((range, 0));
+                *self.reply_stream(source)? = Some((range, 0));
             }
-            Command::SeekReplyStream(position) => self.seek(position)?,
+            Command::SeekReplyStream(position) => self.seek(position, source)?,
             Command::ExecuteStreams { streams, reply_positions } => {
                 self.execute_streams(&streams, reply_positions.as_deref(), source)?
             }
@@ -357,13 +371,13 @@ impl<D: Driver, R: Resources> Context<D, R> {
 
     fn manages_rings(&self, source: Source) -> Result<(), Error> {
         match source {
-            Source::Context | Source::Indirect(true) => Ok(()),
+            Source::Context | Source::Indirect(None) => Ok(()),
             _ => Err(Error::Invalid("ring management inside a ring")),
         }
     }
 
-    fn seek(&mut self, position: u64) -> Result<(), Error> {
-        match &mut self.reply {
+    fn seek(&mut self, position: u64, source: Source) -> Result<(), Error> {
+        match self.reply_stream(source)? {
             Some((range, at)) if position <= range.size => {
                 *at = position;
                 Ok(())
@@ -378,10 +392,11 @@ impl<D: Driver, R: Resources> Context<D, R> {
         reply_positions: Option<&[u64]>,
         source: Source,
     ) -> Result<(), Error> {
-        if matches!(source, Source::Indirect(_)) {
-            return Err(Error::Invalid("streams inside a stream"));
-        }
-        let inner = Source::Indirect(source == Source::Context);
+        let inner = match source {
+            Source::Context => Source::Indirect(None),
+            Source::Ring(id) => Source::Indirect(Some(id)),
+            Source::Indirect(_) => return Err(Error::Invalid("streams inside a stream")),
+        };
         let mut total = 0u64;
         for (i, range) in streams.iter().enumerate() {
             total = total.saturating_add(range.size);
@@ -392,7 +407,7 @@ impl<D: Driver, R: Resources> Context<D, R> {
             let mut bytes = vec![0; range.size as usize];
             self.memory(range.resource)?.read(range.offset, &mut bytes)?;
             if let Some(position) = reply_positions.and_then(|all| all.get(i)) {
-                self.seek(*position)?;
+                self.seek(*position, source)?;
             }
             self.run(&bytes, inner)?;
         }
