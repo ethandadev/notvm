@@ -150,6 +150,11 @@ fn a_store_that_cannot_finish_writes_nothing() {
     // MASKMOVDQU xmm0, xmm0 at DS:RDI.
     cpu.gpr[RDI] = END - 8;
     faults(&mut cpu, &mut ram, &[0x66, 0x0f, 0xf7, 0xc0], Fault::Pf { addr: END, code: 0 });
+    // With nothing there at all, the fault names the operand's own address: MOVUPS and MOVAPS.
+    cpu.gpr[RBX] = END + 0x100;
+    for code in [[0x0f, 0x11, 0x03], [0x0f, 0x29, 0x03]] {
+        faults(&mut cpu, &mut ram, &code, Fault::Pf { addr: END + 0x100, code: 0 });
+    }
 }
 
 #[test]
@@ -254,7 +259,9 @@ fn fxsave_lays_the_state_out_and_fxrstor_takes_it_back() {
     cpu.gpr[RBX] = DATA + 8;
     faults(&mut cpu, &mut ram, &fxsave, Fault::Gp(0));
     cpu.gpr[RBX] = END - 256;
-    faults(&mut cpu, &mut ram, &fxsave, Fault::Pf { addr: END + 152, code: 0 });
+    faults(&mut cpu, &mut ram, &fxsave, Fault::Pf { addr: END, code: 0 });
+    cpu.gpr[RBX] = END + 0x100;
+    faults(&mut cpu, &mut ram, &fxsave, Fault::Pf { addr: END + 0x100, code: 0 });
 }
 
 #[test]

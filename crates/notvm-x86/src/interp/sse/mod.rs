@@ -144,8 +144,10 @@ impl Step<'_> {
         if size <= 8 {
             return self.store(at, size, value as u64);
         }
-        // The half that would fault second is asked first, so that nothing is half written.
+        // Both halves are asked before either is written, the low one first: its fault is the one
+        // the processor reports.
         let high = self.past(at, 8);
+        self.load(at, 8, Access::ReadForWrite)?;
         self.load(high, 8, Access::ReadForWrite)?;
         self.store(at, 8, value as u64)?;
         self.store(high, 8, (value >> 64) as u64)

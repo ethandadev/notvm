@@ -58,9 +58,12 @@ impl Step<'_> {
             image[2 + usize::from(i)] = u128::from(v.significand) | u128::from(v.sign_exponent) << 64;
         }
         image[10..10 + registers as usize].copy_from_slice(&self.cpu.xmm[..registers as usize]);
-        // The rest of the area is not written. Ask for both ends before writing either.
+        // The rest of the area is not written. Ask for all that is, lowest first, before writing
+        // any of it, so that a fault names the first byte that cannot be written.
         let used = 10 + u64::from(registers);
-        self.load(self.past(at, 16 * used - 8), 8, Access::ReadForWrite)?;
+        for i in 0..2 * used {
+            self.load(self.past(at, 8 * i), 8, Access::ReadForWrite)?;
+        }
         for (i, part) in (0..used).zip(image) {
             self.store_vector(self.past(at, 16 * i), 16, part)?;
         }
