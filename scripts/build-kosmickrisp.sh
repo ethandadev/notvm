@@ -79,10 +79,26 @@ if grep -qaF -e "$HOME/" -e "$BASE" -e "$ROOT" "$LIBRARY"; then
     exit 1
 fi
 
-# The licence that goes into the app with it: Mesa's own account of its licences, and the text of the one most files have.
-{ cat "$WORK/mesa-$VERSION/docs/license.rst"
+# The licence that goes into the app with it: Mesa's own account of its licences, the MIT text of most files with the
+# holders that the built folders name in place of its blank line, and the notices of the two BSD parts compiled in,
+# which have to go with a binary.
+SOURCE=$WORK/mesa-$VERSION
+(cd "$SOURCE" && grep -rhoE '(SPDX-FileCopyrightText:|Copyright)[^"*\\]*' \
+    src/kosmickrisp src/vulkan src/util src/compiler src/poly) |
+    grep -E '[0-9]{4}|\([Cc]\)|©|SPDX-' |
+    sed -E 's/^SPDX-FileCopyrightText: *//; s/[[:space:]]+/ /g; s/ $//' | sort -u >"$WORK/copyrights"
+{ cat "$SOURCE/docs/license.rst"
   printf '\n\nThe MIT licence\n===============\n\n'
-  cat "$WORK/mesa-$VERSION/licenses/MIT"; } >"$ICD/license.rst"
+  sed -e "/<copyright holders>/{r $WORK/copyrights" -e 'd;}' "$SOURCE/licenses/MIT"
+  for file in src/util/xxhash.h src/util/softfloat.c; do
+      printf '\n\n%s\n\n' "$file"
+      awk '{ print } /\*\// { exit }' "$SOURCE/$file"
+  done; } >"$ICD/license.rst"
+if grep -q '<copyright holders>' "$ICD/license.rst" || ! grep -q 'Yann Collet' "$ICD/license.rst" ||
+    ! grep -q 'Regents' "$ICD/license.rst"; then
+    echo "error: $ICD/license.rst lacks a copyright notice" >&2
+    exit 1
+fi
 # What it was made from, so that build-app.sh can tell an old build from the patches of this checkout.
 (cd "$ROOT" && kosmickrisp_stamp) >"$ICD/built-from"
 echo "built $ICD"

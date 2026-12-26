@@ -12,7 +12,7 @@ come, unmodified (except virglrenderer and Mesa, see below), and each licence is
 | libusb | Handing a USB device of the Mac to a machine | LGPL-2.1 |
 | virglrenderer | 3D graphics | MIT |
 | libepoxy | Used by virglrenderer | MIT |
-| Mesa (KosmicKrisp) | Vulkan on Metal | MIT |
+| Mesa (KosmicKrisp) | Vulkan on Metal | MIT, with parts under BSD-2-Clause and BSD-3-Clause |
 | Vulkan loader | Finds the driver | Apache-2.0 |
 | SPIRV-Tools | Used by the driver | Apache-2.0 |
 | Zstandard | Used by the driver | BSD-3-Clause |
