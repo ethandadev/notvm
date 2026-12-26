@@ -2690,6 +2690,9 @@
     "Orange" : {
 
     },
+    "Ordinary" : {
+
+    },
     "Page Down" : {
 
     },
@@ -3274,6 +3277,9 @@
 
     },
     "See what’s running, and open it, from anywhere." : {
+
+    },
+    "Seen as an Xbox 360 controller, which games on Windows expect." : {
 
     },
     "Send" : {
@@ -4721,6 +4727,9 @@
 
     },
     "Working on %@" : {
+
+    },
+    "XInput, with rumble" : {
 
     },
     "Yellow" : {
