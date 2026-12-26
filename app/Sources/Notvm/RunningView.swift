@@ -495,6 +495,7 @@ struct MenuBarMenu: View {
 
     var body: some View {
         let count = library.running.count
+        ShutdownLaterWarnings(library: library)
         if count > 0 {
             // A menu has no badge to put on the icon, so the count is the first line.
             Text("\(count) running")
@@ -557,6 +558,7 @@ struct MenuBarMenu: View {
                     .disabled(!library.canRestart(machine))
                 }
                 Button("Shut Down") { library.shutDown(machine.id) }
+                ShutdownLaterMenu(library: library, machine: machine)
                 // The question is asked in the window of the app, as it is from the sidebar.
                 Button("Force Stop…") {
                     library.stopping = machine.id

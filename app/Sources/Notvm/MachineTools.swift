@@ -84,6 +84,8 @@ struct MachineToolsItems: View {
             .help("Film the machine’s screen")
             .disabled(paused)
         }
+        Divider()
+        ShutdownLaterMenu(library: library, machine: machine)
         if machine.canForwardPorts {
             Divider()
             if machine.sshPort != nil {
