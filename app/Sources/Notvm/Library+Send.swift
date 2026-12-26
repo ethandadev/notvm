@@ -219,6 +219,6 @@ extension Library {
     /// The paths of `files` that can go over the control socket: files on the Mac, by their whole path, whose name does
     /// not hold a line break, which would end the request early and begin another.
     nonisolated static func sendable(_ files: [URL]) -> [String] {
-        files.filter(\.isFileURL).map(\.path).filter { $0.hasPrefix("/") && !$0.contains("\n") && !$0.contains("\r") }
+        files.filter(\.isFileURL).map(\.path).filter { $0.hasPrefix("/") && Control.isOneLine($0) }
     }
 }

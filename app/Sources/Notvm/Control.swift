@@ -95,6 +95,10 @@ enum Control {
         return found
     }
 
+    /// Whether `text` can stand in a request, which a line break would end. Looked for byte by byte: a carriage return
+    /// and a line feed together are one character to Swift, and equal to neither of them.
+    static func isOneLine(_ text: String) -> Bool { !text.utf8.contains { $0 == 10 || $0 == 13 } }
+
     /// Send one request to the machine running `disk`. Nil when none is.
     static func ask(_ disk: String, _ request: String, within milliseconds: Int32 = 200) -> String? {
         guard let real = realpath(disk, nil) else { return nil }

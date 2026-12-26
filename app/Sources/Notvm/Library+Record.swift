@@ -81,7 +81,7 @@ extension Library {
     /// The words that put `request` to a machine's control socket for filming: `record 0 <file>` films until told to
     /// stop, and `record sound 0 <file>` adds the sound the machine makes. Nil for a file name that would break the line.
     nonisolated static func recordRequest(to file: String, sound: Bool) -> String? {
-        guard file.hasPrefix("/"), !file.contains("\n"), !file.contains("\r") else { return nil }
+        guard file.hasPrefix("/"), Control.isOneLine(file) else { return nil }
         return "record \(sound ? "sound " : "")0 \(file)"
     }
 
