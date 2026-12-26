@@ -46,10 +46,12 @@ pub fn edid(width: u32, height: u32, refresh: u32) -> Option<Vec<u8>> {
     edid_for(0, width, height, refresh)
 }
 
-/// A monitor of `width`×`height` at `refresh` Hz. `number` counts the monitors of one adapter from 0: each after the
-/// first has a name and a serial number of its own, by which desktops tell them apart. That is one block of 128 bytes where its timing fields can say it,
+/// A monitor of `width`×`height` at `refresh` Hz. That is one block of 128 bytes where its timing fields can say it,
 /// and otherwise a second, DisplayID block: the fields end at 4095 pixels and 655 MHz, and a 5K display, or a 4K one
 /// at 120 Hz, is past that. `None` if the size cannot be described either way.
+///
+/// `number` counts the monitors of one adapter from 0: each after the first has a name and a serial number of its
+/// own, by which desktops tell them apart.
 pub fn edid_for(number: usize, width: u32, height: u32, refresh: u32) -> Option<Vec<u8>> {
     if width == 0 || height == 0 || width > 16384 || height > 16384 {
         return None;
@@ -112,7 +114,8 @@ fn base(number: usize, width: u32, height: u32, refresh: u32, second: Option<(u3
     e[..8].copy_from_slice(&[0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0]);
     e[8..10].copy_from_slice(&0x30aeu16.to_be_bytes()); // "LEN"
     e[10..12].copy_from_slice(&0x40a9u16.to_le_bytes()); // product
-                                                         // The first monitor says no serial number, as when there could be only one.
+
+    // The first monitor says no serial number, as when there could be only one.
     e[12..16].copy_from_slice(&(number as u32).to_le_bytes());
     e[16..20].copy_from_slice(&[12, 33, 1, 4]); // week 12 of 2023, EDID 1.4
     e[20..25].copy_from_slice(&[0xa5, (wide_mm / 10) as u8, (high_mm / 10) as u8, 120, 0x06]);
