@@ -91,9 +91,9 @@ impl Point {
     }
 
     /// Whether an access that faulted at `address` can have been to it. The address is of the access, which may
-    /// begin before what is watched.
+    /// begin before what is watched: by up to 64 bytes, which `DC ZVA` writes.
     fn near(&self, address: u64) -> bool {
-        address < self.address.saturating_add(self.len).saturating_add(7) && self.address < address.saturating_add(16)
+        address < self.address.saturating_add(self.len).saturating_add(7) && self.address < address.saturating_add(64)
     }
 }
 
@@ -814,16 +814,18 @@ fn hit(points: &[Point], syndrome: u64, pc: u64, address: u64) -> Option<Why> {
         }
         0x34 | 0x35 => {
             // Only a point of the access's own direction (WnR, bit 6) can have fired, when there is one: `watch`
-            // and `rwatch` may both be on one address.
+            // and `rwatch` may both be on one address. An instruction that reads and writes may say either, so with
+            // none of its direction any can have.
             let access = if syndrome & (1 << 6) != 0 { Access::Write } else { Access::Read };
             let of_it = |p: &Point| p.access == access || p.access == Access::Any;
             let all = || points.iter().filter(|p| p.access != Access::Execute);
-            let fits = all().any(|p| of_it(p) && p.near(address));
+            let fits = all().any(of_it);
             let watched = || all().filter(move |p| !fits || of_it(p));
             // One the address is in goes before one it is only near: the neighbour of what was written.
             let holds = |p: &Point| (p.address..p.address + p.len).contains(&address);
             let exact = watched().find(|p| holds(p));
-            let point = exact.or_else(|| watched().find(|p| p.near(address))).or_else(|| watched().next())?;
+            let near = || watched().filter(|p| p.near(address)).min_by_key(|p| p.address.saturating_sub(address));
+            let point = exact.or_else(near).or_else(|| watched().next())?;
             // The debugger finds its watchpoint by an address within it.
             let within = holds(point);
             Some(Why::Watchpoint(point.access, if within { address } else { point.address }))
@@ -1116,6 +1118,12 @@ mod tests {
         // A load that faults near a watched write, not on it, belongs to the read watch beside it.
         let beside = [point(Access::Write, 0x2000, 4), point(Access::Read, 0x2008, 4)];
         assert_eq!(hit(&beside, read, 0, 0x2004), Some(Why::Watchpoint(Access::Read, 0x2008)));
+        // `ldp q0, q1` reads 32 bytes: the read watch at their end, not the write watch far above.
+        let pair = [point(Access::Write, 0x2000, 4), point(Access::Read, 0x9018, 4)];
+        assert_eq!(hit(&pair, read, 0, 0x9000), Some(Why::Watchpoint(Access::Read, 0x9018)));
+        // Of two the access may have reached, the nearer one.
+        let two = [point(Access::Write, 0x9030, 4), point(Access::Write, 0x9008, 4)];
+        assert_eq!(hit(&two, write, 0, 0x9000), Some(Why::Watchpoint(Access::Write, 0x9008)));
     }
 
     #[test]
