@@ -3,6 +3,7 @@
 use notvm_core::bus::Device;
 use notvm_core::state::{Reader, Writer};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,29 @@ pub struct Power {
 impl Default for Power {
     fn default() -> Power {
         Power { on_ac: true, present: true, percent: 100, charging: false }
+    }
+}
+
+/// Whether the guest is told the adapter is out, whatever the Mac says.
+static UNPLUGGED: AtomicBool = AtomicBool::new(false);
+
+/// Tell the guest the machine runs on its battery, or go back to saying what the Mac does.
+pub fn pretend_unplugged(on: bool) {
+    UNPLUGGED.store(on, Ordering::Relaxed);
+}
+
+pub fn pretending_unplugged() -> bool {
+    UNPLUGGED.load(Ordering::Relaxed)
+}
+
+impl Power {
+    /// The same with the adapter out: the battery, if there is one, discharges. A machine with no battery cannot run
+    /// without its adapter, so it stays in.
+    fn unplugged(self) -> Power {
+        match self.present {
+            true => Power { on_ac: false, charging: false, ..self },
+            false => self,
+        }
     }
 }
 
@@ -213,6 +237,7 @@ impl Device for Battery {
             let host = self.host.lock().unwrap();
             (host.power, host.cooling, host.wear)
         };
+        let power = if pretending_unplugged() { power.unplugged() } else { power };
         let full = self.last_full(wear);
         match off / 4 {
             6 => (2732.0 + cooling.celsius * 10.0) as u64,
@@ -248,6 +273,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn unplugged_it_discharges_and_one_without_a_battery_stays_plugged_in() {
+        let charging = Power { on_ac: true, present: true, percent: 80, charging: true };
+        assert_eq!([0, 1, 2].map(|i| register(charging.unplugged(), i, 100)), [0, DISCHARGING, 80]);
+        let desktop = Power { present: false, ..Power::default() };
+        assert_eq!(desktop.unplugged(), desktop);
+    }
 
     #[test]
     fn reads_pmset() {
