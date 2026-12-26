@@ -1,7 +1,6 @@
 //! A queue's counter, and the loss of a device, which wakes everyone who waits on any queue.
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
@@ -17,63 +16,38 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Shared by a queue and the feedback handlers of its commits.
+/// A queue's counter.
 pub(super) struct QueueShared {
     /// The GPU sets it to the value of each commit, in order.
     pub(super) event: Retained<ProtocolObject<dyn MTLSharedEvent>>,
-    pub(super) progress: Mutex<Progress>,
-    fed: Condvar,
-    loss: Arc<Loss>,
-}
-
-#[derive(Default)]
-pub(super) struct Progress {
-    /// The value of the last commit.
-    pub(super) given: u64,
-    /// The commits whose feedback, which may hold an error, has not come yet.
-    pub(super) pending: VecDeque<u64>,
+    /// The value of the last commit. Its lock also keeps commits and their signals in order.
+    pub(super) given: Mutex<u64>,
 }
 
 impl QueueShared {
-    /// The highest value that is done and known to be done without an error.
     pub(super) fn reached(&self) -> u64 {
-        let value = self.event.signaledValue();
-        match lock(&self.progress).pending.front() {
-            Some(&first) => value.min(first - 1),
-            None => value,
-        }
+        self.event.signaledValue()
     }
 
-    pub(super) fn fed_back(&self, value: u64) {
-        lock(&self.progress).pending.retain(|&pending| pending != value);
-        self.fed.notify_all();
-    }
-
-    /// Sleeps until `value` is reached or the device is lost. False when the time is up first.
+    /// Sleeps until the event is at least `value`, which a loss makes it too. False when the time
+    /// is up first.
+    ///
+    /// The feedback of a commit, which holds its errors, is not waited for: Metal delivers it some
+    /// 0.15 ms after the event has woken us, on every frame. So work that failed may pass as done
+    /// for that long, which Vulkan allows of a lost device; every call after it is refused.
     pub(super) fn wait(&self, value: u64, nanoseconds: u64) -> bool {
         let start = Instant::now();
         let limit = Duration::from_nanos(nanoseconds);
-        let left = || limit.saturating_sub(start.elapsed());
         loop {
-            let now = left();
-            let milliseconds = u64::try_from(now.as_nanos().div_ceil(1_000_000)).unwrap_or(LONGEST).min(LONGEST);
+            let left = limit.saturating_sub(start.elapsed());
+            let milliseconds = u64::try_from(left.as_nanos().div_ceil(1_000_000)).unwrap_or(LONGEST).min(LONGEST);
             if self.event.waitUntilSignaledValue_timeoutMS(value, milliseconds) {
-                break;
+                return true;
             }
-            if now.is_zero() {
+            if left.is_zero() {
                 return false;
             }
         }
-        // The event is set by the GPU; the feedback with its errors comes just after.
-        let mut progress = lock(&self.progress);
-        while !self.loss.is_lost() && progress.pending.front().is_some_and(|&first| first <= value) {
-            let now = left();
-            if now.is_zero() {
-                return false;
-            }
-            progress = self.fed.wait_timeout(progress, now).unwrap_or_else(PoisonError::into_inner).0;
-        }
-        true
     }
 }
 
@@ -85,17 +59,12 @@ pub(super) struct Loss {
 }
 
 impl Loss {
-    pub(super) fn queue(self: &Arc<Self>, event: Retained<ProtocolObject<dyn MTLSharedEvent>>) -> Arc<QueueShared> {
-        let shared =
-            Arc::new(QueueShared { event, progress: Mutex::default(), fed: Condvar::new(), loss: self.clone() });
+    pub(super) fn queue(&self, event: Retained<ProtocolObject<dyn MTLSharedEvent>>) -> Arc<QueueShared> {
+        let shared = Arc::new(QueueShared { event, given: Mutex::new(0) });
         let mut queues = lock(&self.queues);
         queues.retain(|queue| queue.strong_count() > 0);
         queues.push(Arc::downgrade(&shared));
         shared
-    }
-
-    pub(super) fn is_lost(&self) -> bool {
-        lock(&self.why).is_some()
     }
 
     pub(super) fn check(&self) -> Result<()> {
@@ -112,9 +81,6 @@ impl Loss {
         for queue in queues {
             // Past every value, so that sleeping on the event ends.
             queue.event.setSignaledValue(u64::MAX);
-            // Taken and let go, so that nobody is between its check and its sleep.
-            drop(lock(&queue.progress));
-            queue.fed.notify_all();
         }
     }
 }
