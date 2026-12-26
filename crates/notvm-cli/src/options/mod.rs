@@ -1,6 +1,7 @@
 //! The command line: what notvm is asked to do, and the text that says what it can be asked.
 
 mod machine;
+mod storage;
 #[cfg(test)]
 mod tests;
 mod usage;
@@ -263,13 +264,10 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
     let mut it = arguments.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().unwrap_or_else(|| refuse(&k));
-        if machine::take(&mut a, &k, &mut val) {
+        if machine::take(&mut a, &k, &mut val) || storage::take(&mut a, &k, &mut val) {
             continue;
         }
         match k.as_str() {
-            "--disk" => a.disk = Some(val()),
-            "--disposable" => a.disposable = true,
-            "--discard-state" => a.discard_state = true,
             "--no-net" => a.net = false,
             "--nic" => match val().as_str() {
                 "intel" => a.usb_nic = false,
@@ -350,10 +348,7 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
             "--serial-baud" => {
                 a.serial_baud = Some(val().parse().ok().filter(|&b| b != 0).unwrap_or_else(|| refuse(&k)));
             }
-            "--second-disk" => a.second_disk = Some(val()),
             "--gamepad" => a.gamepad = true,
-            "--password-stdin" => a.password = password::From::Stdin,
-            "--password-keychain" => a.password = password::From::Keychain(val()),
             "--shortcuts" => {
                 a.shortcuts = notvm_display::Shortcuts::parse(&val()).unwrap_or_else(|e| {
                     eprintln!("notvm: {e}");
