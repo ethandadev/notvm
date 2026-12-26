@@ -5,6 +5,7 @@
 
 use crate::mem::GuestRam;
 use crate::surface::Surface;
+use std::ffi::{c_int, c_uint, c_ulong};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -254,7 +255,7 @@ impl Framebuffer {
         self.changed();
     }
 
-    /// The current picture as a PNG file (uncompressed, which keeps this free of dependencies).
+    /// The current picture as a PNG file.
     pub fn to_png(&self) -> Vec<u8> {
         self.to_png_within(u32::MAX)
     }
@@ -311,26 +312,33 @@ fn draw_cursor(c: &Cursor, out: &mut [u32], stride: usize, (width, height): (u32
     }
 }
 
-fn crc32(data: &[u8]) -> u32 {
-    let mut table = [0u32; 256];
-    for (n, e) in table.iter_mut().enumerate() {
-        *e = (0..8).fold(n as u32, |c, _| if c & 1 == 1 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 });
-    }
-    !data.iter().fold(!0u32, |c, b| table[((c ^ *b as u32) & 0xff) as usize] ^ (c >> 8))
+// The system's zlib.
+#[link(name = "z")]
+extern "C" {
+    fn compress2(out: *mut u8, out_len: *mut c_ulong, data: *const u8, len: c_ulong, level: c_int) -> c_int;
+    fn compressBound(len: c_ulong) -> c_ulong;
+    fn crc32(crc: c_ulong, data: *const u8, len: c_uint) -> c_ulong;
 }
 
-fn adler32(data: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
-    // 5552 is the longest run that cannot overflow before reducing.
-    for chunk in data.chunks(5552) {
-        for byte in chunk {
-            a += *byte as u32;
-            b += a;
-        }
-        a %= 65521;
-        b %= 65521;
-    }
-    b << 16 | a
+/// `data` as a zlib stream. Level 0 only stores it.
+fn zlib(data: &[u8], level: c_int) -> Vec<u8> {
+    // SAFETY: reads only the number given.
+    let mut len = unsafe { compressBound(data.len() as c_ulong) };
+    let mut out = vec![0; len as usize];
+    // SAFETY: `len` says how much room there is, and `data` is as long as told.
+    let done = unsafe { compress2(out.as_mut_ptr(), &mut len, data.as_ptr(), data.len() as c_ulong, level) };
+    // It can only fail for want of memory, which ends a Rust program elsewhere too.
+    assert_eq!(done, 0, "zlib");
+    out.truncate(len as usize);
+    out
+}
+
+/// The level for filtered rows of `line` bytes: the fastest, unless a sixteenth of them (8 rows in every 128) shows
+/// that they hardly compress, as a photograph does. Compressing those takes several times as long as storing them,
+/// for half the size at best.
+fn level_for(raw: &[u8], line: usize) -> c_int {
+    let sample: Vec<u8> = raw.chunks(line * 8).step_by(16).flatten().copied().collect();
+    c_int::from(zlib(&sample, 1).len() * 6 < sample.len())
 }
 
 fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
@@ -338,34 +346,37 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     let start = out.len();
     out.extend_from_slice(kind);
     out.extend_from_slice(data);
-    let crc = crc32(&out[start..]);
+    let typed = &out[start..];
+    // SAFETY: the slice is as long as told; no screen is large enough to overflow the length.
+    let crc = unsafe { crc32(0, typed.as_ptr(), typed.len() as c_uint) } as u32;
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
 fn png(width: u32, height: u32, pixels: &[u32]) -> Vec<u8> {
-    let mut raw = Vec::with_capacity(height as usize * (1 + 3 * width as usize));
-    for row in pixels.chunks(width as usize) {
-        raw.push(0); // no filter
-        for p in row {
-            raw.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+    let line = 1 + 3 * width as usize;
+    let mut raw = vec![0; line * height as usize];
+    for (row, out) in pixels.chunks_exact(width as usize).zip(raw.chunks_exact_mut(line)) {
+        for (p, out) in row.iter().zip(out[1..].chunks_exact_mut(3)) {
+            out.copy_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
         }
     }
-    // A zlib stream of "stored" deflate blocks.
-    let mut z = vec![0x78, 0x01];
-    let blocks = raw.chunks(0xffff).count();
-    for (i, block) in raw.chunks(0xffff).enumerate() {
-        z.push((i + 1 == blocks) as u8);
-        z.extend_from_slice(&(block.len() as u16).to_le_bytes());
-        z.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
-        z.extend_from_slice(block);
+    // Each row as its difference from the one above (PNG's Up filter), which is mostly nothing on a desktop. From
+    // the bottom, so that the row above is still as it was.
+    for at in (0..height as usize).rev() {
+        let (above, rest) = raw.split_at_mut(at * line);
+        rest[0] = 2;
+        if let Some(above) = above.rchunks_exact(line).next() {
+            for (byte, up) in rest[1..line].iter_mut().zip(&above[1..]) {
+                *byte = byte.wrapping_sub(*up);
+            }
+        }
     }
-    z.extend_from_slice(&adler32(&raw).to_be_bytes());
 
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut ihdr = [width.to_be_bytes(), height.to_be_bytes()].concat();
     ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit RGB
     chunk(&mut out, b"IHDR", &ihdr);
-    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IDAT", &zlib(&raw, level_for(&raw, line)));
     chunk(&mut out, b"IEND", &[]);
     out
 }
@@ -459,20 +470,108 @@ mod tests {
         }
     }
 
+    /// The pixels of a PNG as macOS reads it: `sips` makes a bitmap of it, whose rows run from the bottom up.
+    fn decoded(png: &[u8], name: &str) -> (u32, u32, Vec<u32>) {
+        let at = std::env::temp_dir().join(format!("notvm-fb-{}-{name}", std::process::id()));
+        let (from, to) = (at.with_extension("png"), at.with_extension("bmp"));
+        std::fs::write(&from, png).unwrap();
+        let mut sips = std::process::Command::new("/usr/bin/sips");
+        sips.args(["-s", "format", "bmp"]).arg(&from).arg("--out").arg(&to);
+        assert!(sips.output().unwrap().status.success());
+        let bmp = std::fs::read(&to).unwrap();
+        std::fs::remove_file(from).unwrap();
+        std::fs::remove_file(to).unwrap();
+        let word = |at: usize| i32::from_le_bytes([bmp[at], bmp[at + 1], bmp[at + 2], bmp[at + 3]]);
+        let (start, width, height) = (word(10) as usize, word(18) as usize, word(22));
+        let (deep, rows) = (usize::from(bmp[28] / 8), height.unsigned_abs() as usize);
+        let line = (width * deep).next_multiple_of(4);
+        let mut pixels = Vec::new();
+        for y in 0..rows {
+            let row = start + line * if height > 0 { rows - 1 - y } else { y };
+            for p in bmp[row..row + width * deep].chunks(deep) {
+                pixels.push(u32::from_le_bytes([p[0], p[1], p[2], 0]));
+            }
+        }
+        (width as u32, rows as u32, pixels)
+    }
+
+    /// A sequence that looks like noise to zlib.
+    fn noise(count: usize) -> Vec<u32> {
+        let mut seed = 0x9e37_79b9u32;
+        (0..count)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed & 0xff_ffff
+            })
+            .collect()
+    }
+
     #[test]
-    fn checksums_match_known_values() {
-        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
-        assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
+    fn a_png_decodes_to_the_same_pixels() {
+        for (width, height) in [(1, 1), (3, 5), (961, 601)] {
+            let flat: Vec<u32> = (0..width * height).map(|i| 0x20_40_60 + (i / 97) % 7 * 0x01_02_03).collect();
+            for (kind, pixels) in [("flat", flat), ("noise", noise((width * height) as usize))] {
+                let file = png(width, height, &pixels);
+                assert!(decoded(&file, &format!("{width}x{height}-{kind}")) == (width, height, pixels));
+            }
+        }
+    }
+
+    #[test]
+    fn a_desktop_is_compressed_and_noise_is_stored() {
+        assert!(png(960, 600, &vec![0x20_40_60; 960 * 600]).len() < 20_000);
+        let stored = png(960, 600, &noise(960 * 600)).len();
+        assert!((1_728_000..1_730_000).contains(&stored), "{stored}");
     }
 
     #[test]
     fn png_holds_the_guest_pixels() {
         let fb = Framebuffer::new(2, 1);
         fb.mem.write(FB_BASE, &[0x33, 0x22, 0x11, 0x00, 0xff, 0x00, 0x00, 0x00]); // x8r8g8b8, little endian
-        let p = fb.to_png();
-        assert_eq!(&p[1..4], b"PNG");
-        let raw = [0u8, 0x11, 0x22, 0x33, 0x00, 0x00, 0xff];
-        assert!(p.windows(raw.len()).any(|w| w == raw));
+        assert_eq!(decoded(&fb.to_png(), "guest"), (2, 1, vec![0x11_22_33, 0x00_00ff]));
+    }
+
+    /// The time and size of a picture:
+    /// `cargo test --release -p notvm-core png_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn png_cost() {
+        for (width, height) in [(960u32, 600u32), (1920, 1200), (3840, 2160)] {
+            let (w, h) = (width as usize, height as usize);
+            let noise = noise(w * h);
+            let mut desktop = vec![0; w * h];
+            let mut text = vec![0x10_1010; w * h];
+            let mut photo = vec![0; w * h];
+            for (at, &n) in noise.iter().enumerate() {
+                let (x, y) = (at % w, at / w);
+                desktop[at] = if (w / 8..w / 2).contains(&x) && (h / 8..h / 2).contains(&y) {
+                    0xf0_f0f0
+                } else {
+                    ((40 + y * 80 / h) << 16 | (60 + x * 60 / w) << 8 | 160) as u32
+                };
+                // Characters of 8 by 16, most cells filled.
+                let cell = noise[(y / 16) * w + x / 8];
+                if cell % 3 != 0 && (2..13).contains(&(y % 16)) && (1..7).contains(&(x % 8)) && n & 1 == 1 {
+                    text[at] = 0xc0_c0c0;
+                }
+                let grain = |shift: u32| (n >> shift & 0xff) % 24;
+                photo[at] = ((x * 200 / w) as u32 + grain(0)) << 16
+                    | ((y * 200 / h) as u32 + grain(8)) << 8
+                    | (((x + y) * 100 / (w + h)) as u32 + grain(16));
+            }
+            for (kind, pixels) in [("desktop", desktop), ("text", text), ("photo", photo)] {
+                let mut best = f64::MAX;
+                let mut size = 0;
+                for _ in 0..9 {
+                    let start = std::time::Instant::now();
+                    size = std::hint::black_box(png(width, height, &pixels)).len();
+                    best = best.min(start.elapsed().as_secs_f64() * 1e3);
+                }
+                println!("{width}x{height} {kind}: {best:.1} ms, {size} bytes");
+            }
+        }
     }
 
     #[test]
