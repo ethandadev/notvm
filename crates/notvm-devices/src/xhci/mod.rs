@@ -881,7 +881,13 @@ impl Inner {
             if (d[3] >> 10) & 63 == TRB_NORMAL {
                 let mut message = [0u8; 8];
                 let n = len.min(message.len());
-                self.mread(d[0] as u64 | (d[1] as u64) << 32, &mut message[..n]);
+                // As on the control endpoint: a message this short may be in the TRB itself.
+                if d[3] & (1 << 6) != 0 {
+                    message[..4].copy_from_slice(&d[0].to_le_bytes());
+                    message[4..].copy_from_slice(&d[1].to_le_bytes());
+                } else {
+                    self.mread(d[0] as u64 | (d[1] as u64) << 32, &mut message[..n]);
+                }
                 if let Some((large, small)) = crate::gamepad::xinput_rumble(&message[..n]) {
                     crate::gamepad::rumble(large, small);
                 }
@@ -1769,6 +1775,11 @@ mod tests {
         x.bar_write(0, DB + 4, 4, 2);
         assert_eq!(crate::gamepad::rumbling(), 0xc040);
         assert_eq!(x.inner.lock().unwrap().slots[1].eps[2].deq, ring + 16, "the buffer was taken");
+        // The same message with its bytes in the TRB instead of an address.
+        let message = u32::from_le_bytes([0, 8, 0, 0x99]);
+        put(&ram, ring + 16, &[message, 0x33, 8, 1 << 10 | 1 << 6 | 1 << 5 | 1]);
+        x.bar_write(0, DB + 4, 4, 2);
+        assert_eq!(crate::gamepad::rumbling(), 0x9933);
     }
 
     #[test]
