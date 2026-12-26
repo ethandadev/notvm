@@ -1,6 +1,7 @@
 //! Snapshots: copies of the disk image, kept beside it, that can be gone back to. On APFS a copy takes no time and no
-//! space until one side changes. With the disk go the UEFI variables and the TPM's state, which are all else that
-//! outlives a machine that is off: an encrypted disk does not unlock with another TPM's.
+//! space until one side changes. With the disk go the UEFI variables, the TPM's state, the identity and the fingerprint
+//! reader's templates, which are what else outlives a machine that is off: an encrypted disk does not unlock with
+//! another TPM's, and a system that enrolled a finger expects the reader to still hold it.
 //!
 //! Snapshots form a tree: each remembers the one the disk had come from when it was taken, and `.current` in the
 //! snapshot directory names the one the disk comes from now.
@@ -16,7 +17,7 @@ mod room;
 /// written over: the next is `before-restore-2`, and so on.
 const BEFORE_RESTORE: &str = "before-restore";
 /// What is kept beside a disk as `<disk>.<kind>`.
-const STATE: [&str; 3] = ["nvram", "tpm", "identity"];
+const STATE: [&str; 4] = ["nvram", "tpm", "identity", "fingerprint"];
 /// Where in the snapshot directory their copies are. Hidden, so that it is not listed as a snapshot.
 const STATE_DIRECTORY: &str = ".state";
 /// The file in the snapshot directory that names the snapshot the disk comes from.
@@ -65,7 +66,7 @@ fn path_of(disk: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(directory(disk).join(name))
 }
 
-/// The longest name a new snapshot may have. The files kept of it have longer ones, up to `.<name>.identity.part`,
+/// The longest name a new snapshot may have. The files kept of it have longer ones, up to `.<name>.fingerprint.part`,
 /// and a file's name ends at 255 bytes.
 const NAME_MAX: usize = 234;
 
@@ -652,6 +653,7 @@ mod tests {
         fs::write(beside(&disk, "tpm"), "keys").unwrap();
         fs::write(beside(&disk, "nvram"), "variables").unwrap();
         fs::write(beside(&disk, "identity"), "0000000000000001\ndefault\nhardware 2\n").unwrap();
+        fs::write(beside(&disk, "fingerprint"), "templates").unwrap();
         crate::suspend::write(&disk, &shape(), &processors(), &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
         // A copy made later than the disk was written: the time goes with it, or the state would not be accepted.
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -670,6 +672,10 @@ mod tests {
         let kept = crate::stealth::parse(&fs::read_to_string(beside(&fresh, "identity")).unwrap()).unwrap();
         assert_eq!((kept.marked, kept.hardware), (true, notvm_core::hardware::V1_0));
         assert_eq!(fs::read(beside(&fresh, "tpm")).unwrap(), b"keys");
+        assert_eq!(fs::read(beside(&fresh, "fingerprint")).unwrap(), b"templates");
+        let copy = dir.join("copy.img");
+        duplicate(&disk, &copy).unwrap();
+        assert_eq!(fs::read(beside(&copy, "fingerprint")).unwrap(), b"templates");
         // Nothing is written over, and what is there of another machine stays.
         assert!(fork(&disk, &twin, false).is_err());
         let left = dir.join("left.img");

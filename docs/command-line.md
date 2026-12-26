@@ -979,8 +979,9 @@ drift apart.
 ./target/release/notvm snapshot artifacts/arch-uefi.img delete before-update
 ```
 
-The UEFI variables (`<disk>.nvram`), the TPM state (`<disk>.tpm`) and a hidden machine's identity are saved and
-restored with the disk, so an encrypted Windows disk still unlocks. Not included: a `--second-disk`, and variables
+The UEFI variables (`<disk>.nvram`), the TPM state (`<disk>.tpm`), the fingerprint reader's templates
+(`<disk>.fingerprint`) and a hidden machine's identity are saved and restored with the disk, so an encrypted Windows
+disk still unlocks. Not included: a `--second-disk`, and variables
 kept somewhere else with `--nvram`. A snapshot is of a machine that is shut down; to put a running one away, suspend it.
 `save` also takes the disk of a suspended machine, without its memory: going back to that snapshot is as after a power
 cut.
