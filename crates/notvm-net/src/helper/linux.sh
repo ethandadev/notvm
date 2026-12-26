@@ -202,8 +202,9 @@ set_on_the_second() {
         sleep 0.05
         read -r tick <"$chip" || return 0
         if [ "$tick" != "$1" ]; then
-            date -s "@$tick" >/dev/null
-            now=$tick now_chip=$tick
+            now=$(date +%s) now_chip=$tick
+            # Only ever forward: a clock that has reached this second by itself is left as it is.
+            if [ "$now" -lt "$tick" ]; then date -s "@$tick" >/dev/null && now=$tick; fi
             return 0
         fi
         tries=$((tries + 1))

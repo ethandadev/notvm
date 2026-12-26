@@ -255,8 +255,14 @@ fn lpadmin_is_found_outside_the_users_path() {
 fn the_clock_is_set_again_at_the_chips_next_second() {
     let set = watch_the_clock("tick", "", &[(1000, 50, 1000), (1003, 50, 1000), (1003, 50, 1003)]);
     assert_eq!(set, ["@1003"], "a chip that does not move is set by once");
-    let set = watch_the_clock_ticking("ticks", "", &[(1000, 50, 1000), (1003, 50, 1000)], Some(1004));
+    let looks = [(1000, 50, 1000), (1003, 50, 1000)];
+    let set = watch_the_clock_ticking("ticks", "", &looks, Some((1004, 1000)));
     assert_eq!(set, ["@1003", "@1004"]);
+    // A clock that has got to the chip's next second, or past it, by itself is not taken back to it.
+    for wall in [1004, 1005] {
+        let set = watch_the_clock_ticking("reached", "", &looks, Some((1004, wall)));
+        assert_eq!(set, ["@1003"], "{wall}");
+    }
 }
 
 /// Run the clock watcher against a made-up clock chip, uptime and `date`, through the `looks` it gets: each is the
@@ -265,8 +271,9 @@ fn watch_the_clock(name: &str, adjtime: &str, looks: &[(i64, i64, i64)]) -> Vec<
     watch_the_clock_ticking(name, adjtime, looks, None)
 }
 
-/// As [`watch_the_clock`], with a chip that moves on to `tick` while the watcher waits for its next second.
-fn watch_the_clock_ticking(name: &str, adjtime: &str, looks: &[(i64, i64, i64)], tick: Option<i64>) -> Vec<String> {
+/// As [`watch_the_clock`], with a chip that moves on while the watcher waits for its next second: `tick` is what the
+/// chip and `date` say then.
+fn watch_the_clock_ticking(name: &str, adjtime: &str, looks: &[(i64, i64, i64)], tick: Option<(i64, i64)>) -> Vec<String> {
     let (dir, path) = scratch(name, LINUX, "helper.sh");
     fs::write(dir.join("adjtime"), adjtime).unwrap();
     let bin = dir.join("bin");
@@ -280,7 +287,7 @@ fn watch_the_clock_ticking(name: &str, adjtime: &str, looks: &[(i64, i64, i64)],
         .unwrap();
     }
     // Each `sleep` puts up the next look, and after the last stops the watcher.
-    let tick = tick.map_or(String::new(), |t| format!("echo {t} >{d}/chip; "));
+    let tick = tick.map_or(String::new(), |(chip, wall)| format!("echo {chip} >{d}/chip; echo {wall} >{d}/wall; "));
     let sleep = format!(
         "#!/bin/sh\n[ \"$1\" = 0.05 ] && {{ {tick}exit 0; }}\nn=$(cat {d}/n); n=$((n+1)); echo $n >{d}/n\n[ -f {d}/look$n ] && . {d}/look$n || kill $PPID\n"
     );
