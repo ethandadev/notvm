@@ -384,6 +384,16 @@ fn open_with(key: Option<&Sealer>, disk: &Path, shape: &Shape) -> Result<Option<
     Ok(Some(Saved { processors, devices, rest }))
 }
 
+/// Return the memory that saving or restoring took. macOS's allocator keeps large blocks that were freed, for the next
+/// ones: after a desktop with 3D was resumed that was a gigabyte, for as long as the machine ran.
+pub fn give_memory_back() {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut libc::c_void, goal: usize) -> usize;
+    }
+    // SAFETY: may be called at any time; no zone means all of them, and 0 all that is free.
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+}
+
 impl Saved {
     /// Give the devices and the memory theirs. The memory must be untouched.
     pub fn restore(mut self, bus: &Bus, memories: &mut [&mut [u8]]) -> Result<Processors, String> {
