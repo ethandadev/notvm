@@ -14,10 +14,11 @@ use std::time::Duration;
 #[link(name = "GameController", kind = "framework")]
 extern "C" {}
 
-/// An XInput pad's device descriptor, as an Xbox 360 wired controller (045e:028e) gives it. Windows' own XInput
-/// driver and Linux's `xpad` know the pad by these numbers and by its interface's class.
+/// An XInput pad's device descriptor, as an Xbox 360 wired controller (045e:028e) gives it, but for the size of the
+/// control endpoint: 64 bytes, not 8, because our port is high speed and the real pad is full speed. Windows' own
+/// XInput driver and Linux's `xpad` know the pad by these numbers and by its interface's class.
 pub const XINPUT_DEVICE_DESC: [u8; 18] =
-    [18, 1, 0x00, 0x02, 0xff, 0xff, 0xff, 8, 0x5e, 0x04, 0x8e, 0x02, 0x14, 0x01, 1, 2, 3, 1];
+    [18, 1, 0x00, 0x02, 0xff, 0xff, 0xff, 64, 0x5e, 0x04, 0x8e, 0x02, 0x14, 0x01, 1, 2, 3, 1];
 
 /// Its configuration: the controller's first interface alone (vendor class, subclass 0x5d, protocol 1), with the
 /// vendor's descriptor and an interrupt endpoint each way. The real pad's headset and security interfaces are left out.
@@ -383,6 +384,7 @@ mod tests {
         assert_eq!(usize::from(d[0]), d.len());
         assert_eq!((u16::from_le_bytes([d[8], d[9]]), u16::from_le_bytes([d[10], d[11]])), (0x045e, 0x028e));
         assert_eq!(d[4..7], [0xff, 0xff, 0xff]);
+        assert_eq!(d[7], 64, "what USB 2.0 asks of a high-speed device");
         let c = XINPUT_CONFIG_DESC;
         assert_eq!(usize::from(u16::from_le_bytes([c[2], c[3]])), c.len());
         // Every descriptor's length leads to the next, and ends where the whole does.
