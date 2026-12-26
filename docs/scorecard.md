@@ -8,10 +8,10 @@ not tuned to pass, and nothing in notvm was changed to make a number better.
 ## Results
 
 **Version: notvm 0.8.0.** Everything in the table below, and the files in [scorecard/](scorecard/), is from 0.8.0, run on
-17 December 2026 with the 30 checks `scripts/scorecard.sh` had then. It has not been rerun for 0.9.0 or 1.0.0. The script
-has since gained eleven checks, and the hardware has changed (battery, SMBIOS, NVMe, PCI Express); a later run on the
-lab machine with 2 virtual CPUs and the later script, is described in the
-[audit of 2026-12-20](stealth.md#audit-of-2026-12-20), and it is not in this table.
+17 December 2026 with the 30 checks `scripts/scorecard.sh` had then. The script has since
+gained eleven checks, and the hardware of a new machine has changed (battery, SMBIOS, NVMe, PCI Express). With both, a
+new 1.0.0 machine had 25 PASS, 9 FAIL and 7 INFO on 26 December, and a machine made before 1.0.0 had 20, 14 and 7. That
+run is in the [audit](stealth.md#audit-of-2026-12-20), not in this table. The Arm laptop profiles have not been rerun.
 
 Run on 2026-12-17 with notvm `0.8.0 (7d2a3019d1db)` (what `notvm --version` printed), on an Apple M3 Max with macOS 26.6.2, in the Debian 13 lab
 guest ([lab-vm.md](lab-vm.md); kernel 6.12.122, arm64) with 4 vCPUs and 4 GiB, a fresh `cp -c` clone of the same disk
