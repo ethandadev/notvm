@@ -6,6 +6,26 @@ import Foundation
 /// profile says nothing. A machine made with a size recorded is told that size, so the guest sees what was picked, and
 /// more once the file is made bigger. One without (made before 1.0.0, or with a disk that was added as it is) is told
 /// nothing, for good: a disk that shrinks under a system destroys what is on it.
+extension Library {
+    /// `machine` without its recorded size, and the list likewise, where an earlier version of notvm, which shows every
+    /// disk as 500 GB at least, may have run it since: that record would now take some of the drive away. It may have
+    /// where the file is longer than was ever made here, and where the saved state is of a run told no size.
+    func forgettingOutgrownSize(_ machine: Machine) -> Machine {
+        guard let made = machine.diskBytes else { return machine }
+        var found = stat()
+        let outgrown = stat(machine.disk, &found) == 0 && UInt64(found.st_size) > max(made, machine.diskGrown ?? 0)
+        let savedWithout = isSuspended(machine) && launchRecord(of: machine.id).map { $0.diskBytes == nil } == true
+        guard outgrown || savedWithout else { return machine }
+        if var listed = machines.first(where: { $0.id == machine.id }) {
+            listed.diskBytes = nil
+            update(listed)
+        }
+        var without = machine
+        without.diskBytes = nil
+        return without
+    }
+}
+
 extension Machine {
     /// The drive of notvm's own name that holds about so much, if Samsung made one: within a tenth, which is what
     /// `scripts/scorecard.sh` looks for. For any other size the drive keeps its usual name.

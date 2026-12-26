@@ -168,6 +168,8 @@ struct Machine: Identifiable, Codable, Equatable {
     /// 1.0.0 and for a disk added as it is, leaves the guest the engine's 500 GB or the file's size, whichever is more.
     /// Never set for a machine that may have run without it (see `DiskSize.swift`).
     var diskBytes: UInt64?
+    /// How long a raw disk was last made here: a file longer than this and `diskBytes` was written by another.
+    var diskGrown: UInt64?
 
     enum Network: String, Codable, CaseIterable, Identifiable {
         case intel = "Intel Ethernet"
@@ -342,6 +344,7 @@ struct Machine: Identifiable, Codable, Equatable {
         if system == .custom { clean.custom = custom }
         // The system on the disk was made for this size. No more than 16 TiB: an archive is not to be believed further.
         clean.diskBytes = diskBytes.flatMap { (1...(1 << 44)).contains($0) ? $0 : nil }
+        clean.diskGrown = diskGrown.flatMap { (1...(1 << 44)).contains($0) ? $0 : nil }
         return clean
     }
 

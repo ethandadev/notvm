@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import Notvm
@@ -187,4 +187,72 @@ private func length(_ path: String) throws -> UInt64 {
     #expect(Library.keepingLaunchedHardware(started, now: now).diskBytes == nil)
     #expect(!Library.hardwareDiffers(started, now: now))
     #expect(Library.keepingLaunchedHardware(now, now: started).diskBytes == 64 << 30)
+}
+
+/// A library with a stand-in engine, which can start a machine.
+@MainActor private func startable(_ keep: Keep) throws -> Library {
+    for path in ["target/release/notvm", "artifacts/notvm-efi.fd"] {
+        let file = keep.folder.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+    }
+    setenv("NOTVM_LIBRARY", keep.library.folder.path, 1)
+    setenv("NOTVM_ROOT", keep.folder.path, 1)
+    let library = Library()
+    unsetenv("NOTVM_ROOT")
+    return library
+}
+
+/// What the engine is told of the disk's size when the machine is started.
+@MainActor private func toldAtStart(_ library: Library, _ machine: Machine) throws -> String {
+    #expect(library.start(machine))
+    let profile = library.folder.appendingPathComponent("\(machine.id.uuidString).profile")
+    return (try? String(contentsOf: profile, encoding: .utf8)) ?? ""
+}
+
+private func lengthen(_ path: String, to length: UInt64) throws {
+    let file = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+    try file.truncate(atOffset: length)
+    try file.close()
+}
+
+/// 0.9.0 drops nothing when it starts a machine, but shows it 500 GB: the record must not take that away again.
+@MainActor @Test func aDiskWrittenPastItsSizeByAnEarlierVersionIsNotShrunk() throws {
+    let keep = try Keep("size-outgrown")
+    let machine = try made(keep, 64)
+    try lengthen(machine.disk, to: 70 << 30)
+    let library = try startable(keep)
+    #expect(!(try toldAtStart(library, machine)).contains("disk_bytes"))
+    #expect(library.machines.first?.diskBytes == nil)
+}
+
+@MainActor @Test func aCommandLineCopiedForSuchADiskDoesNotShrinkItEither() throws {
+    let keep = try Keep("size-outgrown-copy")
+    let machine = try made(keep, 64)
+    try lengthen(machine.disk, to: 70 << 30)
+    keep.library.copyCommandLine(machine, to: NSPasteboard(name: .init("notvm-\(UUID().uuidString)")))
+    #expect(keep.listed(machine)?.diskBytes == nil)
+}
+
+@MainActor @Test func aDiskMadeBiggerHereKeepsItsRecordUntilItOutgrowsThatToo() throws {
+    let keep = try Keep("size-grown-here")
+    let machine = try made(keep, 64)
+    keep.library.grow(machine, toGigabytes: 128)
+    let grown = try #require(keep.listed(machine))
+    let library = try startable(keep)
+    #expect(try toldAtStart(library, grown).contains("disk_bytes = 68719476736\n"))
+}
+
+/// Suspended by 0.9.0, which saw 500 GB, before the file ever passed the size picked.
+@MainActor @Test func aStateSavedWithoutTheSizeIsResumedWithoutIt() throws {
+    let keep = try Keep("size-suspended")
+    let machine = try made(keep, 64)
+    var record = machine
+    record.diskBytes = nil
+    try JSONEncoder().encode(record).write(
+        to: keep.library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json"))
+    try keep.file("\(machine.id.uuidString).img.suspend", "state", in: keep.disks)
+    let library = try startable(keep)
+    #expect(!(try toldAtStart(library, machine)).contains("disk_bytes"))
 }

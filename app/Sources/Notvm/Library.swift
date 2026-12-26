@@ -1623,7 +1623,7 @@ final class Library {
         kept.immersion = now.immersion
         kept.disk = now.disk
         // The list's, always: a record can be from before an earlier version dropped it and ran the machine without.
-        kept.diskBytes = now.diskBytes
+        (kept.diskBytes, kept.diskGrown) = (now.diskBytes, now.diskGrown)
         kept.macSuspend = now.macSuspend
         kept.lastStarted = now.lastStarted
         kept.pinned = now.pinned
@@ -1827,6 +1827,7 @@ final class Library {
 
     /// Put the command on the clipboard, with what it needs to work when pasted into a terminal.
     func copyCommandLine(_ machine: Machine, to pasteboard: NSPasteboard = .general) {
+        let machine = forgettingOutgrownSize(machine)
         do {
             try writeIdentity(of: machine)
         } catch {
@@ -1904,6 +1905,7 @@ final class Library {
                   : String(localized: "Part of notvm is missing. Download notvm again."))
             return false
         }
+        let machine = forgettingOutgrownSize(machine)
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
         guard let output = openLog(of: machine.id) else {
             alert(cannot, cannotLog(machine.id))
@@ -2226,6 +2228,10 @@ final class Library {
                 return
             }
             try file.truncate(atOffset: UInt64(size) << 30)
+            if var grown = machines.first(where: { $0.id == machine.id }), grown.diskBytes != nil {
+                grown.diskGrown = UInt64(size) << 30
+                update(grown)
+            }
             // The page measures the disk again.
             stateRevision += 1
         } catch {
