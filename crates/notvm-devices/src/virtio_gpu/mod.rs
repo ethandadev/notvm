@@ -13,6 +13,7 @@ use notvm_core::mem::GuestRam;
 use notvm_core::state::{Reader, Writer};
 use notvm_core::surface::Surface;
 use notvm_hv::Gic;
+use renderer::Renderer;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -26,6 +27,7 @@ mod accel_state;
 mod blob;
 pub mod edid;
 mod journal;
+mod renderer;
 mod state;
 
 // BAR0 layout.
@@ -246,7 +248,7 @@ fn read_backing(ram: &GuestRam, backing: &[(u64, u32)], mut offset: u64, mut out
 
 impl Engine {
     /// Run every request the guest has put on queue `q`. True if the guest has to be interrupted.
-    fn run_queue(&mut self, q: usize, mut gl: Option<&mut Virgl>) -> bool {
+    fn run_queue(&mut self, q: usize, mut gl: Option<&mut dyn Renderer>) -> bool {
         let mut any = false;
         // A ring holds `size` requests: the guest cannot have more waiting than that, and one that does is
         // answered at the next doorbell, not by a pass that never ends.
@@ -270,9 +272,9 @@ impl Engine {
             std::sync::atomic::fence(Ordering::Acquire);
             let head = self.u16_at(queue.avail + 4 + (queue.next_avail % queue.size) as u64 * 2);
             let (request, response) = self.chain(&queue, head);
-            let reply = match gl.as_deref_mut() {
+            let reply = match gl {
                 _ if le32(&request, 0) == CMD_GET_EDID => self.edid(&request),
-                Some(gl) => self.execute_3d(gl, &request),
+                Some(ref mut gl) => self.execute_3d(&mut **gl, &request),
                 None => self.execute(&request),
             };
             self.queues[q].next_avail = queue.next_avail.wrapping_add(1);
@@ -308,7 +310,7 @@ impl Engine {
     }
 
     /// Do what the GPU has become ready for. True if the guest has to be interrupted.
-    fn settle(&mut self, gl: &mut Virgl) -> bool {
+    fn settle(&mut self, gl: &mut dyn Renderer) -> bool {
         let mut any = false;
         while self.held.front().is_some_and(|&(mark, _)| gl.reached(mark)) {
             match self.held.pop_front() {
@@ -773,7 +775,7 @@ impl VirtioGpu {
                     Ok(Work::Queue(q)) => {
                         // Before looking, so that what the guest adds from here on rings again.
                         answered[q].swap(false, Ordering::AcqRel);
-                        worker.lock().unwrap().run_queue(q, gl.as_mut())
+                        worker.lock().unwrap().run_queue(q, gl.as_mut().map(|gl| gl as &mut dyn Renderer))
                     }
                     Ok(Work::Quiesce(done)) => {
                         let raise = gl.as_mut().is_some_and(|gl| {

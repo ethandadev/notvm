@@ -2,8 +2,9 @@
 //! streams are replayed there. The 2D commands (console, cursor) go through the same resources.
 use super::blob::{CMD_CREATE_BLOB, CMD_MAP_BLOB, CMD_SET_SCANOUT_BLOB, CMD_UNMAP_BLOB, RESP_MAP_INFO};
 use super::journal::{self, Context};
+use super::renderer::Renderer;
 use super::*;
-use crate::virgl::{Box3, ResourceArgs, Transfer, Virgl, CAPSET_VENUS};
+use crate::virgl::{Box3, ResourceArgs, Transfer, CAPSET_VENUS};
 use notvm_core::surface::Surface;
 
 const CMD_CAPSET_INFO: u32 = 0x108;
@@ -112,7 +113,7 @@ fn box2d(r: Rect) -> Box3 {
 }
 
 impl Engine {
-    pub(super) fn execute_3d(&mut self, gl: &mut Virgl, req: &[u8]) -> Vec<u8> {
+    pub(super) fn execute_3d(&mut self, gl: &mut dyn Renderer, req: &[u8]) -> Vec<u8> {
         let (kind, context) = (le32(req, 0), le32(req, 16));
         let result: Result<(u32, Vec<u8>), u32> = match kind {
             CMD_GET_DISPLAY_INFO => Ok((RESP_DISPLAY_INFO, self.display_info())),
@@ -145,20 +146,20 @@ impl Engine {
         response(req, status, &body)
     }
 
-    fn capset_info(&self, gl: &mut Virgl, index: u32) -> Result<Vec<u8>, u32> {
+    fn capset_info(&self, gl: &mut dyn Renderer, index: u32) -> Result<Vec<u8>, u32> {
         let id = *capsets(gl.has_vulkan()).get(index as usize).ok_or(ERR_PARAMETER)?;
         let (version, data) = gl.caps(id);
         Ok([id, version, data.len() as u32, 0].iter().flat_map(|w| w.to_le_bytes()).collect())
     }
 
-    fn capset(&self, gl: &mut Virgl, id: u32) -> Result<Vec<u8>, u32> {
+    fn capset(&self, gl: &mut dyn Renderer, id: u32) -> Result<Vec<u8>, u32> {
         if !capsets(gl.has_vulkan()).contains(&id) {
             return Err(ERR_PARAMETER);
         }
         Ok(gl.caps(id).1)
     }
 
-    fn command_3d(&mut self, gl: &mut Virgl, req: &[u8], context: u32) -> Result<(), u32> {
+    fn command_3d(&mut self, gl: &mut dyn Renderer, req: &[u8], context: u32) -> Result<(), u32> {
         let ok = |done: bool, error: u32| if done { Ok(()) } else { Err(error) };
         let id = le32(req, 24);
         match le32(req, 0) {
@@ -390,7 +391,7 @@ impl Engine {
         self.screen.blank_scanout();
     }
 
-    fn host_create(&mut self, gl: &mut Virgl, args: ResourceArgs) -> Result<(), u32> {
+    fn host_create(&mut self, gl: &mut dyn Renderer, args: ResourceArgs) -> Result<(), u32> {
         if args.handle == 0 || self.hosted.contains_key(&args.handle) || self.blobs.contains_key(&args.handle) {
             return Err(ERR_RESOURCE);
         }
@@ -405,7 +406,7 @@ impl Engine {
 
     /// Show the scanout resource as a whole frame, which stays on the GPU all the way to the window. False if the
     /// shown part is not the size of the window's picture, which that path does not do.
-    pub(super) fn hand_over(&mut self, gl: &mut Virgl) -> Result<bool, u32> {
+    pub(super) fn hand_over(&mut self, gl: &mut dyn Renderer) -> Result<bool, u32> {
         let Some((id, view)) = self.scanout else { return Ok(false) };
         // A blob on the screen has no texture; its flushes copy it.
         if self.blobs.contains_key(&id) || (view.w, view.h) != self.screen.picture_size() {
@@ -435,7 +436,7 @@ impl Engine {
     }
 
     /// The cursor is part of the frame, so moving it takes a new one.
-    fn redraw(&mut self, gl: &mut Virgl) -> Result<(), u32> {
+    fn redraw(&mut self, gl: &mut dyn Renderer) -> Result<(), u32> {
         let showing_frames =
             self.screen.surface().is_some() || self.held.iter().any(|(_, held)| matches!(held, Held::Frame(_)));
         if showing_frames {
@@ -445,7 +446,7 @@ impl Engine {
     }
 
     /// Read the changed part of the scanout resource back from the GPU into the window's picture.
-    pub(super) fn present(&mut self, gl: &mut Virgl, area: Rect) -> Result<(), u32> {
+    pub(super) fn present(&mut self, gl: &mut dyn Renderer, area: Rect) -> Result<(), u32> {
         let Some((id, view)) = self.scanout else { return Ok(()) };
         let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
         let area = area.clip(r.args.width, r.args.height);
@@ -473,7 +474,7 @@ impl Engine {
         Ok(())
     }
 
-    fn host_cursor(&mut self, gl: &mut Virgl, req: &[u8]) -> Result<(), u32> {
+    fn host_cursor(&mut self, gl: &mut dyn Renderer, req: &[u8]) -> Result<(), u32> {
         let (x, y, id) = (le32(req, 28), le32(req, 32), le32(req, 40));
         if id == 0 {
             self.screen.set_cursor(None);

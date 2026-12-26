@@ -4,8 +4,9 @@
 
 use super::accel::{HostResource, MAX_LAST_LEVEL, MAX_LAYERS};
 use super::journal::Context;
+use super::renderer::Renderer;
 use super::{damaged_if, Engine, Rect, CURSOR_SIZE};
-use crate::virgl::{ResourceArgs, Virgl};
+use crate::virgl::ResourceArgs;
 use notvm_core::fb::Cursor;
 use notvm_core::state::{Reader, Writer};
 
@@ -31,7 +32,7 @@ fn args_words(a: &ResourceArgs) -> [u32; 11] {
 }
 
 impl Engine {
-    pub(super) fn save_3d(&mut self, gl: &mut Virgl, w: &mut Writer) -> Result<(), String> {
+    pub(super) fn save_3d(&mut self, gl: &mut dyn Renderer, w: &mut Writer) -> Result<(), String> {
         if !self.blobs.is_empty() || gl.vulkan_in_use() {
             return Err(VULKAN_IN_USE.into());
         }
@@ -78,7 +79,7 @@ impl Engine {
     }
 
     /// Make everything again in a renderer that has nothing. The scanout has been read by then.
-    pub(super) fn restore_3d(&mut self, gl: &mut Virgl, r: &mut Reader) -> Result<(), String> {
+    pub(super) fn restore_3d(&mut self, gl: &mut dyn Renderer, r: &mut Reader) -> Result<(), String> {
         for _ in 0..damaged_if(r.u32()?, |&n| n > MOST)? {
             let mut a = [0; 11];
             for v in &mut a {

@@ -3,6 +3,7 @@
 //!
 //! The window stays empty until the guest asks for a blob to be mapped; then that memory, ours or the renderer
 //! process's, is put into the machine at the place asked for.
+use super::renderer::Renderer;
 use super::*;
 use crate::shared_memory::SharedMemory;
 use crate::virgl::BlobArgs;
@@ -209,7 +210,7 @@ fn of(file: &File, size: u64, port: &mut MemoryPort) -> Option<Memory> {
 }
 
 impl Engine {
-    pub(super) fn create_blob(&mut self, gl: &mut Virgl, req: &[u8], context: u32) -> Result<(), u32> {
+    pub(super) fn create_blob(&mut self, gl: &mut dyn Renderer, req: &[u8], context: u32) -> Result<(), u32> {
         let (id, memory, flags, count) = (le32(req, 24), le32(req, 28), le32(req, 32), le32(req, 36));
         let (blob_id, size) = (le64(req, 40), le64(req, 48));
         if !gl.has_vulkan() || !matches!(memory, IN_GUEST | ON_HOST) {
