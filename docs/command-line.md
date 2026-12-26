@@ -279,7 +279,8 @@ That changes only the names programs show. The driver is still Venus or virgl, a
 `--screen` and with a name and serial number of its own. Linux desktops find them and arrange them as they do real
 ones. The window shows the first only, and so do `--screenshot`, recording and `ctl resize`; `ctl screenshot` takes any
 (`--monitor 1` is the second). The pointer (`ctl click`, the window's mouse) is meant for one monitor: with several the
-guest may spread it over all of them. A suspended machine resumes only with the number it had. Not tried with
+guest may spread it over all of them. A suspended machine resumes only with the number it had, and with
+several not in 1.1.0 or older, which say that another version wrote the file and leave it. Not tried with
 Windows, which has no driver for the adapter.
 
 `--dpi <n>` sets the dots per inch the screen says it has (110 if not given). The app gives 220 on a Retina display,
