@@ -86,6 +86,7 @@ extension MachineView {
                 }
             }
             if machine.canForwardPorts { PortsRow(machine: $machine, running: running, frozen: frozen) }
+            if running, machine.hasControls, machine.hasNetwork { GuestAddressRow(disk: machine.disk) }
         } header: {
             Text("Storage and access")
         }
