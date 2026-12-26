@@ -604,6 +604,9 @@
     "Cannot write the machine’s hardware names: %@" : {
 
     },
+    "Capture" : {
+
+    },
     "Capture network traffic (.pcap)" : {
 
     },
@@ -1709,6 +1712,9 @@
 
     },
     "Location is off for notvm, and macOS shows network names only to apps that may see where the Mac is. Turn notvm on in Privacy & Security, Location Services." : {
+
+    },
+    "Log" : {
 
     },
     "Look Up" : {
@@ -2877,6 +2883,9 @@
     "Show the Welcome Again" : {
 
     },
+    "Show the captured traffic in Finder" : {
+
+    },
     "Show the disk in Finder" : {
 
     },
@@ -3658,6 +3667,9 @@
 
     },
     "Trying %@" : {
+
+    },
+    "Turn on Capture network traffic first" : {
 
     },
     "Turn on “Share the clipboard and files” on its General tab, start it and run the command shown there inside it." : {

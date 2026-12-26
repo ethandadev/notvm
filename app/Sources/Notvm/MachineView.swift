@@ -819,23 +819,33 @@ struct MachineView: View {
                 }
                 TextField("More options", text: $machine.advanced.options, prompt: Text("--no-audio"))
                 // On a line of its own, from the left: beside its name it was a ragged column against the right edge.
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Command")
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Command")
+                        Spacer()
+                        Button("Copy") { library.copyCommandLine(machine) }
+                            .accessibilityLabel("Copy Command")
+                            .help("Copy Command")
+                    }
                     Text(library.commandLine(machine))
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
-                        .contrastEdge(.rect(cornerRadius: 8))
+                        .padding(12)
+                        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Corner.inner))
+                        .contrastEdge(.rect(cornerRadius: Corner.inner))
                 }
-                HStack {
-                    Button("Copy Command") { library.copyCommandLine(machine) }
-                    Button("Show Disk in Finder") { reveal(URL(fileURLWithPath: machine.disk)) }
-                    Button("Show Log") { reveal(library.log(of: machine.id)) }
-                    Button("Show Capture") { reveal(library.capture(of: machine.id)) }
-                        .disabled(!machine.advanced.capture)
+                LabeledContent("Show in Finder") {
+                    HStack(spacing: 8) {
+                        Button("Log") { reveal(library.log(of: machine.id)) }
+                            .accessibilityLabel("Show Log")
+                        Button("Capture") { reveal(library.capture(of: machine.id)) }
+                            .accessibilityLabel("Show Capture")
+                            .disabled(!machine.advanced.capture)
+                            .help(machine.advanced.capture ? "Show the captured traffic in Finder"
+                                  : "Turn on Capture network traffic first")
+                    }
                 }
             }
         }
