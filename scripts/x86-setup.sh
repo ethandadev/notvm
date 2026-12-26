@@ -132,8 +132,9 @@ plan() {
     }
     say "would: add FEX-Emu's PPA for $CODENAME (https://ppa.launchpadcontent.net/fex-emu/fex/ubuntu), its signing key"
     say "       fetched from keyserver.ubuntu.com and checked to be $FEX_PPA_FINGERPRINT, as $FEX_KEYRING"
-    say "would: apt-get install $(fex_package) (and gnupg, to check the key, if it is missing)"
-    say "would: register FEX with binfmt_misc (the package's binfmt.d files, by systemd-binfmt)"
+    say "would: apt-get install $(fex_package) fex-emu-binfmt64 (and gnupg, to check the key, if it is missing). apt"
+    say "       removes nothing for it: with qemu-user-static, which it conflicts with, this stops"
+    say "would: register FEX with binfmt_misc (fex-emu-binfmt64's binfmt.d file, by systemd-binfmt)"
     if [ -n "$ROOTFS" ]; then
       say "would: fetch an x86_64 root file system with FEXRootFSFetcher, as $(id -un), into ~/.fex-emu (about 1 GB;"
       say "       FEX checks the image against the hash in its own list)"
@@ -168,7 +169,9 @@ apply_fex() {
   echo "deb [signed-by=$FEX_KEYRING] https://ppa.launchpadcontent.net/fex-emu/fex/ubuntu $CODENAME main" |
     $SUDO tee "$FEX_SOURCES" >/dev/null
   $APT update
-  $APT install "$(fex_package)"
+  # The emulator's package registers nothing: that is fex-emu-binfmt64's part. It conflicts with qemu-user-static,
+  # which is the person's to remove.
+  $APT install --no-remove "$(fex_package)" fex-emu-binfmt64
   reload_binfmt
   if [ -n "$ROOTFS" ]; then
     command -v FEXRootFSFetcher >/dev/null 2>&1 || die "no FEXRootFSFetcher after installing $(fex_package)"
@@ -197,7 +200,7 @@ remove() {
     $APT remove box64
     $APT autoremove
   else
-    $APT remove fex-emu-armv8.0 fex-emu-armv8.2 fex-emu-armv8.4 2>/dev/null || true
+    $APT remove fex-emu-binfmt64 fex-emu-armv8.0 fex-emu-armv8.2 fex-emu-armv8.4 2>/dev/null || true
     $SUDO rm -f "$FEX_SOURCES" "$FEX_KEYRING"
     $APT update
     $APT autoremove
