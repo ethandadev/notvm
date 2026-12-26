@@ -395,7 +395,7 @@ impl Power {
         fs::create_dir_all(&bin).unwrap();
         let d = dir.display();
         let tool = format!(
-            "#!/bin/sh\ncase $1 in\nget) [ -e '{d}/gone' ] && exit 1; cat '{d}/profile' ;;\nset) echo \"$2\" >'{d}/profile' ;;\nesac\n"
+            "#!/bin/sh\ncase $1 in\nget) [ -e '{d}/gone' ] && exit 1; cat '{d}/profile' ;;\nset) echo \"$2\" >'{d}/profile'; [ -e '{d}/stop' ] && rm '{d}/stop' && kill -TERM $PPID ;;\nesac\nexit 0\n"
         );
         fs::write(bin.join("powerprofilesctl"), tool).unwrap();
         fs::set_permissions(bin.join("powerprofilesctl"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -466,6 +466,14 @@ fn the_profile_to_go_back_to_outlasts_a_profile_service_that_does_not_answer() {
     power.run("power normal");
     fs::remove_file(power.dir.join("gone")).unwrap();
     power.run("power normal");
+    assert_eq!(power.profile(), "balanced");
+}
+
+#[test]
+fn a_helper_stopped_while_it_switches_the_profile_puts_it_back() {
+    let power = Power::new("stopped", "balanced");
+    fs::write(power.dir.join("stop"), "").unwrap();
+    power.run("trap power_stop EXIT; trap 'exit 0' TERM; power saver");
     assert_eq!(power.profile(), "balanced");
 }
 

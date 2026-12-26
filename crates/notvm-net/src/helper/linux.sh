@@ -284,11 +284,13 @@ power() {
         before=$(profile_get)
         [ -n "$before" ] || return 0
         # Noted even where nothing changes, so that a profile picked later is not taken back.
-        if [ "$before" = power-saver ]; then
-            mkdir -p "$data" && echo "$before" >"$power_note"
-        elif profile_set power-saver; then
-            mkdir -p "$data" && echo "$before" >"$power_note"
+        # Written down first: a helper stopped during the switch then still knows what to go back to.
+        mkdir -p "$data" && echo "$before" >"$power_note" || return 0
+        [ "$before" = power-saver ] && return 0
+        if profile_set power-saver; then
             echo "notvm: the Mac is in Low Power Mode: power-saver"
+        else
+            rm -f "$power_note"
         fi
         ;;
     normal)
