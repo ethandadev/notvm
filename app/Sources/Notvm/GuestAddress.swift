@@ -104,7 +104,11 @@ struct GuestAddressRow: View {
 
     /// Asked again and again: a restart inside the machine, or a second lease, takes the address away or changes it.
     private func watch() async {
-        guard !library.stillLife else { return }
+        guard !library.stillLife else {
+            let posed = library.machines.first { $0.disk == disk }.flatMap { library.posedAddresses[$0.id] }
+            heard = posed.flatMap(GuestAddress.init).map { (disk, $0) }
+            return
+        }
         let disk = disk
         while !Task.isCancelled {
             let answer = await Task.detached { Control.ask(disk, "address", within: 1000) }.value

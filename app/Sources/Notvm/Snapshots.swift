@@ -112,6 +112,7 @@ struct SnapshotsView: View {
             switch library.asked {
             case .restore(let name): restoring = name
             case .delete(let name): deleting = name
+            case .rename(let name): (typed, renaming) = (name, name)
             default: break
             }
         }
@@ -377,7 +378,8 @@ struct SnapshotEdits: OptionSet, Sendable {
 extension Library {
     /// Asked without arguments, the command line prints how it is used, to the error stream.
     func snapshotEdits() async -> SnapshotEdits {
-        guard !stillLife, let (_, out, err) = await Self.execute(binary, ["snapshot"]) else { return [] }
+        guard !stillLife else { return [.rename, .note] }
+        guard let (_, out, err) = await Self.execute(binary, ["snapshot"]) else { return [] }
         return SnapshotEdits(usage: out + err)
     }
 

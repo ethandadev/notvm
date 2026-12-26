@@ -42,6 +42,8 @@ extension Library {
 /// installers, and what an import that did not finish left.
 struct StoragePage: View {
     @Environment(Library.self) private var library
+    /// The time files are looked at by; a picture of the page is taken later than its files were made.
+    var now: @MainActor () -> Date = { .now }
     @Environment(\.openWindow) private var openWindow
     @State private var survey: StorageSurvey?
     @State private var asking: StorageSurvey.Item?
@@ -74,7 +76,8 @@ struct StoragePage: View {
             running: library.running, looks: looks)
         ) {
             let claims = library.storageClaims
-            let found = await Task.detached { StorageSurvey.take(claims) }.value
+            let now = now()
+            let found = await Task.detached { StorageSurvey.take(claims, now: now) }.value
             if !Task.isCancelled { survey = found }
         }
         .confirmationDialog(

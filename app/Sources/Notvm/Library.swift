@@ -198,12 +198,15 @@ final class Library {
     @ObservationIgnored var stillLife = false
     /// Set for pictures of the app: what the page or palette that owns it opens with.
     @ObservationIgnored var asked: Asked?
+    /// What a posed machine says its address is, by its disk.
+    @ObservationIgnored fileprivate(set) var posedAddresses: [UUID: String] = [:]
 
     /// What a page is asked or told inside itself, where nothing outside it can set it.
     enum Asked: Equatable {
         case discardSavedState
         case restore(String)
         case delete(String)
+        case rename(String)
         case grow(gigabytes: Int)
         /// Every name of a machine's hardware, shown.
         case names
@@ -1767,6 +1770,10 @@ extension Library {
         var picture: NSImage?
         var console: String?
         var snapshots: [String]?
+        var snapshotSizes: [String: Int64] = [:]
+        var snapshotPictures: [String: NSImage] = [:]
+        /// The machine's answer to `address`.
+        var address: String?
         /// What is being done to its disk, as `activity` says it.
         var activity: String?
         var suspending = false
@@ -1791,6 +1798,9 @@ extension Library {
         pictures[id] = pose.picture
         consoles[id] = pose.console
         snapshots[id] = pose.snapshots
+        snapshotSizes[id] = pose.snapshotSizes
+        snapshotPictures[id] = pose.snapshotPictures
+        posedAddresses[id] = pose.address
         activity[id] = pose.activity
         if pose.suspending { suspending.insert(id) }
     }

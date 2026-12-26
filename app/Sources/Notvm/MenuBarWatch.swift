@@ -23,6 +23,8 @@ final class MenuBarWatch {
     @ObservationIgnored private var loads: [UUID: Quiet] = [:]
     @ObservationIgnored private var warnings: [UUID: UUID] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Whose machines the task looks at.
+    @ObservationIgnored private weak var watched: Library?
     /// Says that a machine is about to shut down, with a way to keep it running; tests catch it.
     @ObservationIgnored var warn: @MainActor (MenuBarWatch, Library, Machine) -> Void = { watch, library, machine in
         watch.postWarning(of: machine, in: library)
@@ -35,7 +37,9 @@ final class MenuBarWatch {
 
     /// Begin looking. Safe to call again.
     func start(_ library: Library) {
-        guard task == nil else { return }
+        guard task == nil || watched !== library else { return }
+        task?.cancel()
+        watched = library
         task = Task { [weak self, weak library] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))

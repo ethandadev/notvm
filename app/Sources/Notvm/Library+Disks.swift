@@ -500,6 +500,11 @@ extension Library {
             alert(String(localized: "Cannot fork “\(machine.name)”"), why)
             return
         }
+        guard Self.forkQuestion(machine).runModal() == .alertFirstButtonReturn else { return }
+        Task { await forkAnnounced(id) }
+    }
+
+    static func forkQuestion(_ machine: Machine) -> NSAlert {
         let question = NSAlert()
         question.messageText = String(localized: "Fork “\(machine.name)”?")
         var words = String(localized: """
@@ -515,8 +520,7 @@ extension Library {
         question.informativeText = words
         question.addButton(withTitle: String(localized: "Fork"))
         question.addButton(withTitle: String(localized: "Cancel"))
-        guard question.runModal() == .alertFirstButtonReturn else { return }
-        Task { await forkAnnounced(id) }
+        return question
     }
 
     /// Fork, and offer to show what was made.

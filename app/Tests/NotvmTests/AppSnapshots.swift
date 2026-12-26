@@ -31,6 +31,8 @@ struct AppSnapshots {
         case wifiPassword(String)
         /// The settings window, on one of its tabs.
         case settings(SettingsView.Pane)
+        /// The Storage window.
+        case storage(width: CGFloat = 620, height: CGFloat = 640)
         /// A menu's items, drawn: the system's own menus cannot be put in a window.
         case menu(MenuSource)
         /// An alert the app puts up on its own, as quitting does.
@@ -44,6 +46,8 @@ struct AppSnapshots {
         /// The Machine menu of the menu bar, for the selected machine.
         case machine
         case sidebar(String)
+        /// The More menu of a machine's toolbar.
+        case tools(String, open: String? = nil)
     }
 
     struct Shot {
@@ -51,6 +55,8 @@ struct AppSnapshots {
         var scene = Scene.main()
         /// Sets up the world for it: the page, what the machines are doing, what is asked.
         var setUp: @MainActor (World) -> Void = { _ in }
+        /// Done in the window once it is up, for what no state of the app can ask for.
+        var then: (@MainActor (NSWindow) -> Void)?
     }
 
     // MARK: - The world the pictures are of
@@ -84,6 +90,41 @@ struct AppSnapshots {
         func show(_ name: String, tab: MachineTab = .general) {
             store.set(tab.rawValue, forKey: "machineTab")
             library.page = .machine(self[name].id)
+        }
+
+        /// So many snapshots of a machine that is off, or the one `running` poses, with what `notvm snapshot` keeps of
+        /// each: when it was taken, what it was taken from, and a note on some. The second has no picture.
+        func snapshots(_ count: Int, of name: String, as layout: SnapshotsView.Layout = .list,
+                       running: Library.Pose? = nil) {
+            let machine = self[name]
+            let folder = URL(fileURLWithPath: machine.disk + ".snapshots")
+            try? FileManager.default.createDirectory(at: folder.appendingPathComponent(".state"),
+                                                     withIntermediateDirectories: true)
+            let words = ["fresh-install", "updates-done", "before-postgres-17", "postgres-17", "try-wayland", "before-restore"]
+            let names = (0..<count).map { $0 < words.count ? words[$0] : "2026-11-\(String(format: "%02d", $0 % 28 + 1))-\(SnapshotOrder.words[$0 % 10])-\($0)" }
+            func keep(_ text: String, _ file: String) {
+                try? Data(text.utf8).write(to: folder.appendingPathComponent(file))
+            }
+            for (index, snapshot) in names.enumerated() {
+                keep("", snapshot)
+                let made = Date.now.addingTimeInterval(-Double(count - index) * 86_400 * 1.4)
+                try? FileManager.default.setAttributes(
+                    [.creationDate: made, .modificationDate: made], ofItemAtPath: folder.appendingPathComponent(snapshot).path)
+                // Mostly a line, with a branch now and then.
+                if index > 0 { keep(names[index % 4 == 0 ? index / 2 : index - 1], ".state/\(snapshot).parent") }
+            }
+            if count > 2 { keep("Everything set up, before the move to version 17 of the database", ".state/\(names[2]).note") }
+            keep(names[count - 1], ".current")
+            store.set(layout.rawValue, forKey: Settings.snapshotLayout)
+            show(name, tab: .snapshots)
+            var pose = running ?? .init(picture: Samples.screen(machine.system))
+            pose.snapshots = names
+            let picture = Samples.screen(machine.system)
+            for (index, snapshot) in names.enumerated() {
+                pose.snapshotSizes[snapshot] = Int64(index + 3) << 29
+                if index != 1 { pose.snapshotPictures[snapshot] = picture }
+            }
+            self.pose(name, pose)
         }
 
         func pose(_ name: String, _ pose: Library.Pose) { library.pose(self[name].id, pose) }
@@ -393,6 +434,98 @@ struct AppSnapshots {
             Shot(name: "88-quit-download-unfinished", scene: .alert { AppDelegate.unfinishedAlert(copying: false) }),
             Shot(name: "89-quit-suspending", scene: .alert { AppDelegate.suspendingAlert() }),
         ]
+        for (count, layouts) in [(1, [SnapshotsView.Layout.list]), (2, SnapshotsView.Layout.allCases),
+                                 (5, SnapshotsView.Layout.allCases), (40, SnapshotsView.Layout.allCases)] {
+            for layout in layouts {
+                shots.append(Shot(name: "90-snapshots-\(count)-\(layout.rawValue)", scene: .main(height: 900)) { world in
+                    world.snapshots(count, of: "Ubuntu 24.04", as: layout)
+                })
+            }
+        }
+        let attached: @MainActor (World) -> Void = { world in
+            world.show("Ubuntu 24.04")
+            var pose = Samples.running(.linux)
+            (pose.pid, pose.address) = (.max, "address 10.0.2.15 nat joined=12")
+            world.pose("Ubuntu 24.04", pose)
+            let machine = world["Ubuntu 24.04"]
+            world.library.noteLaunch(of: machine)
+            let folder = world.library.folder
+            let paths = ["virtio-win-0.1.266.iso", "Photos from the summer.img"].map { folder.appendingPathComponent($0).path }
+            try? JSONEncoder().encode(DriveRecord(run: .max, attached: paths, writable: [paths[1]]))
+                .write(to: world.library.driveFile(of: machine.id))
+        }
+        let suspending: @MainActor (World) -> Void = { world in
+            var pose = Samples.running(.linux, paused: true)
+            pose.suspending = true
+            world.pose("Ubuntu 24.04", pose)
+        }
+        shots += [
+            Shot(name: "90-snapshots-small-window-list", scene: .main(width: 780, height: 600)) {
+                $0.snapshots(5, of: "Ubuntu 24.04")
+            },
+            Shot(name: "90-snapshots-small-window-tree", scene: .main(width: 780, height: 600)) {
+                $0.snapshots(5, of: "Ubuntu 24.04", as: .tree)
+            },
+            Shot(name: "90-snapshots-large-window-tree", scene: .main(width: 1500, height: 1000)) {
+                $0.snapshots(40, of: "Ubuntu 24.04", as: .tree)
+            },
+            Shot(name: "90-snapshots-running", scene: .main(height: 900)) {
+                $0.snapshots(5, of: "Ubuntu 24.04", running: Samples.running(.linux))
+            },
+            Shot(name: "91-snapshot-rename") { world in
+                world.snapshots(5, of: "Ubuntu 24.04")
+                world.library.asked = .rename("before-postgres-17")
+            },
+            Shot(name: "92-fork", scene: .alert {
+                Library.forkQuestion(Machine(name: "Ubuntu 24.04", system: .linux, disk: ""))
+            }),
+            Shot(name: "93-storage", scene: .storage(height: 1000)) { Samples.fillStorage(of: $0.library) },
+            Shot(name: "93-storage-small", scene: .storage(width: 460, height: 420)) { Samples.fillStorage(of: $0.library) },
+            Shot(name: "93-storage-nothing-spare", scene: .storage()),
+            Shot(name: "94-drives-and-address", scene: .main(height: 2100), setUp: attached),
+            Shot(name: "94-drives-and-address-small", scene: .main(width: 780, height: 2100), setUp: attached),
+            Shot(name: "95-console-find", scene: .main(height: 800), setUp: { world in
+                world.show("Ubuntu 24.04", tab: .console)
+                world.pose("Ubuntu 24.04", Samples.running(.linux))
+            }, then: { window in
+                func find(in view: NSView) -> ConsoleNSTextView? {
+                    (view as? ConsoleNSTextView) ?? view.subviews.lazy.compactMap { find(in: $0) }.first
+                }
+                let item = NSMenuItem()
+                item.tag = NSTextFinder.Action.showFindInterface.rawValue
+                guard let console = window.contentView.flatMap({ find(in: $0) }) else { return }
+                console.performTextFinderAction(item)
+                // The bar opens with what was last searched for anywhere on this Mac, which is nobody's to picture.
+                func field(in view: NSView) -> NSSearchField? {
+                    (view as? NSSearchField) ?? view.subviews.lazy.compactMap { field(in: $0) }.first
+                }
+                console.enclosingScrollView?.findBarView.flatMap { field(in: $0) }?.stringValue = "virtio"
+            }),
+            Shot(name: "96-shut-down-later") { world in
+                attached(world)
+                MenuBarWatch.shared.shutDownLater(world["Ubuntu 24.04"].id, .minutes(60), in: world.library)
+            },
+            Shot(name: "96-shut-down-later-small", scene: .main(width: 780, height: 600)) { world in
+                attached(world)
+                MenuBarWatch.shared.shutDownLater(world["Ubuntu 24.04"].id, .finished, in: world.library)
+            },
+            Shot(name: "97-more-menu", scene: .menu(.tools("Ubuntu 24.04", open: "Shut Down Later")), setUp: attached),
+            Shot(name: "98-suspending-overview") { world in
+                world.library.page = .overview
+                suspending(world)
+            },
+            Shot(name: "98-suspending-page") { world in
+                world.show("Ubuntu 24.04")
+                suspending(world)
+            },
+            Shot(name: "98-suspending-menu-bar", scene: .menu(.menuBar(open: "Ubuntu 24.04")), setUp: suspending),
+            Shot(name: "99-network", scene: .main(height: 900)) { $0.show("Ubuntu 24.04", tab: .network) },
+            Shot(name: "99-network-small", scene: .main(width: 780, height: 900)) { $0.show("Ubuntu 24.04", tab: .network) },
+            Shot(name: "99-input", scene: .main(height: 1000)) { $0.show("Ubuntu 24.04", tab: .input) },
+            Shot(name: "99-input-small", scene: .main(width: 780, height: 1000)) { $0.show("Ubuntu 24.04", tab: .input) },
+            Shot(name: "99-overview-large", scene: .main(width: 1700, height: 1050), setUp: mixed),
+            Shot(name: "99-overview-small", scene: .main(width: 780, height: 600), setUp: mixed),
+        ]
         return shots
     }
 
@@ -421,7 +554,7 @@ struct AppSnapshots {
                 var taken: CGImage?
                 for attempt in 1...3 where taken == nil {
                     do {
-                        taken = try await picture(of: shot.scene, in: world, scheme: scheme)
+                        taken = try await picture(of: shot.scene, in: world, scheme: scheme, then: shot.then)
                     } catch where attempt < 3 {
                         print("\(name) failed, drawing it again: \(error)")
                     }
@@ -438,7 +571,9 @@ struct AppSnapshots {
 
     // MARK: - Taking a picture
 
-    private func picture(of scene: Scene, in world: World, scheme: ColorScheme) async throws -> CGImage {
+    private func picture(
+        of scene: Scene, in world: World, scheme: ColorScheme, then: (@MainActor (NSWindow) -> Void)? = nil
+    ) async throws -> CGImage {
         switch scene {
         case .main(let width, let height):
             let view = ContentView()
@@ -451,7 +586,10 @@ struct AppSnapshots {
             // view in a window of our own does not.
             let machinePage = if case .machine = world.library.page { true } else { false }
             return try await capture(view, size: CGSize(width: width, height: height), scheme: scheme,
-                                     transparentTitleBar: machinePage)
+                                     transparentTitleBar: machinePage, then: then)
+        case .storage(let width, let height):
+            let view = StoragePage(now: { .now.addingTimeInterval(3600) }).environment(world.library).defaultAppStorage(world.store)
+            return try await capture(view, size: CGSize(width: width, height: height), scheme: scheme, title: "Storage")
         case .wifiPassword(let network):
             let joining = world.wifi.networks.first { $0.name == network }
             let view = WiFiView(joining: joining, compact: true).environment(world.wifi).frame(width: 360)
@@ -474,6 +612,9 @@ struct AppSnapshots {
                 menu = NSHostingMenu(rootView: ViewMenuItems(library: world.library).defaultAppStorage(world.store))
             case .machine:
                 menu = NSHostingMenu(rootView: MachineCommands(library: world.library).machineItems)
+            case .tools(let name, let item):
+                menu = NSHostingMenu(rootView: MachineToolsItems(library: world.library, machine: world[name]))
+                open = item
             case .sidebar(let name):
                 menu = NSHostingMenu(rootView: MachineMenu(machine: world[name]).environment(world.library))
             }
@@ -493,7 +634,8 @@ struct AppSnapshots {
 
     /// Show `view` in a window of `size`, or of its own size, beneath the desktop picture, and take the window as the Mac draws it.
     private func capture(
-        _ view: some View, size: CGSize?, scheme: ColorScheme, title: String? = nil, transparentTitleBar: Bool = false
+        _ view: some View, size: CGSize?, scheme: ColorScheme, title: String? = nil, transparentTitleBar: Bool = false,
+        then: (@MainActor (NSWindow) -> Void)? = nil
     ) async throws -> CGImage {
         let host = NSHostingView(rootView: view.environment(\.controlActiveState, .key).environment(\.appearsActive, true))
         host.sceneBridgingOptions = [.toolbars, .title]
@@ -508,11 +650,11 @@ struct AppSnapshots {
         window.contentView = host
         if size == nil { window.setContentSize(host.fittingSize) }
         defer { window.close() }
-        return try await take(window)
+        return try await take(window, then: then)
     }
 
     /// Take `window`, kept beneath the desktop picture, as the Mac draws it.
-    private func take(_ window: NSWindow) async throws -> CGImage {
+    private func take(_ window: NSWindow, then: (@MainActor (NSWindow) -> Void)? = nil) async throws -> CGImage {
         window.animationBehavior = .none
         // It sits on the main display but beneath the desktop picture, where the user never sees it and the screen
         // recorder still can, and never takes the keyboard or the mouse.
@@ -527,6 +669,10 @@ struct AppSnapshots {
         // It draws as a window in the background, as the app is never brought to the front: the user's focus stays
         // where it is. Long enough for pages to rise in, sheets to slide down and alerts to settle.
         try await Task.sleep(for: .seconds(1.6))
+        if let then {
+            then(window)
+            try await Task.sleep(for: .seconds(0.8))
+        }
         let configuration = SCStreamConfiguration()
         let scale = window.backingScaleFactor
         configuration.width = Int(window.frame.width * scale)
@@ -696,6 +842,20 @@ enum Samples {
         (kali.cpus, kali.memoryGB) = (4, 4)
 
         return [ubuntu, windows, mac, debian, fedora, alpine, kali]
+    }
+
+    /// Disks no machine lists, installers and what is left of an import, in the library's folder.
+    @MainActor
+    static func fillStorage(of library: Library) {
+        for (path, written) in [
+            ("Disks/Old Debian test.img", 9 << 20), ("Disks/7C19AE02-41BB-4C0E-9A55-2B1F6E0D9A77.img", 4 << 20),
+            ("Installers/debian-13.2.0-arm64-netinst.iso", 7 << 20),
+            ("Installers/ubuntu-24.04.3-live-server-arm64.iso", 12 << 20), ("Disks/.import-51EE07AA/disk.img", 2 << 20),
+        ] {
+            let file = library.folder.appendingPathComponent(path)
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data(repeating: 0xA5, count: written).write(to: file)
+        }
     }
 
     /// A machine's screen, drawn as the welcome draws one.
