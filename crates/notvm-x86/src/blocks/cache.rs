@@ -46,6 +46,8 @@ pub(super) struct Cache {
     versions: Vec<u64>,
     /// The last instruction run from a block wrote to the block's page. The next decode takes it.
     pub rewritten: bool,
+    /// The written pages heard of, where another engine wants to hear of them too.
+    pub tell: Option<Vec<u64>>,
 }
 
 impl fmt::Debug for Cache {
@@ -94,6 +96,10 @@ fn ends(op: Op) -> bool {
 }
 
 impl Cache {
+    pub fn telling() -> Cache {
+        Cache { tell: Some(Vec::new()), ..Cache::default() }
+    }
+
     pub fn instruction(&self, i: usize) -> (Insn, Fast) {
         self.instructions[i]
     }
@@ -107,12 +113,20 @@ impl Cache {
     pub fn forget_written<P: Physical>(&mut self, memory: &mut P) -> bool {
         let mut any = false;
         while let Some(at) = memory.written() {
-            if let Some(version) = self.versions.get_mut(page(at)) {
-                *version += 1;
+            self.forget(at);
+            if let Some(tell) = &mut self.tell {
+                tell.push(at);
             }
             any = true;
         }
         any
+    }
+
+    /// Drop what came from the page that holds `at`.
+    pub fn forget(&mut self, at: u64) {
+        if let Some(version) = self.versions.get_mut(page(at)) {
+            *version += 1;
+        }
     }
 
     /// The block that starts at `at`, decoding it if need be. `None` if nothing can be kept from there.

@@ -30,6 +30,39 @@ impl Blocks {
     pub fn new() -> Blocks {
         Blocks::default()
     }
+
+    /// For use beside an engine that keeps code of its own from the same memory: the pages this one hears
+    /// were written are kept for [`Blocks::heard`].
+    pub fn beside() -> Blocks {
+        Blocks { cache: Cache::telling() }
+    }
+
+    /// A written page that [`Physical::written`] told this engine of and no other. To be asked until it says
+    /// `None`, after each [`Blocks::turn`].
+    pub fn heard(&mut self) -> Option<u64> {
+        self.cache.tell.as_mut()?.pop()
+    }
+
+    /// The page that holds `at` was written, as somebody else was told.
+    pub fn forget(&mut self, at: u64) {
+        self.cache.forget(at);
+    }
+
+    /// One block, or one instruction where there can be none. `left` is how many instructions may run, not
+    /// zero, and is made less by how many did. [`Signals::wanted`] is to be asked before.
+    pub fn turn<P: Physical>(
+        &mut self,
+        cpu: &mut Cpu,
+        mem: &mut Mmu<P>,
+        ports: &mut dyn Ports,
+        signals: &Signals,
+        left: &mut u64,
+    ) -> Option<Exit> {
+        let mut run = Run { cpu, mem, ports, signals, left: *left };
+        let exit = run.turn(&mut self.cache);
+        *left = run.left;
+        exit
+    }
 }
 
 /// How wide RIP is.
@@ -63,6 +96,13 @@ struct Run<'a, P> {
 }
 
 impl<P: Physical> Run<'_, P> {
+    fn turn(&mut self, cache: &mut Cache) -> Option<Exit> {
+        match self.enter(cache) {
+            Some((mode, at, kept)) => self.block(cache, mode, at, kept),
+            None => self.single(cache),
+        }
+    }
+
     /// One instruction as `Stepper` runs it.
     fn single(&mut self, cache: &mut Cache) -> Option<Exit> {
         self.left -= 1;
@@ -146,11 +186,7 @@ impl<P: Physical> Engine<P> for Blocks {
             if run.signals.wanted(run.cpu) {
                 return Exit::Signal;
             }
-            let exit = match run.enter(cache) {
-                Some((mode, at, kept)) => run.block(cache, mode, at, kept),
-                None => run.single(cache),
-            };
-            if let Some(exit) = exit {
+            if let Some(exit) = run.turn(cache) {
                 return exit;
             }
         }

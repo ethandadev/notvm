@@ -23,6 +23,7 @@ pub mod flags;
 pub mod insn;
 pub mod interp;
 pub mod mmu;
+pub mod rows;
 pub mod state;
 pub mod sys;
 

@@ -4,6 +4,7 @@
 //! paging are walked; 5-level paging, protection keys and shadow stacks are not offered. There is one
 //! processor, so accessed and dirty bits are set with an ordinary read and write.
 
+use crate::rows::{Row, Rows};
 use crate::state::{Access, Cpu, Fault, Memory, Mode, Segment, SS};
 use crate::sys::attr;
 
@@ -43,7 +44,7 @@ const CODE_USER: u32 = 1 << 2;
 const CODE_RESERVED: u32 = 1 << 3;
 const CODE_FETCH: u32 = 1 << 4;
 
-const TLB_ENTRIES: usize = 1024;
+pub(crate) const TLB_ENTRIES: usize = 1024;
 
 /// Physical memory. An access is 1, 2, 4 or 8 bytes inside one 4 KiB page, or a single byte, and the
 /// value is little-endian. It cannot fail: where nothing is, a PC reads all ones and drops writes.
@@ -54,6 +55,13 @@ pub trait Physical {
     /// The 4 KiB of plain RAM that hold `at`, to read without asking again; `None` where a chip is or
     /// nothing. Writes always go through [`Physical::write`].
     fn ram(&self, _at: u64) -> Option<&[u8; 4096]> {
+        None
+    }
+
+    /// Where the 4 KiB of plain RAM that hold `at` are in this process, for translated code to read and, if
+    /// `write`, to write without asking again: they stay there as long as this memory lives. `None` where a
+    /// chip is or nothing, for a write to a watched page, and from a memory that does not offer it.
+    fn host(&mut self, _at: u64, _write: bool) -> Option<*mut u8> {
         None
     }
 
@@ -380,19 +388,35 @@ pub struct Mmu<P> {
     /// PAE's four page directory pointers, loaded with CR3.
     pointers: [u64; 4],
     changes: u64,
+    rows: Rows,
 }
 
 impl<P: Physical> Mmu<P> {
     /// With nothing cached. For a processor that already has PAE paging on, call
     /// [`Memory::reload`] too.
     pub fn new(physical: P) -> Mmu<P> {
-        Mmu { physical, tlb: [None; TLB_ENTRIES], pointers: [0; 4], changes: 0 }
+        Mmu { physical, tlb: [None; TLB_ENTRIES], pointers: [0; 4], changes: 0, rows: Rows::new() }
     }
 
     /// A number that goes up when a translation is cached or forgotten. While it stays, an access that
     /// found its page cached before finds the same again, at the same privilege and control registers.
     pub fn changes(&self) -> u64 {
         self.changes
+    }
+
+    /// The rows for the processor as it is now, for translated code to look addresses up in. To be asked for
+    /// again whenever the privilege, the control registers or AC may have changed.
+    pub fn rows(&mut self, _cpu: &Cpu) -> *const Row {
+        self.rows.as_ptr()
+    }
+
+    /// Do for an access what makes the next one like it find its row: walk and mark the tables as the access
+    /// itself would. False if there can be no row for it: it would fault, it crosses into another page, it
+    /// reaches a chip or writes where code is kept from. The interpreter then does the instruction.
+    ///
+    /// Not written yet: there never is one.
+    pub fn fill(&mut self, _cpu: &Cpu, _linear: u64, _size: u8, _why: Access) -> bool {
+        false
     }
 
     /// Where the byte at `linear` is, if it can be said without looking at the tables: the access then
