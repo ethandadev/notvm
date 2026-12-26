@@ -76,8 +76,8 @@ struct DebianAnswers: Equatable, Sendable {
 
     /// The disk the machine was made with. The installer is given no other to erase.
     static let disk = "/dev/nvme0n1"
-    /// The label of the drive the answers are on.
-    static let label = "NOTVM"
+    /// The label of the drive the answers are on. Not the name alone: a stick of a person's may well carry that.
+    static let label = "NOTVMANSWER"
     /// What the installer writes into the last sector of that drive once it is done, and at which sector.
     static let done = "NOTVM-INSTALLED"
     static let doneSector = AnswerDrive.size / 512 - 1
@@ -88,11 +88,15 @@ struct DebianAnswers: Equatable, Sendable {
     static let patience = "f=/usr/lib/pre-pkgsel.d/05notvm; mkdir -p /usr/lib/pre-pkgsel.d; echo '#!/bin/sh' >$f; "
         + "echo \"echo 'Acquire::Retries 10;' >/target/etc/apt/apt.conf.d/99notvm\" >>$f; chmod +x $f"
 
+    /// Run last of all: say on the drive that the end was reached. The drive is the one with both its label and its
+    /// size, so that nothing is written into another.
+    static let finished = "rm -f /target/etc/apt/apt.conf.d/99notvm; "
+        + "for d in $(list-devices disk; list-devices usb-partition); do "
+        + "[ \"$(block-attr --label $d 2>/dev/null)\" = \(label) ] "
+        + "&& [ \"$(cat /sys/block/${d##*/}/size 2>/dev/null)\" = \(AnswerDrive.size / 512) ] "
+        + "&& printf \(done) | dd of=$d bs=512 seek=\(doneSector) conv=notrunc; done; true"
+
     var preseed: String {
-        // Last of all, say on the drive that the end was reached. The drive is found by its label.
-        let finished = "rm -f /target/etc/apt/apt.conf.d/99notvm; for d in $(list-devices disk; list-devices usb-partition); do "
-            + "[ \"$(block-attr --label $d 2>/dev/null)\" = \(Self.label) ] "
-            + "&& printf \(Self.done) | dd of=$d bs=512 seek=\(Self.doneSector) conv=notrunc; done; true"
         let answers: [(owner: String, question: String, kind: String, value: String)] = [
             ("d-i", "preseed/early_command", "string", Self.patience),
             ("d-i", "debian-installer/locale", "string", "en_US.UTF-8"),
@@ -129,7 +133,7 @@ struct DebianAnswers: Equatable, Sendable {
             ("d-i", "finish-install/reboot_in_progress", "note", ""),
             // Off rather than round again, so that the app can take the installer and the answers out first.
             ("d-i", "debian-installer/exit/poweroff", "boolean", "true"),
-            ("d-i", "preseed/late_command", "string", finished),
+            ("d-i", "preseed/late_command", "string", Self.finished),
         ]
         return answers.map { "\($0.owner) \($0.question) \($0.kind) \($0.value)\n" }.joined()
     }

@@ -82,6 +82,37 @@ struct UnattendedTests {
         #expect(answers.preseed.contains("preseed/early_command string \(DebianAnswers.patience)\n"))
     }
 
+    /// Run with stand-ins for the installer's programs, on two drives that both carry the label: only the one of the
+    /// answer drive's size is written into.
+    @Test func theEndIsSaidOnTheAnswerDriveAlone() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("late-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let drives = [("sda", AnswerDrive.size), ("sdb", 2 * AnswerDrive.size)]
+        for (name, size) in drives {
+            let sys = folder.appendingPathComponent("block/\(name)")
+            try FileManager.default.createDirectory(at: sys, withIntermediateDirectories: true)
+            try Data("\(size / 512)\n".utf8).write(to: sys.appendingPathComponent("size"))
+            try Data(count: size).write(to: folder.appendingPathComponent(name))
+        }
+        let stubs = [("list-devices", "[ $1 = disk ] && echo \(folder.path)/sda \(folder.path)/sdb"),
+                     ("block-attr", "echo \(DebianAnswers.label)")]
+        for (name, script) in stubs {
+            let file = folder.appendingPathComponent(name)
+            try Data("#!/bin/sh\n\(script)\n".utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        }
+        let command = DebianAnswers.finished
+            .replacingOccurrences(of: "/sys/block/", with: "\(folder.path)/block/")
+            .replacingOccurrences(of: "/target/", with: "\(folder.path)/target/")
+        let shell = try Process.run(URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "PATH=\(folder.path):$PATH; " + command])
+        shell.waitUntilExit()
+        #expect(shell.terminationStatus == 0)
+        #expect(Unattended.finished(folder.appendingPathComponent("sda")))
+        #expect(try Data(contentsOf: folder.appendingPathComponent("sdb")) == Data(count: 2 * AnswerDrive.size))
+        let answers = DebianAnswers(account: Account(fullName: "A", userName: "a", password: "p"), desktop: .xfce)
+        #expect(answers.preseed.contains("preseed/late_command string \(DebianAnswers.finished)\n"))
+    }
+
     @Test func userNames() {
         for good in ["ann", "a1-b_c"] { #expect(Account.canBeUser(good)) }
         for bad in ["", "Ann", "1a", "root", "admin", "a b", "systemd-x", String(repeating: "a", count: 33)] {
