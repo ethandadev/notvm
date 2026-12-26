@@ -3,6 +3,7 @@
  * an operating system that asks whether the processors have performance controls (_CPC, made in acpi.rs). */
 DefinitionBlock ("", "SSDT", 2, "LENOVO", "TP-N3H  ", 0x00000002)
 {
+    External (\_SB.ADP1, DeviceObj)
     External (\_SB.BAT0, DeviceObj)
     External (\_SB.BAT0._BIF, MethodObj)
 
@@ -27,6 +28,25 @@ DefinitionBlock ("", "SSDT", 2, "LENOVO", "TP-N3H  ", 0x00000002)
         Field (PWRX, DWordAcc, NoLock, Preserve)
         {
             CYCL, 32, FCAP, 32
+        }
+
+        /* A second generic event device, for the adapter going in or out (POWER_CHANGE_SPI in boot.rs). */
+        Device (GED1)
+        {
+            Name (_HID, "ACPI0013")
+            Name (_UID, One)
+            Name (_CRS, ResourceTemplate ()
+            {
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, Exclusive, ,, ) { 44 }
+            })
+            Method (_EVT, 1, Serialized)
+            {
+                If (Arg0 == 44)
+                {
+                    Notify (\_SB.ADP1, 0x80)
+                    Notify (\_SB.BAT0, 0x80)
+                }
+            }
         }
     }
 

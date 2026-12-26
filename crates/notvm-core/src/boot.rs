@@ -70,6 +70,8 @@ pub const PCIE_NVME2_DEV: u32 = 8;
 pub const PCIE_NVME2_SPI: u32 = 11; // GIC INTID 43
 /// Pulsed when the power button is pressed (see `acpi/dsdt.asl`).
 pub const POWER_BUTTON_SPI: u32 = 9; // GIC INTID 41
+/// Pulsed when the power adapter goes in or out, on a machine with `acpi/power.asl`, which has the same number.
+pub const POWER_CHANGE_SPI: u32 = 12; // GIC INTID 44
 
 const INITRD_OFFSET: u64 = 0x0400_0000; // 64 MiB into RAM
 const DTB_OFFSET: u64 = 0x0800_0000; // 128 MiB into RAM
