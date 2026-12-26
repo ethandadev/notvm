@@ -1,6 +1,6 @@
 # notvm
 
-> notvm is a free, open-source (MIT) virtual machine app for Macs with Apple silicon (M1 or newer, macOS 26). It runs ARM Linux, FreeBSD, OpenBSD and Windows 11 ARM guests and tries to look like real laptop hardware to the system inside. Nothing is installed in the guest. It is written in Rust on Apple's Hypervisor.framework, with a SwiftUI app. Latest release: 1.0.0. Source: https://github.com/ethandadev/notvm.
+> notvm is a free, open-source (MIT) virtual machine app for Macs with Apple silicon (M1 or newer, macOS 26). It runs ARM Linux, FreeBSD, OpenBSD and Windows 11 ARM guests and tries to look like real laptop hardware to the system inside. Nothing is installed in the guest. It is written in Rust on Apple's Hypervisor.framework, with a SwiftUI app. Latest release: 1.1.0. Source: https://github.com/ethandadev/notvm.
 
 Facts and limits: guests are ARM only (no x86 systems; x86-64 Linux programs can run slowly through box64). Windows 11 installs and runs to the desktop but little beyond that has been tested (on a new 1.0.0 machine, only the start of its installer), and Windows has no graphics acceleration. 3D is experimental, off by default and Linux only. notvm does not hide completely; the project publishes a scorecard with its failures left in.
 
@@ -35,7 +35,7 @@ Facts and limits: guests are ARM only (no x86 systems; x86-64 Linux programs can
 
 ## Reference
 - [Docs index](https://notvm.ethandadev.com/docs/): every page of the project's documentation, with a summary
-- [Changelog](https://notvm.ethandadev.com/changelog/): release notes, 0.1.0 to 1.0.0
+- [Changelog](https://notvm.ethandadev.com/changelog/): release notes, 0.1.0 to 1.1.0
 - [Release feed](https://notvm.ethandadev.com/feed.xml): Atom
 - [Sitemap](https://notvm.ethandadev.com/sitemap.xml)
 

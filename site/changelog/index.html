@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>notvm changelog: release notes for every version | notvm</title>
-<meta name="description" content="What changed in each notvm release, from 0.1.0 to 1.0.0, with the release notes for each.">
+<meta name="description" content="What changed in each notvm release, from 0.1.0 to 1.1.0, with the release notes for each.">
 <link rel="canonical" href="https://notvm.ethandadev.com/changelog/">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
@@ -21,7 +21,7 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://notvm.ethandadev.com/changelog/">
 <meta property="og:title" content="notvm changelog: release notes for every version | notvm">
-<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 1.0.0, with the release notes for each.">
+<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 1.1.0, with the release notes for each.">
 <meta property="og:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -29,13 +29,13 @@
 <meta property="og:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="notvm changelog: release notes for every version | notvm">
-<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 1.0.0, with the release notes for each.">
+<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 1.1.0, with the release notes for each.">
 <meta name="twitter:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta name="twitter:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <link rel="stylesheet" href="/style.css?v=af602223">
 <link rel="stylesheet" href="/pages.css?v=50e93484">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://notvm.ethandadev.com/"},{"@type":"ListItem","position":2,"name":"Changelog","item":"https://notvm.ethandadev.com/changelog/"}]}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 1.0.0, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-26","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 1.1.0, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-27","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
 </head>
 <body class="inner">
 <a class="skip" href="#main">Skip to the page</a>
@@ -44,8 +44,70 @@
 <div class="crumbs" role="navigation" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Changelog</li></ol></div>
 <article>
 <h1>notvm changelog</h1>
-<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 1.0.0.</p>
-<p class="fine">Newest first. These are the release notes, from 1.0.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 1.1.0.</p>
+<p class="fine">Newest first. These are the release notes, from 1.1.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<section class="release" id="v1.1.0"><h2>notvm 1.1.0</h2><p class="fine"><time datetime="2026-12-27">27 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v1.1.0" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
+<h3>What matters most</h3>
+<ul>
+<li>More of what only the command line could do is in the app: fork a running machine, plug drives in and out, cut a machine off from the internet or put several on a network of their own, a game controller, and Touch ID as a fingerprint reader.</li>
+<li>Snapshots can be renamed, given a note, and seen as a tree of pictures.</li>
+<li>The Storage window, in the Window menu, shows what notvm takes on your Mac, and the disks and installers no machine uses.</li>
+<li>A new Linux disk no longer fills with zeros on your Mac. In a test, a new 64 GB disk took under 10 MB once Linux had made it ready, where it took 1.6 GB before. Machines you already have gain from this too, but not on drives formatted as ExFAT or HFS+.</li>
+<li>Installers are checked against the signatures of Debian, Ubuntu, Fedora 45, Archboot and OpenBSD 8.0. If a signature is wrong, nothing is downloaded.</li>
+</ul>
+<h3>Before you update</h3>
+<ul>
+<li>Your machines stay as they are. In a test, two Debian machines suspended by 1.0.0, one of them with the hardware of 0.9.0, resumed on a build of 1.1 with the same hardware and files. An old snapshot could be restored.</li>
+<li><strong>Nothing here was tried in Windows.</strong> A machine made with 1.1 has some new hardware in its drive, battery and processors, and Windows has not been started on it. A Windows machine you already have keeps the hardware it has.</li>
+<li>Shut down or suspend your machines first. notvm does not update while one is running.</li>
+<li>If you go back to 1.0.0, shut down the machines you made with 1.1 first: 1.0.0 cannot resume them, and leaves the saved state for 1.1. It also ignores the new settings, so a machine you cut off from the internet is connected again. Both were read from its code, not tried.</li>
+<li>If a Linux machine has the guest helper, <a href="https://github.com/ethandadev/notvm/blob/main/docs/sharing.md" rel="noopener">run its install line again</a> there to get what is new in it.</li>
+</ul>
+<h3>While a machine runs</h3>
+<ul>
+<li><strong>Fork…</strong> makes a second machine that carries on from this moment when you start it. The first one goes on.</li>
+<li><strong>Shut Down Later</strong> waits 30 minutes, one or two hours, or until the machine has finished working. It warns you a minute before.</li>
+<li><strong>Mute</strong> silences a machine on your Mac only. A recording keeps the sound.</li>
+<li>Its page shows its network address, with a Copy button.</li>
+<li>If a system ignores Shut Down for 90 seconds, notvm says so and offers Force Stop.</li>
+<li>The console has a find bar, and stays where you are reading.</li>
+<li>Its window opens where you left it. ⌃⌘0, 1 and 2 show the picture fitted, at 100% or at 200%.</li>
+</ul>
+<h3>Also new</h3>
+<ul>
+<li>A snapshot, copy or export you ask for that would not fit is said before it begins.</li>
+<li>Quick Look shows an exported <code>.notvm</code> file: its last screen, system, processors and memory.</li>
+<li>A card says “12 GB of 64 GB”. A dot beside the menu bar icon means a machine is working hard. Copy Machine Details, in Help, is for bug reports.</li>
+<li>With the guest helper, Linux saves power while your Mac is in Low Power Mode.</li>
+<li><a href="https://github.com/ethandadev/notvm/blob/main/docs/command-line.md" rel="noopener">From the command line</a>: a light sensor, fan noise, limits for <code>--web-share</code>, and hardware breakpoints.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li>Removing a machine could move a disk to the Trash that Undo still needed for another one.</li>
+<li>A trial with an empty disk was deleted although you had given it a color, a port or a rule.</li>
+<li>UDP packets over 1,472 bytes got lost between a machine and the network.</li>
+<li>A machine asks for its address again when a VPN goes on or off, or the Mac changes networks.</li>
+<li>With the guest helper, a picture copied on the Mac could be wiped from its clipboard (Wayland), or text replaced by older text from the machine.</li>
+<li>A recording still plays, up to its last second or two, if the machine was killed or the Mac&#x27;s disk ran full.</li>
+<li>A full battery could read as about 86% in a machine.</li>
+</ul>
+<h3>Known limits</h3>
+<ul>
+<li>What <a href="https://github.com/ethandadev/notvm/blob/main/docs/releases/1.0.0.md" rel="noopener">1.0.0 listed</a> still holds, unless these notes say otherwise.</li>
+<li>A machine with a second disk, an encrypted disk, or a drive it can write to cannot be forked while it runs.</li>
+<li>A machine with the fingerprint reader runs outside the sandbox.</li>
+<li>An x86 translator and a Vulkan driver of our own are being built. Neither is in the app.</li>
+</ul>
+<h3>Not yet tried</h3>
+<ul>
+<li>The new parts of the built app, by hand. Their pages were drawn and looked at, and some buttons were pressed in hidden test windows.</li>
+<li>A window&#x27;s remembered place and its picture sizes on a real screen, and Mute and Shut Down Later with a running machine.</li>
+<li>A fork with 3D, a window, a shared folder or Windows. Forks of a running Debian machine worked.</li>
+<li>A real game controller, a real finger on Touch ID, and a real VPN.</li>
+<li>The clipboard fixes on a real Wayland or KDE desktop, and Low Power Mode with a real power service.</li>
+<li>Quick Look in the Finder, and a signed download from the app. The five signatures were checked in tests.</li>
+<li>Fan noise: nobody has heard it yet.</li>
+</ul></section>
 <section class="release" id="v1.0.0"><h2>notvm 1.0.0</h2><p class="fine"><time datetime="2026-12-26">26 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v1.0.0" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
 <h3>What matters most</h3>
 <ul>
