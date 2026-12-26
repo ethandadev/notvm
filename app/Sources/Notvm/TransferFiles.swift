@@ -102,10 +102,30 @@ enum TransferFiles {
                     if !TransferFiles.isZeros(part) { try put(part, at: offset + Int64(start)) }
                 }
             } else {
-                try put(bytes ?? Data(count: length), at: offset)
                 // A piece that an earlier try left cut short is its full length now.
                 if end > old { try truncate(to: end) }
+                if let bytes { try put(bytes, at: offset) } else { try empty(Int(min(end, old) - offset), at: offset) }
             }
+        }
+
+        /// Make `length` bytes of what is there zeros without taking room for them: a few bytes from the other side
+        /// stand for a piece, and writing it out would fill the drive with what nobody counted.
+        private func empty(_ length: Int, at offset: Int64) throws {
+            var there = Data(count: length)
+            let got = there.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, length, offset) }
+            guard got == length else { throw TransferFiles.failure() }
+            if TransferFiles.isZeros(there) { return }
+            // Only whole blocks can be punched out; the ends around them are written.
+            var found = stat()
+            guard fstat(descriptor, &found) == 0 else { throw TransferFiles.failure() }
+            let block = max(Int64(found.st_blksize), 4096)
+            let (from, to) = ((offset + block - 1) / block * block, (offset + Int64(length)) / block * block)
+            var hole = fpunchhole_t(fp_flags: 0, reserved: 0, fp_offset: from, fp_length: to - from)
+            guard from < to, fcntl(descriptor, F_PUNCHHOLE, &hole) == 0 else {
+                return try put(Data(count: length), at: offset)
+            }
+            try put(Data(count: Int(from - offset)), at: offset)
+            try put(Data(count: Int(offset + Int64(length) - to)), at: to)
         }
 
         private func put(_ data: Data, at offset: Int64) throws {
