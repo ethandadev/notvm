@@ -1,6 +1,6 @@
 # GitHub is short of Macs, and a job that waited for one in vain fails without having run. Start such a job again, at
 # most twice, and only while its run is still the newest of its branch: an older one would take the place of a newer
-# run that waits (see `concurrency` in ci.yml). A job that failed for any other reason stays failed.
+# run that waits (see `concurrency` in ci.yml). A run with a job that failed on a runner is left alone.
 name: Retry CI without a runner
 on:
   workflow_run:
@@ -30,6 +30,10 @@ jobs:
           newest=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=$BRANCH&per_page=1" \
             --jq '.workflow_runs[0].id')
           [ "$newest" = "$RUN" ] || { echo "$BRANCH has a newer run"; exit 0; }
+          # A job that failed on a runner keeps the run red whatever becomes of the others, and would be run again too.
+          failed=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
+            --jq '[.jobs[] | select(.conclusion == "failure" and (.runner_name // "") != "")] | length')
+          [ "$failed" = 0 ] || { echo "a job failed on a runner"; exit 0; }
           for job in $(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
             --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id'); do
             if gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' | grep -q "was not acquired by Runner"
