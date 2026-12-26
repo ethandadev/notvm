@@ -1,7 +1,8 @@
 //! A frame: a command allocator, a command buffer and one argument table for both stages.
 //!
 //! Metal 4 keeps no order between encoders, so [`Frame::barrier`] is made real at the next encoder:
-//! it waits for everything the queue was given before, and everything after waits for it.
+//! it waits for everything the queue was given before, and later encoders wait for everything
+//! before the barrier.
 
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -198,12 +199,13 @@ fn within(rect: Rect, (width, height): (u32, u32)) -> bool {
     fits(rect.x, rect.width, width) && fits(rect.y, rect.height, height)
 }
 
-/// Makes a barrier real: the encoder waits for all before it, and all after it waits for the
-/// encoder.
+/// Makes a barrier real, at the start of an encoder: it waits for all before it, and later
+/// encoders wait for all before it too. The second call covers earlier encoders only in the stages
+/// it names, so it names all of them.
 fn order(encoder: &ProtocolObject<dyn MTL4CommandEncoder>, stages: MTLStages) {
     let visibility = MTL4VisibilityOptions::Device;
     encoder.barrierAfterQueueStages_beforeStages_visibilityOptions(MTLStages::All, stages, visibility);
-    encoder.barrierAfterStages_beforeQueueStages_visibilityOptions(stages, MTLStages::All, visibility);
+    encoder.barrierAfterStages_beforeQueueStages_visibilityOptions(MTLStages::All, MTLStages::All, visibility);
 }
 
 fn primitive(topology: Topology) -> MTLPrimitiveType {
