@@ -81,6 +81,7 @@ struct SnapshotTimeline: View {
             .padding(.vertical, 6)
         }
         .scrollIndicators(.automatic)
+        .defaultScrollAnchor(.trailing, for: .initialOffset)
     }
 
     private func card(_ name: String) -> some View {
