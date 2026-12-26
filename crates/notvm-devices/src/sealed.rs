@@ -368,6 +368,59 @@ pub fn prepare(
     Ok(true)
 }
 
+/// Give a disk made from another one its variables and TPM's state, sealed with the new disk's key if it has one and
+/// in the clear if not. `from` and `to` are each the variables' file and the TPM's, and what [`crate::encrypted::unlock`]
+/// gave for that disk if it is encrypted. A file that is not there is left out.
+pub fn carry(
+    from: ([&Path; 2], Option<&DataKey>),
+    to: ([&Path; 2], Option<&DataKey>),
+    flash_size: usize,
+) -> io::Result<()> {
+    let parts = |key: Option<&DataKey>| -> io::Result<Option<(Sealer, bool)>> {
+        key.map(|key| encrypted::parts(key).map(|(bytes, _, required)| (Sealer::new(bytes), required))).transpose()
+    };
+    let (old, new) = (parts(from.1)?, parts(to.1)?);
+    let required = old.as_ref().is_some_and(|(_, required)| *required);
+    let old = old.as_ref().map(|(key, _)| key);
+    let new = new.as_ref().map(|(key, _)| key);
+    let ([from_nvram, from_tpm], [to_nvram, to_tpm]) = (from.0, to.0);
+    let about = |path: &Path, e: io::Error| Error::new(e.kind(), format!("{}: {e}", path.display()));
+    let flash = || -> io::Result<()> {
+        let file = match File::open(from_nvram) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let mut image = match decide(old, required, &flash_start(&file, flash_size)?)? {
+            Some(key) => load_flash(&file, key, flash_size)?.0,
+            None => read_whole(from_nvram)?.unwrap_or_default(),
+        };
+        // As the flash reads a file that is short.
+        image.resize(flash_size, 0xff);
+        let kept = match new {
+            Some(key) => {
+                let mut plain = 0u64.to_le_bytes().to_vec();
+                plain.append(&mut image);
+                key.seal(Purpose::Nvram, &plain)?
+            }
+            None => image,
+        };
+        replace(to_nvram, &kept)
+    };
+    let tpm = || -> io::Result<()> {
+        let Some(mut state) = read_whole(from_tpm)? else { return Ok(()) };
+        if let Some(key) = decide(old, required, &state)?.filter(|_| !state.is_empty()) {
+            state = key.open(Purpose::Tpm, &state)?;
+        }
+        match new.filter(|_| !state.is_empty()) {
+            Some(key) => replace(to_tpm, &key.seal(Purpose::Tpm, &state)?),
+            None => replace(to_tpm, &state),
+        }
+    };
+    flash().map_err(|e| about(from_nvram, e))?;
+    tpm().map_err(|e| about(from_tpm, e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

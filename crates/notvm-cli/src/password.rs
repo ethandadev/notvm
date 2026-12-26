@@ -19,6 +19,9 @@ pub enum From {
     Stdin,
     /// The Keychain item with this account, for a disk's existing password.
     Keychain(String),
+    /// What a test would type.
+    #[cfg(test)]
+    Given(Vec<u8>),
 }
 
 extern "C" {
@@ -134,6 +137,8 @@ impl From {
             From::Terminal => terminal(prompt),
             From::Stdin => line(0),
             From::Keychain(account) => keychain(account),
+            #[cfg(test)]
+            From::Given(password) => Ok(Secret::new(password.clone())),
         }
     }
 
@@ -141,6 +146,8 @@ impl From {
     /// disk that is there, so with it a new one is asked for on the terminal.
     pub fn new_password(&self) -> io::Result<Secret> {
         let password = match self {
+            #[cfg(test)]
+            From::Given(password) => Secret::new(password.clone()),
             From::Stdin => line(0)?,
             From::Terminal | From::Keychain(_) => {
                 let first = terminal(c"New password: ")?;
