@@ -1,6 +1,7 @@
 //! One instruction at a time, written for clarity: this is what the translator will be compared with.
 
 mod bcd;
+mod event;
 mod flow;
 mod int;
 mod segment;
@@ -8,6 +9,8 @@ mod string;
 mod x87;
 
 pub use x87::X87;
+
+pub use event::{deliver, Event};
 
 use crate::decode::decode;
 use crate::flags;
@@ -26,6 +29,8 @@ pub enum Stop {
     Halt,
     /// SYSCALL has run, with RCX and R11 as they were: what it enters is not modelled yet.
     Syscall,
+    /// A fault while delivering a double fault: the processor has shut down.
+    Shutdown,
     /// INT n has run: delivery through the IDT is not modelled yet.
     Interrupt(u8),
     /// An instruction this interpreter does not have yet. Nothing has changed, and it is not the

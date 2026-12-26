@@ -23,6 +23,6 @@ pub mod sys;
 
 pub use decode::{decode, Short};
 pub use insn::{Insn, MemRef, Op, Operand};
-pub use interp::{step, Stop, X87};
+pub use interp::{deliver, step, Event, Stop, X87};
 pub use mmu::{Invalidate, Mmu, Physical};
 pub use state::{Access, Cpu, Fault, Memory, Mode, Ports, Segment};
