@@ -168,3 +168,22 @@ private final class Holder: NSView {
     await settle()
     #expect(window.firstResponder === list)
 }
+
+@MainActor @Test func noTwoThingsTheMacOffersOfOneMachineShareASymbol() throws {
+    let keep = try Keep("palette-symbols")
+    var linux = Machine(name: "Debian", system: .windows, disk: try keep.file("a.img").path)
+    linux.advanced.forward = "2222:22"
+    try keep.add(linux)
+    for running in [false, true] {
+        keep.library.running = running ? [linux.id] : []
+        let symbols = PaletteCommand.all(in: keep.library, hooks: .init())
+            // The screen sizes are one thing said several ways, and going to a machine shows its system.
+            .filter { !$0.id.hasPrefix("size ") && !$0.id.hasPrefix("open ") }
+            .map(\.symbol)
+        // Wi-Fi's and Bluetooth's, Suspend's and the rest are each their own.
+        #expect(Set(symbols).count == symbols.count, "\(symbols.sorted())")
+        for symbol in symbols {
+            #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol)")
+        }
+    }
+}

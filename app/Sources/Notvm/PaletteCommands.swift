@@ -96,7 +96,7 @@ struct PaletteCommand: Identifiable {
                 add("screenshot", String(localized: "Copy Screenshot of \(name)"), "doc.on.doc", shortcut: "⇧⌘C") {
                     library.copyScreenshot(of: id)
                 }
-                add("save-screenshot", String(localized: "Save Screenshot of \(name)…"), "camera", shortcut: "⇧⌘S") {
+                add("save-screenshot", String(localized: "Save Screenshot of \(name)…"), "photo.badge.arrow.down", shortcut: "⇧⌘S") {
                     library.saveScreenshot(of: id)
                 }
                 if Recordings.shared.active[id] != nil {
@@ -107,7 +107,7 @@ struct PaletteCommand: Identifiable {
                     add("record", String(localized: "Record the Screen of \(name)…"), "record.circle") {
                         library.startRecording(of: id, sound: false)
                     }
-                    add("record-sound", String(localized: "Record the Screen of \(name) with Sound…"), "record.circle",
+                    add("record-sound", String(localized: "Record the Screen of \(name) with Sound…"), "waveform.circle",
                         queryOnly: true) { library.startRecording(of: id, sound: true) }
                 }
             }
@@ -159,7 +159,7 @@ struct PaletteCommand: Identifiable {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: machine.disk)])
         }
         if machine.sshCommand() != nil {
-            add("ssh", String(localized: "Copy ssh Command for \(name)"), "terminal") { library.copySSHCommand(of: machine) }
+            add("ssh", String(localized: "Copy ssh Command for \(name)"), "doc.on.clipboard") { library.copySSHCommand(of: machine) }
         }
         let tabs = MachineTab.tabs(for: machine)
         func show(_ tab: MachineTab) {
@@ -170,7 +170,7 @@ struct PaletteCommand: Identifiable {
         if tabs.contains(.snapshots) {
             add("snapshots", String(localized: "Snapshots of \(name)"), "clock") { show(.snapshots) }
         }
-        add("console", String(localized: "Console of \(name)"), "apple.terminal", queryOnly: true) { show(.console) }
+        add("console", String(localized: "Console of \(name)"), "text.alignleft", queryOnly: true) { show(.console) }
         if library.floating == id {
             add("float", String(localized: "Close Small Window"), "pip.exit") { library.closeFloating() }
         } else if library.canFloat(machine) {
@@ -194,8 +194,8 @@ struct PaletteCommand: Identifiable {
                                            queryOnly: queryOnly, run: run))
         }
         if library.running.count > 1 {
-            add("suspend-all", String(localized: "Suspend All"), "moon.zzz") { Task { await library.suspendAll() } }
-            add("shutdown-all", String(localized: "Shut Down All"), "power") { library.shutDownAll() }
+            add("suspend-all", String(localized: "Suspend All"), "moon.stars") { Task { await library.suspendAll() } }
+            add("shutdown-all", String(localized: "Shut Down All"), "poweroff") { library.shutDownAll() }
         }
         add("new", String(localized: "New Machine…"), "plus", "⌘N") { library.creating = true }
         add("add", String(localized: "Use an Existing Disk…"), "externaldrive.badge.plus", "⌘O") { library.adding = true }
@@ -214,7 +214,7 @@ struct PaletteCommand: Identifiable {
             Updater.shared.check(userInitiated: true)
         }
         add("report", String(localized: "Report a Bug…"), "ladybug") { library.reporting = ReportRequest(mode: .bug) }
-        add("logs", String(localized: "Show Logs Folder"), "folder") { Support.showLogs() }
+        add("logs", String(localized: "Show Logs Folder"), "doc.text.magnifyingglass") { Support.showLogs() }
         return commands
     }
 }
