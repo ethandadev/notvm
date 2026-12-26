@@ -1,5 +1,7 @@
 //! How large the guest's picture is shown: fitted to the window, or each of its pixels as one or two of the screen's.
 
+use notvm_core::fb::MIN_SIZE;
+
 /// Fitted to the window, at 100%, or at 200%.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Zoom {
@@ -27,6 +29,23 @@ impl Zoom {
         match self {
             Zoom::Double => (width / 2, height / 2),
             _ => (width, height),
+        }
+    }
+
+    /// The zoom to show a picture of `picture` pixels at in `area`: fitted, if a guest that follows the window is
+    /// already at the smallest screen it can have and that does not fit, since what is cut off cannot be reached.
+    pub(crate) fn in_area(self, area: Area, picture: (u32, u32)) -> Zoom {
+        let (width, height) = self.guest_size(area.width as u32, area.height as u32);
+        let whole = shown(area, picture, self);
+        let stuck = |asked: u32, least: u32, picture: u32, size: f64, room: f64| {
+            asked < least && picture <= least && size > room
+        };
+        if stuck(width, MIN_SIZE.0, picture.0, whole.width, area.width)
+            || stuck(height, MIN_SIZE.1, picture.1, whole.height, area.height)
+        {
+            Zoom::Fit
+        } else {
+            self
         }
     }
 
@@ -104,6 +123,19 @@ mod tests {
         assert_eq!((area.x, area.y), (-600.0, -300.0));
         let (x, _) = pointer(WINDOW, (1600, 800), Zoom::Double, (0.0, 500.0));
         assert!(x.abs_diff((600.0 / 3199.0 * f64::from(POINTER_MAX)) as u16) <= 1, "{x}");
+    }
+
+    #[test]
+    fn a_guest_that_can_be_no_smaller_is_fitted() {
+        let window = |width: f64, height: f64| Area { x: 0.0, y: 0.0, width, height };
+        for (width, height) in [(1280.0, 800.0), (1024.0, 768.0)] {
+            assert_eq!(Zoom::Double.in_area(window(width, height), MIN_SIZE), Zoom::Fit, "{width}x{height}");
+        }
+        assert_eq!(Zoom::Actual.in_area(window(600.0, 400.0), MIN_SIZE), Zoom::Fit);
+        assert_eq!(Zoom::Double.in_area(window(1920.0, 1200.0), (960, 600)), Zoom::Double);
+        assert_eq!(Zoom::Double.in_area(window(1280.0, 960.0), MIN_SIZE), Zoom::Double);
+        // A guest that does not follow the window keeps its zoom, cut off as it may be.
+        assert_eq!(Zoom::Double.in_area(window(1200.0, 700.0), (1920, 1080)), Zoom::Double);
     }
 
     #[test]

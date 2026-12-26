@@ -175,17 +175,27 @@ impl<I: Input> App<I> {
         // The picture starts below the strip beside a notch.
         let top = self.fit.map_or(0.0, |f| f.top * f.scale);
         let area = Area { x: 0.0, y: top, width: f64::from(size.width), height: f64::from(size.height) - top };
-        let zoom = if self.immersive.is_some() { Zoom::Fit } else { self.zoom };
-        view::shown(area, self.picture, zoom)
+        view::shown(area, self.picture, self.zoom_in(area))
+    }
+
+    /// The zoom in force in `area`.
+    fn zoom_in(&self, area: Area) -> Zoom {
+        if self.immersive.is_some() {
+            Zoom::Fit
+        } else {
+            self.zoom.in_area(area, self.picture)
+        }
     }
 
     /// Put the picture's layer where the pointer takes it to be.
     fn lay_out(&self) {
         let Some((window, layer)) = &self.window else { return };
-        if self.immersive.is_some() || self.zoom == Zoom::Fit {
+        let size = window.inner_size();
+        let whole = Area { x: 0.0, y: 0.0, width: f64::from(size.width), height: f64::from(size.height) };
+        if self.zoom_in(whole) == Zoom::Fit {
             layer.arrange(self.fit.map_or(0.0, |f| f.top));
         } else {
-            let area = self.picture_area(window.inner_size());
+            let area = self.picture_area(size);
             let scale = window.scale_factor();
             layer.frame(area.x / scale, area.y / scale, area.width / scale, area.height / scale);
         }
