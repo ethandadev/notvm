@@ -13,7 +13,7 @@ use notvm_hv::Gic;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use usb::{Contact, HidDevice, Kind, PadState};
+use usb::{Contact, HidDevice, Kind, PadState, MEDIA_DCI};
 
 const OP: u64 = 0x20;
 const DB: u64 = 0x1000;
@@ -907,9 +907,13 @@ impl Inner {
         if !ring.valid {
             return;
         }
-        while matches!(&self.devs[port], Some(Attached::Hid(d)) if d.has_report()) {
+        // The media keys' endpoint has its own reports.
+        let media = dci == MEDIA_DCI && matches!(&self.devs[port], Some(Attached::Hid(d)) if d.has_media_keys());
+        let waiting = |d: &HidDevice| if media { d.has_media_report() } else { d.has_report() };
+        while matches!(&self.devs[port], Some(Attached::Hid(d)) if waiting(d)) {
             let Some((addr, d)) = self.fetch(&mut ring) else { break };
             let rep = match self.devs[port].as_mut() {
+                Some(Attached::Hid(d)) if media => d.poll_media().unwrap_or_default(),
                 Some(Attached::Hid(d)) => d.poll_in().unwrap_or_default(),
                 _ => break,
             };
@@ -944,6 +948,9 @@ impl Inner {
         for s in 1..=NSLOTS {
             if self.slots[s].enabled && self.slots[s].port == port && self.usbcmd & 1 != 0 {
                 self.poll_in(s, 3);
+                if matches!(&self.devs[port], Some(Attached::Hid(d)) if d.has_media_keys()) {
+                    self.poll_in(s, MEDIA_DCI);
+                }
             }
         }
     }
@@ -1110,6 +1117,11 @@ impl XhciInput {
         s.poll_port(0);
     }
 
+    /// Whether the keyboard has the media keys ([`notvm_core::media`]).
+    pub fn has_media_keys(&self) -> bool {
+        matches!(&self.0.lock().unwrap().devs[0], Some(Attached::Hid(d)) if d.has_media_keys())
+    }
+
     pub fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i16) {
         self.with_pointer(|d| d.mouse(dx, dy, buttons, wheel), Kind::Mouse);
     }
@@ -1234,11 +1246,17 @@ impl Xhci {
     }
 
     /// Show the hardware of this revision (`notvm_core::hardware`): from [`notvm_core::hardware::V1_0`] the controller
-    /// has the PCI Express capability of an integrated endpoint, and before it none, as v0.9.0 had.
+    /// has the PCI Express capability of an integrated endpoint, and before it none, as v0.9.0 had. From
+    /// [`notvm_core::hardware::V1_4`] the keyboard has its media keys.
     pub fn set_hardware(&mut self, revision: u32) {
         if revision >= notvm_core::hardware::V1_0 && !self.pcie {
             self.cfg.add_pcie_integrated_endpoint();
             self.pcie = true;
+        }
+        if revision >= notvm_core::hardware::V1_4 {
+            if let Some(Attached::Hid(keyboard)) = self.inner.lock().unwrap().devs[0].as_mut() {
+                keyboard.add_media_keys();
+            }
         }
     }
 
