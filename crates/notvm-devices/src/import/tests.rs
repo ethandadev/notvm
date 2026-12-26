@@ -486,9 +486,9 @@ fn takes_raw_disks_and_nothing_else() {
     let dir = Dir::new("raw");
     let raw = dir.file("a.raw", &pattern(8192));
     assert_eq!(copies(&dir, &raw), pattern(8192));
-    refused(&dir.file("a.zip", b"PK\x03\x04 and so on"), "not a qcow2, VMDK, VDI or raw");
+    refused(&dir.file("a.zip", b"PK\x03\x04 and so on"), "not a qcow2, VMDK, VDI, VHD or raw");
     refused(&dir.file("a.img", b""), "size of a disk");
-    refused(&dir.file("a.vhd", b"conectix"), "VHD");
+    refused(&dir.file("a.vhd", b"conectix"), "cut short");
     refused(&dir.file("a.vmdk", b"COWD\0\0\0\0"), "ESXi");
     refused(&dir.file("a.ndisk", b"NOTVMDSK"), "already");
     refused(&dir.0, "not a file");
@@ -664,8 +664,12 @@ fn made(packed: &[u8]) -> Vec<u8> {
     inflate(packed, 8 << 20).unwrap()
 }
 
-const MADE: &[(&str, &[u8])] =
-    &[("dyn.vdi", include_bytes!("made/dyn.vdi.deflate")), ("fixed.vdi", include_bytes!("made/fixed.vdi.deflate"))];
+const MADE: &[(&str, &[u8])] = &[
+    ("dyn.vdi", include_bytes!("made/dyn.vdi.deflate")),
+    ("fixed.vdi", include_bytes!("made/fixed.vdi.deflate")),
+    ("dyn.vhd", include_bytes!("made/dyn.vhd.deflate")),
+    ("fixed.vhd", include_bytes!("made/fixed.vhd.deflate")),
+];
 
 #[test]
 fn reads_images_that_virtualbox_made() {
@@ -695,16 +699,88 @@ fn turns_down_vdi_it_cannot_read() {
     refused(&dir.file("a.vdi", &good[..good.len() - 1]), "cut short");
 }
 
+/// Put the checksum of a VHD's footer or header right again.
+fn seal(bytes: &mut [u8], at: usize, len: usize, field: usize) {
+    let sum = vhd::checksum(&bytes[at..at + len], field);
+    bytes[at + field..at + field + 4].copy_from_slice(&sum.to_be_bytes());
+}
+
+/// A differencing VHD over `parent.vhd` in blocks of 4 KiB, built byte by byte from Microsoft's format: of the first
+/// block, sectors 1 and 2 are its own; the others, and every other block, are the parent's.
+fn vhd_child(size: u64, parent_id: &[u8], name: &str) -> Vec<u8> {
+    let mut v = vec![0; 8 << 10];
+    let mut footer = [0; 512];
+    footer[..8].copy_from_slice(b"conectix");
+    footer[16..24].copy_from_slice(&512u64.to_be_bytes());
+    footer[48..56].copy_from_slice(&size.to_be_bytes());
+    footer[60..64].copy_from_slice(&4u32.to_be_bytes());
+    footer[68..84].fill(0x77);
+    seal(&mut footer, 0, 512, 64);
+    put(&mut v, 0, &footer);
+    put(&mut v, 512, b"cxsparse");
+    put(&mut v, 512 + 16, &1536u64.to_be_bytes());
+    put(&mut v, 512 + 28, &(size.div_ceil(4096) as u32).to_be_bytes());
+    put(&mut v, 512 + 32, &4096u32.to_be_bytes());
+    put(&mut v, 512 + 40, parent_id);
+    let wide: Vec<u8> = format!(".\\{name}").encode_utf16().flat_map(u16::to_le_bytes).collect();
+    put(&mut v, 512 + 576, b"W2ru");
+    put(&mut v, 512 + 576 + 8, &(wide.len() as u32).to_be_bytes());
+    put(&mut v, 512 + 576 + 16, &7168u64.to_be_bytes());
+    put(&mut v, 7168, &wide);
+    seal(&mut v, 512, 1024, 36);
+    v[1536..1536 + 1280 * 4].fill(0xff);
+    // The block: its bitmap in sector 16, its eight sectors from 17.
+    put(&mut v, 1536, &16u32.to_be_bytes());
+    put(&mut v, 8192, &[0b0110_0000]);
+    put(&mut v, 8192 + 511, &[0]);
+    put(&mut v, 8704, &[0x5a; 4096]);
+    put(&mut v, 8704 + 4096, &footer);
+    v
+}
+
+/// A [`vhd_child`] beside its parent, and the disk the two make.
+fn vhd_pair(dir: &Dir) -> (Vec<u8>, Vec<u8>) {
+    let parent = made(MADE[2].1);
+    let id = parent[parent.len() - 512 + 68..][..16].to_vec();
+    dir.file("parent.vhd", &parent);
+    let mut disk = made_disk();
+    disk[512..1536].fill(0x5a);
+    (vhd_child(disk.len() as u64, &id, "parent.vhd"), disk)
+}
+
+#[test]
+fn reads_a_differencing_vhd_over_its_parent() {
+    let dir = Dir::new("vhd-over");
+    let (child, disk) = vhd_pair(&dir);
+    let path = dir.file("child.vhd", &child);
+    assert!(read_all(&path).unwrap() == disk);
+    assert!(copies(&dir, &path) == disk);
+    let size = disk.len() as u64;
+    refused(&dir.file("a.vhd", &vhd_child(size, &[1; 16], "parent.vhd")), "ids differ");
+    refused(&dir.file("a.vhd", &vhd_child(size, &[1; 16], "gone.vhd")), "is not there");
+    refused(&dir.file("a.vhd", &vhd_child(size, &[0x77; 16], "a.vhd")), "comes back");
+    let mut damaged = child.clone();
+    damaged[512 + 100] ^= 1;
+    refused(&dir.file("a.vhd", &damaged), "header is damaged");
+}
+
 /// Damaged and random files of the kinds that are read through a map of blocks, mostly: open, read, never a panic.
 #[test]
 fn damaged_maps_are_an_error_and_never_a_panic() {
     let dir = Dir::new("damage-maps");
-    let images: Vec<(&str, Vec<u8>)> = MADE.iter().map(|(name, packed)| (*name, made(packed))).collect();
+    let mut images: Vec<(&str, Vec<u8>)> = MADE.iter().map(|(name, packed)| (*name, made(packed))).collect();
+    images.push(("child.vhd", vhd_pair(&dir).0));
     for seed in crate::fuzz::seeds("mapped importers", 1500) {
         let mut rng = Rng::new(seed);
         let (name, good) = &images[seed as usize % images.len()];
         let mut bytes = good.clone();
         rng.damage(&mut bytes);
+        // With the checksums put right half the time, so that what is behind them is reached.
+        if name.ends_with(".vhd") && bytes.len() >= 1536 && rng.below(2) == 0 {
+            let end = bytes.len() - 512;
+            seal(&mut bytes, end, 512, 64);
+            seal(&mut bytes, 512, 1024, 36);
+        }
         // Now and then nothing of the image but what says which kind it is.
         if rng.below(8) == 0 {
             let keep = HEAD.min(bytes.len());

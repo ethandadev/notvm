@@ -1,9 +1,9 @@
-//! Reading other programs' disk images, qcow2, VMDK and VDI, to copy them into notvm's own (a raw file or `.ndisk`). Only
+//! Reading other programs' disk images, qcow2, VMDK, VDI and VHD, to copy them into notvm's own (a raw file or `.ndisk`). Only
 //! ever read: a machine never runs on one.
 //!
 //! These files come from anywhere, so every size, offset and table is checked before it is used. Nothing they say may
 //! have another file of the Mac read, save the parts of a split VMDK and the images that others sit on (a qcow2
-//! backing file, the parent of a VMDK snapshot), which have to be in the folder of the image that was chosen, or in a
+//! backing file, the parent of a VMDK snapshot or of a differencing VHD), which have to be in the folder of the image that was chosen, or in a
 //! folder below it: a name that goes up with `..`, starts at the root, or is a link is turned down, as is a chain
 //! that comes back to an image it has read or is more than [`MAX_CHAIN`] images long. Encrypted images are turned down.
 use crate::image::{self, Image, Source, MAX_SIZE};
@@ -32,6 +32,7 @@ pub enum Format {
     Qcow2,
     Vmdk,
     Vdi,
+    Vhd,
 }
 
 impl Format {
@@ -41,6 +42,7 @@ impl Format {
             Format::Qcow2 => "qcow2",
             Format::Vmdk => "VMDK",
             Format::Vdi => "VDI",
+            Format::Vhd => "VHD",
         }
     }
 }
@@ -70,6 +72,8 @@ pub fn looks_like(path: &Path) -> Option<Format> {
         b"QFI\xfb" => Some(Format::Qcow2),
         b"KDMV" => Some(Format::Vmdk),
         _ if is_vdi(&head) => Some(Format::Vdi),
+        // A fixed one has its mark only at its end, and is the disk itself before it.
+        _ if head.starts_with(vhd::MAGIC) => Some(Format::Vhd),
         _ => None,
     }
 }
@@ -98,8 +102,10 @@ pub fn refuse_packed(path: &Path) -> io::Result<()> {
         ("an encrypted notvm disk under another name", "name it to end in .nenc")
     } else if head.starts_with(cowd::MAGIC) {
         ("an ESXi snapshot disk", import)
-    } else if head.starts_with(b"conectix") || head.starts_with(b"vhdxfile") {
-        ("a VHD or VHDX image", raw)
+    } else if head.starts_with(vhd::MAGIC) {
+        ("a VHD image", import)
+    } else if head.starts_with(b"vhdxfile") {
+        ("a VHDX image", raw)
     } else {
         return Ok(());
     };
@@ -592,6 +598,7 @@ enum Expect {
     Raw,
     Qcow2,
     Vmdk,
+    Vhd,
 }
 
 const BACKING_FORMAT: u32 = 0xe279_2aca;
@@ -929,6 +936,47 @@ struct Extent {
     part: Part,
 }
 
+/// Whether the file ends in a VHD's footer, as a fixed one only does.
+fn ends_as_vhd(file: &File) -> io::Result<bool> {
+    let mut mark = [0; 8];
+    if let Some(at) = file.metadata()?.len().checked_sub(SECTOR) {
+        padded(file, &mut mark, at)?;
+    }
+    Ok(mark == vhd::MAGIC)
+}
+
+fn hex(id: &[u8]) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The disk a differencing VHD sits on: the first of the names it gives that there is a file for, which must have the
+/// id it was told to expect.
+fn named_parent(from: &Path, names: &[String], id: &str, expect: Expect, chain: &mut Chain) -> io::Result<Rc<Foreign>> {
+    let mut refused = bad("the image keeps only its changes to another one, and does not say which");
+    for name in names {
+        let under = match chain.parent_path(from, name) {
+            Ok(under) if under.symlink_metadata().is_ok() => under,
+            Ok(under) => {
+                refused =
+                    Error::new(ErrorKind::NotFound, format!("{}, which it sits on, is not there", under.display()));
+                continue;
+            }
+            Err(e) => {
+                refused = e;
+                continue;
+            }
+        };
+        let parent = Foreign::open_in(&under, false, expect, chain)?;
+        if parent.cid.as_deref() != Some(id) {
+            return Err(bad(format!(
+                "the image sits on {name:?}, which is not the disk it was made from (their ids differ)"
+            )));
+        }
+        return Ok(Rc::new(parent));
+    }
+    Err(refused)
+}
+
 /// A part's name may only be that of a `.vmdk` file in the descriptor's own directory: a descriptor that came from
 /// someone else could otherwise copy any file of the Mac into the disk.
 fn part_name(name: &str) -> io::Result<&str> {
@@ -1043,7 +1091,7 @@ enum Reader {
 pub struct Foreign {
     reader: Reader,
     size: u64,
-    /// A VMDK's content id, which the snapshots made of it carry.
+    /// What the images made on this one carry to know it by: a VMDK's content id, a VHD's id.
     cid: Option<String>,
 }
 
@@ -1067,7 +1115,11 @@ impl Foreign {
         padded(&file, &mut head, 0)?;
         // An image that something sits on is not taken for a raw disk unless it is said to be one.
         let wrong = || {
-            let what = if expect == Expect::Qcow2 { "a qcow2" } else { "a VMDK" };
+            let what = match expect {
+                Expect::Qcow2 => "a qcow2",
+                Expect::Vhd => "a VHD",
+                _ => "a VMDK",
+            };
             bad(format!("{} is not {what} image, as the image that sits on it says", path.display()))
         };
         if expect == Expect::Raw {
@@ -1104,8 +1156,18 @@ impl Foreign {
                 "this is the part of an ESXi snapshot that holds its changes. Choose the .vmdk file that names it, \
                  usually the one without \"-delta\" in its name, with the disk it was made from beside it",
             ));
-        } else if head.starts_with(b"conectix") || head.starts_with(b"vhdxfile") {
-            return Err(unsupported("VHD and VHDX disks are not read; convert it first: qemu-img convert -O raw"));
+        } else if head.starts_with(vhd::MAGIC) || ending == "vhd" && ends_as_vhd(&file)? {
+            if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Vhd) {
+                return Err(wrong());
+            }
+            let vhd::Vhd { mut map, id, parent } = vhd::open(file)?;
+            if let Some(link) = parent {
+                map.parent = Some(named_parent(path, &link.names, &hex(&link.id), Expect::Vhd, chain)?);
+            }
+            let size = map.size;
+            (Reader::Mapped(Format::Vhd, Box::new(map)), size, Some(hex(&id)))
+        } else if head.starts_with(b"vhdxfile") {
+            return Err(unsupported("VHDX disks are not read; convert it first: qemu-img convert -O raw"));
         } else if is_vdi(&head) {
             if !matches!(expect, Expect::Chosen | Expect::Anything) {
                 return Err(wrong());
@@ -1128,8 +1190,8 @@ impl Foreign {
             }
             (Reader::Raw(Image::Raw(file)), size, None)
         } else if expect == Expect::Chosen {
-            return Err(unsupported(format!("{} is not a qcow2, VMDK, VDI or raw disk image", path.display())));
-        } else if matches!(expect, Expect::Qcow2 | Expect::Vmdk) {
+            return Err(unsupported(format!("{} is not a qcow2, VMDK, VDI, VHD or raw disk image", path.display())));
+        } else if matches!(expect, Expect::Qcow2 | Expect::Vmdk | Expect::Vhd) {
             return Err(wrong());
         } else {
             return Err(unsupported(format!(
@@ -1234,6 +1296,7 @@ mod mapped;
 #[cfg(test)]
 mod tests;
 mod vdi;
+mod vhd;
 mod zstd;
 
 #[cfg(test)]
