@@ -13,6 +13,7 @@ mod branch;
 mod constant;
 mod flags;
 mod int;
+mod mem;
 mod system;
 
 pub use table::*;

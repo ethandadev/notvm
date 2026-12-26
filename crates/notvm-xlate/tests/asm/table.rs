@@ -209,6 +209,15 @@ pub fn sp_name(size: Size, number: u8) -> String {
     }
 }
 
+/// The name of a base register.
+pub fn base(number: u8) -> String {
+    sp_name(Size::X, number)
+}
+
+pub fn base_reg(number: u8) -> Base {
+    sp!(number, r => r.into())
+}
+
 pub fn v(number: u8) -> VReg {
     VReg::new(number).unwrap()
 }

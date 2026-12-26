@@ -194,6 +194,7 @@ mod branch;
 mod constant;
 mod flags;
 mod int;
+mod mem;
 mod system;
 
 pub use bits::*;
@@ -201,6 +202,7 @@ pub use branch::{branch_word, Label, Target};
 use branch::{Fixup, Reach};
 pub use constant::*;
 pub use int::*;
+pub use mem::*;
 pub use system::*;
 
 /// Instructions in the making. [`Asm::finish`] joins the branches to their labels.
