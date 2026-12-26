@@ -92,6 +92,7 @@ fn number(v: i64) -> F80 {
 }
 
 const IE: u16 = 1;
+const DE: u16 = 2;
 const ZE: u16 = 4;
 const OE: u16 = 8;
 const UE: u16 = 0x10;
@@ -204,6 +205,25 @@ fn an_unmasked_stack_fault_changes_nothing() {
     m.ok(FADDP);
     assert_eq!(m.status() & (IE | SF | C1 | ES), IE | SF | ES);
     assert_eq!(m.cpu.x87.empty, 0xff);
+}
+
+#[test]
+fn an_unmasked_denormal_stops_before_any_rounding() {
+    let denormal = F80::from_bytes([3, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let third = F80::from_bytes([0xab, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xfd, 0x3f]);
+    // FADD ST0, ST1; FMUL ST0, ST1; FSIN. Rounding to nearest, then up.
+    let cases: [(&[u8], F80); 3] = [(&[0xd8, 0xc1], F80::ONE), (&[0xd8, 0xc9], third), (&[0xd9, 0xfe], F80::ZERO)];
+    for control in [0x37d, 0xb7d] {
+        for (code, other) in cases {
+            let mut m = Machine::new();
+            m.stack(&[denormal, other]);
+            m.control(control);
+            let before = m.status();
+            m.ok(code);
+            assert_eq!(m.status() ^ before, DE | ES | BUSY, "{code:02x?} under {control:x}");
+            assert_eq!((m.st(0), m.st(1)), (Some(denormal), Some(other)));
+        }
+    }
 }
 
 #[test]

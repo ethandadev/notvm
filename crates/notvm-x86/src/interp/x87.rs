@@ -166,8 +166,13 @@ impl Unit {
         v
     }
 
-    /// Set C1 by the rounding, and leave the other condition bits.
+    /// Set C1 by the rounding, and leave the other condition bits. An instruction that an
+    /// unmasked exception stops computes nothing, so its rounding raises nothing either.
     fn rounded(&mut self) {
+        if self.blocked() {
+            self.env.flags &= f80::BEFORE;
+            self.env.up = false;
+        }
         let up = if self.env.up { C1 } else { 0 };
         self.x.condition(C1, up);
     }
