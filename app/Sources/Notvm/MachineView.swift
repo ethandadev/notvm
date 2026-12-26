@@ -60,6 +60,10 @@ struct MachineView: View {
     @Environment(Connections.self) private var connections: Connections?
     @State var machine: Machine
     @AppStorage("machineTab") private var tab = MachineTab.general
+    /// The part whose page is drawn, which follows `tab` a step behind, so that which way it comes in is settled before
+    /// it is put in. Nil until the page has appeared.
+    @State private var shownTab: MachineTab?
+    @State private var forward = true
     @State private var plugged: [USBDevice] = []
     @State private var showingNames = false
     @State private var typed = ""
@@ -106,22 +110,23 @@ struct MachineView: View {
             InstalledBanner(machine: machine).id(machine.id)
             HealthStrip(machine: machine, makeBigger: { (tab, showingDisk) = (.general, true) })
             ScrollViewReader { scroll in
+                let page = shownTab ?? tab
                 // Old and new lie over each other as one gives way, and do not split the height between them.
                 ZStack {
                     Form {
                         // Where what it was started with is known, the banner above says when something waits.
-                        if running && tab != .console && tab != .snapshots && library.changesWaiting(machine) == nil {
+                        if running && page != .console && page != .snapshots && library.changesWaiting(machine) == nil {
                             Label("The machine is running. Changes apply at its next start.", systemImage: "info.circle")
                                 .foregroundStyle(.secondary)
                         }
-                        if frozen && (tab == .general || tab == .hardware || tab == .display || tab == .advanced) {
+                        if frozen && (page == .general || page == .hardware || page == .display || page == .advanced) {
                             Label("""
                                 This machine is suspended. To change its hardware or disk, first resume it and shut it \
                                 down, or discard its saved state.
                                 """, systemImage: "moon.zzz")
                                 .foregroundStyle(.secondary)
                         }
-                        switch tabs.contains(tab) ? tab : .general {
+                        switch tabs.contains(page) ? page : .general {
                         case .general:
                             general
                         case .hardware:
@@ -138,22 +143,20 @@ struct MachineView: View {
                         }
                     }
                     .formStyle(.grouped)
-                    .focusable(pageLeft != tab)
+                    .focusable(pageLeft != page)
                     .focusEffectDisabled()
                     .focused($focus, equals: .page)
                     .defaultFocus($focus, .page)
                     .onChange(of: focus) { old, new in
                         if new == .page {
-                            pageHeld = tab
-                        } else if old == .page, pageHeld == tab {
-                            pageLeft = tab
+                            pageHeld = page
+                        } else if old == .page, pageHeld == page {
+                            pageLeft = page
                         }
                     }
-                    // Coming back to a tab starts the keyboard on its page again.
-                    .onChange(of: tab) { pageLeft = nil }
                     // Each section is a view of its own, so that one rises in as the other leaves.
-                    .id(tab)
-                    .transition(.moving(.rise, still: still))
+                    .id(page)
+                    .transition(.moving(.sideways(forward: forward), still: still))
                 }
                 .task(id: showingDisk) {
                     guard showingDisk else { return }
@@ -192,9 +195,19 @@ struct MachineView: View {
             if library.asked == .names { showingNames = true }
             // Each machine opens on the part of its page it was last left on.
             if let saved = MachineTab.remembered(for: machine.id), tabs.contains(saved) { tab = saved }
+            // With no animation: the page it opens on has not come from anywhere.
+            shownTab = tab
             library.startWatchingMac()
         }
-        .onChange(of: tab) { _, now in MachineTab.remember(now, for: machine.id) }
+        // However the tab was picked: the tabs, the keys, the checklist, a banner or the command palette.
+        .onChange(of: tab) { _, now in
+            MachineTab.remember(now, for: machine.id)
+            // Coming back to a tab starts the keyboard on its page again.
+            pageLeft = nil
+            guard let shown = shownTab, shown != now else { return }
+            forward = now.isAfter(shown)
+            withAnimation(.moves(still: still)) { shownTab = now }
+        }
         .task {
             // For a picture of the app: the form has to show the bigger size before it can ask about it.
             guard case .grow(let gigabytes) = library.asked else { return }
