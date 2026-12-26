@@ -3985,6 +3985,9 @@
     "The shared folder “%@” is served to this machine over this network." : {
 
     },
+    "The signature on %@’s list of checksums is not right, so nothing was downloaded. Try again later." : {
+
+    },
     "The system inside is asked to shut down, as by its power button, and the machine is started again once it has. Save your work first." : {
 
     },
