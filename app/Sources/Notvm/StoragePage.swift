@@ -129,7 +129,7 @@ struct StoragePage: View {
         items("Unfinished imports", survey.items.filter { $0.kind == .leftover })
         if let doubt = survey.doubt {
             Section {
-                Text("No disk can be moved to the Trash from here: notvm cannot tell what uses them while “\(doubt)” cannot be read or is set aside.")
+                Text("No disk or throwaway copy can be moved to the Trash from here: notvm cannot tell what uses them while “\(doubt)” cannot be read or is set aside.")
                     .textSelection(.enabled)
             }
         }

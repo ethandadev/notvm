@@ -274,8 +274,10 @@ struct StorageSurvey: Sendable, Equatable {
                 }
             }
             if claims.busy { return .busy }
-            // An installer is nothing's base unless an image says so, which has been looked for.
-            return survey.doubt != nil && kind != .installer ? .unsure : nil
+            // An installer is nothing's base unless an image says so, which has been looked for. A throwaway copy
+            // belongs to a machine, which may be one that could not be read.
+            let installer = (path as NSString).deletingLastPathComponent == places[1].path
+            return survey.doubt != nil && !installer ? .unsure : nil
         }
 
         func add(_ path: String, _ kind: Kind) {
