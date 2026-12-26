@@ -553,11 +553,13 @@ These readers were written from the formats' descriptions. What they were tried 
 - **zlib** clusters and VMDK's compressed grains: against Python's zlib (as before).
 - **Backing files and VMDK parents**: **only against images built by hand** by the tests, following the formats'
   descriptions: chains of up to 17 images, loops, names that leave the folder, links, wrong and missing formats, and
-  parents that were damaged. Of these, one chain has also been read as qemu made it (below); no VMDK parent has.
+  parents that were damaged. Of these, one chain has also been read as qemu made it (below), and so has one VMDK
+  snapshot on its parent.
 - Of whole files made by other programs: Debian's compressed qcow2 cloud image (booted to its login prompt), and
   images of a 1 GB ext4 disk written by `qemu-img` 10.0.13, whose imports had the SHA-256 of the original: qcow2 plain,
-  with zlib and with zstd, a chain of three qcow2 files, and VMDK monolithicSparse and streamOptimized. None from VMware
-  or VirtualBox.
+  with zlib and with zstd, a chain of three qcow2 files, and VMDK monolithicSparse and streamOptimized. VMDK
+  monolithicFlat, twoGbMaxExtentSparse and twoGbMaxExtentFlat, and the snapshot, were tried with a 3 GB raw image, not
+  that disk. None from VMware or VirtualBox.
 
 Check that an imported system starts before you delete the original. A system installed for an Intel or AMD computer
 does not start on an Apple silicon Mac, whatever its format; one set up for another hypervisor's devices may need
