@@ -27,7 +27,7 @@ struct DrivesSection: View {
                 Button("Attach a Drive…") { library.chooseDrive(for: machine.id) }
                     .disabled(library.statuses[machine.id] == nil || library.suspending.contains(machine.id))
             } header: {
-                Text("Drives while it runs")
+                Text("Drives")
             } footer: {
                 Text("An .iso is a CD, and any other disk image a USB stick. A drive attached here is gone when the machine restarts or is suspended.")
             }
