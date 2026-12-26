@@ -39,7 +39,7 @@ pub(crate) fn cpuid(cpu: &Cpu, leaf: u32, sub: u32) -> [u32; 4] {
     match leaf {
         0 => [basic, u32::from_le_bytes(*b"Genu"), u32::from_le_bytes(*b"ntel"), u32::from_le_bytes(*b"ineI")],
         // Family 6; a CLFLUSH line of 64 bytes, one logical processor.
-        1 => [0x0006_0100, 0x0001_0800, FEATURES_C | deadline, FEATURES_D | apic],
+        1 => [0x0000_0600, 0x0001_0800, FEATURES_C | deadline, FEATURES_D | apic],
         // SMEP, INVPCID and SMAP.
         7 if sub == 0 => [0, bits(&[7, 10, 20]), 0, 0],
         // The local APIC's timer runs on while the processor sleeps.
