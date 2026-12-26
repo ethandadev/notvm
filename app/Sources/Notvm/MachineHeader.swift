@@ -82,6 +82,8 @@ struct MachineHeader: View {
                         .minimumScaleFactor(0.7)
                         .truncationMode(.tail)
                         .help(machine.name)
+                        // VoiceOver reads the whole name as it is, and would read the tip after it.
+                        .accessibilityHint("")
                         .accessibilityAddTraits(.isHeader)
                 }
                 status

@@ -321,3 +321,16 @@ private final class Number { var value = 4 }
     #expect(figures.role == "AXStaticText")
     #expect(!figures.words.contains("running for"), "\(figures.words)")
 }
+
+/// The tip that shows a long name whole is not to be read after the name a second time.
+@MainActor
+@Test func theMachinesNameIsReadOnce() async throws {
+    let keep = try Keep("once")
+    let machine = try machine(keep)
+    let window = try await window(of: MachineHeader(machine: machine).environment(keep.library), width: 700, height: 232)
+    defer { window.contentView = NSView() }
+    let found = Element(object: try #require(window.contentView)).all
+    let name = try #require(found.first { $0.role == "AXHeading" })
+    #expect(name.words == "Debian")
+    #expect(name.help == "")
+}
