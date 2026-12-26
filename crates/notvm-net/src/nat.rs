@@ -256,6 +256,27 @@ fn from_wire(inner: &std::sync::Weak<Inner>, frame: &[u8], wait: bool) -> bool {
     !matches!(nat.0.tx.try_send(frame.to_vec()), Err(TrySendError::Disconnected(_)))
 }
 
+/// The type of the DHCP message `d`, the payload of its datagram: None if it is no such message.
+fn dhcp_type(d: &[u8]) -> Option<u8> {
+    if d.len() < 241 || d[236..240] != [0x63, 0x82, 0x53, 0x63] {
+        return None;
+    }
+    let mut found = None;
+    let mut i = 240;
+    while i + 1 < d.len() && d[i] != 255 {
+        if d[i] == 0 {
+            i += 1;
+            continue;
+        }
+        let (code, len) = (d[i], d[i + 1] as usize);
+        if code == 53 && len >= 1 && i + 2 < d.len() {
+            found = Some(d[i + 2]);
+        }
+        i += 2 + len;
+    }
+    found
+}
+
 /// Whether `port` of `proto` (UDP or TCP) is where a time server answers: NTP and the time it sends under NTS (UDP 123),
 /// NTS key exchange (TCP 4460), the Time Protocol of `rdate` (37), Daytime (13) and Roughtime (UDP 2002).
 pub fn time_service(proto: u8, port: u16) -> bool {
@@ -1189,22 +1210,7 @@ impl Nat {
     // ---- DHCP ----
 
     fn dhcp(&self, d: &[u8]) {
-        if d.len() < 241 || d[0] != 1 || d[236..240] != [0x63, 0x82, 0x53, 0x63] {
-            return;
-        }
-        let mut msg_type = 0;
-        let mut i = 240;
-        while i + 1 < d.len() && d[i] != 255 {
-            if d[i] == 0 {
-                i += 1;
-                continue;
-            }
-            let (code, len) = (d[i], d[i + 1] as usize);
-            if code == 53 && len >= 1 && i + 2 < d.len() {
-                msg_type = d[i + 2];
-            }
-            i += 2 + len;
-        }
+        let Some(msg_type) = dhcp_type(d).filter(|_| d[0] == 1) else { return };
         let reply_type = match msg_type {
             1 => 2, // DISCOVER -> OFFER
             3 => 5, // REQUEST -> ACK
