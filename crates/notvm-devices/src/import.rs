@@ -240,7 +240,16 @@ enum Block {
         at: u64,
         len: u64,
     },
+    /// Cut into 32 subclusters (qcow2's `extended_l2`), of which the low half of `map` says which are at `at`, and the
+    /// high half which read as zeros; the others are the image's under this one.
+    Split {
+        at: u64,
+        map: u64,
+    },
 }
+
+/// The subclusters of a cluster with extended entries.
+const SUBCLUSTERS: u64 = 32;
 
 /// A disk kept as blocks found through two levels of tables: qcow2 and sparse VMDK.
 struct Blocks {
@@ -262,20 +271,21 @@ struct Blocks {
 
 #[derive(Clone, Copy)]
 enum Kind {
-    Qcow2 { version: u32, zstd: bool },
+    Qcow2 { version: u32, zstd: bool, split: bool },
     Vmdk { zeroed: bool, packed: bool },
 }
 
 impl Blocks {
     fn entry_bytes(&self) -> u64 {
         match self.kind {
-            Kind::Qcow2 { .. } => 8,
+            Kind::Qcow2 { split: false, .. } => 8,
+            Kind::Qcow2 { split: true, .. } => 16,
             Kind::Vmdk { .. } => 4,
         }
     }
 
     /// The entry for block `index` of the disk, read through its table; `None` if there is no table.
-    fn entry(&self, index: u64) -> io::Result<Option<u64>> {
+    fn entry(&self, index: u64) -> io::Result<Option<(u64, u64)>> {
         let at = self.directory[(index / self.per_table) as usize];
         if at == 0 {
             return Ok(None);
@@ -289,14 +299,17 @@ impl Blocks {
             };
             table.at = Some(at);
         }
-        Ok(Some(table.entries[(index % self.per_table) as usize]))
+        // An extended entry is two words: the usual one, and the map of its subclusters.
+        let words = (self.entry_bytes() / 8).max(1) as usize;
+        let at = (index % self.per_table) as usize * words;
+        Ok(Some((table.entries[at], if words == 2 { table.entries[at + 1] } else { 0 })))
     }
 
     fn find(&self, index: u64) -> io::Result<Block> {
-        let Some(entry) = self.entry(index)? else { return Ok(Block::Unallocated) };
+        let Some((entry, map)) = self.entry(index)? else { return Ok(Block::Unallocated) };
         let outside = || bad("the image points past its own end");
         match self.kind {
-            Kind::Qcow2 { version, .. } => {
+            Kind::Qcow2 { version, split, .. } => {
                 if entry & 1 << 62 != 0 {
                     let bits = self.block.trailing_zeros();
                     let split = 62 - (bits - 8);
@@ -309,10 +322,18 @@ impl Blocks {
                     return Ok(Block::Packed { at, len });
                 }
                 let at = entry & 0x00ff_ffff_ffff_fe00;
-                if version >= 3 && entry & 1 != 0 {
+                if !split && version >= 3 && entry & 1 != 0 {
                     return Ok(Block::Zeros);
                 }
-                if at == 0 {
+                if split {
+                    let (there, zeros) = (map & 0xffff_ffff, map >> 32);
+                    if there & zeros != 0 || there != 0 && at == 0 {
+                        return Err(bad("the image's table is damaged"));
+                    }
+                    if there == 0 {
+                        return Ok(if map == 0 { Block::Unallocated } else { Block::Split { at: 0, map } });
+                    }
+                } else if at == 0 {
                     return Ok(Block::Unallocated);
                 }
                 if !at.is_multiple_of(self.block) {
@@ -321,7 +342,7 @@ impl Blocks {
                 if at >= self.length {
                     return Err(outside());
                 }
-                Ok(Block::At(at))
+                Ok(if split { Block::Split { at, map } } else { Block::At(at) })
             }
             Kind::Vmdk { zeroed, packed } => {
                 if zeroed && entry == 1 {
@@ -354,6 +375,24 @@ impl Blocks {
             Block::Zeros => into.fill(0),
             Block::Unallocated => self.read_parent(into, index * self.block + within)?,
             Block::At(at) => padded(&self.file, into, at + within)?,
+            Block::Split { at, map } => {
+                let sub = self.block / SUBCLUSTERS;
+                let mut done = 0;
+                while done < into.len() {
+                    let here = within + done as u64;
+                    let n = ((into.len() - done) as u64).min(sub - here % sub) as usize;
+                    let into = &mut into[done..done + n];
+                    let bit = here / sub;
+                    if map & 1 << bit != 0 {
+                        padded(&self.file, into, at + here)?;
+                    } else if map & 1 << (bit + SUBCLUSTERS) != 0 {
+                        into.fill(0);
+                    } else {
+                        self.read_parent(into, index * self.block + here)?;
+                    }
+                    done += n;
+                }
+            }
             Block::Packed { at, len } => {
                 let mut unpacked = self.unpacked.borrow_mut();
                 if unpacked.block != Some(index) {
@@ -429,10 +468,11 @@ impl Blocks {
             }
             let present = match (self.entry(index)?, self.kind) {
                 (None, _) => false,
-                (Some(e), Kind::Qcow2 { version, .. }) => {
+                (Some((e, map)), Kind::Qcow2 { split: true, .. }) => e & 1 << 62 != 0 || map & 0xffff_ffff != 0,
+                (Some((e, _)), Kind::Qcow2 { version, .. }) => {
                     e & 1 << 62 != 0 || e & 0x00ff_ffff_ffff_fe00 != 0 && !(version >= 3 && e & 1 != 0)
                 }
-                (Some(e), Kind::Vmdk { zeroed, .. }) => e != 0 && !(zeroed && e == 1),
+                (Some((e, _)), Kind::Vmdk { zeroed, .. }) => e != 0 && !(zeroed && e == 1),
             };
             if present {
                 return Ok(Some((index * self.block).max(off)));
@@ -590,7 +630,7 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
              qemu-img convert, with the image's password, to qcow2 or raw",
         ));
     }
-    let mut zstd = false;
+    let (mut zstd, mut split) = (false, false);
     let mut extensions_at = 72;
     if version == 3 {
         let more = exactly(&file, 72, 33, "the header")?;
@@ -612,15 +652,14 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
             (true, 0) | (false, 1) => return Err(bad("the image's compression type does not fit its features")),
             _ => return Err(unsupported("the image's clusters are compressed in a way notvm does not read")),
         }
-        if features & 1 << 4 != 0 {
-            return Err(unsupported("the image uses subclusters (extended_l2), which notvm does not read"));
-        }
+        split = features & 1 << 4 != 0;
         if features >> 5 != 0 {
             return Err(unsupported("the image uses a feature of qcow2 that notvm does not know"));
         }
     }
     let bits = u32_at(&h, 20);
-    if !(9..=21).contains(&bits) {
+    // Subclusters are at least a sector, and qemu asks for clusters of 16 KiB or more.
+    if !(9..=21).contains(&bits) || split && bits < 14 {
         return Err(bad("the image's cluster size is not believable"));
     }
     let block = 1u64 << bits;
@@ -628,7 +667,7 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
     if size == 0 || size > MAX_SIZE || !size.is_multiple_of(SECTOR) {
         return Err(bad("the image's size is not believable (up to 2 TiB is read)"));
     }
-    let per_table = block / 8;
+    let per_table = block / if split { 16 } else { 8 };
     let needed = size.div_ceil(block * per_table);
     if needed > MAX_DIRECTORY {
         return Err(unsupported("the image is too large for clusters as small as its own"));
@@ -663,7 +702,7 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
         block,
         per_table,
         directory,
-        kind: Kind::Qcow2 { version, zstd },
+        kind: Kind::Qcow2 { version, zstd, split },
         table: RefCell::default(),
         unpacked: RefCell::default(),
         parent,

@@ -245,8 +245,7 @@ fn turns_down_qcow2_it_cannot_or_must_not_read() {
     check(32, &1u32.to_be_bytes(), "encrypted");
     check(32, &2u32.to_be_bytes(), "encrypted");
     check(8, &200u64.to_be_bytes(), "backing file name is damaged");
-    for (bit, why) in [(1, "damaged"), (2, "another file"), (3, "compression type"), (4, "subclusters"), (9, "feature")]
-    {
+    for (bit, why) in [(1, "damaged"), (2, "another file"), (3, "compression type"), (9, "feature")] {
         check(72, &(1u64 << bit).to_be_bytes(), why);
     }
     for bits in [0u32, 8, 22, 63, u32::MAX] {
@@ -508,6 +507,58 @@ fn a_copy_stops_before_the_volume_is_full() {
     assert!(!to.exists() && !dir.0.join(".part-b.img").exists());
 }
 
+/// A qcow2 image of 4 clusters of 16 KiB with extended entries, built by hand: of cluster 0, subclusters 0 and 2 are
+/// written and 1 reads as zeros; cluster 1 reads as zeros whole; the rest was never written.
+fn subclusters(backing: Option<&str>) -> (Vec<u8>, Vec<u8>) {
+    const C: usize = 16 << 10;
+    let mut q = vec![0; 3 * C];
+    put(&mut q, 0, b"QFI\xfb");
+    put(&mut q, 4, &3u32.to_be_bytes());
+    put(&mut q, 20, &14u32.to_be_bytes());
+    put(&mut q, 24, &(4 * C as u64).to_be_bytes());
+    put(&mut q, 36, &1u32.to_be_bytes());
+    put(&mut q, 40, &(C as u64).to_be_bytes());
+    put(&mut q, 72, &(1u64 << 4).to_be_bytes());
+    put(&mut q, 96, &4u32.to_be_bytes());
+    put(&mut q, 100, &104u32.to_be_bytes());
+    if let Some(name) = backing {
+        put(&mut q, 8, &512u64.to_be_bytes());
+        put(&mut q, 16, &(name.len() as u32).to_be_bytes());
+        put(&mut q, 512, name.as_bytes());
+    }
+    put(&mut q, C, &((2 * C as u64) | 1 << 63).to_be_bytes());
+    put(&mut q, 2 * C, &((3 * C as u64) | 1 << 63).to_be_bytes());
+    put(&mut q, 2 * C + 8, &(0b101u64 | 0b010 << 32).to_be_bytes());
+    put(&mut q, 2 * C + 24, &(0xffff_ffffu64 << 32).to_be_bytes());
+    let data = pattern(C);
+    put(&mut q, 3 * C, &data);
+    let mut disk = vec![if backing.is_some() { 0x33 } else { 0 }; 4 * C];
+    disk[..512].copy_from_slice(&data[..512]);
+    disk[512..1024].fill(0);
+    disk[1024..1536].copy_from_slice(&data[1024..1536]);
+    disk[C..2 * C].fill(0);
+    (q, disk)
+}
+
+#[test]
+fn reads_qcow2_subclusters() {
+    let dir = Dir::new("sub");
+    let (q, disk) = subclusters(None);
+    let path = dir.file("a.qcow2", &q);
+    assert!(read_all(&path).unwrap() == disk);
+    assert!(copies(&dir, &path) == disk);
+    dir.file("base.raw", &[0x33; 64 << 10]);
+    let (mut q, disk) = subclusters(Some("base.raw"));
+    // The format of the base, as qemu says it, so that it is read as a raw one.
+    put(&mut q, 104, &BACKING_FORMAT.to_be_bytes());
+    put(&mut q, 108, &3u32.to_be_bytes());
+    put(&mut q, 112, b"raw");
+    assert!(read_all(&dir.file("o.qcow2", &q)).unwrap() == disk);
+    // A subcluster cannot both be there and read as zeros.
+    put(&mut q, 2 * (16 << 10) + 8, &(1u64 | 1 << 32).to_be_bytes());
+    refused(&dir.file("b.qcow2", &q), "damaged");
+}
+
 #[test]
 fn damage_is_an_error_and_never_a_panic() {
     let dir = Dir::new("damage");
@@ -522,6 +573,7 @@ fn damage_is_an_error_and_never_a_panic() {
         ("z.qcow2", zstd_image().0),
         ("o.qcow2", over_base(&dir).0),
         ("v.vmdk", over_vmdk(&dir).0),
+        ("x.qcow2", subclusters(None).0),
     ];
     // The images that the others sit on: now and then one of these is damaged instead, or as well.
     let under = ["base.qcow2", "mid.vmdk", "base.vmdk", "base-flat.vmdk", "p.vmdk"];
