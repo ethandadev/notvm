@@ -1022,11 +1022,11 @@ final class Library {
         return open != Set(machine.advanced.ports) || Self.hardwareDiffers(started, now: machine)
     }
 
-    /// Whether `now` has other hardware than the machine was started with. Port forwarding is left out, and a choice
-    /// that was never made counts as the same as one that was made and undone.
+    /// Whether `now` has other hardware than the machine was started with, or another keyboard, which only a start
+    /// takes up. Port forwarding is left out, and a choice never made counts as the same as one made and undone.
     nonisolated static func hardwareDiffers(_ started: Machine, now: Machine) -> Bool {
         let (before, after) = (plain(started), plain(now))
-        return keepingLaunchedHardware(before, now: after) != after
+        return before.keyboard != after.keyboard || keepingLaunchedHardware(before, now: after) != after
     }
 
     /// `machine` with each setting that says nothing left unsaid.

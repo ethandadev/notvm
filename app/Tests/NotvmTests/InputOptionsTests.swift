@@ -29,3 +29,14 @@ private func machine(_ system: Machine.System = .linux) -> Machine {
     #expect(!bare.inputOptions.contains("--gamepad") && !bare.inputOptions.contains("--fingerprint"))
     #expect(machine(.macos).arguments(firmware: "/f", capture: "/c").allSatisfy { !$0.hasPrefix("--g") })
 }
+
+@Test func aNewKeyboardWaitsForTheNextStart() {
+    let started = Machine(name: "a", system: .linux, disk: "/tmp/a.img")
+    var now = started
+    now.keyboard = Machine.Keyboard(layout: "de")
+    #expect(Library.hardwareDiffers(started, now: now))
+    now.keyboard = Machine.Keyboard(byCharacter: true)
+    #expect(Library.hardwareDiffers(started, now: now))
+    // A resume takes the new choice all the same.
+    #expect(Library.keepingLaunchedHardware(started, now: now).keyboard == now.keyboard)
+}
