@@ -15,7 +15,7 @@
 pub mod command;
 mod context;
 pub mod driver;
-
+pub mod encode;
 mod error;
 pub mod handles;
 pub mod memory;
