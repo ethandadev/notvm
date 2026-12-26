@@ -230,7 +230,7 @@ impl Scene {
             let info = vk::CommandBufferAllocateInfo::default().command_pool(command_pool).command_buffer_count(1);
             let commands = check("vkAllocateCommandBuffers", device.allocate_command_buffers(&info))?[0];
 
-            Ok(Self {
+            let scene = Self {
                 instance,
                 device,
                 queue,
@@ -253,8 +253,31 @@ impl Scene {
                 device_name,
                 driver_version: properties.driver_version,
                 api_version: properties.api_version,
-            })
+            };
+            scene.prepare_image()?;
+            Ok(scene)
         }
+    }
+
+    /// Once, so that the image is in the layout every frame names it in. `g0bench.c` left this out,
+    /// which no driver of the Mac minds and the validation layers do.
+    fn prepare_image(&self) -> Result<(), String> {
+        self.begin()?;
+        let whole =
+            vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
+        let barrier = [vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::UNDEFINED)
+            .new_layout(vk::ImageLayout::GENERAL)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .image(self.image)
+            .subresource_range(whole)];
+        let (from, to) = (vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::ALL_COMMANDS);
+        let flags = vk::DependencyFlags::empty();
+        // SAFETY: recording, outside a rendering.
+        unsafe { self.device.cmd_pipeline_barrier(self.commands, from, to, flags, &[], &[], &barrier) };
+        self.end()?;
+        self.run()
     }
 
     fn begin(&self) -> Result<(), String> {
