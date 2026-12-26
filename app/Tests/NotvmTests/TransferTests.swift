@@ -213,6 +213,17 @@ private final class TwoMacs {
         #expect(agreed.sender == nil && macs.to.library.machines.first?.secondDisk == nil)
     }
 
+    /// A piece said to be empty over one that is not: the rest of the file stays as it was.
+    @Test func anEmptyPieceOverDataLeavesZeros() throws {
+        let keep = try Keep("punch")
+        let file = keep.folder.appendingPathComponent("f")
+        try Data(repeating: 5, count: 100_000).write(to: file)
+        try TransferFiles.Sink(file).write(nil, length: 30_000, at: 5_000)
+        var expected = Data(repeating: 5, count: 100_000)
+        expected.replaceSubrange(5_000..<35_000, with: Data(count: 30_000))
+        #expect(try Data(contentsOf: file) == expected)
+    }
+
     /// APFS keeps empty parts out of a large file only, so this one is large.
     @Test func theEmptyPartsOfADiskStayEmpty() async throws {
         let macs = try TwoMacs("sparse")
@@ -564,6 +575,26 @@ private final class TwoMacs {
             $0 + CopyRoom.bytes([$1.appendingPathComponent("disk").path], held: true)
         }
         #expect(written <= 80 << 20)
+        macs.to.library.discardUnfinishedTransfers()
+        // The last piece first, so that the file has its length, and then pieces said to be empty, ten bytes each.
+        ended = try await receive { link in
+            try await paired(link, offer {
+                $0.id = UUID().uuidString
+                $0.files[0].size = 600 << 20
+                $0.files[0].held = 0
+                $0.piece = 8 << 20
+            })
+            try await link.send(frame(0, 74 << 23, 8 << 20))
+            for at in 0..<74 {
+                var big = UInt64(at << 23).bigEndian
+                try await link.send(Data([0, 1]) + Data(bytes: &big, count: 8))
+            }
+        }
+        #expect(ended != nil)
+        let filled = macs.to.library.unfinishedTransfers.reduce(Int64(0)) {
+            $0 + CopyRoom.bytes([$1.appendingPathComponent("disk").path], held: true)
+        }
+        #expect(filled <= 32 << 20)
         macs.to.library.discardUnfinishedTransfers()
         // More than there is room for is refused before anything is written.
         ended = try await receive { link in
