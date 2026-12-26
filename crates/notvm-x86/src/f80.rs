@@ -571,6 +571,9 @@ pub fn compare(a: Arg, b: Arg, quiet_allowed: bool, env: &mut Env) -> Order {
 
 mod convert;
 mod reduce;
+mod transcendental;
+mod wide;
 
 pub use convert::{from_bcd, from_double, from_single, to_bcd, to_double, to_integer, to_single};
 pub use reduce::{extract, remainder, round_integer, scale, Remainder};
+pub use transcendental::{arctangent, constant, exp2_minus_1, trigonometry, y_log2_x, y_log2_x_plus_1, Constant, Trig};
