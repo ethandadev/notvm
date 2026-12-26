@@ -1,0 +1,75 @@
+vkCreateInstance flags=1 app=g0bench api=4206592 extensions=[VK_KHR_portability_enumeration] instance=16
+vkEnumeratePhysicalDevices instance=16 count=0 ids=[]
+vkEnumeratePhysicalDevices instance=16 count=1 ids=[17]
+vkGetPhysicalDeviceProperties2 physical=17 chain=[50]
+vkGetPhysicalDeviceFeatures2 physical=17 chain=[53]
+vkGetPhysicalDeviceQueueFamilyProperties2 physical=17 count=1
+vkCreateDevice physical=17 chain=[53] dynamic_rendering=1 synchronization2=0 family=0 queues=1 priorities=[1] device=18
+vkGetDeviceQueue2 device=18 family=0 index=0 queue=19
+vkCreateImage device=18 type=1 format=44 width=1280 height=720 mips=1 layers=1 samples=1 tiling=0 usage=17 image=21
+vkAllocateMemory device=18 size=4194304 type=0 chain=[] memory=22
+vkBindImageMemory2 device=18 image=21 memory=22 offset=0
+vkCreateImageView image=21 type=1 format=44 aspect=1 levels=1 layers=1 view=23
+vkCreateDescriptorSetLayout binding=0 type=8 count=1 stages=1 layout=24
+vkCreatePipelineLayout sets=[24] stages=1 offset=0 size=64 layout=25
+vkCreateShaderModule size=64 code=[100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115] module=26
+vkCreateShaderModule size=64 code=[200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215] module=27
+vkCreateGraphicsPipelines chain=[1000044002] color_formats=[44] stage=1 module=26 name=main stage=16 module=27 name=main vbinding=0 stride=16 location=0 attribute_format=109 topology=3 vp_width=1280 vp_height=720 max_depth=1 sc_width=1280 line_width=1 samples=1 write_mask=15 layout=25 pipelines=[29]
+vkCreateShaderModule size=64 code=[300,301,302,303,304,305,306,307,308,309,310,311,312,313,314,315] module=28
+vkCreateGraphicsPipelines chain=[1000044002] color_formats=[44] stage=1 module=26 name=main stage=16 module=28 name=main vbinding=0 stride=16 location=0 attribute_format=109 topology=3 vp_width=1280 vp_height=720 max_depth=1 sc_width=1280 line_width=1 samples=1 write_mask=7 layout=25 pipelines=[30]
+vkCreateBuffer device=18 flags=0 size=65536 usage=128 sharing=0 buffer=31
+vkAllocateMemory device=18 size=65536 type=1 chain=[] memory=32
+vkCreateBuffer device=18 flags=0 size=131072 usage=16 sharing=0 buffer=33
+vkAllocateMemory device=18 size=131072 type=1 chain=[] memory=34
+vkCreateDescriptorPool max_sets=1 type=8 count=1 pool=35
+vkAllocateDescriptorSets pool=35 layouts=[24] sets=[36]
+vkUpdateDescriptorSets set=36 binding=0 count=1 type=8 buffer=33 offset=0 range=16
+vkAllocateCommandBuffers pool=37 level=0 count=1 buffers=[38]
+vkCmdBindVertexBuffers command_buffer=38 first=0 buffers=[31] offsets=[0]
+vkCmdBindDescriptorSets command_buffer=38 layout=25 sets=[36] dynamic=[0]
+vkCmdPushConstants layout=25 stages=1 offset=0 size=64 values=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+vkCmdBeginRendering width=1280 height=720 layers=1 view=23 image_layout=1 load=1 store=0
+vkCmdBindVertexBuffers command_buffer=38 first=0 buffers=[31] offsets=[0]
+vkCmdBindDescriptorSets command_buffer=38 layout=25 sets=[36] dynamic=[0]
+vkCmdPushConstants layout=25 stages=1 offset=0 size=64 values=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+vkCmdDraw vertices=3 instances=1 first=0
+vkCmdBindVertexBuffers command_buffer=38 first=0 buffers=[31] offsets=[48]
+vkCmdBindDescriptorSets command_buffer=38 layout=25 sets=[36] dynamic=[256]
+vkCmdPushConstants layout=25 stages=1 offset=0 size=64 values=[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+vkCmdDraw vertices=3 instances=1 first=0
+vkCmdBindVertexBuffers command_buffer=38 first=0 buffers=[31] offsets=[96]
+vkCmdBindDescriptorSets command_buffer=38 layout=25 sets=[36] dynamic=[512]
+vkCmdPushConstants layout=25 stages=1 offset=0 size=64 values=[2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2]
+vkCmdDraw vertices=3 instances=1 first=0
+vkCmdPipelineBarrier src=1024 dst=1024 src_access=256 dst_access=128
+vkQueueSubmit queue=19 chain=[] buffers=[38] signal=[] fence=20
+vkWaitForFences fences=[20] all=1 timeout=18446744073709551615
+vkGetQueryPoolResults pool=39 first=0 count=2 size=16 stride=8 flags=3
+vkCreateBuffer device=18 flags=0 size=3686400 usage=2 sharing=0 buffer=40
+vkAllocateMemory device=18 size=3686400 type=1 chain=[] memory=41
+vkCmdBindVertexBuffers command_buffer=38 first=0 buffers=[31] offsets=[0]
+vkCmdBindDescriptorSets command_buffer=38 layout=25 sets=[36] dynamic=[0]
+vkCmdPushConstants layout=25 stages=1 offset=0 size=64 values=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+vkCmdBeginRendering width=1280 height=720 layers=1 view=23 image_layout=1 load=1 store=0
+vkCmdBindVertexBuffers command_buffer=38 first=0 buffers=[31] offsets=[0]
+vkCmdBindDescriptorSets command_buffer=38 layout=25 sets=[36] dynamic=[0]
+vkCmdPushConstants layout=25 stages=1 offset=0 size=64 values=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+vkCmdDraw vertices=3 instances=1 first=0
+vkCmdBindVertexBuffers command_buffer=38 first=0 buffers=[31] offsets=[48]
+vkCmdBindDescriptorSets command_buffer=38 layout=25 sets=[36] dynamic=[256]
+vkCmdPushConstants layout=25 stages=1 offset=0 size=64 values=[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+vkCmdDraw vertices=3 instances=1 first=0
+vkCmdBindVertexBuffers command_buffer=38 first=0 buffers=[31] offsets=[96]
+vkCmdBindDescriptorSets command_buffer=38 layout=25 sets=[36] dynamic=[512]
+vkCmdPushConstants layout=25 stages=1 offset=0 size=64 values=[2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2]
+vkCmdDraw vertices=3 instances=1 first=0
+vkCmdPipelineBarrier src=1024 dst=1024 src_access=256 dst_access=128
+vkQueueSubmit queue=19 chain=[] buffers=[38] signal=[] fence=20
+vkWaitForFences fences=[20] all=1 timeout=18446744073709551615
+vkCmdCopyImageToBuffer image=21 image_layout=1 buffer=40 layers=1 width=1280 height=720 depth=1
+vkQueueSubmit queue=19 chain=[] buffers=[38] signal=[] fence=20
+vkWaitForFences fences=[20] all=1 timeout=18446744073709551615
+vkAllocateMemory device=18 size=4194304 type=1 chain=[1000127001,1000384002] dedicated_image=21 dedicated_buffer=0 resource=7 memory=22
+vkCreateSemaphore type=1 value=5 semaphore=42
+vkQueueSubmit queue=19 chain=[1000207003] signal_values=[6] buffers=[38] signal=[42] fence=20
+vkCmdPipelineBarrier src=1024 dst=4096 src_access=256 dst_access=2048 old=2 new=1 family=4294967295 image=21 layers=1

@@ -2,7 +2,8 @@
 //! the copy of the picture. Built twice from one description: once with the guest's ids, and once
 //! with what the driver is to see in their places.
 
-#![allow(dead_code)]
+// Some commands have every field named, which makes the macro's `..Default::default()` needless.
+#![allow(dead_code, clippy::needless_update)]
 
 use notvm_venus::codec::{VkClearValue, Writer};
 use notvm_venus::command::GENERATE_REPLY;
@@ -61,10 +62,8 @@ fn says(command: Command) -> Step {
 }
 
 macro_rules! cmd {
-    // Some commands have every field named.
     // Field by field, so that a comma that is or is not there makes no difference.
     ($name:ident { $($field:ident $(: $value:expr)?),* $(,)? }) => {
-        #[allow(clippy::needless_update)]
         Command::$name(Box::new($name { $($field $(: $value)?,)* ..Default::default() }))
     };
 }
@@ -540,4 +539,78 @@ pub fn encode(steps: &[Step]) -> Vec<u8> {
 
 pub fn guest_names() -> Names<'static> {
     Names { of: &|id| id, new: &|id| id }
+}
+
+pub const SEMAPHORE: u64 = 0x2a;
+
+/// Structures with chains that the bench has none of, for the comparison with another decoder.
+pub fn chained() -> Vec<Step> {
+    let allocate = cmd!(AllocateMemory {
+        device: DEVICE,
+        allocate_info: VkMemoryAllocateInfo {
+            next: vec![
+                VkMemoryAllocateInfoNext::MemoryDedicatedAllocateInfo(Box::new(VkMemoryDedicatedAllocateInfo {
+                    image: IMAGE,
+                    buffer: 0,
+                })),
+                VkMemoryAllocateInfoNext::ImportMemoryResourceInfoMESA(Box::new(VkImportMemoryResourceInfoMESA {
+                    resource_id: 7,
+                })),
+            ],
+            allocation_size: 0x40_0000,
+            memory_type_index: 1,
+        },
+        memory: IMAGE_MEMORY,
+    });
+    let semaphore = cmd!(CreateSemaphore {
+        device: DEVICE,
+        create_info: VkSemaphoreCreateInfo {
+            next: vec![VkSemaphoreCreateInfoNext::SemaphoreTypeCreateInfo(Box::new(VkSemaphoreTypeCreateInfo {
+                semaphore_type: 1,
+                initial_value: 5,
+            }))],
+            ..Default::default()
+        },
+        semaphore: SEMAPHORE,
+    });
+    let submit = cmd!(QueueSubmit {
+        queue: QUEUE,
+        submit_count: 1,
+        submits: vec![VkSubmitInfo {
+            next: vec![VkSubmitInfoNext::TimelineSemaphoreSubmitInfo(Box::new(VkTimelineSemaphoreSubmitInfo {
+                signal_semaphore_value_count: 1,
+                signal_semaphore_values: vec![6],
+                ..Default::default()
+            }))],
+            command_buffer_count: 1,
+            command_buffers: vec![COMMAND_BUFFER],
+            signal_semaphore_count: 1,
+            signal_semaphores: vec![SEMAPHORE],
+            ..Default::default()
+        }],
+        fence: FENCE,
+    });
+    let barrier = cmd!(CmdPipelineBarrier {
+        command_buffer: COMMAND_BUFFER,
+        src_stage_mask: 0x400,
+        dst_stage_mask: 0x1000,
+        image_memory_barrier_count: 1,
+        image_memory_barriers: vec![VkImageMemoryBarrier {
+            src_access_mask: 0x100,
+            dst_access_mask: 0x800,
+            old_layout: 2,
+            new_layout: 1,
+            src_queue_family_index: u32::MAX,
+            dst_queue_family_index: u32::MAX,
+            image: IMAGE,
+            subresource_range: VkImageSubresourceRange {
+                aspect_mask: 1,
+                level_count: 1,
+                layer_count: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        }],
+    });
+    vec![asks(allocate), asks(semaphore), asks(submit), says(barrier)]
 }
