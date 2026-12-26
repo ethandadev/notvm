@@ -5,22 +5,23 @@ import AppKit
 struct ShutDownAsked {
     /// The run that was asked, so that a later one is not spoken of. 0 while it has not answered yet.
     let pid: Int32
-    let deadline: Date
+    /// In time the Mac is awake: a guest stands still while it sleeps.
+    let deadline: SuspendingClock.Instant
     /// The notice that says it is still running, once posted.
     var notice: UUID?
 }
 
 extension Library {
     /// Count from the first time it was asked, however often after; once it has been said, from the next.
-    func noteShutDown(of id: UUID, now: Date = .now) {
+    func noteShutDown(of id: UUID, now: SuspendingClock.Instant = .now) {
         guard running.contains(id), shutDownsAsked[id].map({ $0.notice != nil }) ?? true else { return }
         endShutDownWait(of: id)
-        shutDownsAsked[id] = ShutDownAsked(pid: statuses[id]?.pid ?? 0, deadline: now.addingTimeInterval(Restart.patience))
+        shutDownsAsked[id] = ShutDownAsked(pid: statuses[id]?.pid ?? 0, deadline: now.advanced(by: .seconds(Restart.patience)))
     }
 
     /// Say of each machine that has had its time and is still running that it did not shut down. Called whenever it has
     /// been asked who is running. Nothing is done to the machine: its power is cut only if the person says so.
-    func advanceShutDowns(now: Date = .now) {
+    func advanceShutDowns(now: SuspendingClock.Instant = .now) {
         for (id, asked) in shutDownsAsked {
             let pid = statuses[id]?.pid ?? 0
             // Off, saved, restarting (which has its own words) or started again.

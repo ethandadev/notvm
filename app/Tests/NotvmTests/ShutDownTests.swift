@@ -34,7 +34,7 @@ private final class Rig {
 
     var notices: [Notice] { Notices.shared.items.filter { $0.text.contains(machine.name) } }
 
-    func wait(_ seconds: TimeInterval) { library.advanceShutDowns(now: .now.addingTimeInterval(seconds)) }
+    func wait(_ seconds: TimeInterval) { library.advanceShutDowns(now: .now.advanced(by: .seconds(seconds))) }
 }
 
 @MainActor @Suite(.serialized) struct ShutDownTests {
@@ -79,10 +79,10 @@ private final class Rig {
 
     @Test func askingAgainDoesNotPutTheNoticeOff() throws {
         let rig = try Rig("Impatient")
-        let start = Date.now
+        let start = SuspendingClock.now
         rig.library.noteShutDown(of: rig.machine.id, now: start)
-        rig.library.noteShutDown(of: rig.machine.id, now: start.addingTimeInterval(60))
-        rig.library.advanceShutDowns(now: start.addingTimeInterval(Restart.patience + 1))
+        rig.library.noteShutDown(of: rig.machine.id, now: start.advanced(by: .seconds(60)))
+        rig.library.advanceShutDowns(now: start.advanced(by: .seconds(Restart.patience + 1)))
         #expect(rig.notices.count == 1)
         // Once said, asking again takes it back and counts anew.
         rig.library.shutDown(rig.machine.id)
