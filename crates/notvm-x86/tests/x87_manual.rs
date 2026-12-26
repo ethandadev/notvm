@@ -411,3 +411,18 @@ fn a_remainder_of_a_large_quotient_takes_several_steps() {
     assert!(steps > 10, "{steps}");
     assert_eq!(m.st(0), Some(F80::ONE));
 }
+
+#[test]
+fn an_operand_past_its_segment_is_refused_whole() {
+    let mut m = Machine { cpu: Cpu::prot32(), ram: Ram([0; 512]) };
+    m.cpu.gpr[3] = DATA as u64;
+    // The data segment ends one byte short of an 80-bit operand.
+    m.cpu.seg[3].limit = DATA as u32 + 8;
+    let before = m.cpu.x87.clone();
+    // FLD m80, then FNSTENV, which starts inside the segment and ends outside it.
+    for code in [[0xdb, 0x2b], [0xd9, 0x33]] {
+        assert_eq!(m.run(&code), Err(Stop::Fault(Fault::Gp(0))));
+        assert_eq!(m.cpu.x87, before);
+        assert_eq!(m.ram.0[DATA..], [0; 256]);
+    }
+}
