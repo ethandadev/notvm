@@ -1,4 +1,6 @@
 //! The bench's frame (`tools/vkbench`), made through the core on any GPU.
+// Not every test uses all of it.
+#![allow(dead_code)]
 
 use notvm_msl::{reference, Msl, Options, Stage};
 use notvm_mtl::Gpu;
@@ -6,6 +8,8 @@ use notvm_vk::descriptor::Set;
 use notvm_vk::objects::{Buffer, Image, PipelineLayout, View};
 use notvm_vk::pipeline::Pipeline;
 use notvm_vk::*;
+
+pub mod spy;
 
 pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 720;
