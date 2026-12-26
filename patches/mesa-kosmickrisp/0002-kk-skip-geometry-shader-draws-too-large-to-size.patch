@@ -1,0 +1,60 @@
+kk: skip geometry shader draws whose output is too large to size
+
+The size of what the vertex and geometry shaders write was multiplied out in 32
+bits.  A draw with enough instances got a small buffer, and the shaders wrote far
+past the end of it.
+
+--- a/src/kosmickrisp/libkk/kk_geometry.cl
++++ b/src/kosmickrisp/libkk/kk_geometry.cl
+@@ -60,10 +60,24 @@
+    int is_prefix_summing, uint max_indices, enum poly_gs_shape shape,
+    uint32_t local_size)
+ {
+-   poly_gs_setup_indirect(index_buffer, draw, vp, p, heap, vs_outputs,
+-                          index_size_B, index_buffer_range_el, prim,
+-                          is_prefix_summing, max_indices, shape);
++   uint vertex_count = draw[0], instance_count = draw[1];
+ 
++   /* What the shaders write has to fit the 32 bits its size is kept in. The heap
++    * is far smaller, so a draw that does not is one of nothing. There are never
++    * more primitives than vertices. */
++   uint each_B = max((uint)util_bitcount64(vs_outputs) * 16, 1u);
++   if (shape == POLY_GS_SHAPE_DYNAMIC_INDEXED)
++      each_B = max(each_B, max_indices * 4);
++   if (is_prefix_summing)
++      each_B = max(each_B, p->count_buffer_stride);
++   if ((ulong)vertex_count * instance_count > 0xffffffffu / each_B)
++      vertex_count = 0;
++
++   poly_gs_setup_indirect_inner(index_buffer, vertex_count, instance_count,
++                                draw[2], vp, p, heap, vs_outputs, index_size_B,
++                                index_buffer_range_el, prim, is_prefix_summing,
++                                max_indices, shape);
++
+    grids[0] = (vp->grid[0] + local_size - 1) / local_size;
+    grids[1] = vp->grid[1];
+    grids[2] = 1;
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1228,6 +1228,21 @@
+       if (gsi->shape == POLY_GS_SHAPE_DYNAMIC_INDEXED)
+          gfx->gs.index_buffer = dev->heap->gpu + sizeof(struct poly_heap);
+    } else {
++      /* What the shaders write has to fit the 32 bits its size is kept in.
++       * kk_launch_gs leaves out a draw without parameters. */
++      struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
++      const uint64_t instances = draw->grid.size.y;
++      const uint64_t vertex_B =
++         util_bitcount64(vs->info.vs.outputs_written) * 16;
++      const uint64_t prim_B = gsi->shape == POLY_GS_SHAPE_DYNAMIC_INDEXED
++                                 ? gsi->max_indices * 4ull
++                                 : 0;
++      const uint64_t prims =
++         u_decomposed_prims_for_vertices(draw->prim, draw->grid.size.x);
++      if (draw->grid.size.x * instances > UINT32_MAX / MAX2(vertex_B, 1) ||
++          prims * instances > UINT32_MAX / MAX2(prim_B, 1))
++         return 0;
++
+       poly_geometry_params_set_draw(&params, draw->prim, gsi->shape,
+                                     gsi->max_indices, draw->grid.size.x,
+                                     draw->grid.size.y);
