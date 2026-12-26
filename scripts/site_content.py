@@ -249,7 +249,7 @@ PAGES['snapshots-and-suspend'] = dict(
         'The app shows when each snapshot was made, as a list or a timeline.']) +
     '<h2>Copies, forks, templates and export</h2>' + ul([
         '<code>duplicate</code> makes a second machine like a shut-down one, just as quickly.',
-        '<code>fork</code> does the same for a suspended machine and takes its memory along, so both carry on from the same moment. A copy that carries the memory has the same identity and network address. <code>--new-identity</code> leaves the memory behind and gives the copy an identity of its own.',
+        '<code>fork</code>, from the command line only for now, does the same for a suspended machine and takes its memory along, so both carry on from the same moment. A copy that carries the memory has the same identity and network address. <code>--new-identity</code> leaves the memory behind and gives the copy an identity of its own.',
         'Forking a running machine was tried with a Debian 13 guest without a screen: both carried on. Not with a screen, a shared folder or Windows.',
         'A machine can be kept as a template, run as a throwaway copy that is deleted when it powers off, or exported as one <code>.notvm</code> file to open on another Mac.',
         'An export takes the machine\u2019s hardware identity, its setup screen choices and a second disk that notvm keeps, and says beforehand what it cannot take.']) +
@@ -267,7 +267,8 @@ PAGES['realistic-hardware'] = dict(
         'Profiles of three real Arm laptops (Surface Laptop 7, ThinkPad T14s Gen 6 and Dell XPS 13 9345) whose firmware tables agree with each other and with the processor.',
         'Nothing installed inside: no guest tools and no agent.',
         'A counter that starts at zero when the machine is switched on, so it does not show how long your Mac has been up, and serial numbers, a UUID and a network address of its own, so it does not look like every other notvm.',
-        'A firmware setup screen on F2, a battery and a thermal zone, a trackpad as a touchpad, and a fingerprint reader answered by Touch ID.']) +
+        'A firmware setup screen on F2, a battery and a thermal zone, and a trackpad as a touchpad.',
+        'From the command line only, a fingerprint reader answered by Touch ID. The Touch ID prompt itself has not been tried.']) +
     '<h2>New in machines made with 1.0.0</h2>' + ul([
         'With 3D on and the default ThinkPad, OpenGL and Vulkan name an Intel Iris Xe GPU where they named the Mac\u2019s. The names the Arm laptop profiles give have not been read in a guest.',
         'The firmware tables describe the laptop\u2019s three caches, a battery and a boot status, soldered LPDDR5 memory and a processor with no socket. The battery is 57 Wh, with a model and serial number.',
@@ -280,10 +281,11 @@ PAGES['realistic-hardware'] = dict(
         'It is a best-effort target, not a guarantee. If you need a machine that cannot be told from real hardware, notvm is not that.']) +
     '<h2>The scorecard, failures included</h2>'
     '<p><code>notvm scorecard</code> runs the usual virtualization detectors inside a running Linux machine over ssh and prints PASS, FAIL and INFO with the evidence for each. '
-    'The numbers below are from notvm 0.8.0, run on 17 December 2026 on an M3 Max with macOS 26, in a Debian 13 guest with 4 virtual CPUs, with the 30 checks the script had then. They have not been rerun for 0.9.0 or 1.0.0. The script has gained checks since, and the hardware has changed.</p>' +
+    'On 26 December 2026, with the 41 checks it has now, a new machine on 1.0.0\u2019s engine had 25 PASS, 9 FAIL and 7 INFO, and one made before 1.0.0 had 20, 14 and 7.</p>'
+    '<p>The table is older: notvm 0.8.0, run on 17 December 2026 on an M3 Max with macOS 26, in a Debian 13 guest with 4 virtual CPUs, with the 30 checks the script had then. The laptop profiles have not been rerun since.</p>' +
     table(['Machine', 'PASS', 'FAIL', 'INFO'], [['Default', '17', '6', '7'], ['<code>--stealth</code>', '17', '6', '7'], ['<code>--stealth --gpu</code>', '14', '9', '7'],
                                                 ['Surface Laptop 7 profile', '20', '3', '7'], ['ThinkPad T14s Gen 6 profile', '20', '3', '7'], ['Dell XPS 13 9345 profile', '20', '3', '7']]) +
-    '<p>For the default machine the failures include: the processor record says Apple M2 Max, which a check lists as a giveaway; the claimed ThinkPad X1 Carbon is an Intel laptop and no such Arm laptop exists; the core count does not fit the claimed machine; the kernel log mentions Apple; and the disk\u2019s model, serial and size do not match what its name says. '
+    '<p>In that run the default machine\u2019s failures were: the processor record says Apple M2 Max, which a check lists as a giveaway; the claimed ThinkPad X1 Carbon is an Intel laptop and no such Arm laptop exists; the core count does not fit the claimed machine; the kernel log mentions Apple; and the disk\u2019s model, serial and size do not match what its name says. '
     'The three laptop profiles fix the first ones and still fail the other three. Every row\u2019s evidence is in <a href="' + GH + '/blob/main/docs/scorecard.md" rel="noopener">the scorecard</a>; the longer list is in <a href="' + GH + '/blob/main/docs/stealth.md" rel="noopener">the stealth notes</a>.</p>'
     '<p>The checks were not tuned to pass, and nothing was changed to make a number better.</p>',
     related=['3d-graphics', 'command-line', 'windows-11-arm-on-mac', 'compare'])
@@ -321,11 +323,11 @@ PAGES['networking'] = dict(
         'A port forward opens a port on your Mac\u2019s loopback address to a port in the machine, for example <code>--forward 2222:22</code> for ssh; <code>notvm ctl &lt;disk&gt; forward 8080:80</code> opens one while it runs. The app has a Ports row with a copy-able ssh command, and <code>notvm ssh &lt;machine&gt;</code> logs in.',
         'IPv6 works: the machine makes its own IPv6 address and, if your Mac has IPv6, goes out through it. A machine cannot reach your Mac\u2019s own services, except, over IPv4, the ones you name with <code>--host-port</code>.',
         'You can cap a machine\u2019s network speed, and <code>--pcap</code> records everything it sends and receives for Wireshark. The capture holds whatever the guest sent, passwords of unencrypted services included.']) +
-    '<h2>Other networks</h2>' + ul([
+    '<h2>Other networks</h2><p>The first three are chosen on the command line only for now; the app has no switch for them.</p>' + ul([
         '<strong>Host-only</strong> (<code>--host-only</code>): nothing beyond your Mac. No traffic goes to the internet or your local network, and no names are looked up. Tried with a Debian 13 guest that could not get out even with a default route added by hand.',
         '<strong>Bridged</strong> (<code>--bridge en0</code>): the machine asks your router for an address and appears on your network as another machine. It uses Apple\u2019s vmnet and needs <code>sudo</code>; it has not been run against a real network.',
         '<strong>Between machines</strong> (<code>--vm-network &lt;directory&gt;</code>): machines started with the same directory share a private network, with no internet and no Mac. Tried between two Debian 13 guests with ping, TCP and UDP over IPv4 and IPv6.',
-        '<strong>No network at all</strong>, for a machine that should be on its own.',
+        '<strong>No network at all</strong> (<code>--no-net</code>, also in the app), for a machine that should be on its own.',
         'macOS machines do not have host-only networking.']) +
     '<h2>Limits</h2>' + ul(['notvm cannot take over your Mac\u2019s built-in Wi-Fi or Bluetooth: macOS does not allow it, so the machine shares your Mac\u2019s connection. A USB device can be handed to a machine, which then controls it itself.',
                             'Windows has no driver for the Intel network card, so a Windows machine uses a USB network adapter that Windows drives itself.']) +
@@ -348,11 +350,18 @@ PAGES['command-line'] = dict(
     code('# windows.toml\nfirmware = "artifacts/notvm-efi.fd"\ndisk = "artifacts/win11.img"\ncpus = 6\nmem = 8192\nsecure-boot = true\nwindow = true\nforward = ["2222:22"]') +
     '<h2>What it covers</h2>' + ul([
         'Starting and stopping machines, a screen, keyboard layouts, immersive mode, sound, microphone and camera, shared folders, clipboard and printing.',
-        'Networking: forwards, host-only, bridged, private networks (<a href="/networking/">networking</a>).',
-        'Disks: images made by other programs (qcow2, VMDK, raw), encrypted disks (AES-256-XTS under a password), flushes, snapshots and forks (<a href="/snapshots-and-suspend/">snapshots and suspend</a>).',
-        'USB devices and drives from image files, game controllers, a fingerprint reader answered by Touch ID, and the trackpad as a touchpad.',
+        'Networking: forwards, and every other kind of network (<a href="/networking/">networking</a>).',
+        'Disks: images made by other programs (qcow2, VMDK, raw), flushes and snapshots (<a href="/snapshots-and-suspend/">snapshots and suspend</a>).',
+        'USB devices, and the trackpad as a touchpad.',
         'Time: start a machine at a chosen date, or block time servers.',
         'Systems tried from a source checkout: Debian 13.8, Ubuntu 26.04.1, Fedora 45, NixOS 26.11 (installer ISO booted), FreeBSD 15.2 and OpenBSD 8.0.']) +
+    '<h2>Only here, for now</h2><p>The app has no button for these yet:</p>' + ul([
+        '<a href="' + GH + '/blob/main/docs/encryption.md" rel="noopener">Encrypted disks</a> (AES-256-XTS under a password). Such a machine cannot be suspended or forked.',
+        'A <a href="/snapshots-and-suspend/">fork</a> of a machine, even a running one.',
+        '<a href="/networking/">A private network</a> between machines, one with nothing beyond your Mac, or a place on your own network.',
+        'A game controller, a serial port, and disk images plugged in while the machine runs.',
+        'A <a href="' + GH + '/blob/main/docs/fingerprint.md" rel="noopener">fingerprint reader</a> answered by Touch ID. The Touch ID prompt itself has not been tried.',
+        '<a href="/x86-programs-on-arm-linux/">x86-64 programs</a> in a Linux machine, and the <a href="/realistic-hardware/">scorecard</a>.']) +
     '<p>The full reference is <a href="' + GH + '/blob/main/docs/command-line.md" rel="noopener">docs/command-line.md</a>, and building from source is in <a href="' + GH + '/blob/main/docs/developing.md" rel="noopener">developing.md</a>.</p>',
     related=['install', 'snapshots-and-suspend', 'networking', 'docs'])
 
@@ -443,7 +452,7 @@ PAGES['compare/vmware-fusion'] = dict(
     '<h2>Where notvm differs</h2>' + ul(['Free, MIT licensed and open source.', 'No guest tools: nothing is installed in the system inside.',
                                           'Aims at a guest that takes itself for a laptop (<a href="/realistic-hardware/">realistic hardware</a>).']) +
     '<h2>What they share</h2>' + ul(['Both run ARM guests on Apple silicon and neither runs Intel (x86) systems.',
-                                      'notvm can copy in a disk from another program (qcow2, VMDK or a raw image dropped on its window). That was tried on hand-built images and one real Debian image, not yet on files from VMware, QEMU or VirtualBox.']) +
+                                      'notvm can copy in a disk from another program (qcow2, VMDK or a raw image dropped on its window). Images written by QEMU\u2019s <code>qemu-img</code> came across byte for byte; none from VMware or VirtualBox has been tried.']) +
     '<h2>notvm\u2019s limits</h2>' + ul(NOTVM_LIMITS) + '<p>VMware\u2019s licence terms have changed over the years, so check VMware\u2019s own page for what applies to you now.</p>' + NOTE,
     related=['compare', 'compare/parallels', 'compare/utm', 'windows-11-arm-on-mac'])
 
@@ -453,17 +462,17 @@ PAGES['compare/apple-virtualization-framework'] = dict(
     h1='notvm and Apple\u2019s Virtualization framework',
     lead='Apple\u2019s Virtualization framework is a programming interface that several Mac virtual machine apps use. notvm\u2019s Linux and Windows machines do not: they run on Apple\u2019s lower-level Hypervisor.framework with notvm\u2019s own virtual machine monitor.',
     crumb='notvm and Apple\u2019s framework', blurb='The same Linux on the same Mac, measured.', kind='article', crumbs=[('Compare', '/compare/')],
-    body='<h2>Measured</h2><p>The same Linux on the same Mac (M3 Max, 4 cores, 4 GiB, median of three runs):</p>' + table(
+    body='<h2>Measured</h2><p>The same Linux on the same Mac (M3 Max, 4 cores, 4 GiB, median of three runs), on 12 December 2026 with an early build of notvm. It has not been measured again on 1.0.0.</p>' + table(
         ['', 'notvm', 'Apple'], [['Start to login prompt', '6.9 s', '7.0 s'], ['SHA-256, one core', '2,916 MB/s', '2,949 MB/s'],
                                  ['AES-256-GCM, four cores', '28.0 GB/s', '27.8 GB/s'], ['Python loop', '1.28 s', '1.29 s'], ['2000 process starts', '0.47 s', '0.48 s'],
                                  ['Disk write, 1 GiB', '1.7 GB/s', '1.7 GB/s'], ['Disk read, 1 GiB', '8.2 GB/s', '6.0 GB/s'],
                                  ['4 KiB disk reads, one at a time', '118,000 /s', '23,000 /s'], ['4 KiB disk writes, each flushed', '1,700 /s', '6,700 /s']]) +
-    '<p>The last row is slower on purpose: notvm puts a write barrier after each flushed write so a machine\u2019s files survive if the Mac crashes. The two products were not compared for graphics or on other Macs. Tables, caveats and the scripts are in <a href="' + GH + '#speed" rel="noopener">the README</a> and <a href="' + GH + '/blob/main/docs/benchmarks.md" rel="noopener">benchmarks.md</a>.</p>'
+    '<p>The disk reads are of data the Mac already had in memory; reads from the drive itself are slower. The last row is slower on purpose: notvm puts a write barrier after each flushed write so a machine\u2019s files survive if the Mac crashes. The two products were not compared for graphics or on other Macs. Tables, caveats and the scripts are in <a href="' + GH + '#speed" rel="noopener">the README</a> and <a href="' + GH + '/blob/main/docs/benchmarks.md" rel="noopener">benchmarks.md</a>.</p>'
     '<h2>Where Apple\u2019s framework is the better choice</h2>' + ul([
-        'macOS guests. notvm\u2019s own macOS machines use Apple\u2019s Virtualization framework themselves (new, and not yet proven: that path has not yet installed a macOS in testing), so they lack notvm\u2019s snapshots, suspend, hardware names and USB passthrough.',
+        'macOS guests. notvm\u2019s own macOS machines use Apple\u2019s Virtualization framework themselves (not proven: no installation of macOS has finished in a test), so they lack notvm\u2019s snapshots, suspend, hardware names and USB passthrough.',
         'A framework you build your own app on, with Apple supporting it.']) +
     '<h2>Where notvm\u2019s own engine differs</h2>' + ul(['It chooses the virtual hardware: laptop firmware, an NVMe drive, serial numbers of its own, a firmware setup screen.',
-                                                           'Suspend with memory saved, snapshots, forks and export for its Linux and Windows machines.']) +
+                                                           'Suspend with memory saved, snapshots and export for its Linux and Windows machines, and forks from the command line.']) +
     '<h2>notvm\u2019s limits</h2>' + ul(NOTVM_LIMITS) + NOTE,
     related=['compare', 'compare/utm', '3d-graphics', 'realistic-hardware'])
 
@@ -499,8 +508,8 @@ DOCS = [
                      ('docs/immersive.md', 'Immersive mode', 'A machine takes a whole display and the whole keyboard.'),
                      ('docs/sharing.md', 'Sharing', 'Clipboard, files and printing between the Mac and a machine.'),
                      ('docs/touchpad.md', 'The trackpad as a touchpad', 'Scrolling, pinch and swipes in the guest.'),
-                     ('docs/fingerprint.md', 'Touch ID as a fingerprint reader', 'The guest asks for a finger and the Mac asks for Touch ID.'),
-                     ('docs/encryption.md', 'Disk encryption', 'Keeping a machine\u2019s disk encrypted in notvm\u2019s own format.'),
+                     ('docs/fingerprint.md', 'Touch ID as a fingerprint reader', 'The guest asks for a finger and the Mac asks for Touch ID. Command line only for now.'),
+                     ('docs/encryption.md', 'Disk encryption', 'Keeping a machine\u2019s disk encrypted in notvm\u2019s own format. Command line only for now.'),
                      ('docs/sandbox.md', 'The sandbox', 'The macOS sandbox around a machine\u2019s process.'),
                      ('docs/setup-screen.md', 'The setup screen', 'The firmware setup screen shown when you press F2.'),
                      ('docs/suspend-plan.md', 'Suspend and resume', 'How a running machine is saved and what can be suspended.'),
@@ -560,7 +569,7 @@ PAGES['film'] = dict(
         '\u201cGo ahead. Break it.\u201d The machine is shut down and a snapshot of its disk is taken. An update breaks it, and it goes back to the snapshot. \u201cClone.\u201d Copies of it fill the screen.',
         'Three keys, Control, Option and Return, hand the whole screen to Windows 11. \u201cImmersive.\u201d \u201cEven \u2318Tab.\u201d',
         '\u201cA real Mac app.\u201d The machines in the sidebar and as cards, the command palette on \u2318K, snapshots on a timeline, and the settings that suspend a machine when the Mac is idle or its battery is low. They are off until you turn them on.',
-        'Speed, next to Apple\u2019s Virtualization framework with the same Linux on an M3 Max: 118,000 small disk reads a second against 23,000, and a 1 GiB read at 8.2 GB/s against 6.0. Flushed writes are slower, 1,700 against 6,700, on purpose, so that your files survive if the Mac crashes.',
+        'Speed, next to Apple\u2019s Virtualization framework with the same Linux on an M3 Max, measured on 12 December 2026 with an early build and with the file already in the Mac\u2019s memory: 118,000 small disk reads a second against 23,000, and a 1 GiB read at 8.2 GB/s against 6.0. Flushed writes are slower, 1,700 against 6,700, on purpose, so that your files survive if the Mac crashes.',
         '\u201cWritten from scratch. In Rust. Free. Open source.\u201d It ends on the notvm icon and the line that installs it, <code>brew install --cask ethandadev/tap/notvm</code>.']) + '</div>',
     related=['install', 'realistic-hardware', 'snapshots-and-suspend', 'compare/apple-virtualization-framework'])
 
@@ -573,8 +582,8 @@ FAQ = [
     ('Which Linux systems can I run?', 'From inside the app you can download installers for Debian, Ubuntu Server, Fedora Server, Alpine, Arch Linux ARM, FreeBSD and OpenBSD. Debian and OpenBSD were installed in testing; Arch, Ubuntu, Fedora, FreeBSD, NixOS and Alpine were booted. See the guides for <a href="/debian-on-mac/">Debian</a>, <a href="/ubuntu-on-apple-silicon/">Ubuntu</a>, <a href="/fedora-on-apple-silicon/">Fedora</a> and <a href="/arch-linux-arm-on-mac/">Arch</a>.'),
     ('Do I have to install anything inside the virtual machine?', 'No guest tools and no agent are needed. A small optional script lets you copy and paste text between the Mac and a machine, and you run it yourself if you want it.'),
     ('Is notvm an alternative to UTM, Parallels or VMware Fusion?', 'For ARM Linux and BSD guests it can be, and it is free. It cannot run Intel systems as UTM can, and its Windows support is far younger than the commercial products\u2019. <a href="/compare/">A fair comparison</a> states the limits.'),
-    ('Does notvm hide completely that it is a virtual machine?', 'No. Linux passes the usual checks (<code>systemd-detect-virt</code> says <code>none</code>), but timing is never quite like real hardware and the project\u2019s own scorecard lists what still shows. <a href="/realistic-hardware/">What it hides and what it does not</a>.'),
-    ('How fast is it?', 'On an M3 Max with 4 cores and 4 GiB, the same Linux started to a login prompt in 6.9 seconds on notvm and 7.0 on Apple\u2019s Virtualization framework, and read a 1 GiB file at 8.2 GB/s against 6.0. Flushed disk writes are slower on purpose (1,700 a second against 6,700), so files survive if the Mac crashes. <a href="/compare/apple-virtualization-framework/">All the numbers and conditions</a>.'),
+    ('Does notvm hide completely that it is a virtual machine?', 'No. In Linux, <code>systemd-detect-virt</code> and <code>virt-what</code> find nothing, but a closer look does: of the 41 checks in notvm\u2019s own scorecard, a new machine passes 25 and fails 9, and 7 only inform. Timing gives it away too, and 3D is a virtual device by name. <a href="/realistic-hardware/">What it hides and what it does not</a>.'),
+    ('How fast is it?', 'On an M3 Max with 4 cores and 4 GiB, the same Linux started to a login prompt in 6.9 seconds on notvm and 7.0 on Apple\u2019s Virtualization framework, and read a 1 GiB file that the Mac already had in memory at 8.2 GB/s against 6.0. That was measured on 12 December 2026 with an early build, not on 1.0.0. Flushed disk writes are slower on purpose (1,700 a second against 6,700), so files survive if the Mac crashes. <a href="/compare/apple-virtualization-framework/">All the numbers and conditions</a>.'),
     ('How do I install notvm?', 'Open the download from the <a href="https://github.com/ethandadev/notvm/releases/latest" rel="noopener">releases page</a> and drag notvm to Applications, or run <code>brew install --cask ethandadev/tap/notvm</code>. <a href="/install/">Install guide</a>.'),
     ('Can a virtual machine use my Mac\u2019s GPU?', 'Linux machines can have 3D graphics on your Mac\u2019s GPU through OpenGL and Vulkan. It is experimental and off by default, and there is no Windows graphics acceleration. <a href="/3d-graphics/">3D graphics, with benchmark figures</a>.'),
 ]
