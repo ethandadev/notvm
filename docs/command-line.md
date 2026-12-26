@@ -845,6 +845,11 @@ it. About 50 ms already on its way out is still heard. `notvm ctl <disk> status`
 second line. A restart inside the guest keeps it. It is not saved: a machine carried on from a suspend or made by a
 fork starts unmuted.
 
+`notvm ctl <disk> unplugged on` tells the guest that its power adapter is out and its battery is discharging, at the
+charge the Mac's has, and `unplugged off` goes back to what the Mac does. On a Mac with no battery it changes nothing.
+The guest is not interrupted: it sees it the next time it looks. A machine that starts again starts plugged in as the
+Mac is.
+
 ## Recording the screen
 
 ```sh

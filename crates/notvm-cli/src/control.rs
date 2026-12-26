@@ -177,12 +177,13 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 33] = [
+pub const VERBS: [&str; 34] = [
     "status",
     "address",
     "ports",
     "helper",
     "mute",
+    "unplugged",
     "shutdown",
     "stop",
     "pause",
@@ -457,6 +458,10 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
     if line == "address" {
         return writeln!(out, "{}", address_line(notvm_net::nat::reported()));
     }
+    if let Some(on) = unplugged(line) {
+        notvm_devices::battery::pretend_unplugged(on);
+        return writeln!(out, "ok");
+    }
     let request = parse(line);
     match &request {
         // The app asks for the picture every other second while it shows it, which would push all else out of the log.
@@ -514,6 +519,15 @@ fn address_line(lease: Option<Option<Lease>>) -> String {
     };
     let joined = joined.map(|seconds| format!(" joined={seconds}")).unwrap_or_default();
     format!("address {address} {reach}{joined}")
+}
+
+/// What `unplugged on|off` asks for, or None for any other request.
+fn unplugged(line: &str) -> Option<bool> {
+    match line {
+        "unplugged on" => Some(true),
+        "unplugged off" => Some(false),
+        _ => None,
+    }
 }
 
 /// The answer to `ports`: the word, then each forward as `<port on the Mac>:<port in the guest>`, apart by spaces.
@@ -588,6 +602,7 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
        notvm ctl <disk> address                              (the guest's IPv4 address, from DHCP; in `status` too)
        notvm ctl <disk> helper                               (whether the helper script in the guest is running)
        notvm ctl <disk> mute [on|off]                        (silence on the Mac; the guest is not told)
+       notvm ctl <disk> unplugged on|off                     (tell the guest its adapter is out)
        notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
        notvm ctl <disk> attach|detach <image>                (a USB drive, while it runs)
        notvm ctl <disk> usb-stick [--writable] <file or folder>... | usb-stick eject
@@ -650,7 +665,9 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
         }
         _ => words.join(" "),
     };
-    let known = matches!(line.as_str(), "status" | "address" | "ports" | "helper") || sound(&line, false).is_some();
+    let known = matches!(line.as_str(), "status" | "address" | "ports" | "helper")
+        || sound(&line, false).is_some()
+        || unplugged(&line).is_some();
     let known = known || parse(&line).is_some();
     (known && !line.contains('\n') && (line.len() as u64) < LONGEST).then_some(line)
 }
@@ -746,6 +763,14 @@ mod tests {
         assert_eq!(sound("mute", true), Some("muted yes"));
         assert_eq!(sound("mute off", true), Some("ok"));
         assert_eq!(sound("mute", true), Some("muted no"));
+    }
+
+    #[test]
+    fn the_adapter_is_pulled_and_put_back() {
+        let words = |w: &[&str]| line_for(&w.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!(words(&["unplugged", "on"]).as_deref(), Some("unplugged on"));
+        assert_eq!(words(&["unplugged"]), None);
+        assert_eq!((unplugged("unplugged off"), unplugged("unplugged maybe")), (Some(false), None));
     }
 
     #[test]

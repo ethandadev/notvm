@@ -300,6 +300,7 @@ mod tests {
             "helper".to_string(),
             "mute".to_string(),
         ];
+        verbs.push("unplugged".to_string());
         for line in body.lines() {
             // An arm of the match starts its line with its words in quotes: `"stop" if … =>`, `"click" =>`.
             let Some(arm) = line.strip_prefix("        \"") else { continue };
