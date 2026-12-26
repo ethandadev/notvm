@@ -143,6 +143,8 @@ private func stub(_ script: String, in folder: URL) throws -> URL {
         for _ in 0..<100 {
             let pipe = open(log.path, O_WRONLY | O_NONBLOCK)
             if pipe >= 0 {
+                // The reader may be gone by now, which is not to end the tests.
+                _ = fcntl(pipe, F_SETNOSIGPIPE, 1)
                 _ = write(pipe, "from a pipe", 11)
                 close(pipe)
                 return
