@@ -7,6 +7,7 @@
 //! have a line about its window's place kept beside the disk.
 
 use crate::control::{self, Request};
+use crate::snapshot;
 use notvm_core::sandbox::{self, Extension};
 use notvm_display::place;
 use notvm_net::printing::{self, Saver};
@@ -56,10 +57,10 @@ fn needs(request: &Request, pid: u32) -> Vec<(PathBuf, bool)> {
         // Read to be copied into the stick, which is made in the machine's own temporary folder.
         Request::UsbStick { paths, .. } => paths.iter().map(|path| (path.clone(), false)).collect(),
         // The disk and the files beside it, and the names they have while they are being copied.
-        Request::Fork(to) => ["", ".nvram", ".tpm", ".identity", ".suspend"]
-            .iter()
-            .flat_map(|kind| {
-                let made = with_ending(to, kind);
+        Request::Fork(to) => std::iter::once(String::new())
+            .chain(snapshot::STATE.iter().chain(&["suspend"]).map(|kind| format!(".{kind}")))
+            .flat_map(|ending| {
+                let made = with_ending(to, &ending);
                 let part = made.file_name().map(|name| {
                     let mut part = std::ffi::OsString::from(".");
                     part.push(name);
@@ -426,7 +427,15 @@ mod tests {
         assert_eq!(paths("screenshot 0 /d/s.png"), [("/d/s.png".into(), true), ("/d/s.png.7.tmp".into(), true)]);
         assert_eq!(paths("record 0 /d/r.mp4")[1].0, Path::new("/d/r.mp4.7.part.mp4"));
         let fork: Vec<PathBuf> = paths("fork /d/new.img").into_iter().map(|(path, _)| path).collect();
-        for name in ["new.img", ".new.img.part", "new.img.tpm", ".new.img.nvram.part", "new.img.suspend.partial"] {
+        for name in [
+            "new.img",
+            ".new.img.part",
+            "new.img.tpm",
+            ".new.img.nvram.part",
+            "new.img.fingerprint",
+            ".new.img.fingerprint.part",
+            "new.img.suspend.partial",
+        ] {
             assert!(fork.contains(&Path::new("/d").join(name)), "{name}");
         }
     }

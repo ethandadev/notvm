@@ -17,7 +17,7 @@ mod room;
 /// written over: the next is `before-restore-2`, and so on.
 const BEFORE_RESTORE: &str = "before-restore";
 /// What is kept beside a disk as `<disk>.<kind>`.
-const STATE: [&str; 4] = ["nvram", "tpm", "identity", "fingerprint"];
+pub(crate) const STATE: [&str; 4] = ["nvram", "tpm", "identity", "fingerprint"];
 /// Where in the snapshot directory their copies are. Hidden, so that it is not listed as a snapshot.
 const STATE_DIRECTORY: &str = ".state";
 /// The file in the snapshot directory that names the snapshot the disk comes from.
