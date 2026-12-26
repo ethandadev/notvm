@@ -110,7 +110,8 @@ private struct FloatingGlass<S: InsettableShape>: ViewModifier {
                     .background(Color(nsColor: .windowBackgroundColor), in: shape)
                     .overlay { shape.strokeBorder(.separator).allowsHitTesting(false) }
             } else {
-                content.glassEffect(.regular.tint(tint), in: shape)
+                // The edge a second time, inside the glass: over it, it does not show in a glass container.
+                content.contrastEdge(shape).glassEffect(.regular.tint(tint), in: shape)
             }
         }
         .contrastEdge(shape)
