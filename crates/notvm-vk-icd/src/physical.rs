@@ -414,7 +414,7 @@ pub unsafe extern "system" fn get_physical_device_memory_properties2(
 }
 
 /// An image of this format can be drawn to and copied.
-fn drawable(format: Format) -> bool {
+pub(crate) fn drawable(format: Format) -> bool {
     format.pixel().is_some() && !format.is_depth()
 }
 
