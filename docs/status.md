@@ -103,12 +103,26 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] Own copy-on-write disk format (`.ndisk`): disks stacked on a shared base, `notvm img`
 - [x] Encrypted disks (`.nenc`): AES-256-XTS with CommonCrypto, password-wrapped key, `img create --encrypt`, `import`,
   `passwd` ([encryption.md](encryption.md)); run under a Debian guest (import, boot, write, restart, new password)
-- [x] USB HID gamepad (`--gamepad`, `ctl gamepad`); read by a Debian guest when driven by `ctl`, not yet fed by a real pad
+- [x] USB HID gamepad (`--gamepad`, `ctl gamepad`, Input in the app); read by a Debian guest when driven by `ctl`, not yet fed by a real pad
 - [x] Setup screen on F2 or Delete, drawn by notvm before the guest starts, with POST beep and "No bootable device" ([setup-screen.md](setup-screen.md)); the real window is untried
 - [x] USB Precision Touchpad (`--pointer touchpad`, `ctl touch`): libinput in a Debian guest reports two-finger scroll, pinch, 3- and 4-finger swipes, taps and clicks from injected fingers; the Mac trackpad side and Windows are untried ([touchpad.md](touchpad.md))
 - [x] Host-only network, a network between machines (`--vm-network`), the console on a serial device, screen recording,
   drive attach and detach, a snapshot tree and fork; each tried with Debian guests (the serial device with a
   pseudo-terminal)
+- [x] The same from the app: fork, drives, the reach of the network, and snapshots renamed, noted and shown as a tree.
+  Fork and drives ran with Debian guests through the app's code; no window was opened
+- [x] NVMe Write Zeroes, and zeros over a hole are not written: a new 64 GB ext4 disk takes about 8 MB on the Mac (Debian,
+  APFS). Not tried in Windows
+- [x] Hardware revision 3 for new machines: Write Zeroes, battery wear and cycle count, processor speeds (`_CPC`) and word
+  of the power cable. Tried in Debian, not in Windows. Older machines keep theirs
+- [x] IP fragments in the NAT, so that datagrams over 1,472 bytes pass (tried over IPv4; IPv6 in unit tests)
+- [x] The guest asks for its address again when the Mac's routes change; not tried with a real VPN
+- [x] Checksum lists checked against the signatures of Debian, Ubuntu, Fedora 45, Archboot and OpenBSD 8.0
+- [x] Hardware breakpoints and watchpoints over `--gdb`, tried with LLDB
+- [x] Ambient light sensor (`--light-sensor`), read by a Debian guest
+- [ ] Fan noise (`--fan-noise`): written, never heard
+- [ ] Quick Look for `.notvm` files, the window's kept place and its picture sizes: written and tested, not yet seen
+- [x] `tests/gate.sh`: boot, reboot, suspend, snapshot, sandbox, second disk, 3D, and updating machines of 1.0.0 and 0.9.0
 - [x] Machine files (`notvm run`), `notvm ps` and `notvm ctl` over a control socket
 - [x] macOS app: machines, snapshots, installer images, shared folders, developer options
 - [x] The app carries notvm and the firmware, has a disk image, menus, and finds machines already running
