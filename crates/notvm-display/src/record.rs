@@ -68,6 +68,8 @@ const EVERY: Duration = Duration::from_millis(33);
 /// How often what has been written is made a part that plays by itself: a process that is killed, or a disk that fills,
 /// loses no more than about this much of the end.
 const FRAGMENT: Duration = Duration::from_secs(1);
+/// A screen that stands still is put in the video again this often.
+const AGAIN: Duration = Duration::from_millis(500);
 /// The largest picture the H.264 encoder takes. A larger screen is made smaller.
 const LARGEST: (u32, u32) = (4096, 2304);
 
@@ -356,6 +358,11 @@ fn film(
             } else if frame == shown {
                 seen = changes;
             }
+        }
+        // The writer closes a part only when pictures come: a still screen is added again, or a recording cut short
+        // would play nothing of it, and none of the sound.
+        if added.is_some_and(|added| now >= added + AGAIN) && autoreleasepool(|_| movie.add(&shown, now))? {
+            added = Some(now);
         }
         if let Some(audio) = &mut movie.audio {
             autoreleasepool(|_| audio.tend(began.elapsed()))?;
@@ -680,22 +687,27 @@ mod tests {
     fn to_be_killed() {
         let Some(path) = std::env::var_os("NOTVM_TEST_RECORD_TO") else { return };
         let fb = Arc::new(Framebuffer::new(160, 120));
-        let recording = Recording::start(fb.clone(), Path::new(&path), None, true).unwrap();
+        let still = std::env::var_os("NOTVM_TEST_STILL").is_some();
+        let sound = std::env::var_os("NOTVM_TEST_SILENT").is_none();
+        let recording = Recording::start(fb.clone(), Path::new(&path), None, sound).unwrap();
         for step in 0..1500u32 {
-            fb.write_scanout(step % 144, 0, 16, &[step.wrapping_mul(0x0004_0201); 16 * 16]);
+            if !still {
+                fb.write_scanout(step % 144, 0, 16, &[step.wrapping_mul(0x0004_0201); 16 * 16]);
+            }
             notvm_core::sound::heard(&[0; 4 * 960], 48_000, 2);
             std::thread::sleep(Duration::from_millis(20));
         }
         drop(recording);
     }
 
-    #[test]
-    fn what_a_killed_process_leaves_plays() {
-        let dir = scratch("killed");
+    /// Kill the test above after a while, and see that the `count` tracks of what it leaves play.
+    fn killed(name: &str, env: &[&str], count: usize) {
+        let dir = scratch(name);
         let path = dir.join("cut.mp4");
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "record::tests::to_be_killed"])
             .env("NOTVM_TEST_RECORD_TO", &path)
+            .envs(env.iter().map(|name| (name, "1")))
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
@@ -704,9 +716,24 @@ mod tests {
         child.wait().unwrap();
         let part = dir.join(format!("cut.mp4.{}.part.mp4", child.id()));
         let found = tracks(&part);
-        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(found.len(), count, "{found:?}");
         assert!(found.iter().all(|(_, seconds)| *seconds >= 3.0), "{found:?}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn what_a_killed_process_leaves_plays() {
+        killed("killed", &[], 2);
+    }
+
+    #[test]
+    fn a_still_screen_plays_after_a_kill() {
+        killed("killed-still", &["NOTVM_TEST_STILL", "NOTVM_TEST_SILENT"], 1);
+    }
+
+    #[test]
+    fn a_still_screen_with_sound_plays_after_a_kill() {
+        killed("killed-still-sound", &["NOTVM_TEST_STILL"], 2);
     }
 
     /// Fills the volume it is given, so it is run by hand on a small image of its own.
