@@ -173,6 +173,8 @@ fn what_cr0_and_the_x87_forbid() {
     cpu.x87.set_control_word(0x37e);
     cpu.x87.set_status_word(1);
     faults(&mut cpu, &mut ram, &[0x0f, 0xfc, 0xc1], Fault::Mf);
+    // CVTPI2PS from memory.
+    faults(&mut cpu, &mut ram, &[0x0f, 0x2a, 0x03], Fault::Mf);
     ok(&mut cpu, &mut ram, ADDPS);
 }
 

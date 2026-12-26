@@ -82,10 +82,11 @@ impl Step<'_> {
                 return Err(Fault::Nm);
             }
         }
+        // CVTPI2PS from memory makes the change to MMX too, so it looks as well.
         // As before an x87 instruction: with CR0.NE clear it is the pin FERR# that tells.
         const NE: u64 = 1 << 5;
         let pending = self.cpu.x87.pending() && self.cpu.cr0 & NE != 0;
-        if (self.uses_mmx() || v.op == V::Emms) && pending {
+        if (self.uses_mmx() || matches!(v.op, V::Emms | V::Cvtpi2ps)) && pending {
             return Err(Fault::Mf);
         }
         Ok(())
