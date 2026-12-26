@@ -814,9 +814,12 @@ fn hit(points: &[Point], class: u64, pc: u64, address: u64) -> Option<Why> {
         }
         0x34 | 0x35 => {
             let watched = || points.iter().filter(|p| p.access != Access::Execute);
-            let point = watched().find(|p| p.near(address)).or_else(|| watched().next())?;
+            // One the address is in goes before one it is only near: the neighbour of what was written.
+            let holds = |p: &Point| (p.address..p.address + p.len).contains(&address);
+            let exact = watched().find(|p| holds(p));
+            let point = exact.or_else(|| watched().find(|p| p.near(address))).or_else(|| watched().next())?;
             // The debugger finds its watchpoint by an address within it.
-            let within = (point.address..point.address + point.len).contains(&address);
+            let within = holds(point);
             Some(Why::Watchpoint(point.access, if within { address } else { point.address }))
         }
         _ => None,
@@ -1097,6 +1100,8 @@ mod tests {
         assert_eq!(hit(&points, 0x34, 0, 0x1ff8), Some(Why::Watchpoint(Access::Write, 0x2000)));
         assert_eq!(hit(&points[..1], 0x34, 0, 0x2000), None);
         assert_eq!(hit(&points, 0x3c, 0x1000, 0), None);
+        let neighbours = [point(Access::Write, 0x2000, 4), point(Access::Write, 0x2004, 4)];
+        assert_eq!(hit(&neighbours, 0x34, 0, 0x2004), Some(Why::Watchpoint(Access::Write, 0x2004)));
     }
 
     #[test]
