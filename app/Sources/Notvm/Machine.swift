@@ -80,7 +80,7 @@ struct Machine: Identifiable, Codable, Equatable {
     /// Made to try an image in: deleted, with its disk, once it powers off.
     var throwaway: Bool?
     /// When a trial's empty disk was made, in seconds since 1970. Not every volume keeps the empty parts of a file out
-    /// of its room, so that alone cannot tell whether the disk has been written to.
+    /// of its room, so that alone cannot tell whether the disk has been written to. 0 while the disk is being made.
     var trialDiskMade: Int?
     /// Let Linux give memory it has freed back to the Mac.
     var returnMemory: Bool?

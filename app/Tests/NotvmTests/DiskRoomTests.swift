@@ -154,6 +154,41 @@ private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
     #expect(keep.library.machines.first?.trialDiskMade != nil)
 }
 
+/// The app ended while the disk was being made, and by then it takes room: nothing was ever started on it.
+@MainActor @Test func aTrialWhoseDiskWasNeverFinishedIsThrownAway() async throws {
+    let keep = try Keep("room-quit")
+    onStick(keep)
+    let (entered, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+    keep.library.lengthenDisk = { url, bytes, _ in
+        // Room is taken, as it is where the whole of a file is set aside.
+        try DiskVolume.lengthen(url, to: bytes, sparse: false)
+        entered.signal()
+        release.wait()
+    }
+    keep.library.launch = { _, _ in true }
+    let image = try keep.file("x.iso")
+    let trial = Task { await keep.library.tryOut(image) }
+    await Task.detached { entered.wait() }.value
+    let machine = try #require(keep.library.machines.first)
+
+    // The next launch of the app.
+    setenv("NOTVM_LIBRARY", keep.library.folder.path, 1)
+    let next = Library()
+    let listed = try #require(next.machines.first)
+    #expect(next.isUntouchedTrial(listed))
+    // Not once something is on the disk, as after a run that left no record: it may be a system.
+    let file = try FileHandle(forWritingTo: URL(fileURLWithPath: machine.disk))
+    try file.seek(toOffset: 512)
+    try file.write(contentsOf: Data("EFI PART".utf8))
+    try file.close()
+    #expect(!next.isUntouchedTrial(listed))
+    try FileHandle(forWritingTo: URL(fileURLWithPath: machine.disk)).write(contentsOf: Data(count: 1024))
+    for _ in 0..<12 { next.sweepThrowaways(alive: []) }
+    #expect(next.machines.isEmpty && !FileManager.default.fileExists(atPath: machine.disk))
+    release.signal()
+    _ = await trial.value
+}
+
 @Test func aDiskOnADriveWithoutSparseFilesEndsInAWrittenByte() throws {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: file) }

@@ -1178,8 +1178,18 @@ final class Library {
            started.name != machine.name || Self.hardwareDiffers(started, now: machine) { return false }
         for kept in [".suspend", ".snapshots"] where Self.exists(URL(fileURLWithPath: machine.disk + kept)) { return false }
         var found = stat()
-        return lstat(machine.disk, &found) == 0 && found.st_mode & S_IFMT == S_IFREG
-            && (found.st_blocks == 0 || machine.trialDiskMade == found.st_mtimespec.tv_sec)
+        guard lstat(machine.disk, &found) == 0, found.st_mode & S_IFMT == S_IFREG else { return false }
+        if found.st_blocks == 0 || machine.trialDiskMade == found.st_mtimespec.tv_sec { return true }
+        // One whose disk was never finished was never started. Looked at all the same, for a run that left no record.
+        return machine.trialDiskMade == 0 && launchRecord(of: machine.id) == nil && Self.startsEmpty(machine.disk)
+    }
+
+    /// Whether the first megabyte, where a system or a file system says what it is, is all zeros.
+    private nonisolated static func startsEmpty(_ path: String) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)),
+              let head = try? file.read(upToCount: 1 << 20) else { return false }
+        try? file.close()
+        return head.allSatisfy { $0 == 0 }
     }
 
     /// Delete a throwaway machine with its disk: the app made every file of it. One that may be more than a trial by now
@@ -1362,7 +1372,8 @@ final class Library {
             if drive != image { try? FileManager.default.removeItem(at: drive) }
             return nil
         }
-        (machines[index].disposable, machines[index].throwaway) = (true, true)
+        // Marked as still being made: the app may end before the disk is there, when it takes room already.
+        (machines[index].disposable, machines[index].throwaway, machines[index].trialDiskMade) = (true, true, 0)
         save()
         page = .machine(id)
         guard await diskMade(id), let index = machines.firstIndex(where: { $0.id == id }) else { return nil }
