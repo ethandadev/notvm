@@ -19,6 +19,7 @@ int main(int argc,char**argv){
   VkInstance inst;CK(vkCreateInstance(&ici,0,&inst));
   uint32_t n=1;VkPhysicalDevice pd;vkEnumeratePhysicalDevices(inst,&n,&pd);
   VkPhysicalDeviceFeatures feats={0};feats.geometryShader=hasgs;
+  int wire=getenv("WIRE")!=0;feats.fillModeNonSolid=wire; // WIRE=1: draw the triangle's edges only
   VkPhysicalDeviceVulkan13Features f13={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};f13.dynamicRendering=1;
   float pr=1;VkDeviceQueueCreateInfo qi={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,0,0,0,1,&pr};
   VkDeviceCreateInfo dci={VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&f13,0,1,&qi,0,0,0,0,&feats};
@@ -48,7 +49,7 @@ int main(int argc,char**argv){
   VkPipelineInputAssemblyStateCreateInfo ia={VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,0,0,top};
   VkViewport vp={0,0,W,H,0,1};VkRect2D sc={{0,0},{W,H}};
   VkPipelineViewportStateCreateInfo vs={VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,0,0,1,&vp,1,&sc};
-  VkPipelineRasterizationStateCreateInfo rs={VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,0,0,0,0,VK_POLYGON_MODE_FILL,VK_CULL_MODE_NONE,VK_FRONT_FACE_COUNTER_CLOCKWISE,0,0,0,0,1.0f};
+  VkPipelineRasterizationStateCreateInfo rs={VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,0,0,0,0,wire?VK_POLYGON_MODE_LINE:VK_POLYGON_MODE_FILL,VK_CULL_MODE_NONE,VK_FRONT_FACE_COUNTER_CLOCKWISE,0,0,0,0,1.0f};
   VkPipelineMultisampleStateCreateInfo ms={VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,0,0,VK_SAMPLE_COUNT_1_BIT};
   VkPipelineColorBlendAttachmentState cba={.colorWriteMask=0xf};VkPipelineColorBlendStateCreateInfo cb={VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,0,0,0,0,1,&cba};
   VkFormat cf=VK_FORMAT_R8G8B8A8_UNORM;VkPipelineRenderingCreateInfo pri={VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,0,0,1,&cf};

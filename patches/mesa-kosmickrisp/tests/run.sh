@@ -3,6 +3,7 @@
 # glslangValidator and the Vulkan loader (brew install glslang vulkan-loader vulkan-headers). Run from any folder:
 #   VK_DRIVER_FILES=<folder from scripts/build-kosmickrisp.sh> patches/mesa-kosmickrisp/tests/run.sh
 # Every line must print green=1352 (triangle tests), green=52 (line test) or green=624 (quad test); there are 16.
+# The two wireframe lines are apart from those: they have no geometry shader, so their pixels are red.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d)
@@ -32,6 +33,9 @@ vert_adj.spv gs_outline.spv adj draw
 vert_adj.spv gs_outline.spv adj idx
 vert_adj.spv gs_outline.spv adj ind
 LIST
+echo "== wireframe (fillModeNonSolid): edges only, a few hundred red pixels, then the filled triangle, red=1352"
+WIRE=1 ./gstest vert.spv - tri draw
+./gstest vert.spv - tri draw
 echo "== instanced, dynamic count"
 INST=3 ./gstest vert.spv gs_dyn.spv tri inst
 rm -rf "$W"
