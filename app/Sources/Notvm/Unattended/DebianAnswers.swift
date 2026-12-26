@@ -45,11 +45,25 @@ struct DebianAnswers: Equatable, Sendable {
 
         var title: String { self == .xfce ? "Xfce" : "GNOME" }
         var task: String { "\(rawValue)-desktop" }
+
+        /// The ones seen to install through to their login screen, which alone are offered.
+        static let verified: [Desktop] = [.xfce]
     }
 
     /// A keyboard of the Mac and what the installer calls it.
     enum Keyboard: String, CaseIterable, Sendable {
         case us, gb, de, fr, es, jp
+
+        var title: String {
+            switch self {
+            case .us: String(localized: "US English")
+            case .gb: String(localized: "British")
+            case .de: String(localized: "German")
+            case .fr: String(localized: "French")
+            case .es: String(localized: "Spanish")
+            case .jp: String(localized: "Japanese")
+            }
+        }
 
         /// The one most likely in use where the Mac is.
         static func of(region: String?) -> Keyboard { region.flatMap { Keyboard(rawValue: $0.lowercased()) } ?? .us }

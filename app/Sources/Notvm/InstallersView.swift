@@ -6,6 +6,8 @@ struct InstallersView: View {
     @State private var query = ""
     /// The installer whose kept download is being asked about.
     @State private var deleting: Installer?
+    /// The installer being asked to set itself up.
+    @State private var automatic: Installer?
 
     /// More than this many and a field to narrow them down is worth its room.
     static let filterAbove = 6
@@ -84,6 +86,7 @@ struct InstallersView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             library.downloads.measure(library)
         }
+        .sheet(item: $automatic) { UnattendedSheet(installer: $0) }
         // The name it has in the sidebar, the command palette and the empty All Machines page.
         .navigationTitle("Get an Installer")
         .confirmationDialog(
@@ -124,6 +127,12 @@ struct InstallersView: View {
                     }
                     .accessibilityLabel(offer.kept ? "Install \(installer.name)" : "Download and Install \(installer.name)")
                     .disabled(downloads.shortfall(of: offer, for: installer) != nil)
+                    if installer.installsItself {
+                        Button("Set Up by Itself…") { automatic = installer }
+                            .help("Asks for a name and a password, and then installs without a question")
+                            .accessibilityLabel("Set Up \(installer.name) by Itself")
+                            .disabled(downloads.shortfall(of: offer, for: installer) != nil)
+                    }
                     if offer.kept { keptMenu(installer, offer) }
                     cancel(installer)
                 }
