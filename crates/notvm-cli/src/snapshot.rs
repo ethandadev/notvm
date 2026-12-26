@@ -287,7 +287,12 @@ pub fn tree(disk: &Path) -> io::Result<Vec<String>> {
 
 /// Give the machine whose disk is at `to` the UEFI variables and TPM of the one at `from`.
 pub fn carry_state(from: &Path, to: &Path) -> io::Result<()> {
-    STATE.into_iter().try_for_each(|kind| carry(&beside(from, kind), &beside(to, kind)))
+    carry_kinds(from, to, &STATE)
+}
+
+/// [`carry_state`], for those of the files that `kinds` names.
+pub fn carry_kinds(from: &Path, to: &Path, kinds: &[&str]) -> io::Result<()> {
+    kinds.iter().try_for_each(|kind| carry(&beside(from, kind), &beside(to, kind)))
 }
 
 /// Another machine's state, left behind when its disk was moved, is not to be written over by a new disk at `to`:

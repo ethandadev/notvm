@@ -16,7 +16,7 @@ use notvm_core::machine::{Boot, Machine};
 use notvm_core::mem;
 use notvm_core::smbios::Draw;
 use notvm_devices::balloon;
-use notvm_devices::chipset::Quiet;
+use notvm_devices::chipset::{self, Quiet};
 use notvm_devices::e1000::E1000;
 use notvm_devices::encrypted;
 use notvm_devices::hda::Hda;
@@ -28,6 +28,7 @@ use notvm_devices::pci::{
 };
 use notvm_devices::pl011::Pl011;
 use notvm_devices::pl031::Pl031;
+use notvm_devices::sealed;
 use notvm_devices::usb_camera::UsbCamera;
 use notvm_devices::usb_display::UsbDisplay;
 use notvm_devices::usb_fingerprint::{Finger, UsbFingerprint};
@@ -122,23 +123,37 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     check_disks(&args)?;
     let sealed = args.disk.as_ref().is_some_and(|disk| encrypted::is_encrypted(disk.as_ref()));
-    if !sealed && args.password != password::From::Terminal {
-        return Err("--password-stdin and --password-keychain are for an encrypted (.nenc) --disk".into());
+    let second_sealed = args.second_disk.as_ref().is_some_and(|disk| encrypted::is_encrypted(disk.as_ref()));
+    if !sealed && !second_sealed && args.password != password::From::Terminal {
+        return Err("--password-stdin and --password-keychain are for an encrypted (.nenc) disk".into());
     }
     // With --bridge under sudo: vmnet goes to a small process that keeps root, and this one stops being root.
     privileges::bridge(&args)?;
     let confined = confine::decide(&args);
     // Returns only in the process that runs the VM.
+    let beside = |ending| format!("{}.{ending}", args.disk.as_deref().unwrap_or_default());
+    let (nvram, tpm_state) = (args.nvram.clone().unwrap_or_else(|| beside("nvram")), beside("tpm"));
     supervisor::enter(
         args.disk.as_deref().map(std::path::Path::new),
         args.disposable,
-        sealed.then_some(&args.password),
+        (sealed || second_sealed).then(|| supervisor::Sealing {
+            password: &args.password,
+            disk: sealed,
+            second: args.second_disk.as_ref().filter(|_| second_sealed).map(std::path::Path::new),
+            nvram: nvram.as_ref(),
+            flash_size: boot::NVRAM_SIZE as usize,
+            tpm: tpm_state.as_ref(),
+        }),
         confined.is_ok().then_some(args.title.as_str()),
     );
     if let Err(why) = &confined {
         confine::say_unconfined(why);
     }
-    let key = sealed.then(supervisor::inherited_key).transpose()?;
+    let [key, second_key] = supervisor::inherited_keys([sealed, second_sealed])?;
+    // From here on the variables, the TPM's state and a suspended machine are sealed with it.
+    if let Some(key) = &key {
+        sealed::use_key(key)?;
+    }
     // Only the arguments, as given: nothing of the environment.
     let disk = args.disk.as_deref().map(std::path::Path::new);
     notvm_core::crash::install(env!("NOTVM_VERSION"), disk, std::env::args().collect());
@@ -171,7 +186,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let saved_low = args
         .disk
         .as_deref()
-        .filter(|_| !args.disposable && !args.discard_state && !sealed)
+        .filter(|_| !args.disposable && !args.discard_state)
         .and_then(|disk| suspend::low_memory(disk.as_ref()))
         .map(|mb| (mb << 20) as usize);
     // Firmware boots get some memory low down as well, for boot loaders that look for it there. A kernel loaded
@@ -309,9 +324,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         tpm: tpm.is_some(),
         secure_boot: args.secure_boot,
     };
-    // A suspended machine's state is beside its disk. One run on a throwaway copy of the disk leaves it alone, and
-    // the memory of an encrypted disk's machine is never written down.
-    let disk = args.disk.as_deref().filter(|_| !args.disposable && !sealed).map(std::path::Path::new);
+    // A suspended machine's state is beside its disk. One run on a throwaway copy of the disk leaves it alone. The
+    // memory holds what an encrypted second disk does, so it is written down only if it can be sealed.
+    let clear = second_sealed && !sealed;
+    let disk = args.disk.as_deref().filter(|_| !args.disposable).map(std::path::Path::new);
     let shape = suspend::Shape {
         cpus: args.cpus,
         memory_mb: args.mem_mb as u64,
@@ -405,7 +421,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         let file = snapshot::open_locked(path.as_ref()).map_err(|e| format!("{path}: {e}"))?;
         let mut nvme = Nvme::new(
             ram.clone(),
-            Image::open(file, path.as_ref()).map_err(|e| format!("{path}: {e}"))?,
+            Image::open_with(file, path.as_ref(), second_key.as_ref()).map_err(|e| format!("{path}: {e}"))?,
             32 + boot::PCIE_NVME2_SPI,
             Gic::send_msi,
             &args.profile.disk_model,
@@ -417,13 +433,18 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     // An Arm laptop: its host bridge and USB say Qualcomm, and it has no Intel display function or network card.
     let arm = args.profile.laptop.filter(|_| args.profile.is_arm_hardware()).map(|l| l.pci_vendor);
+    // Intel's display function, which does nothing: where Intel has it, and where the card this leaves out would be.
+    // Only with `--stealth`, which moves the network to USB. Without, the Intel network card is in that place, and the
+    // guest would lose its network. With `--gpu` the guest has an adapter that works, and a second one that does
+    // nothing would be one more thing to explain.
+    let intel_display = args.own.is_some_and(|own| own.chipset)
+        && args.stealth.is_some()
+        && arm.is_none()
+        && !args.gpu
+        && (!args.net || args.usb_nic);
     if args.own.is_some_and(|own| own.chipset) {
         host.add(0, Box::new(arm.map_or_else(Quiet::host_bridge, Quiet::arm_host_bridge)));
-        // Where Intel has it, and where the card this leaves out would be: only with `--stealth`, which moves the
-        // network to USB. Without, the Intel network card is in that place, and the guest would lose its network.
-        // With `--gpu` the guest has an adapter that works, and a second one that does nothing would be one more
-        // thing to explain.
-        if args.stealth.is_some() && arm.is_none() && !args.gpu && (!args.net || args.usb_nic) {
+        if intel_display {
             host.add(boot::PCIE_NIC_DEV as u8, Box::new(Quiet::display()));
         }
     }
@@ -569,7 +590,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.camera && !xhci.attach(Arc::new(UsbCamera::new())) {
             eprintln!("notvm: no USB port is free for the camera");
         }
-        if args.gamepad && !xhci.add_gamepad() {
+        if args.gamepad && !(if args.xinput { xhci.add_xinput_gamepad() } else { xhci.add_gamepad() }) {
             eprintln!("notvm: no USB port is free for the gamepad");
         }
         if args.light_sensor {
@@ -641,7 +662,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             // The default is QEMU's.
             // Intel's on an Arm laptop too (see `laptops::QUALCOMM`), with that laptop's maker.
             let (maker, board) = arm.map_or((0x17aa, 0x2315), |maker| (maker, 0x0001));
-            audio.config().set_ids(0x8086, 0x51ca, maker, board);
+            let device = chipset::audio_id(args.profile.hardware, intel_display);
+            audio.config().set_ids(0x8086, device, maker, board);
         }
         host.add(boot::PCIE_AUDIO_DEV as u8, Box::new(audio));
     }
@@ -819,7 +841,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     // What `notvm ctl … suspend` and `fork` need.
     let remote = Arc::new(AtomicU8::new(0));
-    let suspender = disk.map(|disk| Suspender {
+    let suspender = disk.filter(|_| !clear).map(|disk| Suspender {
         disk: disk.to_path_buf(),
         shape: shape.clone(),
         hardware: args.profile.hardware,
@@ -851,7 +873,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
                 own_disks: args.disk.iter().chain(&args.second_disk).map(Into::into).collect(),
                 drives: args.usb_images.iter().map(Into::into).collect(),
                 finger: finger.clone(),
-                sealed,
+                clear,
             },
         );
         // A sandboxed machine's requests come through the supervisor, which can give it the files they name.

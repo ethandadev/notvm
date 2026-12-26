@@ -19,12 +19,14 @@ import Testing
     #expect(DockPicture.due(last: .distantPast, now: start))
     #expect(!DockPicture.due(last: start, now: start.addingTimeInterval(1)))
     #expect(DockPicture.due(last: start, now: start.addingTimeInterval(DockPicture.interval)))
-    let defaults = try #require(UserDefaults(suiteName: "notvm.dockpicture.tests"))
-    defaults.removePersistentDomain(forName: "notvm.dockpicture.tests")
+    let suite = "notvm.dockpicture.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.removePersistentDomain(forName: suite)
     #expect(DockPicture.enabled(defaults))
     defaults.set(true, forKey: DockPicture.offKey)
     #expect(!DockPicture.enabled(defaults))
-    defaults.removePersistentDomain(forName: "notvm.dockpicture.tests")
+    defaults.removePersistentDomain(forName: suite)
 }
 
 @Test func theDockPictureKeepsItsProportionsInsideTheIcon() {

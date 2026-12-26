@@ -69,12 +69,12 @@ enum AutoSnapshots {
 
     /// Whether the app takes a snapshot before a restore or a bigger disk. On until it is turned off.
     static var beforeRisk: Bool {
-        UserDefaults.standard.object(forKey: Settings.autoSnapshots) as? Bool ?? true
+        UserDefaults.app.object(forKey: Settings.autoSnapshots) as? Bool ?? true
     }
 
     /// How many of each kind of snapshot of its own the app keeps.
     static var kept: Int {
-        let stored = UserDefaults.standard.integer(forKey: Settings.autoSnapshotsKept)
+        let stored = UserDefaults.app.integer(forKey: Settings.autoSnapshotsKept)
         return stored == 0 ? usualKept : min(max(stored, 1), mostKept)
     }
 }
@@ -142,7 +142,7 @@ enum SnapshotSchedule {
     static let lookEvery: TimeInterval = 600
 
     static var interval: Interval {
-        UserDefaults.standard.string(forKey: Settings.scheduledSnapshots).flatMap(Interval.init(rawValue:)) ?? .never
+        UserDefaults.app.string(forKey: Settings.scheduledSnapshots).flatMap(Interval.init(rawValue:)) ?? .never
     }
 
     /// When the last scheduled snapshot among `names` was made.

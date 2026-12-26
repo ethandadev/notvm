@@ -58,7 +58,7 @@ extension Library {
     /// Turn a running machine's debug log on or off, as its settings and the app's now say, without a restart.
     func applyDebugLog(_ machine: Machine) {
         guard running.contains(machine.id) else { return }
-        let verbose = machine.advanced.debugLog == true || UserDefaults.standard.bool(forKey: Settings.debugLog)
+        let verbose = machine.advanced.debugLog == true || UserDefaults.app.bool(forKey: Settings.debugLog)
         let disk = machine.disk
         // Away from the main thread, as one that has hung answers late.
         Task.detached { _ = Control.ask(disk, verbose ? "log debug" : "log normal", within: 2000) }

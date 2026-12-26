@@ -303,7 +303,7 @@ Elsewhere the picture is scaled to the window.
 
 A machine's window opens where it was left, with a size and a place for each monitor and the choice of fitted, 100% or
 200%, kept in `<disk>.window`. Another `--screen` puts the window back to that size. Two monitors of the same model
-share one place. Not yet tried on real monitors.
+have a place each. Not yet tried on real monitors.
 
 ## Network
 
@@ -524,9 +524,9 @@ threads at once, that was 16 barriers in place of 128 and about a sixth of the t
 ```
 
 A `.nenc` disk is encrypted with AES-256-XTS under a password, which is asked for on the terminal (or comes from
-`--password-stdin` or `--password-keychain <account>`). Its machine cannot be suspended or forked, and the UEFI
-variables and TPM state beside it are **not** encrypted. [docs/encryption.md](encryption.md) has the design and the
-rest of what is not protected.
+`--password-stdin` or `--password-keychain <account>`). The UEFI variables, TPM state and suspended memory beside it
+are encrypted and authenticated with it. [docs/encryption.md](encryption.md) has the design and what is not
+protected.
 
 ### Disks from other programs
 
@@ -847,7 +847,8 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
   Eject a real drive in the guest before suspending.
 - Quit programs that use Vulkan first. Suspend says so if one is running, and the machine goes on. With none
   running, a machine with Vulkan on suspends and resumes, and Vulkan programs started afterwards work.
-- A machine on an [encrypted disk](#encrypted-disks) cannot be suspended: the file would hold its memory in the clear.
+- A machine on an [encrypted disk](#encrypted-disks) is saved encrypted. One with an encrypted second disk and a
+  first disk that is not cannot be suspended: the file would hold that disk's secrets in the clear.
 - Disposable machines cannot be suspended. Open network connections may not survive.
 - The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again,
   from the network (the Intel card is replugged after a resume, as after the Mac's sleep) or with the
@@ -921,11 +922,19 @@ from the command line:
 Buttons: `a b x y lb rb lt rt back start guide l3 r3 up down left right`; sticks `lx= ly= rx= ry=` from -100 to 100,
 right and up positive; triggers `lt= rt=` from 0 to 100. A, B, X and Y go by where they are as the Mac names them.
 
-It is a plain HID gamepad. Linux and Windows drive it without installing anything, but **games that only speak XInput
-(many on Windows) do not see it**, and there is no rumble. A guest can tell it is virtual, so it cannot go with
-`--stealth`. A Debian 13 guest reads every button, the direction pad, sticks and triggers that `ctl gamepad` sets
-(`/dev/input`); not tried with a game, in Windows or with a real pad. The Mac's side of a controller has only been
-read from one made in software. In the app it is **Game controller**, on a machine's Input tab.
+That is a plain HID gamepad. Linux and Windows drive it without installing anything, but **games that only speak XInput
+(many on Windows) do not see it**, and it has no rumble. A Debian 13 guest reads every button, the direction pad, sticks
+and triggers that `ctl gamepad` sets (`/dev/input`).
+
+`--gamepad-kind xinput` gives an XInput pad instead, shown as an Xbox 360's wired controller, which Linux drives with
+`xpad` and Windows with its XInput driver. What a game asks of its rumble motors is played by the Mac's controller,
+with `--window` and while the window is in front, as one strength (the stronger of the two motors). `ctl gamepad` drives
+it in the same way. `--gamepad` alone, or `--gamepad-kind hid`, is the plain one. A suspended machine resumes only with
+the kind it was suspended with.
+
+A guest can tell either pad is virtual, so it cannot go with `--stealth`. Not tried with a game, in Windows or with a
+real pad; the Mac's side of a controller has only been read from one made in software. In the app it is
+**Game controller**, on a machine's Input tab.
 
 ## A fingerprint reader (Touch ID)
 
@@ -1050,8 +1059,9 @@ Start the copy with the same options as the original (processors, memory, screen
 - The TPM is copied, keys and all.
 - A second disk is not copied, and a saved memory does not say whether there was one. Do not give the copy of a
   suspended machine the original's `--second-disk`: what it remembers of that disk goes stale when the other writes.
-- A running machine with a second disk, an encrypted disk, `--nvram`, or a writable USB drive cannot be forked. It is paused while its
-  memory is written, as for a suspend. A shared folder is the same folder for both.
+- A running machine with a second disk, `--nvram`, or a writable USB drive cannot be forked. It is paused while its
+  memory is written, as for a suspend. A shared folder is the same folder for both. The fork of a machine on an
+  encrypted disk is encrypted too, and opens with the same password.
 - Forking a running machine has been tried with Debian 13 guests, without a screen and with one (no window), and with
   a read-only drive attached, which the fork does not have: both carried on. Not with a window, 3D, a shared folder or
   Windows.

@@ -110,7 +110,7 @@ final class Library {
     /// What the window shows, and the sheets and questions that menus open.
     var page: Page? {
         didSet {
-            UserDefaults.standard.set(page?.stored, forKey: Settings.page)
+            UserDefaults.app.set(page?.stored, forKey: Settings.page)
             // What was gone to is not left behind a preview.
             if page != oldValue { closePreview() }
         }
@@ -156,6 +156,9 @@ final class Library {
     var stateRevision = 0
     var inputs: [UUID: Pipe] = [:]
     private var timer: Timer?
+    /// Whether the list is brought up to date every second. Not in the tests, which say themselves who answers: a test
+    /// held up for ten seconds would otherwise find its throwaway machine, which never ran, already swept away.
+    @ObservationIgnored var refreshesItself = !TestRun.isOne
     private var meter = Meter()
     /// Kept here, not in the view, so that a download goes on being shown when the page is left and come back to.
     @ObservationIgnored let downloads = Downloads()
@@ -190,12 +193,13 @@ final class Library {
     /// Asks whether a machine that was sent to another Mac is to start here too; tests answer for themselves.
     @ObservationIgnored var confirmSentStart: @MainActor (String) -> Bool = { words in
         NSApp?.activate()
-        let alert = NSAlert()
-        alert.messageText = words
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        alert.addButton(withTitle: String(localized: "Start Here Anyway"))
-        return alert.runModal() == .alertSecondButtonReturn
+        return Library.sentStartQuestion(words).runModal() == .alertSecondButtonReturn
     }
+    @ObservationIgnored var diskSecrets = DiskSecrets()
+    /// Machines whose saved password did not open the disk. It stays saved, as an older copy of the disk may need it.
+    @ObservationIgnored var unopened: Set<UUID> = []
+    /// Typed passwords to be kept once they have opened their disk.
+    @ObservationIgnored var toKeep: [UUID: String] = [:]
     /// Starts a machine the app has just made, and says whether it is running; tests start nothing.
     @ObservationIgnored var launch: @MainActor (Library, Machine) -> Bool = {
         $0.start($1)
@@ -221,6 +225,10 @@ final class Library {
         case names
         /// Words already typed into the command palette.
         case palette(String)
+        /// An encrypted disk for a new machine, with this typed as its password, twice.
+        case encrypting(String, again: String)
+        /// The account of an installer that sets itself up, with what is typed.
+        case account(name: String, user: String, password: String, again: String)
     }
 
     init() {
@@ -238,6 +246,8 @@ final class Library {
         // Pictures a notice was showing when the app was quit, or that were being shared.
         try? FileManager.default.removeItem(at: shots)
         for machine in machines {
+            // One of an encrypted machine was left by an app that quit or crashed while it was being taken.
+            discardLeftPictures(of: machine)
             pictures[machine.id] = NSImage(contentsOf: picture(of: machine.id))
         }
         firstLook = Task {
@@ -248,7 +258,10 @@ final class Library {
             }
         }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated {
+                guard let self, self.refreshesItself else { return }
+                self.refresh()
+            }
         }
         // In every mode: while the app waits for machines to stop before quitting, the run loop is not in the usual one.
         RunLoop.main.add(timer, forMode: .common)
@@ -382,7 +395,7 @@ final class Library {
 
     /// The page that was showing when the app last quit, if it is still there; otherwise the first machine.
     var lastPage: Page? {
-        let kept = UserDefaults.standard.string(forKey: Settings.page).flatMap(Page.init(stored:))
+        let kept = UserDefaults.app.string(forKey: Settings.page).flatMap(Page.init(stored:))
         if case .machine(let id) = kept, !machines.contains(where: { $0.id == id }) {
             return machines.first.map { .machine($0.id) }
         }
@@ -410,7 +423,7 @@ final class Library {
         // A machine writes over its disk, so only what is plainly a raw disk image is taken for one.
         guard Self.diskEndings.contains(disk.pathExtension.lowercased()), !Self.isPacked(disk) else {
             problem = String(localized: """
-                \(disk.lastPathComponent) is not a disk notvm can use. It takes .img, .raw and .ndisk files, and \
+                \(disk.lastPathComponent) is not a disk notvm can use. It takes .img, .raw, .ndisk and .nenc files, and \
                 copies qcow2 and VMDK disks into one of its own.
                 """)
             return nil
@@ -590,7 +603,7 @@ final class Library {
         twin.throwaway = nil
         twin.secondDisk = nil
         // The kind of a disk is told by its name, so the copy keeps the ending.
-        let kind = URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" ? "ndisk" : "img"
+        let kind = Self.copiedEnding(of: machine.disk)
         twin.disk = disks.appendingPathComponent("\(twin.id.uuidString).\(kind)").path
         try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
 
@@ -950,6 +963,16 @@ final class Library {
         store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).png")
     }
 
+    /// Delete whatever pictures of an encrypted machine's screen are lying about: the library's, and those of the Dock
+    /// icon, the floating window and the large preview in the temporary folder.
+    private func discardLeftPictures(of machine: Machine) {
+        let temporary = FileManager.default.temporaryDirectory
+        let passing = ["dock", "float", "look"].map {
+            temporary.appendingPathComponent("notvm-\($0)-\(machine.id.uuidString).png")
+        }
+        for file in [picture(of: machine.id)] + passing { DiskPassword.discardPicture(file, of: machine.disk) }
+    }
+
     func watch(_ on: Bool) {
         watchers = max(0, watchers + (on ? 1 : -1))
         if on { takePictures() }
@@ -962,6 +985,8 @@ final class Library {
         picturing = true
         Task {
             for (id, disk, file) in wanted {
+                // One that comes too late to be shown is not left lying there either.
+                defer { DiskPassword.discardPicture(file, of: disk) }
                 guard await control(disk, "screenshot 960 \(file.path)", 2000) == "ok" else { continue }
                 showPicture(await Task.detached { try? Data(contentsOf: file) }.value, of: id)
             }
@@ -1134,7 +1159,8 @@ final class Library {
         if let machine = machines.first(where: { $0.id == id }), machine.hasControls, !stillLife {
             let (disk, file) = (machine.disk, picture(of: id))
             _ = await control(disk, "screenshot 960 \(file.path)", 2000)
-            pictures[id] = NSImage(contentsOf: file)
+            pictures[id] = (try? Data(contentsOf: file)).flatMap(NSImage.init(data:))
+            DiskPassword.discardPicture(file, of: disk)
         }
         // The answer comes once the machine's memory has been written.
         guard await ask("suspend", of: id, within: 600_000) else { return false }
@@ -1360,7 +1386,7 @@ final class Library {
     func follow(_ link: MachineLink) -> Task<Void, Never> {
         Task {
             await firstLook?.value
-            let allowed = UserDefaults.standard.bool(forKey: Settings.allowLinks)
+            let allowed = UserDefaults.app.bool(forKey: Settings.allowLinks)
             guard !link.needsConfirmation(linksAllowed: allowed) || confirmLink(link) else { return }
             act(on: link)
         }
@@ -1400,7 +1426,7 @@ final class Library {
     /// Keep the machine's last picture of its screen with the snapshot just made of its disk. The machine is off by
     /// then, so this is how its screen looked when it last ran (or was suspended); nothing is asked of the guest.
     func keepPicture(for machine: Machine, with name: String) {
-        guard !stillLife else { return }
+        guard !stillLife, !DiskPassword.isNeeded(machine.disk) else { return }
         SnapshotPictures.keep(picture(of: machine.id), disk: machine.disk, name: name)
     }
 
@@ -1491,7 +1517,7 @@ final class Library {
 
     /// Whether a notification is wanted now: the person asked to be told, and is not looking at the app.
     private var tells: Bool {
-        !appIsInFront() && UserDefaults.standard.object(forKey: Settings.notify) as? Bool ?? true
+        !appIsInFront() && UserDefaults.app.object(forKey: Settings.notify) as? Bool ?? true
     }
 
     /// Tell the user a download has ended, under the same setting as a stopped machine.
@@ -1685,6 +1711,8 @@ final class Library {
             answers[id]?.muted = statuses[id]?.muted
         }
         if statuses != answers { statuses = answers }
+        // A machine that answers has opened its disk.
+        for id in toKeep.keys where answers[id] != nil { opened(id) }
         Recordings.shared.match(answers)
         if running != found {
             for id in found.subtracting(running) {
@@ -1693,6 +1721,7 @@ final class Library {
                 noteOpenPorts(of: id)
             }
             for id in running.subtracting(found) {
+                if let machine = machines.first(where: { $0.id == id }) { discardLeftPictures(of: machine) }
                 settleLaunchRecord(of: id)
                 sticksMayBeIn.remove(id)
                 dismissStickNotices(of: id)
@@ -1724,7 +1753,7 @@ final class Library {
         }
         refreshDockPicture()
         watchQuiet()
-        keepAwake(!running.isEmpty && UserDefaults.standard.bool(forKey: Settings.keepAwake))
+        keepAwake(!running.isEmpty && UserDefaults.app.bool(forKey: Settings.keepAwake))
         ticks += 1
         // No pictures of screens nobody can see: the app's windows may all be covered, by a machine's own for one.
         // The pages that show them are in the main window; the small window being seen says nothing of it.

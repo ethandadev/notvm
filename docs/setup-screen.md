@@ -39,7 +39,8 @@ changed). The bottom line says what is different from before.
 ## Where the settings go
 
 F10 writes `<disk>.setup` beside the disk (for a machine of the app that is next to its `.nvram` and `.tpm`; the app's
-Library renames and deletes it with the disk; an exported or sent machine carries it, without a chosen network card\nand with processors and memory cut to what the other Mac has). It is the same flat `name = value` syntax as a machine's file:
+Library renames and deletes it with the disk; an exported or sent machine carries it, without a chosen network card
+and with processors and memory cut to what the other Mac has). It is the same flat `name = value` syntax as a machine's file:
 
 ```toml
 cpus = 2

@@ -47,7 +47,7 @@ extension Library {
         let arguments = machine.arguments(
             firmware: firmware.path, capture: capture(of: machine.id).path,
             identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options(for: machine) + density,
-            verbose: UserDefaults.standard.bool(forKey: Settings.debugLog), lan: lanFolder.path, bridge: bridge)
+            verbose: UserDefaults.app.bool(forKey: Settings.debugLog), lan: lanFolder.path, bridge: bridge)
         return Unattended.adding(answerDrive(of: machine.id), to: arguments)
     }
 
@@ -129,6 +129,12 @@ extension Library {
             alert(cannot, String(localized: "It is already running."))
             return false
         }
+        // The app has one password to give; notvm would wait for a second, and take what is typed as it.
+        if machine.system != .macos, machine.disposable != true, let second = machine.secondDisk,
+           DiskPassword.isNeeded(second) {
+            alert(cannot, Self.noEncryptedSecondDisk(second))
+            return false
+        }
         for needed in (machine.system == .macos ? [macBinary] : [binary, firmware]) where !FileManager.default.fileExists(atPath: needed.path) {
             alert(cannot, fromCheckout ? String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
                   : String(localized: "Part of notvm is missing. Download notvm again."))
@@ -136,6 +142,12 @@ extension Library {
         }
         guard mayStartSent(machine, unattended: unattended) else { return false }
         let machine = forgettingOutgrownSize(machine)
+        var password: String?
+        if machine.system != .macos, DiskPassword.isNeeded(machine.disk) {
+            password = diskPassword(for: machine, unattended: unattended)
+            // The question may have been on screen for a while.
+            guard password != nil, processes[machine.id] == nil, !busy.contains(machine.id) else { return false }
+        }
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
         guard let output = openLog(of: machine.id) else {
             alert(cannot, cannotLog(machine.id))
@@ -152,7 +164,7 @@ extension Library {
             alert(cannot, String(localized: "Cannot write the machine’s hardware names: \(error.localizedDescription)"))
             return false
         }
-        process.arguments = arguments(machine)
+        process.arguments = arguments(machine) + (password == nil ? [] : ["--password-stdin"])
         forwarded[machine.id] = Set(machine.advanced.ports)
         process.environment = ProcessInfo.processInfo.environment.merging(Self.environment(for: machine)) { $1 }
         process.standardInput = input
@@ -169,6 +181,8 @@ extension Library {
         startedWithHelper[machine.id] = machine.helper == true && machine.hasNetwork
         do {
             try process.run()
+            // First on its standard input, before anything that is typed into the console.
+            if let password { try input.fileHandleForWriting.write(contentsOf: Data((password + "\n").utf8)) }
         } catch {
             alert(cannot, error.localizedDescription)
             return false
@@ -206,9 +220,16 @@ extension Library {
         if let machine, machine.isThrowaway { discard(machine) }
         if !thrownAway { settleLaunchRecord(of: id) }
         finishInstall(id)
+        // A saved password that no longer opens the disk is asked for again, and says nothing of the saved state.
+        let locked = failed && DiskPassword.isWrong(why)
+        if locked { unopened.insert(id) }
+        if status == 0 { opened(id) }
+        toKeep[id] = nil
+        // One asked for just before the end, that nobody waited for.
+        if let machine { DiskPassword.discardPicture(picture(of: id), of: machine.disk) }
         // Only a resume that failed leaves a saved state that other settings would fit.
         var resume = false
-        if failed, !thrownAway, let machine, machine.disposable != true,
+        if failed, !locked, !thrownAway, let machine, machine.disposable != true,
            FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)) {
             resume = asLaunched(machine) != nil
         }

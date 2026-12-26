@@ -73,6 +73,8 @@ pub(crate) struct Args {
     pub(crate) camera: bool,
     /// A USB gamepad, fed from the Mac's game controller and `notvm ctl`.
     pub(crate) gamepad: bool,
+    /// The gamepad is an XInput one (`--gamepad-kind xinput`), which rumbles, rather than the plain HID one.
+    pub(crate) xinput: bool,
     /// A USB ambient light sensor that reports the Mac's.
     pub(crate) light_sensor: bool,
     /// Play the noise of the fan the guest is told of.
@@ -210,6 +212,7 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
         battery_saver: false,
         camera: false,
         gamepad: false,
+        xinput: false,
         light_sensor: false,
         fan_noise: false,
         share: None,

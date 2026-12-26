@@ -88,10 +88,10 @@ import Testing
     @MainActor @Test func aRestoreIsPrecededByASnapshotAndTheOldestOnesGo() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("auto-restore-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.autoSnapshots) }
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.app.removeObject(forKey: Settings.autoSnapshots) }
         let (library, machine) = try library(in: dir)
-        UserDefaults.standard.set(true, forKey: Settings.autoSnapshots)
-        UserDefaults.standard.removeObject(forKey: Settings.autoSnapshotsKept)
+        UserDefaults.app.set(true, forKey: Settings.autoSnapshots)
+        UserDefaults.app.removeObject(forKey: Settings.autoSnapshotsKept)
         let folder = URL(fileURLWithPath: machine.disk + ".snapshots")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let old = (1...3).map { AutoSnapshots.name(.restore, at: date("2025-01-0\($0) 09:00:00")) }
@@ -111,7 +111,7 @@ import Testing
         #expect(library.snapshotSizes[machine.id]?["mine"] != nil)
 
         // Turned off, nothing is taken first.
-        UserDefaults.standard.set(false, forKey: Settings.autoSnapshots)
+        UserDefaults.app.set(false, forKey: Settings.autoSnapshots)
         try FileManager.default.removeItem(atPath: machine.disk + ".log")
         await library.snapshot("restore", "mine", of: machine)
         #expect(log(of: machine).filter { $0.hasPrefix("save") }.isEmpty)
@@ -172,10 +172,10 @@ import Testing
     @MainActor @Test func restoringTheOldestAutoSnapshotDoesNotPruneItFirst() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("auto-keep-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.autoSnapshots) }
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.app.removeObject(forKey: Settings.autoSnapshots) }
         let (library, machine) = try library(in: dir)
-        UserDefaults.standard.set(true, forKey: Settings.autoSnapshots)
-        UserDefaults.standard.removeObject(forKey: Settings.autoSnapshotsKept)
+        UserDefaults.app.set(true, forKey: Settings.autoSnapshots)
+        UserDefaults.app.removeObject(forKey: Settings.autoSnapshotsKept)
         let folder = URL(fileURLWithPath: machine.disk + ".snapshots")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let old = (1...3).map { AutoSnapshots.name(.restore, at: date("2025-01-0\($0) 09:00:00")) }
@@ -193,9 +193,9 @@ import Testing
     @MainActor @Test func aSnapshotThatCannotBeTakenStopsTheRestoreAndTheGrowing() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("auto-fail-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.autoSnapshots) }
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.app.removeObject(forKey: Settings.autoSnapshots) }
         let (library, machine) = try library(in: dir)
-        UserDefaults.standard.set(true, forKey: Settings.autoSnapshots)
+        UserDefaults.app.set(true, forKey: Settings.autoSnapshots)
         try Data().write(to: URL(fileURLWithPath: machine.disk + ".fail"))
         await library.snapshot("restore", "mine", of: machine)
         #expect(!log(of: machine).contains("restore mine"))
@@ -242,17 +242,17 @@ import Testing
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer {
             try? FileManager.default.removeItem(at: dir)
-            for key in [Settings.scheduledSnapshots, Settings.autoSnapshotsKept] { UserDefaults.standard.removeObject(forKey: key) }
+            for key in [Settings.scheduledSnapshots, Settings.autoSnapshotsKept] { UserDefaults.app.removeObject(forKey: key) }
         }
         let (library, machine) = try library(in: dir)
         func saves() -> Int { log(of: machine).filter { $0.hasPrefix("save auto-") && $0.hasSuffix("-scheduled") }.count }
         let start = date("2026-12-15 10:00:00")
-        UserDefaults.standard.set("never", forKey: Settings.scheduledSnapshots)
+        UserDefaults.app.set("never", forKey: Settings.scheduledSnapshots)
         await library.takeScheduledSnapshots(now: start)
         #expect(saves() == 0)
 
-        UserDefaults.standard.set("daily", forKey: Settings.scheduledSnapshots)
-        UserDefaults.standard.set(2, forKey: Settings.autoSnapshotsKept)
+        UserDefaults.app.set("daily", forKey: Settings.scheduledSnapshots)
+        UserDefaults.app.set(2, forKey: Settings.autoSnapshotsKept)
         await library.takeScheduledSnapshots(now: start)
         #expect(saves() == 1 && library.activity[machine.id] == nil)
         // Not again within the day.
@@ -270,9 +270,9 @@ import Testing
     @MainActor @Test func aScheduledSnapshotThatFailsIsNotShownAndIsTriedAgainAnHourOn() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("scheduled-fail-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: Settings.scheduledSnapshots) }
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.app.removeObject(forKey: Settings.scheduledSnapshots) }
         let (library, machine) = try library(in: dir)
-        UserDefaults.standard.set("daily", forKey: Settings.scheduledSnapshots)
+        UserDefaults.app.set("daily", forKey: Settings.scheduledSnapshots)
         try Data().write(to: URL(fileURLWithPath: machine.disk + ".fail"))
         func tries() -> Int { log(of: machine).filter { $0.hasPrefix("save") }.count }
         let start = date("2026-12-15 10:00:00")
@@ -295,7 +295,7 @@ import Testing
         library.scheduledFailures[machine.id] = "no room"
         library.apply([:])
         #expect(library.scheduledFailures[machine.id] != nil)
-        UserDefaults.standard.set("never", forKey: Settings.scheduledSnapshots)
+        UserDefaults.app.set("never", forKey: Settings.scheduledSnapshots)
         library.apply([:])
         #expect(library.scheduledFailures.isEmpty)
     }

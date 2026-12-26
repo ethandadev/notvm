@@ -9,7 +9,7 @@ struct RemovedMachine: Equatable {
     /// Whether its disk is still there to be listed again: not one that went to the Trash, and a kind the list takes.
     var canBeRestored: Bool {
         FileManager.default.fileExists(atPath: machine.disk)
-            && ["img", "raw", "ndisk"].contains(URL(fileURLWithPath: machine.disk).pathExtension.lowercased())
+            && Library.diskEndings.contains(URL(fileURLWithPath: machine.disk).pathExtension.lowercased())
     }
 }
 
@@ -92,6 +92,9 @@ final class Notices {
     private(set) var items: [Notice] = []
     /// How many are shown at once. Tests, which post side by side into `shared`, keep them all.
     @ObservationIgnored var most = 3
+    /// Whether a notice goes by itself once its time is up. Tests turn it off for `shared`, where they look for one
+    /// after work that can take any length of time.
+    @ObservationIgnored var lapses = true
     @ObservationIgnored private var timers: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var waits: [UUID: Duration] = [:]
     @ObservationIgnored private var holds: [UUID: Set<Notice.Hold>] = [:]
@@ -130,7 +133,7 @@ final class Notices {
 
     /// Start the time a notice stays.
     private func count(_ id: UUID) {
-        guard let wait = waits[id] else { return }
+        guard lapses, let wait = waits[id] else { return }
         timers[id] = Task { [weak self] in
             try? await Task.sleep(for: wait)
             guard !Task.isCancelled else { return }

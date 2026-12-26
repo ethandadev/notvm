@@ -11,6 +11,9 @@ const ENCRYPT: u32 = 0;
 const DECRYPT: u32 = 1;
 const AES: u32 = 0;
 const MODE_XTS: u32 = 8;
+const MODE_CTR: u32 = 4;
+/// `kCCModeOptionCTR_BE`: the counter is one big-endian number.
+const CTR_BIG_ENDIAN: u32 = 2;
 const PBKDF2: u32 = 2;
 const WRAP_AES: u32 = 1;
 const SUCCESS: i32 = 0;
@@ -88,6 +91,14 @@ extern "C" {
     fn CCCryptorEncryptDataBlock(c: *mut c_void, tweak: *const u8, input: *const u8, len: usize, out: *mut u8) -> i32;
     fn CCCryptorDecryptDataBlock(c: *mut c_void, tweak: *const u8, input: *const u8, len: usize, out: *mut u8) -> i32;
     fn CCCryptorRelease(c: *mut c_void) -> i32;
+    fn CCCryptorUpdate(
+        c: *mut c_void,
+        input: *const u8,
+        input_len: usize,
+        out: *mut u8,
+        out_len: usize,
+        moved: *mut usize,
+    ) -> i32;
     fn memset_s(s: *mut c_void, smax: usize, c: c_int, n: usize) -> c_int;
 }
 
@@ -216,6 +227,44 @@ pub fn unwrap(kek: &[u8], wrapped: &[u8]) -> io::Result<Secret> {
         return Err(failed("unwrapping the key", status));
     }
     Ok(out)
+}
+
+/// AES in counter mode (NIST SP 800-38A) over `data`, in place; the same call decrypts. `counter` is the first
+/// block's, and no block of it may be used twice with one key. Nothing is authenticated: see [`crate::sealed`].
+pub fn ctr(key: &[u8], counter: &[u8; 16], data: &mut [u8]) -> io::Result<()> {
+    if key.len() != 16 && key.len() != 32 {
+        return Err(io::Error::other("an AES key is 16 or 32 bytes"));
+    }
+    let mut cryptor = std::ptr::null_mut();
+    // SAFETY: the key goes with its length, the counter is a block, and `cryptor` takes the result.
+    let status = unsafe {
+        CCCryptorCreateWithMode(
+            ENCRYPT,
+            MODE_CTR,
+            AES,
+            0,
+            counter.as_ptr().cast(),
+            key.as_ptr(),
+            key.len(),
+            std::ptr::null(),
+            0,
+            0,
+            CTR_BIG_ENDIAN,
+            &mut cryptor,
+        )
+    };
+    if status != SUCCESS || cryptor.is_null() {
+        return Err(failed("setting up AES-CTR", status));
+    }
+    let cryptor = Cryptor(cryptor);
+    let mut moved = 0;
+    let at = data.as_mut_ptr();
+    // SAFETY: counter mode gives as many bytes as it takes, and may do so where they are.
+    let status = unsafe { CCCryptorUpdate(cryptor.0, at, data.len(), at, data.len(), &mut moved) };
+    if status != SUCCESS || moved != data.len() {
+        return Err(failed("AES-CTR", status));
+    }
+    Ok(())
 }
 
 /// One direction of one key pair.
@@ -387,6 +436,19 @@ mod tests {
         assert_eq!(hex(&wrapped), "28c9f404c4b810f4cbccb35cfb87f8263f5786e2d80ed326cbc7f0e71a99f43bfb988b9b7a02dd21");
         assert_eq!(&*unwrap(&kek, &wrapped).unwrap(), key);
         assert!(unwrap(&[1; 32], &wrapped).is_err());
+    }
+
+    #[test]
+    fn ctr_gives_the_published_results() {
+        // NIST SP 800-38A, F.5.5: CTR-AES256, the first two blocks.
+        let key = unhex::<32>("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
+        let counter = unhex::<16>("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+        let plain = unhex::<32>("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51");
+        let mut data = plain;
+        ctr(&key, &counter, &mut data).unwrap();
+        assert_eq!(hex(&data), "601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5");
+        ctr(&key, &counter, &mut data).unwrap();
+        assert_eq!(data, plain);
     }
 
     /// IEEE 1619-2007, appendix B.

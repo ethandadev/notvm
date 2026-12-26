@@ -32,22 +32,22 @@ enum Settings {
     /// What a new machine gets: what was chosen, or what suits this Mac.
     static var newCPUs: Int { chosen(cpus, or: Machine.defaultCPUs, in: 1...ProcessInfo.processInfo.processorCount) }
     static var newMemory: Int { chosen(memory, or: Machine.defaultMemoryGB, in: 2...max(2, Machine.mostMemoryGB)) }
-    static var newDisk: Int { newDisk(in: .standard) }
+    static var newDisk: Int { newDisk(in: .app) }
     /// 500 GB is what every machine had in truth before the size picked was the size given, and takes no room.
     static func newDisk(in defaults: UserDefaults) -> Int { chosen(disk, or: 500, in: 16...1024, from: defaults) }
     /// What a new machine passing for `model` gets: an Arm laptop's own number of cores and memory, cut to what this
     /// Mac has, unless a number was chosen in the settings. Any other laptop gets what suits this Mac, as always.
     static func newSize(for model: String?) -> (cpus: Int, memoryGB: Int) {
         guard let laptop = Model.named(model), laptop.preset != nil else { return (newCPUs, newMemory) }
-        let cores = UserDefaults.standard.integer(forKey: cpus) == 0
+        let cores = UserDefaults.app.integer(forKey: cpus) == 0
             ? min(laptop.cpus, ProcessInfo.processInfo.processorCount) : newCPUs
-        let memory = UserDefaults.standard.integer(forKey: Settings.memory) == 0
+        let memory = UserDefaults.app.integer(forKey: Settings.memory) == 0
             ? min(laptop.memoryGB, max(Machine.mostMemoryGB, 2)) : newMemory
         return (cores, memory)
     }
 
     /// The laptop a new machine passes for, or nil for the ThinkPad that every machine is without being told.
-    static var newModel: String? { knownModel(UserDefaults.standard.string(forKey: model)) }
+    static var newModel: String? { knownModel(UserDefaults.app.string(forKey: model)) }
 
     /// The id itself when it is one of `Model.all`. An id from an older or newer version of the app reads as nil, so
     /// that a machine is never given names the app cannot write out.
@@ -64,12 +64,12 @@ enum Settings {
     }
 
     /// Forget what was chosen under `resettable`, so each reads as it did before anything was.
-    static func reset(in defaults: UserDefaults = .standard) {
+    static func reset(in defaults: UserDefaults = .app) {
         for key in resettable { defaults.removeObject(forKey: key) }
     }
 
     private static func chosen(
-        _ key: String, or usual: Int, in range: ClosedRange<Int>, from defaults: UserDefaults = .standard
+        _ key: String, or usual: Int, in range: ClosedRange<Int>, from defaults: UserDefaults = .app
     ) -> Int {
         let value = defaults.integer(forKey: key)
         // Zero is what a setting never made reads as.

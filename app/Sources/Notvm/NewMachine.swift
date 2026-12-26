@@ -46,6 +46,10 @@ struct NewMachineView: View {
     @State private var choosing = false
     /// The system to fetch, rather than an image of the user's own.
     @State private var fetched: Installer?
+    @State private var encrypted = false
+    @State private var password = ""
+    @State private var passwordAgain = ""
+    @State private var remember = false
 
     private var state: Downloads.State? { fetched.flatMap { library.downloads.states[$0.id] } }
     private var offer: Downloads.Offer? { if case .offered(let offer) = state { offer } else { nil } }
@@ -86,6 +90,19 @@ struct NewMachineView: View {
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
+                if mayEncrypt {
+                    Toggle("Encrypt the disk", isOn: $encrypted)
+                    if encrypted {
+                        SecureField("Password", text: $password)
+                        SecureField("Password again", text: $passwordAgain)
+                        // Here and not under the form, which is out of sight below with the disk encrypted.
+                        if let passwordRefusal {
+                            Label(passwordRefusal, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Toggle("Keep it in my Keychain", isOn: $remember)
+                        WarningLabel(text: DiskPassword.warning).font(.caption)
+                    }
+                }
                 if let fetched {
                     download(fetched)
                 } else {
@@ -125,7 +142,7 @@ struct NewMachineView: View {
                 Text("New Machine").font(.title3.bold())
             }
             if fetched == nil, existingDisk == nil { advanced }
-            if let blocker {
+            if let blocker, blocker != passwordRefusal {
                 Section {
                     Label(blocker, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
                 }
@@ -149,6 +166,9 @@ struct NewMachineView: View {
             if let url = FirstImage.shared.take(), fetched == nil { installer = url }
             takeOpenedImage()
             refreshName()
+            if case .encrypting(let typed, let again) = library.asked {
+                (encrypted, password, passwordAgain) = (true, typed, again)
+            }
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -189,6 +209,13 @@ struct NewMachineView: View {
     /// The chosen image, if it is another program's disk rather than an installer.
     private var existingDisk: URL? {
         installer.flatMap { Library.isForeign($0) ? $0 : nil }
+    }
+
+    /// Only for a disk notvm makes now: not one that is copied or downloaded for, nor a Mac's.
+    private var mayEncrypt: Bool { fetched == nil && existingDisk == nil && system != .macos }
+
+    private var passwordRefusal: String? {
+        mayEncrypt && encrypted ? DiskPassword.refusal(password, again: passwordAgain) : nil
     }
 
     /// A macOS machine of one's own image is made from a restore file, and cannot start without one.
@@ -236,6 +263,7 @@ struct NewMachineView: View {
             case nil: return String(localized: "Look up the installer first.")
             }
         }
+        if let passwordRefusal { return passwordRefusal }
         if lacksRestoreImage {
             return String(localized: "A macOS machine needs a restore file (.ipsw). Choose one, or pick macOS under Install to download it.")
         }
@@ -254,6 +282,15 @@ struct NewMachineView: View {
         } else if let existingDisk {
             Task {
                 if let id = await library.importDisk(existingDisk, name: name, system: system, gigabytes: gigabytes) {
+                    made(id)
+                }
+            }
+        } else if mayEncrypt && encrypted {
+            let (password, remember, gigabytes, system, installer) = (password, remember, gigabytes, system, installer)
+            Task {
+                if let id = await library.createEncrypted(name: name, system: system, gigabytes: gigabytes,
+                                                          installer: installer, password: password, remember: remember) {
+                    applyOverrides(to: id)
                     made(id)
                 }
             }
@@ -295,7 +332,7 @@ struct NewMachineView: View {
             HStack(spacing: 4) {
                 Text("Gets \(cpusOverride ?? usual.cpus) cores and \(memoryOverride ?? usual.memoryGB) GB of memory.")
                 Button("Change the usual in Settings…") {
-                    UserDefaults.standard.set(SettingsView.Pane.newMachines.rawValue, forKey: Settings.pane)
+                    UserDefaults.app.set(SettingsView.Pane.newMachines.rawValue, forKey: Settings.pane)
                     openSettings()
                     NSApp.activate()
                 }

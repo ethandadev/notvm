@@ -1,0 +1,19 @@
+vrend: flush the fence that hands a picture from one context to another
+
+vrend copies between formats in a context of its own, and makes the guest's context wait for a fence. OpenGL lets a
+context wait only for a fence that was flushed in the one that made it. EGL and GLX flush when the context changes;
+Apple's OpenGL does not, and the guest drew from the picture before the copy was in it. Qt grows its cache of letters
+with such a copy, so Cool Retro Term showed only the letters that came after.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -2334,6 +2334,9 @@
+ 
+ void vrend_sync_make_current(virgl_gl_context gl_cxt) {
+    GLsync sync = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++   /* the other context may wait only for a fence that was flushed, and not
++    * every make_current flushes: Apple's does not */
++   glFlush();
+    vrend_clicbs->make_current(gl_cxt);
+    glWaitSync(sync, 0, GL_TIMEOUT_IGNORED);
+    glDeleteSync(sync);

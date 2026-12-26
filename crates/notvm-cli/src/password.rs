@@ -19,6 +19,9 @@ pub enum From {
     Stdin,
     /// The Keychain item with this account, for a disk's existing password.
     Keychain(String),
+    /// What a test would type.
+    #[cfg(test)]
+    Given(Vec<u8>),
 }
 
 extern "C" {
@@ -121,10 +124,21 @@ fn keychain(account: &str) -> io::Result<Secret> {
 impl From {
     /// The password of a disk that is there.
     pub fn existing(&self) -> io::Result<Secret> {
+        self.ask(c"Password of the disk: ")
+    }
+
+    /// The password of the second disk: another line, or the same Keychain item as the first.
+    pub fn existing_second(&self) -> io::Result<Secret> {
+        self.ask(c"Password of the second disk: ")
+    }
+
+    fn ask(&self, prompt: &CStr) -> io::Result<Secret> {
         match self {
-            From::Terminal => terminal(c"Password of the disk: "),
+            From::Terminal => terminal(prompt),
             From::Stdin => line(0),
             From::Keychain(account) => keychain(account),
+            #[cfg(test)]
+            From::Given(password) => Ok(Secret::new(password.clone())),
         }
     }
 
@@ -132,6 +146,8 @@ impl From {
     /// disk that is there, so with it a new one is asked for on the terminal.
     pub fn new_password(&self) -> io::Result<Secret> {
         let password = match self {
+            #[cfg(test)]
+            From::Given(password) => Secret::new(password.clone()),
             From::Stdin => line(0)?,
             From::Terminal | From::Keychain(_) => {
                 let first = terminal(c"New password: ")?;
