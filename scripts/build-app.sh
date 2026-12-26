@@ -52,7 +52,7 @@ appintents_metadata() (
     trap 'rm -rf "$list"' EXIT
     find app/.build -path '*/Notvm.build/Release/*' -name '*.swiftconstvalues' >"$list/const.txt" || return 1
     [ -s "$list/const.txt" ] || { echo "no constant values from the compiler" >&2; return 1; }
-    ls "$ROOT"/app/Sources/Notvm/*.swift >"$list/sources.txt" || return 1
+    find "$ROOT/app/Sources/Notvm" -name '*.swift' >"$list/sources.txt" || return 1
     rm -rf "$APP/Contents/Resources/Metadata.appintents"
     xcrun appintentsmetadataprocessor --output "$APP/Contents/Resources" \
         --toolchain-dir "$(dirname "$(dirname "$(dirname "$(xcrun -f swiftc)")")")" --module-name Notvm \
