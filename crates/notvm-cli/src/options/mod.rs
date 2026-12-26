@@ -1,5 +1,7 @@
 //! The command line: what notvm is asked to do, and the text that says what it can be asked.
 
+#[cfg(test)]
+mod tests;
 mod usage;
 
 use crate::{address_of, check_bridge, clock_warning, laptop_defaults, list_usb, mebibytes, parse_forward};
@@ -7,8 +9,6 @@ use crate::{gdb, password, setup, stealth};
 use notvm_devices::virtiofs;
 
 use usage::refuse;
-#[cfg(test)]
-pub(crate) use usage::USAGE;
 pub(crate) use usage::{help_for, usage};
 
 pub(crate) struct Args {
