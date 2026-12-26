@@ -68,6 +68,9 @@ Revision 3, which a machine made by 1.1 gets, adds to that for a machine with an
 performance controls a guest's frequency driver (`cppc_cpufreq` in Linux) reads. The speeds are made up to match SMBIOS,
 and what the guest asks for changes nothing: the Mac decides how fast its cores go. Windows has not been tried with it.
 
+A machine of revision 3 that was suspended by 1.1 is not resumed by 1.0.0, which does not have that hardware: it says that
+another version wrote the file, and leaves it for 1.1. Older revisions can be resumed by either.
+
 **To give a machine that exists the new hardware**, when its guest can take new hardware (Linux can; Windows may ask
 for its drivers again, or to be activated again), shut it down (a suspended machine keeps the hardware it was suspended
 with, so do not suspend it) and add the line to its file:
