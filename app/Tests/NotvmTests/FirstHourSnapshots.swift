@@ -132,9 +132,9 @@ struct FirstHourSnapshots {
         let key = InstallBanner.key(machine.id)
         defer { UserDefaults.app.removeObject(forKey: key) }
         UserDefaults.app.set(InstallBanner.State.shown.rawValue, forKey: key)
-        try await draw("install-banner", width: 680, height: 90, InstalledBanner(machine: machine).environment(library))
-        try await draw("install-banner-narrow", width: 480, height: 130,
-                       InstalledBanner(machine: machine).environment(library))
+        let banner = InstalledBanner(machine: machine).environment(library).defaultAppStorage(.app)
+        try await draw("install-banner", width: 680, height: 90, banner)
+        try await draw("install-banner-narrow", width: 480, height: 130, banner)
     }
 
     @Test func theHelpersLines() async throws {
