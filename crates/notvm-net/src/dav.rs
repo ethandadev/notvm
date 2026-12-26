@@ -92,6 +92,19 @@ struct Share {
     connections: AtomicUsize,
 }
 
+/// Let the process hold more files open than the 256 a Mac starts it with: a path being walked holds one for every
+/// folder on the way, and the limit is shared with the NAT's sockets.
+fn raise_file_limit() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: `limit` is writable, then readable.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
+            limit.rlim_cur = limit.rlim_cur.max(limit.rlim_max.min(10240));
+            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+        }
+    }
+}
+
 /// The server of one shared folder.
 #[derive(Clone)]
 pub struct Dav {
@@ -404,7 +417,11 @@ impl Share {
                 let kind = [("Content-Type", "application/xml; charset=utf-8")];
                 reply(out, "207 Multi-Status", &kind, list.as_bytes())
             }
-            "GET" | "HEAD" => self.send(request, &path, out),
+            "GET" | "HEAD" => {
+                // Its folders are not held for as long as the transfer lasts.
+                drop(place);
+                self.send(request, &path, out)
+            }
             "PUT" => {
                 if place.is_folder_itself() || self.followed(&path).is_some_and(|(_, about)| about.is_dir()) {
                     return reply(out, "409 Conflict", &[], b"");
@@ -524,7 +541,10 @@ impl Share {
             let body = if request.method == "HEAD" { "" } else { text };
             return reply(out, "200 OK", &[("Content-Type", "text/plain; charset=utf-8")], body.as_bytes());
         }
-        let Ok(mut file) = folder::open_file(place.dir(), place.name()) else {
+        let opened = folder::open_file(place.dir(), place.name());
+        // A download holds its file and its socket, not every folder on the way.
+        drop(place);
+        let Ok(mut file) = opened else {
             return reply(out, "403 Forbidden", &[], b"");
         };
         let size = file.metadata()?.len();
@@ -619,6 +639,7 @@ impl Dav {
     }
 
     fn start_with(folder: &Path, writable: bool, most: usize) -> io::Result<Dav> {
+        raise_file_limit();
         let folder = Folder::open(folder)?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
@@ -872,6 +893,20 @@ mod tests {
         let mut answer = String::new();
         let _ = stranger.read_to_string(&mut answer);
         assert_eq!(answer, "");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn serving_raises_the_limit_on_open_files() {
+        let limit = || {
+            let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            // SAFETY: `limit` is writable.
+            assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+            limit
+        };
+        let dir = folder("limit");
+        Dav::start(&dir.join("share"), false).unwrap();
+        assert!(limit().rlim_cur >= limit().rlim_max.min(10240));
         fs::remove_dir_all(dir).unwrap();
     }
 
