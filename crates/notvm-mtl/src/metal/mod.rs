@@ -362,7 +362,9 @@ impl Gpu for Metal {
                     let fragment = function(fragment)?;
                     pipeline.setFragmentFunctionDescriptor(Some(&fragment));
                 }
-                None => pipeline.setRasterizationEnabled(false),
+                // Rasterization stays on: Metal refuses a vertex function that returns a position
+                // without it. The colour attachments are masked off instead.
+                None => {}
             }
             pipeline.setInputPrimitiveTopology(match desc.topology {
                 Topology::Points => MTLPrimitiveTopologyClass::Point,
@@ -378,7 +380,10 @@ impl Gpu for Metal {
                 // SAFETY: Metal has eight attachments, and `i` is below that.
                 let attachment = unsafe { pipeline.colorAttachments().objectAtIndexedSubscript(i) };
                 attachment.setPixelFormat(pixel_format(color.format)?);
-                attachment.setWriteMask(write_mask(color.write_mask));
+                attachment.setWriteMask(match desc.fragment {
+                    Some(_) => write_mask(color.write_mask),
+                    None => MTLColorWriteMask::None,
+                });
             }
             // One at a time in the process: Apple's compiler crashed or hung (M3 Max, macOS 26)
             // when two threads made pipelines at once.
